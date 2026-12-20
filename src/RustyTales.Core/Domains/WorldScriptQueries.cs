@@ -351,7 +351,7 @@ internal static class WorldScriptQueries
         // Shared spatial lookup across every registered IWorldTargetProvider (objects, live actors, tactical bodies/members, SDK targets like beacons).
         foreach (WorldTarget spatialTarget in runner.Rules.Domains.EnumerateSpatialTargets(campaign, area.QualifiedId))
         {
-            if (spatialTarget.Position is not WorldPoint pt || !WantsSpatialTarget(spatialTarget.Kind))
+            if (spatialTarget.Concealed || spatialTarget.Position is not WorldPoint pt || !WantsSpatialTarget(spatialTarget.Kind))
             {
                 continue;
             }

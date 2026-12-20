@@ -10,7 +10,7 @@ namespace RustyTales.Core.Domains.Systemic;
 
 internal static class CoreTargetHelpers
 {
-    public static WorldTarget WrapResolved(ResolvedEntity resolved, IReadOnlyList<string>? aliases = null)
+    public static WorldTarget WrapResolved(ResolvedEntity resolved, IReadOnlyList<string>? aliases = null, bool concealed = false)
     {
         WorldPoint? pos = null;
         if (resolved.AreaId is string areaId)
@@ -37,6 +37,7 @@ internal static class CoreTargetHelpers
             AreaId = resolved.AreaId,
             Position = pos,
             Tags = resolved.Tags,
+            Concealed = concealed,
             OwnerPayload = resolved,
         };
     }
@@ -255,7 +256,7 @@ internal sealed class WornItemTargetProvider : IWorldTargetProvider
             return null;
         }
 
-        (double wx, double wy, double wz) = CoreTargetHelpers.PartyWorldCoords(runner);
+        (int cellX, int cellY, double wx, double wy, double wz) = CoreTargetHelpers.PartyMemberWorldLocation(CampaignContext.Of(context), parsed.MemberIndex);
         ResolvedEntity resolved = new()
         {
             Place = parsed,
@@ -269,8 +270,8 @@ internal sealed class WornItemTargetProvider : IWorldTargetProvider
             Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
             Conditions = leaf.CopyConditionSet(),
             AreaId = state.Area.QualifiedId,
-            X = state.X,
-            Y = state.Y,
+            X = cellX,
+            Y = cellY,
             WorldX = wx,
             WorldY = wy,
             WorldZ = wz,
@@ -392,7 +393,7 @@ internal sealed class PackItemTargetProvider : IWorldTargetProvider
             return null;
         }
 
-        (double wx, double wy, double wz) = CoreTargetHelpers.PartyWorldCoords(runner);
+        (int cellX, int cellY, double wx, double wy, double wz) = CoreTargetHelpers.PartyMemberWorldLocation(CampaignContext.Of(context), parsed.MemberIndex);
         ResolvedEntity resolved = new()
         {
             Place = parsed,
@@ -406,8 +407,8 @@ internal sealed class PackItemTargetProvider : IWorldTargetProvider
             Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
             Conditions = leaf.CopyConditionSet(),
             AreaId = state.Area.QualifiedId,
-            X = state.X,
-            Y = state.Y,
+            X = cellX,
+            Y = cellY,
             WorldX = wx,
             WorldY = wy,
             WorldZ = wz,
@@ -646,22 +647,15 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
             }
 
             string key = StimulusEngine.ObjectKey(area.QualifiedId, parsed.TargetId);
-            if (!StimulusEngine.TryFindAreaObject(area, parsed.TargetId, out JsonElement objJson))
+            // Check live runtime-spawned DynamicObjects FIRST so a runtime replacement reusing the ID
+            // of a destroyed authored object resolves to the live board instance instead of the old Removed marker.
+            if (state.Features.DynamicObjects.TryGetValue(key, out DynamicWorldObject? dyn))
             {
-                if (!state.Features.DynamicObjects.TryGetValue(key, out DynamicWorldObject? dyn))
-                {
-                    return null;
-                }
-
-                if (!state.Features.ObjectStates.TryGetValue(key, out WorldObjectState? dynObjState))
+                string dynStateKey = $"dyn:{key}";
+                if (!state.Features.ObjectStates.TryGetValue(dynStateKey, out WorldObjectState? dynObjState))
                 {
                     dynObjState = new WorldObjectState();
-                    state.Features.ObjectStates[key] = dynObjState;
-                }
-
-                if (dynObjState.Removed)
-                {
-                    return null;
+                    state.Features.ObjectStates[dynStateKey] = dynObjState;
                 }
 
                 HashSet<string> dynTags = new(dyn.Tags, StringComparer.OrdinalIgnoreCase);
@@ -695,8 +689,8 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                     Conditions = dynObjState.ActiveConditions,
                     ObjectState = dynObjState,
                     AreaId = area.QualifiedId,
-                    X = dynObjState.X ?? dyn.X,
-                    Y = dynObjState.Y ?? dyn.Y,
+                    X = dyn.X,
+                    Y = dyn.Y,
                     TransformInto = targetId =>
                     {
                         dynObjState.TransformedTo = targetId;
@@ -704,6 +698,11 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                     },
                 };
                 return CoreTargetHelpers.WrapResolved(dynResolved);
+            }
+
+            if (!StimulusEngine.TryFindAreaObject(area, parsed.TargetId, out JsonElement objJson))
+            {
+                return null;
             }
 
             WorldObjectState objState = StimulusEngine.GetOrCreateObjectState(state, area, parsed.TargetId, objJson, rules);
@@ -857,13 +856,29 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
             yield break;
         }
 
-        // Read from the live board owner so concealment (hidden / when == false / removed) and
-        // runtime-spawned DynamicObjects agree across world.nearby, interactions, and emissions.
-        foreach (BoardObject boardObj in campaign.Runner.Board.AllInArea(area))
+        // Read every live (non-removed) board object including concealed ones so physical stimuli still
+        // reach hidden objects, while tagging Concealed so visibility-sensitive consumers filter them.
+        HashSet<string> visibleIds = campaign.Runner.Board.AllInArea(area, includeConcealed: false)
+            .Select(o => o.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        HashSet<string> yieldedIds = new(StringComparer.Ordinal);
+        foreach (BoardObject boardObj in campaign.Runner.Board.AllInArea(area, includeConcealed: true))
         {
+            if (!yieldedIds.Add(boardObj.Id))
+            {
+                continue;
+            }
+
             if (Resolve(context, EntityPlace.AreaObject(areaId, boardObj.Id).Key) is WorldTarget target)
             {
-                yield return target;
+                if (!visibleIds.Contains(boardObj.Id) && target.OwnerPayload is ResolvedEntity resolved)
+                {
+                    yield return CoreTargetHelpers.WrapResolved(resolved, target.Aliases, concealed: true);
+                }
+                else
+                {
+                    yield return target;
+                }
             }
         }
     }
@@ -906,12 +921,26 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
         CampaignState state = CampaignContext.Of(context).Campaign;
         foreach ((string key, WorldObjectState objState) in state.Features.ObjectStates)
         {
-            if (objState.Removed || key.StartsWith("actor:", StringComparison.Ordinal))
+            if (key.StartsWith("actor:", StringComparison.Ordinal))
             {
                 continue;
             }
 
-            if (!StimulusEngine.TrySplitObjectKey(key, out string areaId, out string objId))
+            string effectiveKey = key;
+            if (key.StartsWith("dyn:", StringComparison.Ordinal))
+            {
+                effectiveKey = key[4..];
+                if (!state.Features.DynamicObjects.ContainsKey(effectiveKey))
+                {
+                    continue;
+                }
+            }
+            else if (objState.Removed || state.Features.DynamicObjects.ContainsKey(key))
+            {
+                continue;
+            }
+
+            if (!StimulusEngine.TrySplitObjectKey(effectiveKey, out string areaId, out string objId))
             {
                 continue;
             }

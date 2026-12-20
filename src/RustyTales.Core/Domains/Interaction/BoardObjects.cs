@@ -501,7 +501,7 @@ public sealed class BoardObjects(CampaignRunner runner)
     /// The board objects in <paramref name="area"/>; with <paramref name="includeConcealed"/>, also those that
     /// still exist but are hidden or whose <c>when</c> is false now (only removed and destroyed ones are gone).
     /// </summary>
-    private List<BoardObject> AllInArea(Definition area, bool includeConcealed)
+    internal List<BoardObject> AllInArea(Definition area, bool includeConcealed)
     {
         List<BoardObject> list = [];
         bool defaultBlock = AreaObjectsBlockByDefault(area);
@@ -1294,9 +1294,12 @@ public sealed class BoardObjects(CampaignRunner runner)
             created.Behaviors.AddRange(behaviors);
         }
 
-        // A new object under a reused id starts with fresh behavior state.
+        // A new object under a reused id starts with fresh behavior and systemic condition state.
         ForgetBehaviors(area.QualifiedId, id, facts);
-        State.Features.DynamicObjects[KeyOf(area.QualifiedId, id)] = created;
+        string dynKey = KeyOf(area.QualifiedId, id);
+        State.Features.ObjectStates.Remove($"dyn:{dynKey}");
+        State.Features.DynamicObjects[dynKey] = created;
+        State.Domains.Find(Domains.Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
         spawnedId = id;
         facts.Add(new BoardObjectFact("spawn", id, created.Kind, area.QualifiedId, x, y));
         return null;
@@ -1317,6 +1320,8 @@ public sealed class BoardObjects(CampaignRunner runner)
         if (obj.Dynamic)
         {
             State.Features.DynamicObjects.Remove(key);
+            State.Features.ObjectStates.Remove($"dyn:{key}");
+            State.Domains.Find(Domains.Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
         }
         else
         {

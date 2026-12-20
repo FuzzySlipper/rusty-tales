@@ -330,11 +330,13 @@ public static class StimulusEngine
         }
 
         // Capture recipient's area & spatial pose BEFORE delivery effects (e.g. fatal party defeat & respawn).
+        // Providers already populate each recipient's exact live pose (including physical party companions).
         string? capturedAreaId = holder.AreaId;
         double? capturedPosX = holder.WorldX ?? holder.X;
         double? capturedPosY = holder.WorldY ?? holder.Y;
         double? capturedPosZ = holder.WorldZ ?? (capturedPosX is not null && capturedPosY is not null ? 0.0 : null);
-        if (holder.Place.Kind is EntityPlaceKind.PartyMember or EntityPlaceKind.WornItem or EntityPlaceKind.PackItem
+        if (capturedPosX is null
+            && holder.Place.Kind is EntityPlaceKind.PartyMember or EntityPlaceKind.WornItem or EntityPlaceKind.PackItem
             && ContinuousWorldDomain.IsActive(runner.State)
             && ContinuousWorldDomain.Find(runner.State.Domains) is ContinuousPoseState prePose)
         {

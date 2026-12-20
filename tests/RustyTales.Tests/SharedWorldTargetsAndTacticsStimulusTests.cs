@@ -175,6 +175,12 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
         CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
         runner.Begin(DeterministicRandom.Shared);
 
+        // R11995-8: authored verb targeting `squad_a` works by BOTH opaque body place AND body ID `squad_a`!
+        string byPlace = string.Join("\n", runner.Execute("taunt body:uw-camp:floor_a@squad_a", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("Squad taunted!", byPlace, StringComparison.Ordinal);
+        string byId = string.Join("\n", runner.Execute("taunt squad_a", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("Squad taunted!", byId, StringComparison.Ordinal);
+
         // Pulse 1 (non-lethal, 2 damage vs 4 HP): count exact deliveries by canonical place!
         runner.Execute("ignite crate", DeterministicRandom.Shared);
         IReadOnlyList<PlayFact> pulse1 = runner.Execute("wait 3s", DeterministicRandom.Shared);
@@ -350,10 +356,12 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
             Assert.Equal(20m, runner.State.Party[1].Tracks["hp"].Current);
 
             // Second crate at [4, 3] (adjacent to companion [5, 3], NOT adjacent to leader [2, 3]) burns ONLY party:1!
+            // R11995-9: stimulus.delivered MUST report companion's own coordinates (5.5, 3.5, 0), NOT pointman's (2.5, 3.5, 0).
             runner.Execute("ignite far_crate", DeterministicRandom.Shared);
-            runner.Execute("wait 3s", DeterministicRandom.Shared);
+            string compBurnOut = string.Join("\n", runner.Execute("wait 3s", DeterministicRandom.Shared).Select(f => f.Describe()));
             Assert.Equal(16m, runner.State.Party[0].Tracks["hp"].Current); // crate at [3,3] pulsed again
             Assert.Equal(18m, runner.State.Party[1].Tracks["hp"].Current); // far_crate at [4,3] hit companion!
+            Assert.Contains("party_hit=party:1|5.5,3.5,0", compBurnOut, StringComparison.Ordinal);
         });
     }
 
@@ -378,6 +386,22 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
         Assert.Contains("crate|object:uw-camp:floor_a@crate", before, StringComparison.Ordinal);
         Assert.DoesNotContain("secret_box", before, StringComparison.Ordinal);
         Assert.DoesNotContain("gated_box", before, StringComparison.Ordinal);
+
+        // R11995-11: hidden wooden `secret_box` at [3, 2] (adjacent to `crate` at [3, 3]) is concealed from world.nearby,
+        // yet nearby fire from burning `crate` STILL reaches and ignites it before it is revealed!
+        runner.Execute("ignite crate", DeterministicRandom.Shared);
+        runner.Execute("wait 3s", DeterministicRandom.Shared);
+        string secretConds = string.Join("\n", runner.Execute("probe-secret-box", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("secret_conds=uw-rules:burning", secretConds, StringComparison.Ordinal);
+
+        // R11995-10: destroy authored `crate` and spawn a runtime replacement reusing the SAME ID `crate` at [2, 2].
+        // The live replacement MUST appear in world.nearby at [2, 2] and accept a stimulus at object:uw-camp:floor_a@crate!
+        runner.Execute("replace-crate", DeterministicRandom.Shared);
+        string replacedNearby = string.Join("\n", runner.Execute("probe-objects", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("crate|object:uw-camp:floor_a@crate@2,2", replacedNearby, StringComparison.Ordinal);
+        runner.Execute("burn-replaced-crate", DeterministicRandom.Shared);
+        string replacedConds = string.Join("\n", runner.Execute("probe-crate-conds", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("crate_conds=uw-rules:burning", replacedConds, StringComparison.Ordinal);
 
         // Spawn runtime object `dyn_keg` with tag `wood` -> appears in world.nearby AND resolves by its returned opaque place!
         runner.Execute("spawn-keg", DeterministicRandom.Shared);
@@ -629,6 +653,14 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
                 "target": { "tags": ["wood"] },
                 "operations": [{ "op": "deliver_stimulus", "stimulus": "fire", "amount": 2 }]
               },
+              {
+                "type": "interaction",
+                "id": "taunt_squad",
+                "verb": "taunt",
+                "label": "Taunt",
+                "target": { "id": "squad_a" },
+                "operations": [{ "op": "text", "text": "Squad taunted!" }]
+              },
               { "type": "body", "id": "walker", "name": "Walker", "step_ms": 500 },
               { "type": "body", "id": "prop_barrel", "name": "Timber Barrel", "step_ms": 500, "tags": ["wood_short"] },
               {{extraRules}}
@@ -696,8 +728,8 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
         if (includeConcealedAndSpawnTest)
         {
             floorAExtraObjects += """
-                , { "id": "secret_box", "name": "Secret Box", "kind": "prop", "at": [2, 2], "hidden": true, "tags": ["wood"] }
-                , { "id": "gated_box", "name": "Gated Box", "kind": "prop", "at": [3, 2], "when": "campaign.var.reveal", "tags": ["wood"] }
+                , { "id": "secret_box", "name": "Secret Box", "kind": "prop", "at": [3, 2], "hidden": true, "tags": ["wood"] }
+                , { "id": "gated_box", "name": "Gated Box", "kind": "prop", "at": [1, 2], "when": "campaign.var.reveal", "tags": ["wood"] }
                 """;
         }
 
@@ -926,6 +958,10 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
               if (e.target_kind === "bodymember") {
                 say("hit=" + e.target_place + "|" + e.target_area);
               }
+              if (e.target_kind === "party") {
+                const p = e.pos ? (e.pos.x + "," + e.pos.y + "," + e.pos.z) : "null";
+                say("party_hit=" + e.target_place + "|" + p);
+              }
             });
 
             command("stairs", () => {
@@ -968,7 +1004,26 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
 
             command("probe-objects", () => {
               const found = world.nearby([2, 3], 5, { kinds: ["object"] });
-              say("objs=" + found.map(x => x.id + "|" + x.place).join(","));
+              say("objs=" + found.map(x => x.id + "|" + x.place + "@" + x.x + "," + x.y).join(","));
+            }, { costs_time: false });
+
+            command("probe-secret-box", () => {
+              const c = systemic_conditions("object:uw-camp:floor_a@secret_box").map(x => x.id).join(",");
+              say("secret_conds=" + c);
+            }, { costs_time: false });
+
+            command("replace-crate", () => {
+              op({ op: "destroy_object", id: "crate" });
+              op({ op: "spawn_object", id: "crate", kind: "prop", name: "Replacement Crate", at: [2, 2], tags: ["wood"] });
+            });
+
+            command("burn-replaced-crate", () => {
+              op({ op: "deliver_stimulus", stimulus: "uw-rules:fire", target: "object:uw-camp:floor_a@crate", amount: 2 });
+            });
+
+            command("probe-crate-conds", () => {
+              const c = systemic_conditions("object:uw-camp:floor_a@crate").map(x => x.id).join(",");
+              say("crate_conds=" + c);
             }, { costs_time: false });
 
             command("spawn-keg", () => {

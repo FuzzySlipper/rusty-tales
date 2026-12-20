@@ -90,6 +90,13 @@ public sealed class WorldTarget
     /// </summary>
     public bool ReceiveSpatialStimulus { get; init; } = true;
 
+    /// <summary>
+    /// Whether this target is currently concealed from player-facing visibility queries (for example an
+    /// unrevealed hidden board object or one whose <c>when</c> guard is false), while still existing
+    /// physically for nearby stimuli.
+    /// </summary>
+    public bool Concealed { get; init; } = false;
+
     /// <summary>Optional domain-owned payload carried between a Core provider and Core runtime services.</summary>
     public object? OwnerPayload { get; init; }
 

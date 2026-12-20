@@ -1841,9 +1841,10 @@ public static class InteractionEngine
             "object" => 0,
             "party" => 1,
             "actor" => 2,
-            "bodymember" or "body" => 3,
-            "item" => 5,
-            _ => 4,
+            "bodymember" => 3,
+            "body" => 4,
+            "item" => 6,
+            _ => 5,
         };
 
         WorldTarget? best = null;
@@ -1852,10 +1853,10 @@ public static class InteractionEngine
         double bestDistSq = double.MaxValue;
         foreach (WorldTarget candidate in spatial)
         {
-            if (candidate.Kind == "item" || !candidate.ReceiveSpatialStimulus)
+            if (candidate.Kind == "item" || candidate.Concealed)
             {
                 // Floor items at the party's cell are checked after carried items below to preserve inventory precedence;
-                // container-only squad rows defer to their living member targets.
+                // concealed objects stay hidden from player text-token targeting until revealed.
                 continue;
             }
 
