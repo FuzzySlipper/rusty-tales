@@ -498,7 +498,7 @@ public sealed class Fights(CampaignRunner runner)
             : 0;
         if (earned > 0)
         {
-            runner.Advancement.Award(pending.Event ?? pending.Encounter, pending.Event is null ? "$" : "$.encounter", earned, false, result.Sides[0].Members.Select(member => !member.Defeated).ToList(), dice, facts);
+            runner.Advancement.Award(pending.Event ?? pending.Encounter, pending.Event is null ? "$" : "$.encounter", earned, false, result.Sides[0].Members.Select(member => !member.Defeated).ToList(), dice, facts, distributionSource: "combat");
         }
 
         if (outcome == FightOutcome.Won)

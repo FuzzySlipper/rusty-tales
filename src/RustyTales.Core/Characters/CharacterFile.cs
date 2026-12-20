@@ -137,6 +137,7 @@ public static class CharacterFile
             new("scope", new RustyTales.Kernel.Definitions.TextKind(), true, "The module-authored expedition scope."),
             new("mode", new RustyTales.Kernel.Definitions.TextKind(), true, "The module-authored result mode."),
         ]), false, "The member's persisted perception result for the current expedition."),
+        new("retained_spells", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Whether this character retains spells from a former class or ruleset-bypassed learn_spell."),
         new("uses_former_classes", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Calling on dormant classes."),
         new("forfeits_experience", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Experience forfeited this adventure."),
         new("combat_control", new RustyTales.Kernel.Definitions.EnumKind(["automatic", "manual"]), false, "Preferred controller for the next combat; omit to use the campaign or host default."),
@@ -476,6 +477,11 @@ public static class CharacterFile
             if (character.Spells.Count > 0)
             {
                 WriteReferences(writer, "spells", character.Spells);
+            }
+
+            if (character.RetainedSpells)
+            {
+                writer.WriteBoolean("retained_spells", true);
             }
 
             if (character.UsesFormerClasses)
@@ -1060,16 +1066,20 @@ public static class CharacterFile
                 character.Npc = Reference(root, "npc", DefinitionTypes.Npc);
             }
 
+            character.RetainedSpells = Flag(root, "retained_spells");
             ReadList(root, "spells", DefinitionTypes.Spell, droppable: true, into: character.Spells);
-            bool allowRetainedSpells = CharacterMutations.AllowsRetainedSpells(_rules);
+            bool allowRetainedSpells = CharacterMutations.AllowsRetainedSpells(_rules) || character.RetainedSpells;
             for (int index = 0; index < character.Spells.Count; index++)
             {
                 Definition spell = character.Spells[index];
                 if (allowRetainedSpells)
                 {
-                    if (!spell.Json.TryGetProperty("effect", out _) && !spell.Json.TryGetProperty("field", out _))
+                    bool hasContexts = spell.Json.TryGetProperty("contexts", out JsonElement ctxEl)
+                        && ctxEl.ValueKind == JsonValueKind.Array
+                        && ctxEl.GetArrayLength() > 0;
+                    if (!spell.Json.TryGetProperty("effect", out _) && !spell.Json.TryGetProperty("field", out _) && !hasContexts)
                     {
-                        Error($"$.spells[{index}]", $"{spell.Name} has no combat effect or field effect to cast.");
+                        Error($"$.spells[{index}]", $"{spell.Name} has no combat effect, field effect, or contexts to cast.");
                     }
                 }
                 else if (CharacterRules.SpellProblem(_rules, character, spell) is string unknown)

@@ -1110,7 +1110,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         {
             int member = ResolveRequiredMember(campaign, json, "advance_levels");
             List<PlayFact> local = [];
-            if (!campaign.Runner.Advancement.Level(member, [], campaign.Dice, local, trained: ignoreTraining))
+            if (!campaign.Runner.Advancement.Level(member, [], campaign.Dice, local, trained: false, ignoreTraining: ignoreTraining))
             {
                 string? reason = local.OfType<RefusedFact>().FirstOrDefault()?.Reason;
                 if (reason is not null && !reason.Contains("doesn't have the experience", StringComparison.Ordinal))

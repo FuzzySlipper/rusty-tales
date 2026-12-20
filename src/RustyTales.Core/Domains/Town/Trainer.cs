@@ -209,6 +209,9 @@ public sealed class Trainer(CampaignRunner runner)
                 result.PreviousExperience,
                 result.Unequipped.Select(item => item.QualifiedId).ToList()));
 
+        List<Definition> allUnequipped = [.. result.Unequipped];
+        runner.Advancement.ReconcileIneligibleEquipment(character, allUnequipped);
+
         facts.Add(new ReclassFact(
             member,
             character.Name,
@@ -217,7 +220,7 @@ public sealed class Trainer(CampaignRunner runner)
             result.PreviousLevel,
             result.AgeAdded,
             result.NewAge,
-            result.Unequipped)
+            allUnequipped)
         {
             Rolls = dice.Rolls.Skip(before).ToList(),
         });

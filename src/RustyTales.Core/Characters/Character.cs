@@ -140,6 +140,9 @@ public sealed class Character
     }
 
     /// <summary>Whether the character calls on its dormant classes' abilities anyway, at the cost of its experience (see <see cref="ForfeitsExperience"/>).</summary>
+    /// <summary>True once this character has retained spells from a former class or a ruleset-bypassed <c>learn_spell</c>.</summary>
+    public bool RetainedSpells { get; set; }
+
     public bool UsesFormerClasses { get; set; }
 
     /// <summary>Whether the character has called on a dormant class this adventure, so it earns no experience until the adventure ends.</summary>
@@ -264,6 +267,7 @@ public sealed class Character
             Lifepath = Lifepath, Age = Age, LifepathEnded = LifepathEnded,
             Experience = Experience, Portrait = Portrait, Look = Look, Npc = Npc,
             Perception = Perception,
+            RetainedSpells = RetainedSpells,
             UsesFormerClasses = UsesFormerClasses, ForfeitsExperience = ForfeitsExperience,
             CombatControlPreference = CombatControlPreference,
             SkillPointsCommitted = SkillPointsCommitted,

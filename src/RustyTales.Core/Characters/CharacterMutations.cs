@@ -26,7 +26,8 @@ public sealed record ChangeClassOptions(
     bool ResetExperience = true,
     bool UnequipIneligible = true,
     bool ForceUnequipCursed = false,
-    int? AgeYears = null);
+    int? AgeYears = null,
+    IReadOnlyList<string>? Features = null);
 
 /// <summary>
 /// Edition-neutral permanent structural mutations on characters and live combat
@@ -549,7 +550,8 @@ public static class CharacterMutations
             ageAdded = Math.Max(0, (int)decimal.Truncate(years));
         }
 
-        // Preserve creation-level features on Levels[0] that satisfy CreationGrants, dropping class-specific grants.
+        // Preserve creation-level features on Levels[0] that satisfy CreationGrants, dropping class-specific grants,
+        // and resolve the new class's own level-1 grants/choices so the resulting character passes CharacterFile.Read (R12002-5).
         List<Definition> keptFeatures = [];
         if (character.Levels.Count > 0 && character.Levels[0].Features.Count > 0)
         {
@@ -569,6 +571,39 @@ public static class CharacterMutations
                     }
                 }
             }
+        }
+
+        // Check & resolve target class level-1 grants on the probe before mutating character.
+        List<Definition> targetLevel1Features = [];
+        List<Grant> targetGrants = CharacterRules.LevelGrants(rules, probe, evaluator);
+        if (targetGrants.Count > 0)
+        {
+            List<Definition> availableChoices = [];
+            if (options.Features is { Count: > 0 })
+            {
+                foreach (string featId in options.Features)
+                {
+                    if (rules.Find(DefinitionTypes.Feature, featId, out string? featErr) is not Definition featDef)
+                    {
+                        problems.Add(new ModuleDiagnostic("character.reclass", featErr ?? $"Unknown feature '{featId}'."));
+                        return null;
+                    }
+
+                    availableChoices.Add(featDef);
+                }
+            }
+
+            probe.Levels[0] = new LevelTaken(newClass, 1, [.. keptFeatures]);
+            if (!CharacterRules.ChooseForClassChange(rules, probe, targetGrants, availableChoices, evaluator, problems))
+            {
+                return null;
+            }
+
+            targetLevel1Features.AddRange(probe.Levels[0].Features);
+        }
+        else
+        {
+            targetLevel1Features.AddRange(keptFeatures);
         }
 
         // Compute retained or newly rolled level-1 gain on the level track.
@@ -595,7 +630,7 @@ public static class CharacterMutations
 
         // Apply structural mutation.
         character.Levels.Clear();
-        character.Levels.Add(new LevelTaken(newClass, gain, keptFeatures));
+        character.Levels.Add(new LevelTaken(newClass, gain, targetLevel1Features));
         character.LeftClasses.Clear();
         character.UsesFormerClasses = false;
         character.ForfeitsExperience = false;
@@ -607,6 +642,15 @@ public static class CharacterMutations
             {
                 character.ClassExperience[newClass] = 0;
             }
+        }
+        else if (rules.ExperienceSplit)
+        {
+            // Keep total XP on the new class and drop former-class keys that have 0 levels so CharacterFile accepts it (R12002-5).
+            decimal carriedXp = character.ClassExperience.TryGetValue(previousClass, out decimal prevXp)
+                ? prevXp
+                : character.Experience;
+            character.ClassExperience.Clear();
+            character.ClassExperience[newClass] = carriedXp;
         }
 
         character.Age += ageAdded;
@@ -632,6 +676,11 @@ public static class CharacterMutations
         }
         else
         {
+            if (character.Spells.Count > 0)
+            {
+                character.RetainedSpells = true;
+            }
+
             // Keep known spells, but drop memorised/prepared copies that can no longer be budgeted.
             Dictionary<Definition, decimal> budgets = CharacterRules.Budgets(rules, character);
             character.Memorised.RemoveAll(spell => CharacterRules.MemorisedProblem(rules, character, spell, budgets) is not null);

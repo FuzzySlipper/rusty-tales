@@ -1094,6 +1094,31 @@ public static partial class CharacterRules
             return null;
         }
 
+        // Pre-validate the full multi-level pass on a copy before firing any onLevelGained side effects so
+        // a refused later level (for example a missing feat or boost choice) never leaks callbacks from
+        // rolled-back levels (R12002-3).
+        if (onLevelGained is not null)
+        {
+            List<ModuleDiagnostic> dryProblems = [];
+            Character probe = character.Copy();
+            List<LevelGain>? dryGains = Gain(
+                rules,
+                probe,
+                experience,
+                new DiceRoller(DeterministicRandom.Shared, 0, "level-check", 0),
+                dryProblems,
+                nextClass,
+                features,
+                boosts,
+                oneLevel,
+                onLevelGained: null);
+            if (dryGains is null)
+            {
+                problems.AddRange(dryProblems);
+                return null;
+            }
+        }
+
         // All or nothing: a level that can't be taken leaves the character as it was.
         LevelSnapshot before = LevelSnapshot.Of(character);
         List<LevelGain>? gains = Gain(rules, character, experience, dice, problems, nextClass, features, boosts, oneLevel, onLevelGained);
@@ -1656,6 +1681,7 @@ public static partial class CharacterRules
         Dictionary<Definition, decimal> ClassExperience,
         List<Definition> LeftClasses,
         decimal Experience,
+        int SkillPoints,
         Dictionary<string, decimal> Attributes,
         Dictionary<string, (decimal? Current, decimal? Max)> Tracks)
     {
@@ -1666,6 +1692,7 @@ public static partial class CharacterRules
                 new(character.ClassExperience),
                 [.. character.LeftClasses],
                 character.Experience,
+                character.SkillPoints,
                 new(character.Attributes),
                 character.Tracks.ToDictionary(entry => entry.Key, entry => (entry.Value.Current, entry.Value.Max)));
         }
@@ -1683,6 +1710,7 @@ public static partial class CharacterRules
             character.LeftClasses.Clear();
             character.LeftClasses.AddRange(LeftClasses);
             character.Experience = Experience;
+            character.SkillPoints = SkillPoints;
             character.Attributes.Clear();
             foreach ((string id, decimal score) in Attributes)
             {
@@ -2274,6 +2302,17 @@ public static partial class CharacterRules
     /// left of its kind, each one's requirements met and not taken twice
     /// unless repeatable. The chosen features join the latest level.
     /// </summary>
+    internal static bool ChooseForClassChange(
+        RuleSet rules,
+        Character character,
+        List<Grant> grants,
+        List<Definition> choices,
+        Evaluator evaluator,
+        List<ModuleDiagnostic> problems)
+    {
+        return Choose(rules, character, grants, choices, evaluator, problems) && NoneLeft(choices, problems);
+    }
+
     private static bool Choose(RuleSet rules, Character character, List<Grant> grants, List<Definition> choices, Evaluator evaluator, List<ModuleDiagnostic> problems)
     {
         foreach (Grant grant in grants)

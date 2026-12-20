@@ -217,17 +217,17 @@ public sealed class Advancement(CampaignRunner runner)
     /// (<paramref name="standing"/> for survivors). Levels that need no
     /// choice come at once; the others wait for a level command.
     /// </summary>
-    internal void Award(Definition owner, string path, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts)
+    internal void Award(Definition owner, string path, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts, string? distributionSource = null)
     {
         string source = owner.Type == DefinitionTypes.Event
             && owner.Json.TryGetProperty("kind", out JsonElement kindEl)
             && kindEl.ValueKind == JsonValueKind.String
             ? kindEl.GetString()!
             : owner.Type.Name;
-        AwardFromSource(owner, path, source, amount, each, standing, dice, facts);
+        AwardFromSource(owner, path, source, amount, each, standing, dice, facts, distributionSource);
     }
 
-    internal void AwardFromSource(Definition owner, string path, string source, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts)
+    internal void AwardFromSource(Definition owner, string path, string source, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts, string? distributionSource = null)
     {
         decimal? xpMult = Rules.Domains.Ask(
             RustyTales.Sdk.RpgHooks.ProgressionXpMultiplier,
@@ -249,7 +249,7 @@ public sealed class Advancement(CampaignRunner runner)
         each = each || to == "each";
         bool toParty = to == "party";
 
-        List<decimal>? customShares = ResolveXpDistribution(source, amount, each, standing, dice, facts);
+        List<decimal>? customShares = ResolveXpDistribution(distributionSource ?? source, amount, each, standing, dice, facts);
         if (customShares is not null)
         {
             List<(string Who, decimal Share, bool Forfeited)> shareFacts = [];
@@ -341,50 +341,63 @@ public sealed class Advancement(CampaignRunner runner)
             return null;
         }
 
-        using JsonDocument doc = JsonDocument.Parse(json);
-        List<decimal> result = Enumerable.Repeat(0m, State.Party.Count).ToList();
-        if (doc.RootElement.ValueKind == JsonValueKind.Array)
+        JsonDocument doc;
+        try
         {
-            int idx = 0;
-            foreach (JsonElement item in doc.RootElement.EnumerateArray())
-            {
-                if (idx >= result.Count)
-                {
-                    break;
-                }
-
-                if (item.ValueKind == JsonValueKind.Number && item.TryGetDecimal(out decimal val))
-                {
-                    result[idx] = Math.Max(0m, decimal.Floor(val));
-                }
-
-                idx++;
-            }
-
-            return result;
+            doc = JsonDocument.Parse(json);
+        }
+        catch (JsonException)
+        {
+            facts.Add(new TextFact("Warning: progression.xp_distribute returned invalid JSON; falling back to default XP split."));
+            return null;
         }
 
-        if (doc.RootElement.ValueKind == JsonValueKind.Object)
+        using (doc)
         {
-            foreach (JsonProperty prop in doc.RootElement.EnumerateObject())
+            List<decimal> result = Enumerable.Repeat(0m, State.Party.Count).ToList();
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
             {
-                if (prop.Value.ValueKind != JsonValueKind.Number || !prop.Value.TryGetDecimal(out decimal val))
+                int idx = 0;
+                foreach (JsonElement item in doc.RootElement.EnumerateArray())
                 {
-                    continue;
+                    if (idx >= result.Count)
+                    {
+                        break;
+                    }
+
+                    if (item.ValueKind == JsonValueKind.Number && item.TryGetDecimal(out decimal val))
+                    {
+                        result[idx] = Math.Max(0m, val);
+                    }
+
+                    idx++;
                 }
 
-                if (CampaignRunner.TryResolveMemberToken(State.Party, prop.Name, out int memberNum)
-                    && memberNum >= 1
-                    && memberNum <= result.Count)
-                {
-                    result[memberNum - 1] = Math.Max(0m, decimal.Floor(val));
-                }
+                return result;
             }
 
-            return result;
-        }
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty prop in doc.RootElement.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.Number || !prop.Value.TryGetDecimal(out decimal val))
+                    {
+                        continue;
+                    }
 
-        return null;
+                    if (CampaignRunner.TryResolveMemberToken(State.Party, prop.Name, out int memberNum)
+                        && memberNum >= 1
+                        && memberNum <= result.Count)
+                    {
+                        result[memberNum - 1] = Math.Max(0m, val);
+                    }
+                }
+
+                return result;
+            }
+
+            return null;
+        }
     }
 
     internal void RaiseLevelUp(Character character, int member, LevelGain gain, bool trained, DiceRoller dice, List<PlayFact> facts)
@@ -407,7 +420,7 @@ public sealed class Advancement(CampaignRunner runner)
     }
 
     /// <summary>The level command: takes the levels a character has the experience for, with the choices they need.</summary>
-    internal bool Level(int member, string[] options, DiceRoller dice, List<PlayFact> facts, bool trained = false)
+    internal bool Level(int member, string[] options, DiceRoller dice, List<PlayFact> facts, bool trained = false, bool ignoreTraining = false)
     {
         if (member < 1 || member > State.Party.Count)
         {
@@ -415,7 +428,7 @@ public sealed class Advancement(CampaignRunner runner)
             return false;
         }
 
-        if (CharacterRules.RequiresTraining(Rules) && !trained)
+        if (CharacterRules.RequiresTraining(Rules) && !trained && !ignoreTraining)
         {
             facts.Add(new RefusedFact("This ruleset requires training; use train <member> at a training event."));
             return false;
@@ -453,7 +466,7 @@ public sealed class Advancement(CampaignRunner runner)
             nextClass,
             List(given.GetValueOrDefault("--feature")),
             List(given.GetValueOrDefault("--boosts")),
-            trained: trained,
+            trained: trained || ignoreTraining,
             oneLevel: trained,
             onLevelGained: gain => RaiseLevelUp(character, member, gain, trained, dice, facts)) is not List<LevelGain> gains)
         {
@@ -585,6 +598,11 @@ public sealed class Advancement(CampaignRunner runner)
                 result.PreviousExperience,
                 result.Unequipped.Select(item => item.QualifiedId).ToList()));
 
+        // Reconcile equipment again after advancement.class_changed in case the callback lowered stats
+        // (for example capping attributes to racial minimums) and made worn gear ineligible (R12002-2).
+        List<Definition> allUnequipped = [.. result.Unequipped];
+        ReconcileIneligibleEquipment(character, allUnequipped);
+
         facts.Add(new ReclassFact(
             member,
             character.Name,
@@ -593,11 +611,30 @@ public sealed class Advancement(CampaignRunner runner)
             result.PreviousLevel,
             result.AgeAdded,
             result.NewAge,
-            result.Unequipped)
+            allUnequipped)
         {
             Rolls = dice.Rolls.Skip(before).ToList(),
         });
         return true;
+    }
+
+    internal void ReconcileIneligibleEquipment(Character character, List<Definition> unequipped)
+    {
+        Pack destination = runner.Packs.Shared ? State.Inventory : character.Pack;
+        List<Definition> added = [];
+        for (int idx = character.Equipment.Count - 1; idx >= 0; idx--)
+        {
+            ItemCopy copy = character.Equipment.CopyAt(idx);
+            if (CharacterRules.EquipmentProblem(Rules, character, copy) is not null)
+            {
+                character.Equipment.RemoveAt(idx);
+                destination.Add(copy);
+                added.Add(copy.Item);
+            }
+        }
+
+        added.Reverse();
+        unequipped.AddRange(added);
     }
 
     /// <summary>The change_class event kind: changes one or all members' class outside a training hall.</summary>

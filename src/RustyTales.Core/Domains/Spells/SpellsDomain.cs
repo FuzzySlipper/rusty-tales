@@ -215,6 +215,11 @@ public sealed class SpellsDomain : ITalesDomain
             throw new ScriptRefusedException(refusal);
         }
 
+        if (bypass && CharacterRules.SpellProblem(campaign.Rules, character, spell) is not null)
+        {
+            character.RetainedSpells = true;
+        }
+
         if (!character.Spells.Contains(spell))
         {
             character.Spells.Add(spell);

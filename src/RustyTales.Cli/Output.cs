@@ -1342,7 +1342,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 } : null,
                 next_level_experience = character.NextLevelExperience(rules),
                 level_waiting = character.LevelWaiting(rules),
-                class_progress = !rules.ExperienceSplit ? null : character.ClassProgress().Select(progress => new { @class = progress.Class.QualifiedId, experience = progress.Experience, next_level_experience = progress.Next }),
+                class_progress = !rules.ExperienceSplit ? null : character.ClassProgress(rules).Select(progress => new { @class = progress.Class.QualifiedId, experience = progress.Experience, next_level_experience = progress.Next }),
                 spell_slots = character.SpellSlots().Select(entry => new { @class = entry.Class.QualifiedId, slots = entry.Slots }),
                 stats = stats.Select(stat => new { id = stat.Id, name = stat.Name, kind = stat.Kind, value = stat.Value is Value value ? ValueJson(value) : null, problem = stat.Problem }),
                 tracks = tracks.Select(track => new { id = track.Track.Id, name = track.Track.Name, current = track.Current, max = track.Max, problem = track.Problem }),
@@ -1363,7 +1363,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         }
 
         string next = rules.ExperienceSplit
-            ? string.Join(", ", character.ClassProgress().Select(progress => $"{progress.Class.Name} {N(progress.Experience)}" + (progress.Next is decimal needed ? $" of {N(needed)}" : " (highest level)")))
+            ? string.Join(", ", character.ClassProgress(rules).Select(progress => $"{progress.Class.Name} {N(progress.Experience)}" + (progress.Next is decimal needed ? $" of {N(needed)}" : " (highest level)")))
             : character.NextLevelExperience(rules) is decimal needed ? $"next level at {needed}" : "highest level";
         string total = multiclass ? $"level {character.Level}, " : "";
         // A ruleset without races or classes leaves them out; without classes there are no levels to count either.

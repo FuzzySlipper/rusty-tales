@@ -1,7 +1,9 @@
 using System.Text;
+using System.Text.Json;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
@@ -162,6 +164,332 @@ public sealed class AdvancementHooksAndCurvesTests
         Assert.Equal(2, changedAria.Level);
         Assert.Equal(0m, changedAria.Maps["adv"]["stale_defense"]);
         Assert.Equal(1m, changedAria.Maps["adv"]["rebuilt_after_reclass"]);
+    }
+
+    [Fact]
+    public void ReviewFixes_Round9095_CoverAllAdvancementEdgeCases()
+    {
+        using TempModules scratch = new();
+        WriteAdvancementFixture(scratch);
+        // Add an equip_when item, a learned spell, and a level-3 feat-choice class to test R12002-1..R12002-8:
+        string rulesDir = Path.Combine(scratch.Root, "adv-rules");
+        string campDir = Path.Combine(scratch.Root, "adv-camp");
+
+        File.WriteAllText(Path.Combine(rulesDir, "extra.json"), """
+            [
+              {
+                "type": "item",
+                "id": "heavy_charm",
+                "name": "Heavy Charm",
+                "kind": "misc",
+                "weight": 1,
+                "cost": 10,
+                "currency": "gold",
+                "equip_when": "self.str >= 15"
+              },
+              {
+                "type": "spell",
+                "id": "spark",
+                "name": "Spark",
+                "lists": { "mage": 1 },
+                "range": "touch",
+                "duration": "instant",
+                "area": "1 creature",
+                "casting_time": "1 action",
+                "description": "A tiny spark.",
+                "field": { "target": "self", "text": "A spark flares." }
+              },
+              {
+                "type": "feature",
+                "id": "quick_step",
+                "name": "Quick Step",
+                "kind": "choice_feat"
+              },
+              {
+                "type": "class",
+                "id": "chosen_knight",
+                "name": "Chosen Knight",
+                "levels": [
+                  { "xp": 0, "hp": "10" },
+                  { "xp": 100, "hp": "8" },
+                  { "xp": 200, "hp": "8", "grants": [{ "kind": "choice_feat", "count": 1 }] }
+                ]
+              },
+              {
+                "type": "class",
+                "id": "picky_adept",
+                "name": "Picky Adept",
+                "levels": [
+                  { "xp": 0, "hp": "6", "grants": [{ "kind": "choice_feat", "count": 1 }] },
+                  { "xp": 100, "hp": "6" }
+                ]
+              },
+              {
+                "type": "action",
+                "id": "bonk",
+                "name": "Bonk",
+                "cost": { "act": 1 },
+                "target": "enemy",
+                "always": [{ "op": "damage", "track": "hp", "to": "target", "amount": "50" }]
+              },
+              {
+                "type": "action",
+                "id": "idle",
+                "name": "Idle",
+                "cost": { "act": 1 },
+                "target": "self",
+                "always": []
+              },
+              {
+                "type": "monster",
+                "id": "slime",
+                "name": "Slime",
+                "xp": 200,
+                "tracks": { "hp": "10" },
+                "actions": [{ "action": "idle" }]
+              },
+              {
+                "type": "combat",
+                "id": "standard",
+                "name": "Standard",
+                "track": "hp",
+                "round_seconds": 6,
+                "initiative_by": "creature",
+                "initiative": "10",
+                "initiative_order": "highest-first",
+                "initiative_each": "combat",
+                "budget": [{ "id": "act", "per_turn": 1 }],
+                "defeated": "self.hp <= 0",
+                "actions": [{ "action": "bonk" }, { "action": "idle" }]
+              }
+            ]
+            """);
+
+        // Update adv.ts to also exercise learn_spell on level-up (R12002-1), malformed JSON & fractional XP (R12002-7),
+        // combat source tracking (R12002-8), and targeted advance_levels with ignore_training (R12002-6):
+        File.AppendAllText(Path.Combine(campDir, "scripts", "adv.ts"), """
+
+            command("test-targeted-advance", () => {
+              op({ op: "advance_levels", member: "borin", ignore_training: true });
+            });
+
+            command("learn-on-level", () => {
+              op({ op: "learn_spell", member: "aria", spell: "adv-rules:spark", bypass_checks: true });
+            });
+
+            command("award-fractional", () => {
+              op({ op: "award_xp", amount: 25, source: "fractional" });
+            });
+
+            command("award-malformed", () => {
+              op({ op: "award_xp", amount: 100, source: "malformed" });
+            });
+            """);
+
+        // Replace xp_distribute hook in adv.ts to test fractional shares, malformed JSON fallback, and combat source:
+        string tsPath = Path.Combine(campDir, "scripts", "adv.ts");
+        string ts = File.ReadAllText(tsPath);
+        ts = ts.Replace(
+            """hook("progression.xp_distribute", (q) => {""",
+            """
+            hook("progression.xp_distribute", (q) => {
+              if (q.source === "malformed") {
+                return "{not valid json";
+              }
+              if (q.source === "fractional") {
+                return JSON.stringify([12.5, 12.5, 0]);
+              }
+              if (q.source !== "combat") {
+                return null;
+              }
+            """);
+        // Also learn spark spell at level 2 of mage in advancement.level_up (R12002-1):
+        ts = ts.Replace(
+            """const entry = `${e.character_id}:${e.level}`;""",
+            """
+            const entry = `${e.character_id}:${e.level}:${e.trained ? "T" : "F"}`;
+            if (e.class === "adv-rules:mage" && e.level === 2) {
+              op({ op: "learn_spell", member: e.character_id, spell: "adv-rules:spark" });
+            }
+            """);
+        File.WriteAllText(tsPath, ts);
+
+        // Add a wandering-encounter arena and teleport event to campaign.json for actual wandering fight completion (R12002-8):
+        string campJsonPath = Path.Combine(campDir, "campaign.json");
+        string campJson = File.ReadAllText(campJsonPath);
+        campJson = campJson.TrimEnd();
+        campJson = campJson[..^1] + """
+            ,
+              {
+                "type": "encounter",
+                "id": "slime_enc",
+                "name": "Slime",
+                "monsters": [{ "monster": "adv-rules:slime", "count": 1 }]
+              },
+              {
+                "type": "area",
+                "id": "wilds",
+                "name": "Wilds",
+                "map": [
+                  "+--+--+",
+                  "|     |",
+                  "+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "wandering": {
+                  "combat": "adv-rules:standard",
+                  "chance": 1,
+                  "encounters": [{ "encounter": "slime_enc", "weight": 1 }]
+                }
+              },
+              {
+                "type": "event",
+                "id": "go_wilds",
+                "kind": "teleport",
+                "area": "wilds",
+                "entry": "start"
+              }
+            ]
+            """;
+        File.WriteAllText(campJsonPath, campJson);
+        File.AppendAllText(Path.Combine(campDir, "scripts", "adv.ts"), """
+
+            command("go-wilds", () => {
+              op({ op: "run_event", event: "adv-camp:go_wilds" });
+            });
+            """);
+
+        foreach (string dir in new[] { rulesDir, campDir })
+        {
+            using StringWriter sw = new();
+            Assert.True(TalesCli.Run(["module", "validate", dir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 42));
+        runner.Begin(DeterministicRandom.Shared);
+
+        // R12002-7a: Fractional shares [12.5, 12.5, 0] are preserved without flooring!
+        runner.Execute("award-fractional", DeterministicRandom.Shared);
+        Assert.Equal(12.5m, runner.State.Party[0].Experience);
+        Assert.Equal(12.5m, runner.State.Party[1].Experience);
+        Assert.Equal(0m, runner.State.Party[2].Experience);
+
+        // R12002-7b: Malformed JSON from xp_distribute falls back to default split cleanly without throwing!
+        IReadOnlyList<PlayFact> malformedFacts = runner.Execute("award-malformed", DeterministicRandom.Shared);
+        Assert.DoesNotContain(malformedFacts, f => f is RefusedFact);
+        // 2 survivors (Aria, Borin) split 100 -> +50 each -> 62.5 each!
+        Assert.Equal(62.5m, runner.State.Party[0].Experience);
+        Assert.Equal(62.5m, runner.State.Party[1].Experience);
+
+        // R12002-6: Targeted advance_levels with ignore_training advances ALL due levels (not just 1) and emits trained=false!
+        runner.State.Party[1].Experience = 600m; // levels 2 (100), 3 (300), 4 (550) -> 3 levels!
+        IReadOnlyList<PlayFact> targetedFacts = runner.Execute("test-targeted-advance", DeterministicRandom.Shared);
+        Assert.DoesNotContain(targetedFacts, f => f is RefusedFact);
+        Assert.Equal(4, runner.State.Party[1].Level);
+        string logAfterTargeted = string.Join("\n", runner.Execute("show-log", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("borin:2:F,borin:3:F,borin:4:F", logAfterTargeted, StringComparison.Ordinal);
+
+        // R12002-2 & R12002-5: Equip heavy_charm (equip_when self.str >= 15) on Aria (str 17 after levelling to 6),
+        // teach a spell via learn_spell, change_class -> mage (class_changed caps str to 14):
+        // heavy_charm MUST be unequipped into pack and the saved character MUST reload cleanly!
+        runner.State.Party[0].Experience = 1100m;
+        runner.Execute("level 1", DeterministicRandom.Shared);
+        Assert.Equal(6, runner.State.Party[0].Level);
+        Assert.Equal(17m, runner.State.Party[0].Attributes["str"]);
+        Definition heavyCharm = rules.Find(DefinitionTypes.Item, "adv-rules:heavy_charm", out _)!;
+        runner.State.Party[0].Equipment.Add(ItemCopy.Default(heavyCharm));
+        runner.Execute("learn-on-level", DeterministicRandom.Shared);
+        Assert.Contains(runner.State.Party[0].Spells, s => s.Id == "spark");
+
+        // R12002-5c: Target class picky_adept requires a level-1 feat choice -> refuses cleanly without mutating Aria!
+        IReadOnlyList<PlayFact> pickyRefused = runner.Execute("change_class 1 picky_adept", DeterministicRandom.Shared);
+        Assert.Contains(pickyRefused, f => f is RefusedFact);
+        Assert.Equal("adv-rules:warrior", runner.State.Party[0].Class!.QualifiedId);
+
+        // Now change to mage -> class_changed lowers Str 17 -> 14 -> heavy_charm unequipped into pack!
+        IReadOnlyList<PlayFact> changeOk = runner.Execute("change_class 1 mage", DeterministicRandom.Shared);
+        Assert.DoesNotContain(changeOk, f => f is RefusedFact);
+        Assert.DoesNotContain(runner.State.Party[0].Equipment.Copies, c => c.Item.Id == "heavy_charm");
+        Assert.Contains(runner.State.Inventory.Copies, c => c.Item.Id == "heavy_charm");
+
+        // R12002-1: Level up Aria as mage to level 2 -> advancement.level_up grants spark spell via learn_spell, persists on save/load!
+        runner.State.Party[0].Spells.Clear();
+        runner.State.Party[0].Experience = 200m;
+        runner.Execute("level 1", DeterministicRandom.Shared);
+        Assert.Contains(runner.State.Party[0].Spells, s => s.Id == "spark");
+
+        string savedJson = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> loadProblems = [];
+        CampaignState? reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "r9095.json", set, loadProblems);
+        Assert.True(reloadedState is not null, string.Join(Environment.NewLine, loadProblems));
+        Assert.Contains(reloadedState!.Party[0].Spells, s => s.Id == "spark");
+        Assert.DoesNotContain(reloadedState.Party[0].Equipment.Copies, c => c.Item.Id == "heavy_charm");
+
+        // R12002-3: Refused multi-level pass (level 1 -> 2 -> 3 where level 3 requires a feat choice)
+        // MUST NOT fire level-2 advancement.level_up handler or leak rank/skill/script-state!
+        Definition chosenKnight = rules.Find(DefinitionTypes.Class, "adv-rules:chosen_knight", out _)!;
+        runner.State.Party[2].Levels.Clear();
+        runner.State.Party[2].Levels.Add(new LevelTaken(chosenKnight, 10m, []));
+        runner.State.Party[2].Experience = 250m;
+        runner.State.Party[2].Maps.Clear();
+        decimal rankBefore = KeyedState.GetMapValue(rules, runner.State, "character:cinder", "adv", "rank");
+        IReadOnlyList<PlayFact> missingChoice = runner.Execute("level 3", DeterministicRandom.Shared);
+        Assert.Contains(missingChoice, f => f is RefusedFact);
+        Assert.Equal(1, runner.State.Party[2].Level);
+        Assert.Equal(rankBefore, KeyedState.GetMapValue(rules, runner.State, "character:cinder", "adv", "rank"));
+
+        // Retry with --feature quick_step -> advances 1 -> 2 -> 3 cleanly, rank incremented exactly TWICE (not three times)!
+        IReadOnlyList<PlayFact> withChoice = runner.Execute("level 3 --feature adv-rules:quick_step", DeterministicRandom.Shared);
+        Assert.DoesNotContain(withChoice, f => f is RefusedFact);
+        Assert.Equal(3, runner.State.Party[2].Level);
+        Assert.Equal(rankBefore + 2m, KeyedState.GetMapValue(rules, runner.State, "character:cinder", "adv", "rank"));
+
+        // R12002-4: Importing a level-6 character into same ruleset with AllowHigherLevel=true preserves all 6 levels!
+        runner.State.Party[1].Experience = 1100m;
+        runner.Execute("level 2", DeterministicRandom.Shared);
+        Assert.Equal(6, runner.State.Party[1].Level);
+        string lv6Json = CharacterFile.ToJson(runner.State.Party[1]);
+        using JsonDocument lv6Doc = JsonDocument.Parse(lv6Json);
+        CharacterImportResult imported = CharacterImport.Import(
+            lv6Doc.RootElement,
+            "lv6.json",
+            set,
+            campaign,
+            new CharacterImportPolicy(AllowHigherLevel: true, MaxLevel: 20));
+        Assert.True(imported.Character is not null, string.Join(Environment.NewLine, imported.Problems));
+        Assert.Equal(6, imported.Character!.Level);
+
+        // R12002-8: Actual wandering encounter fight (triggered by stepping in `wilds`) with Cinder at 0 HP
+        // reports source == "combat" to progression.xp_distribute (2 survivors split 200 + 1*50 bonus = +150 each, Cinder +0)!
+        runner.State.Party[2].Tracks["hp"].Current = 0m;
+        decimal ariaXpBefore = runner.State.Party[0].Experience;
+        decimal borinXpBefore = runner.State.Party[1].Experience;
+        decimal cinderXpBefore = runner.State.Party[2].Experience;
+        runner.Execute("go-wilds", DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> stepFacts = runner.Execute("east", DeterministicRandom.Shared);
+        if (runner.Fights.ObserveCombat(DeterministicRandom.Shared) is CombatObservation obs)
+        {
+            CombatActionChoice bonk = obs.PendingDecision!.Actions.Single(a => a.Name == "Bonk");
+            CampaignCombatCommandResult bonkRes = runner.Fights.SubmitCombat(
+                new CombatCommand.UseAction(obs.ActiveActorId!, bonk.Id, [bonk.Targets.Single().Id], null),
+                DeterministicRandom.Shared);
+            Assert.True(bonkRes.Accepted, bonkRes.Reason);
+            Assert.Equal(CombatPhase.Ended, bonkRes.Observation.Phase);
+        }
+        else
+        {
+            Assert.Contains(stepFacts, f => f is ExperienceFact);
+        }
+
+        // Hook saw q.source === "combat" with 2 survivors + 1 non-survivor -> floor(200/2) + 50 = 150 each, 0 to Cinder!
+        Assert.Equal(ariaXpBefore + 150m, runner.State.Party[0].Experience);
+        Assert.Equal(borinXpBefore + 150m, runner.State.Party[1].Experience);
+        Assert.Equal(cinderXpBefore, runner.State.Party[2].Experience);
     }
 
     private static string RepoRoot

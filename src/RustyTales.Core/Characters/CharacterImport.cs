@@ -462,19 +462,19 @@ public static class CharacterImport
                 : $"Scaled character from level {sourceLevelCount} down to level 1 (campaign starts imported characters at level 1).");
         }
 
-        // Also clamp per-class level counts to the target class's defined level table.
+        // Also clamp per-class level counts to the target class's effective level cap (honoring xp_formula/max_level continuation, R12002-4).
         Dictionary<Definition, int> classCounts = [];
         List<(Definition? Class, decimal Gain, List<string> RawFeatures, List<string> RawBoosts)> keptLevels = [];
         foreach (var entry in parsedLevels)
         {
             if (entry.Class is Definition cls)
             {
-                int maxForClass = cls.Json.GetProperty("levels").GetArrayLength();
+                int? maxForClass = CharacterRules.ClassMaxLevel(rules, cls);
                 int nextCount = classCounts.GetValueOrDefault(cls) + 1;
-                if (nextCount > maxForClass)
+                if (maxForClass is int cap && nextCount > cap)
                 {
                     UndoLevelBoosts(rules, character, entry.RawBoosts);
-                    log.Add($"Trimmed excess level in '{cls.Name}' (target ruleset defines {maxForClass} levels).");
+                    log.Add($"Trimmed excess level in '{cls.Name}' (target ruleset caps '{cls.Name}' at level {cap}).");
                     continue;
                 }
 
@@ -658,21 +658,14 @@ public static class CharacterImport
             return 0;
         }
 
-        if (rules.ExperienceByCharacter && rules.Advancement is Definition advancement)
+        if (rules.ExperienceByCharacter && rules.Advancement is not null)
         {
-            JsonElement levels = advancement.Json.GetProperty("levels");
-            int idx = Math.Min(character.Level - 1, levels.GetArrayLength() - 1);
-            return levels[idx].GetDecimal();
+            return CharacterRules.CharacterLevelExperience(rules, character, character.Level);
         }
 
         if (character.Class is Definition cls)
         {
-            JsonElement levels = cls.Json.GetProperty("levels");
-            int idx = Math.Min(character.Level - 1, levels.GetArrayLength() - 1);
-            if (levels[idx].TryGetProperty("xp", out JsonElement xpEl))
-            {
-                return xpEl.GetDecimal();
-            }
+            return CharacterRules.ClassLevelExperience(rules, character, cls, character.Level);
         }
 
         return 0;
