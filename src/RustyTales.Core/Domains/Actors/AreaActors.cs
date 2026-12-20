@@ -335,7 +335,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             ? ownerEl.GetString()![8..]
             : null;
 
-        IReadOnlyList<string> effectiveTags = ResolveActorTags(effectiveArea, homeArea, actor, id);
+        IReadOnlyList<string> effectiveTags = ResolveActorTags(homeArea, actor, id);
 
         return new ActiveActor(
             id,
@@ -363,16 +363,53 @@ public sealed partial class AreaActors(CampaignRunner runner)
             Tags: effectiveTags);
     }
 
-    private IReadOnlyList<string> ResolveActorTags(Definition area, Definition? homeArea, JsonElement actorJson, string actorId)
+    private Definition CanonicalTagArea(Definition area, string actorId)
     {
-        if (Places.TagsOf(area, actorId) is HashSet<string> runtimeTags)
+        if (area.Json.TryGetProperty("actors", out JsonElement localActors) && localActors.ValueKind == JsonValueKind.Array)
         {
-            return runtimeTags.Order(StringComparer.Ordinal).ToList();
+            foreach (JsonElement actor in localActors.EnumerateArray())
+            {
+                if (string.Equals(actor.GetProperty("id").GetString(), actorId, StringComparison.Ordinal))
+                {
+                    return area;
+                }
+            }
         }
 
-        if (homeArea is not null && homeArea != area && Places.TagsOf(homeArea, actorId) is HashSet<string> homeRuntimeTags)
+        if (IncomingByArea().TryGetValue(area.QualifiedId, out List<(Definition HomeArea, int ActorIndex)>? incoming))
         {
-            return homeRuntimeTags.Order(StringComparer.Ordinal).ToList();
+            foreach ((Definition homeArea, int actorIndex) in incoming)
+            {
+                JsonElement actor = homeArea.Json.GetProperty("actors")[actorIndex];
+                if (string.Equals(actor.GetProperty("id").GetString(), actorId, StringComparison.Ordinal))
+                {
+                    return homeArea;
+                }
+            }
+        }
+
+        foreach (Definition candidate in runner.Rules.OfType(DefinitionTypes.Area))
+        {
+            if (candidate.Json.TryGetProperty("actors", out JsonElement actors) && actors.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement actor in actors.EnumerateArray())
+                {
+                    if (string.Equals(actor.GetProperty("id").GetString(), actorId, StringComparison.Ordinal))
+                    {
+                        return candidate;
+                    }
+                }
+            }
+        }
+
+        return area;
+    }
+
+    private IReadOnlyList<string> ResolveActorTags(Definition homeArea, JsonElement actorJson, string actorId)
+    {
+        if (Places.TagsOf(homeArea, actorId) is HashSet<string> runtimeTags)
+        {
+            return runtimeTags.Order(StringComparer.Ordinal).ToList();
         }
 
         if (actorJson.TryGetProperty("tags", out JsonElement tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
@@ -390,18 +427,19 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
     internal IReadOnlyList<string> TagsOf(Definition area, string actorId)
     {
-        if (Places.TagsOf(area, actorId) is HashSet<string> runtimeTags)
+        Definition canonical = CanonicalTagArea(area, actorId);
+        if (Places.TagsOf(canonical, actorId) is HashSet<string> runtimeTags)
         {
             return runtimeTags.Order(StringComparer.Ordinal).ToList();
         }
 
-        if (area.Json.TryGetProperty("actors", out JsonElement actors) && actors.ValueKind == JsonValueKind.Array)
+        if (canonical.Json.TryGetProperty("actors", out JsonElement actors) && actors.ValueKind == JsonValueKind.Array)
         {
             foreach (JsonElement actor in actors.EnumerateArray())
             {
                 if (string.Equals(actor.GetProperty("id").GetString(), actorId, StringComparison.Ordinal))
                 {
-                    return ResolveActorTags(area, area, actor, actorId);
+                    return ResolveActorTags(canonical, actor, actorId);
                 }
             }
         }
@@ -1586,7 +1624,8 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
         if (!string.IsNullOrWhiteSpace(addTag) || !string.IsNullOrWhiteSpace(removeTag))
         {
-            HashSet<string> nextTags = new(TagsOf(area, actorId), StringComparer.Ordinal);
+            Definition tagArea = CanonicalTagArea(area, actorId);
+            HashSet<string> nextTags = new(TagsOf(tagArea, actorId), StringComparer.Ordinal);
             if (!string.IsNullOrWhiteSpace(addTag))
             {
                 nextTags.Add(addTag.Trim());
@@ -1597,7 +1636,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 nextTags.Remove(removeTag.Trim());
             }
 
-            Places.SetTags(area, actorId, nextTags);
+            Places.SetTags(tagArea, actorId, nextTags);
         }
 
         if (behaviorState is not null)

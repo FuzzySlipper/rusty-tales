@@ -774,12 +774,6 @@ public sealed class TalesDebugModule : IDebugCommandModule
         }
 
         _session.Open(choice.Bundle, parsedSeed, skipTitleScreen: true);
-        if (_session.Screen is Screen.Play or Screen.Combat && _session.Campaign is Definition alreadyOpen)
-        {
-            PublishAndSyncTurn();
-            return DebugCommandResult.Success($"Started {alreadyOpen.Name} (seed {parsedSeed}) at {_session.Runner!.State.Area.Id} [{_session.Runner.State.X}, {_session.Runner.State.Y}] facing {Facings.Name(_session.Runner.State.Facing)}.");
-        }
-
         if (_session.Screen != Screen.Party || _session.Rules is not RuleSet rules || _session.Campaign is not Definition openCampaign)
         {
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, string.Join(" ", _session.Notes));

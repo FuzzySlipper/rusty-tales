@@ -313,12 +313,53 @@ public sealed class NonRpgErgonomicsAndTagsTests
                 && v["available"]!.GetValue<bool>());
 
             // R11987-4: `tales.start` quickstart succeeds on a 0..0 campaign without rolling characters.
+            // R11987-8: calling `tales.start` for an offered campaign that fails to load while already in Play fails with diagnostics instead of echoing success on the prior session.
+            scratch.Manifest("other-rules", """
+                {
+                  "format": 1,
+                  "id": "other-rules",
+                  "kind": "ruleset",
+                  "version": "0.1.0",
+                  "title": "Other Rules",
+                  "requires": [],
+                  "provenance": "Test."
+                }
+                """);
+            scratch.Write(Path.Combine("other-rules", "vars.json"), """
+                [
+                  { "type": "variable", "id": "flag", "value_type": "boolean", "initial": "false" }
+                ]
+                """);
+            scratch.Manifest("broken-camp", """
+                {
+                  "format": 1,
+                  "id": "broken-camp",
+                  "kind": "campaign",
+                  "version": "0.1.0",
+                  "title": "Broken Campaign",
+                  "requires": [
+                    { "id": "other-rules", "version": ">=0.1.0" },
+                    { "id": "tiny-art", "version": ">=0.1.0" }
+                  ],
+                  "provenance": "Test."
+                }
+                """);
+            scratch.Write(Path.Combine("broken-camp", "world.json"), """
+                [
+                  { "type": "area", "id": "room", "name": "Room", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
+                  { "type": "campaign", "id": "broken", "name": "Broken", "start": { "area": "room", "entry": "start" } }
+                ]
+                """);
+            string brokenPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "broken-camp"), scratch);
+
+            // Omit other-rules from the library so broken-camp is listed by manifest but fails to load on Open.
             GameSession quickSession = new(new ModuleLibrary(
                 _ =>
                 [
                     ProductContentBundle.OpenContainer(engine.Content, rulesPak),
                     ProductContentBundle.OpenContainer(engine.Content, artPak),
                     ProductContentBundle.OpenContainer(engine.Content, campPak),
+                    ProductContentBundle.OpenContainer(engine.Content, brokenPak),
                 ],
                 domains: BuiltIn));
             TalesDebugModule debug = new(quickSession, engine, () => { });
@@ -326,6 +367,10 @@ public sealed class NonRpgErgonomicsAndTagsTests
             Assert.True(quickResult.Succeeded, quickResult.Message);
             Assert.Equal(Screen.Play, quickSession.Screen);
             Assert.Empty(quickSession.Party);
+
+            var brokenResult = debug.Start("broken-camp", "99");
+            Assert.False(brokenResult.Succeeded, $"Expected broken campaign quickstart to fail, got: {brokenResult.Message}");
+            Assert.Contains("other-rules", brokenResult.Message, StringComparison.OrdinalIgnoreCase);
         });
     }
 
@@ -716,7 +761,8 @@ public sealed class NonRpgErgonomicsAndTagsTests
             """);
         scratch.Write(Path.Combine("vis-rules", "core.json"), """
             [
-              { "type": "variable", "id": "hailed", "value_type": "number", "initial": "0" }
+              { "type": "variable", "id": "hailed", "value_type": "number", "initial": "0" },
+              { "type": "variable", "id": "visiting", "value_type": "boolean", "initial": "true" }
             ]
             """);
 
@@ -731,8 +777,27 @@ public sealed class NonRpgErgonomicsAndTagsTests
                 { "id": "vis-rules", "version": ">=0.1.0" },
                 { "id": "tiny-art", "version": ">=0.1.0" }
               ],
-              "provenance": "Test."
+              "provenance": "Test.",
+              "scripts": {
+                "files": ["scripts/main.ts"]
+              }
             }
+            """);
+        scratch.Write(Path.Combine("vis-camp", "scripts", "main.ts"), """
+            command("deliver-in-b", () => {
+              op({ op: "set_actor_state", area: "vis-camp:area_b", actor: "courier", add_tag: "delivered", remove_tag: "messenger" });
+              say("delivered-in-b");
+            });
+
+            command("send-home", () => {
+              op({ op: "apply", do: { op: "set_variable", variable: "vis-rules:visiting", value: "false" } });
+              say("sent-home");
+            });
+
+            command("send-back-to-b", () => {
+              op({ op: "apply", do: { op: "set_variable", variable: "vis-rules:visiting", value: "true" } });
+              say("sent-back-to-b");
+            });
             """);
         scratch.Write(Path.Combine("vis-camp", "world.json"), """
             [
@@ -755,7 +820,7 @@ public sealed class NonRpgErgonomicsAndTagsTests
                     "movement": "script",
                     "tags": ["messenger"],
                     "schedule": [
-                      { "when": "true", "area": "area_b", "at": [1, 0], "movement": "still" }
+                      { "when": "campaign.var.visiting", "area": "area_b", "at": [1, 0], "movement": "still" }
                     ]
                   }
                 ]
@@ -791,11 +856,15 @@ public sealed class NonRpgErgonomicsAndTagsTests
             """);
 
         string campDir = Path.Combine(scratch.Root, "vis-camp");
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", campDir, "--json");
+        Assert.True(valCode == 0, valOut);
         ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
         Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
 
         RuleSet rules = set.Rules!;
         Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        Definition areaA = rules.Find(DefinitionTypes.Area, "vis-camp:area_a", out _)!;
+        Definition areaB = rules.Find(DefinitionTypes.Area, "vis-camp:area_b", out _)!;
         CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, [], seed: 1));
         runner.Begin(DeterministicRandom.Shared);
 
@@ -811,6 +880,37 @@ public sealed class NonRpgErgonomicsAndTagsTests
 
         IReadOnlyList<PlayFact> hailByName = runner.Execute("hail Herald", DeterministicRandom.Shared);
         Assert.Contains(hailByName, f => f.Describe().Contains("The visiting herald salutes you.", StringComparison.Ordinal));
+
+        // R11987-7: Mutate tag during visit in B, return courier home to A, save & reload, and revisit B -> single canonical tag set survives everywhere.
+        runner.Execute("deliver-in-b", DeterministicRandom.Shared);
+        ActiveActor deliveredInB = Assert.Single(runner.Actors.InArea(areaB));
+        Assert.Equal(["delivered"], deliveredInB.Tags);
+
+        runner.Execute("send-home", DeterministicRandom.Shared);
+        ActiveActor atHome = Assert.Single(runner.Actors.InArea(areaA));
+        Assert.Equal("courier", atHome.Id);
+        Assert.Equal(["delivered"], atHome.Tags);
+        ResolvedEntity? resolvedHome = StimulusEngine.Resolve(runner, EntityPlace.AreaActor("vis-camp:area_a", "courier"));
+        Assert.NotNull(resolvedHome);
+        Assert.Contains("delivered", resolvedHome!.Tags);
+        Assert.DoesNotContain("messenger", resolvedHome.Tags);
+
+        string savedJson = SaveFile.ToJson(runner.State, set);
+        List<RustyTales.Kernel.Modules.ModuleDiagnostic> loadProblems = [];
+        CampaignState? reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "vis.json", set, loadProblems);
+        Assert.Empty(loadProblems);
+        Assert.NotNull(reloaded);
+        CampaignRunner reloadedRunner = new(rules, reloaded!);
+        ActiveActor atHomeReloaded = Assert.Single(reloadedRunner.Actors.InArea(areaA));
+        Assert.Equal(["delivered"], atHomeReloaded.Tags);
+
+        reloadedRunner.Execute("send-back-to-b", DeterministicRandom.Shared);
+        ActiveActor backInB = Assert.Single(reloadedRunner.Actors.InArea(areaB));
+        Assert.Equal(["delivered"], backInB.Tags);
+        ResolvedEntity? resolvedBackInB = StimulusEngine.Resolve(reloadedRunner, EntityPlace.AreaActor("vis-camp:area_b", "courier"));
+        Assert.NotNull(resolvedBackInB);
+        Assert.Contains("delivered", resolvedBackInB!.Tags);
+        Assert.DoesNotContain("messenger", resolvedBackInB.Tags);
     }
 
     [Fact]
