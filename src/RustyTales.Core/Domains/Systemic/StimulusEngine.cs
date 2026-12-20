@@ -1247,6 +1247,82 @@ public static class StimulusEngine
 
     public static string TileKey(string areaQualifiedId, int x, int y) => $"{areaQualifiedId}@{x},{y}";
 
+    /// <summary>
+    /// Reads an area object's state without mutating <see cref="CampaignState"/> (never inserts into
+    /// <c>state.Features.ObjectStates</c> and never suppresses later <see cref="InitializeAreaConditions"/>).
+    /// When the object has not yet been visited, builds a transient in-memory view populated with authored
+    /// <c>items</c> and authored starting <c>conditions</c> for accurate dry-run inspection.
+    /// </summary>
+    internal static WorldObjectState PeekObjectState(CampaignState state, Definition area, string objectId, JsonElement objJson, RuleSet rules)
+    {
+        string key = ObjectKey(area.QualifiedId, objectId);
+        if (state.Features.ObjectStates.TryGetValue(key, out WorldObjectState? existing))
+        {
+            if (existing.Contents is not null
+                || !objJson.TryGetProperty("items", out JsonElement existingItemsEl)
+                || existingItemsEl.ValueKind != JsonValueKind.Array)
+            {
+                return existing;
+            }
+
+            WorldObjectState view = new()
+            {
+                Removed = existing.Removed,
+                Lit = existing.Lit,
+                X = existing.X,
+                Y = existing.Y,
+                TransformedTo = existing.TransformedTo,
+                Contents = ReadInitialObjectItems(area, existingItemsEl, rules),
+            };
+            foreach (KeyValuePair<string, string> kv in existing.Values)
+            {
+                view.Values[kv.Key] = kv.Value;
+            }
+
+            foreach (ActiveCondition entry in existing.ActiveConditions.Entries)
+            {
+                view.ActiveConditions.Apply(entry.Condition, entry.Expiry, entry.Values, entry.NextEmitGameMs, replaceExpiry: true);
+            }
+
+            return view;
+        }
+
+        WorldObjectState transient = new();
+        if (objJson.TryGetProperty("items", out JsonElement itemsEl) && itemsEl.ValueKind == JsonValueKind.Array)
+        {
+            transient.Contents = ReadInitialObjectItems(area, itemsEl, rules);
+        }
+
+        if (objJson.TryGetProperty("conditions", out JsonElement condsEl) && condsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement cEl in condsEl.EnumerateArray())
+            {
+                if (cEl.ValueKind == JsonValueKind.String
+                    && rules.Find(DefinitionTypes.Condition, cEl.GetString()!, out _, area.Module) is Definition cond)
+                {
+                    transient.ActiveConditions.Apply(cond, ConditionExpiry.Permanent);
+                }
+            }
+        }
+
+        return transient;
+    }
+
+    private static List<ItemCopy> ReadInitialObjectItems(Definition area, JsonElement itemsEl, RuleSet rules)
+    {
+        List<ItemCopy> initial = [];
+        foreach (JsonElement el in itemsEl.EnumerateArray())
+        {
+            if (el.ValueKind == JsonValueKind.String
+                && rules.Find(DefinitionTypes.Item, el.GetString()!, out _, area.Module) is Definition itemDef)
+            {
+                initial.Add(ItemCopy.Default(itemDef));
+            }
+        }
+
+        return initial;
+    }
+
     internal static WorldObjectState GetOrCreateObjectState(CampaignState state, Definition area, string objectId, JsonElement objJson, RuleSet rules)
     {
         string key = ObjectKey(area.QualifiedId, objectId);
@@ -2150,7 +2226,7 @@ public static class StimulusEngine
     /// <c>systemic.transmit</c> hooks (passing <paramref name="container"/>'s canonical place as <c>source</c>, matching runtime)
     /// without mutating state or drawing RNG.
     /// </summary>
-    internal static (string Status, string? Detail, List<EntityPlace> AllowedRecipients, List<ExplainTransmissionDecision> Decisions) InspectContentsTransmission(
+    internal static (string Status, string? Detail, List<EntityPlace> AllowedRecipients, List<ExplainTransmissionDecision> Decisions, HashSet<string> ExpandedHolders) InspectContentsTransmission(
         CampaignRunner runner,
         ResolvedEntity container,
         Definition stimulus,
@@ -2158,6 +2234,7 @@ public static class StimulusEngine
     {
         List<EntityPlace> allowedRecipients = [];
         List<ExplainTransmissionDecision> decisions = [];
+        HashSet<string> expandedHolders = new(StringComparer.Ordinal);
         RuleSet rules = runner.Rules;
         CampaignContext readCtx = new(runner, null, []);
         long nowMs = CurrentGameMs(runner);
@@ -2175,6 +2252,7 @@ public static class StimulusEngine
         while (pending.Count > 0)
         {
             ResolvedEntity cur = pending.Dequeue();
+            expandedHolders.Add(cur.Place.Key);
             bool hasContainerMeta = TryGetContainerJson(rules, cur, out JsonElement containerJson, out string? ownerModule);
             foreach (string childKey in rules.Domains.EnumerateTargetChildren(readCtx, cur.Place.Key))
             {
@@ -2192,7 +2270,15 @@ public static class StimulusEngine
                         targetPlaceKey: childKey,
                         useBoundaryPolicy: true,
                         nowMs)
-                    : (true, "transmitted", $"exposed contents of {cur.Name}");
+                    : EvaluateProviderBoundaryTransmissionDryRun(
+                        runner,
+                        readCtx,
+                        cur,
+                        stimulus,
+                        rawAmount,
+                        sourcePlaceKey: container.Place.Key,
+                        targetPlaceKey: childKey,
+                        nowMs);
 
                 decisions.Add(new ExplainTransmissionDecision("contents", cur.Place.Key, childKey, allowed, hopStatus, hopReason));
                 if (!allowed)
@@ -2248,7 +2334,38 @@ public static class StimulusEngine
             }
         }
 
-        return (overallStatus, allowedRecipients.Count > 0 ? null : firstDeniedDetail, allowedRecipients, decisions);
+        return (overallStatus, allowedRecipients.Count > 0 ? null : firstDeniedDetail, allowedRecipients, decisions, expandedHolders);
+    }
+
+    private static (bool Allowed, string Status, string Reason) EvaluateProviderBoundaryTransmissionDryRun(
+        CampaignRunner runner,
+        CampaignContext readCtx,
+        ResolvedEntity parentHolder,
+        Definition stimulus,
+        decimal rawAmount,
+        string sourcePlaceKey,
+        string targetPlaceKey,
+        long nowMs)
+    {
+        bool defaultAllow = ContainerAllowsBoundary(runner.Rules, parentHolder, stimulus);
+        bool allowed = AskTransmitReadOnly(
+            runner,
+            readCtx,
+            stimulus,
+            rawAmount,
+            "contents",
+            parentHolder.Place.Key,
+            parentHolder.Kind,
+            sourcePlaceKey,
+            targetPlaceKey,
+            defaultAllow,
+            nowMs);
+        if (allowed)
+        {
+            return (true, "transmitted", defaultAllow ? $"exposed contents of {parentHolder.Name}" : "allowed by systemic.transmit hook");
+        }
+
+        return (false, defaultAllow ? "hook_denied" : "blocked", defaultAllow ? "denied by systemic.transmit hook" : $"{parentHolder.Name} blocks {stimulus.Id}");
     }
 
     private static (bool Allowed, string Status, string Reason) EvaluateContainerTransmissionDryRun(
@@ -2318,7 +2435,8 @@ public static class StimulusEngine
         Definition stimulus,
         decimal rawAmount,
         EntityPlace targetPlace,
-        EntityPlace? sourcePlace = null)
+        EntityPlace? sourcePlace = null,
+        IReadOnlySet<string>? skipContentsExposureFor = null)
     {
         RuleSet rules = runner.Rules;
         ResolvedEntity? holder = Resolve(runner, targetPlace.Key, allowDice: false);
@@ -2425,10 +2543,11 @@ public static class StimulusEngine
                         if (nextVal >= threshold)
                         {
                             removed.Add(accCond.QualifiedId);
-                            if (caught.TransformTo is string accTr)
+                            if (caught.TransformTo is string accTr && holder.TransformInto is not null)
                             {
                                 transformTo = accTr;
                                 effects.Add($"transform:{accTr}");
+                                break;
                             }
                             else if (caught.AccumulateBecomesRef is string bRef
                                 && rules.Find(DefinitionTypes.Condition, bRef, out _, mat.Module) is Definition bCond)
@@ -2445,6 +2564,11 @@ public static class StimulusEngine
                     }
                     else if (caught.TransformTo is string immediateTrId)
                     {
+                        if (holder.TransformInto is null)
+                        {
+                            continue;
+                        }
+
                         transformTo = immediateTrId;
                         effects.Add($"transform:{immediateTrId}");
                         break;
@@ -2509,7 +2633,8 @@ public static class StimulusEngine
             }
         }
 
-        if (HasContainerChildren(holder))
+        if (HasContainerChildren(holder)
+            && (skipContentsExposureFor is null || !skipContentsExposureFor.Contains(holder.Place.Key)))
         {
             bool defaultAllow = ContainerAllowsExternalContents(rules, holder, stimulus);
             foreach (string childKey in rules.Domains.EnumerateTargetChildren(readCtx, holder.Place.Key))

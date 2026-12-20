@@ -69,6 +69,7 @@ public sealed partial class CampaignRunner
         GridExploration.PlaceAt(_state, area, area.Json.GetProperty("entries").GetProperty(entryName));
         Board.HandleAreaTransition(previousArea, area, _state.X, _state.Y, facts);
         Actors.SnapScheduled(_state.Area);
+        Domains.Systemic.SystemicDomain.InitializeCurrentArea(this);
         if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "spinner"))
         {
             _state.Facing = (Facing)(dice.Roll(1, 4) - 1);

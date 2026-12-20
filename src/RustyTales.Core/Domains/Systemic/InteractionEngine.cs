@@ -1343,7 +1343,9 @@ public static class InteractionEngine
                 continue;
             }
 
-            if (!CheckSpatialConstraintsDryRun(runner, rule.Target, target, out string spatialCode, out string spatialReason))
+            if (rule.IsLoweredInline
+                ? !CheckInlineObjectSpatialDryRun(runner, rule, target, out string spatialCode, out string spatialReason)
+                : !CheckSpatialConstraintsDryRun(runner, rule.Target, target, out spatialCode, out spatialReason))
             {
                 rawEval.Add((rule, false, spatialReason, spatialCode));
                 continue;
@@ -1419,7 +1421,7 @@ public static class InteractionEngine
             {
                 if (string.Equals(to, "contents", StringComparison.Ordinal))
                 {
-                    (string cStatus, string? cDetail, List<EntityPlace> allowedChildren, List<StimulusEngine.ExplainTransmissionDecision> cDecisions) =
+                    (string cStatus, string? cDetail, List<EntityPlace> allowedChildren, List<StimulusEngine.ExplainTransmissionDecision> cDecisions, HashSet<string> expandedHolders) =
                         StimulusEngine.InspectContentsTransmission(runner, target, stim, amount);
                     transmissionStatus = cStatus;
                     if (cDetail is not null)
@@ -1440,10 +1442,20 @@ public static class InteractionEngine
 
                     foreach (EntityPlace childPlace in allowedChildren)
                     {
-                        StimulusEngine.ExplainMaterialOutcome preview = StimulusEngine.PreviewDelivery(runner, stim, amount, childPlace, subject?.Place);
-                        if (cDecisions.Count > 0)
+                        StimulusEngine.ExplainMaterialOutcome preview = StimulusEngine.PreviewDelivery(
+                            runner,
+                            stim,
+                            amount,
+                            childPlace,
+                            subject?.Place,
+                            skipContentsExposureFor: expandedHolders);
+                        List<StimulusEngine.ExplainTransmissionDecision> relevant = cDecisions
+                            .Where(d => string.Equals(d.TargetPlace, childPlace.Key, StringComparison.Ordinal)
+                                || (!d.Allowed && string.Equals(d.BoundaryPlace, childPlace.Key, StringComparison.Ordinal)))
+                            .ToList();
+                        if (relevant.Count > 0)
                         {
-                            preview = preview with { Transmissions = [.. cDecisions, .. preview.Transmissions] };
+                            preview = preview with { Transmissions = [.. relevant, .. preview.Transmissions] };
                         }
 
                         materialOutcomes.Add(preview);
@@ -1640,6 +1652,102 @@ public static class InteractionEngine
         }
 
         return (null, null);
+    }
+
+    /// <summary>
+    /// Applies the exact reach and line-of-sight rules of <see cref="AreaObjects.ActiveObjectsInArea"/>
+    /// to lowered inline object verbs during dry-run explain so explain never reports an inline winner
+    /// that runtime refuses as out of reach or obstructed (R12000-11).
+    /// </summary>
+    private static bool CheckInlineObjectSpatialDryRun(
+        CampaignRunner runner,
+        CompiledInteractionRule rule,
+        ResolvedEntity target,
+        out string code,
+        out string reason)
+    {
+        code = "";
+        reason = "";
+        Definition area = runner.State.Area;
+        if (!string.Equals(rule.Owner.QualifiedId, area.QualifiedId, StringComparison.Ordinal)
+            || !string.Equals(target.AreaId, area.QualifiedId, StringComparison.Ordinal))
+        {
+            code = "area";
+            reason = $"{target.Name} is not in {area.Name}.";
+            return false;
+        }
+
+        if (ContinuousAreaConfig.IsContinuous(area)
+            && ContinuousWorldDomain.Find(runner.State.Domains) is ContinuousPoseState pose)
+        {
+            ContinuousAreaConfig config = ContinuousAreaConfig.Read(area);
+            ContinuousReticleConfig reticle = config.Reticle ?? ContinuousReticleConfig.Default;
+            SpatialVec3 eye = new(pose.X, pose.Y, pose.Z + config.EyeHeight);
+            CampaignContext ctx = new(runner, null, []);
+            WorldTarget wt = runner.Rules.Domains.ResolveTarget(ctx, target.Place.Key)
+                ?? CoreTargetHelpers.WrapResolved(target);
+            if (wt.Position is null)
+            {
+                code = "area";
+                reason = $"{target.Name} has no spatial position in {area.Name}.";
+                return false;
+            }
+
+            double dist3d = ContinuousSpatialTargeting.DistanceToTarget(eye, wt);
+            if (dist3d > reticle.Reach + 1e-6)
+            {
+                code = "reach";
+                reason = string.Create(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    $"{target.Name} is out of reach (distance {dist3d:F2}u, reach {reticle.Reach:0.##}).");
+                return false;
+            }
+
+            if (!ContinuousSpatialTargeting.HasSight(runner, area, eye, wt))
+            {
+                code = "obstruction";
+                reason = $"Line of sight to {target.Name} is obstructed.";
+                return false;
+            }
+
+            return true;
+        }
+
+        if (target.X is not int ox || target.Y is not int oy)
+        {
+            code = "area";
+            reason = $"{target.Name} is not in {area.Name}.";
+            return false;
+        }
+
+        int px = runner.State.X;
+        int py = runner.State.Y;
+        int dist = Math.Abs(ox - px) + Math.Abs(oy - py);
+        if (dist == 0)
+        {
+            return true;
+        }
+
+        if (dist > 1)
+        {
+            code = "reach";
+            reason = $"{target.Name} is out of reach (distance {dist}, reach 1).";
+            return false;
+        }
+
+        AreaMap map = runner.Grid.Map(area);
+        Facing dir = ox > px ? Facing.East
+            : ox < px ? Facing.West
+            : oy > py ? Facing.South
+            : Facing.North;
+        if (runner.Grid.EdgeFor(map, px, py, dir) != Edge.Open)
+        {
+            code = "obstruction";
+            reason = $"A wall or closed barrier blocks access to {target.Name}.";
+            return false;
+        }
+
+        return true;
     }
 
     private static bool CheckSpatialConstraintsDryRun(

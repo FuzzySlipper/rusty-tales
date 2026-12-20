@@ -398,11 +398,9 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
 
         HashSet<string> tags = SystemicDefinitions.ReadTags(placement.Body.Json);
         string condKey = $"body:{areaId}@{body.Id}";
-        if (!campaign.Campaign.Features.ActorConditions.TryGetValue(condKey, out ConditionSet? conds))
-        {
-            conds = new ConditionSet();
-            campaign.Campaign.Features.ActorConditions[condKey] = conds;
-        }
+        ConditionSet conds = campaign.Campaign.Features.ActorConditions.TryGetValue(condKey, out ConditionSet? existingBodyConds)
+            ? existingBodyConds
+            : new ConditionSet();
 
         string placeKey = BodyPlace(areaId, body.Id);
         EntityPlace ep = EntityPlace.Custom(placeKey, areaId: areaId, targetId: body.Id, x: cellX, y: cellY);
@@ -425,7 +423,11 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
             WorldZ = wz,
             CommitConditions = updated =>
             {
-                if (updated.Count == 0)
+                if (updated.Count > 0)
+                {
+                    campaign.Campaign.Features.ActorConditions[condKey] = updated;
+                }
+                else
                 {
                     campaign.Campaign.Features.ActorConditions.Remove(condKey);
                 }

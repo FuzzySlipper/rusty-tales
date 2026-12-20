@@ -337,6 +337,164 @@ public sealed class SharedWorldCompositionProofTests
     }
 
     [Fact]
+    public void ExplainLive_DryRun_InlineSpatial_ColdAreaState_NestedBags_ProviderCorpseHook_And_NonTransformableTile()
+    {
+        using TempModules scratch = new();
+        WriteExplainEdgeCasesFixture(scratch);
+        string rulesDir = Path.Combine(scratch.Root, "edge-rules");
+        string campDir = Path.Combine(scratch.Root, "edge-camp");
+        ValidateModules(scratch.Root, TalesDomains.Default, rulesDir, campDir);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 91))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            runner.Begin(DeterministicRandom.Shared);
+
+            // 1) R12000-11: Inline object verbs enforce AreaObjects reach & obstruction in continuous 3D!
+            //    - Reachable sign (`near_sign`): explain wins & runtime `read near_sign` succeeds.
+            ExplainResult nearSignExplain = InteractionEngine.ExplainLive(runner, "read", null, "near_sign");
+            Assert.NotNull(nearSignExplain.WinnerRuleId);
+            Assert.Null(nearSignExplain.ExclusionReason);
+            IReadOnlyList<PlayFact> nearRead = runner.Execute("read near_sign", DeterministicRandom.Shared);
+            Assert.DoesNotContain(nearRead, f => f is RefusedFact);
+            Assert.Contains("Welcome to the chamber", string.Join("\n", nearRead.Select(f => f.Describe())), StringComparison.Ordinal);
+
+            //    - Wall-blocked sign (`blocked_sign` behind stone divider wall): explain refuses with `obstruction` & runtime refuses!
+            ExplainResult blockedSignExplain = InteractionEngine.ExplainLive(runner, "read", null, "blocked_sign");
+            Assert.Null(blockedSignExplain.WinnerRuleId);
+            Assert.Equal("obstruction", blockedSignExplain.ExclusionReason);
+            Assert.True(blockedSignExplain.Obstructed);
+            IReadOnlyList<PlayFact> blockedRead = runner.Execute("read blocked_sign", DeterministicRandom.Shared);
+            Assert.Contains(blockedRead, f => f is RefusedFact);
+
+            //    - Distant sign (`far_sign` beyond reticle reach): explain refuses with `reach` & runtime refuses!
+            ExplainResult farSignExplain = InteractionEngine.ExplainLive(runner, "read", null, "far_sign");
+            Assert.Null(farSignExplain.WinnerRuleId);
+            Assert.Equal("reach", farSignExplain.ExclusionReason);
+            IReadOnlyList<PlayFact> farRead = runner.Execute("read far_sign", DeterministicRandom.Shared);
+            Assert.Contains(farRead, f => f is RefusedFact);
+
+            // 2) R12000-12: Querying a cold object in an unvisited area via TS `explain_interaction` and `ExplainLive`
+            //    MUST NOT create saved ObjectStates or suppress authored initial conditions when later entering!
+            string preColdSave = SaveFile.ToJson(runner.State, set);
+            Assert.False(runner.State.Features.ObjectStates.ContainsKey("edge-camp:cold_vault@cold_brazier"));
+
+            IReadOnlyList<PlayFact> probeColdFacts = runner.Execute("probe-cold", DeterministicRandom.Shared);
+            Assert.Contains("cold=object:edge-camp:cold_vault@cold_brazier|edge-camp:cold_vault", string.Join("\n", probeColdFacts.Select(f => f.Describe())), StringComparison.Ordinal);
+            Assert.False(runner.State.Features.ObjectStates.ContainsKey("edge-camp:cold_vault@cold_brazier"));
+            string postProbeSave = SaveFile.ToJson(runner.State, set);
+            // The only change from executing the `probe-cold` command itself is the command counter (+1); zero world/object state created!
+            Assert.Equal(
+                preColdSave.Replace($"\"commands\": {runner.State.Commands - 1}", $"\"commands\": {runner.State.Commands}", StringComparison.Ordinal),
+                postProbeSave);
+
+            ExplainResult coldExplain = InteractionEngine.ExplainLive(runner, "light", "flint_tinder", "object:edge-camp:cold_vault@cold_brazier");
+            Assert.Equal("object:edge-camp:cold_vault@cold_brazier", coldExplain.SelectedPlace);
+            Assert.False(runner.State.Features.ObjectStates.ContainsKey("edge-camp:cold_vault@cold_brazier"));
+            Assert.Equal(postProbeSave, SaveFile.ToJson(runner.State, set));
+
+            // 3) R12000-13 & R12000-5: Two-level nested ordinary open bag (outer_bag -> inner_bag without `exposed_contents` -> dry_scroll):
+            //    `to: "contents"` explain MUST allow both hops cleanly with ZERO contradictory external-exposure denials, matching execution!
+            StowItemInContainer(runner, "dry_scroll", "inner_bag");
+            StowItemInContainer(runner, "inner_bag", "outer_bag");
+            ExplainResult nestedBagExplain = InteractionEngine.ExplainLive(runner, "heat", "flint_tinder", "outer_bag");
+            Assert.Equal("edge-rules:heat_contents", nestedBagExplain.WinnerRuleId);
+            Assert.Equal("transmitted", nestedBagExplain.Transmission);
+            Assert.Null(nestedBagExplain.ExclusionReason);
+            Assert.NotNull(nestedBagExplain.MaterialOutcomes);
+            Assert.Contains(nestedBagExplain.MaterialOutcomes!, o => o.AppliedConditions.Contains("edge-rules:burning"));
+            Assert.DoesNotContain(nestedBagExplain.MaterialOutcomes!.SelectMany(o => o.Transmissions), t => !t.Allowed);
+
+            runner.Execute("heat flint_tinder on outer_bag", DeterministicRandom.Shared);
+            ItemCopy outerBag = ActivePack(runner.State).Copies.Single(c => c.Item.Id == "outer_bag");
+            ItemCopy innerBag = outerBag.Contents!.Single(c => c is not null && c.Item.Id == "inner_bag")!;
+            ItemCopy nestedScroll = innerBag.Contents!.Single(c => c is not null && c.Item.Id == "dry_scroll")!;
+            Assert.Contains(nestedScroll.Conditions, c => c.Condition.Id == "burning");
+
+            // 4) R12000-13 & R12000-5: Provider-owned parent without container JSON (`corpse:` with loot) + `systemic.transmit` hook veto:
+            Definition scrollDef = rules.Find(DefinitionTypes.Item, "edge-rules:dry_scroll", out _)!;
+            TacticsState tState = TacticsDomain.StateOf(runner.State.Domains);
+            tState.Corpses.Add(new TacticalCorpse
+            {
+                Id = "corpse_1",
+                Area = "edge-camp:hall",
+                SourceBodyId = "fallen_scout",
+                Name = "Fallen Scout",
+                X = 2.0,
+                Y = 3.0,
+                Z = 0.0,
+                ExpiresAtMs = 999999,
+                Items = { ItemCopy.Default(scrollDef) },
+            });
+            string corpsePlace = "corpse:edge-camp:hall@corpse_1";
+
+            // Hook vetoes fire crossing corpse contents -> explain reports `hook_denied` + empty outcomes, matching execution!
+            runner.Execute("enable-corpse-veto", DeterministicRandom.Shared);
+            ExplainResult corpseVetoExplain = InteractionEngine.ExplainLive(runner, "scorch", "flint_tinder", corpsePlace);
+            Assert.Equal("edge-rules:scorch_corpse_contents", corpseVetoExplain.WinnerRuleId);
+            Assert.Equal("hook_denied", corpseVetoExplain.Transmission);
+            Assert.Equal("hook_denied", corpseVetoExplain.ExclusionReason);
+            Assert.Empty(corpseVetoExplain.MaterialOutcomes!);
+
+            runner.Execute($"scorch flint_tinder on {corpsePlace}", DeterministicRandom.Shared);
+            Assert.DoesNotContain(tState.Corpses.Single(c => c.Id == "corpse_1").Items[0].Conditions, c => c.Condition.Id == "burning");
+
+            // Hook allows fire crossing corpse contents -> explain reports `transmitted` + child burning, matching execution!
+            runner.Execute("disable-corpse-veto", DeterministicRandom.Shared);
+            ExplainResult corpseAllowExplain = InteractionEngine.ExplainLive(runner, "scorch", "flint_tinder", corpsePlace);
+            Assert.Equal("edge-rules:scorch_corpse_contents", corpseAllowExplain.WinnerRuleId);
+            Assert.Equal("transmitted", corpseAllowExplain.Transmission);
+            Assert.Null(corpseAllowExplain.ExclusionReason);
+            Assert.Contains(corpseAllowExplain.MaterialOutcomes!, o => o.AppliedConditions.Contains("edge-rules:burning"));
+
+            runner.Execute($"scorch flint_tinder on {corpsePlace}", DeterministicRandom.Shared);
+            Assert.Contains(tState.Corpses.Single(c => c.Id == "corpse_1").Items[0].Conditions, c => c.Condition.Id == "burning");
+
+            // 5) Now enter `cold_vault` normally -> verify R12000-12 authored starting `lit` condition initialized cleanly
+            //    AND verify R12000-14 non-transformable tile (`meltable` + `flammable`) skips immediate `transform_to` and reports `apply:burning`!
+            runner.Execute("act enter_vault", DeterministicRandom.Shared);
+            Assert.Equal("edge-camp:cold_vault", runner.State.Area.QualifiedId);
+            Assert.True(HasCondition(runner, "object:edge-camp:cold_vault@cold_brazier", "lit"),
+                "Entering cold_vault must apply cold_brazier's authored starting `lit` condition (not suppressed by earlier explain).");
+
+            // Also verify R12000-11 on a grid area (`cold_vault`): distant/wall-blocked inline sign is refused by explain & runtime!
+            ExplainResult gridFarSign = InteractionEngine.ExplainLive(runner, "read", null, "vault_far_sign");
+            Assert.Null(gridFarSign.WinnerRuleId);
+            Assert.Equal("reach", gridFarSign.ExclusionReason);
+
+            // R12000-14: Tile at [1, 1] in `cold_vault` carries both `meltable` (immediate `transform_to: melted_wax`) and `flammable` (`becomes: burning`).
+            // Tiles have no TransformInto callback -> preview MUST NOT report `transform:melted_wax`, MUST continue to `apply:burning`, matching runtime!
+            string tilePlace = "tile:edge-camp:cold_vault@1,1";
+            string preTileSave = SaveFile.ToJson(runner.State, set);
+            ExplainResult tileExplain = InteractionEngine.ExplainLive(runner, "inspect", null, tilePlace, stimulusOverride: "fire", amountOverride: 2m);
+            // Dry-run on cold tile must also NOT mutate TileConditions!
+            Assert.Equal(preTileSave, SaveFile.ToJson(runner.State, set));
+            StimulusEngine.ExplainMaterialOutcome tileOutcome = Assert.Single(tileExplain.MaterialOutcomes!);
+            Assert.Null(tileOutcome.TransformTo);
+            Assert.DoesNotContain(tileOutcome.Effects, e => e.StartsWith("transform:", StringComparison.Ordinal));
+            Assert.Contains("apply:burning", tileOutcome.Effects);
+            Assert.Contains("edge-rules:burning", tileOutcome.AppliedConditions);
+
+            // Runtime execution on the same tile matches preview: catches `burning` and does not transform.
+            Definition fireStim = rules.Find(SystemicDefinitions.Stimulus, "edge-rules:fire", out _)!;
+            ConditionClockIndex clockIndex = runner.State.Domains.Get(SystemicDomain.Section).ClockIndex;
+            using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(runner.State.Seed, "tile.parity");
+            DiceRoller dice = new(DeterministicRandom.Shared, stream);
+            StimulusEngine.DeliverStimulus(runner, fireStim, 2m, EntityPlace.Tile("edge-camp:cold_vault", 1, 1), null, StimulusEngine.CurrentGameMs(runner), dice, clockIndex, []);
+            Assert.True(HasCondition(runner, tilePlace, "burning"));
+        });
+    }
+
+    [Fact]
     public void SdkOnlyBeacons_Concealment_BareHints_UnaryUse_And_FourModuleDecisionPoints_ComposedProof()
     {
         ConcealedSdkTargetDomain concealedDomain = new();
@@ -1198,10 +1356,259 @@ public sealed class SharedWorldCompositionProofTests
         }
     }
 
+    private static void WriteExplainEdgeCasesFixture(TempModules scratch)
+    {
+        scratch.Manifest("tiny-art", """
+            { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+        File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), RuntimeTileMutationTests.SolidPng(32, 32, 90, 110, 120));
+        scratch.Write(Path.Combine("tiny-art", "art.json"), """
+            [
+              { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] }
+            ]
+            """);
+        scratch.Manifest("edge-rules", """
+            { "format": 1, "id": "edge-rules", "kind": "ruleset", "version": "0.1.0", "title": "Edge Rules", "requires": [], "provenance": "Test." }
+            """);
+        scratch.Write(Path.Combine("edge-rules", "rules.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "class", "id": "delver", "name": "Delver", "levels": [{ "xp": 0, "hp": "20" }] },
+              { "type": "stimulus", "id": "fire", "name": "Fire", "default_track": "hp" },
+              { "type": "condition", "id": "burning", "name": "Burning", "slot": "thermal", "after_seconds": 18 },
+              { "type": "condition", "id": "lit", "name": "Lit", "slot": "thermal", "light_radius": 4 },
+              {
+                "type": "material",
+                "id": "meltable",
+                "tag": "meltable",
+                "catches": [{ "on": "fire", "at_least": 1, "transform_to": "melted_wax" }]
+              },
+              {
+                "type": "material",
+                "id": "flammable",
+                "tag": "flammable",
+                "catches": [{ "on": "fire", "at_least": 2, "becomes": "burning" }]
+              },
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "item", "id": "flint_tinder", "name": "Flint & Tinder", "kind": "tool", "cost": 1, "currency": "gold", "weight": 0.5, "tags": ["igniter"] },
+              { "type": "item", "id": "dry_scroll", "name": "Dry Scroll", "kind": "scroll", "cost": 1, "currency": "gold", "weight": 0.2, "tags": ["flammable"] },
+              { "type": "item", "id": "melted_wax", "name": "Melted Wax", "kind": "tool", "cost": 0, "currency": "gold", "weight": 0.1 },
+              {
+                "type": "item",
+                "id": "outer_bag",
+                "name": "Outer Bag",
+                "kind": "container",
+                "cost": 2,
+                "currency": "gold",
+                "weight": 0.5,
+                "tags": ["container"],
+                "container": { "spaces": 4 }
+              },
+              {
+                "type": "item",
+                "id": "inner_bag",
+                "name": "Inner Bag",
+                "kind": "container",
+                "cost": 2,
+                "currency": "gold",
+                "weight": 0.3,
+                "tags": ["container"],
+                "container": { "spaces": 4 }
+              },
+              {
+                "type": "interaction",
+                "id": "light_flammable",
+                "label": "Ignite",
+                "verbs": ["light"],
+                "subject": { "kind": "item", "tags": ["igniter"] },
+                "target": { "tags": ["flammable"], "reach": 3.0 },
+                "operations": [{ "op": "deliver_stimulus", "stimulus": "fire", "amount": 2, "to": "target" }]
+              },
+              {
+                "type": "interaction",
+                "id": "heat_contents",
+                "label": "Heat Contents",
+                "verbs": ["heat"],
+                "subject": { "kind": "item", "tags": ["igniter"] },
+                "target": { "kind": "item", "tags": ["container"] },
+                "operations": [{ "op": "deliver_stimulus", "stimulus": "fire", "amount": 3, "to": "contents" }]
+              },
+              {
+                "type": "interaction",
+                "id": "scorch_corpse_contents",
+                "label": "Scorch Corpse Loot",
+                "verbs": ["scorch"],
+                "subject": { "kind": "item", "tags": ["igniter"] },
+                "target": { "kind": "corpse" },
+                "operations": [{ "op": "deliver_stimulus", "stimulus": "fire", "amount": 3, "to": "contents" }]
+              }
+            ]
+            """);
+        scratch.Manifest("edge-camp", """
+            {
+              "format": 1,
+              "id": "edge-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Explain Edge Cases",
+              "requires": [
+                { "id": "edge-rules", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": { "files": ["scripts/edge.ts"] }
+            }
+            """);
+        string vaultMap = OpenGridMap(6, 4);
+        scratch.Write(Path.Combine("edge-camp", "world.json"), $$"""
+            [
+              { "type": "variable", "id": "veto_corpse_heat", "value_type": "boolean", "initial": "false" },
+              {
+                "type": "tileset",
+                "id": "wax_tiles",
+                "name": "Wax Tiles",
+                "sheet": "tiny-art:sheet",
+                "tiles": {
+                  ".": { "name": "Waxed Timber Floor", "tile": 0, "passable": true, "tags": ["meltable", "flammable"] }
+                }
+              },
+              { "type": "event", "id": "to_cold_vault", "kind": "teleport", "area": "cold_vault", "entry": "start" },
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Entry Hall",
+                "renderer": "place_mesh",
+                "clock": { "mode": "real_time" },
+                "continuous": {
+                  "bounds": { "min": [0, 0, 0], "max": [14, 8, 6] },
+                  "walk_speed": 4.0
+                },
+                "place_mesh": {
+                  "materials": [{ "id": "stone", "color": "#888888" }],
+                  "parts": [
+                    { "id": "floor", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [14, 8, 0] }] },
+                    { "id": "divider", "material": "stone", "boxes": [{ "min": [3.0, 0.0, 0.0], "max": [3.5, 8.0, 4.0] }] }
+                  ]
+                },
+                "objects": [
+                  {
+                    "id": "near_sign",
+                    "name": "Near Sign",
+                    "at": [2, 3],
+                    "pos": [2.2, 3.0, 1.0],
+                    "verbs": [{ "verb": "read", "text": "Welcome to the chamber." }]
+                  },
+                  {
+                    "id": "blocked_sign",
+                    "name": "Blocked Sign",
+                    "at": [4, 3],
+                    "pos": [4.0, 3.0, 1.0],
+                    "verbs": [{ "verb": "read", "text": "Behind the wall." }]
+                  },
+                  {
+                    "id": "far_sign",
+                    "name": "Far Sign",
+                    "at": [9, 3],
+                    "pos": [9.5, 3.0, 1.0],
+                    "verbs": [{ "verb": "read", "text": "Too far away." }]
+                  }
+                ],
+                "entries": { "start": { "at": [1, 3], "pos": [1.5, 3.0, 0.0], "facing": "east", "yaw": 90 } }
+              },
+              {
+                "type": "area",
+                "id": "cold_vault",
+                "name": "Cold Vault",
+                "map": {{vaultMap}},
+                "tilemap": {
+                  "tileset": "wax_tiles",
+                  "layers": [[
+                    "......",
+                    "......",
+                    "......",
+                    "......"
+                  ]]
+                },
+                "clock": { "mode": "turn" },
+                "objects": [
+                  {
+                    "id": "cold_brazier",
+                    "name": "Cold Brazier",
+                    "at": [2, 1],
+                    "tags": ["flammable"],
+                    "conditions": ["edge-rules:lit"],
+                    "items": ["edge-rules:dry_scroll"]
+                  },
+                  {
+                    "id": "vault_far_sign",
+                    "name": "Vault Far Sign",
+                    "at": [5, 1],
+                    "verbs": [{ "verb": "read", "text": "Far away in the vault." }]
+                  }
+                ],
+                "entries": { "start": { "at": [1, 1], "facing": "east" } }
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Delver",
+                  "levels": [{ "class": "edge-rules:delver", "gain": 20 }],
+                  "attributes": { "str": 12 },
+                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "pack": [
+                    "edge-rules:flint_tinder",
+                    "edge-rules:outer_bag",
+                    "edge-rules:inner_bag",
+                    "edge-rules:dry_scroll"
+                  ]
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "edge",
+                "name": "Edge Camp",
+                "start": { "area": "hall", "entry": "start" },
+                "party": { "min": 1, "max": 1 },
+                "actions": [{ "id": "enter_vault", "label": "Enter Vault", "event": "to_cold_vault" }],
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+        scratch.Write(Path.Combine("edge-camp", "scripts", "edge.ts"), """
+            command("enable-corpse-veto", () => {
+              op({ op: "set_variable", variable: "edge-camp:veto_corpse_heat", value: true });
+            });
+
+            command("disable-corpse-veto", () => {
+              op({ op: "set_variable", variable: "edge-camp:veto_corpse_heat", value: false });
+            });
+
+            command("probe-cold", () => {
+              const r = explain_interaction("light", "object:edge-camp:cold_vault@cold_brazier", "flint_tinder");
+              say(`cold=${r.selected_place}|${r.selected_area}`);
+            });
+
+            hook("systemic.transmit", (q) => {
+              if (read("vars.veto_corpse_heat") === true && q.direction === "contents" && q.boundary_kind === "corpse") {
+                return false;
+              }
+              return q.default_allow;
+            });
+            """);
+    }
+
     private static void WriteExplainAndCompositionFixture(TempModules scratch)
     {
         scratch.Manifest("tiny-art", """
             { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+        File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), RuntimeTileMutationTests.SolidPng(32, 32, 90, 110, 120));
+        scratch.Write(Path.Combine("tiny-art", "art.json"), """
+            [
+              { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] }
+            ]
             """);
         scratch.Manifest("comp-rules", """
             { "format": 1, "id": "comp-rules", "kind": "ruleset", "version": "0.1.0", "title": "Comp Rules", "requires": [], "provenance": "Test." }
@@ -1433,6 +1840,12 @@ public sealed class SharedWorldCompositionProofTests
     {
         scratch.Manifest("tiny-art", """
             { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+        File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), RuntimeTileMutationTests.SolidPng(32, 32, 90, 110, 120));
+        scratch.Write(Path.Combine("tiny-art", "art.json"), """
+            [
+              { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] }
+            ]
             """);
         scratch.Manifest("dp-rules", """
             { "format": 1, "id": "dp-rules", "kind": "ruleset", "version": "0.1.0", "title": "DP Rules", "requires": [], "provenance": "Test." }
@@ -1669,6 +2082,12 @@ public sealed class SharedWorldCompositionProofTests
         scratch.Manifest("tiny-art", """
             { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
             """);
+        File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), RuntimeTileMutationTests.SolidPng(32, 32, 90, 110, 120));
+        scratch.Write(Path.Combine("tiny-art", "art.json"), """
+            [
+              { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] }
+            ]
+            """);
         scratch.Manifest("tm-rules", """
             { "format": 1, "id": "tm-rules", "kind": "ruleset", "version": "0.1.0", "title": "TM Rules", "requires": [], "provenance": "Test." }
             """);
@@ -1769,6 +2188,12 @@ public sealed class SharedWorldCompositionProofTests
     {
         scratch.Manifest("tiny-art", """
             { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+        File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), RuntimeTileMutationTests.SolidPng(32, 32, 90, 110, 120));
+        scratch.Write(Path.Combine("tiny-art", "art.json"), """
+            [
+              { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] }
+            ]
             """);
         scratch.Manifest("cmp-rules", """
             { "format": 1, "id": "cmp-rules", "kind": "ruleset", "version": "0.1.0", "title": "Compare Rules", "requires": [], "provenance": "Test." }

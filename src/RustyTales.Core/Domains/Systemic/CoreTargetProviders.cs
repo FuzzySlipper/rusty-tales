@@ -823,7 +823,10 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                 return null;
             }
 
-            WorldObjectState objState = StimulusEngine.GetOrCreateObjectState(state, area, parsed.TargetId, objJson, rules);
+            bool readOnly = context.DiceOrNull is null;
+            WorldObjectState objState = readOnly
+                ? StimulusEngine.PeekObjectState(state, area, parsed.TargetId, objJson, rules)
+                : StimulusEngine.GetOrCreateObjectState(state, area, parsed.TargetId, objJson, rules);
             if (objState.Removed)
             {
                 return null;
@@ -916,7 +919,10 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                 return null;
             }
 
-            WorldObjectState objState = StimulusEngine.GetOrCreateObjectState(state, area, parsed.TargetId, objJson, rules);
+            bool readOnly = context.DiceOrNull is null;
+            WorldObjectState objState = readOnly
+                ? StimulusEngine.PeekObjectState(state, area, parsed.TargetId, objJson, rules)
+                : StimulusEngine.GetOrCreateObjectState(state, area, parsed.TargetId, objJson, rules);
             if (objState.Removed || objState.Contents is null || parsed.Index < 0 || parsed.Index >= objState.Contents.Count)
             {
                 return null;
@@ -1316,11 +1322,9 @@ internal sealed class AreaActorTargetProvider : IWorldTargetProvider
             }
 
             string key = StimulusEngine.ObjectKey(area.QualifiedId, resolvedId);
-            if (!state.Features.ActorConditions.TryGetValue(key, out ConditionSet? conds))
-            {
-                conds = new ConditionSet();
-                state.Features.ActorConditions[key] = conds;
-            }
+            ConditionSet conds = state.Features.ActorConditions.TryGetValue(key, out ConditionSet? existingConds)
+                ? existingConds
+                : new ConditionSet();
 
             double? actorWx = null;
             double? actorWy = null;
@@ -1353,6 +1357,17 @@ internal sealed class AreaActorTargetProvider : IWorldTargetProvider
                 WorldX = actorWx,
                 WorldY = actorWy,
                 WorldZ = actorWz,
+                CommitConditions = updated =>
+                {
+                    if (updated.Count > 0)
+                    {
+                        state.Features.ActorConditions[key] = updated;
+                    }
+                    else
+                    {
+                        state.Features.ActorConditions.Remove(key);
+                    }
+                },
             };
             return CoreTargetHelpers.WrapResolved(resolved, extents: actorExtents);
         }
@@ -1587,11 +1602,9 @@ internal sealed class TileTargetProvider : IWorldTargetProvider
         }
 
         string key = StimulusEngine.TileKey(area.QualifiedId, parsed.X, parsed.Y);
-        if (!state.Features.TileConditions.TryGetValue(key, out ConditionSet? conds))
-        {
-            conds = new ConditionSet();
-            state.Features.TileConditions[key] = conds;
-        }
+        ConditionSet conds = state.Features.TileConditions.TryGetValue(key, out ConditionSet? existingConds)
+            ? existingConds
+            : new ConditionSet();
 
         ResolvedEntity resolved = new()
         {
@@ -1608,7 +1621,11 @@ internal sealed class TileTargetProvider : IWorldTargetProvider
             Y = parsed.Y,
             CommitConditions = updated =>
             {
-                if (updated.Count == 0)
+                if (updated.Count > 0)
+                {
+                    state.Features.TileConditions[key] = updated;
+                }
+                else
                 {
                     state.Features.TileConditions.Remove(key);
                 }
