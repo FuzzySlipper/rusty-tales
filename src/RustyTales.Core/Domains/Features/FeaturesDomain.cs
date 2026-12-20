@@ -570,6 +570,47 @@ public sealed record GlobalLightingOverride(
     long? ExpiresAtMs);
 
 /// <summary>What the party has changed or found in the grid world, across areas.</summary>
+/// <summary>One world-space impulse applied to a figure's physics ragdoll (Tales coordinates: X east, Y south, Z up).</summary>
+public sealed record FigureRagdollImpulse(
+    ulong Sequence,
+    string? Bone,
+    double? PosX,
+    double? PosY,
+    double? PosZ,
+    double DirX,
+    double DirY,
+    double DirZ);
+
+/// <summary>Saved runtime ragdoll configuration for a rigged 3D figure set by <c>ragdoll_figure</c>.</summary>
+public sealed record FigureRagdollState(
+    string Mode,
+    float Blend,
+    float? Stiffness,
+    float? Damping,
+    float? MaxTorque,
+    string RootMode,
+    string? Preset,
+    double? WindX,
+    double? WindY,
+    double? WindZ,
+    float? WindDrag,
+    ulong Sequence,
+    FigureRagdollImpulse? LastImpulse = null);
+
+/// <summary>Saved severed physics piece detached from a rigged 3D figure by <c>sever_figure_part</c>.</summary>
+public sealed record SeveredFigurePart(
+    ulong Sequence,
+    string Bone,
+    double VelX,
+    double VelY,
+    double VelZ,
+    double AngX,
+    double AngY,
+    double AngZ,
+    float Length,
+    float Radius,
+    float Mass);
+
 public sealed class FeatureState
 {
     /// <summary>Active campaign-wide lighting override (for example Eclipse), persisted in saves.</summary>
@@ -661,6 +702,15 @@ public sealed class FeatureState
 
     /// <summary>Saved runtime figure clip overrides set by <c>set_figure_clips</c>, keyed by target key ("member:1" or "body:areaId@bodyId").</summary>
     public Dictionary<string, Dictionary<string, string>> FigureClipOverrides { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Saved runtime physics ragdoll states set by <c>ragdoll_figure</c>, keyed by target key ("member:1" or "body:areaId@bodyId").</summary>
+    public Dictionary<string, FigureRagdollState> FigureRagdolls { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Saved severed physics parts detached by <c>sever_figure_part</c>, keyed by target key.</summary>
+    public Dictionary<string, List<SeveredFigurePart>> FigureSeveredParts { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Monotonic deterministic counter for figure ragdoll impulses and severed part events.</summary>
+    public ulong NextFigurePhysicsSeq { get; set; }
 
     /// <summary>Saved sub-voxel overrides per area qualified ID (<c>null</c> = carved/cleared, non-null = replacement surface name) from <c>carve_voxels</c> / <c>set_voxels</c> (#11964).</summary>
     public Dictionary<string, Dictionary<(int X, int Y, int Z), string?>> VoxelEdits { get; } = new(StringComparer.Ordinal);
@@ -785,7 +835,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "voxel_edits", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "actor_conditions", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
+        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "figure_ragdolls", "figure_severed_parts", "next_figure_physics_seq", "voxel_edits", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "actor_conditions", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
 
     public override string Id => "features";
 
@@ -810,6 +860,12 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         WriteScriptDecals(writer, state.ScriptDecals);
         WriteFigureHiddenParts(writer, state.FigureHiddenParts);
         WriteFigureClipOverrides(writer, state.FigureClipOverrides);
+        WriteFigureRagdolls(writer, state.FigureRagdolls);
+        WriteFigureSeveredParts(writer, state.FigureSeveredParts);
+        if (state.NextFigurePhysicsSeq > 0)
+        {
+            writer.WriteNumber("next_figure_physics_seq", state.NextFigurePhysicsSeq);
+        }
         WriteVoxelEdits(writer, state.VoxelEdits);
         if (state.VoxelEditRevision > 0)
         {
@@ -947,6 +1003,12 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadScriptDecals(json, state.ScriptDecals);
         ReadFigureHiddenParts(json, state.FigureHiddenParts);
         ReadFigureClipOverrides(json, state.FigureClipOverrides);
+        ReadFigureRagdolls(json, state.FigureRagdolls);
+        ReadFigureSeveredParts(json, state.FigureSeveredParts);
+        if (json.TryGetProperty("next_figure_physics_seq", out JsonElement pSeqEl) && pSeqEl.ValueKind == JsonValueKind.Number && pSeqEl.TryGetUInt64(out ulong pSeq))
+        {
+            state.NextFigurePhysicsSeq = pSeq;
+        }
         ReadVoxelEdits(json, state.VoxelEdits);
         if (json.TryGetProperty("voxel_edit_revision", out JsonElement vRevEl) && vRevEl.ValueKind == JsonValueKind.Number && vRevEl.TryGetUInt64(out ulong vRev))
         {
@@ -2540,6 +2602,164 @@ public sealed class FeaturesSection : StateSection<FeatureState>
             if (map.Count > 0)
             {
                 clipOverrides[prop.Name] = map;
+            }
+        }
+    }
+
+    private static void WriteFigureRagdolls(Utf8JsonWriter writer, Dictionary<string, FigureRagdollState> ragdolls)
+    {
+        if (ragdolls.Count == 0)
+        {
+            return;
+        }
+
+        writer.WritePropertyName("figure_ragdolls");
+        writer.WriteStartObject();
+        foreach ((string key, FigureRagdollState r) in ragdolls.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            writer.WriteStartObject(key);
+            writer.WriteString("mode", r.Mode);
+            writer.WriteNumber("blend", r.Blend);
+            if (r.Stiffness is float st) writer.WriteNumber("stiffness", st);
+            if (r.Damping is float dm) writer.WriteNumber("damping", dm);
+            if (r.MaxTorque is float mt) writer.WriteNumber("max_torque", mt);
+            if (!string.Equals(r.RootMode, "simulated", StringComparison.Ordinal)) writer.WriteString("root", r.RootMode);
+            if (r.Preset is not null) writer.WriteString("preset", r.Preset);
+            if (r.WindX is double wx && r.WindY is double wy && r.WindZ is double wz)
+            {
+                writer.WriteStartArray("wind");
+                writer.WriteNumberValue(wx);
+                writer.WriteNumberValue(wy);
+                writer.WriteNumberValue(wz);
+                writer.WriteEndArray();
+                if (r.WindDrag is float wd) writer.WriteNumber("wind_drag", wd);
+            }
+
+            writer.WriteNumber("seq", r.Sequence);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadFigureRagdolls(JsonElement json, Dictionary<string, FigureRagdollState> ragdolls)
+    {
+        if (!json.TryGetProperty("figure_ragdolls", out JsonElement obj) || obj.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (JsonProperty prop in obj.EnumerateObject())
+        {
+            if (prop.Value.ValueKind != JsonValueKind.Object) continue;
+            JsonElement v = prop.Value;
+            string mode = v.TryGetProperty("mode", out JsonElement mEl) && mEl.ValueKind == JsonValueKind.String ? mEl.GetString()! : "limp";
+            float blend = v.TryGetProperty("blend", out JsonElement bEl) && bEl.ValueKind == JsonValueKind.Number ? Math.Clamp(bEl.GetSingle(), 0f, 1f) : 1f;
+            float? stiffness = v.TryGetProperty("stiffness", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.Number ? sEl.GetSingle() : null;
+            float? damping = v.TryGetProperty("damping", out JsonElement dEl) && dEl.ValueKind == JsonValueKind.Number ? dEl.GetSingle() : null;
+            float? maxTorque = v.TryGetProperty("max_torque", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.Number ? tEl.GetSingle() : null;
+            string rootMode = v.TryGetProperty("root", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.String ? rEl.GetString()! : "simulated";
+            string? preset = v.TryGetProperty("preset", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null;
+            double? wx = null, wy = null, wz = null;
+            float? wDrag = null;
+            if (v.TryGetProperty("wind", out JsonElement wEl) && wEl.ValueKind == JsonValueKind.Array && wEl.GetArrayLength() == 3)
+            {
+                wx = wEl[0].GetDouble();
+                wy = wEl[1].GetDouble();
+                wz = wEl[2].GetDouble();
+                if (v.TryGetProperty("wind_drag", out JsonElement wdEl) && wdEl.ValueKind == JsonValueKind.Number) wDrag = wdEl.GetSingle();
+            }
+
+            ulong seq = v.TryGetProperty("seq", out JsonElement sqEl) && sqEl.ValueKind == JsonValueKind.Number && sqEl.TryGetUInt64(out ulong parsedSeq) ? parsedSeq : 0;
+            ragdolls[prop.Name] = new FigureRagdollState(mode, blend, stiffness, damping, maxTorque, rootMode, preset, wx, wy, wz, wDrag, seq);
+        }
+    }
+
+    private static void WriteFigureSeveredParts(Utf8JsonWriter writer, Dictionary<string, List<SeveredFigurePart>> severed)
+    {
+        if (severed.Count == 0)
+        {
+            return;
+        }
+
+        writer.WritePropertyName("figure_severed_parts");
+        writer.WriteStartObject();
+        foreach ((string key, List<SeveredFigurePart> list) in severed.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            if (list.Count == 0) continue;
+            writer.WritePropertyName(key);
+            writer.WriteStartArray();
+            foreach (SeveredFigurePart part in list)
+            {
+                writer.WriteStartObject();
+                writer.WriteNumber("seq", part.Sequence);
+                writer.WriteString("bone", part.Bone);
+                writer.WriteStartArray("vel");
+                writer.WriteNumberValue(part.VelX);
+                writer.WriteNumberValue(part.VelY);
+                writer.WriteNumberValue(part.VelZ);
+                writer.WriteEndArray();
+                writer.WriteStartArray("ang");
+                writer.WriteNumberValue(part.AngX);
+                writer.WriteNumberValue(part.AngY);
+                writer.WriteNumberValue(part.AngZ);
+                writer.WriteEndArray();
+                writer.WriteNumber("length", part.Length);
+                writer.WriteNumber("radius", part.Radius);
+                writer.WriteNumber("mass", part.Mass);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadFigureSeveredParts(JsonElement json, Dictionary<string, List<SeveredFigurePart>> severed)
+    {
+        if (!json.TryGetProperty("figure_severed_parts", out JsonElement obj) || obj.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (JsonProperty prop in obj.EnumerateObject())
+        {
+            if (prop.Value.ValueKind != JsonValueKind.Array) continue;
+            List<SeveredFigurePart> list = [];
+            foreach (JsonElement item in prop.Value.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object
+                    || !item.TryGetProperty("bone", out JsonElement bEl) || bEl.ValueKind != JsonValueKind.String)
+                {
+                    continue;
+                }
+
+                ulong seq = item.TryGetProperty("seq", out JsonElement sEl) && sEl.TryGetUInt64(out ulong sv) ? sv : 0;
+                double vx = 0, vy = 0, vz = 0, ax = 0, ay = 0, az = 0;
+                if (item.TryGetProperty("vel", out JsonElement vEl) && vEl.ValueKind == JsonValueKind.Array && vEl.GetArrayLength() == 3)
+                {
+                    vx = vEl[0].GetDouble();
+                    vy = vEl[1].GetDouble();
+                    vz = vEl[2].GetDouble();
+                }
+
+                if (item.TryGetProperty("ang", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.Array && aEl.GetArrayLength() == 3)
+                {
+                    ax = aEl[0].GetDouble();
+                    ay = aEl[1].GetDouble();
+                    az = aEl[2].GetDouble();
+                }
+
+                float length = item.TryGetProperty("length", out JsonElement lEl) ? lEl.GetSingle() : 0.35f;
+                float radius = item.TryGetProperty("radius", out JsonElement rEl) ? rEl.GetSingle() : 0.09f;
+                float mass = item.TryGetProperty("mass", out JsonElement mEl) ? mEl.GetSingle() : 3.5f;
+                list.Add(new SeveredFigurePart(seq, bEl.GetString()!, vx, vy, vz, ax, ay, az, length, radius, mass));
+            }
+
+            if (list.Count > 0)
+            {
+                severed[prop.Name] = list;
             }
         }
     }

@@ -147,6 +147,37 @@ public static partial class DefinitionTypes
         }
         """);
 
+    internal static readonly ObjectKind FigureRagdollFieldKind = new(
+    [
+        new("preset", new EnumKind(["humanoid", "auto"]), false, "Automatic ragdoll builder preset: \"humanoid\" (default: matches Mixamo/Parahuman/Rigify humanoid limbs and torso) or \"auto\" (builds capsules from the rig's joint tree). Ignored when explicit \"bones\" are provided."),
+        new("friction", new NumberKind(), false, "Bone surface friction (>= 0; default 0.6)."),
+        new("restitution", new NumberKind(), false, "Bone bounce restitution (0..1; default 0.05)."),
+        new("linear_damping", new NumberKind(), false, "Linear velocity damping (>= 0; default 0.25)."),
+        new("angular_damping", new NumberKind(), false, "Angular velocity damping (>= 0; default 0.4)."),
+        new("bones", new ListKind(new ObjectKind(
+        [
+            new("joint", new TextKind(), true, "Skeleton joint name this ragdoll body hangs from."),
+            new("end_joint", new TextKind(), false, "Optional descendant joint name the body spans toward at rest."),
+            new("length", new NumberKind(), false, "Length in metres along the joint's +Y when end_joint is omitted (default 0.25)."),
+            new("shape", new EnumKind(["capsule", "box"]), false, "Collider shape: \"capsule\" (default) or \"box\"."),
+            new("radius", new NumberKind(), false, "Capsule radius or box half-width in metres (default 0.08)."),
+            new("half_depth", new NumberKind(), false, "Box half-depth along joint Z in metres (default equals radius)."),
+            new("mass", new NumberKind(), false, "Bone mass in kg (> 0; default 4.0)."),
+            new("animated", new BooleanKind(), false, "If true, this bone follows the animated pose kinematically instead of simulating (useful for partial ragdolls, tails, or capes)."),
+        ])), false, "Optional explicit ragdoll bone list (overrides preset)."),
+        new("links", new ListKind(new ObjectKind(
+        [
+            new("parent", new IntegerKind(), true, "Index into bones of the parent bone."),
+            new("child", new IntegerKind(), true, "Index into bones of the child bone."),
+            new("axis", new ListKind(new NumberKind(), 3), false, "Hinge or twist axis [x, y, z] in the child joint's rest frame (default [1, 0, 0])."),
+            new("kind", new EnumKind(["cone", "hinge"]), false, "Joint limit kind: \"cone\" (default, ball/socket with swing + twist) or \"hinge\" (elbow/knee)."),
+            new("swing", new NumberKind(), false, "Cone swing half-angle limit in degrees (default 45)."),
+            new("min_angle", new NumberKind(), false, "Hinge or cone twist minimum angle in degrees (default -30)."),
+            new("max_angle", new NumberKind(), false, "Hinge or cone twist maximum angle in degrees (default 30)."),
+            new("damping", new NumberKind(), false, "Joint angular damping in N*m*s/rad (>= 0; default 1.5)."),
+        ])), false, "Optional explicit joint links between bones (when omitted with explicit bones, inferred from the rig hierarchy)."),
+    ]);
+
     /// <summary>A model asset's figure block: what draws it and how it stands, plays and holds things.</summary>
     internal static readonly ObjectKind FigureFieldKind = new(
     [
@@ -171,6 +202,7 @@ public static partial class DefinitionTypes
         new("fps_hide_parts", new ListKind(new TextKind()), false, "Optional part/slot/joint names collapsed when rendering this figure as a unified 3D headless first-person body (defaults to [\"head\", \"neck\"])."),
         new("headless_model", new ReferenceKind("asset", "figure"), false, "Optional alternate pre-baked headless figure asset used instead of masking this full figure when fps_viewmodel is \"rigged_body\" or \"headless_figure\"."),
         new("fps_offset", new ListKind(new NumberKind(), 3), false, "Optional [right, up, back] offset in cells relative to the player's world pose when rendering this figure in unified 3D first-person body mode (default [0, 0, -0.18])."),
+        new("ragdoll", FigureRagdollFieldKind, false, "Optional physics ragdoll specification for rigged_glb or parahuman figures (defaults to automatic humanoid/rig-tree ragdoll when ragdoll_figure or ragdoll_on_death is triggered)."),
     ]);
 
     /// <summary>The asset kinds the presentation draws, each an RGBA PNG.</summary>

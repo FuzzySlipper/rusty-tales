@@ -153,8 +153,18 @@ public interface IFigure
     /// <summary>Active logical animation clip overrides on this figure (#11962).</summary>
     IReadOnlyDictionary<string, string> ClipOverrides => EmptyClipOverrides;
 
+    /// <summary>Engine animation instance posing this figure when it is a rigged 3D model, else <see langword="null"/>.</summary>
+    AnimationInstance? AnimationInstance => null;
+
+    /// <summary>Rig joint info in Engine joint order for rigged 3D figures (used by ragdolls and severed physics parts).</summary>
+    IReadOnlyList<AnimationJointInfo> RigJoints => EmptyRigJoints;
+
+    /// <summary>Optional logical part-name -&gt; skeleton joint-name aliases (from <c>figure.parts</c> or Parabot extras).</summary>
+    IReadOnlyDictionary<string, string> PartJointAliases => EmptyClipOverrides;
+
     private static readonly HashSet<string> EmptyHiddenParts = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, string> EmptyClipOverrides = new(StringComparer.Ordinal);
+    private static readonly AnimationJointInfo[] EmptyRigJoints = [];
 }
 
 /// <summary>

@@ -1,3 +1,4 @@
+using Rusty.Engine;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Sdk.Presentation;
 
@@ -34,6 +35,9 @@ public interface IAreaRenderer : IDisposable
     void StartTweens()
     {
     }
+
+    /// <summary>Optional Engine <see cref="SpatialSession"/> holding this area's static collision geometry (for example voxels), bound to physics ragdolls when present.</summary>
+    SpatialSession? CollisionSession => null;
 
     /// <summary>Takes everything it shows out of use: another kind draws the area now, or no area shows.</summary>
     void Leave();

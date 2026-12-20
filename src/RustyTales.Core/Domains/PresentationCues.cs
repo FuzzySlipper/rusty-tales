@@ -101,6 +101,48 @@ public static class PresentationCues
         ],
         """{ "op": "set_figure_clips", "target": "leader", "clips": { "walk": "limp" } }""");
 
+    public static DefinitionType RagdollFigureOp { get; } = new(
+        "ragdoll_figure",
+        "Transitions a rigged_glb or parahuman figure into a physics ragdoll (\"limp\" for death/knockout or \"active\" for motorized hit reactions/stumbles), updates blend/drive/wind, delivers a world-space hit impulse, or disables it (\"off\"). Saved with the game.",
+        [
+            new("target", new TextKind(), false, "Target figure: \"leader\" / \"party\" (active leader, default), \"member:<n>\" or 1-based member number/name, or \"body:<id>\" / tactical body ID."),
+            new("mode", new EnumKind(["limp", "active", "off"]), false, "Ragdoll mode: \"limp\" (default: full physics collapse), \"active\" (motor-driven toward animation clips/IK), or \"off\" (ends ragdoll and returns to normal animation)."),
+            new("blend", new NumberKind(), false, "Ragdoll blend weight over animated clips (0..1; default 1)."),
+            new("stiffness", new NumberKind(), false, "In \"active\" mode: spring motor stiffness in N*m/rad (>= 0; default 120)."),
+            new("damping", new NumberKind(), false, "In \"active\" mode: spring motor damping in N*m*s/rad (>= 0; default 18)."),
+            new("max_torque", new NumberKind(), false, "In \"active\" mode: per-axis torque limit in N*m (>= 0; default 45)."),
+            new("root", new EnumKind(["simulated", "kinematic"]), false, "In \"active\" mode: whether root bones simulate freely (\"simulated\", default) or follow the animated pose kinematically (\"kinematic\")."),
+            new("preset", new EnumKind(["humanoid", "auto"]), false, "Optional automatic ragdoll preset override (\"humanoid\" or \"auto\")."),
+            new("impulse", new ObjectKind(
+            [
+                new("bone", new TextKind(), false, "Optional bone/joint name to strike (defaults to root/chest bone)."),
+                new("pos", new ListKind(new NumberKind(), 3), false, "Optional world impact point [x, y, z] in Tales coordinates (east, south, up)."),
+                new("vector", new ListKind(new NumberKind(), 3), true, "Impulse vector [vx, vy, vz] in N*s (Tales coordinates: east, south, up)."),
+            ]), false, "Optional one-shot world-space impulse applied to the ragdoll."),
+            new("wind", new ObjectKind(
+            [
+                new("vector", new ListKind(new NumberKind(), 3), true, "Air velocity [wx, wy, wz] in m/s (Tales coordinates: east, south, up)."),
+                new("drag", new NumberKind(), false, "Aerodynamic drag coefficient (>= 0; default 0.5)."),
+            ]), false, "Optional persistent wind acting on the ragdoll's simulated bones."),
+            new("area", new ReferenceKind("area"), false, "Optional area for tactical body targets (defaults to the current area)."),
+        ],
+        """{ "op": "ragdoll_figure", "target": "body:raider_1", "mode": "limp", "impulse": { "bone": "chest", "vector": [0, -18, 6] } }""");
+
+    public static DefinitionType SeverFigurePartOp { get; } = new(
+        "sever_figure_part",
+        "Cuts a bone and its descendants off a rigged_glb or parahuman figure and spawns them into the physics world as a tumbling severed piece (for dismemberment, robot limb detachment, or shattered armor). Saved with the game.",
+        [
+            new("target", new TextKind(), false, "Target figure: \"leader\" / \"party\" (active leader, default), \"member:<n>\" or 1-based member number/name, or \"body:<id>\" / tactical body ID."),
+            new("bone", new TextKind(), true, "Skeleton joint or logical part name to sever (for example \"head\", \"right_arm\", \"mixamorig:RightForeArm\")."),
+            new("velocity", new ListKind(new NumberKind(), 3), false, "Added initial linear velocity [vx, vy, vz] in m/s (Tales coordinates: east, south, up; default [0, 0, 2.5])."),
+            new("angular_velocity", new ListKind(new NumberKind(), 3), false, "Added initial angular velocity [wx, wy, wz] in rad/s (default [2, 4, 1])."),
+            new("length", new NumberKind(), false, "Collider capsule length in metres (> 0; default 0.35)."),
+            new("radius", new NumberKind(), false, "Collider capsule radius in metres (> 0; default 0.09)."),
+            new("mass", new NumberKind(), false, "Severed part mass in kg (> 0; default 3.5)."),
+            new("area", new ReferenceKind("area"), false, "Optional area for tactical body targets (defaults to the current area)."),
+        ],
+        """{ "op": "sever_figure_part", "target": "body:bot_1", "bone": "right_arm", "velocity": [3, -2, 3.5] }""");
+
     public static DefinitionType CarveVoxelsOp { get; } = new(
         "carve_voxels",
         "Carves a spherical sub-voxel crater out of walls/pillars in a voxels area (protecting floor and outer map perimeter voxels by default) and optionally paints a scorch surface rim. Persisted in saves and applied incrementally to VoxelAreaRenderer without a full-area rebuild.",
@@ -167,6 +209,8 @@ public static class PresentationCues
         domain.ScriptOperation(new ScriptOperation(ChangeCellsOp, ApplyChangeCells));
         domain.ScriptOperation(new ScriptOperation(SetFigurePartsOp, ApplySetFigureParts));
         domain.ScriptOperation(new ScriptOperation(SetFigureClipsOp, ApplySetFigureClips));
+        domain.ScriptOperation(new ScriptOperation(RagdollFigureOp, ApplyRagdollFigure));
+        domain.ScriptOperation(new ScriptOperation(SeverFigurePartOp, ApplySeverFigurePart));
         domain.ScriptOperation(new ScriptOperation(CarveVoxelsOp, ApplyCarveVoxels));
         domain.ScriptOperation(new ScriptOperation(SculptVoxelsOp, ApplySculptVoxels));
         domain.ScriptOperation(new ScriptOperation(SetVoxelsOp, ApplySetVoxels));
@@ -675,6 +719,137 @@ public static class PresentationCues
             features.FigureClipOverrides[key] = clips;
         }
 
+        features.PresentationRevision++;
+    }
+
+    private static void ApplyRagdollFigure(DomainContext context, JsonElement json)
+    {
+        Check(json, RagdollFigureOp, "ragdoll_figure");
+        CampaignContext campaign = CampaignContext.Of(context);
+        string key = ResolveFigureTargetKey(campaign, json, "ragdoll_figure");
+        FeatureState features = campaign.Campaign.Features;
+
+        string mode = json.TryGetProperty("mode", out JsonElement modeEl)
+            ? modeEl.GetString()!
+            : features.FigureRagdolls.TryGetValue(key, out FigureRagdollState? cur) ? cur.Mode : "limp";
+        if (string.Equals(mode, "off", StringComparison.Ordinal))
+        {
+            if (features.FigureRagdolls.Remove(key))
+            {
+                features.PresentationRevision++;
+            }
+
+            return;
+        }
+
+        features.FigureRagdolls.TryGetValue(key, out FigureRagdollState? existing);
+        float blend = json.TryGetProperty("blend", out JsonElement blendEl)
+            ? blendEl.GetSingle()
+            : existing?.Blend ?? 1f;
+        if (blend is < 0f or > 1f)
+        {
+            throw new ScriptValueException($"ragdoll_figure $.blend must be between 0 and 1, not {blend}.");
+        }
+
+        float? stiffness = json.TryGetProperty("stiffness", out JsonElement stiffEl) ? stiffEl.GetSingle() : existing?.Stiffness;
+        float? damping = json.TryGetProperty("damping", out JsonElement dampEl) ? dampEl.GetSingle() : existing?.Damping;
+        float? maxTorque = json.TryGetProperty("max_torque", out JsonElement torqEl) ? torqEl.GetSingle() : existing?.MaxTorque;
+        if ((stiffness is < 0f) || (damping is < 0f) || (maxTorque is < 0f))
+        {
+            throw new ScriptValueException("ragdoll_figure stiffness, damping, and max_torque must be >= 0.");
+        }
+
+        string rootMode = json.TryGetProperty("root", out JsonElement rootEl)
+            ? rootEl.GetString()!
+            : existing?.RootMode ?? "simulated";
+        string? preset = json.TryGetProperty("preset", out JsonElement presetEl)
+            ? presetEl.GetString()
+            : existing?.Preset;
+
+        double? wx = existing?.WindX;
+        double? wy = existing?.WindY;
+        double? wz = existing?.WindZ;
+        float? wDrag = existing?.WindDrag;
+        if (json.TryGetProperty("wind", out JsonElement windEl))
+        {
+            JsonElement wVec = windEl.GetProperty("vector");
+            wx = wVec[0].GetDouble();
+            wy = wVec[1].GetDouble();
+            wz = wVec[2].GetDouble();
+            wDrag = windEl.TryGetProperty("drag", out JsonElement dragEl) ? dragEl.GetSingle() : 0.5f;
+            if (wDrag < 0f)
+            {
+                throw new ScriptValueException($"ragdoll_figure $.wind.drag must be >= 0, not {wDrag}.");
+            }
+        }
+
+        FigureRagdollImpulse? impulse = existing?.LastImpulse;
+        if (json.TryGetProperty("impulse", out JsonElement impEl))
+        {
+            string? bone = impEl.TryGetProperty("bone", out JsonElement bEl) ? bEl.GetString()!.Trim() : null;
+            double? px = null, py = null, pz = null;
+            if (impEl.TryGetProperty("pos", out JsonElement pEl))
+            {
+                px = pEl[0].GetDouble();
+                py = pEl[1].GetDouble();
+                pz = pEl[2].GetDouble();
+            }
+
+            JsonElement vec = impEl.GetProperty("vector");
+            ulong impSeq = ++features.NextFigurePhysicsSeq;
+            impulse = new FigureRagdollImpulse(impSeq, bone, px, py, pz, vec[0].GetDouble(), vec[1].GetDouble(), vec[2].GetDouble());
+        }
+
+        ulong seq = ++features.NextFigurePhysicsSeq;
+        features.FigureRagdolls[key] = new FigureRagdollState(mode, blend, stiffness, damping, maxTorque, rootMode, preset, wx, wy, wz, wDrag, seq, impulse);
+        features.PresentationRevision++;
+    }
+
+    private static void ApplySeverFigurePart(DomainContext context, JsonElement json)
+    {
+        Check(json, SeverFigurePartOp, "sever_figure_part");
+        CampaignContext campaign = CampaignContext.Of(context);
+        string key = ResolveFigureTargetKey(campaign, json, "sever_figure_part");
+        FeatureState features = campaign.Campaign.Features;
+
+        string bone = json.GetProperty("bone").GetString()!.Trim();
+        if (bone.Length == 0)
+        {
+            throw new ScriptValueException("sever_figure_part $.bone must not be blank.");
+        }
+
+        double vx = 0, vy = 0, vz = 2.5;
+        if (json.TryGetProperty("velocity", out JsonElement velEl))
+        {
+            vx = velEl[0].GetDouble();
+            vy = velEl[1].GetDouble();
+            vz = velEl[2].GetDouble();
+        }
+
+        double ax = 2.0, ay = 4.0, az = 1.0;
+        if (json.TryGetProperty("angular_velocity", out JsonElement angEl))
+        {
+            ax = angEl[0].GetDouble();
+            ay = angEl[1].GetDouble();
+            az = angEl[2].GetDouble();
+        }
+
+        float length = json.TryGetProperty("length", out JsonElement lenEl) ? lenEl.GetSingle() : 0.35f;
+        float radius = json.TryGetProperty("radius", out JsonElement radEl) ? radEl.GetSingle() : 0.09f;
+        float mass = json.TryGetProperty("mass", out JsonElement massEl) ? massEl.GetSingle() : 3.5f;
+        if (length <= 0f || radius <= 0f || mass <= 0f)
+        {
+            throw new ScriptValueException("sever_figure_part length, radius, and mass must be > 0.");
+        }
+
+        if (!features.FigureSeveredParts.TryGetValue(key, out List<SeveredFigurePart>? list))
+        {
+            list = [];
+            features.FigureSeveredParts[key] = list;
+        }
+
+        ulong seq = ++features.NextFigurePhysicsSeq;
+        list.Add(new SeveredFigurePart(seq, bone, vx, vy, vz, ax, ay, az, length, radius, mass));
         features.PresentationRevision++;
     }
 

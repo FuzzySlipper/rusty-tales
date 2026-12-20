@@ -195,12 +195,15 @@ internal sealed class SceneView : IDisposable
     /// <summary>The overhead party leader's glide a tween still has to start, after the publish that places it.</summary>
     private bool _leaderTweenPending;
     private readonly TacticalFigures _tactical;
+    private readonly RagdollController _ragdolls;
     private readonly FormationViewFigures _formationView;
 
     /// <summary>How many appearances and joint attachments the scene published before the tactics bodies', so they can be emitted again alone.</summary>
     private (int Appearances, int Attachments) _tacticalFrom;
     private IFigure? _partyLeader;
+    private Definition? _partyLeaderSheet;
     private string? _partyLeaderKey;
+    private string? _partyLeaderPhysicsKey;
     private bool _partyLeaderFacingRight = true;
     private Facing _partyLeaderFacing = Facing.South;
     private bool _showingFpsBody;
@@ -291,6 +294,7 @@ internal sealed class SceneView : IDisposable
             _art.TextureFor,
             (set, sound) => _activeSession?.EnqueueSfx(set, sound));
         _combat = new CombatScene(engine.Graphics, _ids, _plain, _renderers, _attachmentHost, _combatChoreography);
+        _ragdolls = new RagdollController(engine);
         _tactical = new TacticalFigures(
             engine,
             _ids,
@@ -299,7 +303,8 @@ internal sealed class SceneView : IDisposable
             (set, sound) => _activeSession?.EnqueueSfx(set, sound),
             _partyProjectileAppearance,
             _hostileProjectileAppearance,
-            _attachmentHost);
+            _attachmentHost,
+            _ragdolls);
         _formationView = new FormationViewFigures(engine, _ids, _renderers, _attachmentHost);
         _paperdoll = new Paperdoll(engine, _renderers, _attachmentHost);
         _partyLeaderAttachments = new SocketAttachments(_attachmentHost, _ids);
@@ -308,6 +313,8 @@ internal sealed class SceneView : IDisposable
     internal CombatChoreography CombatChoreography => _combatChoreography;
 
     internal TacticalFigures Tactical => _tactical;
+
+    internal RagdollController Ragdolls => _ragdolls;
 
     /// <summary>Live spatial streaming and GPU pooling counters for the active area (used by debug telemetry and checks).</summary>
     internal SceneStreamingStats StreamingStats
@@ -749,6 +756,7 @@ internal sealed class SceneView : IDisposable
             _formationView.Clear();
             _fx.Clear();
             _prefabs.Clear();
+            _ragdolls.Clear();
             RetireAreaFigures();
 
             // A renderer may keep its own retained presentation (a voxel scene), which shows until it leaves.
@@ -833,6 +841,11 @@ internal sealed class SceneView : IDisposable
         _prefabs.StartTweens();
         _tactical.StartTweens();
         StartLeaderTween();
+        if (_showingArea && session.Runner is CampaignRunner physicsRunner)
+        {
+            SyncAreaRagdolls(physicsRunner);
+        }
+
         _combat.ReleaseRetired();
         _fx.ReleaseRetired();
         _vignette.ReleaseRetired();
@@ -931,6 +944,7 @@ internal sealed class SceneView : IDisposable
             if (!_showingPaperdoll)
             {
                 changed |= _tactical.Tick((float)_admittedSeconds, _frames, out emitTactical);
+                _ragdolls.Step((float)_admittedSeconds);
                 if (!_showingOverhead)
                 {
                     (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
@@ -1514,6 +1528,8 @@ internal sealed class SceneView : IDisposable
             _partyLeader.Paint(dress?.Colors ?? FigurePalette.Empty);
         }
 
+        _partyLeaderSheet = sheet;
+        _partyLeaderPhysicsKey = PresentationCues.MemberFigureKey(TacticsDomain.ActiveLeaderIndex(state) + 1);
         _partyLeaderAttachments.Sync(rules, set, dress?.MountedAttachments);
 
         SceneFacts scene = new(facts, jointAttachments);
@@ -1600,6 +1616,8 @@ internal sealed class SceneView : IDisposable
         }
 
         string memberKey = PresentationCues.MemberFigureKey(leaderIdx + 1);
+        _partyLeaderSheet = renderSheet;
+        _partyLeaderPhysicsKey = memberKey;
         TacticalFigures.ResolveFigureOverrides(dress.Sheet, leader.Conditions, state.Features, memberKey, out Dictionary<string, string> clipOverrides, out HashSet<string> hiddenParts);
         if (!usingPrebakedHeadless)
         {
@@ -1705,12 +1723,44 @@ internal sealed class SceneView : IDisposable
         return true;
     }
 
+    private void SyncAreaRagdolls(CampaignRunner runner)
+    {
+        SpatialSession? collisionSession = _areaRenderer?.CollisionSession;
+        if (collisionSession is null && runner.ActiveCollisionSession(runner.State.Area) is ISpatialSession activeSpatial)
+        {
+            collisionSession = RustyTales.Presentation.Spatial.EngineSpatialBackend.NativeSessionOf(activeSpatial);
+        }
+
+        _ragdolls.BindCollision(collisionSession);
+        _tactical.SyncRagdolls(runner, runner.State.Area.QualifiedId);
+
+        if (_partyLeader is not null && _partyLeaderPhysicsKey is string leaderKey && _partyLeader.AnimationInstance is not null)
+        {
+            FeatureState features = runner.State.Features;
+            RagdollDesiredSpec? leaderDesired = features.FigureRagdolls.TryGetValue(leaderKey, out FigureRagdollState? leaderState)
+                ? TacticalFigures.BuildRagdollSpec(leaderState, TacticalFigures.ReadAuthoredRagdoll(_partyLeaderSheet))
+                : null;
+            _ragdolls.SyncRagdoll(leaderKey, _partyLeader, leaderDesired);
+            if (features.FigureSeveredParts.TryGetValue(leaderKey, out List<SeveredFigurePart>? severed) && severed.Count > 0)
+            {
+                _ragdolls.SyncSeveredParts(leaderKey, _partyLeader, TacticalFigures.BuildSeveredSpecs(severed));
+            }
+        }
+    }
+
     private void RetirePartyLeader()
     {
+        if (_partyLeaderPhysicsKey is string physKey)
+        {
+            _ragdolls.RemoveFigure(physKey);
+        }
+
         _partyLeaderAttachments.Clear();
         _partyLeader?.Retire(_retired);
         _partyLeader = null;
+        _partyLeaderSheet = null;
         _partyLeaderKey = null;
+        _partyLeaderPhysicsKey = null;
         _showingFpsBody = false;
         _fpsBodyStanding = null;
         _hasLastFpsBodyPos = false;
@@ -1795,6 +1845,7 @@ internal sealed class SceneView : IDisposable
         _publishedIds.Clear();
         _combat.Dispose();
         _combatChoreography.Dispose();
+        _ragdolls.Dispose();
         _tactical.Dispose();
         _formationView.Dispose();
         _paperdoll.Dispose();

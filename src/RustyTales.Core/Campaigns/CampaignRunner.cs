@@ -1458,6 +1458,12 @@ public sealed partial class CampaignRunner
         return registered.Open(new CampaignContext(this, null, []));
     }
 
+    /// <summary>Returns the active continuous spatial collision session for <paramref name="area"/> when a spatial backend is attached, else null.</summary>
+    public ISpatialSession? ActiveCollisionSession(Definition area) =>
+        SpatialBackend is not null && ContinuousWorldDomain.IsActive(_state)
+            ? Continuous.SyncPlaceCollision(area, out _)
+            : null;
+
     /// <summary>Releases any Engine-backed spatial collision session held by this runner.</summary>
     public void DisposeSpatial()
     {

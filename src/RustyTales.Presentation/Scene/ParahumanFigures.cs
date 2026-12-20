@@ -528,6 +528,8 @@ internal sealed class ParahumanArt : IDisposable
 
     public IReadOnlyList<string> Joints { get; }
 
+    public IReadOnlyList<AnimationJointInfo> JointInfos { get; init; } = [];
+
     public float Height { get; }
 
     public float Facing { get; }
@@ -635,7 +637,8 @@ internal sealed class ParahumanArt : IDisposable
             }
         }
 
-        string[] joints = engine.Animation.ReadJoints(body.Mesh).ToArray().Select(joint => joint.Id).ToArray();
+        AnimationJointInfo[] jointInfos = engine.Animation.ReadJoints(body.Mesh).ToArray();
+        string[] joints = jointInfos.Select(joint => joint.Id).ToArray();
         return new ParahumanArt(
             runtime,
             recipeBytes,
@@ -655,7 +658,7 @@ internal sealed class ParahumanArt : IDisposable
             clipMap,
             sockets,
             wardrobeChoices,
-            wardrobeOverrides);
+            wardrobeOverrides) { JointInfos = jointInfos };
     }
 
     public CharacterBody BuildCustomizedBody(IEngineContext engine, byte[] patchedRecipeBytes) =>
@@ -968,6 +971,7 @@ internal sealed class ParahumanFigure : IFigure
     private RenderResource? _ownedMesh;
     private AnimatedMeshInfo _meshInfo;
     private IReadOnlyList<string> _joints;
+    private IReadOnlyList<AnimationJointInfo> _jointInfos;
     private Appearance _appearance;
     private AnimationInstance? _instance;
     private string? _clip;
@@ -987,6 +991,7 @@ internal sealed class ParahumanFigure : IFigure
         _objectId = objectId;
         _meshInfo = art.BaseInfo;
         _joints = art.Joints;
+        _jointInfos = art.JointInfos;
         _appearance = engine.Animation.CreateAnimatedMeshAppearance(new AnimatedMeshAppearanceRequest(art.BaseBody.Mesh));
         _instance = engine.Animation.CreateInstance(new AnimationInstanceRequest(_appearance, objectId));
         Placement = Place(new FigurePose(Vector3.Zero, 0f, true));
@@ -1007,6 +1012,10 @@ internal sealed class ParahumanFigure : IFigure
     public IReadOnlySet<string> HiddenParts => _hiddenParts;
 
     public IReadOnlyDictionary<string, string> ClipOverrides => _clipOverrides;
+
+    public AnimationInstance? AnimationInstance => _instance;
+
+    public IReadOnlyList<AnimationJointInfo> RigJoints => _jointInfos;
 
     private string ResolveAnimationName(string animation) =>
         _clipOverrides.TryGetValue(animation, out string? replacement) && _art.ClipFor(replacement) is not null
@@ -1149,12 +1158,14 @@ internal sealed class ParahumanFigure : IFigure
         RenderResource? nextOwnedMesh = null;
         AnimatedMeshInfo nextInfo;
         IReadOnlyList<string> nextJoints;
+        IReadOnlyList<AnimationJointInfo> nextJointInfos;
 
         if (patched is null)
         {
             targetMesh = _art.BaseBody.Mesh;
             nextInfo = _art.BaseInfo;
             nextJoints = _art.Joints;
+            nextJointInfos = _art.JointInfos;
         }
         else
         {
@@ -1164,7 +1175,8 @@ internal sealed class ParahumanFigure : IFigure
                 nextOwnedMesh = rebuilt.Mesh;
                 targetMesh = rebuilt.Mesh;
                 nextInfo = _engine.Animation.ReadMeshInfo(targetMesh);
-                nextJoints = _engine.Animation.ReadJoints(targetMesh).ToArray().Select(j => j.Id).ToArray();
+                nextJointInfos = _engine.Animation.ReadJoints(targetMesh).ToArray();
+                nextJoints = nextJointInfos.Select(j => j.Id).ToArray();
             }
             catch (EngineCallException ex)
             {
@@ -1187,6 +1199,7 @@ internal sealed class ParahumanFigure : IFigure
         _ownedMesh = nextOwnedMesh;
         _meshInfo = nextInfo;
         _joints = nextJoints;
+        _jointInfos = nextJointInfos;
         _appearance = nextAppearance;
         _instance = _engine.Animation.CreateInstance(new AnimationInstanceRequest(_appearance, _objectId));
         _wardrobeKey = nextKey;

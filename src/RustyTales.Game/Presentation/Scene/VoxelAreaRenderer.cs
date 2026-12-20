@@ -88,6 +88,8 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
     public string Kind => VoxelDomain.Kind;
 
+    public SpatialSession? CollisionSession => _session;
+
     /// <summary>Number of static voxel rebuilds performed for the current area (diagnostics &amp; tests).</summary>
     public int StaticVoxelBuildCount { get; private set; }
 

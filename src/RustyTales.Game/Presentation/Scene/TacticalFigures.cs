@@ -46,6 +46,8 @@ public sealed class TacticalFigures : IDisposable
     private readonly CombatChoreography _fx;
     private readonly Action<ModuleSet, Definition> _playSound;
     private readonly AttachmentHost? _attachmentHost;
+    private readonly RagdollController? _ragdolls;
+    private ulong _autoRagdollSeq;
     private readonly Dictionary<string, Drawn> _bodies = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Body, string Actor), List<CombatChoreography.PlayedFx>> _actorFx = [];
     private readonly List<Pending> _pending = [];
@@ -81,7 +83,7 @@ public sealed class TacticalFigures : IDisposable
     /// <param name="fx">The choreography the phase FX play on: its own, ticked on world time.</param>
     /// <param name="playSound">Plays a phase's sound on the world-clock sfx bus.</param>
     /// <param name="partyShot">How a shot the party looses looks; <paramref name="hostileShot"/>, anyone else's.</param>
-    public TacticalFigures(IEngineContext engine, SceneIds ids, SceneRenderers renderers, CombatChoreography fx, Action<ModuleSet, Definition> playSound, Appearance partyShot, Appearance hostileShot, AttachmentHost? attachmentHost = null)
+    public TacticalFigures(IEngineContext engine, SceneIds ids, SceneRenderers renderers, CombatChoreography fx, Action<ModuleSet, Definition> playSound, Appearance partyShot, Appearance hostileShot, AttachmentHost? attachmentHost = null, RagdollController? ragdolls = null)
     {
         _partyShot = partyShot;
         _hostileShot = hostileShot;
@@ -92,6 +94,7 @@ public sealed class TacticalFigures : IDisposable
         _fx = fx;
         _playSound = playSound;
         _attachmentHost = attachmentHost;
+        _ragdolls = ragdolls;
     }
 
     /// <summary>The tweens the last <see cref="StartTweens"/> started, as the Engine read them back.</summary>
@@ -191,21 +194,33 @@ public sealed class TacticalFigures : IDisposable
             {
                 if (!drawn.Dead)
                 {
+                    bool useAutoRagdoll = drawn.RagdollOnDeath && drawn.Figure.AnimationInstance is not null;
                     string? deathClip = drawn.Figure.HasAnimation("death") ? "death"
                         : drawn.Figure.HasAnimation("die") ? "die"
                         : null;
-                    if (deathClip is not null)
+                    if (useAutoRagdoll || deathClip is not null)
                     {
                         drawn.Dead = true;
                         drawn.Standing = null;
                         drawn.MotionKey = null;
                         CancelBodyLunges(id);
-                        drawn.Figure.Play(deathClip, loop: false);
+                        if (useAutoRagdoll)
+                        {
+                            drawn.AutoRagdollActive = true;
+                            drawn.AutoRagdollSeq = ++_autoRagdollSeq;
+                        }
+                        else if (deathClip is not null)
+                        {
+                            drawn.Figure.Play(deathClip, loop: false);
+                        }
+
                         if (!drawn.KeepCorpse)
                         {
-                            float clipSeconds = MathF.Max(0.1f, drawn.Figure.AnimationDuration(deathClip) ?? 0.8f);
-                            drawn.DespawnAtMs = nowMs + Math.Max(100L, (long)Math.Ceiling(clipSeconds * 1000f));
-                            drawn.DespawnRemaining = clipSeconds;
+                            float holdSeconds = useAutoRagdoll
+                                ? 3.5f
+                                : MathF.Max(0.1f, drawn.Figure.AnimationDuration(deathClip!) ?? 0.8f);
+                            drawn.DespawnAtMs = nowMs + Math.Max(100L, (long)Math.Ceiling(holdSeconds * 1000f));
+                            drawn.DespawnRemaining = holdSeconds;
                         }
 
                         continue;
@@ -246,7 +261,16 @@ public sealed class TacticalFigures : IDisposable
             }
 
             (IFigure fig, Definition? sheet) = Figure(scene, placement);
-            _bodies[body.Id] = new Drawn(fig) { KeepCorpse = placement.Corpse, Sheet = sheet };
+            string physicsKey = placement.CompanionPartyIndex is int cIdx
+                ? PresentationCues.MemberFigureKey(cIdx + 1)
+                : PresentationCues.BodyFigureKey(areaId, body.Id);
+            _bodies[body.Id] = new Drawn(fig)
+            {
+                KeepCorpse = placement.Corpse,
+                RagdollOnDeath = placement.RagdollOnDeath,
+                PhysicsKey = physicsKey,
+                Sheet = sheet,
+            };
         }
 
         Pose PoseOf(BodyPose pose)
@@ -429,13 +453,15 @@ public sealed class TacticalFigures : IDisposable
                             struckDrawn.Figure.SetHitFlash(true);
                         }
 
+                        Vector3 awayFromAttacker = struckDrawn.LastGround - eye;
+                        awayFromAttacker.Y = 0f;
+                        Vector3 impulseDir = awayFromAttacker.LengthSquared() > 1e-4f
+                            ? Vector3.Normalize(awayFromAttacker)
+                            : (look.LengthSquared() > 1e-4f ? Vector3.Normalize(new Vector3(look.X, 0f, look.Z)) : Vector3.UnitZ);
+                        struckDrawn.LastHitImpulse = (impulseDir * 14f) + new Vector3(0f, 3.5f, 0f);
+
                         if (hitRecoil > 0f)
                         {
-                            Vector3 away = struckDrawn.LastGround - eye;
-                            away.Y = 0f;
-                            Vector3 pushDir = away.LengthSquared() > 1e-4f
-                                ? Vector3.Normalize(away)
-                                : (look.LengthSquared() > 1e-4f ? Vector3.Normalize(new Vector3(look.X, 0f, look.Z)) : Vector3.UnitZ);
                             _pending.Add(new Pending(
                                 struckDrawn,
                                 default,
@@ -443,7 +469,7 @@ public sealed class TacticalFigures : IDisposable
                                 0.16f,
                                 0f,
                                 TweenEasingKind.QuadOut,
-                                pushDir * (0.22f * hitRecoil),
+                                impulseDir * (0.22f * hitRecoil),
                                 Owner: null,
                                 HitRecoil: hitRecoil));
                         }
@@ -849,8 +875,119 @@ public sealed class TacticalFigures : IDisposable
         _fx.ReleaseRetired();
     }
 
+    /// <summary>Syncs active ragdolls and severed physics parts for all drawn tactical figures after the scene publish.</summary>
+    public void SyncRagdolls(CampaignRunner runner, string areaId)
+    {
+        if (_ragdolls is null || _areaId != areaId)
+        {
+            return;
+        }
+
+        FeatureState features = runner.State.Features;
+        foreach (Drawn drawn in _bodies.Values)
+        {
+            if (drawn.PhysicsKey is not string key || drawn.Figure.AnimationInstance is null)
+            {
+                continue;
+            }
+
+            JsonElement? authoredRagdoll = ReadAuthoredRagdoll(drawn.Sheet);
+            RagdollDesiredSpec? desired = null;
+            if (features.FigureRagdolls.TryGetValue(key, out FigureRagdollState? scriptState))
+            {
+                desired = BuildRagdollSpec(scriptState, authoredRagdoll);
+            }
+            else if (drawn.AutoRagdollActive)
+            {
+                RagdollImpulseSpec? deathImpulse = drawn.LastHitImpulse is Vector3 imp
+                    ? new RagdollImpulseSpec(drawn.AutoRagdollSeq, "chest", null, imp)
+                    : null;
+                desired = new RagdollDesiredSpec(
+                    "limp",
+                    1f,
+                    null,
+                    null,
+                    null,
+                    DynamicsRagdollRoot.Simulated,
+                    null,
+                    null,
+                    0f,
+                    authoredRagdoll,
+                    deathImpulse);
+            }
+
+            _ragdolls.SyncRagdoll(key, drawn.Figure, desired);
+
+            if (features.FigureSeveredParts.TryGetValue(key, out List<SeveredFigurePart>? severed) && severed.Count > 0)
+            {
+                _ragdolls.SyncSeveredParts(key, drawn.Figure, BuildSeveredSpecs(severed));
+            }
+        }
+    }
+
+    internal static JsonElement? ReadAuthoredRagdoll(Definition? sheet) =>
+        sheet is not null
+        && sheet.Json.TryGetProperty("figure", out JsonElement figEl) && figEl.ValueKind == JsonValueKind.Object
+        && figEl.TryGetProperty("ragdoll", out JsonElement ragEl) && ragEl.ValueKind == JsonValueKind.Object
+            ? ragEl
+            : null;
+
+    internal static RagdollDesiredSpec BuildRagdollSpec(FigureRagdollState state, JsonElement? authoredRagdoll)
+    {
+        DynamicsRagdollRoot root = string.Equals(state.RootMode, "kinematic", StringComparison.OrdinalIgnoreCase)
+            ? DynamicsRagdollRoot.Kinematic
+            : DynamicsRagdollRoot.Simulated;
+        Vector3? wind = state.WindX is double wx && state.WindY is double wy && state.WindZ is double wz
+            ? new Vector3((float)wx, (float)wz, (float)wy) // Tales (X east, Y south, Z up) -> Engine (X east, Y up, Z south)
+            : null;
+        RagdollImpulseSpec? impulse = state.LastImpulse is FigureRagdollImpulse imp
+            ? new RagdollImpulseSpec(
+                imp.Sequence,
+                imp.Bone,
+                imp.PosX is double px && imp.PosY is double py && imp.PosZ is double pz
+                    ? new Vector3((float)px, (float)pz, (float)py)
+                    : null,
+                new Vector3((float)imp.DirX, (float)imp.DirZ, (float)imp.DirY))
+            : null;
+        return new RagdollDesiredSpec(
+            state.Mode,
+            state.Blend,
+            state.Stiffness,
+            state.Damping,
+            state.MaxTorque,
+            root,
+            state.Preset,
+            wind,
+            state.WindDrag ?? 0.5f,
+            authoredRagdoll,
+            impulse);
+    }
+
+    internal static List<SeveredPartSpec> BuildSeveredSpecs(IReadOnlyList<SeveredFigurePart> parts)
+    {
+        List<SeveredPartSpec> specs = new(parts.Count);
+        foreach (SeveredFigurePart p in parts)
+        {
+            specs.Add(new SeveredPartSpec(
+                p.Sequence,
+                p.Bone,
+                new Vector3((float)p.VelX, (float)p.VelZ, (float)p.VelY),
+                new Vector3((float)p.AngX, (float)p.AngZ, (float)p.AngY),
+                p.Length,
+                p.Radius,
+                p.Mass));
+        }
+
+        return specs;
+    }
+
     private void RetireDrawn(Drawn drawn)
     {
+        if (drawn.PhysicsKey is string key)
+        {
+            _ragdolls?.RemoveFigure(key);
+        }
+
         drawn.Figure.Retire(_retired);
         if (drawn.Attachments is SocketAttachments atts)
         {
@@ -1328,6 +1465,16 @@ public sealed class TacticalFigures : IDisposable
 
         /// <summary>Figure asset definition used to resolve condition-driven clip overrides and part masks (#11962).</summary>
         public Definition? Sheet { get; init; }
+
+        public bool RagdollOnDeath { get; init; }
+
+        public string? PhysicsKey { get; init; }
+
+        public bool AutoRagdollActive { get; set; }
+
+        public ulong AutoRagdollSeq { get; set; }
+
+        public Vector3? LastHitImpulse { get; set; }
     }
 
     private static (float X, float Y) ResolveFocus(string? partyBody, SortedDictionary<string, TacticalBody> bodies, CampaignRunner runner, Vector3 eye)

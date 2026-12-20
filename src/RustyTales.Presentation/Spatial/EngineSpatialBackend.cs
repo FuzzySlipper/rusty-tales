@@ -22,10 +22,16 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
         return new EngineSpatialSession(spatial, session);
     }
 
+    /// <summary>Returns the underlying Engine <see cref="SpatialSession"/> if <paramref name="session"/> was opened by this backend.</summary>
+    public static SpatialSession? NativeSessionOf(ISpatialSession? session) =>
+        session is EngineSpatialSession engineSession ? engineSession.NativeSession : null;
+
     private sealed class EngineSpatialSession(ISpatialService spatial, SpatialSession session) : ISpatialSession
     {
         private readonly Dictionary<ulong, string> _partSurfaces = [];
         private bool _disposed;
+
+        internal SpatialSession? NativeSession => _disposed ? null : session;
 
         public void ReplaceCollision(SpatialCollisionMesh mesh)
         {

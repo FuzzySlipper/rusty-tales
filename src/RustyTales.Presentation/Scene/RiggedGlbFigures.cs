@@ -91,6 +91,9 @@ public sealed class RiggedGlbArt : IDisposable
     /// <summary>The joint names of the model's skin, in the Engine's joint order.</summary>
     public IReadOnlyList<string> Joints { get; }
 
+    /// <summary>Full Engine joint info (name + parent index) in Engine joint order.</summary>
+    public IReadOnlyList<AnimationJointInfo> JointInfos { get; init; } = [];
+
     /// <summary>How tall the figure stands, in cells.</summary>
     public float Height { get; }
 
@@ -206,8 +209,9 @@ public sealed class RiggedGlbArt : IDisposable
             library.ReadModule(source.Location, bundle => FigurePartMask.ReadParabotPartBones(bundle.ReadBytes(file).Span))
             ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        string[] joints = engine.Animation.ReadJoints(mesh).ToArray().Select(joint => joint.Id).ToArray();
-        return new RiggedGlbArt(mesh, engine.Animation.ReadMeshInfo(mesh), clips, joints, height, facing, clipMap, sockets, palette, authoredParts, ReadSlots, ReadParabotPartBones) { Lengths = lengths };
+        AnimationJointInfo[] jointInfos = engine.Animation.ReadJoints(mesh).ToArray();
+        string[] joints = jointInfos.Select(joint => joint.Id).ToArray();
+        return new RiggedGlbArt(mesh, engine.Animation.ReadMeshInfo(mesh), clips, joints, height, facing, clipMap, sockets, palette, authoredParts, ReadSlots, ReadParabotPartBones) { Lengths = lengths, JointInfos = jointInfos };
     }
 
     public void Dispose() => Mesh.Dispose();
@@ -272,6 +276,13 @@ public sealed class RiggedGlbFigure : IFigure
     public IReadOnlySet<string> HiddenParts => _hiddenParts;
 
     public IReadOnlyDictionary<string, string> ClipOverrides => _clipOverrides;
+
+    public AnimationInstance? AnimationInstance => _instance;
+
+    public IReadOnlyList<AnimationJointInfo> RigJoints => _art.JointInfos;
+
+    public IReadOnlyDictionary<string, string> PartJointAliases =>
+        _art.AuthoredParts.Count > 0 ? _art.AuthoredParts : _art.ParabotPartBones;
 
     private string ResolveAnimationName(string animation) =>
         _clipOverrides.TryGetValue(animation, out string? replacement) && _art.ClipFor(replacement) is not null

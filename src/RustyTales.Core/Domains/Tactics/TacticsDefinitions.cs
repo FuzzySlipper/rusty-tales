@@ -86,6 +86,7 @@ public static class TacticsTypes
             new("height", new NumberKind(), false, "Body height in world units (default 1.8)."),
             new("corpse_ttl_ms", new IntegerKind(), false, "Optional corpse lifetime in ms when defeated (0 = instant spoils; overrides area default)."),
             new("corpse", new BooleanKind(), false, "Whether a defeated body lingers on its final death frame as a corpse (default true). Set false for destructible props/hazards that disappear once their death animation finishes."),
+            new("ragdoll_on_death", new BooleanKind(), false, "When true on a rigged_glb or parahuman body, defeating it automatically transitions the figure into a physics ragdoll carrying the killing hit's impulse."),
             new("aggro_radius", new NumberKind(), false, "Optional world-unit radius within which attacking this body provokes nearby faction allies."),
             TacticsActionTypes.BodyActions,
             TacticsTargeting.BodyBlocks,
@@ -126,6 +127,7 @@ public static class TacticsTypes
                 new("reach", new NumberKind(), false, "Optional interaction reach override in world units (> 0; defaults to continuous.reticle.reach)."),
                 new("corpse_ttl_ms", new IntegerKind(), false, "Optional corpse lifetime override in ms when defeated."),
                 new("corpse", new BooleanKind(), false, "Optional override for whether this body lingers as a corpse after its death animation finishes (defaults to the body definition's corpse flag, else true)."),
+                new("ragdoll_on_death", new BooleanKind(), false, "Optional override for whether defeating this rigged 3D body transitions it into a physics ragdoll."),
                 new("actor", new TextKind(), false, "Optional named area actor ID represented by this tactical body; attacking or defeating it emits actor-aware world.fault facts."),
                 new("wall_mount", VoxelDomain.WallMountFieldKind, false, "Optional wall-support metadata ({ at, wall_cell, face }) recorded for wall-mounted bodies/fixtures so removing the backing wall raises voxel.support_lost."),
                 TacticsBehaviors.PlacementBehavior,
@@ -136,6 +138,7 @@ public static class TacticsTypes
             new("factions", new MapKind(new TextKind(), FactionMatrixEntryKind), false, "Optional data-driven faction hostility & ally matrix (faction -> { hostile_to, allies })."),
             new("provocation_radius", new NumberKind(), false, "Optional default world-unit radius for proximity faction provocation when a body is attacked (default 0)."),
             new("corpse_ttl_ms", new IntegerKind(), false, "Optional default searchable corpse lifetime in ms when monster bodies are defeated (0 = immediate spoils)."),
+            new("ragdoll_on_death", new BooleanKind(), false, "Optional area default: when true, defeated rigged_glb or parahuman bodies automatically transition into physics ragdolls."),
             new("respawn_days", new NumberKind(), false, "Optional fictional campaign days after area entry before defeated bodies and seeded spawners respawn."),
             new("turn_movement_ms", new IntegerKind(), false, "Optional party movement-budget duration in ms at the end of each turn-based round (default 2000)."),
             new("spawns", new ListKind(SpawnerFieldKind), false, "Optional deterministic seeded per-area encounter spawners re-rolled on respawn."),
@@ -321,7 +324,8 @@ public sealed record BodyPlacement(
     double? InteractReach = null,
     bool Corpse = true,
     int? CompanionPartyIndex = null,
-    (double Lateral, double Back)? CompanionSlot = null)
+    (double Lateral, double Back)? CompanionSlot = null,
+    bool RagdollOnDeath = false)
 {
     /// <summary>The members a body that isn't the party names; none for the party body and for a body that acts as itself.</summary>
     public IReadOnlyList<MemberPlacement> Members { get; } = Members ?? [];
@@ -348,7 +352,8 @@ public sealed class TacticsArea
         decimal respawnDays,
         int turnMovementMs,
         IReadOnlyList<EncounterSpawner> spawners,
-        TacticsCompanionsConfig? companions)
+        TacticsCompanionsConfig? companions,
+        bool ragdollOnDeath = false)
     {
         _definitions = definitions;
         Definition = definition;
@@ -361,7 +366,10 @@ public sealed class TacticsArea
         TurnMovementMs = turnMovementMs;
         Spawners = spawners;
         Companions = companions;
+        RagdollOnDeath = ragdollOnDeath;
     }
+
+    public bool RagdollOnDeath { get; }
 
     public const string CompanionBodyPrefix = "party_member_";
 
@@ -596,7 +604,10 @@ public sealed class TacticsArea
             InteractEvent: null,
             InteractLabel: null,
             InteractReach: 2.5,
-            Corpse: dyn.Corpse);
+            Corpse: dyn.Corpse,
+            RagdollOnDeath: body.Json.TryGetProperty("ragdoll_on_death", out JsonElement dynRagEl)
+                ? dynRagEl.GetBoolean()
+                : RagdollOnDeath);
     }
 
     internal static BodyPlacement BuildSpawnPlacement(string id, EncounterSpawner spawner, SpatialVec3 pos, double yaw)
@@ -636,7 +647,10 @@ public sealed class TacticsArea
             InteractEvent: spawner.InteractEvent,
             InteractLabel: spawner.InteractLabel,
             InteractReach: spawner.InteractReach,
-            Corpse: !body.Json.TryGetProperty("corpse", out JsonElement spCorpseEl) || spCorpseEl.GetBoolean());
+            Corpse: !body.Json.TryGetProperty("corpse", out JsonElement spCorpseEl) || spCorpseEl.GetBoolean(),
+            RagdollOnDeath: body.Json.TryGetProperty("ragdoll_on_death", out JsonElement spRagEl)
+                ? spRagEl.GetBoolean()
+                : false);
     }
 
     /// <summary>The tactics for the area <paramref name="areaId"/> (qualified), or null.</summary>
@@ -657,6 +671,7 @@ public sealed class TacticsArea
     public static TacticsArea Read(IDefinitionLookup definitions, IDefinition tactics, IDefinition area)
     {
         List<BodyPlacement> placements = [];
+        bool areaRagdollOnDeath = tactics.Json.TryGetProperty("ragdoll_on_death", out JsonElement areaRagEl) && areaRagEl.GetBoolean();
         int index = 0;
         foreach (JsonElement entry in tactics.Json.GetProperty("bodies").EnumerateArray())
         {
@@ -679,6 +694,11 @@ public sealed class TacticsArea
             bool keepCorpse = entry.TryGetProperty("corpse", out JsonElement entryKeepCorpse)
                 ? entryKeepCorpse.GetBoolean()
                 : !body.Json.TryGetProperty("corpse", out JsonElement bodyKeepCorpse) || bodyKeepCorpse.GetBoolean();
+            bool ragdollOnDeath = entry.TryGetProperty("ragdoll_on_death", out JsonElement entryRagEl)
+                ? entryRagEl.GetBoolean()
+                : body.Json.TryGetProperty("ragdoll_on_death", out JsonElement bodyRagEl)
+                    ? bodyRagEl.GetBoolean()
+                    : areaRagdollOnDeath;
             BodyPainRule? pain = null;
             if (body.Json.TryGetProperty("pain", out JsonElement painEl) && painEl.ValueKind == JsonValueKind.Object)
             {
@@ -737,7 +757,8 @@ public sealed class TacticsArea
                 InteractEvent: interactEvent,
                 InteractLabel: interactLabel,
                 InteractReach: interactReach,
-                Corpse: keepCorpse));
+                Corpse: keepCorpse,
+                RagdollOnDeath: ragdollOnDeath));
             index++;
         }
 
@@ -804,7 +825,7 @@ public sealed class TacticsArea
                 ? ReadCompanions(definitions, area, "$.continuous.companions", contEl)
                 : null);
 
-        return new TacticsArea(definitions, tactics, area, placements, factions, provocationRadius, corpseTtlMs, respawnDays, turnMovementMs, spawners, companions);
+        return new TacticsArea(definitions, tactics, area, placements, factions, provocationRadius, corpseTtlMs, respawnDays, turnMovementMs, spawners, companions, areaRagdollOnDeath);
     }
 
     private static TacticsCompanionsConfig? ReadCompanions(IDefinitionLookup definitions, IDefinition owner, string path, JsonElement? parentOverride = null)
