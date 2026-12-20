@@ -46,6 +46,9 @@ public sealed class AskWait
     /// <summary>Roaming party ID of the active speaker (if any).</summary>
     public string? ActiveRoamingPartyId { get; set; }
 
+    /// <summary>True when a currently pending menu/prompt was opened directly from an active speaker interaction (so choosing an option that opens a shop retains merchant speaker context).</summary>
+    internal bool SpeakerBoundWait { get; set; }
+
     /// <summary>Campaign-wide known topics unlocked across conversations.</summary>
     public HashSet<string> KnownTopics { get; } = new(StringComparer.OrdinalIgnoreCase);
 

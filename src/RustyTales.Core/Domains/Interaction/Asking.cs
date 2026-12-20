@@ -25,6 +25,31 @@ public sealed class Asking(CampaignRunner runner)
 
     private static readonly Regex BracketTopicPattern = new(@"\[([^\[\]]{1,40})\]", RegexOptions.Compiled);
 
+    private int _speakerInteractionDepth;
+
+    /// <summary>True while an active NPC/roaming speaker interaction is running or waiting on a speaker-bound prompt/menu/ask (R12009-3).</summary>
+    internal bool IsInSpeakerInteraction =>
+        _speakerInteractionDepth > 0
+        || State.PendingAsk is not null
+        || (InteractionDomain.Find(State.Domains)?.SpeakerBoundWait == true && runner.IsAwaitingInput());
+
+    internal void RunInSpeakerInteraction(Action body)
+    {
+        _speakerInteractionDepth++;
+        try
+        {
+            body();
+            if (InteractionDomain.Find(State.Domains) is AskWait wait)
+            {
+                wait.SpeakerBoundWait = State.PendingMenu is not null || State.PendingPrompt is not null;
+            }
+        }
+        finally
+        {
+            _speakerInteractionDepth--;
+        }
+    }
+
     private readonly record struct ResolvedTopic(Definition Owner, string BasePath, JsonElement Json, string PrimaryKeyword);
 
     /// <summary>Records the active speaker context when talking to an area actor or roaming party.</summary>
@@ -485,7 +510,7 @@ public sealed class Asking(CampaignRunner runner)
             State.DiscoveredAskKeywords.Clear();
             if (nextEvent is not null)
             {
-                runner.Chain.Run(nextEvent, dice, facts);
+                RunInSpeakerInteraction(() => runner.Chain.Run(nextEvent, dice, facts));
             }
 
             return;
@@ -494,7 +519,7 @@ public sealed class Asking(CampaignRunner runner)
         if (nextEvent is not null)
         {
             State.PendingAsk = null;
-            runner.Chain.Run(nextEvent, dice, facts);
+            RunInSpeakerInteraction(() => runner.Chain.Run(nextEvent, dice, facts));
             if (!State.Ended && !runner.IsAwaitingInput() && State.Area == areaBefore)
             {
                 for (int i = factStart; i < facts.Count; i++)
@@ -616,7 +641,7 @@ public sealed class Asking(CampaignRunner runner)
 
         if (ask.Json.TryGetProperty("bye_next", out _))
         {
-            runner.Chain.Run(Rules.Reference(ask, "$.bye_next"), dice, facts);
+            RunInSpeakerInteraction(() => runner.Chain.Run(Rules.Reference(ask, "$.bye_next"), dice, facts));
         }
     }
 

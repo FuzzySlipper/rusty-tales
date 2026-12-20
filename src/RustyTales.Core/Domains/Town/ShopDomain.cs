@@ -211,7 +211,12 @@ public sealed class ShopDomain : ITalesDomain
             ["buy", "sell", "give", "pool", "negotiate", "identify", "uncurse", "repair", "steal", "pilfer"],
             Refusal,
             state => StateOf(state).Open,
-            state => StateOf(state).Open = null,
+            state =>
+            {
+                OpenEvent openState = StateOf(state);
+                openState.Open = null;
+                openState.Session = null;
+            },
             Leave,
             context => Show(CampaignContext.Of(context))));
         domain.Fact("shop", "What an open shop sells, at what price and how many are left, and what it would pay for the party's items.");
@@ -413,7 +418,6 @@ public sealed class ShopDomain : ITalesDomain
             return ScriptArg.Null;
         }
 
-        _ = campaign.Runner.Shop.Snapshot();
         ShopSession? session = campaign.Runner.Shop.CurrentSession;
         (string speakerId, string speakerName, string speakerFaction, string roamingPartyId, int attitude) = campaign.Runner.Shop.ActiveSpeakerContext();
         return ScriptArg.Record(

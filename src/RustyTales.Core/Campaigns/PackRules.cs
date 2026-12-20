@@ -281,20 +281,79 @@ public sealed record PackRules(
     }
 
     /// <summary>Whether the shared pack or <paramref name="recipient"/> (or any party member when null) has space for <paramref name="item"/>.</summary>
-    public bool HasRoomFor(CampaignState state, Definition item, Character? recipient = null)
+    public bool HasRoomFor(CampaignState state, Definition item, Character? recipient = null) =>
+        HasRoomForCount(state, item, 1, recipient);
+
+    /// <summary>Whether the target pack(s) can hold <paramref name="count"/> additional copies of <paramref name="item"/> without mutating state.</summary>
+    public bool HasRoomForCount(CampaignState state, Definition item, int count, Character? recipient = null)
     {
+        if (count <= 0)
+        {
+            return true;
+        }
+
         (int w, int h) = ItemSize(item);
         if (Shared || state.Party.Count == 0)
         {
-            return state.Inventory.FindFreeRect(w, h, Columns, Spaces) >= 0;
+            return CanFitRects(state.Inventory, item, w, h, count, Columns, Spaces);
         }
 
         if (recipient is not null && state.Party.Contains(recipient))
         {
-            return recipient.Pack.FindFreeRect(w, h, Columns, Spaces) >= 0;
+            return CanFitRects(recipient.Pack, item, w, h, count, Columns, Spaces);
         }
 
-        return state.Party.Any(member => member.Pack.FindFreeRect(w, h, Columns, Spaces) >= 0);
+        int remaining = count;
+        foreach (Character member in state.Party)
+        {
+            remaining -= CountFitRects(member.Pack, item, w, h, remaining, Columns, Spaces);
+            if (remaining <= 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool CanFitRects(Pack pack, Definition item, int w, int h, int needed, int columns, int spaces) =>
+        CountFitRects(pack, item, w, h, needed, columns, spaces) >= needed;
+
+    private static int CountFitRects(Pack pack, Definition item, int w, int h, int maxNeeded, int columns, int spaces)
+    {
+        if (maxNeeded <= 0)
+        {
+            return 0;
+        }
+
+        if (maxNeeded == 1)
+        {
+            return pack.FindFreeRect(w, h, columns, spaces) >= 0 ? 1 : 0;
+        }
+
+        Pack probe = new();
+        IReadOnlyList<ItemCopy?> cells = pack.CopyCells;
+        for (int cell = 0; cell < cells.Count; cell++)
+        {
+            if (cells[cell] is ItemCopy existing)
+            {
+                probe.Put(cell, existing);
+            }
+        }
+
+        int placed = 0;
+        for (int i = 0; i < maxNeeded; i++)
+        {
+            if (probe.FindFreeRect(w, h, columns, spaces) < 0)
+            {
+                break;
+            }
+
+            probe.AddRect(ItemCopy.Default(item), columns, spaces);
+            placed++;
+        }
+
+        return placed;
     }
 
     /// <summary>

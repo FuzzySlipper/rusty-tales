@@ -660,7 +660,7 @@ public sealed partial class AreaActors
 
         if (targetEvent is not null)
         {
-            runner.Chain.Run(targetEvent, dice, facts);
+            runner.Asking.RunInSpeakerInteraction(() => runner.Chain.Run(targetEvent, dice, facts));
             runner.PartyStatus.EnsureEmptyPartyWipeFallback(State.Area, dice, facts);
             return true;
         }
@@ -697,7 +697,7 @@ public sealed partial class AreaActors
         runner.Asking.SetActiveSpeaker(actor.Id, actor.Name, actor.Faction, actor.RoamingPartyId, State.Area, State.ElapsedSteps);
         if (actor.Event is not null)
         {
-            runner.Chain.Run(actor.Event, dice, facts);
+            runner.Asking.RunInSpeakerInteraction(() => runner.Chain.Run(actor.Event, dice, facts));
             runner.PartyStatus.EnsureEmptyPartyWipeFallback(State.Area, dice, facts);
             return true;
         }

@@ -93,6 +93,14 @@ internal sealed class ShopSession
 
     public string? Greeting { get; set; }
 
+    public string SpeakerId { get; set; } = "";
+
+    public string SpeakerName { get; set; } = "";
+
+    public string SpeakerFaction { get; set; } = "";
+
+    public string RoamingPartyId { get; set; } = "";
+
     public Dictionary<string, Value> Data { get; } = new(StringComparer.Ordinal);
 }
 
@@ -120,48 +128,56 @@ internal sealed record ShopTransactionDecision(
 
 public sealed partial class Shop
 {
-    private ShopSession? _session;
-
     /// <summary>Current transient shop session for the open shop, or null when no shop is open.</summary>
     internal ShopSession? CurrentSession =>
-        Opened.Open is Definition open && _session is not null && string.Equals(_session.ShopId, open.QualifiedId, StringComparison.Ordinal)
-            ? _session
+        Opened.Open is Definition open && Opened.Session is ShopSession s && string.Equals(s.ShopId, open.QualifiedId, StringComparison.Ordinal)
+            ? s
             : null;
 
     /// <summary>Clears any transient merchant session state when a shop closes.</summary>
     internal void ClearSession()
     {
-        _session = null;
+        Opened.Session = null;
     }
 
-    /// <summary>Opens <paramref name="shop"/>, builds its transient session via <c>shop.stock</c>, and emits the initial snapshot.</summary>
+    /// <summary>Opens <paramref name="shop"/>, binds speaker context only when opened from an active speaker interaction, builds its session via <c>shop.stock</c>, and emits the initial snapshot.</summary>
     internal void OpenShop(Definition shop, DiceRoller? dice, List<PlayFact> facts)
     {
         Opened.Open = shop;
-        _session = new ShopSession { ShopId = shop.QualifiedId };
-        PopulateDynamicStock(shop, _session, dice, facts);
+        ShopSession session = new() { ShopId = shop.QualifiedId };
+        if (runner.Asking.IsInSpeakerInteraction && InteractionDomain.Find(State.Domains) is AskWait ask)
+        {
+            session.SpeakerId = ask.ActiveSpeakerId ?? "";
+            session.SpeakerName = ask.ActiveSpeakerName ?? "";
+            session.SpeakerFaction = ask.ActiveSpeakerFaction ?? "";
+            session.RoamingPartyId = ask.ActiveRoamingPartyId ?? "";
+        }
+
+        Opened.Session = session;
+        PopulateDynamicStock(shop, session, dice, facts);
         facts.Add(Snapshot()!);
     }
 
-    private ShopSession EnsureSession(Definition shop, DiceRoller? dice = null, List<PlayFact>? facts = null)
+    /// <summary>Returns the current session for mutating shop commands without ever invoking <c>shop.stock</c>.</summary>
+    private ShopSession CurrentOrEmptySession(Definition shop)
     {
-        if (_session is not null && string.Equals(_session.ShopId, shop.QualifiedId, StringComparison.Ordinal))
+        if (CurrentSession is ShopSession existing)
         {
-            return _session;
+            return existing;
         }
 
-        _session = new ShopSession { ShopId = shop.QualifiedId };
-        PopulateDynamicStock(shop, _session, dice, facts ?? []);
-        return _session;
+        ShopSession fallback = new() { ShopId = shop.QualifiedId };
+        Opened.Session = fallback;
+        return fallback;
     }
 
     internal (string SpeakerId, string SpeakerName, string SpeakerFaction, string RoamingPartyId, int Attitude) ActiveSpeakerContext()
     {
-        AskWait? ask = InteractionDomain.Find(State.Domains);
-        string speakerId = ask?.ActiveSpeakerId ?? "";
-        string speakerName = ask?.ActiveSpeakerName ?? "";
-        string speakerFaction = ask?.ActiveSpeakerFaction ?? "";
-        string roamingPartyId = ask?.ActiveRoamingPartyId ?? "";
+        ShopSession? session = CurrentSession;
+        string speakerId = session?.SpeakerId ?? "";
+        string speakerName = session?.SpeakerName ?? "";
+        string speakerFaction = session?.SpeakerFaction ?? "";
+        string roamingPartyId = session?.RoamingPartyId ?? "";
         int attitude = !string.IsNullOrWhiteSpace(speakerId) ? runner.Asking.SpeakerAttitude(speakerId) : 0;
         return (speakerId, speakerName, speakerFaction, roamingPartyId, attitude);
     }
@@ -436,7 +452,7 @@ public sealed partial class Shop
             return;
         }
 
-        ShopSession session = EnsureSession(shop, dice, facts);
+        ShopSession session = CurrentOrEmptySession(shop);
         ApplySessionPatch(session, json);
         if (json.TryGetProperty("stock", out JsonElement stockEl))
         {
@@ -712,7 +728,6 @@ public sealed partial class Shop
                 CloseShop: root.TryGetProperty("close_shop", out JsonElement closeEl) && closeEl.ValueKind == JsonValueKind.True,
                 Message: root.TryGetProperty("message", out JsonElement msgEl) && msgEl.ValueKind == JsonValueKind.String ? msgEl.GetString() : null);
 
-            ApplyDecisionSessionUpdates(session, decision);
             return true;
         }
         catch (JsonException ex)
@@ -881,7 +896,7 @@ public sealed partial class Shop
 
     private void GiveResolved(Definition shop, ShopOffer offer, Held held, Character? actingMember, DiceRoller dice, List<PlayFact> facts)
     {
-        ShopSession session = EnsureSession(shop, dice, facts);
+        ShopSession session = CurrentOrEmptySession(shop);
         Character? giver = actingMember
             ?? (!string.IsNullOrWhiteSpace(held.Holder) ? ResolveMember(held.Holder) : State.Party.FirstOrDefault());
 
@@ -900,6 +915,7 @@ public sealed partial class Shop
         {
             if (decision.Handled)
             {
+                ApplyDecisionSessionUpdates(session, decision);
                 if (!string.IsNullOrWhiteSpace(decision.Message))
                 {
                     facts.Add(new TextFact(decision.Message!));
@@ -920,6 +936,7 @@ public sealed partial class Shop
 
             if (decision.Allow == false)
             {
+                ApplyDecisionSessionUpdates(session, decision);
                 facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(decision.Reason) ? "the merchant refuses the gift." : decision.Reason!));
                 if (decision.CloseShop)
                 {
@@ -938,6 +955,11 @@ public sealed partial class Shop
         }
 
         held.Take();
+        if (decision is not null)
+        {
+            ApplyDecisionSessionUpdates(session, decision);
+        }
+
         facts.Add(new TextFact(!string.IsNullOrWhiteSpace(decision?.Message)
             ? decision!.Message!
             : $"{giver?.Name ?? "The party"} gives {offer.DisplayName ?? offer.Item.Name} to the merchant."));
@@ -979,7 +1001,7 @@ public sealed partial class Shop
             : Rules.Currencies.Values.OrderBy(c => c.Id, StringComparer.Ordinal).ToList();
         decimal totalBefore = currencies.Sum(c => CurrencyLedger.Total(State.Party, c.Id));
 
-        ShopSession session = EnsureSession(shop, dice, facts);
+        ShopSession session = CurrentOrEmptySession(shop);
         bool hooked = TryAskTransactionHook(
             shop, session, "pool", targetMember, "member",
             null, "", "", 1, 1,
@@ -995,6 +1017,7 @@ public sealed partial class Shop
         {
             if (decision.Handled)
             {
+                ApplyDecisionSessionUpdates(session, decision);
                 if (!string.IsNullOrWhiteSpace(decision.Message))
                 {
                     facts.Add(new TextFact(decision.Message!));
@@ -1015,6 +1038,7 @@ public sealed partial class Shop
 
             if (decision.Allow == false)
             {
+                ApplyDecisionSessionUpdates(session, decision);
                 facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(decision.Reason) ? "cannot pool currency right now." : decision.Reason!));
                 if (decision.CloseShop)
                 {
@@ -1066,6 +1090,11 @@ public sealed partial class Shop
             }
         }
 
+        if (decision is not null)
+        {
+            ApplyDecisionSessionUpdates(session, decision);
+        }
+
         if (!string.IsNullOrWhiteSpace(decision?.Message))
         {
             facts.Add(new TextFact(decision!.Message!));
@@ -1098,7 +1127,7 @@ public sealed partial class Shop
             return;
         }
 
-        ShopSession session = EnsureSession(shop, dice, facts);
+        ShopSession session = CurrentOrEmptySession(shop);
         Character? actor = ResolveMember(null, memberIndex) ?? State.Party.FirstOrDefault();
         bool hooked = TryAskTransactionHook(
             shop, session, "negotiate", actor, actor is not null ? "member" : "party",
@@ -1116,6 +1145,7 @@ public sealed partial class Shop
             return;
         }
 
+        ApplyDecisionSessionUpdates(session, decision);
         if (decision.Allow == false)
         {
             facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(decision.Reason) ? "the merchant refuses your offer." : decision.Reason!));
@@ -1207,7 +1237,7 @@ public sealed partial class Shop
             return;
         }
 
-        ShopSession session = EnsureSession(shop, dice, facts);
+        ShopSession session = CurrentOrEmptySession(shop);
         Character? actor = ResolveMember(memberToken) ?? State.Party.FirstOrDefault();
         bool hooked = TryAskTransactionHook(
             shop, session, act, actor, actor is not null ? "member" : "party",
@@ -1225,6 +1255,7 @@ public sealed partial class Shop
             return;
         }
 
+        ApplyDecisionSessionUpdates(session, decision);
         if (decision.Allow == false)
         {
             facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(decision.Reason) ? "the merchant refuses." : decision.Reason!));

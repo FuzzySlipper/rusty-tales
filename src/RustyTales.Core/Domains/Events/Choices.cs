@@ -211,12 +211,26 @@ public sealed class Choices(CampaignRunner runner)
             return;
         }
 
+        bool speakerBound = InteractionDomain.Find(State.Domains)?.SpeakerBoundWait == true;
+        if (InteractionDomain.Find(State.Domains) is AskWait wait)
+        {
+            wait.SpeakerBoundWait = false;
+        }
+
         State.PendingMenu = null;
         facts.Add(new ChoseFact(number, label));
         JsonElement option = menu.Json.GetProperty("options")[index];
         if (option.TryGetProperty("next", out _))
         {
-            runner.Chain.Run(Rules.Reference(menu, $"$.options[{index}].next"), dice, facts);
+            Definition next = Rules.Reference(menu, $"$.options[{index}].next");
+            if (speakerBound)
+            {
+                runner.Asking.RunInSpeakerInteraction(() => runner.Chain.Run(next, dice, facts));
+            }
+            else
+            {
+                runner.Chain.Run(next, dice, facts);
+            }
         }
     }
 
