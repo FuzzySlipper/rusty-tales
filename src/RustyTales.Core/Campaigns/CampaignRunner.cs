@@ -446,11 +446,13 @@ public sealed partial class CampaignRunner
             || !_pendingExplorationTurnUpkeep
             || _flushedTurnUpkeepThisCommand
             || _state.Ended
-            || _state.PendingCombat is not null)
+            || _state.PendingCombat is not null
+            || facts.Any(fact => fact is RefusedFact))
         {
             return false;
         }
 
+        _pendingExplorationTurnUpkeep = false;
         _flushedTurnUpkeepThisCommand = true;
         Upkeep.AdvanceTurn(dice, facts);
         PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
@@ -535,9 +537,11 @@ public sealed partial class CampaignRunner
                 if (_flushedTurnUpkeepThisCommand)
                 {
                     _flushedTurnUpkeepThisCommand = false;
+                    _pendingExplorationTurnUpkeep = false;
                 }
                 else
                 {
+                    _pendingExplorationTurnUpkeep = false;
                     Upkeep.AdvanceTurn(dice, facts);
                 }
 
@@ -1162,6 +1166,13 @@ public sealed partial class CampaignRunner
             // Account for the spent exploration action even when movement triggered combat (R12005-9).
             AdvanceExplorationTurn(verb, null, 1, dice, facts, allowDuringPendingCombat: true);
             consumedTurn = true;
+        }
+
+        // Regular command dispatch has finished (and either settled turn upkeep or refused);
+        // any fight started inside exploration.pass must never flush a second/unowed upkeep (R12005-14).
+        if (outerExplorationCommand)
+        {
+            _pendingExplorationTurnUpkeep = false;
         }
 
         bool inExplorationNow = !_state.Ended && _state.PendingCombat is null && !IsAwaitingInput();

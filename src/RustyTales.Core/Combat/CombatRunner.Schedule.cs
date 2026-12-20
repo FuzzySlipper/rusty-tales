@@ -105,18 +105,34 @@ public sealed partial class CombatRunner
     private int _lastTickEventRound;
     private int _lastTickEventTick = int.MinValue;
 
-    private Sdk.DomainContext HookContextWithDeferredOps(List<PlayFact> factSink)
+    private Sdk.DomainContext HookContextWithDeferredOps(List<PlayFact> factSink, List<CombatQueuedScriptOp> opSink)
     {
         Sdk.DomainContext ctx = _hookContext!(factSink);
         ctx.TryDeferScriptOperation = (moduleId, opName, fields) =>
         {
-            _queuedCombatScriptOps.Add(new CombatQueuedScriptOp(moduleId, opName, fields.GetRawText()));
+            opSink.Add(new CombatQueuedScriptOp(moduleId, opName, fields.GetRawText()));
             return true;
         };
         return ctx;
     }
 
-    private void DrainQueuedCombatScriptOps()
+    /// <summary>
+    /// Prepends ops enqueued by a single hook invocation ahead of any outer waiting ops and drains
+    /// only those <paramref name="hookOps"/> (never touching outer ops waiting behind an in-progress
+    /// reaction or suspended hit; R12004-19).
+    /// </summary>
+    private void DrainHookQueuedCombatScriptOps(List<CombatQueuedScriptOp> hookOps)
+    {
+        if (hookOps.Count == 0)
+        {
+            return;
+        }
+
+        _queuedCombatScriptOps.InsertRange(0, hookOps);
+        DrainQueuedCombatScriptOps(hookOps.Count);
+    }
+
+    private void DrainQueuedCombatScriptOps(int? maxCount = null)
     {
         if (_hookContext is null)
         {
@@ -124,16 +140,12 @@ public sealed partial class CombatRunner
             return;
         }
 
-        while (_queuedCombatScriptOps.Count > 0)
+        int drained = 0;
+        while (_queuedCombatScriptOps.Count > 0 && (maxCount is null || drained < maxCount.Value))
         {
-            if (Winner() is not null || StandingSides() <= 1)
-            {
-                _queuedCombatScriptOps.Clear();
-                return;
-            }
-
             CombatQueuedScriptOp next = _queuedCombatScriptOps[0];
             _queuedCombatScriptOps.RemoveAt(0);
+            drained++;
             List<PlayFact> opFacts = [];
             Sdk.DomainContext ctx = _hookContext(opFacts);
             using JsonDocument doc = JsonDocument.Parse(next.RawJson);
@@ -561,9 +573,10 @@ public sealed partial class CombatRunner
         if (_hookContext is not null)
         {
             List<PlayFact> roundFacts = [];
+            List<CombatQueuedScriptOp> roundOps = [];
             _rules.Domains.Raise(
                 Sdk.RpgHooks.CombatRoundStart,
-                HookContextWithDeferredOps(roundFacts),
+                HookContextWithDeferredOps(roundFacts, roundOps),
                 new Sdk.CombatRoundStartRaised(
                     _round,
                     _combat.QualifiedId,
@@ -575,7 +588,7 @@ public sealed partial class CombatRunner
             // Persist round-start continuation BEFORE draining queued ops so a manual hit reaction
             // during combat.round_start resumes scheduling the same round without skipping it (R12004-17).
             _pendingRoundStartSchedule = true;
-            DrainQueuedCombatScriptOps();
+            DrainHookQueuedCombatScriptOps(roundOps);
         }
 
         FinishRoundStartScheduling();
@@ -853,9 +866,10 @@ public sealed partial class CombatRunner
             .ToList();
 
         List<PlayFact> tickFacts = [];
+        List<CombatQueuedScriptOp> tickOps = [];
         _rules.Domains.Raise(
             Sdk.RpgHooks.CombatTick,
-            HookContextWithDeferredOps(tickFacts),
+            HookContextWithDeferredOps(tickFacts, tickOps),
             new Sdk.CombatTickRaised(
                 _round,
                 tick,
@@ -865,7 +879,7 @@ public sealed partial class CombatRunner
                 slotIds,
                 tags));
         PublishHookFacts(tickFacts);
-        DrainQueuedCombatScriptOps();
+        DrainHookQueuedCombatScriptOps(tickOps);
     }
 
     private ScheduledSlot? PickNextPendingSlot()
@@ -1178,9 +1192,10 @@ public sealed partial class CombatRunner
             : (_activeSlot?.TargetIds ?? orderState?.TargetIds ?? (IReadOnlyList<string>)[]);
 
         List<PlayFact> hookFacts = [];
+        List<CombatQueuedScriptOp> orderOps = [];
         Sdk.CombatOrderAnswer? answer = _rules.Domains.Ask(
             Sdk.RpgHooks.CombatOrder,
-            HookContextWithDeferredOps(hookFacts),
+            HookContextWithDeferredOps(hookFacts, orderOps),
             new Sdk.CombatOrderQuery(
                 phase,
                 _round,
@@ -1205,7 +1220,7 @@ public sealed partial class CombatRunner
             _activeSlotHandledByOrder = true;
         }
 
-        DrainQueuedCombatScriptOps();
+        DrainHookQueuedCombatScriptOps(orderOps);
         return handled;
     }
 
@@ -1961,9 +1976,10 @@ public sealed partial class CombatRunner
                 .Select(m => m!.Id)
                 .ToList();
             List<PlayFact> tickFacts = [];
+            List<CombatQueuedScriptOp> effectOps = [];
             _rules.Domains.Raise(
                 Sdk.RpgHooks.CombatEffectTick,
-                HookContextWithDeferredOps(tickFacts),
+                HookContextWithDeferredOps(tickFacts, effectOps),
                 new Sdk.CombatEffectTickRaised(
                     effect.Id,
                     effect.Kind,
@@ -1981,7 +1997,7 @@ public sealed partial class CombatRunner
                     stillStanding));
 
             PublishHookFacts(tickFacts);
-            DrainQueuedCombatScriptOps();
+            DrainHookQueuedCombatScriptOps(effectOps);
             _pendingEffectPulse = null;
         }
 

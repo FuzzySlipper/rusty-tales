@@ -96,6 +96,11 @@ public class DomainContext(DomainState state, IDefinitionLookup definitions, Dom
             Emit(new ScriptFailedFact(moduleId, $"op {opName}", mistaken.Message));
             return false;
         }
+        catch (ScriptRefusedException refused)
+        {
+            Emit(new ScriptRefusedFact(moduleId, $"op {opName}", refused.Message));
+            return false;
+        }
         finally
         {
             OperatingModule = outerModule;

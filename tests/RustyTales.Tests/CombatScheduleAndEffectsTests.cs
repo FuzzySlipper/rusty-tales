@@ -2903,4 +2903,216 @@ public sealed class CombatScheduleAndEffectsTests
             });
             """);
     }
+
+    [Fact]
+    public void DefensiveReactionOrderHook_LethalScriptDrain_AndRefusedDeferredCastSpell_PreserveOrderAndContinue()
+    {
+        // Covers R12004-19 (auto + manual hit reaction with passing combat.order keeps outer heal behind in-progress resist_save -> 47 HP, not 42),
+        // R12004-20 (lethal resist_save killing blow still runs remaining committed ops: caster heal + quest variable),
+        // and R12004-21 (refused deferred cast_spell from combat.tick emits refusal fact and continues to next op without rolling back the combat step).
+        using TempModules scratch = new();
+        scratch.Manifest("r19-art", """
+            { "format": 1, "id": "r19-art", "kind": "assets", "version": "1.0.0", "title": "R19 Art", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "r19-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "r19-rules", "kind": "ruleset", "version": "1.0.0", "title": "R19 Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "track", "id": "mp", "name": "MP", "min": 0, "max": "10", "start": "0" },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
+              { "type": "action", "id": "wait", "name": "Wait", "cost": { "act": 1 }, "target": "self", "always": [] },
+              { "type": "action", "id": "guard_act", "name": "Guard", "cost": {}, "target": "self", "always": [ { "op": "reduce_damage", "amount": "2" } ] },
+              {
+                "type": "action", "id": "spark_act", "name": "Spark", "cost": { "act": 1 }, "target": "enemy",
+                "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "1" } ]
+              },
+              {
+                "type": "spell", "id": "spark", "name": "Spark",
+                "lists": { "mage": 1 }, "range": "medium", "duration": "instant", "area": "one", "casting_time": "1 action", "description": "Costs 5 MP.",
+                "cost": { "mp": "5" },
+                "effect": { "action": "spark_act" }
+              },
+              {
+                "type": "action", "id": "cast_pulse", "name": "Cast Pulse", "cost": { "act": 1 }, "target": "enemy",
+                "always": [ { "op": "apply_combat_effect", "kind": "hazard", "tag": "pulse", "name": "Pulse", "scope": "actor", "power": "1", "rounds": "2", "tick_at": "50" } ]
+              },
+              {
+                "type": "action", "id": "cast_finisher", "name": "Cast Finisher", "cost": { "act": 1 }, "target": "enemy",
+                "always": [ { "op": "apply_combat_effect", "kind": "hazard", "tag": "finisher", "name": "Finisher", "scope": "actor", "power": "1", "rounds": "2", "tick_at": "40" } ]
+              },
+              {
+                "type": "reaction", "id": "hit_guard", "name": "Hit Guard",
+                "trigger": "hit", "use": { "action": "guard_act" }, "cost": { "react": 1 }
+              },
+              {
+                "type": "class", "id": "mage", "name": "Mage",
+                "actions": [ { "action": "cast_pulse" }, { "action": "cast_finisher" } ],
+                "reactions": [ "hit_guard" ],
+                "levels": [ { "xp": 0, "hp": "50" } ]
+              },
+              {
+                "type": "monster", "id": "auto_imp", "name": "Auto Imp", "xp": 5,
+                "tracks": { "hp": "50" },
+                "actions": [ { "action": "wait" } ],
+                "reactions": [ "hit_guard" ]
+              },
+              {
+                "type": "combat", "id": "slotted", "name": "Slotted",
+                "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
+                "schedule": { "mode": "action_slots", "ticks_per_round": 100, "direction": "descending" },
+                "track": "hp", "round_seconds": 6,
+                "budget": [ { "id": "act", "per_turn": 1 }, { "id": "react", "per_turn": 2 } ],
+                "defeated": "self.hp <= 0",
+                "actions": [ { "action": "wait" } ]
+              },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "mage": { "gp": "10" } } }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "r19-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            { "format": 1, "id": "r19-camp", "kind": "campaign", "version": "1.0.0", "title": "R19 Camp", "provenance": "Test fixture", "requires": [ { "id": "r19-rules", "version": ">=1.0.0" }, { "id": "r19-art", "version": ">=1.0.0" } ], "scripts": { "files": ["scripts/r19.ts"], "state": {} } }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              { "type": "variable", "id": "tick_after_refusal", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "killed_flag", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "manual_pulse_done", "value_type": "boolean", "initial": "false" },
+              { "type": "encounter", "id": "imp_enc", "name": "Imp Enc", "monsters": [ { "monster": "r19-rules:auto_imp", "count": 1 } ] },
+              { "type": "event", "id": "start_imp", "kind": "combat", "encounter": "imp_enc", "combat": "r19-rules:slotted" },
+              { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } },
+              {
+                "type": "npc", "id": "hero", "control": "manual",
+                "character": {
+                  "id": "hero", "name": "Hero", "race": "r19-rules:human", "creation": "r19-rules:standard",
+                  "levels": [ { "class": "r19-rules:mage", "gain": 50 } ],
+                  "experience": 0, "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 40, "max": 50 }, "mp": { "current": 0, "max": 10 } },
+                  "balances": { "gp": 10 }, "equipment": [], "spells": ["r19-rules:spark"], "conditions": []
+                }
+              },
+              { "type": "campaign", "id": "main", "name": "R19 Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
+            ]
+            """);
+
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "r19.ts"), """
+            command("go", () => {
+                op({ op: "run_event", event: "r19-camp:start_imp" });
+            });
+
+            // Passing combat.order hook — MUST NOT drain outer queued ops during reactions! (R12004-19)
+            hook("combat.order", () => false);
+
+            hook("combat.schedule", () => {
+                const orders = combat_orders();
+                const hero = orders.find(o => o.name === "Hero");
+                if (hero) {
+                    op({ op: "schedule_slot", actor: hero.actor, tick: 80, slot: 0 });
+                    op({ op: "schedule_slot", actor: hero.actor, tick: 60, slot: 1 });
+                    op({ op: "schedule_slot", actor: hero.actor, tick: 20, slot: 2 });
+                }
+                return "ok";
+            });
+
+            // R12004-21: Queue cast_spell from combat.tick (will fail via ScriptRefusedException because Hero has 0 MP / no active decision),
+            // followed by set_variable("tick_after_refusal", true) which MUST still run without aborting combat!
+            on("combat.tick", (e) => {
+                if (e.round === 1 && e.tick === 80) {
+                    op({ op: "cast_spell", spell: "r19-rules:spark", member: "Hero" });
+                    op({ op: "set_variable", variable: "r19-camp:tick_after_refusal", value: true });
+                }
+                // R12004-19 (manual guard case): pulse on Hero (full 50/50 HP? Wait: test manual guard when Hero is at 40/50 -> wait, set Hero to 50 first on round 1 tick 60? Better: pulse at tick 60 on Hero at 50/50!)
+                if (e.round === 1 && e.tick === 60 && read("vars.manual_pulse_done") === false) {
+                    const hero = combat_orders().find(o => o.name === "Hero");
+                    const imp = combat_orders().find(o => o.name === "Auto Imp");
+                    if (hero && imp) {
+                        op({ op: "set_variable", variable: "r19-camp:manual_pulse_done", value: true });
+                        op({ op: "apply", creature: hero.actor, do: { op: "heal", track: "r19-rules:hp", amount: "10" } }); // bring Hero to 50/50
+                        op({ op: "resist_save", actor: imp.actor, target: hero.actor, effect: "manual_pulse", threshold: 10, roll: 90, amount: 10, damage_type: "fire" });
+                        op({ op: "apply", creature: hero.actor, do: { op: "heal", track: "r19-rules:hp", amount: "5" } });
+                    }
+                }
+            });
+
+            on("combat.effect_tick", (e) => {
+                const tid = e.affected_actors[0];
+                if (!tid) return;
+                if (e.tag === "pulse") {
+                    // R12004-19 (automatic hit reaction): Auto Imp at 50/50 reduces 10 dmg by 2 -> 42, THEN heals +5 -> MUST be 47 HP (NOT 42)!
+                    op({ op: "resist_save", actor: e.owner, target: tid, effect: "burn", threshold: 10, roll: 90, amount: 10, damage_type: "fire" });
+                    op({ op: "apply", creature: tid, do: { op: "heal", track: "r19-rules:hp", amount: "5" } });
+                }
+                if (e.tag === "finisher") {
+                    // R12004-20: Lethal 100-dmg resist_save kills last enemy, THEN heals Hero (+3 HP: 47 -> 50) AND sets killed_flag = true!
+                    op({ op: "resist_save", actor: e.owner, target: tid, effect: "finish", threshold: 10, roll: 90, amount: 100, damage_type: "fire" });
+                    op({ op: "apply", creature: e.owner, do: { op: "heal", track: "r19-rules:hp", amount: "3" } });
+                    op({ op: "set_variable", variable: "r19-camp:killed_flag", value: true });
+                }
+            });
+            """);
+
+        using (StringWriter sw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 73);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("go", DeterministicRandom.Shared);
+
+        // 1. R12004-21: combat.tick at tick 80 queued refused cast_spell + set_variable("tick_after_refusal", true).
+        //    Combat MUST reach AwaitingAction at tick 80 (not abort!) AND tick_after_refusal MUST be true!
+        CombatObservation obs1 = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        Assert.Equal(CombatPhase.AwaitingAction, obs1.Phase);
+        Assert.Equal(80, obs1.Clock!.Tick);
+        Assert.True(state.Variables["tick_after_refusal"].Boolean);
+
+        // 2. Hero casts Pulse (tick_at=50) on Auto Imp (50/50 HP) at tick 80 -> advances to tick 60 where manual_pulse triggers Hero's Manual Hit Guard!
+        CombatActionChoice pulseChoice = obs1.PendingDecision!.Actions.Single(a => a.Name == "Cast Pulse");
+        string impId = pulseChoice.Targets.Single().Id;
+        CampaignCombatCommandResult r1 = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(obs1.ActiveActorId!, pulseChoice.Id, [impId], null),
+            DeterministicRandom.Shared);
+        Assert.True(r1.Accepted, r1.Reason ?? "r1 failed");
+        Assert.Equal(CombatPhase.AwaitingInterrupt, r1.Observation.Phase);
+
+        // Accept Manual Hit Guard on Hero (R12004-19 manual guard case):
+        // Hero brought to 50/50, takes 10 - 2 = 8 dmg -> 42, THEN heals +5 -> MUST be 47 HP (NOT 42)!
+        CombatDecisionOption acceptGuard = r1.Observation.PendingDecision!.Options!.First(o => !o.Id.EndsWith("/pass", StringComparison.Ordinal));
+        CampaignCombatCommandResult r2 = runner.Fights.SubmitCombat(
+            new CombatCommand.Decide(r1.Observation.PendingDecision.Id, acceptGuard.Id),
+            DeterministicRandom.Shared);
+        Assert.True(r2.Accepted, r2.Reason ?? "r2 failed");
+        Assert.Equal(CombatPhase.AwaitingAction, r2.Observation.Phase);
+        Assert.Equal(60, r2.Observation.Clock!.Tick);
+        Assert.Equal(47m, r2.Observation.Combatants.Single(c => c.Name == "Hero").Tracks["hp"]);
+
+        // 3. Hero casts Finisher (tick_at=40) on Auto Imp at tick 60:
+        //    - Tick 50: Pulse fires on Auto Imp (automatic Hit Guard + passing combat.order; R12004-19):
+        //      Auto Imp 50 - (10 - 2) + 5 = 47 HP (NOT 42)!
+        //    - Tick 40: Finisher fires lethal 100 dmg on Auto Imp, THEN heals Hero (+3: 47 -> 50) AND sets killed_flag = true! (R12004-20)
+        CombatActionChoice finChoice = r2.Observation.PendingDecision!.Actions.Single(a => a.Name == "Cast Finisher");
+        CampaignCombatCommandResult r3 = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(r2.Observation.ActiveActorId!, finChoice.Id, [impId], null),
+            DeterministicRandom.Shared);
+        Assert.True(r3.Accepted, r3.Reason ?? "r3 failed");
+        Assert.Equal(CombatPhase.Ended, r3.Observation.Phase);
+        Assert.Null(state.PendingCombat);
+        Assert.True(state.Variables["killed_flag"].Boolean);
+        Assert.Equal(50m, state.Party[0].Tracks["hp"].Current); // Hero healed 47 -> 50 on the killing blow!
+    }
 }

@@ -1253,4 +1253,133 @@ public sealed class ExplorationRestAndRoamingTests
         Assert.Equal(49m, reloaded.State.Party[0].Tracks["hp"].Current);
         Assert.Equal(12m, reloaded.State.Party[0].Tracks["energy"].Current);
     }
+
+    [Fact]
+    public void FightStartedInTurnAfterOrRefusedExplorationPass_DoesNotDoubleOrOverchargeUpkeep()
+    {
+        // Covers R12005-14:
+        // 1) A fight started inside turn.after (after regular upkeep already settled) MUST NOT apply upkeep a second time (49 HP / 12 Energy, NOT 48 / 14).
+        // 2) A fight started inside exploration.pass after a blocked/refused move MUST NOT charge upkeep at all (50 HP / 10 Energy, NOT 49 / 12).
+        using TempModules scratch = new();
+        scratch.Manifest("up2-art", """
+            { "format": 1, "id": "up2-art", "kind": "assets", "version": "1.0.0", "title": "UP2 Art", "requires": [], "provenance": "Test fixture" }
+            """);
+        string rulesDir = Path.Combine(scratch.Root, "up2-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "up2-rules", "kind": "ruleset", "version": "1.0.0", "title": "UP2 Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "track", "id": "energy", "name": "Energy", "min": 0, "max": "100", "start": "10" },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "slot", "id": "ring", "name": "Ring", "kinds": ["ring"] },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
+              { "type": "class", "id": "scout", "name": "Scout", "levels": [ { "xp": 0, "hp": "50" } ] },
+              {
+                "type": "condition", "id": "chilled", "name": "Chilled", "modifiers": [],
+                "each_action_turn": [ { "op": "damage", "track": "hp", "amount": "1" } ]
+              },
+              {
+                "type": "item", "id": "charger_ring", "name": "Charger Ring", "kind": "ring",
+                "cost": 10, "currency": "gp", "weight": 0, "modifiers": [],
+                "each_turn": [ { "op": "heal", "track": "energy", "amount": "2" } ]
+              },
+              { "type": "action", "id": "wait", "name": "Wait", "cost": { "act": 1 }, "target": "self", "always": [] },
+              { "type": "action", "id": "smite", "name": "Smite", "cost": { "act": 1 }, "target": "enemy", "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "50" } ] },
+              { "type": "monster", "id": "slime", "name": "Slime", "xp": 5, "tracks": { "hp": "10" }, "actions": [ { "action": "wait" } ] },
+              {
+                "type": "combat", "id": "standard", "name": "Standard",
+                "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
+                "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0",
+                "actions": [ { "action": "smite" }, { "action": "wait" } ]
+              },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "scout": { "gp": "10" } } }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "up2-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            { "format": 1, "id": "up2-camp", "kind": "campaign", "version": "1.0.0", "title": "UP2 Camp", "provenance": "Test fixture", "requires": [ { "id": "up2-rules", "version": ">=1.0.0" }, { "id": "up2-art", "version": ">=1.0.0" } ], "scripts": { "files": ["scripts/up2.ts"], "state": {} } }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              { "type": "variable", "id": "mode", "value_type": "text", "initial": "\"turn_after\"" },
+              { "type": "encounter", "id": "slime_ambush", "name": "Slime Ambush", "monsters": [ { "monster": "up2-rules:slime", "count": 1 } ] },
+              { "type": "event", "id": "fight_slime", "kind": "combat", "encounter": "slime_ambush", "combat": "up2-rules:standard" },
+              {
+                "type": "area", "id": "road", "name": "Road",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "npc", "id": "hero", "control": "manual",
+                "character": {
+                  "id": "hero", "name": "Hero", "race": "up2-rules:human", "creation": "up2-rules:standard",
+                  "levels": [ { "class": "up2-rules:scout", "gain": 50 } ],
+                  "experience": 0, "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 50, "max": 50 }, "energy": { "current": 10, "max": 100 } },
+                  "balances": { "gp": 10 }, "equipment": ["up2-rules:charger_ring"], "conditions": ["up2-rules:chilled"]
+                }
+              },
+              { "type": "campaign", "id": "main", "name": "UP2 Camp", "start": { "area": "road", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
+            ]
+            """);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "up2.ts"), """
+            on("turn.after", () => {
+                if (read("vars.mode") === "turn_after") {
+                    op({ op: "run_event", event: "up2-camp:fight_slime" });
+                }
+            });
+
+            on("exploration.pass", (e) => {
+                if (read("vars.mode") === "refused_pass" && e.refused) {
+                    op({ op: "run_event", event: "up2-camp:fight_slime" });
+                }
+            });
+            """);
+
+        using (StringWriter sw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        // Case 1: Fight triggered by turn.after after a normal step -> upkeep applied ONCE (49 HP / 12 Energy, NOT 48 / 14)!
+        CampaignState state1 = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 95);
+        CampaignRunner runner1 = new(rules, state1);
+        runner1.Begin(DeterministicRandom.Shared);
+        List<PlayFact> facts1 = runner1.Execute("east", DeterministicRandom.Shared);
+        Assert.NotNull(state1.PendingCombat);
+        Assert.Single(facts1.OfType<SceneDamageFact>());
+        Assert.Single(facts1.OfType<SceneHealFact>());
+        CombatantObservation hero1 = runner1.Fights.ObserveCombat(DeterministicRandom.Shared)!.Combatants.Single(c => c.Side == 0);
+        Assert.Equal(49m, hero1.Tracks["hp"]);
+        Assert.Equal(12m, hero1.Tracks["energy"]);
+        WinActiveFight(runner1);
+        Assert.Equal(49m, state1.Party[0].Tracks["hp"].Current);
+        Assert.Equal(12m, state1.Party[0].Tracks["energy"].Current);
+
+        // Case 2: Fight triggered by exploration.pass on a blocked/refused move -> ZERO upkeep charged (50 HP / 10 Energy)!
+        CampaignState state2 = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 96);
+        state2.Variables["mode"] = RustyTales.Kernel.Expressions.Value.Of("refused_pass");
+        CampaignRunner runner2 = new(rules, state2);
+        runner2.Begin(DeterministicRandom.Shared);
+        List<PlayFact> facts2 = runner2.Execute("north", DeterministicRandom.Shared); // blocked by wall!
+        Assert.Contains(facts2, f => f is RefusedFact);
+        Assert.NotNull(state2.PendingCombat);
+        Assert.Empty(facts2.OfType<SceneDamageFact>());
+        Assert.Empty(facts2.OfType<SceneHealFact>());
+        CombatantObservation hero2 = runner2.Fights.ObserveCombat(DeterministicRandom.Shared)!.Combatants.Single(c => c.Side == 0);
+        Assert.Equal(50m, hero2.Tracks["hp"]);
+        Assert.Equal(10m, hero2.Tracks["energy"]);
+    }
 }
