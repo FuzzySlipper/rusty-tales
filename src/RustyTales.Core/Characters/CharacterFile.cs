@@ -70,7 +70,7 @@ public static class CharacterFile
         ])), false, "Levels in order, as exported from a character; optional (or empty) in a classless ruleset."),
         new("class_experience", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("class"), new RustyTales.Kernel.Definitions.NumberKind()), false, "Experience per class for split advancement."),
         new("left_classes", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("class")), false, "Classes left by a class change."),
-        new("experience", new RustyTales.Kernel.Definitions.NumberKind(), true, "Total experience."),
+        new("experience", new RustyTales.Kernel.Definitions.NumberKind(), false, "Total experience (defaults to 0 when omitted)."),
         new("attributes", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(true), new RustyTales.Kernel.Definitions.NumberKind()), true, "Final attribute scores, including racial adjustments and boosts."),
         new("stat_bonuses", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(false), new RustyTales.Kernel.Definitions.NumberKind()), false, "Persistent bonuses from staged creation, milestones or improvement checks."),
         new("keyed_modifiers", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ObjectKind(
@@ -112,13 +112,13 @@ public static class CharacterFile
             new("current", new RustyTales.Kernel.Definitions.NumberKind(), true, "Current track value."),
             new("max", new RustyTales.Kernel.Definitions.NumberKind(), false, "Own maximum for the level track; other maxima come from data."),
         ])), true, "All track values by their shared stat IDs."),
-        new("balances", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.NumberKind()), true, "Money carried, by declared currency ID; an empty object is valid when the ruleset has no currencies."),
-        new("equipment", new RustyTales.Kernel.Definitions.ListKind(new Definitions.ItemEntryKind()), true, "Equipped items (item IDs, or { item, state } objects for a copy whose state differs from its start). With the ruleset's slots, each sits in the first slot that takes its kind and has room, in this order."),
+        new("balances", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.NumberKind()), false, "Money carried, by declared currency ID (defaults to {} when omitted)."),
+        new("equipment", new RustyTales.Kernel.Definitions.ListKind(new Definitions.ItemEntryKind()), false, "Equipped items (item IDs, or { item, state } objects for a copy whose state differs from its start; defaults to [] when omitted). With the ruleset's slots, each sits in the first slot that takes its kind and has room, in this order."),
         new("pack", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.OrNullKind(new Definitions.ItemEntryKind())), false, "What the character carries in their own pack, by grid cell from the first; null marks an empty cell. Entries are item IDs, or { item, state } objects for a copy whose state differs from its start. A campaign with a shared pack moves these into it."),
         new("spells", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("spell")), false, "Known spells."),
         new("memorised", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("spell")), false, "Memorised copies."),
         new("prepared", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("spell")), false, "Unspent prepared copies; omit for the full plan."),
-        new("conditions", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition")), true, "Held conditions."),
+        new("conditions", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition")), false, "Held conditions (defaults to [] when omitted)."),
         new("condition_expiry_days", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.NumberKind()), false, "Absolute fictional campaign days when held durable conditions end; every key must also be in conditions."),
         new("condition_expiry_steps", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.IntegerKind()), false, "Absolute exploration step count when held step-timed durable conditions end; every key must also be in conditions."),
         new("condition_rounds", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.NumberKind()), false, "Remaining combat rounds for held round-timed conditions; every key must also be in conditions."),
@@ -845,7 +845,7 @@ public static class CharacterFile
             Definition? race = raceless ? null : Reference(root, "race", DefinitionTypes.Race);
             Definition? creation = root.TryGetProperty("creation", out _) ? Reference(root, "creation", DefinitionTypes.CharacterCreation) : null;
             Definition? lifepath = root.TryGetProperty("lifepath", out _) ? Reference(root, "lifepath", DefinitionTypes.Lifepath) : null;
-            decimal? experience = Number(root, "experience");
+            decimal? experience = root.TryGetProperty("experience", out _) ? Number(root, "experience") : 0m;
             Dictionary<string, decimal> balances = ReadBalances(root);
             if (_errors > 0 || name is null || (race is null && !raceless))
             {
@@ -1476,9 +1476,14 @@ public static class CharacterFile
         private Dictionary<string, decimal> ReadBalances(JsonElement root)
         {
             Dictionary<string, decimal> balances = [];
-            if (!root.TryGetProperty("balances", out JsonElement given) || given.ValueKind != JsonValueKind.Object)
+            if (!root.TryGetProperty("balances", out JsonElement given))
             {
-                Error("$.balances", "Missing \"balances\": an object mapping each declared currency ID to its carried amount.");
+                return balances;
+            }
+
+            if (given.ValueKind != JsonValueKind.Object)
+            {
+                Error("$.balances", "\"balances\" must be an object mapping each declared currency ID to its carried amount.");
                 return balances;
             }
 

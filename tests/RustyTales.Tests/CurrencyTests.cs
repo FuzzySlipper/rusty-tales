@@ -95,7 +95,7 @@ public sealed class CurrencyTests
             problems.Clear();
             using JsonDocument legacyDocument = JsonDocument.Parse(Encoding.UTF8.GetBytes(legacy.ToJsonString()));
             Assert.Null(CharacterFile.Read(legacyDocument.RootElement, "legacy.json", "$", set, problems));
-            Assert.Contains(problems, problem => problem.JsonPath == "$.balances");
+            Assert.Contains(problems, problem => problem.JsonPath == "$.gold");
         });
     }
 

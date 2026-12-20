@@ -38,14 +38,18 @@ public static class SystemicHooks
     /// <summary>Raised after one stimulus delivery resolves through the unified DeliverStimulus pipeline.</summary>
     public static EventPoint<StimulusDeliveredRaised> StimulusDelivered { get; } = new(
         "stimulus.delivered",
-        "Raised after a systemic stimulus resolves on a creature, object, item, actor, or tile.",
+        "Raised after a systemic stimulus resolves on a creature, object, item, actor, or tile. Always carries the recipient's own target_area and canonical opaque target_place (even when another area is active).",
         [
             new("stimulus", ExprType.Text, "Declared stimulus qualified ID (module:id)."),
             new("raw_amount", ExprType.Number, "Raw stimulus amount before condition multipliers/reductions."),
             new("effective_amount", ExprType.Number, "Effective stimulus amount after AdjustStimulus."),
-            new("target", ExprType.Text, "Canonical target place key or name."),
-            new("target_kind", ExprType.Text, "Target entity kind: creature, item, object, actor, or tile."),
+            new("target", ExprType.Text, "Display target token or ID (for example `tile:4,3`, object ID, or creature name)."),
+            new("target_kind", ExprType.Text, "Target entity kind: party, item, object, actor, tile, or body."),
             new("now_ms", ExprType.Number, "Current unified game time in milliseconds."),
+            new("target_area", ExprType.Text, "Qualified area ID where the recipient is located (even when another area is active), or null for non-area holders such as the town vault.", Nullable: true),
+            new("target_place", ExprType.Text, "Canonical opaque EntityPlace key naming this exact recipient's current location (pass unchanged to systemic/item operations; re-read after moving an item)."),
+            new("source_place", ExprType.Text, "Canonical opaque EntityPlace key of the emitting source when known, or null for direct deliveries.", Nullable: true),
+            ScriptField.RecordOf("pos", TacticsHooks.Point3D, "Spatial position { x, y, z } of the recipient in target_area when available, or null.", nullable: true),
         ],
         raised =>
         [
@@ -55,6 +59,12 @@ public static class SystemicHooks
             ("target", ScriptArg.Of(raised.Target)),
             ("target_kind", ScriptArg.Of(raised.TargetKind)),
             ("now_ms", ScriptArg.Of(raised.NowMs)),
+            ("target_area", raised.TargetArea is string targetArea ? ScriptArg.Of(targetArea) : ScriptArg.Null),
+            ("target_place", ScriptArg.Of(raised.TargetPlace)),
+            ("source_place", raised.SourcePlace is string sourcePlace ? ScriptArg.Of(sourcePlace) : ScriptArg.Null),
+            ("pos", raised.PosX is double px && raised.PosY is double py
+                ? TacticsHooks.Point3DArg(px, py, raised.PosZ ?? 0.0)
+                : ScriptArg.Null),
         ]);
 }
 
@@ -75,4 +85,10 @@ public sealed record StimulusDeliveredRaised(
     decimal EffectiveAmount,
     string Target,
     string TargetKind,
-    long NowMs);
+    long NowMs,
+    string? TargetArea = null,
+    string TargetPlace = "",
+    string? SourcePlace = null,
+    double? PosX = null,
+    double? PosY = null,
+    double? PosZ = null);

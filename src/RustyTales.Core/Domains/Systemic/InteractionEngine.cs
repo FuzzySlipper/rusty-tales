@@ -1765,6 +1765,14 @@ public static class InteractionEngine
             return null;
         }
 
+        // Exact opaque EntityPlace key (e.g. worn:0:light:0, pack:-1:0, pack:0:1/0, vault:0,
+        // object:area@id, tile:area@x,y, actor:area@id, actoritem:area@id:0, floor:area@x,y:0, party:0).
+        // Never falls back to name/alias matching so selecting one copy never silently mutates another.
+        if (EntityPlace.TryParse(token, out EntityPlace? parsedPlace) && parsedPlace is not null)
+        {
+            return StimulusEngine.Resolve(runner, parsedPlace);
+        }
+
         // Explicit tile coordinates: "tile:3,4" or "3,4"
         string coordStr = token.StartsWith("tile:", StringComparison.OrdinalIgnoreCase) ? token[5..] : token;
         int comma = coordStr.IndexOf(',');

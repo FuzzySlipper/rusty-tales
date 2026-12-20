@@ -45,6 +45,12 @@ public sealed class ResolvedEntity
 
     public int? Y { get; init; }
 
+    public double? WorldX { get; init; }
+
+    public double? WorldY { get; init; }
+
+    public double? WorldZ { get; init; }
+
     /// <summary>Writes back mutated conditions (required for immutable <see cref="Characters.ItemCopy"/> holders).</summary>
     public Action<ConditionSet>? CommitConditions { get; init; }
 
@@ -554,6 +560,152 @@ public static class StimulusEngine
                 };
             }
 
+            case EntityPlaceKind.VaultItem:
+            {
+                VaultState? vault = state.Domains.Find(VaultDomain.Section);
+                if (vault is null || place.Index < 0 || place.Index >= vault.Stored.CopyCells.Count
+                    || vault.Stored.CopyAt(place.Index) is not ItemCopy root)
+                {
+                    return null;
+                }
+
+                ItemCopy? leaf = FollowContainerPath(root, place.ContainerPath);
+                if (leaf is null)
+                {
+                    return null;
+                }
+
+                ConditionSet condSet = leaf.CopyConditionSet();
+                return new ResolvedEntity
+                {
+                    Place = place,
+                    Name = leaf.DisplayName,
+                    Kind = "item",
+                    DefinitionId = leaf.Item.QualifiedId,
+                    LocalId = leaf.Item.Id,
+                    Definition = leaf.Item,
+                    ItemCopy = leaf,
+                    Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
+                    Conditions = condSet,
+                    CommitConditions = updated =>
+                    {
+                        if (place.Index < vault.Stored.CopyCells.Count && vault.Stored.CopyAt(place.Index) is ItemCopy currentRoot)
+                        {
+                            ItemCopy replaced = ReplaceAtContainerPath(currentRoot, place.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
+                            vault.Stored.Put(place.Index, replaced);
+                        }
+                    },
+                    UpdateItemCopy = updater =>
+                    {
+                        if (place.Index >= vault.Stored.CopyCells.Count || vault.Stored.CopyAt(place.Index) is not ItemCopy currentRoot)
+                        {
+                            return false;
+                        }
+
+                        ItemCopy replaced = ReplaceAtContainerPath(currentRoot, place.ContainerPath, updater);
+                        vault.Stored.Put(place.Index, replaced);
+                        return true;
+                    },
+                    TransformInto = targetId =>
+                    {
+                        if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem
+                            || place.Index >= vault.Stored.CopyCells.Count
+                            || vault.Stored.CopyAt(place.Index) is not ItemCopy currentRoot)
+                        {
+                            return false;
+                        }
+
+                        ItemCopy replaced = ReplaceAtContainerPath(currentRoot, place.ContainerPath, _ => ItemCopy.Default(nextItem));
+                        vault.Stored.Put(place.Index, replaced);
+                        return true;
+                    },
+                };
+            }
+
+            case EntityPlaceKind.ActorItem:
+            {
+                if (place.AreaId is null || place.TargetId is null
+                    || rules.Find(DefinitionTypes.Area, place.AreaId, out _) is not Definition area)
+                {
+                    return null;
+                }
+
+                string actorOwner = runner.AreaObjects.OwnerOfActor(area, place.TargetId);
+                string effectiveOwner = string.Equals(actorOwner, "none", StringComparison.OrdinalIgnoreCase)
+                    ? $"actor:{place.TargetId}"
+                    : actorOwner;
+                List<ItemCopy>? contents = WorldSpellOperations.GetOrInitActorContainer(runner, area, place.TargetId, effectiveOwner);
+                if (contents is null || place.Index < 0 || place.Index >= contents.Count)
+                {
+                    return null;
+                }
+
+                ItemCopy root = contents[place.Index];
+                ItemCopy? leaf = FollowContainerPath(root, place.ContainerPath);
+                if (leaf is null)
+                {
+                    return null;
+                }
+
+                ActiveActor? liveActor = runner.Actors.InArea(area)
+                    .FirstOrDefault(a => string.Equals(a.Id, place.TargetId, StringComparison.OrdinalIgnoreCase));
+                int? ax = liveActor?.X;
+                int? ay = liveActor?.Y;
+                if (ax is null && TryFindAreaActor(area, place.TargetId, out JsonElement actorJson)
+                    && actorJson.TryGetProperty("at", out JsonElement atEl) && atEl.GetArrayLength() >= 2)
+                {
+                    ax = atEl[0].GetInt32();
+                    ay = atEl[1].GetInt32();
+                }
+
+                ConditionSet condSet = leaf.CopyConditionSet();
+                return new ResolvedEntity
+                {
+                    Place = place,
+                    Name = leaf.DisplayName,
+                    Kind = "item",
+                    DefinitionId = leaf.Item.QualifiedId,
+                    LocalId = leaf.Item.Id,
+                    Definition = leaf.Item,
+                    ItemCopy = leaf,
+                    Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
+                    Conditions = condSet,
+                    AreaId = area.QualifiedId,
+                    X = ax,
+                    Y = ay,
+                    CommitConditions = updated =>
+                    {
+                        if (place.Index < contents.Count)
+                        {
+                            ItemCopy currentRoot = contents[place.Index];
+                            contents[place.Index] = ReplaceAtContainerPath(currentRoot, place.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
+                        }
+                    },
+                    UpdateItemCopy = updater =>
+                    {
+                        if (place.Index >= contents.Count)
+                        {
+                            return false;
+                        }
+
+                        ItemCopy currentRoot = contents[place.Index];
+                        contents[place.Index] = ReplaceAtContainerPath(currentRoot, place.ContainerPath, updater);
+                        return true;
+                    },
+                    TransformInto = targetId =>
+                    {
+                        if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem || place.Index >= contents.Count)
+                        {
+                            return false;
+                        }
+
+                        ItemCopy currentRoot = contents[place.Index];
+                        contents[place.Index] = ReplaceAtContainerPath(currentRoot, place.ContainerPath, _ => ItemCopy.Default(nextItem));
+                        return true;
+                    },
+                };
+            }
+
             default:
                 return null;
         }
@@ -578,10 +730,29 @@ public static class StimulusEngine
         // 2. Shared party pack.
         IndexPackItems(state.Inventory, -1, index);
 
-        // 3. Area objects and their container items across all areas.
+        // 3. Area objects and actor containers (stored in ObjectStates under "actor:<area>@<id>") across all areas.
         foreach ((string key, WorldObjectState objState) in state.Features.ObjectStates)
         {
-            if (objState.Removed || !TrySplitObjectKey(key, out string areaId, out string objId))
+            if (objState.Removed)
+            {
+                continue;
+            }
+
+            if (key.StartsWith("actor:", StringComparison.Ordinal))
+            {
+                if (objState.Contents is not null && TrySplitObjectKey(key[6..], out string actorAreaId, out string actorId))
+                {
+                    for (int idx = 0; idx < objState.Contents.Count; idx++)
+                    {
+                        int capturedIdx = idx;
+                        IndexItemCopyTree(objState.Contents[idx], path => EntityPlace.ActorItem(actorAreaId, actorId, capturedIdx, path), index);
+                    }
+                }
+
+                continue;
+            }
+
+            if (!TrySplitObjectKey(key, out string areaId, out string objId))
             {
                 continue;
             }
@@ -591,7 +762,8 @@ public static class StimulusEngine
             {
                 for (int idx = 0; idx < objState.Contents.Count; idx++)
                 {
-                    IndexItemCopyTree(objState.Contents[idx], path => EntityPlace.ObjectItem(areaId, objId, idx, path), index);
+                    int capturedIdx = idx;
+                    IndexItemCopyTree(objState.Contents[idx], path => EntityPlace.ObjectItem(areaId, objId, capturedIdx, path), index);
                 }
             }
         }
@@ -621,6 +793,20 @@ public static class StimulusEngine
             if (TrySplitObjectKey(key, out string areaId, out string actorId))
             {
                 index.Update(EntityPlace.AreaActor(areaId, actorId), conds);
+            }
+        }
+
+        // 7. Town vault items (including nested containers).
+        if (state.Domains.Find(VaultDomain.Section) is VaultState vault)
+        {
+            IReadOnlyList<ItemCopy?> vaultCells = vault.Stored.CopyCells;
+            for (int cell = 0; cell < vaultCells.Count; cell++)
+            {
+                if (vaultCells[cell] is ItemCopy copy)
+                {
+                    int capturedCell = cell;
+                    IndexItemCopyTree(copy, path => EntityPlace.VaultItem(capturedCell, path), index);
+                }
             }
         }
 
@@ -985,9 +1171,33 @@ public static class StimulusEngine
             string targetToken = holder.Place.Kind == EntityPlaceKind.Tile
                 ? $"tile:{holder.Place.X},{holder.Place.Y}"
                 : holder.Place.TargetId ?? holder.Name;
+            double? posX = holder.WorldX ?? holder.X;
+            double? posY = holder.WorldY ?? holder.Y;
+            double? posZ = holder.WorldZ ?? (posX is not null && posY is not null ? 0.0 : null);
+            if (holder.Place.Kind is EntityPlaceKind.PartyMember or EntityPlaceKind.WornItem or EntityPlaceKind.PackItem
+                && ContinuousWorldDomain.IsActive(runner.State)
+                && ContinuousWorldDomain.Find(runner.State.Domains) is ContinuousPoseState continuousPose)
+            {
+                posX = continuousPose.X;
+                posY = continuousPose.Y;
+                posZ = continuousPose.Z;
+            }
+
             new CampaignContext(runner, dice, facts).Raise(
                 SystemicHooks.StimulusDelivered,
-                new StimulusDeliveredRaised(stimulus.QualifiedId, rawAmount, effective, targetToken, holder.Kind, nowMs));
+                new StimulusDeliveredRaised(
+                    stimulus.QualifiedId,
+                    rawAmount,
+                    effective,
+                    targetToken,
+                    holder.Kind,
+                    nowMs,
+                    holder.AreaId,
+                    holder.Place.Key,
+                    sourcePlace?.Key,
+                    posX,
+                    posY,
+                    posZ));
         }
 
         return effective;

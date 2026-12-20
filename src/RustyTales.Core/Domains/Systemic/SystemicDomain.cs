@@ -57,30 +57,30 @@ public sealed class SystemicDomain : ITalesDomain
 
     public static DefinitionType DeliverStimulusOp { get; } = new(
         "deliver_stimulus",
-        "Delivers a declared systemic stimulus (fire, water, cold, smoke, ...) to a party member, object, item, actor, or tile (`tile:x,y`).",
+        "Delivers a declared systemic stimulus (fire, water, cold, smoke, ...) to an exact opaque EntityPlace handle (for example `worn:0:light:0`, `pack:-1:0`, `object:area@id`, `tile:area@x,y`; location-based — re-read after moving an item) or a name/alias/`tile:x,y` token. Passing an explicit EntityPlace never falls back to name matching.",
         [
             new("stimulus", new ReferenceKind("stimulus"), true, "Declared stimulus ID (module:id)."),
             new("amount", new NumberKind(), true, "Positive raw stimulus amount before AdjustStimulus."),
-            new("target", new TextKind(), true, "Target entity name/ID (object, item, party member, actor) or `tile:x,y`."),
+            new("target", new TextKind(), true, "Exact opaque EntityPlace handle (returned by slice(\"party\"), slice(\"pack\"), items_in(...), or stimulus.delivered.target_place) or target entity name/ID/`tile:x,y`."),
         ],
-        """{ "op": "deliver_stimulus", "stimulus": "fire:fire", "amount": 2, "target": "tile:3,4" }""");
+        """{ "op": "deliver_stimulus", "stimulus": "fire:fire", "amount": 2, "target": "worn:0:light:0" }""");
 
     public static DefinitionType ApplyConditionOp { get; } = new(
         "apply_systemic_condition",
-        "Applies a systemic condition directly to a party member, object, item, actor, or tile (`tile:x,y`) and schedules any periodic emissions or expiry.",
+        "Applies a systemic condition directly to an exact opaque EntityPlace handle (location-based; re-read after moving an item) or a name/alias/`tile:x,y` token, scheduling any periodic emissions or expiry. Passing an explicit EntityPlace never falls back to name matching.",
         [
             new("condition", new ReferenceKind("condition"), true, "Condition ID (module:id)."),
-            new("target", new TextKind(), true, "Target entity name/ID or `tile:x,y`."),
+            new("target", new TextKind(), true, "Exact opaque EntityPlace handle or target entity name/ID/`tile:x,y`."),
             new("duration_ms", new NumberKind(), false, "Optional override duration in game milliseconds."),
         ],
         """{ "op": "apply_systemic_condition", "condition": "fire:burning", "target": "tile:3,4" }""");
 
     public static DefinitionType RemoveConditionOp { get; } = new(
         "remove_systemic_condition",
-        "Removes a systemic condition from a party member, object, item, actor, or tile (`tile:x,y`).",
+        "Removes a systemic condition from an exact opaque EntityPlace handle (location-based; re-read after moving an item) or a name/alias/`tile:x,y` token. Passing an explicit EntityPlace never falls back to name matching.",
         [
             new("condition", new ReferenceKind("condition"), true, "Condition ID (module:id)."),
-            new("target", new TextKind(), true, "Target entity name/ID or `tile:x,y`."),
+            new("target", new TextKind(), true, "Exact opaque EntityPlace handle or target entity name/ID/`tile:x,y`."),
         ],
         """{ "op": "remove_systemic_condition", "condition": "fire:burning", "target": "tile:3,4" }""");
 
@@ -132,13 +132,13 @@ public sealed class SystemicDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(RemoveConditionOp, RemoveConditionScriptOp));
         domain.ScriptQuery(new ScriptQuery(
             "systemic_conditions",
-            "Returns active systemic conditions on a target entity (party member, object, item, actor, or `tile:x,y`).",
+            "Returns active systemic conditions on an exact opaque EntityPlace handle (location-based; re-read after moving an item) or a target entity name/ID/`tile:x,y`.",
             [("target", ExprType.Text)],
             ScriptField.RecordOf("conditions", SystemicConditionInfo, "Active conditions on the target.", list: true),
             (context, args) => QuerySystemicConditions(CampaignContext.Of(context), args)));
         domain.ScriptQuery(new ScriptQuery(
             "systemic_verbs",
-            "Returns authored interaction verbs currently applicable to a target entity (optionally paired with a subject).",
+            "Returns authored interaction verbs currently applicable to an exact opaque EntityPlace handle or target entity name/ID/`tile:x,y` (optionally paired with a subject place or token).",
             [("target", ExprType.Text), ("subject", ExprType.Text)],
             ScriptField.RecordOf("verbs", SystemicVerbInfo, "Applicable interaction verbs.", list: true),
             (context, args) => QuerySystemicVerbs(CampaignContext.Of(context), args),
