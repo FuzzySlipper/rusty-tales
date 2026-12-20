@@ -196,7 +196,10 @@ public sealed class SystemicDomain : ITalesDomain
         long? durationMs = json.TryGetProperty("duration_ms", out JsonElement dEl) && dEl.ValueKind == JsonValueKind.Number
             ? (long)Math.Ceiling(Math.Max(0m, dEl.GetDecimal()))
             : null;
-        StimulusEngine.ApplyCondition(campaign.Runner, target.Place, cond, nowMs, durationMs, null, runtime.ClockIndex, campaign.FactSink, "script");
+        if (!StimulusEngine.ApplyCondition(campaign.Runner, target.Place, cond, nowMs, durationMs, null, runtime.ClockIndex, campaign.FactSink, "script"))
+        {
+            throw new ScriptRefusedException($"apply_systemic_condition target '{targetToken}' does not store systemic conditions");
+        }
     }
 
     private static void RemoveConditionScriptOp(DomainContext context, JsonElement json)

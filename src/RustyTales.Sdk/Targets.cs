@@ -33,6 +33,18 @@ public sealed record WorldStimulusDelivery(
     long NowMs);
 
 /// <summary>
+/// Full lossless snapshot of one active systemic condition on an SDK-only target, preserving
+/// expiry kind/value, periodic emission schedule, and numeric condition values across lookups.
+/// </summary>
+public sealed record WorldTargetCondition(
+    string ConditionId,
+    string ExpiryKind = "permanent",
+    long ExpiryLong = 0,
+    decimal ExpiryDecimal = 0,
+    long? NextEmitGameMs = null,
+    IReadOnlyDictionary<string, decimal>? Values = null);
+
+/// <summary>
 /// Generic resolved view of one addressable world target or entity holder, returned by an
 /// owning domain's <see cref="IWorldTargetProvider"/>.
 /// </summary>
@@ -71,20 +83,24 @@ public sealed class WorldTarget
     /// <summary>Own tags carried by this target (used for material binding and interaction rule matching).</summary>
     public required IReadOnlySet<string> Tags { get; init; }
 
+    /// <summary>
+    /// Whether this target is itself an eligible recipient of spatial emissions (cell/adjacent/radius).
+    /// Set <see langword="false"/> for container-only spatial rows (such as a multi-member tactical body
+    /// whose living <c>bodymember</c> targets receive spatial stimuli instead).
+    /// </summary>
+    public bool ReceiveSpatialStimulus { get; init; } = true;
+
     /// <summary>Optional domain-owned payload carried between a Core provider and Core runtime services.</summary>
     public object? OwnerPayload { get; init; }
 
     /// <summary>Optional SDK-level callback invoked when a systemic stimulus is delivered to this target.</summary>
     public Action<WorldStimulusDelivery>? OnStimulusDelivered { get; init; }
 
-    /// <summary>Optional SDK-level callback returning active condition qualified IDs on an SDK-only target.</summary>
-    public Func<IReadOnlyList<string>>? ReadConditions { get; init; }
+    /// <summary>Optional SDK-level callback returning lossless active condition snapshots on an SDK-only target.</summary>
+    public Func<IReadOnlyList<WorldTargetCondition>>? ReadConditions { get; init; }
 
-    /// <summary>Optional SDK-level callback to apply a condition qualified ID on an SDK-only target.</summary>
-    public Func<string, bool>? ApplyCondition { get; init; }
-
-    /// <summary>Optional SDK-level callback to remove a condition qualified ID on an SDK-only target.</summary>
-    public Func<string, bool>? RemoveCondition { get; init; }
+    /// <summary>Optional SDK-level callback committing lossless active condition snapshots back to an SDK-only target.</summary>
+    public Action<IReadOnlyList<WorldTargetCondition>>? WriteConditions { get; init; }
 }
 
 /// <summary>

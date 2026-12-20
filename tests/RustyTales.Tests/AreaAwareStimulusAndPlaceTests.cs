@@ -56,9 +56,9 @@ public sealed class AreaAwareStimulusAndPlaceTests
             string waitOut = string.Join("\n", runner.Execute("wait 3s", DeterministicRandom.Shared).Select(f => f.Describe()));
             Assert.Contains("evt=uw-camp:floor_a|tile:uw-camp:floor_a@4,3|object:uw-camp:floor_a@crate|4,3,0|same=true", waitOut, StringComparison.Ordinal);
 
-            // 2 native fire damage (#11995 direct tactics delivery) + 2 from the test's tile-event bridge script = 4 damage (10 -> 6 HP).
+            // Native #11995 fire delivery hits scout_a once (10 -> 8 HP) with bridge.ts acting purely as an observer.
             string membersOut = string.Join("\n", runner.Execute("members", DeterministicRandom.Shared).Select(f => f.Describe()));
-            Assert.Contains("Goblin Scout (scout_a) of Goblin Scout: hp 6/10", membersOut, StringComparison.Ordinal);
+            Assert.Contains("Goblin Scout (scout_a) of Goblin Scout: hp 8/10", membersOut, StringComparison.Ordinal);
         }
 
         // 2. Cross-floor + save/reload: ignite crate on floor_a, move to floor_b before first pulse,
@@ -945,13 +945,6 @@ public sealed class AreaAwareStimulusAndPlaceTests
               const same = tac !== null && e.target_area === tac.area;
               const posText = e.pos ? (e.pos.x + "," + e.pos.y + "," + e.pos.z) : "null";
               say("evt=" + e.target_area + "|" + e.target_place + "|" + e.source_place + "|" + posText + "|same=" + same);
-              if (!same || !tac || !e.pos) return;
-              for (const b of tac.bodies) {
-                if (b.party) continue;
-                if (b.at.x === e.pos.x && b.at.y === e.pos.y) {
-                  op({ op: "apply", creature: b.id, do: { op: "damage", track: "uw-rules:hp", amount: String(e.effective_amount), damage_type: "fire" } });
-                }
-              }
             });
             """);
         scratch.Manifest("uw-camp", """

@@ -93,6 +93,47 @@ internal static class CoreTargetHelpers
 
         return (runner.State.X, runner.State.Y, 0.0);
     }
+
+    /// <summary>
+    /// Returns the live grid cell and world coordinates of party member <paramref name="memberIndex"/>,
+    /// reading their physical companion body when tactics companions are active in the current area.
+    /// </summary>
+    public static (int CellX, int CellY, double WorldX, double WorldY, double WorldZ) PartyMemberWorldLocation(CampaignContext campaign, int memberIndex)
+    {
+        CampaignRunner runner = campaign.Runner;
+        CampaignState state = runner.State;
+        if (Domains.Tactics.TacticsDomain.Find(campaign.State) is Domains.Tactics.TacticsState tactics
+            && Domains.Tactics.TacticalWorld.OpenReadOnlyForArea(campaign, state.Area.QualifiedId, tactics.Now(state.Clock)) is Domains.Tactics.TacticalWorld world
+            && world.CompanionsActive)
+        {
+            foreach (Domains.Tactics.TacticalBody body in world.Bodies)
+            {
+                Domains.Tactics.BodyPlacement? placement = world.Setup.ResolvePlacement(body.Id, tactics, state.Party);
+                if (placement is null)
+                {
+                    continue;
+                }
+
+                bool matches = (placement.Party && memberIndex == world.ActiveLeaderIndex)
+                    || (placement.CompanionPartyIndex is int compIdx && compIdx == memberIndex);
+                if (!matches)
+                {
+                    continue;
+                }
+
+                SpatialVec3 pos = world.WorldPosOf(body);
+                if (world.IsContinuous)
+                {
+                    return ((int)Math.Floor(pos.X), (int)Math.Floor(pos.Y), pos.X, pos.Y, pos.Z);
+                }
+
+                return (body.X, body.Y, body.X, body.Y, 0.0);
+            }
+        }
+
+        (double wx, double wy, double wz) = PartyWorldCoords(runner);
+        return (state.X, state.Y, wx, wy, wz);
+    }
 }
 
 /// <summary>Registered by <see cref="PartyDomain"/> for canonical <c>party:&lt;idx&gt;</c> targets.</summary>
@@ -120,7 +161,7 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
         Character member = state.Party[parsed.MemberIndex];
         Creature creature = member.ToLiveCreature(member.Name);
         HashSet<string> tags = StimulusEngine.CollectCreatureTags(creature);
-        (double wx, double wy, double wz) = CoreTargetHelpers.PartyWorldCoords(runner);
+        (int cellX, int cellY, double wx, double wy, double wz) = CoreTargetHelpers.PartyMemberWorldLocation(campaign, parsed.MemberIndex);
         ResolvedEntity resolved = new()
         {
             Place = parsed,
@@ -133,8 +174,8 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
             Tags = tags,
             Conditions = member.ActiveConditions,
             AreaId = state.Area.QualifiedId,
-            X = state.X,
-            Y = state.Y,
+            X = cellX,
+            Y = cellY,
             WorldX = wx,
             WorldY = wy,
             WorldZ = wz,
@@ -153,6 +194,11 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
 
         for (int i = 0; i < state.Party.Count; i++)
         {
+            if (Combat.DefeatedRule.Holds(campaign.Rules, state.Party[i]))
+            {
+                continue;
+            }
+
             if (Resolve(context, EntityPlace.PartyMember(i).Key) is WorldTarget target)
             {
                 yield return target;
@@ -594,13 +640,72 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
         if (parsed.Kind == EntityPlaceKind.AreaObject)
         {
             if (parsed.AreaId is null || parsed.TargetId is null
-                || rules.Find(DefinitionTypes.Area, parsed.AreaId, out _) is not Definition area
-                || !StimulusEngine.TryFindAreaObject(area, parsed.TargetId, out JsonElement objJson))
+                || rules.Find(DefinitionTypes.Area, parsed.AreaId, out _) is not Definition area)
             {
                 return null;
             }
 
             string key = StimulusEngine.ObjectKey(area.QualifiedId, parsed.TargetId);
+            if (!StimulusEngine.TryFindAreaObject(area, parsed.TargetId, out JsonElement objJson))
+            {
+                if (!state.Features.DynamicObjects.TryGetValue(key, out DynamicWorldObject? dyn))
+                {
+                    return null;
+                }
+
+                if (!state.Features.ObjectStates.TryGetValue(key, out WorldObjectState? dynObjState))
+                {
+                    dynObjState = new WorldObjectState();
+                    state.Features.ObjectStates[key] = dynObjState;
+                }
+
+                if (dynObjState.Removed)
+                {
+                    return null;
+                }
+
+                HashSet<string> dynTags = new(dyn.Tags, StringComparer.OrdinalIgnoreCase);
+                string dynName = dyn.Name;
+                Definition? dynTransformedDef = null;
+                if (!string.IsNullOrWhiteSpace(dynObjState.TransformedTo))
+                {
+                    if (rules.Find(DefinitionTypes.Item, dynObjState.TransformedTo, out _, area.Module) is Definition trItem)
+                    {
+                        dynTransformedDef = trItem;
+                        dynName = trItem.Name;
+                        dynTags = SystemicDefinitions.ReadTags(trItem.Json);
+                    }
+                    else
+                    {
+                        dynName = dynObjState.TransformedTo;
+                        dynTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    }
+                }
+
+                ResolvedEntity dynResolved = new()
+                {
+                    Place = parsed,
+                    Name = dynName,
+                    Kind = "object",
+                    DisplayToken = parsed.TargetId,
+                    DefinitionId = dynTransformedDef?.QualifiedId ?? key,
+                    LocalId = parsed.TargetId,
+                    Definition = dynTransformedDef,
+                    Tags = dynTags,
+                    Conditions = dynObjState.ActiveConditions,
+                    ObjectState = dynObjState,
+                    AreaId = area.QualifiedId,
+                    X = dynObjState.X ?? dyn.X,
+                    Y = dynObjState.Y ?? dyn.Y,
+                    TransformInto = targetId =>
+                    {
+                        dynObjState.TransformedTo = targetId;
+                        return true;
+                    },
+                };
+                return CoreTargetHelpers.WrapResolved(dynResolved);
+            }
+
             WorldObjectState objState = StimulusEngine.GetOrCreateObjectState(state, area, parsed.TargetId, objJson, rules);
             if (objState.Removed)
             {
@@ -747,23 +852,16 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
     public IEnumerable<WorldTarget> EnumerateSpatial(DomainContext context, string areaId)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        if (campaign.Rules.Find(DefinitionTypes.Area, areaId, out _) is not Definition area
-            || !area.Json.TryGetProperty("objects", out JsonElement objects)
-            || objects.ValueKind != JsonValueKind.Array)
+        if (campaign.Rules.Find(DefinitionTypes.Area, areaId, out _) is not Definition area)
         {
             yield break;
         }
 
-        foreach (JsonElement obj in objects.EnumerateArray())
+        // Read from the live board owner so concealment (hidden / when == false / removed) and
+        // runtime-spawned DynamicObjects agree across world.nearby, interactions, and emissions.
+        foreach (BoardObject boardObj in campaign.Runner.Board.AllInArea(area))
         {
-            string objId = obj.GetProperty("id").GetString()!;
-            string key = StimulusEngine.ObjectKey(areaId, objId);
-            if (campaign.Campaign.Features.ObjectStates.TryGetValue(key, out WorldObjectState? existing) && existing.Removed)
-            {
-                continue;
-            }
-
-            if (Resolve(context, EntityPlace.AreaObject(areaId, objId).Key) is WorldTarget target)
+            if (Resolve(context, EntityPlace.AreaObject(areaId, boardObj.Id).Key) is WorldTarget target)
             {
                 yield return target;
             }

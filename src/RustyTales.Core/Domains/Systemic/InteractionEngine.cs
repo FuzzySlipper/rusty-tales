@@ -1852,9 +1852,10 @@ public static class InteractionEngine
         double bestDistSq = double.MaxValue;
         foreach (WorldTarget candidate in spatial)
         {
-            if (candidate.Kind == "item")
+            if (candidate.Kind == "item" || !candidate.ReceiveSpatialStimulus)
             {
-                // Floor items at the party's cell are checked after carried items below to preserve inventory precedence.
+                // Floor items at the party's cell are checked after carried items below to preserve inventory precedence;
+                // container-only squad rows defer to their living member targets.
                 continue;
             }
 
@@ -1887,50 +1888,6 @@ public static class InteractionEngine
         if (best is not null)
         {
             return StimulusEngine.FromWorldTarget(runner, best);
-        }
-
-        // Fallback to authored actors declared on this area (e.g., off-schedule local actors).
-        if (area.Json.TryGetProperty("actors", out JsonElement actors) && actors.ValueKind == JsonValueKind.Array)
-        {
-            ResolvedEntity? bestActor = null;
-            double bestActorDistSq = double.MaxValue;
-            foreach (JsonElement actor in actors.EnumerateArray())
-            {
-                string id = actor.TryGetProperty("id", out JsonElement idEl) ? idEl.GetString()! : "";
-                string name = actor.TryGetProperty("name", out JsonElement nEl) ? nEl.GetString()! : "";
-                bool exactId = string.Equals(id, token, StringComparison.OrdinalIgnoreCase);
-                bool exactName = !exactId && string.Equals(name, token, StringComparison.OrdinalIgnoreCase);
-                if (!exactId && !exactName)
-                {
-                    continue;
-                }
-
-                if (StimulusEngine.Resolve(runner, EntityPlace.AreaActor(area.QualifiedId, id).Key) is not ResolvedEntity actorEntity)
-                {
-                    continue;
-                }
-
-                if (exactId)
-                {
-                    return actorEntity;
-                }
-
-                double ax = (actorEntity.X ?? runner.State.X) + 0.5;
-                double ay = (actorEntity.Y ?? runner.State.Y) + 0.5;
-                double dx = ax - partyX;
-                double dy = ay - partyY;
-                double distSq = (dx * dx) + (dy * dy);
-                if (bestActor is null || distSq < bestActorDistSq - 1e-6)
-                {
-                    bestActor = actorEntity;
-                    bestActorDistSq = distSq;
-                }
-            }
-
-            if (bestActor is not null)
-            {
-                return bestActor;
-            }
         }
 
         if (!preferInventory && FindCarriedItem(runner, token) is ResolvedEntity carriedFallback)

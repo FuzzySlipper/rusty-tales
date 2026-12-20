@@ -88,6 +88,7 @@ public static class TacticsTypes
             new("corpse", new BooleanKind(), false, "Whether a defeated body lingers on its final death frame as a corpse (default true). Set false for destructible props/hazards that disappear once their death animation finishes."),
             new("ragdoll_on_death", new BooleanKind(), false, "When true on a rigged_glb or parahuman body, defeating it automatically transitions the figure into a physics ragdoll carrying the killing hit's impulse."),
             new("aggro_radius", new NumberKind(), false, "Optional world-unit radius within which attacking this body provokes nearby faction allies."),
+            new("tags", new ListKind(new TextKind()), false, "Optional static material and interaction tags carried by this body (used for memberless tactical props and systemic bindings)."),
             TacticsActionTypes.BodyActions,
             TacticsTargeting.BodyBlocks,
             new("pain", new ObjectKind(

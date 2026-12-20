@@ -67,6 +67,9 @@ public sealed class ResolvedEntity
 
     /// <summary>Optional SDK-level callback invoked when a stimulus resolves on an SDK-registered target (such as Beacons).</summary>
     public Action<WorldStimulusDelivery>? OnStimulusDelivered { get; init; }
+
+    /// <summary>Whether this holder can persist applied systemic conditions (false for delivery-only SDK targets with no WriteConditions callback).</summary>
+    public bool CanStoreConditions { get; init; } = true;
 }
 
 /// <summary>
@@ -108,11 +111,19 @@ public static class StimulusEngine
         ConditionSet conds = new();
         if (target.ReadConditions is not null)
         {
-            foreach (string cid in target.ReadConditions())
+            foreach (WorldTargetCondition snap in target.ReadConditions())
             {
-                if (runner.Rules.Find(DefinitionTypes.Condition, cid, out _) is Definition cdef)
+                if (runner.Rules.Find(DefinitionTypes.Condition, snap.ConditionId, out _) is Definition cdef)
                 {
-                    conds.Apply(cdef);
+                    ConditionExpiry expiry = snap.ExpiryKind switch
+                    {
+                        "game_ms" => ConditionExpiry.GameMs(snap.ExpiryLong),
+                        "days" => ConditionExpiry.Days(snap.ExpiryDecimal),
+                        "steps" => ConditionExpiry.Steps(snap.ExpiryLong),
+                        "rounds" => ConditionExpiry.Rounds((int)snap.ExpiryLong),
+                        _ => ConditionExpiry.Permanent,
+                    };
+                    conds.Apply(cdef, expiry, snap.Values, snap.NextEmitGameMs, replaceExpiry: true);
                 }
             }
         }
@@ -134,28 +145,34 @@ public static class StimulusEngine
             WorldY = target.Position?.Y,
             WorldZ = target.Position?.Z,
             OnStimulusDelivered = target.OnStimulusDelivered,
-            CommitConditions = target.ApplyCondition is not null || target.RemoveCondition is not null
+            CanStoreConditions = target.WriteConditions is not null,
+            CommitConditions = target.WriteConditions is not null
                 ? updated =>
                 {
-                    HashSet<string> wanted = updated.Entries.Select(e => e.Condition.QualifiedId).ToHashSet(StringComparer.Ordinal);
-                    HashSet<string> before = target.ReadConditions is not null
-                        ? target.ReadConditions().ToHashSet(StringComparer.Ordinal)
-                        : [];
-                    if (target.ApplyCondition is not null)
+                    List<WorldTargetCondition> snapshots = new(updated.Entries.Count);
+                    foreach (ActiveCondition entry in updated.Entries)
                     {
-                        foreach (string add in wanted.Except(before))
+                        string expKind = entry.Expiry.Kind switch
                         {
-                            target.ApplyCondition(add);
-                        }
+                            ConditionExpiryKind.GameMs => "game_ms",
+                            ConditionExpiryKind.Days => "days",
+                            ConditionExpiryKind.Steps => "steps",
+                            ConditionExpiryKind.Rounds => "rounds",
+                            _ => "permanent",
+                        };
+                        Dictionary<string, decimal>? vals = entry.Values.Count > 0
+                            ? new Dictionary<string, decimal>(entry.Values, StringComparer.Ordinal)
+                            : null;
+                        snapshots.Add(new WorldTargetCondition(
+                            entry.Condition.QualifiedId,
+                            expKind,
+                            entry.Expiry.LongValue,
+                            entry.Expiry.DecimalValue,
+                            entry.NextEmitGameMs,
+                            vals));
                     }
 
-                    if (target.RemoveCondition is not null)
-                    {
-                        foreach (string rem in before.Except(wanted))
-                        {
-                            target.RemoveCondition(rem);
-                        }
-                    }
+                    target.WriteConditions(snapshots);
                 }
                 : null,
         };
@@ -226,7 +243,7 @@ public static class StimulusEngine
         string reason = "applied")
     {
         ResolvedEntity? holder = Resolve(runner, place);
-        if (holder is null)
+        if (holder is null || !holder.CanStoreConditions)
         {
             return false;
         }
@@ -276,7 +293,7 @@ public static class StimulusEngine
         string reason = "removed")
     {
         ResolvedEntity? holder = Resolve(runner, place);
-        if (holder is null || !holder.Conditions.Remove(condition))
+        if (holder is null || !holder.CanStoreConditions || !holder.Conditions.Remove(condition))
         {
             return false;
         }
@@ -410,7 +427,7 @@ public static class StimulusEngine
         }
 
         // Phase 3: Consult bound materials' `catches` threshold bands (highest met at_least wins).
-        if (!transformed && materials.Count > 0)
+        if (!transformed && holder.CanStoreConditions && materials.Count > 0)
         {
             List<(Definition Material, MaterialCatchSpec Catch)> matchedCatches = SelectBestMaterialCatches(runner, materials, stimulus, effective);
             foreach ((Definition mat, MaterialCatchSpec caught) in matchedCatches)
@@ -747,7 +764,8 @@ public static class StimulusEngine
             AddKey(EntityPlace.Tile(areaId, x, y).Key);
             foreach (WorldTarget candidate in SpatialIn(areaId))
             {
-                if (candidate.Position is WorldPoint pt
+                if (candidate.ReceiveSpatialStimulus
+                    && candidate.Position is WorldPoint pt
                     && (int)Math.Floor(pt.X) == x
                     && (int)Math.Floor(pt.Y) == y)
                 {

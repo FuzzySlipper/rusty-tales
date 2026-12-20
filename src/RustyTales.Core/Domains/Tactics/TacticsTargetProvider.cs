@@ -74,23 +74,19 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
         foreach (TacticalBody body in world.Bodies)
         {
             BodyPlacement? placement = world.Setup.ResolvePlacement(body.Id, tactics, campaign.Campaign.Party);
-            if (placement is null || placement.Party)
+            if (placement is null || placement.Party || placement.CompanionPartyIndex is not null)
             {
-                // Party members are already enumerated at their canonical party:<idx> places by PartyTargetProvider.
+                // Party members and enabled physical companions are owned exclusively by PartyTargetProvider at canonical party:<idx>.
                 continue;
             }
 
             if (placement.Members.Count == 0)
             {
-                WorldTarget? bodyTarget = BuildBodyTarget(campaign, world, body, placement, areaId);
-                if (bodyTarget is not null)
-                {
-                    yield return bodyTarget;
-                }
-
+                yield return BuildBodyTarget(campaign, world, body, placement, areaId, receiveSpatialStimulus: true);
                 continue;
             }
 
+            List<WorldTarget> livingMembers = [];
             foreach (MemberPlacement mp in placement.Members)
             {
                 if (!body.Members.TryGetValue(mp.Id, out BodyMember? fighter))
@@ -101,6 +97,17 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
                 WorldTarget? memberTarget = BuildMemberTarget(campaign, world, body, placement, mp, fighter, areaId);
                 if (memberTarget is not null)
                 {
+                    livingMembers.Add(memberTarget);
+                }
+            }
+
+            if (livingMembers.Count > 0)
+            {
+                // Emit one container-level body target for spatial queries (kinds: ["body"]) that does NOT
+                // double-receive spatial stimuli alongside its living bodymember targets.
+                yield return BuildBodyTarget(campaign, world, body, placement, areaId, receiveSpatialStimulus: false);
+                foreach (WorldTarget memberTarget in livingMembers)
+                {
                     yield return memberTarget;
                 }
             }
@@ -110,22 +117,29 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
     public IEnumerable<string> EnumerateAllPlaces(DomainContext context)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        if (TacticsDomain.Find(campaign.State) is not TacticsState tactics)
+        if (TacticsDomain.Find(campaign.State) is TacticsState tactics)
         {
-            yield break;
-        }
-
-        foreach ((string areaId, SortedDictionary<string, TacticalBody> bodies) in tactics.Areas)
-        {
-            foreach ((string bodyId, TacticalBody body) in bodies)
+            foreach ((string areaId, SortedDictionary<string, TacticalBody> bodies) in tactics.Areas)
             {
-                foreach ((string memberId, BodyMember fighter) in body.Members)
+                foreach ((string bodyId, TacticalBody body) in bodies)
                 {
-                    if (fighter.State.ActiveConditions.Count > 0)
+                    foreach ((string memberId, BodyMember fighter) in body.Members)
                     {
-                        yield return MemberPlace(areaId, bodyId, memberId);
+                        if (fighter.State.ActiveConditions.Count > 0)
+                        {
+                            yield return MemberPlace(areaId, bodyId, memberId);
+                        }
                     }
                 }
+            }
+        }
+
+        // Also include memberless tactical body props carrying persisted conditions under ActorConditions["body:<area>@<id>"].
+        foreach ((string key, ConditionSet conds) in campaign.Campaign.Features.ActorConditions)
+        {
+            if (conds.Count > 0 && key.StartsWith("body:", StringComparison.Ordinal))
+            {
+                yield return key;
             }
         }
     }
@@ -157,7 +171,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
         }
 
         BodyPlacement? placement = world.Setup.ResolvePlacement(body.Id, tactics, campaign.Campaign.Party);
-        if (placement is null || placement.Party)
+        if (placement is null || placement.Party || placement.CompanionPartyIndex is not null)
         {
             return null;
         }
@@ -172,7 +186,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
             }
         }
 
-        return BuildBodyTarget(campaign, world, body, placement, areaId);
+        return BuildBodyTarget(campaign, world, body, placement, areaId, receiveSpatialStimulus: placement.Members.Count == 0);
     }
 
     private static WorldTarget? BuildMemberTarget(
@@ -264,7 +278,8 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
         TacticalWorld world,
         TacticalBody body,
         BodyPlacement placement,
-        string areaId)
+        string areaId,
+        bool receiveSpatialStimulus)
     {
         SpatialVec3 pos = world.WorldPosOf(body);
         double wx = world.IsContinuous ? pos.X : body.X;
@@ -320,6 +335,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
             AreaId = areaId,
             Position = new WorldPoint(areaId, wx, wy, wz),
             Tags = tags,
+            ReceiveSpatialStimulus = receiveSpatialStimulus,
             OwnerPayload = resolved,
         };
     }

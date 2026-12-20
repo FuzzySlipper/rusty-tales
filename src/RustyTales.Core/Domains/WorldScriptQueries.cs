@@ -346,9 +346,9 @@ internal static class WorldScriptQueries
         bool Wants(string kind) => kinds is null || kinds.Contains(kind);
         bool WantsSpatialTarget(string kind) => kinds is not null
             ? kinds.Contains(kind)
-            : kind is not ("party" or "item" or "bodymember" or "body");
+            : kind is not ("party" or "item" or "bodymember");
 
-        // Shared spatial lookup across every registered IWorldTargetProvider (objects, live actors, tactical members, SDK targets like beacons).
+        // Shared spatial lookup across every registered IWorldTargetProvider (objects, live actors, tactical bodies/members, SDK targets like beacons).
         foreach (WorldTarget spatialTarget in runner.Rules.Domains.EnumerateSpatialTargets(campaign, area.QualifiedId))
         {
             if (spatialTarget.Position is not WorldPoint pt || !WantsSpatialTarget(spatialTarget.Kind))
@@ -358,35 +358,6 @@ internal static class WorldScriptQueries
 
             double tz = continuous ? pt.Z : origin.Z;
             candidates.Add((spatialTarget.Kind, spatialTarget.LocalId ?? spatialTarget.Place, spatialTarget.Name, spatialTarget.Place, pt.X, pt.Y, tz));
-        }
-
-        // Body-level tactical view (reading already-persisted state for the explicit area, including offscreen areas).
-        if (Wants("body")
-            && campaign.State.Find(TacticsDomain.Section) is TacticsState tactics
-            && TacticalWorld.OpenReadOnlyForArea(campaign, area.QualifiedId, tactics.Now(campaign.Campaign.Clock)) is TacticalWorld bodies)
-        {
-            foreach (TacticalBody body in bodies.Bodies)
-            {
-                BodyPlacement? placement = bodies.Setup.ResolvePlacement(body.Id, tactics, campaign.Campaign.Party);
-                if (placement is null)
-                {
-                    continue;
-                }
-
-                if (placement.Party && campaign.Campaign.Area != area)
-                {
-                    continue;
-                }
-
-                SpatialVec3 pos = bodies.WorldPosOf(body);
-                (double bx, double by, double bz) = bodies.IsContinuous ? (pos.X, pos.Y, pos.Z) : (body.X, body.Y, origin.Z);
-                string? bodyPlace = placement.Party
-                    ? (campaign.Campaign.Party.Count > 0 ? Conditions.EntityPlace.PartyMember(0).Key : null)
-                    : (placement.Members.Count == 1
-                        ? TacticsTargetProvider.MemberPlace(area.QualifiedId, body.Id, placement.Members[0].Id)
-                        : TacticsTargetProvider.BodyPlace(area.QualifiedId, body.Id));
-                candidates.Add(("body", body.Id, placement.Name, bodyPlace, bx, by, bz));
-            }
         }
 
         if (Wants("door") && continuous)
