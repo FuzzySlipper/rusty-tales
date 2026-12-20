@@ -144,23 +144,31 @@ public sealed class ExplorationRestAndRoamingTests
         IReadOnlyList<PlayFact> meetFacts = reloaded.Execute("meet-rival", DeterministicRandom.Shared);
         Assert.Contains(meetFacts.Select(f => f.Describe()), t => t.Contains("Rival Scout greets you on the road", StringComparison.Ordinal));
 
-        // 4. Dynamic wandering encounter selection & multi-group + level-dependent spawn tracks (R12005-2, R12005-3, R12005-5):
+        // 4. Dynamic wandering encounter selection & multi-group + level-dependent spawn tracks (R12005-2, R12005-3, R12005-5, R12005-9, R12005-10, R12005-11):
         //    Step east onto [2, 0] (zone="ambush_zone") with difficulty=2:
-        //    - exploration.pass MUST still fire on the combat-starting step! (R12005-3)
+        //    - BOTH exploration.pass AND turn.after MUST fire on the combat-starting step! (R12005-3 & R12005-9)
         //    - Wolves (base level 2, hp="10 * self.level") requested at level = max_level + 4 = 5 MUST spawn with 50 HP! (R12005-2)
-        //    - Shaman companion spawned because difficulty >= 2 at level 7 (hp="5 * self.level" -> 35 HP)!
-        long passesBeforeAmbush = reloaded.State.ElapsedPasses;
+        //    - Per-member HP drain (-3 HP on Aria) inside exploration.pass MUST be synced into PendingCombat before save! (R12005-11)
         reloaded.Execute("enable-wandering", DeterministicRandom.Shared);
+        long passesBeforeAmbush = reloaded.State.ElapsedPasses;
+        long turnsBeforeAmbush = reloaded.State.ElapsedTurns;
+        decimal turnVarBeforeAmbush = reloaded.State.Variables["turn_count"].Number;
         reloaded.Execute("east", DeterministicRandom.Shared);
-        Assert.Equal(passesBeforeAmbush + 2, reloaded.State.ElapsedPasses); // enable-wandering (+1) + ambush step (+1)!
+        Assert.Equal(passesBeforeAmbush + 1, reloaded.State.ElapsedPasses); // ambush step (+1 pass)!
+        Assert.Equal(turnsBeforeAmbush + 1, reloaded.State.ElapsedTurns);   // ambush step (+1 action turn)! (R12005-9)
+        Assert.Equal(turnVarBeforeAmbush + 1m, reloaded.State.Variables["turn_count"].Number);
+        Assert.True(reloaded.State.Variables["last_pass_consumed_turn"].Boolean);
+
         CombatObservation? fightObs = reloaded.Fights.ObserveCombat(DeterministicRandom.Shared);
         Assert.NotNull(fightObs);
-        List<CombatantObservation> enemies = fightObs!.Combatants.Where(c => c.Side == 1).ToList();
+        // Live Aria has 47 HP after the -3 ambush-pass drain (R12005-11):
+        Assert.Equal(47m, fightObs!.Combatants.Single(c => c.Name == "Aria").Tracks["hp"]);
+        List<CombatantObservation> enemies = fightObs.Combatants.Where(c => c.Side == 1).ToList();
         Assert.Equal(3, enemies.Count);
         Assert.Equal(2, enemies.Count(e => e.MonsterId == "wld-rules:wolf" && e.Group == 0 && e.Row == 1 && e.Tracks["hp"] == 50m));
         Assert.Equal(1, enemies.Count(e => e.MonsterId == "wld-rules:shaman" && e.Group == 1 && e.Row == 2 && e.Tracks["hp"] == 35m));
 
-        // Save mid-combat during the dynamically composed inline encounter and reload on a FRESH ModuleLoader.Load! (R12005-5)
+        // Save mid-combat BEFORE any combat command and reload on a FRESH ModuleLoader.Load! (R12005-5, R12005-10, R12005-11)
         string midFightSave = SaveFile.ToJson(reloaded.State, set);
         ModuleSet freshSet = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
         Assert.True(freshSet.IsValid, string.Join(Environment.NewLine, freshSet.Diagnostics));
@@ -172,6 +180,24 @@ public sealed class ExplorationRestAndRoamingTests
         Assert.NotNull(resumedObs);
         Assert.Equal(3, resumedObs!.Combatants.Count(c => c.Side == 1));
         Assert.Equal(50m, resumedObs.Combatants.First(c => c.MonsterId == "wld-rules:wolf").Tracks["hp"]);
+        // Reloaded Aria STILL has 47 HP (ambush exploration.pass mutation did NOT get lost on save)! (R12005-11)
+        Assert.Equal(47m, resumedObs.Combatants.Single(c => c.Name == "Aria").Tracks["hp"]);
+
+        // Let Aria and Borin Wait once so the reloaded Wolf attacks using class_max(class.level):
+        // It MUST deal 5 damage (scaled level 5), NOT 2 (base monster level 2)! (R12005-10)
+        for (int p = 0; p < 2; p++)
+        {
+            CombatObservation cur = resumedFightRunner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+            CombatActionChoice waitChoice = cur.PendingDecision!.Actions.Single(a => a.Name == "Wait");
+            CampaignCombatCommandResult wRes = resumedFightRunner.Fights.SubmitCombat(
+                new CombatCommand.UseAction(cur.ActiveActorId!, waitChoice.Id, [cur.ActiveActorId!], null),
+                DeterministicRandom.Shared);
+            Assert.True(wRes.Accepted, wRes.Reason ?? "wait failed");
+        }
+        CombatObservation afterWolfAttack = resumedFightRunner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        // 2 level-5 wolves each hit Aria for class_max(class.level) = 5 damage (47 -> 37, NOT 43)! (R12005-10)
+        Assert.Contains(afterWolfAttack.Facts.OfType<DamageFact>(), d => d.Amount == 5m);
+        Assert.Equal(37m, afterWolfAttack.Combatants.Single(c => c.Name == "Aria").Tracks["hp"]);
 
         // Win the dynamic ambush fight, then test scripted engage_roaming(mode="fight") + mid-roaming-fight save/load + victory spoils deduplication! (R12005-8)
         WinActiveFight(resumedFightRunner);
@@ -261,10 +287,12 @@ public sealed class ExplorationRestAndRoamingTests
         long startMs = state.Time.GameMs;
 
         runner.Execute("camp", DeterministicRandom.Shared);
-        // 3 periods x 10 minutes = exact 30 minutes = 1_800_000 ms = 30 / 1200 = 0.025 days on a 20h calendar, and elapsed_hours = 0.5!
+        // 3 periods x 10 minutes = exact 30 minutes = 1_800_000 ms = 30 / 1200 = 0.025 days on a 20h calendar,
+        // and BOTH rest.tick AND rest.completed report elapsed_hours = 0.5 (NOT 0.6)! (R12005-4 & R12005-12)
         Assert.Equal(startMs + 30 * 60_000L, state.Time.GameMs);
         Assert.Equal(0.025m, state.ElapsedDays);
         Assert.Equal(0.5m, state.Variables["last_elapsed_hours"].Number);
+        Assert.Equal(0.5m, state.Variables["completed_elapsed_hours"].Number);
     }
 
     [Fact]
@@ -408,6 +436,14 @@ public sealed class ExplorationRestAndRoamingTests
               },
               {
                 "type": "action",
+                "id": "claw",
+                "name": "Claw",
+                "cost": { "act": 1 },
+                "target": "enemy",
+                "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "class_max(class.level)" } ]
+              },
+              {
+                "type": "action",
                 "id": "wait",
                 "name": "Wait",
                 "cost": { "act": 1 },
@@ -422,7 +458,7 @@ public sealed class ExplorationRestAndRoamingTests
                 "level": 2,
                 "xp": 15,
                 "tracks": { "hp": "10 * self.level" },
-                "actions": [ { "action": "wait" } ]
+                "actions": [ { "action": "claw" }, { "action": "wait" } ]
               },
               {
                 "type": "monster",
@@ -494,6 +530,7 @@ public sealed class ExplorationRestAndRoamingTests
               { "type": "variable", "id": "roaming_turns", "value_type": "number", "initial": "0" },
               { "type": "variable", "id": "roaming_turn_ticks", "value_type": "text", "initial": "\"\"" },
               { "type": "variable", "id": "last_rest_period", "value_type": "number", "initial": "0" },
+              { "type": "variable", "id": "last_pass_consumed_turn", "value_type": "boolean", "initial": "false" },
               {
                 "type": "area",
                 "id": "road",
@@ -657,6 +694,7 @@ public sealed class ExplorationRestAndRoamingTests
             on("exploration.pass", (e) => {
                 const passes = Number(read("vars.pass_count")) + 1;
                 op({ op: "set_variable", variable: "wld-camp:pass_count", value: passes });
+                op({ op: "set_variable", variable: "wld-camp:last_pass_consumed_turn", value: e.consumed_turn });
                 if (e.refused) {
                     op({ op: "set_variable", variable: "wld-camp:refused_passes", value: Number(read("vars.refused_passes")) + 1 });
                 }
@@ -670,6 +708,9 @@ public sealed class ExplorationRestAndRoamingTests
                             op({ op: "apply", creature: target.name, do: { op: "damage", track: "wld-rules:hp", amount: "1" } });
                         }
                     }
+                }
+                if (e.verb === "east" && read("vars.wandering_on") === true) {
+                    op({ op: "apply", creature: "Aria", do: { op: "damage", track: "wld-rules:hp", amount: "3" } });
                 }
             });
 
@@ -910,6 +951,7 @@ public sealed class ExplorationRestAndRoamingTests
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
             [
               { "type": "variable", "id": "last_elapsed_hours", "value_type": "number", "initial": "0" },
+              { "type": "variable", "id": "completed_elapsed_hours", "value_type": "number", "initial": "0" },
               { "type": "area", "id": "camp_area", "name": "Camp", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
               { "type": "event", "id": "sleep", "kind": "rest", "text": "You rest.", "tracks": ["cal-rules:hp"], "resting": "cal-rules:ten_min", "periods": 3 },
               {
@@ -942,6 +984,10 @@ public sealed class ExplorationRestAndRoamingTests
             hook("rest.tick", (q) => {
                 op({ op: "set_variable", variable: "cal-camp:last_elapsed_hours", value: q.elapsed_hours });
                 return "continue";
+            });
+
+            on("rest.completed", (e) => {
+                op({ op: "set_variable", variable: "cal-camp:completed_elapsed_hours", value: e.hours });
             });
             """);
     }

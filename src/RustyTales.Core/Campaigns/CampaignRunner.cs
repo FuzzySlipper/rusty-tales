@@ -476,9 +476,9 @@ public sealed partial class CampaignRunner
     /// steps area actors in <c>per_action</c> mode, and raises <see cref="RpgHooks.TurnAfter"/> once.
     /// Guarded against re-entrancy when invoked from inside a <c>turn.after</c> handler.
     /// </summary>
-    internal void AdvanceExplorationTurn(string verb, string? explicitAction, int cost, DiceRoller dice, List<PlayFact> facts)
+    internal void AdvanceExplorationTurn(string verb, string? explicitAction, int cost, DiceRoller dice, List<PlayFact> facts, bool allowDuringPendingCombat = false)
     {
-        if (_inTurnHook || cost < 1 || _state.Ended || _state.PendingCombat is not null)
+        if (_inTurnHook || cost < 1 || _state.Ended || (!allowDuringPendingCombat && _state.PendingCombat is not null))
         {
             return;
         }
@@ -499,7 +499,7 @@ public sealed partial class CampaignRunner
                     Actors.Step(dice, facts);
                 }
 
-                if (_state.Ended || _state.PendingCombat is not null)
+                if (_state.Ended || (!allowDuringPendingCombat && _state.PendingCombat is not null))
                 {
                     break;
                 }
@@ -513,7 +513,7 @@ public sealed partial class CampaignRunner
                 _state.Area.QualifiedId,
                 _state.ElapsedSteps));
             PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-            if (!_state.Ended && !IsAwaitingInput() && _state.PendingEvents.Count > 0)
+            if (!_state.Ended && _state.PendingCombat is null && !IsAwaitingInput() && _state.PendingEvents.Count > 0)
             {
                 Chain.RunQueued(dice, facts);
                 PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
@@ -1095,13 +1095,13 @@ public sealed partial class CampaignRunner
 
         bool consumedTurn = false;
         if (_nestedCommandDepth == 0
+            && startedInExploration
             && costsTime
             && !facts.Any(fact => fact is RefusedFact)
-            && !_state.Ended
-            && _state.PendingCombat is null
-            && !IsAwaitingInput())
+            && !_state.Ended)
         {
-            AdvanceExplorationTurn(verb, null, 1, dice, facts);
+            // Account for the spent exploration action even when movement triggered combat (R12005-9).
+            AdvanceExplorationTurn(verb, null, 1, dice, facts, allowDuringPendingCombat: true);
             consumedTurn = true;
         }
 
@@ -1112,6 +1112,12 @@ public sealed partial class CampaignRunner
             && (startedInExploration || inExplorationNow))
         {
             RaiseExplorationPass(command.Trim(), verb, consumedTurn, facts.Any(fact => fact is RefusedFact), dice, facts);
+        }
+
+        if (_state.PendingCombat is not null)
+        {
+            // Persist any live combatant mutations applied by turn.after / exploration.pass before returning (R12005-11).
+            Fights.SyncPendingCombatIfActive();
         }
 
         Lighting.RecordExploredCells();

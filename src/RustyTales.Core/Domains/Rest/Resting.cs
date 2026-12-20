@@ -27,6 +27,7 @@ public sealed class Resting(CampaignRunner runner)
 
         facts.Add(new TextFact(json.GetProperty("text").GetString()!));
         decimal elapsedDays = 0m;
+        decimal elapsedHoursTotal = 0m;
         if (json.TryGetProperty("resting", out _))
         {
             Definition policy = Rules.Reference(evt, "$.resting");
@@ -103,13 +104,14 @@ public sealed class Resting(CampaignRunner runner)
                 decimal elapsedHours = tickMs is not null
                     ? (decimal)elapsedMs / calendar.MsPerHour
                     : elapsedDays * calendar.HoursPerDay;
+                elapsedHoursTotal = elapsedHours;
                 int tickNum = period + 1;
                 bool isCheckTick = checkEvery <= 1 || tickNum % checkEvery == 0;
 
                 // If a clock jump handler or timer opened combat or a modal interaction, stop rest immediately (R12005-1).
                 if (State.Ended || State.PendingCombat is not null || runner.IsAwaitingInput())
                 {
-                    RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
+                    RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
                     return null;
                 }
 
@@ -131,7 +133,7 @@ public sealed class Resting(CampaignRunner runner)
                         isCheckTick));
                 if (State.Ended || State.PendingCombat is not null || runner.IsAwaitingInput())
                 {
-                    RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
+                    RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
                     return null;
                 }
 
@@ -140,7 +142,7 @@ public sealed class Resting(CampaignRunner runner)
                     string directive = tickAnswer.Action.Trim();
                     if (string.Equals(directive, "interrupt", StringComparison.OrdinalIgnoreCase))
                     {
-                        RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
+                        RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
                         return null;
                     }
 
@@ -151,7 +153,7 @@ public sealed class Resting(CampaignRunner runner)
 
                     if (!string.Equals(directive, "continue", StringComparison.OrdinalIgnoreCase))
                     {
-                        RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
+                        RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
                         return Rules.Find(DefinitionTypes.Event, directive, out _);
                     }
                 }
@@ -163,14 +165,14 @@ public sealed class Resting(CampaignRunner runner)
                 facts.Add(new TextFact($"Rest period {tickNum}/{periods} ({unitLabel}); campaign time: {CampaignRunner.Fact(State.ElapsedDays)} days{(interrupted ? "; interrupted by a wandering encounter" : "")}.") { Rolls = dice.Rolls.Skip(before).ToList() });
                 if (interrupted)
                 {
-                    RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
+                    RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
                     // Use the same campaign combat event and outcome chains; the rest's next is not taken.
                     return Rules.Reference(evt, "$.wandering.event");
                 }
 
                 if (isCheckTick && TryRestAmbush(evt, dice, facts, out Definition? ambushNext))
                 {
-                    RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
+                    RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
                     return ambushNext;
                 }
 
@@ -179,7 +181,7 @@ public sealed class Resting(CampaignRunner runner)
         }
         else if (TryRestAmbush(evt, dice, facts, out Definition? immediateAmbushNext))
         {
-            RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
+            RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
             return immediateAmbushNext;
         }
 
@@ -210,7 +212,7 @@ public sealed class Resting(CampaignRunner runner)
         }
 
         ClearRestConditions(facts);
-        RaiseRestCompleted(elapsedDays, interrupted: false, dice, facts);
+        RaiseRestCompleted(elapsedHoursTotal, interrupted: false, dice, facts);
         return runner.Chain.Next(evt, "$.next");
     }
 
@@ -289,11 +291,11 @@ public sealed class Resting(CampaignRunner runner)
         return false;
     }
 
-    private void RaiseRestCompleted(decimal elapsedDays, bool interrupted, DiceRoller dice, List<PlayFact> facts)
+    private void RaiseRestCompleted(decimal elapsedHours, bool interrupted, DiceRoller dice, List<PlayFact> facts)
     {
         new CampaignContext(runner, dice, facts).Raise(
             RustyTales.Sdk.RpgHooks.RestCompleted,
-            new RustyTales.Sdk.RestCompletedRaised(State.Area.QualifiedId, elapsedDays * 24m, interrupted));
+            new RustyTales.Sdk.RestCompletedRaised(State.Area.QualifiedId, elapsedHours, interrupted));
     }
 
     private void ClearRestConditions(List<PlayFact> facts)

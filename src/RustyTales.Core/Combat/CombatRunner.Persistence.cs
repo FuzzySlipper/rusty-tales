@@ -484,6 +484,10 @@ public sealed partial class CombatRunner
         if (state.Level is int savedLevel)
         {
             member.Creature.Level = savedLevel;
+            if (member.Creature.Monster is not null && member.Creature.Class is not null)
+            {
+                member.Creature.ClassLevels[member.Creature.Class] = savedLevel;
+            }
         }
 
         if (state.AdvancementBonuses.Count > 0)
