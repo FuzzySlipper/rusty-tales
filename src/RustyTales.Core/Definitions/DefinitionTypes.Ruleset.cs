@@ -125,6 +125,10 @@ public static partial class DefinitionTypes
                 new("hp_bonus", Shared.ClassNumber, false, "Added to this level's gain as the character is now, not as it was: recomputed whenever the stats it reads change, for example \"self.con_mod\" so a higher constitution raises every level's hit points. Without it, the whole gain is hp."),
                 new("grants", new ListKind(new ObjectKind([Shared.GrantKind, Shared.GrantKinds, Shared.GrantCount])), false, "Features the character chooses on reaching this level of the class, for example a bonus feat."),
             ])), true, "One entry per level of the class, starting at level 1."),
+            new("xp_formula", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Class), false, "Optional continuation expression evaluated when class.level exceeds levels.length to compute the cumulative experience needed for that level (e.g. \"100000 + (class.level - 10) * 50000\"). Applies when experience is \"class\" or \"split\"."),
+            new("hp_formula", Shared.ClassNumber, false, "Optional continuation expression evaluated for the level-track hp gain when class.level exceeds levels.length. When omitted alongside xp_formula, repeats the last entry's hp."),
+            new("hp_bonus_formula", Shared.ClassNumber, false, "Optional continuation expression evaluated for hp_bonus when class.level exceeds levels.length. When omitted, repeats the last entry's hp_bonus if any."),
+            new("max_level", new IntegerKind(), false, "Optional maximum class level cap when xp_formula extends beyond levels.length."),
             new("spell_slots", new ListKind(new ListKind(new IntegerKind())), false, "Per level (same length as levels): spells per day for spell level 1, 2, ...; [] for none."),
             new("prepares_spells", new BooleanKind(), false, "If true, its spells are memorised each day: the character casts only the copies it prepared (as many as its tracks pay for), each copy once, until a rest that prepares spells; a spell that costs nothing (a cantrip) is always ready. Without it, the character casts any spell it knows while it can pay."),
             new("actions", new ListKind(Shared.Use), false, "Actions characters of the class can take in combat, in order of preference."),
@@ -184,6 +188,9 @@ public static partial class DefinitionTypes
             new("experience", new EnumKind(["class", "character", "split"]), false, "For kind experience: \"class\": each class's levels[].xp, one class per character; \"character\": the levels below, by total level, with a class chosen for each level; \"split\": experience is divided between starting classes."),
             new("class_change", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Class), false, "With experience \"split\": whether a character may leave its classes for a new one (dual-classing), read with class.id as the new class, for example \"self.race == 'human' and self.classes == 1\". The classes left stop advancing and their modifiers and actions wait until the new class's level is higher; self.former_level is the highest of them. Without it, no class change."),
             new("levels", new ListKind(new IntegerKind()), false, "With experience \"character\": the experience needed for each character level, starting with 0 for level 1."),
+            new("xp_formula", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Class), false, "With experience \"character\": optional continuation expression evaluated when class.level (the target total level) exceeds levels.length."),
+            new("max_level", new IntegerKind(), false, "Optional maximum total character level cap when xp_formula extends beyond levels.length."),
+            new("defer_level_up", new BooleanKind(), false, "If true, earned experience accumulates without auto-levelling on battle/XP awards and without requiring paid training; characters advance all due levels when `level <member>`, `level all`, or script op `advance_levels` runs."),
             new("training", new ObjectKind(
             [
                 new("cost", Shared.SelfNumber, true, "Amount for one level in the named currency, evaluated before levelling; self.level is the current total level. Must be nonnegative and must not roll dice."),
@@ -193,12 +200,13 @@ public static partial class DefinitionTypes
             new("reclass", new ObjectKind(
             [
                 new("when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Class), false, "Optional guard evaluated before changing class, with class.id as the target class."),
+                new("free", new BooleanKind(), false, "If true, characters may change class outside a training event via `change_class <member> <class>` with no trainer required."),
                 new("keep_hp", new BooleanKind(), false, "If true (the default), the character retains its current level-track maximum after resetting to level 1 in the new class."),
                 new("keep_spells", new BooleanKind(), false, "If true (the default), the character retains its previously learned spells after changing class."),
                 new("age_years", Shared.SelfNumber, false, "Optional age increase in years applied on class change (for example \"1d4 + 3\")."),
                 new("cost", Shared.SelfNumber, false, "Optional currency cost for changing class; requires currency."),
                 new("currency", new ReferenceKind("currency"), false, "Currency charged for changing class; required with cost."),
-            ]), false, "When present, characters meeting a class's requirements may switch into that class at level 1 at a training event (reclass <member> <class>)."),
+            ]), false, "When present, characters meeting a class's requirements may switch into that class at level 1 at a training event (reclass <member> <class>) or freely when free is true (change_class <member> <class>)."),
             new("experience_to", new EnumKind(["survivors", "party", "each"]), false, "Who gets the experience a fight or an experience event awards in play: an even share (rounding down) to the characters still standing (\"survivors\", the default, also without an advancement definition) or to the whole party, or the whole amount to each member (\"each\")."),
             new("grants", new ListKind(new ObjectKind(
             [

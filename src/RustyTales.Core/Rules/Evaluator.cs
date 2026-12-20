@@ -583,9 +583,20 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
         decimal total = 0;
         foreach ((Definition characterClass, int classLevel) in creature.LevelsTaken)
         {
-            if (rules.TryExpression(characterClass, $"$.levels[{classLevel - 1}].hp_bonus", out CompiledExpression? bonus))
+            int tableLen = characterClass.Json.GetProperty("levels").GetArrayLength();
+            CompiledExpression? bonus = null;
+            if (classLevel <= tableLen)
             {
-                total = Add(total, Evaluate(bonus!, new Scope(creature, null, ClassLevel: classLevel, Class: characterClass)).Number, 1);
+                rules.TryExpression(characterClass, $"$.levels[{classLevel - 1}].hp_bonus", out bonus);
+            }
+            else if (!rules.TryExpression(characterClass, "$.hp_bonus_formula", out bonus) && tableLen > 0)
+            {
+                rules.TryExpression(characterClass, $"$.levels[{tableLen - 1}].hp_bonus", out bonus);
+            }
+
+            if (bonus is not null)
+            {
+                total = Add(total, Evaluate(bonus, new Scope(creature, null, ClassLevel: classLevel, Class: characterClass)).Number, 1);
             }
         }
 

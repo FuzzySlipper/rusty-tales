@@ -1238,10 +1238,10 @@ public static class CharacterFile
                     continue;
                 }
 
-                int classLevels = characterClass.Json.GetProperty("levels").GetArrayLength();
-                if (character.ClassLevels()[characterClass] > classLevels)
+                int? maxClassLevels = CharacterRules.ClassMaxLevel(_rules, characterClass);
+                if (maxClassLevels is int cap && character.ClassLevels()[characterClass] > cap)
                 {
-                    Error(at, $"This would be level {classLevels + 1} of {characterClass.QualifiedId}, which has {classLevels}.");
+                    Error(at, $"This would be level {cap + 1} of {characterClass.QualifiedId}, which has {cap}.");
                 }
             }
 

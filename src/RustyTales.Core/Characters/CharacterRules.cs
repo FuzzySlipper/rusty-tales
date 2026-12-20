@@ -1072,7 +1072,8 @@ public static partial class CharacterRules
         IReadOnlyList<string>? features = null,
         IReadOnlyList<string>? boosts = null,
         bool trained = false,
-        bool oneLevel = false)
+        bool oneLevel = false,
+        Action<LevelGain>? onLevelGained = null)
     {
         if (rules.AdvancementKind != "experience")
         {
@@ -1092,7 +1093,7 @@ public static partial class CharacterRules
 
         // All or nothing: a level that can't be taken leaves the character as it was.
         LevelSnapshot before = LevelSnapshot.Of(character);
-        List<LevelGain>? gains = Gain(rules, character, experience, dice, problems, nextClass, features, boosts, oneLevel);
+        List<LevelGain>? gains = Gain(rules, character, experience, dice, problems, nextClass, features, boosts, oneLevel, onLevelGained);
         if (gains is null)
         {
             before.Restore(character);
@@ -1109,6 +1110,133 @@ public static partial class CharacterRules
     /// level waits.
     /// </summary>
     public static bool RequiresTraining(RuleSet rules) => rules.Advancement?.Json.TryGetProperty("training", out _) == true;
+
+    /// <summary>True when earned experience accumulates until an explicit level / advance_levels pass (without requiring paid training).</summary>
+    public static bool DefersLevelUp(RuleSet rules) =>
+        rules.Advancement is Definition advancement
+        && advancement.Json.TryGetProperty("defer_level_up", out JsonElement defer)
+        && defer.ValueKind == JsonValueKind.True;
+
+    /// <summary>Maximum level allowed for <paramref name="characterClass"/>, or null when formula continuation is unbounded.</summary>
+    public static int? ClassMaxLevel(RuleSet rules, Definition characterClass)
+    {
+        int tableLen = characterClass.Json.GetProperty("levels").GetArrayLength();
+        bool hasFormula = rules.ExperienceByCharacter
+            ? rules.Advancement?.Json.TryGetProperty("xp_formula", out _) == true
+            : characterClass.Json.TryGetProperty("xp_formula", out _);
+        int? classCap = characterClass.Json.TryGetProperty("max_level", out JsonElement classMax) && classMax.TryGetInt32(out int cm)
+            ? cm
+            : null;
+        int? advCap = rules.Advancement is Definition adv && adv.Json.TryGetProperty("max_level", out JsonElement advMax) && advMax.TryGetInt32(out int am)
+            ? am
+            : null;
+
+        if (!hasFormula)
+        {
+            int cap = tableLen;
+            if (classCap is int cc)
+            {
+                cap = Math.Min(cap, cc);
+            }
+
+            if (advCap is int ac)
+            {
+                cap = Math.Min(cap, ac);
+            }
+
+            return cap;
+        }
+
+        if (classCap is int cCap && advCap is int aCap)
+        {
+            return Math.Min(cCap, aCap);
+        }
+
+        return classCap ?? advCap;
+    }
+
+    /// <summary>Cumulative experience required for total character level <paramref name="targetLevel"/> (1-based) under experience "character".</summary>
+    public static decimal? CharacterLevelExperience(RuleSet rules, Character character, int targetLevel)
+    {
+        if (targetLevel < 1 || rules.Advancement is not Definition advancement || !advancement.Json.TryGetProperty("levels", out JsonElement levels))
+        {
+            return null;
+        }
+
+        if (advancement.Json.TryGetProperty("max_level", out JsonElement advMax) && advMax.TryGetInt32(out int cap) && targetLevel > cap)
+        {
+            return null;
+        }
+
+        int tableLen = levels.GetArrayLength();
+        if (targetLevel <= tableLen)
+        {
+            return levels[targetLevel - 1].GetDecimal();
+        }
+
+        if (!rules.TryExpression(advancement, "$.xp_formula", out CompiledExpression? formula))
+        {
+            return null;
+        }
+
+        Evaluator evaluator = new(rules, null);
+        Creature creature = character.ToCreature();
+        decimal threshold = evaluator.Evaluate(formula!, new Scope(creature, null, ClassLevel: targetLevel, Class: character.LatestClass ?? character.Class)).Number;
+        if (targetLevel > 1)
+        {
+            decimal prev = targetLevel - 1 <= tableLen
+                ? levels[targetLevel - 2].GetDecimal()
+                : evaluator.Evaluate(formula!, new Scope(creature, null, ClassLevel: targetLevel - 1, Class: character.LatestClass ?? character.Class)).Number;
+            if (threshold <= prev)
+            {
+                return null;
+            }
+        }
+
+        return threshold;
+    }
+
+    /// <summary>Cumulative experience required for class level <paramref name="targetLevel"/> (1-based) in <paramref name="characterClass"/>.</summary>
+    public static decimal? ClassLevelExperience(RuleSet rules, Character character, Definition characterClass, int targetLevel)
+    {
+        if (targetLevel < 1)
+        {
+            return null;
+        }
+
+        if (ClassMaxLevel(rules, characterClass) is int cap && targetLevel > cap)
+        {
+            return null;
+        }
+
+        JsonElement levels = characterClass.Json.GetProperty("levels");
+        int tableLen = levels.GetArrayLength();
+        if (targetLevel <= tableLen)
+        {
+            return levels[targetLevel - 1].TryGetProperty("xp", out JsonElement xpEl) ? xpEl.GetDecimal() : null;
+        }
+
+        if (!rules.TryExpression(characterClass, "$.xp_formula", out CompiledExpression? formula))
+        {
+            return null;
+        }
+
+        Evaluator evaluator = new(rules, null);
+        Creature creature = character.ToCreature();
+        decimal threshold = evaluator.Evaluate(formula!, new Scope(creature, null, ClassLevel: targetLevel, Class: characterClass)).Number;
+        if (targetLevel > 1)
+        {
+            decimal? prev = targetLevel - 1 <= tableLen
+                ? (levels[targetLevel - 2].TryGetProperty("xp", out JsonElement prevXp) ? prevXp.GetDecimal() : null)
+                : evaluator.Evaluate(formula!, new Scope(creature, null, ClassLevel: targetLevel - 1, Class: characterClass)).Number;
+            if (prev is decimal previous && threshold <= previous)
+            {
+                return null;
+            }
+        }
+
+        return threshold;
+    }
 
     /// <summary>True when this ruleset uses immediate practice-by-doing improvement checks.</summary>
     public static bool IsImmediateImprovement(RuleSet rules) =>
@@ -1444,7 +1572,7 @@ public static partial class CharacterRules
         return false;
     }
 
-    public static List<LevelGain> Award(RuleSet rules, Character character, decimal experience, DiceRoller dice)
+    public static List<LevelGain> Award(RuleSet rules, Character character, decimal experience, DiceRoller dice, Action<LevelGain>? onLevelGained = null)
     {
         if (character.ForfeitsExperience)
         {
@@ -1454,8 +1582,9 @@ public static partial class CharacterRules
         bool classChosen = rules.ExperienceByCharacter;
         if (rules.AdvancementKind == "experience"
             && !RequiresTraining(rules)
+            && !DefersLevelUp(rules)
             && !classChosen
-            && AddExperience(rules, character, experience, dice, []) is List<LevelGain> gains)
+            && AddExperience(rules, character, experience, dice, [], onLevelGained: onLevelGained) is List<LevelGain> gains)
         {
             return gains;
         }
@@ -1501,7 +1630,7 @@ public static partial class CharacterRules
     {
         if (rules.ExperienceSplit)
         {
-            return character.ClassProgress().Any(progress => progress.Next is decimal needed && progress.Experience >= needed);
+            return character.ClassProgress(rules).Any(progress => progress.Next is decimal needed && progress.Experience >= needed);
         }
 
         return character.NextLevelExperience(rules) is decimal next && character.Experience >= next;
@@ -1574,7 +1703,8 @@ public static partial class CharacterRules
         string? nextClass,
         IReadOnlyList<string>? features,
         IReadOnlyList<string>? boosts,
-        bool oneLevel)
+        bool oneLevel,
+        Action<LevelGain>? onLevelGained = null)
     {
         Queue<string> boostChoices = new(boosts ?? []);
         List<Definition>? choices = FindFeatures(rules, features, problems);
@@ -1605,7 +1735,7 @@ public static partial class CharacterRules
                     // Changing class: the old classes stop, and the new one starts at its first level.
                     character.LeftClasses.AddRange(character.AdvancingClasses());
                     character.ClassExperience[chosen] = 0;
-                    if (!Advance(rules, character, chosen, evaluator, gains, choices, boostChoices, problems))
+                    if (!Advance(rules, character, chosen, evaluator, gains, choices, boostChoices, problems, onLevelGained))
                     {
                         return null;
                     }
@@ -1614,9 +1744,9 @@ public static partial class CharacterRules
                 Share(character, experience);
                 foreach (Definition each in oneLevel && chosen is not null ? [chosen] : character.AdvancingClasses())
                 {
-                    while ((!oneLevel || gains.Count == 0) && character.ClassProgress().First(progress => progress.Class == each) is { Next: decimal needed } progress && progress.Experience >= needed)
+                    while ((!oneLevel || gains.Count == 0) && character.ClassProgress(rules).First(progress => progress.Class == each) is { Next: decimal needed } progress && progress.Experience >= needed)
                     {
-                        if (!Advance(rules, character, each, evaluator, gains, choices, boostChoices, problems))
+                        if (!Advance(rules, character, each, evaluator, gains, choices, boostChoices, problems, onLevelGained))
                         {
                             return null;
                         }
@@ -1627,13 +1757,18 @@ public static partial class CharacterRules
             while ((!oneLevel || gains.Count == 0) && !rules.ExperienceSplit && character.NextLevelExperience(rules) is decimal needed && character.Experience >= needed)
             {
                 // A class with no levels left stops here; the level waits for another class (see LevelWaiting).
-                if ((chosen ?? character.LatestClass) is not Definition characterClass
-                    || character.ClassLevels().GetValueOrDefault(characterClass) >= characterClass.Json.GetProperty("levels").GetArrayLength())
+                if ((chosen ?? character.LatestClass) is not Definition characterClass)
                 {
                     break;
                 }
 
-                if (!Advance(rules, character, characterClass, evaluator, gains, choices, boostChoices, problems))
+                int? maxClassLevels = ClassMaxLevel(rules, characterClass);
+                if (maxClassLevels is int cap && character.ClassLevels().GetValueOrDefault(characterClass) >= cap)
+                {
+                    break;
+                }
+
+                if (!Advance(rules, character, characterClass, evaluator, gains, choices, boostChoices, problems, onLevelGained))
                 {
                     return null;
                 }
@@ -1665,7 +1800,8 @@ public static partial class CharacterRules
         List<LevelGain> gains,
         List<Definition> choices,
         Queue<string> boostChoices,
-        List<ModuleDiagnostic> problems)
+        List<ModuleDiagnostic> problems,
+        Action<LevelGain>? onLevelGained = null)
     {
         Dictionary<Definition, decimal?> before = Maxima(rules, character, evaluator);
         (decimal kept, decimal bonus) = TakeLevels(rules, character, [characterClass], evaluator)[0];
@@ -1676,7 +1812,8 @@ public static partial class CharacterRules
             value.Max = checked((value.Max ?? 0) + kept);
         }
 
-        gains.Add(new LevelGain(character.Level, characterClass, gain));
+        LevelGain levelGain = new(character.Level, characterClass, gain);
+        gains.Add(levelGain);
         if (!Choose(rules, character, LevelGrants(rules, character, evaluator), choices, evaluator, problems)
             || !LevelBoosts(rules, character, evaluator, boostChoices, problems))
         {
@@ -1705,6 +1842,7 @@ public static partial class CharacterRules
             }
         }
 
+        onLevelGained?.Invoke(levelGain);
         return true;
     }
 
@@ -1824,11 +1962,28 @@ public static partial class CharacterRules
         {
             Definition characterClass = classes[index];
             int classLevel = levels[characterClass];
+            int tableLen = characterClass.Json.GetProperty("levels").GetArrayLength();
             Scope scope = new(creature, null, ClassLevel: classLevel, Class: characterClass);
-            string keptPath = $"$.levels[{classLevel - 1}].hp";
-            decimal kept = rules.TryExpression(characterClass, keptPath, out _) ? EvaluateValue(rules, evaluator, characterClass, keptPath, scope).Number : 0;
-            string bonusPath = $"$.levels[{classLevel - 1}].hp_bonus";
-            decimal bonus = rules.TryExpression(characterClass, bonusPath, out _) ? EvaluateValue(rules, evaluator, characterClass, bonusPath, scope).Number : 0;
+            string? keptPath = classLevel <= tableLen
+                ? $"$.levels[{classLevel - 1}].hp"
+                : rules.TryExpression(characterClass, "$.hp_formula", out _)
+                    ? "$.hp_formula"
+                    : tableLen > 0
+                        ? $"$.levels[{tableLen - 1}].hp"
+                        : null;
+            decimal kept = keptPath is not null && rules.TryExpression(characterClass, keptPath, out _)
+                ? EvaluateValue(rules, evaluator, characterClass, keptPath, scope).Number
+                : 0;
+            string? bonusPath = classLevel <= tableLen
+                ? $"$.levels[{classLevel - 1}].hp_bonus"
+                : rules.TryExpression(characterClass, "$.hp_bonus_formula", out _)
+                    ? "$.hp_bonus_formula"
+                    : tableLen > 0
+                        ? $"$.levels[{tableLen - 1}].hp_bonus"
+                        : null;
+            decimal bonus = bonusPath is not null && rules.TryExpression(characterClass, bonusPath, out _)
+                ? EvaluateValue(rules, evaluator, characterClass, bonusPath, scope).Number
+                : 0;
             character.Levels[first + index] = character.Levels[first + index] with { Gain = kept };
             gains.Add((kept, bonus));
         }
@@ -2087,7 +2242,11 @@ public static partial class CharacterRules
         if (character.LatestClass is Definition characterClass)
         {
             int classLevel = character.ClassLevels()[characterClass];
-            grants.AddRange(Grants(characterClass.Json.GetProperty("levels")[classLevel - 1], "grants", $"{characterClass.Name} level {classLevel}"));
+            JsonElement levels = characterClass.Json.GetProperty("levels");
+            if (classLevel >= 1 && classLevel <= levels.GetArrayLength())
+            {
+                grants.AddRange(Grants(levels[classLevel - 1], "grants", $"{characterClass.Name} level {classLevel}"));
+            }
         }
 
         return grants;

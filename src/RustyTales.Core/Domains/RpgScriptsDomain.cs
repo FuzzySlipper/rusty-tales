@@ -181,6 +181,66 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "op": "set_light", "id": "reactor_alarm", "on": true, "color": "#ff2222", "mode": "strobe", "speed": 2.5, "min_intensity": 0.1 }""");
 
+    /// <summary><c>{ "op": "advance_levels", "member": "aria" }</c>.</summary>
+    public static DefinitionType AdvanceLevelsOp { get; } = new(
+        "advance_levels",
+        "Applies all due experience levels for one party member (by stable ID, name, or 1-based index) or every ready party member in deterministic 1..N order when member is omitted, firing advancement.level_up once per earned level.",
+        [
+            new("member", new TextKind(), false, "Optional party member stable ID, name, or 1-based index; omit to advance every ready party member in order."),
+            new("ignore_training", new BooleanKind(), false, "If true, advances even when the ruleset declares advancement.training (default false)."),
+        ],
+        """{ "op": "advance_levels" }""");
+
+    /// <summary><c>{ "op": "award_xp", "amount": 1200, "source": "combat", "survivors": ["aria", "borin"] }</c>.</summary>
+    public static DefinitionType AwardXpOp { get; } = new(
+        "award_xp",
+        "Awards experience through the standard progression pipeline (progression.xp_multiplier, keyed xp modifiers, progression.xp_distribute, and advancement.level_up when auto-levelling).",
+        [
+            new("amount", new NumberKind(), true, "Base experience amount (>= 0)."),
+            new("each", new BooleanKind(), false, "If true, requests giving the full amount to each eligible member rather than splitting (default false)."),
+            new("source", new TextKind(), false, "Optional award origin label passed to progression hooks (default \"script\")."),
+            new("survivors", new ListKind(new TextKind()), false, "Optional list of surviving party member IDs/names/indices; when omitted, standing status is derived from each member's tracks (level track > 0)."),
+        ],
+        """{ "op": "award_xp", "amount": 1200, "source": "combat" }""");
+
+    /// <summary><c>{ "op": "change_class", "member": "aria", "class": "rules:mage" }</c>.</summary>
+    public static DefinitionType ChangeClassOp { get; } = new(
+        "change_class",
+        "Changes a party member's class outside a training event: checks advancement.class_change_check, resets level/XP, unequips ineligible gear into pack, and raises advancement.class_changed.",
+        [
+            new("member", new TextKind(), true, "Party member stable ID, name, or 1-based index."),
+            new("class", new ReferenceKind("class"), true, "Target class definition (module:id)."),
+            new("keep_hp", new BooleanKind(), false, "Whether to retain the current level-track maximum (defaults to advancement.reclass.keep_hp or true)."),
+            new("keep_spells", new BooleanKind(), false, "Whether to retain known spells (defaults to advancement.reclass.keep_spells or true)."),
+            new("reset_xp", new BooleanKind(), false, "Whether to reset experience to 0 (default true)."),
+            new("unequip_ineligible", new BooleanKind(), false, "Whether to move equipment forbidden by the new class to pack (default true)."),
+            new("force_unequip_cursed", new BooleanKind(), false, "If true, unequips forbidden cursed items instead of refusing (default false)."),
+            new("bypass_requirements", new BooleanKind(), false, "If true, skips race/attribute/reclass.when checks while still firing advancement.class_change_check (default false)."),
+            new("age_years", new IntegerKind(), false, "Optional explicit age years to add instead of evaluating advancement.reclass.age_years."),
+        ],
+        """{ "op": "change_class", "member": "aria", "class": "rules:mage", "keep_hp": true }""");
+
+    /// <summary><c>{ "op": "grant_feature", "member": "aria", "feature": "rules:iron_will" }</c>.</summary>
+    public static DefinitionType GrantFeatureOp { get; } = new(
+        "grant_feature",
+        "Grants a feature definition directly to a party member (adds it to MilestoneFeatures; respects repeatable unless force is true).",
+        [
+            new("member", new TextKind(), true, "Party member stable ID, name, or 1-based index."),
+            new("feature", new ReferenceKind("feature"), true, "Feature definition (module:id)."),
+            new("force", new BooleanKind(), false, "If true, grants even when the member already has a non-repeatable copy (default false)."),
+        ],
+        """{ "op": "grant_feature", "member": "aria", "feature": "rules:iron_will" }""");
+
+    /// <summary><c>{ "op": "remove_feature", "member": "aria", "feature": "rules:iron_will" }</c>.</summary>
+    public static DefinitionType RemoveFeatureOp { get; } = new(
+        "remove_feature",
+        "Removes a feature granted via MilestoneFeatures from a party member.",
+        [
+            new("member", new TextKind(), true, "Party member stable ID, name, or 1-based index."),
+            new("feature", new ReferenceKind("feature"), true, "Feature definition (module:id)."),
+        ],
+        """{ "op": "remove_feature", "member": "aria", "feature": "rules:iron_will" }""");
+
     public string Id => "rpg-scripts";
 
     public string Description => "The RPG's hook and event points (authored campaign events, combat behavior guards and ranks), operations definitions, and the script operations that act on the game: set_variable, run_operations, run_event and start_action.";
@@ -197,6 +257,10 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.HookPoint(RpgHooks.ShopPriceMultiplier);
         domain.HookPoint(RpgHooks.LootCurrencyMultiplier);
         domain.HookPoint(RpgHooks.ProgressionXpMultiplier);
+        domain.HookPoint(RpgHooks.ProgressionXpDistribute);
+        domain.EventPoint(RpgHooks.AdvancementLevelUp);
+        domain.HookPoint(RpgHooks.AdvancementClassChangeCheck);
+        domain.EventPoint(RpgHooks.AdvancementClassChanged);
         domain.EventPoint(RpgHooks.RestCompleted);
         domain.EventPoint(RpgHooks.TurnAfter);
         domain.HookPoint(RpgHooks.AreaObjectVerb);
@@ -232,6 +296,11 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(OperationTypes.TweenObject, ApplyTweenObject));
         domain.ScriptOperation(new ScriptOperation(SetDoorSurfaceOp, ApplySetDoorSurface));
         domain.ScriptOperation(new ScriptOperation(SetLightOp, ApplySetLight));
+        domain.ScriptOperation(new ScriptOperation(AdvanceLevelsOp, ApplyAdvanceLevels));
+        domain.ScriptOperation(new ScriptOperation(AwardXpOp, ApplyAwardXp));
+        domain.ScriptOperation(new ScriptOperation(ChangeClassOp, ApplyChangeClass));
+        domain.ScriptOperation(new ScriptOperation(GrantFeatureOp, ApplyGrantFeature));
+        domain.ScriptOperation(new ScriptOperation(RemoveFeatureOp, ApplyRemoveFeature));
         PresentationCues.Register(domain);
         domain.ScriptOperation(new ScriptOperation(OperationTypes.MoveActor, ApplyMoveActor));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.PushParty, ApplyPushParty));
@@ -346,7 +415,11 @@ public sealed class RpgScriptsDomain : ITalesDomain
             return;
         }
 
-        Characters.Character? member = campaign.Campaign.Party.FirstOrDefault(m => string.Equals(m.Name, creature, StringComparison.OrdinalIgnoreCase));
+        Characters.Character? member = CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, creature, out int resolvedMemberNum)
+            && resolvedMemberNum >= 1
+            && resolvedMemberNum <= campaign.Campaign.Party.Count
+                ? campaign.Campaign.Party[resolvedMemberNum - 1]
+                : campaign.Campaign.Party.FirstOrDefault(m => string.Equals(m.Name, creature, StringComparison.OrdinalIgnoreCase));
         if (member is not null)
         {
             int memberNum = campaign.Campaign.Party.IndexOf(member) + 1;
@@ -1002,5 +1075,155 @@ public sealed class RpgScriptsDomain : ITalesDomain
             ? remTagEl.GetString()
             : null;
         Refused(campaign.Runner.Actors.SetActorBehaviorState(area, actorId, behaviorState, spriteId, actsEvery, campaign.FactSink, addTag, removeTag));
+    }
+
+    private static int ResolveRequiredMember(CampaignContext campaign, JsonElement json, string opName)
+    {
+        string token = json.TryGetProperty("member", out JsonElement mEl)
+            ? mEl.ValueKind switch
+            {
+                JsonValueKind.String => mEl.GetString() ?? "",
+                JsonValueKind.Number => mEl.GetRawText(),
+                _ => throw new ScriptValueException($"{opName} needs member as a character ID, name, or 1-based index"),
+            }
+            : throw new ScriptValueException($"{opName} needs member");
+        if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, token, out int member)
+            || member < 1
+            || member > campaign.Campaign.Party.Count)
+        {
+            throw new ScriptValueException($"{opName} could not resolve party member \"{token}\"");
+        }
+
+        return member;
+    }
+
+    private static void ApplyAdvanceLevels(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        bool ignoreTraining = json.TryGetProperty("ignore_training", out JsonElement itEl) && itEl.ValueKind == JsonValueKind.True;
+        if (json.TryGetProperty("member", out JsonElement mEl) && mEl.ValueKind != JsonValueKind.Null && (mEl.ValueKind != JsonValueKind.String || !string.IsNullOrWhiteSpace(mEl.GetString())))
+        {
+            int member = ResolveRequiredMember(campaign, json, "advance_levels");
+            List<PlayFact> local = [];
+            if (!campaign.Runner.Advancement.Level(member, [], campaign.Dice, local, trained: ignoreTraining))
+            {
+                string? reason = local.OfType<RefusedFact>().FirstOrDefault()?.Reason;
+                if (reason is not null && !reason.Contains("doesn't have the experience", StringComparison.Ordinal))
+                {
+                    throw new ScriptRefusedException(reason);
+                }
+
+                return;
+            }
+
+            campaign.FactSink.AddRange(local);
+            return;
+        }
+
+        campaign.Runner.Advancement.AdvanceAll(campaign.Dice, campaign.FactSink, ignoreTraining);
+    }
+
+    private static void ApplyAwardXp(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (!json.TryGetProperty("amount", out JsonElement amountEl) || amountEl.ValueKind != JsonValueKind.Number || !amountEl.TryGetDecimal(out decimal amount) || amount < 0m)
+        {
+            throw new ScriptValueException("award_xp needs a nonnegative numeric amount");
+        }
+
+        bool each = json.TryGetProperty("each", out JsonElement eachEl) && eachEl.ValueKind == JsonValueKind.True;
+        string source = json.TryGetProperty("source", out JsonElement srcEl) && srcEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(srcEl.GetString())
+            ? srcEl.GetString()!
+            : "script";
+        List<bool> standing;
+        if (json.TryGetProperty("survivors", out JsonElement survEl) && survEl.ValueKind == JsonValueKind.Array)
+        {
+            HashSet<int> aliveIndices = [];
+            foreach (JsonElement item in survEl.EnumerateArray())
+            {
+                string token = item.ValueKind == JsonValueKind.String ? item.GetString() ?? "" : item.GetRawText();
+                if (CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, token, out int m) && m >= 1 && m <= campaign.Campaign.Party.Count)
+                {
+                    aliveIndices.Add(m - 1);
+                }
+            }
+
+            standing = Enumerable.Range(0, campaign.Campaign.Party.Count).Select(aliveIndices.Contains).ToList();
+        }
+        else
+        {
+            Definition? levelTrack = campaign.Rules.LevelTrack;
+            standing = campaign.Campaign.Party.Select(c =>
+            {
+                if (levelTrack is null)
+                {
+                    return true;
+                }
+
+                return !c.Tracks.TryGetValue(levelTrack.Id, out Rules.TrackValue? tv) || (tv.Current ?? tv.Max ?? 1m) > 0m;
+            }).ToList();
+        }
+
+        campaign.Runner.Advancement.AwardFromSource(campaign.Campaign.Area, "$", source, amount, each, standing, campaign.Dice, campaign.FactSink);
+    }
+
+    private static void ApplyChangeClass(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        int member = ResolveRequiredMember(campaign, json, "change_class");
+        string classId = Text(json, "class");
+        bool? keepHp = json.TryGetProperty("keep_hp", out JsonElement kh) && kh.ValueKind is JsonValueKind.True or JsonValueKind.False ? kh.GetBoolean() : null;
+        bool? keepSpells = json.TryGetProperty("keep_spells", out JsonElement ks) && ks.ValueKind is JsonValueKind.True or JsonValueKind.False ? ks.GetBoolean() : null;
+        bool resetXp = !json.TryGetProperty("reset_xp", out JsonElement rx) || rx.ValueKind != JsonValueKind.False;
+        bool unequip = !json.TryGetProperty("unequip_ineligible", out JsonElement ue) || ue.ValueKind != JsonValueKind.False;
+        bool forceUnequip = json.TryGetProperty("force_unequip_cursed", out JsonElement fu) && fu.ValueKind == JsonValueKind.True;
+        bool bypass = json.TryGetProperty("bypass_requirements", out JsonElement br) && br.ValueKind == JsonValueKind.True;
+        int? ageYears = json.TryGetProperty("age_years", out JsonElement ay) && ay.ValueKind == JsonValueKind.Number ? ay.GetInt32() : null;
+
+        Characters.ChangeClassOptions options = new(
+            RequireConfig: false,
+            BypassRequirements: bypass,
+            KeepHp: keepHp,
+            KeepSpells: keepSpells,
+            ResetExperience: resetXp,
+            UnequipIneligible: unequip,
+            ForceUnequipCursed: forceUnequip,
+            AgeYears: ageYears);
+        List<PlayFact> local = [];
+        if (!campaign.Runner.Advancement.ChangeClass(member, classId, options, campaign.Dice, local))
+        {
+            throw new ScriptRefusedException(local.OfType<RefusedFact>().FirstOrDefault()?.Reason ?? $"Could not change class to \"{classId}\".");
+        }
+
+        campaign.FactSink.AddRange(local);
+    }
+
+    private static void ApplyGrantFeature(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        int member = ResolveRequiredMember(campaign, json, "grant_feature");
+        string featureId = Text(json, "feature");
+        Definition feature = campaign.Rules.Find(DefinitionTypes.Feature, featureId, out _)
+            ?? throw new ScriptValueException($"grant_feature names \"{featureId}\", which isn't a loaded feature");
+        bool force = json.TryGetProperty("force", out JsonElement forceEl) && forceEl.ValueKind == JsonValueKind.True;
+        Characters.Character character = campaign.Campaign.Party[member - 1];
+        bool repeatable = feature.Json.TryGetProperty("repeatable", out JsonElement repEl) && repEl.ValueKind == JsonValueKind.True;
+        if (!force && !repeatable && character.Features.Contains(feature))
+        {
+            return;
+        }
+
+        character.MilestoneFeatures.Add(feature);
+    }
+
+    private static void ApplyRemoveFeature(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        int member = ResolveRequiredMember(campaign, json, "remove_feature");
+        string featureId = Text(json, "feature");
+        Definition feature = campaign.Rules.Find(DefinitionTypes.Feature, featureId, out _)
+            ?? throw new ScriptValueException($"remove_feature names \"{featureId}\", which isn't a loaded feature");
+        Characters.Character character = campaign.Campaign.Party[member - 1];
+        character.MilestoneFeatures.Remove(feature);
     }
 }

@@ -214,6 +214,120 @@ public static class RpgHooks
         answerMayBeNull: true,
         nullPasses: true);
 
+    /// <summary>Asked when distributing an experience award across party members; return JSON per-member XP shares or null for default experience_to splitting.</summary>
+    public static HookPoint<ProgressionXpDistributeQuery, ProgressionXpDistributeAnswer> ProgressionXpDistribute { get; } = new(
+        "progression.xp_distribute",
+        "Asked before an experience award is split among party members (read-only). Return a JSON array of per-member XP numbers in party order (for example \"[450, 450, 0]\") or a JSON object keyed by character ID, name, or 1-based member index (for example \"{\\\"aria\\\": 450, \\\"borin\\\": 450}\"), or null/undefined to use the ruleset's default experience_to splitting.",
+        [
+            new("source", ExprType.Text, "Origin of the XP award (for example \"experience\" or \"combat\")."),
+            new("amount", ExprType.Number, "Total XP award after xp_multiplier and keyed XP modifiers."),
+            new("each", ExprType.Boolean, "True when the award requested giving the full amount to each eligible member."),
+            new("party_count", ExprType.Number, "Total number of party members."),
+            new("survivor_count", ExprType.Number, "Number of standing/surviving party members."),
+            new("non_survivor_count", ExprType.Number, "Number of fallen/non-surviving party members."),
+            new("members", ExprType.Text, "Stable character IDs of every party member in deterministic party order.", List: true),
+            new("survivors", ExprType.Text, "Stable character IDs of standing/surviving party members in party order.", List: true),
+            new("non_survivors", ExprType.Text, "Stable character IDs of fallen/non-surviving party members in party order.", List: true),
+        ],
+        query =>
+        [
+            ("source", ScriptArg.Of(query.Source)),
+            ("amount", ScriptArg.Of(query.Amount)),
+            ("each", ScriptArg.Of(query.Each)),
+            ("party_count", ScriptArg.Of(query.PartyCount)),
+            ("survivor_count", ScriptArg.Of(query.SurvivorCount)),
+            ("non_survivor_count", ScriptArg.Of(query.NonSurvivorCount)),
+            ("members", ScriptArg.List(query.Members)),
+            ("survivors", ScriptArg.List(query.Survivors)),
+            ("non_survivors", ScriptArg.List(query.NonSurvivors)),
+        ],
+        ExprType.Text,
+        answer => new ProgressionXpDistributeAnswer(answer?.Text),
+        readOnly: true,
+        answerMayBeNull: true,
+        nullPasses: true);
+
+    /// <summary>Raised once per earned level during advancement, immediately after that level is applied, in deterministic member and level order.</summary>
+    public static EventPoint<AdvancementLevelUpRaised> AdvancementLevelUp { get; } = new(
+        "advancement.level_up",
+        "Raised once per earned character level immediately after that level is applied (in deterministic member order and ascending level order). Handlers may roll dice and mutate stats, tracks, skills, features, modifiers, maps, and bitsets before any subsequent due level runs.",
+        [
+            new("member", ExprType.Number, "1-based party member index (0 if outside the active party)."),
+            new("character_id", ExprType.Text, "Stable character ID."),
+            new("name", ExprType.Text, "Character display name."),
+            new("class", ExprType.Text, "Qualified ID (module:id) of the class the level was taken in, or \"\" for classless characters.", "class"),
+            new("level", ExprType.Number, "New total character level."),
+            new("class_level", ExprType.Number, "New level in the advanced class (0 for classless characters)."),
+            new("hp_gain", ExprType.Number, "Level-track gain applied for this level."),
+            new("trained", ExprType.Boolean, "True when raised from a paid training event; false for immediate or free advancement."),
+        ],
+        raised =>
+        [
+            ("member", ScriptArg.Of(raised.Member)),
+            ("character_id", ScriptArg.Of(raised.CharacterId)),
+            ("name", ScriptArg.Of(raised.Name)),
+            ("class", ScriptArg.Of(raised.Class)),
+            ("level", ScriptArg.Of(raised.Level)),
+            ("class_level", ScriptArg.Of(raised.ClassLevel)),
+            ("hp_gain", ScriptArg.Of(raised.HpGain)),
+            ("trained", ScriptArg.Of(raised.Trained)),
+        ]);
+
+    /// <summary>Asked before a character changes class (reclass or out-of-training change_class); return a non-empty refusal message to block, or null/"" to allow.</summary>
+    public static HookPoint<AdvancementClassChangeCheckQuery, AdvancementClassChangeCheckAnswer> AdvancementClassChangeCheck { get; } = new(
+        "advancement.class_change_check",
+        "Asked before a character changes class via change_class or reclass (read-only). Return a non-empty refusal message to block the class change, or null/undefined/\"\" to allow it.",
+        [
+            new("member", ExprType.Number, "1-based party member index."),
+            new("character_id", ExprType.Text, "Stable character ID."),
+            new("name", ExprType.Text, "Character display name."),
+            new("from_class", ExprType.Text, "Qualified ID (module:id) of the character's current class.", "class"),
+            new("to_class", ExprType.Text, "Qualified ID (module:id) of the target class.", "class"),
+            new("level", ExprType.Number, "Character's current level before changing class."),
+            new("experience", ExprType.Number, "Character's current experience before changing class."),
+        ],
+        query =>
+        [
+            ("member", ScriptArg.Of(query.Member)),
+            ("character_id", ScriptArg.Of(query.CharacterId)),
+            ("name", ScriptArg.Of(query.Name)),
+            ("from_class", ScriptArg.Of(query.FromClass)),
+            ("to_class", ScriptArg.Of(query.ToClass)),
+            ("level", ScriptArg.Of(query.Level)),
+            ("experience", ScriptArg.Of(query.Experience)),
+        ],
+        ExprType.Text,
+        answer => new AdvancementClassChangeCheckAnswer(answer?.Text),
+        readOnly: true,
+        answerMayBeNull: true,
+        nullPasses: true);
+
+    /// <summary>Raised immediately after a character changes class via change_class or reclass.</summary>
+    public static EventPoint<AdvancementClassChangedRaised> AdvancementClassChanged { get; } = new(
+        "advancement.class_changed",
+        "Raised immediately after a character changes class (resetting level/XP and unequipping ineligible gear). Use this to cap/raise attributes by race/class rules, record pre-change level, and update or defer derived fields until the next advancement.level_up.",
+        [
+            new("member", ExprType.Number, "1-based party member index."),
+            new("character_id", ExprType.Text, "Stable character ID."),
+            new("name", ExprType.Text, "Character display name."),
+            new("from_class", ExprType.Text, "Qualified ID (module:id) of the previous class.", "class"),
+            new("to_class", ExprType.Text, "Qualified ID (module:id) of the new class.", "class"),
+            new("previous_level", ExprType.Number, "Character level before changing class."),
+            new("previous_experience", ExprType.Number, "Character experience before changing class."),
+            new("unequipped", ExprType.Text, "Qualified item IDs unequipped into pack because the new class cannot wear them.", "item", List: true),
+        ],
+        raised =>
+        [
+            ("member", ScriptArg.Of(raised.Member)),
+            ("character_id", ScriptArg.Of(raised.CharacterId)),
+            ("name", ScriptArg.Of(raised.Name)),
+            ("from_class", ScriptArg.Of(raised.FromClass)),
+            ("to_class", ScriptArg.Of(raised.ToClass)),
+            ("previous_level", ScriptArg.Of(raised.PreviousLevel)),
+            ("previous_experience", ScriptArg.Of(raised.PreviousExperience)),
+            ("unequipped", ScriptArg.List(raised.Unequipped)),
+        ]);
+
     /// <summary>Raised after a rest event finishes or is interrupted by a wandering encounter or camp ambush.</summary>
     public static EventPoint<RestCompletedRaised> RestCompleted { get; } = new(
         "rest.completed",
@@ -624,6 +738,56 @@ public sealed record ProgressionXpMultiplierQuery(string Source, decimal Amount,
 
 /// <summary>Optional nonnegative multiplier returned by an economy or progression hook (null keeps 1.0).</summary>
 public sealed record MultiplierAnswer(decimal? Multiplier);
+
+/// <summary>Asked when distributing an experience award across party members.</summary>
+public sealed record ProgressionXpDistributeQuery(
+    string Source,
+    decimal Amount,
+    bool Each,
+    int PartyCount,
+    int SurvivorCount,
+    int NonSurvivorCount,
+    IReadOnlyList<string> Members,
+    IReadOnlyList<string> Survivors,
+    IReadOnlyList<string> NonSurvivors);
+
+/// <summary>Optional JSON-encoded per-member XP shares returned by <see cref="RpgHooks.ProgressionXpDistribute"/> (null falls back to experience_to).</summary>
+public sealed record ProgressionXpDistributeAnswer(string? SharesJson);
+
+/// <summary>Raised once per earned level immediately after that level is applied.</summary>
+public sealed record AdvancementLevelUpRaised(
+    int Member,
+    string CharacterId,
+    string Name,
+    string Class,
+    int Level,
+    int ClassLevel,
+    decimal HpGain,
+    bool Trained);
+
+/// <summary>Asked before a character changes class via change_class or reclass.</summary>
+public sealed record AdvancementClassChangeCheckQuery(
+    int Member,
+    string CharacterId,
+    string Name,
+    string FromClass,
+    string ToClass,
+    int Level,
+    decimal Experience);
+
+/// <summary>Optional refusal message from <see cref="RpgHooks.AdvancementClassChangeCheck"/> (null or empty allows).</summary>
+public sealed record AdvancementClassChangeCheckAnswer(string? Refusal);
+
+/// <summary>Raised immediately after a character changes class via change_class or reclass.</summary>
+public sealed record AdvancementClassChangedRaised(
+    int Member,
+    string CharacterId,
+    string Name,
+    string FromClass,
+    string ToClass,
+    int PreviousLevel,
+    decimal PreviousExperience,
+    IReadOnlyList<string> Unequipped);
 
 /// <summary>Raised when a rest event completes or is interrupted.</summary>
 public sealed record RestCompletedRaised(string Area, decimal Hours, bool Interrupted);

@@ -224,6 +224,11 @@ public sealed class Advancement(CampaignRunner runner)
             && kindEl.ValueKind == JsonValueKind.String
             ? kindEl.GetString()!
             : owner.Type.Name;
+        AwardFromSource(owner, path, source, amount, each, standing, dice, facts);
+    }
+
+    internal void AwardFromSource(Definition owner, string path, string source, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts)
+    {
         decimal? xpMult = Rules.Domains.Ask(
             RustyTales.Sdk.RpgHooks.ProgressionXpMultiplier,
             new CampaignContext(runner, dice, facts),
@@ -243,6 +248,42 @@ public sealed class Advancement(CampaignRunner runner)
         string? to = Rules.Advancement?.Json.TryGetProperty("experience_to", out JsonElement split) == true ? split.GetString() : null;
         each = each || to == "each";
         bool toParty = to == "party";
+
+        List<decimal>? customShares = ResolveXpDistribution(source, amount, each, standing, dice, facts);
+        if (customShares is not null)
+        {
+            List<(string Who, decimal Share, bool Forfeited)> shareFacts = [];
+            for (int index = 0; index < State.Party.Count; index++)
+            {
+                decimal memberShare = index < customShares.Count ? Math.Max(0m, customShares[index]) : 0m;
+                if (memberShare > 0m)
+                {
+                    shareFacts.Add((State.Party[index].Name, memberShare, State.Party[index].ForfeitsExperience));
+                }
+            }
+
+            facts.Add(new ExperienceFact(shareFacts));
+            for (int index = 0; index < State.Party.Count; index++)
+            {
+                decimal memberShare = index < customShares.Count ? Math.Max(0m, customShares[index]) : 0m;
+                if (memberShare <= 0m)
+                {
+                    continue;
+                }
+
+                Character character = State.Party[index];
+                int memberNumber = index + 1;
+                int before = dice.Rolls.Count;
+                List<LevelGain> gains = CampaignRunner.Located(
+                    owner,
+                    path,
+                    () => CharacterRules.Award(Rules, character, memberShare, dice, gain => RaiseLevelUp(character, memberNumber, gain, trained: false, dice, facts)));
+                ReportLevels(character, memberNumber, gains, before, dice, facts);
+            }
+
+            return;
+        }
+
         List<int> sharing = Enumerable.Range(0, State.Party.Count).Where(index => each || toParty || standing[index]).ToList();
         if (sharing.Count == 0)
         {
@@ -255,10 +296,114 @@ public sealed class Advancement(CampaignRunner runner)
         foreach (int index in sharing)
         {
             Character character = State.Party[index];
+            int memberNumber = index + 1;
             int before = dice.Rolls.Count;
-            List<LevelGain> gains = CampaignRunner.Located(owner, path, () => CharacterRules.Award(Rules, character, share, dice));
-            ReportLevels(character, index + 1, gains, before, dice, facts);
+            List<LevelGain> gains = CampaignRunner.Located(
+                owner,
+                path,
+                () => CharacterRules.Award(Rules, character, share, dice, gain => RaiseLevelUp(character, memberNumber, gain, trained: false, dice, facts)));
+            ReportLevels(character, memberNumber, gains, before, dice, facts);
         }
+    }
+
+    private List<decimal>? ResolveXpDistribution(string source, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts)
+    {
+        List<string> members = State.Party.Select(c => c.EffectiveId).ToList();
+        List<string> survivors = [];
+        List<string> nonSurvivors = [];
+        for (int index = 0; index < State.Party.Count; index++)
+        {
+            if (index < standing.Count && standing[index])
+            {
+                survivors.Add(State.Party[index].EffectiveId);
+            }
+            else
+            {
+                nonSurvivors.Add(State.Party[index].EffectiveId);
+            }
+        }
+
+        string? json = Rules.Domains.Ask(
+            RustyTales.Sdk.RpgHooks.ProgressionXpDistribute,
+            new CampaignContext(runner, dice, facts),
+            new RustyTales.Sdk.ProgressionXpDistributeQuery(
+                source,
+                amount,
+                each,
+                State.Party.Count,
+                survivors.Count,
+                nonSurvivors.Count,
+                members,
+                survivors,
+                nonSurvivors))?.SharesJson;
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        using JsonDocument doc = JsonDocument.Parse(json);
+        List<decimal> result = Enumerable.Repeat(0m, State.Party.Count).ToList();
+        if (doc.RootElement.ValueKind == JsonValueKind.Array)
+        {
+            int idx = 0;
+            foreach (JsonElement item in doc.RootElement.EnumerateArray())
+            {
+                if (idx >= result.Count)
+                {
+                    break;
+                }
+
+                if (item.ValueKind == JsonValueKind.Number && item.TryGetDecimal(out decimal val))
+                {
+                    result[idx] = Math.Max(0m, decimal.Floor(val));
+                }
+
+                idx++;
+            }
+
+            return result;
+        }
+
+        if (doc.RootElement.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != JsonValueKind.Number || !prop.Value.TryGetDecimal(out decimal val))
+                {
+                    continue;
+                }
+
+                if (CampaignRunner.TryResolveMemberToken(State.Party, prop.Name, out int memberNum)
+                    && memberNum >= 1
+                    && memberNum <= result.Count)
+                {
+                    result[memberNum - 1] = Math.Max(0m, decimal.Floor(val));
+                }
+            }
+
+            return result;
+        }
+
+        return null;
+    }
+
+    internal void RaiseLevelUp(Character character, int member, LevelGain gain, bool trained, DiceRoller dice, List<PlayFact> facts)
+    {
+        int classLevel = gain.Class is not null
+            ? character.ClassLevels().GetValueOrDefault(gain.Class)
+            : 0;
+        Rules.Domains.Raise(
+            RustyTales.Sdk.RpgHooks.AdvancementLevelUp,
+            new CampaignContext(runner, dice, facts),
+            new RustyTales.Sdk.AdvancementLevelUpRaised(
+                member,
+                character.EffectiveId,
+                character.Name,
+                gain.Class?.QualifiedId ?? "",
+                gain.Level,
+                classLevel,
+                gain.Amount,
+                trained));
     }
 
     /// <summary>The level command: takes the levels a character has the experience for, with the choices they need.</summary>
@@ -299,7 +444,18 @@ public sealed class Advancement(CampaignRunner runner)
         static List<string>? List(string? text) => text?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToList();
         List<ModuleDiagnostic> problems = [];
         int before = dice.Rolls.Count;
-        if (CharacterRules.AddExperience(Rules, character, 0, dice, problems, nextClass, List(given.GetValueOrDefault("--feature")), List(given.GetValueOrDefault("--boosts")), trained: trained, oneLevel: trained) is not List<LevelGain> gains)
+        if (CharacterRules.AddExperience(
+            Rules,
+            character,
+            0,
+            dice,
+            problems,
+            nextClass,
+            List(given.GetValueOrDefault("--feature")),
+            List(given.GetValueOrDefault("--boosts")),
+            trained: trained,
+            oneLevel: trained,
+            onLevelGained: gain => RaiseLevelUp(character, member, gain, trained, dice, facts)) is not List<LevelGain> gains)
         {
             facts.Add(new RefusedFact(string.Join(" ", problems.Select(problem => problem.Message))));
             return false;
@@ -313,6 +469,170 @@ public sealed class Advancement(CampaignRunner runner)
 
         ReportLevels(character, member, gains, before, dice, facts);
         return true;
+    }
+
+    /// <summary>Applies all due levels across every ready party member in deterministic 1..N order.</summary>
+    internal int AdvanceAll(DiceRoller dice, List<PlayFact> facts, bool ignoreTraining = false)
+    {
+        if (CharacterRules.RequiresTraining(Rules) && !ignoreTraining)
+        {
+            facts.Add(new RefusedFact("This ruleset requires training; use train <member> at a training event."));
+            return 0;
+        }
+
+        int totalGained = 0;
+        for (int index = 0; index < State.Party.Count; index++)
+        {
+            Character character = State.Party[index];
+            if (!CharacterRules.ReadyToLevel(Rules, character))
+            {
+                continue;
+            }
+
+            int member = index + 1;
+            int before = dice.Rolls.Count;
+            List<ModuleDiagnostic> problems = [];
+            List<LevelGain>? gains = CharacterRules.AddExperience(
+                Rules,
+                character,
+                0,
+                dice,
+                problems,
+                trained: ignoreTraining,
+                oneLevel: false,
+                onLevelGained: gain => RaiseLevelUp(character, member, gain, trained: false, dice, facts));
+            if (gains is null)
+            {
+                facts.Add(new RefusedFact(string.Join(" ", problems.Select(problem => problem.Message))));
+                continue;
+            }
+
+            if (gains.Count > 0)
+            {
+                totalGained += gains.Count;
+                ReportLevels(character, member, gains, before, dice, facts);
+            }
+        }
+
+        if (totalGained == 0)
+        {
+            facts.Add(new TextFact("No party member is ready to advance a level."));
+        }
+
+        return totalGained;
+    }
+
+    /// <summary>Changes a party member's class outside a training event, firing class_change_check and class_changed hooks.</summary>
+    internal bool ChangeClass(int member, string classId, ChangeClassOptions? options, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (member < 1 || member > State.Party.Count)
+        {
+            facts.Add(new RefusedFact($"{member} is not a party member; members are 1 to {State.Party.Count}."));
+            return false;
+        }
+
+        if (Rules.Find(DefinitionTypes.Class, classId, out string? problem) is not Definition newClass)
+        {
+            facts.Add(new RefusedFact(problem ?? $"There is no class '{classId}'."));
+            return false;
+        }
+
+        Character character = State.Party[member - 1];
+        string fromClass = character.Class?.QualifiedId ?? "";
+        string? refusal = Rules.Domains.Ask(
+            RustyTales.Sdk.RpgHooks.AdvancementClassChangeCheck,
+            new CampaignContext(runner, dice, facts),
+            new RustyTales.Sdk.AdvancementClassChangeCheckQuery(
+                member,
+                character.EffectiveId,
+                character.Name,
+                fromClass,
+                newClass.QualifiedId,
+                character.Level,
+                character.Experience))?.Refusal;
+        if (!string.IsNullOrWhiteSpace(refusal))
+        {
+            facts.Add(new RefusedFact(refusal));
+            return false;
+        }
+
+        int before = dice.Rolls.Count;
+        List<ModuleDiagnostic> problems = [];
+        ReclassResult? result = CharacterMutations.ChangeClass(
+            Rules,
+            character,
+            newClass,
+            runner.Packs.Shared ? State.Inventory : null,
+            dice,
+            problems,
+            options);
+        if (result is null)
+        {
+            facts.Add(new RefusedFact(string.Join(" ", problems.Select(item => item.Message))));
+            return false;
+        }
+
+        Rules.Domains.Raise(
+            RustyTales.Sdk.RpgHooks.AdvancementClassChanged,
+            new CampaignContext(runner, dice, facts),
+            new RustyTales.Sdk.AdvancementClassChangedRaised(
+                member,
+                character.EffectiveId,
+                character.Name,
+                result.PreviousClass.QualifiedId,
+                result.NewClass.QualifiedId,
+                result.PreviousLevel,
+                result.PreviousExperience,
+                result.Unequipped.Select(item => item.QualifiedId).ToList()));
+
+        facts.Add(new ReclassFact(
+            member,
+            character.Name,
+            result.PreviousClass,
+            result.NewClass,
+            result.PreviousLevel,
+            result.AgeAdded,
+            result.NewAge,
+            result.Unequipped)
+        {
+            Rolls = dice.Rolls.Skip(before).ToList(),
+        });
+        return true;
+    }
+
+    /// <summary>The change_class event kind: changes one or all members' class outside a training hall.</summary>
+    internal Definition? ChangeClassEvent(Definition evt, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (evt.Json.TryGetProperty("text", out JsonElement text))
+        {
+            facts.Add(new TextFact(text.GetString()!));
+        }
+
+        if (!runner.PartyMembers.Members(evt, out List<int> members, facts))
+        {
+            return null;
+        }
+
+        string classId = Rules.Reference(evt, "$.class").QualifiedId;
+        bool? keepHp = evt.Json.TryGetProperty("keep_hp", out JsonElement kh) ? kh.GetBoolean() : null;
+        bool? keepSpells = evt.Json.TryGetProperty("keep_spells", out JsonElement ks) ? ks.GetBoolean() : null;
+        bool resetXp = !evt.Json.TryGetProperty("reset_xp", out JsonElement rx) || rx.GetBoolean();
+        bool unequip = !evt.Json.TryGetProperty("unequip_ineligible", out JsonElement ue) || ue.GetBoolean();
+        bool bypass = evt.Json.TryGetProperty("bypass_requirements", out JsonElement br) && br.GetBoolean();
+        ChangeClassOptions options = new(
+            RequireConfig: false,
+            BypassRequirements: bypass,
+            KeepHp: keepHp,
+            KeepSpells: keepSpells,
+            ResetExperience: resetXp,
+            UnequipIneligible: unequip);
+
+        foreach (int index in members)
+        {
+            ChangeClass(index + 1, classId, options, dice, facts);
+        }
+
+        return runner.Chain.Next(evt, "$.next");
     }
 
     /// <summary>The former command: a dual-classed character calls on its dormant classes (forfeiting the adventure's experience) or stops.</summary>

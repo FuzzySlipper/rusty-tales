@@ -100,6 +100,23 @@ public sealed class PartyDomain : ITalesDomain
         ],
         """{ "type": "event", "id": "study", "kind": "improve", "text": "You reflect on what you learned.", "next": "road" }""");
 
+    /// <summary>The change_class event kind: out-of-training class change.</summary>
+    public static DefinitionType ChangeClass { get; } = new(
+        "change_class",
+        "Changes one party member's (or every member's) class outside a training event, resetting level/XP and firing advancement.class_change_check and advancement.class_changed.",
+        [
+            new("class", new ReferenceKind("class"), true, "Target class definition."),
+            new("member", new IntegerKind(), false, "Party member number; omit to change every member's class."),
+            new("text", new TextKind(), false, "Optional narration emitted first."),
+            new("keep_hp", new BooleanKind(), false, "Whether to retain the current level-track maximum (defaults to advancement.reclass.keep_hp or true)."),
+            new("keep_spells", new BooleanKind(), false, "Whether to retain known spells (defaults to advancement.reclass.keep_spells or true)."),
+            new("reset_xp", new BooleanKind(), false, "Whether to reset experience to 0 (default true)."),
+            new("unequip_ineligible", new BooleanKind(), false, "Whether to move equipment forbidden by the new class to pack (default true)."),
+            new("bypass_requirements", new BooleanKind(), false, "If true, skips race/attribute/reclass.when checks (hooks still run)."),
+            EventTypes.Next,
+        ],
+        """{ "type": "event", "id": "retrain", "kind": "change_class", "member": 1, "class": "rules:mage", "next": "camp" }""");
+
     public string Id => "party";
 
     public string Description => "The party and its characters: who is in it, in what order, who waits outside it, and their advancement.";
@@ -136,9 +153,11 @@ public sealed class PartyDomain : ITalesDomain
         domain.Kind(new DefinitionKind("event", Experience, RunExperience));
         domain.Kind(new DefinitionKind("event", Milestone, RunMilestone));
         domain.Kind(new DefinitionKind("event", Improve, RunImprove));
+        domain.Kind(new DefinitionKind("event", ChangeClass, RunChangeClass));
         domain.Command(new ReorderCommand());
         domain.Command(new ViewCommand());
         domain.Command(new LevelCommand());
+        domain.Command(new ChangeClassCommand());
         domain.Command(new MilestoneCommand());
         domain.Command(new ImproveCommand());
         domain.Command(new FormerCommand());
@@ -188,6 +207,12 @@ public sealed class PartyDomain : ITalesDomain
     {
         CampaignContext campaign = CampaignContext.Of(context);
         return campaign.Runner.Advancement.Improve((Definition)evt, context.Dice, campaign.FactSink);
+    }
+
+    private static IDefinition? RunChangeClass(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        return campaign.Runner.Advancement.ChangeClassEvent((Definition)evt, context.Dice, campaign.FactSink);
     }
 
     /// <summary>A member command: the verb, a member token, then the words <see cref="Accepts"/> takes after it.</summary>
@@ -248,18 +273,80 @@ public sealed class PartyDomain : ITalesDomain
         }
     }
 
-    private sealed class LevelCommand : MemberCommand
+    private sealed class LevelCommand : Command<(int? Member, string[] Words)>
     {
         public override string Verb => "level";
 
-        public override IReadOnlyList<string> Syntax => ["level <member>", "level <member> --class <id> --feature <id>,... --boosts <id>,..."];
+        public override IReadOnlyList<string> Syntax => ["level <member>", "level all", "level <member> --class <id> --feature <id>,... --boosts <id>,..."];
 
-        public override string Description => "The member takes the levels it has the experience for, with the choices they need.";
+        public override string Description => "The member (or every ready member with `level all`) takes all levels it has the experience for, with any choices they need.";
 
-        public override void Run(DomainContext context, (int Member, string[] Words) payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int? Member, string[] Words) payload)
+        {
+            payload = default;
+            if (words.Count == 2 && string.Equals(words[1], "all", StringComparison.OrdinalIgnoreCase))
+            {
+                payload = (null, []);
+                return true;
+            }
+
+            if (words.Count >= 2 && CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int member))
+            {
+                payload = (member, [.. words.Skip(2)]);
+                return true;
+            }
+
+            return false;
+        }
+
+        public override void Run(DomainContext context, (int? Member, string[] Words) payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            campaign.Runner.Advancement.Level(payload.Member, payload.Words, context.Dice, campaign.FactSink);
+            if (payload.Member is int member)
+            {
+                campaign.Runner.Advancement.Level(member, payload.Words, context.Dice, campaign.FactSink);
+            }
+            else
+            {
+                campaign.Runner.Advancement.AdvanceAll(context.Dice, campaign.FactSink);
+            }
+        }
+    }
+
+    private sealed class ChangeClassCommand : Command<(int Member, string Class)>
+    {
+        public override string Verb => "change_class";
+
+        public override IReadOnlyList<string> Syntax => ["change_class <member> <class>"];
+
+        public override string Description => "Changes a member's class outside a training event when advancement.reclass.free is true.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Class) payload)
+        {
+            payload = default;
+            if (words.Count == 3 && CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int member))
+            {
+                payload = (member, words[2]);
+                return true;
+            }
+
+            return false;
+        }
+
+        public override void Run(DomainContext context, (int Member, string Class) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            bool freeAllowed = campaign.Rules.Advancement is Definition adv
+                && adv.Json.TryGetProperty("reclass", out JsonElement rc)
+                && rc.TryGetProperty("free", out JsonElement freeEl)
+                && freeEl.ValueKind == JsonValueKind.True;
+            if (!freeAllowed)
+            {
+                campaign.FactSink.Add(new RustyTales.Kernel.Facts.RefusedFact("This ruleset does not allow free out-of-training class changes (set advancement.reclass.free: true, or use a training event)."));
+                return;
+            }
+
+            campaign.Runner.Advancement.ChangeClass(payload.Member, payload.Class, new ChangeClassOptions(RequireConfig: true), context.Dice, campaign.FactSink);
         }
     }
 

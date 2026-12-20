@@ -173,6 +173,18 @@ public sealed class SkillsDomain : ITalesDomain
         ],
         """{ "op": "grant_skill_points", "member": 1, "amount": 5 }""");
 
+    public static DefinitionType SetRankedSkillOp { get; } = new(
+        "set_ranked_skill",
+        "Sets or adjusts a party member's ranked skill level and optional mastery tier directly from TypeScript (removing the skill when level <= 0).",
+        [
+            new("member", new TextKind(), true, "Party member stable ID, name, or 1-based index."),
+            new("skill", new TextKind(), true, "Ranked skill ID."),
+            new("level", new IntegerKind(), false, "Absolute skill level to set (<= 0 removes the skill). Mutually exclusive with delta."),
+            new("delta", new IntegerKind(), false, "Signed delta added to the current skill level (defaults to 0 when omitted)."),
+            new("tier", new IntegerKind(), false, "Optional mastery tier rank (>= 1; defaults to current tier or 1)."),
+        ],
+        """{ "op": "set_ranked_skill", "member": "aria", "skill": "sword", "delta": 5 }""");
+
     public string Id => "skills";
 
     public string Description => "Ranked skills with mastery tiers, spendable skill-point pools, class/rank skill ceilings, master-teacher upgrades, and branching class promotion ladders.";
@@ -203,6 +215,7 @@ public sealed class SkillsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(TeachSkillOp, ApplyTeachSkillOp));
         domain.ScriptOperation(new ScriptOperation(PromoteClassOp, ApplyPromoteClassOp));
         domain.ScriptOperation(new ScriptOperation(GrantSkillPointsOp, ApplyGrantSkillPointsOp));
+        domain.ScriptOperation(new ScriptOperation(SetRankedSkillOp, ApplySetRankedSkillOp));
         domain.ProjectionSlice(new ProjectionSlice("skills", Project));
         domain.Fact("skill_raised", "A character spent skill points to raise a ranked skill level.");
         domain.Fact("skill_taught", "A character learned a skill or advanced to a higher mastery tier.");
@@ -923,6 +936,62 @@ public sealed class SkillsDomain : ITalesDomain
         }
 
         campaign.Campaign.Party[member - 1].SkillPoints = checked(campaign.Campaign.Party[member - 1].SkillPoints + amount);
+    }
+
+    private static void ApplySetRankedSkillOp(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string memberToken = json.TryGetProperty("member", out JsonElement mEl)
+            ? mEl.ValueKind switch
+            {
+                JsonValueKind.String => mEl.GetString() ?? "",
+                JsonValueKind.Number => mEl.GetRawText(),
+                _ => throw new ScriptValueException("set_ranked_skill needs member as a character ID, name, or 1-based index"),
+            }
+            : throw new ScriptValueException("set_ranked_skill needs member");
+        if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, memberToken, out int member)
+            || member < 1
+            || member > campaign.Campaign.Party.Count)
+        {
+            throw new ScriptValueException($"set_ranked_skill could not resolve party member \"{memberToken}\"");
+        }
+
+        if (!json.TryGetProperty("skill", out JsonElement skEl) || skEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(skEl.GetString()))
+        {
+            throw new ScriptValueException("set_ranked_skill needs a non-empty skill ID");
+        }
+
+        string skillId = skEl.GetString()!.Trim();
+        Character character = campaign.Campaign.Party[member - 1];
+        character.RankedSkills.TryGetValue(skillId, out RankedSkill? current);
+        int currentLevel = current?.Level ?? 0;
+        int currentTier = current?.Tier ?? 1;
+        int nextLevel;
+        if (json.TryGetProperty("level", out JsonElement lvlEl) && lvlEl.ValueKind == JsonValueKind.Number)
+        {
+            nextLevel = lvlEl.GetInt32();
+        }
+        else if (json.TryGetProperty("delta", out JsonElement deltaEl) && deltaEl.ValueKind == JsonValueKind.Number)
+        {
+            nextLevel = currentLevel + deltaEl.GetInt32();
+        }
+        else
+        {
+            throw new ScriptValueException("set_ranked_skill needs either \"level\" or \"delta\"");
+        }
+
+        int nextTier = json.TryGetProperty("tier", out JsonElement tierEl) && tierEl.ValueKind == JsonValueKind.Number
+            ? Math.Max(1, tierEl.GetInt32())
+            : currentTier;
+
+        if (nextLevel <= 0)
+        {
+            character.RankedSkills.Remove(skillId);
+        }
+        else
+        {
+            character.RankedSkills[skillId] = new RankedSkill(nextLevel, nextTier);
+        }
     }
 
     private static JsonNode? Project(DomainContext context)

@@ -147,6 +147,23 @@ public sealed class Trainer(CampaignRunner runner)
         }
 
         Character character = State.Party[member - 1];
+        string? hookRefusal = Rules.Domains.Ask(
+            RustyTales.Sdk.RpgHooks.AdvancementClassChangeCheck,
+            new CampaignContext(runner, dice, facts),
+            new RustyTales.Sdk.AdvancementClassChangeCheckQuery(
+                member,
+                character.EffectiveId,
+                character.Name,
+                character.Class?.QualifiedId ?? "",
+                newClass.QualifiedId,
+                character.Level,
+                character.Experience))?.Refusal;
+        if (!string.IsNullOrWhiteSpace(hookRefusal))
+        {
+            facts.Add(new RefusedFact(hookRefusal));
+            return;
+        }
+
         Definition? currency = null;
         decimal price = 0;
         if (reclass.TryGetProperty("cost", out _))
@@ -178,6 +195,19 @@ public sealed class Trainer(CampaignRunner runner)
         {
             CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
         }
+
+        Rules.Domains.Raise(
+            RustyTales.Sdk.RpgHooks.AdvancementClassChanged,
+            new CampaignContext(runner, dice, facts),
+            new RustyTales.Sdk.AdvancementClassChangedRaised(
+                member,
+                character.EffectiveId,
+                character.Name,
+                result.PreviousClass.QualifiedId,
+                result.NewClass.QualifiedId,
+                result.PreviousLevel,
+                result.PreviousExperience,
+                result.Unequipped.Select(item => item.QualifiedId).ToList()));
 
         facts.Add(new ReclassFact(
             member,

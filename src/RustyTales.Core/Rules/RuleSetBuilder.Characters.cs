@@ -162,6 +162,16 @@ public sealed partial class RuleSetBuilder
                 Error(advancement, "advancement.levels", "$.levels", "With experience \"class\", each class's levels[].xp decide levels; remove \"levels\" or set experience to \"character\".");
             }
 
+            if (advancement.Json.TryGetProperty("xp_formula", out _) && (!experience || !byCharacter))
+            {
+                Error(advancement, "advancement.xp-formula", "$.xp_formula", "advancement.xp_formula applies only to experience \"character\"; put xp_formula on each class for experience \"class\" or \"split\".");
+            }
+
+            if (advancement.Json.TryGetProperty("max_level", out JsonElement advMaxEl) && advMaxEl.GetInt32() < 1)
+            {
+                Error(advancement, "advancement.max-level", "$.max_level", "max_level must be at least 1.");
+            }
+
             if (advancement.Json.TryGetProperty("reclass", out JsonElement reclass))
             {
                 bool hasCost = reclass.TryGetProperty("cost", out _);
@@ -180,6 +190,16 @@ public sealed partial class RuleSetBuilder
 
         foreach (Definition characterClass in _rules.OfType(DefinitionTypes.Class))
         {
+            if (byCharacter && characterClass.Json.TryGetProperty("xp_formula", out _))
+            {
+                Error(characterClass, "class.xp-formula", "$.xp_formula", $"{advancement!.QualifiedId} sets experience by character level, so class xp_formula does not apply; put xp_formula on the advancement instead.");
+            }
+
+            if (characterClass.Json.TryGetProperty("max_level", out JsonElement classMaxEl) && classMaxEl.GetInt32() < 1)
+            {
+                Error(characterClass, "class.max-level", "$.max_level", "max_level must be at least 1.");
+            }
+
             int index = 0;
             foreach (JsonElement level in characterClass.Json.GetProperty("levels").EnumerateArray())
             {

@@ -411,7 +411,7 @@ public sealed class Character
     /// <summary>
     /// The experience needed for the next level, or null when there is none:
     /// by character level under an advancement by character, otherwise from
-    /// the class's own table.
+    /// the class's own table (continuing via <c>xp_formula</c> when declared).
     /// </summary>
     public decimal? NextLevelExperience(RuleSet rules)
     {
@@ -431,15 +431,10 @@ public sealed class Character
             return null;
         }
 
-        System.Text.Json.JsonElement levels = rules.ExperienceByCharacter
-            ? rules.Advancement!.Json.GetProperty("levels")
-            : Class!.Json.GetProperty("levels");
-        if (Level >= levels.GetArrayLength())
-        {
-            return null;
-        }
-
-        return rules.ExperienceByCharacter ? levels[Level].GetDecimal() : levels[Level].GetProperty("xp").GetDecimal();
+        int nextLevel = Level + 1;
+        return rules.ExperienceByCharacter
+            ? CharacterRules.CharacterLevelExperience(rules, this, nextLevel)
+            : CharacterRules.ClassLevelExperience(rules, this, LatestClass ?? Class!, nextLevel);
     }
 
     /// <summary>
@@ -449,14 +444,23 @@ public sealed class Character
     public bool LevelWaiting(RuleSet rules) => NextLevelExperience(rules) is decimal needed && Experience >= needed;
 
     /// <summary>With experience split between classes: each advancing class's experience and what its next level needs (null at its last).</summary>
-    public IReadOnlyList<(Definition Class, decimal Experience, decimal? Next)> ClassProgress()
+    public IReadOnlyList<(Definition Class, decimal Experience, decimal? Next)> ClassProgress(RuleSet? rules = null)
     {
         Dictionary<Definition, int> levels = ClassLevels();
         return AdvancingClasses().Select(characterClass =>
         {
-            System.Text.Json.JsonElement table = characterClass.Json.GetProperty("levels");
             int level = levels[characterClass];
-            decimal? next = level < table.GetArrayLength() && table[level].TryGetProperty("xp", out System.Text.Json.JsonElement xp) ? xp.GetDecimal() : null;
+            decimal? next;
+            if (rules is not null)
+            {
+                next = CharacterRules.ClassLevelExperience(rules, this, characterClass, level + 1);
+            }
+            else
+            {
+                System.Text.Json.JsonElement table = characterClass.Json.GetProperty("levels");
+                next = level < table.GetArrayLength() && table[level].TryGetProperty("xp", out System.Text.Json.JsonElement xp) ? xp.GetDecimal() : null;
+            }
+
             return (characterClass, ClassExperience.GetValueOrDefault(characterClass), next);
         }).ToList();
     }
@@ -467,9 +471,10 @@ public sealed class Character
         List<(Definition, IReadOnlyList<int>)> all = [];
         foreach ((Definition characterClass, int level) in ClassLevels())
         {
-            if (characterClass.Json.TryGetProperty("spell_slots", out System.Text.Json.JsonElement slots))
+            if (characterClass.Json.TryGetProperty("spell_slots", out System.Text.Json.JsonElement slots) && slots.GetArrayLength() > 0)
             {
-                all.Add((characterClass, slots[level - 1].EnumerateArray().Select(slot => slot.GetInt32()).ToList()));
+                int slotIndex = Math.Clamp(level - 1, 0, slots.GetArrayLength() - 1);
+                all.Add((characterClass, slots[slotIndex].EnumerateArray().Select(slot => slot.GetInt32()).ToList()));
             }
         }
 

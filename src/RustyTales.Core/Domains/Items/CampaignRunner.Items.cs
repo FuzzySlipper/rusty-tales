@@ -65,6 +65,15 @@ public sealed partial class CampaignRunner
         int matchedIndex = -1;
         for (int index = 0; index < party.Count; index++)
         {
+            if (string.Equals(party[index].EffectiveId, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                member = index + 1;
+                return true;
+            }
+        }
+
+        for (int index = 0; index < party.Count; index++)
+        {
             if (string.Equals(party[index].Name, trimmed, StringComparison.OrdinalIgnoreCase))
             {
                 if (matchedIndex >= 0)

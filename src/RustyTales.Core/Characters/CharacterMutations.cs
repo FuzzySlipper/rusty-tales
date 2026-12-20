@@ -7,14 +7,26 @@ using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Characters;
 
-/// <summary>Result of applying a structural character class change (reclass).</summary>
+/// <summary>Result of applying a structural character class change (reclass or free change_class).</summary>
 public sealed record ReclassResult(
     Definition PreviousClass,
     Definition NewClass,
     int PreviousLevel,
     int AgeAdded,
     int NewAge,
-    IReadOnlyList<Definition> Unequipped);
+    IReadOnlyList<Definition> Unequipped,
+    decimal PreviousExperience = 0);
+
+/// <summary>Options controlling an out-of-training or ruleset-driven class change.</summary>
+public sealed record ChangeClassOptions(
+    bool RequireConfig = false,
+    bool BypassRequirements = false,
+    bool? KeepHp = null,
+    bool? KeepSpells = null,
+    bool ResetExperience = true,
+    bool UnequipIneligible = true,
+    bool ForceUnequipCursed = false,
+    int? AgeYears = null);
 
 /// <summary>
 /// Edition-neutral permanent structural mutations on characters and live combat
@@ -406,7 +418,27 @@ public static class CharacterMutations
         DiceRoller dice,
         List<ModuleDiagnostic> problems)
     {
-        if (rules.Advancement is not Definition advancement || !advancement.Json.TryGetProperty("reclass", out JsonElement reclass))
+        return ChangeClass(rules, character, newClass, sharedPack, dice, problems, new ChangeClassOptions(RequireConfig: true));
+    }
+
+    /// <summary>
+    /// Generic out-of-training or trainer-driven class change: validates eligibility
+    /// (unless bypassed), resets to level 1 in <paramref name="newClass"/>, optionally
+    /// resets experience, retains or rerolls HP and spells, unequips ineligible items
+    /// into pack, and ages the character.
+    /// </summary>
+    public static ReclassResult? ChangeClass(
+        RuleSet rules,
+        Character character,
+        Definition newClass,
+        Pack? sharedPack,
+        DiceRoller dice,
+        List<ModuleDiagnostic> problems,
+        ChangeClassOptions? options = null)
+    {
+        options ??= new ChangeClassOptions();
+        bool hasReclass = rules.Advancement is Definition advancement && advancement.Json.TryGetProperty("reclass", out JsonElement reclass);
+        if (!hasReclass && options.RequireConfig)
         {
             problems.Add(new ModuleDiagnostic("character.reclass", "This ruleset does not configure advancement.reclass."));
             return null;
@@ -424,81 +456,96 @@ public static class CharacterMutations
             return null;
         }
 
-        if (character.Race is Definition race && race.Json.TryGetProperty("classes", out JsonElement allowed))
+        Evaluator evaluator = new(rules, dice);
+        if (!options.BypassRequirements)
         {
-            bool permitted = false;
-            for (int index = 0; index < allowed.GetArrayLength(); index++)
+            if (character.Race is Definition race && race.Json.TryGetProperty("classes", out JsonElement allowed))
             {
-                if (rules.Reference(race, $"$.classes[{index}]") == newClass)
+                bool permitted = false;
+                for (int index = 0; index < allowed.GetArrayLength(); index++)
                 {
-                    permitted = true;
-                    break;
+                    if (rules.Reference(race, $"$.classes[{index}]") == newClass)
+                    {
+                        permitted = true;
+                        break;
+                    }
+                }
+
+                if (!permitted)
+                {
+                    problems.Add(new ModuleDiagnostic("character.reclass", $"{race.Name} characters cannot become {newClass.Name}."));
+                    return null;
                 }
             }
 
-            if (!permitted)
+            if (newClass.Json.TryGetProperty("requirements", out JsonElement requirements))
             {
-                problems.Add(new ModuleDiagnostic("character.reclass", $"{race.Name} characters cannot become {newClass.Name}."));
+                foreach (JsonProperty requirement in requirements.EnumerateObject())
+                {
+                    decimal needed = requirement.Value.GetDecimal();
+                    decimal score = character.Attributes.GetValueOrDefault(requirement.Name);
+                    if (score < needed)
+                    {
+                        problems.Add(new ModuleDiagnostic("character.reclass",
+                            $"{character.Name} needs {requirement.Name} {needed} to become {newClass.Name} (currently {score})."));
+                    }
+                }
+            }
+
+            if (hasReclass && rules.Advancement is Definition advDef && advDef.Json.TryGetProperty("reclass", out JsonElement rcWhen) && rcWhen.TryGetProperty("when", out _)
+                && !evaluator.Evaluate(rules.Expression(advDef, "$.reclass.when"), new Scope(character.ToCreature(), null, Class: newClass, ClassLevel: 1)).Boolean)
+            {
+                problems.Add(new ModuleDiagnostic("character.reclass", $"{character.Name} does not meet the requirements to become {newClass.Name}."));
+            }
+
+            if (problems.Count > 0)
+            {
                 return null;
             }
         }
 
-        if (newClass.Json.TryGetProperty("requirements", out JsonElement requirements))
-        {
-            foreach (JsonProperty requirement in requirements.EnumerateObject())
-            {
-                decimal needed = requirement.Value.GetDecimal();
-                decimal score = character.Attributes.GetValueOrDefault(requirement.Name);
-                if (score < needed)
-                {
-                    problems.Add(new ModuleDiagnostic("character.reclass",
-                        $"{character.Name} needs {requirement.Name} {needed} to become {newClass.Name} (currently {score})."));
-                }
-            }
-        }
-
-        Evaluator evaluator = new(rules, dice);
-        if (reclass.TryGetProperty("when", out _)
-            && !evaluator.Evaluate(rules.Expression(advancement, "$.reclass.when"), new Scope(character.ToCreature(), null, Class: newClass, ClassLevel: 1)).Boolean)
-        {
-            problems.Add(new ModuleDiagnostic("character.reclass", $"{character.Name} does not meet the requirements to become {newClass.Name}."));
-        }
-
-        if (problems.Count > 0)
-        {
-            return null;
-        }
-
-        // Check if any cursed equipped item would be forbidden by the new class.
+        // Check if any equipped item would be forbidden by the new class.
         Character probe = character.Copy();
         probe.Levels.Clear();
         probe.Levels.Add(new LevelTaken(newClass, 1, []));
         probe.LeftClasses.Clear();
         List<int> forbiddenIndices = [];
-        for (int index = 0; index < character.Equipment.Count; index++)
+        if (options.UnequipIneligible)
         {
-            ItemCopy copy = character.Equipment.CopyAt(index);
-            if (CharacterRules.EquipmentProblem(rules, probe, copy) is not null)
+            for (int index = 0; index < character.Equipment.Count; index++)
             {
-                if (copy.Cursed)
+                ItemCopy copy = character.Equipment.CopyAt(index);
+                if (CharacterRules.EquipmentProblem(rules, probe, copy) is not null)
                 {
-                    problems.Add(new ModuleDiagnostic("character.reclass",
-                        $"{character.Name} cannot unequip cursed {copy.Item.Name}, which {newClass.Name} cannot wear."));
-                    return null;
-                }
+                    if (copy.Cursed && !options.ForceUnequipCursed)
+                    {
+                        problems.Add(new ModuleDiagnostic("character.reclass",
+                            $"{character.Name} cannot unequip cursed {copy.Item.Name}, which {newClass.Name} cannot wear."));
+                        return null;
+                    }
 
-                forbiddenIndices.Add(index);
+                    forbiddenIndices.Add(index);
+                }
             }
         }
 
-        bool keepHp = !reclass.TryGetProperty("keep_hp", out JsonElement keepHpEl) || keepHpEl.GetBoolean();
-        bool keepSpells = !reclass.TryGetProperty("keep_spells", out JsonElement keepSpellsEl) || keepSpellsEl.GetBoolean();
+        JsonElement reclassConfig = default;
+        bool hasReclassObj = rules.Advancement is Definition advCfg && advCfg.Json.TryGetProperty("reclass", out reclassConfig);
+        bool defaultKeepHp = !hasReclassObj || !reclassConfig.TryGetProperty("keep_hp", out JsonElement keepHpEl) || keepHpEl.GetBoolean();
+        bool defaultKeepSpells = !hasReclassObj || !reclassConfig.TryGetProperty("keep_spells", out JsonElement keepSpellsEl) || keepSpellsEl.GetBoolean();
+        bool keepHp = options.KeepHp ?? defaultKeepHp;
+        bool keepSpells = options.KeepSpells ?? defaultKeepSpells;
 
         int previousLevel = character.Level;
+        decimal previousExperience = character.Experience;
         int ageAdded = 0;
-        if (reclass.TryGetProperty("age_years", out _))
+        if (options.AgeYears is int explicitAge)
         {
-            decimal years = evaluator.Evaluate(rules.Expression(advancement, "$.reclass.age_years"), new Scope(character.ToCreature(), null, Class: newClass)).Number;
+            ageAdded = Math.Max(0, explicitAge);
+        }
+        else if (hasReclassObj && rules.Advancement is Definition advAge && reclassConfig.TryGetProperty("age_years", out _))
+        {
+            decimal years = evaluator.Evaluate(rules.Expression(advAge, "$.reclass.age_years"), new Scope(character.ToCreature(), null, Class: newClass)).Number;
             ageAdded = Math.Max(0, (int)decimal.Truncate(years));
         }
 
@@ -552,11 +599,14 @@ public static class CharacterMutations
         character.LeftClasses.Clear();
         character.UsesFormerClasses = false;
         character.ForfeitsExperience = false;
-        character.Experience = 0;
-        character.ClassExperience.Clear();
-        if (rules.ExperienceSplit)
+        if (options.ResetExperience)
         {
-            character.ClassExperience[newClass] = 0;
+            character.Experience = 0;
+            character.ClassExperience.Clear();
+            if (rules.ExperienceSplit)
+            {
+                character.ClassExperience[newClass] = 0;
+            }
         }
 
         character.Age += ageAdded;
@@ -591,7 +641,7 @@ public static class CharacterMutations
             }
         }
 
-        return new ReclassResult(previousClass, newClass, previousLevel, ageAdded, character.Age, unequipped);
+        return new ReclassResult(previousClass, newClass, previousLevel, ageAdded, character.Age, unequipped, previousExperience);
     }
 
     /// <summary>Whether the ruleset's <c>advancement.reclass</c> allows retaining former-class spells.</summary>
@@ -640,24 +690,22 @@ public static class CharacterMutations
                     continue;
                 }
 
-                JsonElement levels = cls.Json.GetProperty("levels");
-                decimal floor = levels[Math.Clamp(lvl - 1, 0, levels.GetArrayLength() - 1)].GetProperty("xp").GetDecimal();
-                if (character.ClassExperience[cls] > floor)
+                decimal? floor = CharacterRules.ClassLevelExperience(rules, character, cls, Math.Max(1, lvl));
+                if (floor is decimal f && character.ClassExperience[cls] > f)
                 {
-                    character.ClassExperience[cls] = floor;
+                    character.ClassExperience[cls] = f;
                 }
             }
 
             return;
         }
 
-        if (rules.ExperienceByCharacter && rules.Advancement is Definition advancement)
+        if (rules.ExperienceByCharacter && rules.Advancement is not null)
         {
-            JsonElement levels = advancement.Json.GetProperty("levels");
-            decimal floor = levels[Math.Clamp(character.Level - 1, 0, levels.GetArrayLength() - 1)].GetDecimal();
-            if (character.Experience > floor)
+            decimal? floor = CharacterRules.CharacterLevelExperience(rules, character, Math.Max(1, character.Level));
+            if (floor is decimal f && character.Experience > f)
             {
-                character.Experience = floor;
+                character.Experience = f;
             }
 
             return;
@@ -665,11 +713,10 @@ public static class CharacterMutations
 
         if (character.Class is Definition characterClass)
         {
-            JsonElement levels = characterClass.Json.GetProperty("levels");
-            decimal floor = levels[Math.Clamp(character.Level - 1, 0, levels.GetArrayLength() - 1)].GetProperty("xp").GetDecimal();
-            if (character.Experience > floor)
+            decimal? floor = CharacterRules.ClassLevelExperience(rules, character, characterClass, Math.Max(1, character.Level));
+            if (floor is decimal f && character.Experience > f)
             {
-                character.Experience = floor;
+                character.Experience = f;
             }
         }
     }
