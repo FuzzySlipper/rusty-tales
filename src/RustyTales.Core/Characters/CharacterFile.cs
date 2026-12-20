@@ -144,6 +144,7 @@ public static class CharacterFile
         new("combat_control", new RustyTales.Kernel.Definitions.EnumKind(["automatic", "manual"]), false, "Preferred controller for the next combat; omit to use the campaign or host default."),
         new("tags", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.TextKind()), false, "General-purpose string tags carried on this character (for example \"scout\", \"android\", \"keyholder\"), readable in expressions via self.tag.<tag> and TypeScript scripts via party() / slice(\"party\") and persisted across saves."),
         new("traits", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.TextKind()), false, "First-class persisted character traits (for example { \"gender\": \"female\" }), readable in expressions via self.trait.<id> and exposed in party(), UI projections, and character files."),
+        new("story_flags", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.ScalarKind()), false, "Optional imported campaign story flags (applied to matching campaign variables when starting a campaign with this character)."),
         new("id", new RustyTales.Kernel.Definitions.TextKind(), false, "Stable deterministic character identifier persisted across saves, party reorders, tavern swaps, and area transitions."),
         new("maps", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.NumberKind())), false, "Persistent character-scoped keyed numeric maps (signed numbers keyed by string or integer key)."),
         new("bitsets", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.IntegerKind())), false, "Persistent character-scoped integer-indexed bitsets (sorted non-negative set bit indices)."),
@@ -209,6 +210,28 @@ public static class CharacterFile
                 foreach ((string tk, string tv) in character.Traits)
                 {
                     writer.WriteString(tk, tv);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            if (character.StoryFlags.Count > 0)
+            {
+                writer.WriteStartObject("story_flags");
+                foreach ((string fk, Value fv) in character.StoryFlags)
+                {
+                    switch (fv.Type)
+                    {
+                        case ExprType.Boolean:
+                            writer.WriteBoolean(fk, fv.Boolean);
+                            break;
+                        case ExprType.Number:
+                            writer.WriteNumber(fk, fv.Number);
+                            break;
+                        default:
+                            writer.WriteString(fk, fv.Text);
+                            break;
+                    }
                 }
 
                 writer.WriteEndObject();
@@ -1051,6 +1074,36 @@ public static class CharacterFile
                         else
                         {
                             character.Traits[traitProp.Name] = traitProp.Value.GetString()!.Trim();
+                        }
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("story_flags", out JsonElement storyFlagsEl))
+            {
+                if (storyFlagsEl.ValueKind != JsonValueKind.Object)
+                {
+                    Error("$.story_flags", "\"story_flags\" must be an object mapping variable names to boolean, number, or string values.");
+                }
+                else
+                {
+                    foreach (JsonProperty fp in storyFlagsEl.EnumerateObject())
+                    {
+                        switch (fp.Value.ValueKind)
+                        {
+                            case JsonValueKind.True:
+                            case JsonValueKind.False:
+                                character.StoryFlags[fp.Name] = Value.Of(fp.Value.GetBoolean());
+                                break;
+                            case JsonValueKind.Number when fp.Value.TryGetDecimal(out decimal num):
+                                character.StoryFlags[fp.Name] = Value.Of(num);
+                                break;
+                            case JsonValueKind.String:
+                                character.StoryFlags[fp.Name] = Value.Of(fp.Value.GetString() ?? "");
+                                break;
+                            default:
+                                Error($"$.story_flags.{fp.Name}", "Each story_flags value must be a boolean, number, or string.");
+                                break;
                         }
                     }
                 }

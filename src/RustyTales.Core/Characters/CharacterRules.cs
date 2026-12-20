@@ -44,7 +44,17 @@ public sealed record CreationRequest(
     IReadOnlyDictionary<string, decimal>? BonusAllocations = null,
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, decimal>>? PoolAllocations = null,
     IReadOnlyList<string>? SpellPicks = null,
-    string? Portrait = null);
+    string? Portrait = null,
+    IReadOnlyList<string>? EquipmentPicks = null);
+
+/// <summary>Stage-by-stage preview &amp; hook-published choice metadata returned by <see cref="CharacterRules.CreateWithMetadata"/>.</summary>
+public sealed record CreationStageMetadata(
+    IReadOnlyDictionary<string, decimal> Attributes,
+    IReadOnlyDictionary<string, string> Traits,
+    decimal? BonusBudget,
+    int? BonusCap,
+    IReadOnlyDictionary<string, decimal> PoolBudgets,
+    IReadOnlyDictionary<string, System.Text.Json.Nodes.JsonNode?> StageChoices);
 
 /// <summary>A choice a character makes: <see cref="Count"/> features of any of <see cref="Kinds"/>, and what grants it, for messages.</summary>
 public sealed record Grant(IReadOnlyList<string> Kinds, int Count, string From)
@@ -86,6 +96,23 @@ public static partial class CharacterRules
 {
     public static Character? Create(RuleSet rules, IReadOnlyList<ModuleStamp> modules, CreationRequest request, DiceRoller dice, List<ModuleDiagnostic> problems)
     {
+        return CreateWithMetadata(rules, modules, request, dice, problems, out _);
+    }
+
+    /// <summary>Builds a new character and returns stage-by-stage hook-published choice metadata and computed budgets (R12007-1).</summary>
+    public static Character? CreateWithMetadata(
+        RuleSet rules,
+        IReadOnlyList<ModuleStamp> modules,
+        CreationRequest request,
+        DiceRoller dice,
+        List<ModuleDiagnostic> problems,
+        out CreationStageMetadata? metadata)
+    {
+        metadata = null;
+        Dictionary<string, System.Text.Json.Nodes.JsonNode?> stageChoices = new(StringComparer.Ordinal);
+        decimal? observedBonusBudget = null;
+        int? observedBonusCap = null;
+        Dictionary<string, decimal> observedPoolBudgets = new(StringComparer.Ordinal);
         Definition? creation = FindCreation(rules, request.Creation, problems);
         Definition? characterClass = Optional(rules, DefinitionTypes.Class, request.Class, "class", "classes", problems, out bool classless);
         List<Definition> classes = characterClass is null ? [] : [characterClass];
@@ -150,7 +177,7 @@ public static partial class CharacterRules
         Dictionary<string, string> resolvedTraits = new(StringComparer.Ordinal);
         Dictionary<string, decimal> traitStatModifiers = new(StringComparer.Ordinal);
         HashSet<string> traitTags = new(StringComparer.Ordinal);
-        if (!ResolveCreationTraits(rules, creation, request, race, characterClass, scores, resolvedTraits, traitStatModifiers, traitTags, hookContext, problems))
+        if (!ResolveCreationTraits(rules, creation, request, race, characterClass, scores, resolvedTraits, traitStatModifiers, traitTags, hookContext, stageChoices, problems))
         {
             return null;
         }
@@ -169,7 +196,7 @@ public static partial class CharacterRules
         }
 
         // Stage 2: creation.step("attributes") + race limits.
-        if (!RunCreationStepHook(rules, hookContext, "attributes", creation, request.Name, race, characterClass, resolvedTraits, scores, null, null, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, null, out CreationStepDirective? attrDirective, problems))
+        if (!RunCreationStepHook(rules, hookContext, "attributes", creation, request.Name, race, characterClass, resolvedTraits, scores, null, null, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, request.EquipmentPicks, null, stageChoices, out CreationStepDirective? attrDirective, problems))
         {
             return null;
         }
@@ -181,19 +208,23 @@ public static partial class CharacterRules
             CheckRaceLimits(race, scores, problems);
         }
 
-        // Stage 3: Bonus attribute points (rolled budget, optional class auto-spend, manual allocation, cap) + creation.step("bonus").
-        if (!ApplyBonusPointsStage(rules, creation, request, race, classes, scores, resolvedTraits, evaluator, hookContext, problems))
+        // Stage 3: Bonus attribute points (rolled budget, optional class auto-spend, manual allocation, cap & race limits) + creation.step("bonus").
+        if (!ApplyBonusPointsStage(rules, creation, request, race, classes, scores, resolvedTraits, evaluator, hookContext, stageChoices, out observedBonusBudget, out observedBonusCap, problems))
         {
             return null;
         }
 
         // Stage 4: creation.step("class") + race/class & class attribute requirement checks.
-        if (!RunCreationStepHook(rules, hookContext, "class", creation, request.Name, race, characterClass, resolvedTraits, scores, null, null, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, null, out CreationStepDirective? classDirective, problems))
+        if (!RunCreationStepHook(rules, hookContext, "class", creation, request.Name, race, characterClass, resolvedTraits, scores, observedBonusBudget, observedBonusCap, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, request.EquipmentPicks, null, stageChoices, out CreationStepDirective? classDirective, problems))
         {
             return null;
         }
 
         ApplyStepAttributeAndTraitOverrides(classDirective, scores, resolvedTraits);
+        if (race is not null && classDirective?.Attributes is not null)
+        {
+            CheckRaceLimits(race, scores, problems);
+        }
 
         if (classes.Count > 1)
         {
@@ -279,7 +310,7 @@ public static partial class CharacterRules
                 return null;
             }
 
-            if (!SpendNamedSkillPools(rules, creation, character, classes, request.PoolAllocations, evaluator, hookContext, problems))
+            if (!SpendNamedSkillPools(rules, creation, character, classes, request.PoolAllocations, evaluator, hookContext, stageChoices, observedPoolBudgets, problems))
             {
                 return null;
             }
@@ -291,7 +322,7 @@ public static partial class CharacterRules
                 character.Balances[currency] = amount;
             }
 
-            if (!ApplyStartingKitsAndSpellPicks(rules, creation, character, classes, request.SpellPicks, request.Portrait, hookContext, problems))
+            if (!ApplyStartingKitsAndSpellPicks(rules, creation, character, classes, request.SpellPicks, request.EquipmentPicks, request.Portrait, hookContext, stageChoices, problems))
             {
                 return null;
             }
@@ -306,6 +337,14 @@ public static partial class CharacterRules
             {
                 return null;
             }
+
+            metadata = new CreationStageMetadata(
+                new Dictionary<string, decimal>(character.Attributes, StringComparer.Ordinal),
+                new Dictionary<string, string>(character.Traits, StringComparer.Ordinal),
+                observedBonusBudget,
+                observedBonusCap,
+                new Dictionary<string, decimal>(observedPoolBudgets, StringComparer.Ordinal),
+                stageChoices);
         }
         catch (RuleFailure failure)
         {

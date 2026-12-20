@@ -94,6 +94,8 @@ export function createParty(send, rerender) {
   let requestedDraftFor = null;
   // Feature and boost choices, kept by slot so a choice survives re-renders.
   const choiceSelects = new Map();
+  // First-class declared creation trait selections (e.g. gender), kept by trait ID across re-renders.
+  const traitValues = {};
   // Skill amounts are a local draft until the player submits the Core action.
   const skillDrafts = new Map();
   // Creation scores and priorities are local intent drafts until the Roll action.
@@ -253,6 +255,43 @@ export function createParty(send, rerender) {
 
     const chosenClass = classes.find((entry) => entry.id === characterClass.value) ?? classes[0];
     const activeLifepath = selectedCreation?.lifepath ?? view.lifepath ?? null;
+    const declaredTraits = Array.isArray(selectedCreation?.traits) ? selectedCreation.traits : [];
+    const traitSelects = declaredTraits.map((trait) => {
+      const options = Array.isArray(trait.options) ? trait.options : [];
+      const current = traitValues[trait.id];
+      const fallback = trait.default ?? (trait.required ? options[0]?.id ?? '' : '');
+      const selectedVal = options.some((o) => o.id === current) ? current : fallback;
+      traitValues[trait.id] = selectedVal;
+      const sel = selectBox({
+        'aria-label': trait.name ?? trait.id,
+        'data-focus-key': `party:new:trait:${trait.id}`,
+      });
+      const opts = trait.required ? options : [{ id: '', name: '(none)' }, ...options];
+      sel.replaceChildren(...opts.map((opt) => {
+        const mods = opt.modifiers
+          ? Object.entries(opt.modifiers).filter(([, d]) => Number(d) !== 0).map(([k, d]) => `${formatSigned(d)} ${k.toUpperCase()}`).join(', ')
+          : '';
+        return element('option', { value: opt.id }, mods ? `${opt.name ?? opt.id} (${mods})` : (opt.name ?? opt.id));
+      }));
+      sel.value = selectedVal;
+      sel.addEventListener('change', () => {
+        traitValues[trait.id] = sel.value;
+        rerender();
+      });
+      return element('label', { class: 'gb-field' },
+        element('span', { class: 'gb-field-label' }, trait.name ?? trait.id),
+        sel);
+    });
+    const currentTraitsPayload = () => {
+      const out = {};
+      for (const trait of declaredTraits) {
+        const val = traitValues[trait.id];
+        if (val) {
+          out[trait.id] = val;
+        }
+      }
+      return out;
+    };
     const formatPortraitName = (raw) => titleCase(String(raw ?? '').replace(/_?portrait$/i, '') || raw);
     fill(portrait, [{ id: '', name: '(no portrait)' }, ...portraits.map((entry) => ({ id: entry.id, name: formatPortraitName(entry.name) }))]);
     if (!portrait.value && portraits.length > 0 && party.length === 0) {
@@ -280,6 +319,7 @@ export function createParty(send, rerender) {
       ...(races.length > 0 ? { race: race.value } : {}),
       ...(classes.length > 0 ? { class: characterClass.value } : {}),
       ...(portrait.value ? { portrait: portrait.value } : {}),
+      ...(Object.keys(currentTraitsPayload()).length > 0 ? { traits: currentTraitsPayload() } : {}),
       ...(choices.features().length > 0 ? { features: choices.features() } : {}),
       ...(choices.boosts().length > 0 ? { boosts: choices.boosts() } : {}),
       ...creationValues(),
@@ -406,7 +446,8 @@ export function createParty(send, rerender) {
             element('span', { class: 'gb-field-label' }, 'Class'),
             characterClass,
             ...(classHints.length ? [element('div', { class: 'gb-badge-row' }, ...classHints)] : []))]
-          : [])),
+          : []),
+        ...traitSelects),
       ...(portraits.length > 0 ? [element('div', { class: 'gb-field' },
         element('div', { class: 'gb-section-head gb-portrait-head' },
           element('span', { class: 'gb-field-label' }, 'Portrait'),
@@ -419,10 +460,13 @@ export function createParty(send, rerender) {
         roll),
     ];
 
+    const activeStableCount = stable.filter((entry) => entry.active).length;
     const stableBody = [
       element('div', { class: 'gb-section-head' },
         element('h2', { class: 'gb-card-heading' }, `Ready characters · ${view.rulesetTitle ?? view.rulesetId ?? 'Ruleset'}`),
-        element('span', { class: `gb-pill ${importPolicy.allowHigherLevel ? 'gb-pill-good' : 'gb-pill-accent'}` }, policyLabel)),
+        element('div', { class: 'gb-badge-row' },
+          ...(activeStableCount > 0 ? [button(`Load active roster (${activeStableCount})`, () => send({ action: 'stable-load-active' }), { class: 'gb-btn-primary gb-btn-xs', 'data-focus-key': 'party:stable:load-active' })] : []),
+          element('span', { class: `gb-pill ${importPolicy.allowHigherLevel ? 'gb-pill-good' : 'gb-pill-accent'}` }, policyLabel))),
       element('div', { class: 'gb-hint-bar' }, importPolicy.allowHigherLevel
         ? 'Characters import with their levels, items, and spells on a best-effort basis; any rule or item differences are logged.'
         : 'This campaign starts imported heroes at Level 1. Higher-level heroes scale down cleanly with a full import log.'),
@@ -442,6 +486,7 @@ export function createParty(send, rerender) {
             element('div', { class: 'gb-stable-info' },
               element('div', {},
                 element('strong', {}, entry.name),
+                ...(entry.active ? [element('span', { class: 'gb-pill gb-pill-good' }, 'Active')] : []),
                 element('span', { class: 'gb-muted' }, ` · ${[entry.race, entry.classText].filter(Boolean).join(' ')}`)),
               ...(entry.originCampaign ? [element('div', { class: 'gb-muted gb-stable-origin' }, `Last in ${entry.originCampaign}`)] : [])),
             element('div', { class: 'gb-badge-row' },
@@ -566,6 +611,10 @@ export function createParty(send, rerender) {
         title: `Unequip ${eq.name}`,
       }));
 
+    const memberTraits = member.traits && typeof member.traits === 'object'
+      ? Object.entries(member.traits).map(([k, v]) => element('span', { class: 'gb-pill' }, `${titleCase(k)}: ${titleCase(String(v))}`))
+      : [];
+
     return element('article', { class: 'gb-card-box gb-member-card' },
       element('div', { class: 'gb-member-head' },
         element('div', { class: 'gb-member-portrait' },
@@ -575,6 +624,7 @@ export function createParty(send, rerender) {
             element('strong', { class: 'gb-member-name' }, member.name),
             element('span', { class: 'gb-muted' }, subtitle)),
           element('div', { class: 'gb-badge-row' },
+            ...memberTraits,
             ...(member.tracks ?? []).map((track) => element('span', { class: 'gb-pill gb-pill-good' }, trackText(track))),
             element('span', { class: 'gb-pill' }, formatBalances(member.balances)))),
         element('div', { class: 'gb-badge-row' },

@@ -1629,7 +1629,9 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <param name="terms">Number of repeated terms; zero means one.</param>
     /// <param name="attributes">Scores supplied by an authored point-buy method, when selected.</param>
     /// <param name="priority">Attribute priority supplied by an authored array or arranged-roll method, when selected.</param>
-    public void Roll(IEngineContext engine, string name, string? race, string? characterClass, string? portrait = null, IReadOnlyList<string>? features = null, IReadOnlyList<string>? boosts = null, IReadOnlyList<SkillAllocation>? skillPoints = null, string? creation = null, string? lifepath = null, IReadOnlyList<string>? careers = null, IReadOnlyList<string>? skillTables = null, IReadOnlyList<string>? benefits = null, int terms = 0, IReadOnlyDictionary<string, decimal>? attributes = null, IReadOnlyList<string>? priority = null)
+    private readonly List<Character> _pendingReserves = [];
+
+    public void Roll(IEngineContext engine, string name, string? race, string? characterClass, string? portrait = null, IReadOnlyList<string>? features = null, IReadOnlyList<string>? boosts = null, IReadOnlyList<SkillAllocation>? skillPoints = null, string? creation = null, string? lifepath = null, IReadOnlyList<string>? careers = null, IReadOnlyList<string>? skillTables = null, IReadOnlyList<string>? benefits = null, int terms = 0, IReadOnlyDictionary<string, decimal>? attributes = null, IReadOnlyList<string>? priority = null, IReadOnlyDictionary<string, string>? traits = null)
     {
         Notes.Clear();
         if (Screen != Screen.Party)
@@ -1641,7 +1643,7 @@ internal sealed class GameSession(ModuleLibrary library)
         RuleSet rules = Set!.Rules!;
         List<ModuleDiagnostic> problems = [];
         Definition? chosen = null;
-        if (portrait is not null && (chosen = CharacterRules.FindPortrait(rules, portrait, problems)) is null)
+        if (!string.IsNullOrWhiteSpace(portrait) && (chosen = CharacterRules.FindPortrait(rules, portrait, problems)) is null)
         {
             Notes.AddRange(problems.Select(problem => problem.Message));
             return;
@@ -1650,7 +1652,7 @@ internal sealed class GameSession(ModuleLibrary library)
         int roll = ++_rolls;
         using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(Seed, $"{CharacterScope}.{roll}");
         DiceRoller dice = new(DeterministicRandom.Shared, stream);
-        Character? character = CharacterRules.Create(rules, Character.StampsOf(Set!), new CreationRequest(name, characterClass, race, Creation: creation, Attributes: attributes, Priority: priority, SkillPoints: skillPoints, Features: features, Boosts: boosts, Lifepath: lifepath, Careers: careers, SkillTables: skillTables, Benefits: benefits, Terms: terms), dice, problems);
+        Character? character = CharacterRules.Create(rules, Character.StampsOf(Set!), new CreationRequest(name, characterClass, race, Creation: creation, Attributes: attributes, Priority: priority, SkillPoints: skillPoints, Features: features, Boosts: boosts, Lifepath: lifepath, Careers: careers, SkillTables: skillTables, Benefits: benefits, Terms: terms, Traits: traits), dice, problems);
         if (character is null)
         {
             Notes.AddRange(problems.Select(problem => problem.Message));
@@ -1658,12 +1660,46 @@ internal sealed class GameSession(ModuleLibrary library)
             return;
         }
 
-        character.Portrait = chosen;
+        // Preserve any starting_kits / creation-hook portrait when no explicit portrait was supplied (R12007-4).
+        if (chosen is not null)
+        {
+            character.Portrait = chosen;
+        }
+
         Party.Add(character);
         UpsertStable(engine, character, announce: false);
         string kind = string.Join(" ", new[] { character.Race?.Name, character.Class?.Name }.Where(part => part is not null));
         Notes.Add($"Rolled {character.Name}{(kind.Length > 0 ? $", a {kind}" : "")} (seed {Seed}, roll {roll}).");
         RollDraftScores(creation, silent: true);
+    }
+
+    /// <summary>Loads the persisted active roster selection into the starting party and puts remaining compatible stable entries into reserves (R12007-2).</summary>
+    public void LoadActiveRoster()
+    {
+        Notes.Clear();
+        if (Screen != Screen.Party || Set is null || Campaign is null)
+        {
+            Notes.Add("Open a campaign before loading the active roster.");
+            return;
+        }
+
+        List<ModuleDiagnostic> problems = [];
+        List<string> importLog = [];
+        if (CharacterRoster.LoadStartingPartyAndReserves(Set, Campaign, Stable, problems, importLog) is not (List<Character> activeParty, List<Character> reserves))
+        {
+            Notes.AddRange(problems.Select(problem => problem.Message));
+            return;
+        }
+
+        Party.Clear();
+        Party.AddRange(activeParty);
+        _pendingReserves.Clear();
+        _pendingReserves.AddRange(reserves);
+        Notes.Add($"Loaded {activeParty.Count} active party member{(activeParty.Count == 1 ? "" : "s")} and {reserves.Count} reserve{(reserves.Count == 1 ? "" : "s")} from the character roster.");
+        foreach (string line in importLog)
+        {
+            Notes.Add($"Import log: {line}");
+        }
     }
 
     /// <summary>Imports a character from the player's stable into the open campaign's party using best-effort mapping.</summary>
@@ -2094,11 +2130,12 @@ internal sealed class GameSession(ModuleLibrary library)
                 ? Party.Select(CharacterFile.ToJson).ToList()
                 : null;
             Runner?.DisposeSpatial();
-            Runner = new CampaignRunner(rules, CampaignRunner.NewState(rules, campaign, Party, Seed))
+            Runner = new CampaignRunner(rules, CampaignRunner.NewState(rules, campaign, Party, Seed, roster: _pendingReserves.Count > 0 ? _pendingReserves : null))
             {
                 SpatialBackend = new EngineSpatialBackend(engine.Spatial),
                 VerboseFeedbackOverride = VerboseJournalPicked,
             };
+            _pendingReserves.Clear();
             // The Game is the ordinary player-facing host, so party actors
             // wait for a visible choice. Core still owns every rule and
             // automatically advances eligible non-party actors.

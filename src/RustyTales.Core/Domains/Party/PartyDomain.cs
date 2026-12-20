@@ -292,14 +292,28 @@ public sealed class PartyDomain : ITalesDomain
         int maxSlots = json.TryGetProperty("max_slots", out JsonElement msEl) && msEl.TryGetInt32(out int ms) && ms >= 1
             ? ms
             : CharacterRoster.DefaultMaxSlots;
-        (_, int campMax) = SizeOf(state.Campaign);
-        int defaultActive = campMax > 0 ? campMax : CharacterRoster.DefaultMaxActive;
-        int maxActive = json.TryGetProperty("max_active", out JsonElement maEl) && maEl.TryGetInt32(out int ma) && ma >= 1
+        (int campMin, int campMax) = SizeOf(state.Campaign);
+        int upperBound = campMax > 0 ? campMax : CharacterRoster.DefaultMaxActive;
+        int requestedActive = json.TryGetProperty("max_active", out JsonElement maEl) && maEl.TryGetInt32(out int ma) && ma >= 1
             ? ma
-            : defaultActive;
+            : upperBound;
+        int maxActive = Math.Min(requestedActive, upperBound);
         bool addActive = json.TryGetProperty("active", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.True;
         string? memberToken = json.TryGetProperty("member", out JsonElement memEl) && memEl.ValueKind == JsonValueKind.String ? memEl.GetString() : null;
         string? nameToken = json.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String ? nameEl.GetString() : null;
+
+        bool CanReduceActiveParty(out string? minRefusal)
+        {
+            bool allowEmpty = state.Domains.Find(TavernDomain.Section)?.Open is not null || state.Stranded.Count > 0;
+            if (!allowEmpty && state.Party.Count - 1 < campMin)
+            {
+                minRefusal = $"{state.Campaign.Name} requires at least {campMin} active party member(s) outside a tavern.";
+                return false;
+            }
+
+            minRefusal = null;
+            return true;
+        }
 
         switch (action)
         {
@@ -324,7 +338,7 @@ public sealed class PartyDomain : ITalesDomain
                     return;
                 }
 
-                IReadOnlyList<ModuleStamp> stamps = InferModuleStamps(state, campaign.Rules);
+                IReadOnlyList<ModuleStamp> stamps = Character.StampsOf(campaign.Rules);
                 List<ModuleDiagnostic> problems = [];
                 Character? created = CharacterRules.Create(campaign.Rules, stamps, req, context.Dice, problems);
                 if (created is null || problems.Count > 0)
@@ -337,6 +351,8 @@ public sealed class PartyDomain : ITalesDomain
                 if (addActive)
                 {
                     state.Party.Add(created);
+                    PackRules.Of(state.Campaign, state.Domains).Settle(state);
+                    Domains.Tactics.PartyFormation.Settle(campaign.Rules, state);
                 }
                 else
                 {
@@ -373,8 +389,10 @@ public sealed class PartyDomain : ITalesDomain
                     return;
                 }
 
-                IReadOnlyList<ModuleStamp> stamps = InferModuleStamps(state, campaign.Rules);
-                ModuleStamp targetRuleset = stamps.FirstOrDefault() ?? new ModuleStamp(state.Campaign.Module, new ModuleVersion(1, 0, 0));
+                IReadOnlyList<ModuleStamp> stamps = Character.StampsOf(campaign.Rules);
+                ModuleStamp targetRuleset = Character.RulesetStampOf(campaign.Rules)
+                    ?? stamps.FirstOrDefault()
+                    ?? new ModuleStamp(state.Campaign.Module, new ModuleVersion(1, 0, 0));
                 LegacyCharacterImportResult imported = CharacterImport.ImportLegacy(
                     rawBytes,
                     format,
@@ -391,15 +409,30 @@ public sealed class PartyDomain : ITalesDomain
                     return;
                 }
 
-                EnsureUniqueCharacterId(state, imported.Character);
+                // Validate all story_flags against declared campaign variables BEFORE mutating state (R12007-3).
+                List<(string VariableId, Value Value)> resolvedFlags = [];
                 foreach ((string flagKey, Value flagVal) in imported.StoryFlags)
                 {
-                    state.Variables[flagKey] = flagVal;
+                    if (!CampaignRunner.TryResolveStoryFlag(campaign.Rules, flagKey, flagVal, out string? varId, out string? flagError))
+                    {
+                        campaign.FactSink.Add(new RefusedFact($"manage_roster import_legacy: {flagError}"));
+                        return;
+                    }
+
+                    resolvedFlags.Add((varId!, flagVal));
+                }
+
+                EnsureUniqueCharacterId(state, imported.Character);
+                foreach ((string varId, Value flagVal) in resolvedFlags)
+                {
+                    state.Variables[varId] = flagVal;
                 }
 
                 if (addActive)
                 {
                     state.Party.Add(imported.Character);
+                    PackRules.Of(state.Campaign, state.Domains).Settle(state);
+                    Domains.Tactics.PartyFormation.Settle(campaign.Rules, state);
                 }
                 else
                 {
@@ -419,7 +452,14 @@ public sealed class PartyDomain : ITalesDomain
 
                 if (!state.Roster.Remove(target))
                 {
+                    if (!CanReduceActiveParty(out string? minRefusal))
+                    {
+                        campaign.FactSink.Add(new RefusedFact($"manage_roster delete: {minRefusal}"));
+                        return;
+                    }
+
                     state.Party.Remove(target);
+                    Domains.Tactics.PartyFormation.Settle(campaign.Rules, state);
                 }
 
                 break;
@@ -464,6 +504,8 @@ public sealed class PartyDomain : ITalesDomain
 
                 state.Roster.Remove(target);
                 state.Party.Add(target);
+                PackRules.Of(state.Campaign, state.Domains).Settle(state);
+                Domains.Tactics.PartyFormation.Settle(campaign.Rules, state);
                 break;
             }
             case "deactivate":
@@ -480,8 +522,15 @@ public sealed class PartyDomain : ITalesDomain
                     return;
                 }
 
+                if (!CanReduceActiveParty(out string? minRefusal))
+                {
+                    campaign.FactSink.Add(new RefusedFact($"manage_roster deactivate: {minRefusal}"));
+                    return;
+                }
+
                 state.Party.Remove(target);
                 state.Roster.Add(target);
+                Domains.Tactics.PartyFormation.Settle(campaign.Rules, state);
                 break;
             }
         }
@@ -515,20 +564,6 @@ public sealed class PartyDomain : ITalesDomain
         }
 
         return null;
-    }
-
-    private static IReadOnlyList<ModuleStamp> InferModuleStamps(CampaignState state, RuleSet rules)
-    {
-        Character? existing = state.Party.FirstOrDefault() ?? state.Roster.FirstOrDefault() ?? state.AbsentNpcs.FirstOrDefault();
-        if (existing is not null && existing.Modules.Count > 0)
-        {
-            return existing.Modules;
-        }
-
-        string? rulesModule = rules.OfType(DefinitionTypes.CharacterCreation).FirstOrDefault()?.Module
-            ?? rules.OfType(DefinitionTypes.Attribute).FirstOrDefault()?.Module
-            ?? state.Campaign.Module;
-        return [new ModuleStamp(rulesModule, new ModuleVersion(1, 0, 0))];
     }
 
     private static void EnsureUniqueCharacterId(CampaignState state, Character character)
@@ -588,6 +623,7 @@ public sealed class PartyDomain : ITalesDomain
             Dictionary<string, decimal>? bonus = ReadDecimalObject(root, "bonus_allocations");
             List<string>? features = ReadStringList(root, "features");
             List<string>? spellPicks = ReadStringList(root, "spell_picks");
+            List<string>? equipmentPicks = ReadStringList(root, "equipment_picks") ?? ReadStringList(root, "equipment");
 
             Dictionary<string, IReadOnlyDictionary<string, decimal>>? poolAllocs = null;
             if (root.TryGetProperty("pool_allocations", out JsonElement paEl) && paEl.ValueKind == JsonValueKind.Object)
@@ -622,7 +658,8 @@ public sealed class PartyDomain : ITalesDomain
                 BonusAllocations: bonus,
                 PoolAllocations: poolAllocs,
                 SpellPicks: spellPicks,
-                Portrait: portrait);
+                Portrait: portrait,
+                EquipmentPicks: equipmentPicks);
         }
         catch (JsonException ex)
         {

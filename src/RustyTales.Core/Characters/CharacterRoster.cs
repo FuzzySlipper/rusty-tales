@@ -2,6 +2,8 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
 
@@ -300,6 +302,71 @@ public static class CharacterRoster
 
     public static IReadOnlyList<StableEntry> ActiveEntries(IReadOnlyList<StableEntry> entries) =>
         entries.Where(e => e.Active).ToList();
+
+    /// <summary>
+    /// Imports a persisted roster selection into a campaign's starting active party and reserve roster (R12007-2).
+    /// Active entries become the starting party (enforcing campaign min/max); compatible inactive entries become reserves.
+    /// </summary>
+    public static (List<Character> Party, List<Character> Reserves)? LoadStartingPartyAndReserves(
+        ModuleSet set,
+        Definition campaign,
+        IReadOnlyList<StableEntry> entries,
+        List<ModuleDiagnostic> problems,
+        List<string>? log = null)
+    {
+        ModuleStamp? targetRuleset = Character.RulesetStampOf(set);
+        if (targetRuleset is null)
+        {
+            problems.Add(new ModuleDiagnostic("roster.start", "Cannot load a roster without a loaded ruleset module."));
+            return null;
+        }
+
+        List<StableEntry> compatible = entries.Where(e => IsCompatibleWith(e, targetRuleset)).ToList();
+        IReadOnlyList<StableEntry> active = ActiveEntries(compatible);
+        (int min, int max) = PartyDomain.SizeOf(campaign);
+        if (active.Count < min || active.Count > max)
+        {
+            problems.Add(new ModuleDiagnostic(
+                "roster.start",
+                $"{campaign.Name} takes an active party of {min} to {max}; the roster has {active.Count} active character(s).",
+                campaign.Module,
+                campaign.File,
+                "$.party"));
+            return null;
+        }
+
+        List<Character> party = [];
+        List<Character> reserves = [];
+        CharacterImportPolicy policy = CharacterImportPolicy.FromCampaign(campaign);
+
+        foreach (StableEntry entry in compatible)
+        {
+            using JsonDocument doc = JsonDocument.Parse(entry.Data.ToJsonString());
+            CharacterImportResult result = CharacterImport.Import(doc.RootElement, entry.Name, set, campaign, policy, entry.RulesetStamp);
+            if (!result.Succeeded || result.Character is null)
+            {
+                problems.AddRange(result.Problems);
+                return null;
+            }
+
+            if (string.IsNullOrWhiteSpace(result.Character.Id))
+            {
+                result.Character.Id = entry.Id;
+            }
+
+            log?.AddRange(result.Log);
+            if (entry.Active)
+            {
+                party.Add(result.Character);
+            }
+            else
+            {
+                reserves.Add(result.Character);
+            }
+        }
+
+        return (party, reserves);
+    }
 
     private static string NewId(string name, IReadOnlyList<StableEntry> existing)
     {

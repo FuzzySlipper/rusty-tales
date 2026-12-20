@@ -12,6 +12,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Inference;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Persistence;
 using RustyTales.Kernel.Random;
 using RustyTales.Presentation.Spatial;
 using RustyTales.Sdk;
@@ -26,19 +27,24 @@ namespace RustyTales.Cli;
 internal static class PlayCommand
 {
     private const string Usage =
-        "Usage: tales play --campaign <path> [--party <file>,...] [--seed <n>] [--new-game <id>=<value>]... [--script <file>] [--save <save>] [--combat-control auto|manual] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
+        "Usage: tales play --campaign <path> [--party <file>,... | --roster <dir>] [--seed <n>] [--new-game <id>=<value>]... [--script <file>] [--save <save>] [--combat-control auto|manual] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
         + "       tales play --campaign <path> --load <save> [--script <file>] [--save <save>] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
-        + "Omit --party only for campaigns that declare starting_party. A save is a file, or with --store a save slot in that Engine persistence root (the Game's is .runtime/persistence under rusty dev).";
+        + "Omit --party/--roster only for campaigns that declare starting_party. A save is a file, or with --store a save slot in that Engine persistence root (the Game's is .runtime/persistence under rusty dev).";
 
     private sealed record ScriptLine(string Text, int Number);
 
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--campaign", "--modules", "--extension", "--party", "--seed", "--new-game", "--script", "--save", "--load", "--store", "--combat-control", "--helpers", "--helpers-url", "--helpers-config"], ["--trace", "--verbose", "--fail-on-refusal"]);
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--campaign", "--modules", "--extension", "--party", "--roster", "--seed", "--new-game", "--script", "--save", "--load", "--store", "--combat-control", "--helpers", "--helpers-url", "--helpers-config"], ["--trace", "--verbose", "--fail-on-refusal"]);
         bool loading = parsed.Single("--load") is not null;
-        if (error is null && (parsed.Positionals.Count != 0 || parsed.Single("--campaign") is null || (loading && parsed.Single("--party") is not null)))
+        if (error is null && (parsed.Positionals.Count != 0 || parsed.Single("--campaign") is null || (loading && (parsed.Single("--party") is not null || parsed.Single("--roster") is not null))))
         {
             error = Usage;
+        }
+
+        if (error is null && parsed.Single("--party") is not null && parsed.Single("--roster") is not null)
+        {
+            error = "Pass either --party or --roster, not both.";
         }
 
         if (error is null && loading && parsed.Single("--seed") is not null)
@@ -164,7 +170,7 @@ internal static class PlayCommand
         RuleSet rules = set.Rules;
         CampaignState? state = loadedSave is { } saved
             ? SaveFile.Read(saved.Json, saved.Location, set, problems, output.LoadWarnings)
-            : NewGame(rules, set, parsed.Single("--party"), seed, workingDirectory, problems);
+            : NewGame(rules, set, parsed.Single("--party"), parsed.Single("--roster"), seed, workingDirectory, problems);
         if (state is null)
         {
             return output.Problems(problems);
@@ -530,7 +536,7 @@ internal static class PlayCommand
         }
     }
 
-    private static CampaignState? NewGame(RuleSet rules, ModuleSet set, string? partyFiles, ulong seed, string workingDirectory, List<ModuleDiagnostic> problems)
+    private static CampaignState? NewGame(RuleSet rules, ModuleSet set, string? partyFiles, string? rosterDir, ulong seed, string workingDirectory, List<ModuleDiagnostic> problems)
     {
         List<Definition> campaigns = rules.OfType(DefinitionTypes.Campaign).Where(campaign => campaign.Module == set.Root!.Id).ToList();
         if (campaigns.Count != 1)
@@ -540,14 +546,29 @@ internal static class PlayCommand
         }
 
         List<Character> party = [];
+        List<Character>? reserves = null;
         if (!PartyDomain.IsIn(rules.Domains))
         {
             // Without the party domain the campaign plays with no party: its own domains keep who plays.
-            if (partyFiles is not null)
+            if (partyFiles is not null || rosterDir is not null)
             {
-                problems.Add(new ModuleDiagnostic("play.party", $"{campaigns[0].Name}'s module set has no party domain, so it takes no --party.", campaigns[0].Module, campaigns[0].File, "$.party"));
+                problems.Add(new ModuleDiagnostic("play.party", $"{campaigns[0].Name}'s module set has no party domain, so it takes no --party or --roster.", campaigns[0].Module, campaigns[0].File, "$.party"));
                 return null;
             }
+        }
+        else if (rosterDir is not null)
+        {
+            string fullRosterDir = Path.GetFullPath(rosterDir, workingDirectory);
+            using FileStateStore rosterStore = new(fullRosterDir, CharacterStableStore.Scope);
+            List<string> warnings = [];
+            List<StableEntry> entries = CharacterStableStore.Load(rosterStore, warnings);
+            if (CharacterRoster.LoadStartingPartyAndReserves(set, campaigns[0], entries, problems) is not (List<Character> activeParty, List<Character> rosterReserves))
+            {
+                return null;
+            }
+
+            party.AddRange(activeParty);
+            reserves = rosterReserves;
         }
         else if (partyFiles is not null)
         {
@@ -569,7 +590,7 @@ internal static class PlayCommand
         }
         else
         {
-            problems.Add(new ModuleDiagnostic("play.party", $"{campaigns[0].Name} has no starting_party; pass --party <file>,... or declare starting_party on the campaign.", campaigns[0].Module, campaigns[0].File, "$.party"));
+            problems.Add(new ModuleDiagnostic("play.party", $"{campaigns[0].Name} has no starting_party; pass --party <file>,..., --roster <dir>, or declare starting_party on the campaign.", campaigns[0].Module, campaigns[0].File, "$.party"));
             return null;
         }
 
@@ -586,7 +607,7 @@ internal static class PlayCommand
 
         try
         {
-            return CampaignRunner.NewState(rules, campaigns[0], party, seed);
+            return CampaignRunner.NewState(rules, campaigns[0], party, seed, roster: reserves);
         }
         catch (RuleFailure failure)
         {

@@ -232,6 +232,11 @@ public static class CharacterImport
                 ImportBitsetsElement(topBits, inner.Character);
             }
 
+            foreach ((string fk, Value fv) in storyFlags)
+            {
+                inner.Character.StoryFlags[fk] = fv;
+            }
+
             return new LegacyCharacterImportResult(inner.Character, storyFlags, log, problems);
         }
         catch (JsonException ex)
@@ -1417,6 +1422,26 @@ public static class CharacterImport
         if (root.TryGetProperty("bitsets", out JsonElement bitsEl) && bitsEl.ValueKind == JsonValueKind.Object)
         {
             ImportBitsetsElement(bitsEl, character);
+        }
+
+        if (root.TryGetProperty("story_flags", out JsonElement flagsEl) && flagsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty fp in flagsEl.EnumerateObject())
+            {
+                switch (fp.Value.ValueKind)
+                {
+                    case JsonValueKind.True:
+                    case JsonValueKind.False:
+                        character.StoryFlags[fp.Name] = Value.Of(fp.Value.GetBoolean());
+                        break;
+                    case JsonValueKind.Number when fp.Value.TryGetDecimal(out decimal num):
+                        character.StoryFlags[fp.Name] = Value.Of(num);
+                        break;
+                    case JsonValueKind.String:
+                        character.StoryFlags[fp.Name] = Value.Of(fp.Value.GetString() ?? "");
+                        break;
+                }
+            }
         }
     }
 

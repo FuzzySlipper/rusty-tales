@@ -3,6 +3,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
 using RustyTales.Sdk.Presentation;
 
@@ -114,6 +115,9 @@ public sealed class Character
 
     /// <summary>First-class persisted character traits (for example <c>gender</c>, <c>alignment</c>), readable via <c>self.trait.&lt;id&gt;</c> and script queries.</summary>
     public SortedDictionary<string, string> Traits { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Optional imported campaign story flags carried from pre-game legacy import to campaign start.</summary>
+    public SortedDictionary<string, Value> StoryFlags { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Persistent character-scoped keyed numeric maps (e.g. per-NPC affinity, custom counters) carried across reorders, roster swaps, and saves.</summary>
     public Dictionary<string, SortedDictionary<string, decimal>> Maps { get; } = new(StringComparer.Ordinal);
@@ -345,6 +349,11 @@ public sealed class Character
             copy.Traits[tk] = tv;
         }
 
+        foreach ((string fk, Value fv) in StoryFlags)
+        {
+            copy.StoryFlags[fk] = fv;
+        }
+
         foreach ((string mapName, SortedDictionary<string, decimal> map) in Maps)
         {
             copy.Maps[mapName] = new SortedDictionary<string, decimal>(map, StringComparer.Ordinal);
@@ -509,10 +518,24 @@ public sealed class Character
         return set.LoadOrder.Select(loaded => new ModuleStamp(loaded.Manifest.Id, loaded.Manifest.Version)).ToList();
     }
 
+    public static IReadOnlyList<ModuleStamp> StampsOf(RuleSet rules)
+    {
+        return rules.ModuleRules.Modules.Select(loaded => new ModuleStamp(loaded.Manifest.Id, loaded.Manifest.Version)).ToList();
+    }
+
     /// <summary>The baseline ruleset module of <paramref name="set"/>, or null when the set has no ruleset.</summary>
     public static ModuleStamp? RulesetStampOf(ModuleSet set)
     {
         return set.LoadOrder
+            .FirstOrDefault(loaded => loaded.Manifest.Kind == ModuleKind.Ruleset) is LoadedModule ruleset
+            ? new ModuleStamp(ruleset.Manifest.Id, ruleset.Manifest.Version)
+            : null;
+    }
+
+    /// <summary>The baseline ruleset module of <paramref name="rules"/>, or null when the module set has no ruleset.</summary>
+    public static ModuleStamp? RulesetStampOf(RuleSet rules)
+    {
+        return rules.ModuleRules.Modules
             .FirstOrDefault(loaded => loaded.Manifest.Kind == ModuleKind.Ruleset) is LoadedModule ruleset
             ? new ModuleStamp(ruleset.Manifest.Id, ruleset.Manifest.Version)
             : null;

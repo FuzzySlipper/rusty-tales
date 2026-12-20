@@ -22,6 +22,9 @@ public static partial class CharacterRules
         int? BonusCap = null,
         Dictionary<string, decimal>? AutoSpend = null,
         Dictionary<string, decimal>? PoolBudgets = null,
+        Dictionary<string, decimal>? StatBonuses = null,
+        Dictionary<string, int>? RankedSkills = null,
+        JsonNode? Choices = null,
         List<string>? Equipment = null,
         List<string>? Pack = null,
         List<string>? Spells = null,
@@ -48,6 +51,7 @@ public static partial class CharacterRules
         Dictionary<string, decimal> traitStatModifiers,
         HashSet<string> traitTags,
         DomainContext? hookContext,
+        Dictionary<string, JsonNode?> stageChoices,
         List<ModuleDiagnostic> problems)
     {
         if (request.Traits is not null)
@@ -63,8 +67,8 @@ public static partial class CharacterRules
 
         if (!RunCreationStepHook(
             rules, hookContext, "traits", creation, request.Name, race, characterClass,
-            resolvedTraits, scores, null, null, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, null,
-            out CreationStepDirective? directive, problems))
+            resolvedTraits, scores, null, null, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, request.EquipmentPicks, null,
+            stageChoices, out CreationStepDirective? directive, problems))
         {
             return false;
         }
@@ -160,6 +164,34 @@ public static partial class CharacterRules
         return problems.Count == 0;
     }
 
+    private static decimal? AttributeUpperBound(RuleSet rules, Definition? race, string attr, out string? source)
+    {
+        decimal? bound = null;
+        source = null;
+        if (rules.Stats.TryGetValue(attr, out Stat? statInfo)
+            && statInfo.Definition.Json.TryGetProperty("max", out JsonElement statMaxEl)
+            && statMaxEl.TryGetDecimal(out decimal statMax))
+        {
+            bound = statMax;
+            source = $"attribute maximum {statMax}";
+        }
+
+        if (race is not null
+            && race.Json.TryGetProperty("ability_limits", out JsonElement limits)
+            && limits.ValueKind == JsonValueKind.Object
+            && limits.TryGetProperty(attr, out JsonElement attrLimit)
+            && attrLimit.ValueKind == JsonValueKind.Array
+            && attrLimit.GetArrayLength() >= 2
+            && attrLimit[1].TryGetDecimal(out decimal raceMax)
+            && (bound is null || raceMax < bound.Value))
+        {
+            bound = raceMax;
+            source = $"{race.QualifiedId} maximum {raceMax}";
+        }
+
+        return bound;
+    }
+
     private static bool ApplyBonusPointsStage(
         RuleSet rules,
         Definition creation,
@@ -170,8 +202,13 @@ public static partial class CharacterRules
         Dictionary<string, string> resolvedTraits,
         Evaluator evaluator,
         DomainContext? hookContext,
+        Dictionary<string, JsonNode?> stageChoices,
+        out decimal? resolvedBudget,
+        out int? resolvedCap,
         List<ModuleDiagnostic> problems)
     {
+        resolvedBudget = null;
+        resolvedCap = null;
         bool hasDeclaredBonus = creation.Json.TryGetProperty("bonus_points", out JsonElement bpEl) && bpEl.ValueKind == JsonValueKind.Object;
         decimal? bonusBudget = null;
         int? bonusCap = null;
@@ -196,8 +233,8 @@ public static partial class CharacterRules
 
         if (!RunCreationStepHook(
             rules, hookContext, "bonus", creation, request.Name, race, classes.FirstOrDefault(),
-            resolvedTraits, scores, bonusBudget, bonusCap, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, null,
-            out CreationStepDirective? directive, problems))
+            resolvedTraits, scores, bonusBudget, bonusCap, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, request.EquipmentPicks, null,
+            stageChoices, out CreationStepDirective? directive, problems))
         {
             return false;
         }
@@ -212,6 +249,9 @@ public static partial class CharacterRules
         {
             bonusCap = hookCap;
         }
+
+        resolvedBudget = bonusBudget;
+        resolvedCap = bonusCap;
 
         bool hasAllocations = request.BonusAllocations is not null && request.BonusAllocations.Count > 0;
         if (!hasDeclaredBonus && directive?.BonusBudget is null && directive?.AutoSpend is null && !hasAllocations)
@@ -242,6 +282,12 @@ public static partial class CharacterRules
                 if (bonusCap is int cap && nextScore > cap)
                 {
                     problems.Add(new ModuleDiagnostic("character.bonus", $"Bonus auto_spend pushes '{attr}' to {nextScore}, above cap {cap}.", creation.Module, creation.File, "$.bonus_points"));
+                    return false;
+                }
+
+                if (AttributeUpperBound(rules, race, attr, out string? upperSource) is decimal upper && nextScore > upper)
+                {
+                    problems.Add(new ModuleDiagnostic("character.bonus", $"Bonus auto_spend pushes '{attr}' to {nextScore}, above {upperSource}.", creation.Module, creation.File, "$.bonus_points"));
                     return false;
                 }
 
@@ -299,6 +345,12 @@ public static partial class CharacterRules
                     return false;
                 }
 
+                if (AttributeUpperBound(rules, race, attr, out string? upperSource) is decimal upper && nextScore > upper)
+                {
+                    problems.Add(new ModuleDiagnostic("character.bonus", $"Class requirement for '{attr}' ({nextScore}) exceeds {upperSource}.", creation.Module, creation.File, "$.bonus_points"));
+                    return false;
+                }
+
                 scores[attr] = nextScore;
                 remaining = checked(remaining - deficit);
             }
@@ -334,12 +386,9 @@ public static partial class CharacterRules
                     return false;
                 }
 
-                if (rules.Stats.TryGetValue(attr, out Stat? statInfo)
-                    && statInfo.Definition.Json.TryGetProperty("max", out JsonElement maxEl)
-                    && maxEl.TryGetDecimal(out decimal attrMax)
-                    && nextScore > attrMax)
+                if (AttributeUpperBound(rules, race, attr, out string? upperSource) is decimal upper && nextScore > upper)
                 {
-                    problems.Add(new ModuleDiagnostic("character.bonus", $"Bonus allocation pushes '{attr}' to {nextScore}, above attribute maximum {attrMax}.", creation.Module, creation.File, "$.bonus_points"));
+                    problems.Add(new ModuleDiagnostic("character.bonus", $"Bonus allocation pushes '{attr}' to {nextScore}, above {upperSource}.", creation.Module, creation.File, "$.bonus_points"));
                     return false;
                 }
 
@@ -374,97 +423,101 @@ public static partial class CharacterRules
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, decimal>>? allocations,
         Evaluator evaluator,
         DomainContext? hookContext,
+        Dictionary<string, JsonNode?> stageChoices,
+        Dictionary<string, decimal> observedPoolBudgets,
         List<ModuleDiagnostic> problems)
     {
         bool hasDeclaredPools = creation.Json.TryGetProperty("skill_pools", out JsonElement poolsEl) && poolsEl.ValueKind == JsonValueKind.Array;
-        if (!hasDeclaredPools)
-        {
-            if (allocations is not null && allocations.Count > 0)
-            {
-                problems.Add(new ModuleDiagnostic("character.skill-pools", $"'{creation.QualifiedId}' declares no skill_pools.", creation.Module, creation.File, "$.skill_pools"));
-                return false;
-            }
-
-            return true;
-        }
-
-        Creature self = character.ToCreature();
         Dictionary<string, EvaluatedSkillPool> pools = new(StringComparer.Ordinal);
         List<EvaluatedSkillPool> orderedPools = [];
 
-        int pi = 0;
-        foreach (JsonElement poolEl in poolsEl.EnumerateArray())
+        if (hasDeclaredPools)
         {
-            string poolId = poolEl.GetProperty("id").GetString()!;
-            decimal budget = Math.Max(0m, evaluator.Evaluate(rules.Expression(creation, $"$.skill_pools[{pi}].budget"), new Scope(self, null)).Number);
-            decimal? cap = poolEl.TryGetProperty("cap", out JsonElement capEl) && capEl.TryGetDecimal(out decimal c) ? c : null;
-            string? aliasPool = poolEl.TryGetProperty("alias_pool", out JsonElement alEl) && alEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(alEl.GetString())
-                ? alEl.GetString()!.Trim()
-                : null;
-
-            HashSet<string>? allowed = null;
-            bool matchedClassMask = false;
-            if (poolEl.TryGetProperty("class_skills", out JsonElement classSkillsEl) && classSkillsEl.ValueKind == JsonValueKind.Object)
+            Creature self = character.ToCreature();
+            int pi = 0;
+            foreach (JsonElement poolEl in poolsEl.EnumerateArray())
             {
-                HashSet<string> classAllowed = new(StringComparer.Ordinal);
-                foreach (Definition cls in classes)
+                string poolId = poolEl.GetProperty("id").GetString()!;
+                decimal budget = Math.Max(0m, evaluator.Evaluate(rules.Expression(creation, $"$.skill_pools[{pi}].budget"), new Scope(self, null)).Number);
+                decimal? cap = poolEl.TryGetProperty("cap", out JsonElement capEl) && capEl.TryGetDecimal(out decimal c) ? c : null;
+                string? aliasPool = poolEl.TryGetProperty("alias_pool", out JsonElement alEl) && alEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(alEl.GetString())
+                    ? alEl.GetString()!.Trim()
+                    : null;
+
+                HashSet<string>? allowed = null;
+                bool hasClassSkills = poolEl.TryGetProperty("class_skills", out JsonElement classSkillsEl) && classSkillsEl.ValueKind == JsonValueKind.Object;
+                bool matchedClassMask = false;
+                if (hasClassSkills)
                 {
-                    foreach (JsonProperty prop in classSkillsEl.EnumerateObject())
+                    HashSet<string> classAllowed = new(StringComparer.Ordinal);
+                    foreach (Definition cls in classes)
                     {
-                        if (string.Equals(prop.Name, cls.Id, StringComparison.Ordinal)
-                            || string.Equals(prop.Name, cls.QualifiedId, StringComparison.Ordinal))
+                        foreach (JsonProperty prop in classSkillsEl.EnumerateObject())
                         {
-                            matchedClassMask = true;
-                            foreach (JsonElement sk in prop.Value.EnumerateArray())
+                            if (string.Equals(prop.Name, cls.Id, StringComparison.Ordinal)
+                                || string.Equals(prop.Name, cls.QualifiedId, StringComparison.Ordinal))
                             {
-                                if (sk.GetString() is string sid && !string.IsNullOrWhiteSpace(sid))
+                                matchedClassMask = true;
+                                foreach (JsonElement sk in prop.Value.EnumerateArray())
                                 {
-                                    classAllowed.Add(sid.Trim());
+                                    if (sk.GetString() is string sid && !string.IsNullOrWhiteSpace(sid))
+                                    {
+                                        classAllowed.Add(sid.Trim());
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                if (matchedClassMask)
-                {
-                    allowed = classAllowed;
-                }
-            }
-
-            if (!matchedClassMask && poolEl.TryGetProperty("skills", out JsonElement skillsEl) && skillsEl.ValueKind == JsonValueKind.Array)
-            {
-                allowed = new HashSet<string>(StringComparer.Ordinal);
-                foreach (JsonElement sk in skillsEl.EnumerateArray())
-                {
-                    if (sk.GetString() is string sid && !string.IsNullOrWhiteSpace(sid))
+                    if (matchedClassMask)
                     {
-                        allowed.Add(sid.Trim());
+                        allowed = classAllowed;
                     }
                 }
-            }
 
-            EvaluatedSkillPool evaluated = new()
-            {
-                Id = poolId,
-                Budget = budget,
-                Cap = cap,
-                AllowedSkills = allowed,
-                AliasPool = aliasPool,
-            };
-            pools[poolId] = evaluated;
-            orderedPools.Add(evaluated);
-            pi++;
+                if (!matchedClassMask && poolEl.TryGetProperty("skills", out JsonElement skillsEl) && skillsEl.ValueKind == JsonValueKind.Array)
+                {
+                    allowed = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (JsonElement sk in skillsEl.EnumerateArray())
+                    {
+                        if (sk.GetString() is string sid && !string.IsNullOrWhiteSpace(sid))
+                        {
+                            allowed.Add(sid.Trim());
+                        }
+                    }
+                }
+                else if (hasClassSkills && !matchedClassMask)
+                {
+                    // R12007-5: A class_skills-masked pool with no fallback `skills` list denies spending for unmatched classes.
+                    allowed = new HashSet<string>(StringComparer.Ordinal);
+                }
+
+                EvaluatedSkillPool evaluated = new()
+                {
+                    Id = poolId,
+                    Budget = budget,
+                    Cap = cap,
+                    AllowedSkills = allowed,
+                    AliasPool = aliasPool,
+                };
+                pools[poolId] = evaluated;
+                orderedPools.Add(evaluated);
+                pi++;
+            }
         }
 
+        // R12007-1: Always invoke creation.step("skills"), even when no static skill_pools are declared,
+        // so rulesets can publish choices, adjust pool budgets, or apply authored skill math in TS.
         Dictionary<string, decimal> budgetMap = orderedPools.ToDictionary(p => p.Id, p => p.Budget, StringComparer.Ordinal);
         if (!RunCreationStepHook(
             rules, hookContext, "skills", creation, character.Name, character.Race, classes.FirstOrDefault(),
-            character.Traits, character.Attributes, null, null, null, budgetMap, allocations, null, null,
-            out CreationStepDirective? directive, problems))
+            character.Traits, character.Attributes, null, null, null, budgetMap, allocations, null, null, character,
+            stageChoices, out CreationStepDirective? directive, problems))
         {
             return false;
         }
+
+        HashSet<string> rankedSkillIds = rules.OfType(SkillsDomain.SkillType).Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
 
         if (directive?.PoolBudgets is Dictionary<string, decimal> hookBudgets)
         {
@@ -474,12 +527,67 @@ public static partial class CharacterRules
                 {
                     p.Budget = Math.Max(0m, b);
                 }
+                else
+                {
+                    EvaluatedSkillPool dynamicPool = new() { Id = pid, Budget = Math.Max(0m, b) };
+                    pools[pid] = dynamicPool;
+                    orderedPools.Add(dynamicPool);
+                }
+            }
+        }
+
+        foreach (EvaluatedSkillPool pool in orderedPools)
+        {
+            observedPoolBudgets[pool.Id] = pool.Budget;
+        }
+
+        if (directive?.StatBonuses is Dictionary<string, decimal> hookStatBonuses)
+        {
+            foreach ((string rawId, decimal bonus) in hookStatBonuses)
+            {
+                if (!rules.Stats.ContainsKey(rawId))
+                {
+                    problems.Add(new ModuleDiagnostic("character.skill-pools", $"creation.step('skills') referenced unknown stat '{rawId}'.", creation.Module, creation.File, "$.skill_pools"));
+                    return false;
+                }
+
+                character.StatBonuses[rawId] = checked(character.StatBonuses.GetValueOrDefault(rawId) + bonus);
+            }
+        }
+
+        if (directive?.RankedSkills is Dictionary<string, int> hookRanked)
+        {
+            foreach ((string rawId, int levels) in hookRanked)
+            {
+                if (!rankedSkillIds.Contains(rawId))
+                {
+                    problems.Add(new ModuleDiagnostic("character.skill-pools", $"creation.step('skills') referenced unknown ranked skill '{rawId}'.", creation.Module, creation.File, "$.skill_pools"));
+                    return false;
+                }
+
+                if (levels > 0)
+                {
+                    if (character.RankedSkills.TryGetValue(rawId, out RankedSkill? existing))
+                    {
+                        character.RankedSkills[rawId] = existing with { Level = existing.Level + levels };
+                    }
+                    else
+                    {
+                        character.RankedSkills[rawId] = new RankedSkill(levels, 1);
+                    }
+                }
             }
         }
 
         if (allocations is null || allocations.Count == 0)
         {
             return true;
+        }
+
+        if (pools.Count == 0)
+        {
+            problems.Add(new ModuleDiagnostic("character.skill-pools", $"'{creation.QualifiedId}' declares no skill_pools.", creation.Module, creation.File, "$.skill_pools"));
+            return false;
         }
 
         // First validate all direct pool allocations (excluding pools that are alias targets so unspent aliased budgets can flow in first).
@@ -494,7 +602,6 @@ public static partial class CharacterRules
             .ToList();
 
         Dictionary<string, decimal> totalPerSkill = new(StringComparer.Ordinal);
-        HashSet<string> rankedSkillIds = rules.OfType(SkillsDomain.SkillType).Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
 
         // Pass 1: compute direct spends on non-target pools, then roll unspent budget from alias sources into their alias target.
         foreach (EvaluatedSkillPool pool in orderedPools)
@@ -523,11 +630,11 @@ public static partial class CharacterRules
             IReadOnlyDictionary<string, decimal> skillSpends = allocations[poolId];
             EvaluatedSkillPool? aliasTarget = pool.AliasPool is not null ? pools.GetValueOrDefault(pool.AliasPool) : null;
 
-            foreach ((string skillId, decimal amount) in skillSpends)
+            foreach ((string rawSkillId, decimal amount) in skillSpends)
             {
                 if (amount < 0m)
                 {
-                    problems.Add(new ModuleDiagnostic("character.skill-pools", $"Skill pool '{poolId}' allocation for '{skillId}' cannot be negative ({amount}).", creation.Module, creation.File, "$.skill_pools"));
+                    problems.Add(new ModuleDiagnostic("character.skill-pools", $"Skill pool '{poolId}' allocation for '{rawSkillId}' cannot be negative ({amount}).", creation.Module, creation.File, "$.skill_pools"));
                     return false;
                 }
 
@@ -536,23 +643,31 @@ public static partial class CharacterRules
                     continue;
                 }
 
-                bool allowedInPool = pool.AllowedSkills is null || pool.AllowedSkills.Contains(skillId);
-                bool allowedInAlias = aliasTarget is not null && (aliasTarget.AllowedSkills is null || aliasTarget.AllowedSkills.Contains(skillId));
-                if (!allowedInPool && !allowedInAlias)
+                // R12007-5: Resolve every skill spend against declared skills or stats before accepting it.
+                string? resolvedSkillId = ResolveDeclaredSkillOrStat(rules, rankedSkillIds, rawSkillId);
+                if (resolvedSkillId is null)
                 {
-                    problems.Add(new ModuleDiagnostic("character.skill-pools", $"Skill '{skillId}' is not eligible in creation skill pool '{poolId}'.", creation.Module, creation.File, "$.skill_pools"));
+                    problems.Add(new ModuleDiagnostic("character.skill-pools", $"Unknown skill '{rawSkillId}' in creation skill pool '{poolId}'.", creation.Module, creation.File, "$.skill_pools"));
                     return false;
                 }
 
-                decimal nextTotal = checked(totalPerSkill.GetValueOrDefault(skillId) + amount);
+                bool allowedInPool = pool.AllowedSkills is null || pool.AllowedSkills.Contains(resolvedSkillId) || pool.AllowedSkills.Contains(rawSkillId);
+                bool allowedInAlias = aliasTarget is not null && (aliasTarget.AllowedSkills is null || aliasTarget.AllowedSkills.Contains(resolvedSkillId) || aliasTarget.AllowedSkills.Contains(rawSkillId));
+                if (!allowedInPool && !allowedInAlias)
+                {
+                    problems.Add(new ModuleDiagnostic("character.skill-pools", $"Skill '{rawSkillId}' is not eligible in creation skill pool '{poolId}'.", creation.Module, creation.File, "$.skill_pools"));
+                    return false;
+                }
+
+                decimal nextTotal = checked(totalPerSkill.GetValueOrDefault(resolvedSkillId) + amount);
                 if (pool.Cap is decimal poolCap && nextTotal > poolCap)
                 {
-                    problems.Add(new ModuleDiagnostic("character.skill-pools", $"Skill '{skillId}' total creation spend ({nextTotal}) exceeds pool '{poolId}' cap ({poolCap}).", creation.Module, creation.File, "$.skill_pools"));
+                    problems.Add(new ModuleDiagnostic("character.skill-pools", $"Skill '{resolvedSkillId}' total creation spend ({nextTotal}) exceeds pool '{poolId}' cap ({poolCap}).", creation.Module, creation.File, "$.skill_pools"));
                     return false;
                 }
 
                 pool.Spent = checked(pool.Spent + amount);
-                totalPerSkill[skillId] = nextTotal;
+                totalPerSkill[resolvedSkillId] = nextTotal;
             }
 
             if (pool.Spent > pool.Budget)
@@ -588,6 +703,27 @@ public static partial class CharacterRules
         return true;
     }
 
+    private static string? ResolveDeclaredSkillOrStat(RuleSet rules, HashSet<string> rankedSkillIds, string rawId)
+    {
+        string trimmed = rawId.Trim();
+        if (rules.Stats.ContainsKey(trimmed) || rankedSkillIds.Contains(trimmed))
+        {
+            return trimmed;
+        }
+
+        int colon = trimmed.IndexOf(':');
+        if (colon > 0 && colon + 1 < trimmed.Length)
+        {
+            string local = trimmed[(colon + 1)..];
+            if (rules.Stats.ContainsKey(local) || rankedSkillIds.Contains(local))
+            {
+                return local;
+            }
+        }
+
+        return null;
+    }
+
     private sealed class SpellPickSlot
     {
         public required string School { get; init; }
@@ -603,8 +739,10 @@ public static partial class CharacterRules
         Character character,
         IReadOnlyList<Definition> classes,
         IReadOnlyList<string>? spellPicks,
+        IReadOnlyList<string>? equipmentPicks,
         string? explicitPortrait,
         DomainContext? hookContext,
+        Dictionary<string, JsonNode?> stageChoices,
         List<ModuleDiagnostic> problems)
     {
         List<SpellPickSlot> pickSlots = [];
@@ -646,7 +784,10 @@ public static partial class CharacterRules
                         for (int i = 0; i < eqEl.GetArrayLength(); i++)
                         {
                             Definition item = rules.Reference(creation, $"{kitPath}.equipment[{i}]");
-                            character.Equipment.Add(ItemCopy.Default(item));
+                            if (!TryAddLegalEquipment(rules, character, item, "character.kit", problems))
+                            {
+                                return false;
+                            }
                         }
                     }
 
@@ -664,9 +805,9 @@ public static partial class CharacterRules
                         for (int i = 0; i < spEl.GetArrayLength(); i++)
                         {
                             Definition spell = rules.Reference(creation, $"{kitPath}.spells[{i}]");
-                            if (!character.Spells.Contains(spell))
+                            if (!TryAddLegalSpell(rules, character, spell, "character.kit", problems))
                             {
-                                character.Spells.Add(spell);
+                                return false;
                             }
                         }
                     }
@@ -692,6 +833,12 @@ public static partial class CharacterRules
                     if (character.Portrait is null
                         && rules.References.TryGetValue((creation, $"{kitPath}.portrait"), out Definition? kitPortrait))
                     {
+                        if (PortraitProblem(kitPortrait) is string portraitErr)
+                        {
+                            problems.Add(new ModuleDiagnostic("character.portrait", portraitErr, creation.Module, creation.File, $"{kitPath}.portrait"));
+                            return false;
+                        }
+
                         character.Portrait = kitPortrait;
                     }
                 }
@@ -702,8 +849,8 @@ public static partial class CharacterRules
 
         if (!RunCreationStepHook(
             rules, hookContext, "kits", creation, character.Name, character.Race, classes.FirstOrDefault(),
-            character.Traits, character.Attributes, null, null, null, null, null, spellPicks, character,
-            out CreationStepDirective? directive, problems))
+            character.Traits, character.Attributes, null, null, null, null, null, spellPicks, equipmentPicks, character,
+            stageChoices, out CreationStepDirective? directive, problems))
         {
             return false;
         }
@@ -717,6 +864,27 @@ public static partial class CharacterRules
             }
         }
 
+        // R12007-1: Apply caller-supplied equipment picks after creation.step("kits") has inspected/validated them.
+        if (equipmentPicks is not null && equipmentPicks.Count > 0)
+        {
+            int beforeEq = problems.Count;
+            foreach (string rawPick in equipmentPicks)
+            {
+                if (Find(rules, DefinitionTypes.Item, rawPick, "equipment", problems) is not Definition item)
+                {
+                    continue;
+                }
+
+                TryAddLegalEquipment(rules, character, item, "character.equipment", problems);
+            }
+
+            if (problems.Count > beforeEq)
+            {
+                return false;
+            }
+        }
+
+        // R12007-8: Require a matching spell-pick slot AND class spell legality for every starting spell pick.
         if (spellPicks is not null && spellPicks.Count > 0)
         {
             foreach (string rawSpell in spellPicks)
@@ -728,21 +896,17 @@ public static partial class CharacterRules
                     return false;
                 }
 
-                if (pickSlots.Count > 0)
+                SpellPickSlot? slot = pickSlots.FirstOrDefault(s => s.Remaining > 0 && s.Choices.Contains(spell));
+                if (slot is null)
                 {
-                    SpellPickSlot? slot = pickSlots.FirstOrDefault(s => s.Remaining > 0 && s.Choices.Contains(spell));
-                    if (slot is null)
-                    {
-                        problems.Add(new ModuleDiagnostic("character.spell-picks", $"Spell '{spell.QualifiedId}' is not eligible or exceeds the starting spell-pick budget.", creation.Module, creation.File, "$.starting_kits"));
-                        return false;
-                    }
-
-                    slot.Remaining--;
+                    problems.Add(new ModuleDiagnostic("character.spell-picks", $"Spell '{spell.QualifiedId}' is not eligible or exceeds the character's starting spell-pick slots.", creation.Module, creation.File, "$.starting_kits"));
+                    return false;
                 }
 
-                if (!character.Spells.Contains(spell))
+                slot.Remaining--;
+                if (!TryAddLegalSpell(rules, character, spell, "character.spell-picks", problems))
                 {
-                    character.Spells.Add(spell);
+                    return false;
                 }
             }
         }
@@ -756,10 +920,46 @@ public static partial class CharacterRules
                 return false;
             }
 
+            if (PortraitProblem(portrait) is string portraitErr)
+            {
+                problems.Add(new ModuleDiagnostic("character.portrait", portraitErr));
+                return false;
+            }
+
             character.Portrait = portrait;
         }
 
         return problems.Count == 0;
+    }
+
+    private static bool TryAddLegalEquipment(RuleSet rules, Character character, Definition item, string ruleCode, List<ModuleDiagnostic> problems)
+    {
+        ItemCopy copy = ItemCopy.Default(item);
+        if (EquipmentProblem(rules, character, copy) is string refused)
+        {
+            problems.Add(new ModuleDiagnostic(ruleCode, refused, item.Module, item.File, "$.equipment"));
+            return false;
+        }
+
+        character.Equipment.Add(copy);
+        return true;
+    }
+
+    private static bool TryAddLegalSpell(RuleSet rules, Character character, Definition spell, string ruleCode, List<ModuleDiagnostic> problems)
+    {
+        bool allowRetained = CharacterMutations.AllowsRetainedSpells(rules) || character.RetainedSpells;
+        if (!allowRetained && SpellProblem(rules, character, spell) is string refused)
+        {
+            problems.Add(new ModuleDiagnostic(ruleCode, refused));
+            return false;
+        }
+
+        if (!character.Spells.Contains(spell))
+        {
+            character.Spells.Add(spell);
+        }
+
+        return true;
     }
 
     private static bool RunCreationStepHook(
@@ -778,7 +978,9 @@ public static partial class CharacterRules
         IReadOnlyDictionary<string, decimal>? poolBudgets,
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, decimal>>? poolAllocations,
         IReadOnlyList<string>? spellPicks,
+        IReadOnlyList<string>? equipmentPicks,
         Character? character,
+        Dictionary<string, JsonNode?> stageChoices,
         out CreationStepDirective? directive,
         List<ModuleDiagnostic> problems)
     {
@@ -798,6 +1000,7 @@ public static partial class CharacterRules
             ["pool_budgets"] = poolBudgets is not null ? DecDictToJson(poolBudgets) : new JsonObject(),
             ["pool_allocations"] = PoolAllocationsToJson(poolAllocations),
             ["spell_picks"] = spellPicks is not null ? new JsonArray(spellPicks.Select(s => (JsonNode)s).ToArray()) : new JsonArray(),
+            ["equipment_picks"] = equipmentPicks is not null ? new JsonArray(equipmentPicks.Select(e => (JsonNode)e).ToArray()) : new JsonArray(),
             ["equipment"] = character is not null ? new JsonArray(character.Equipment.Copies.Select(c => (JsonNode)c.Item.QualifiedId).ToArray()) : new JsonArray(),
             ["pack"] = character is not null ? new JsonArray(character.Pack.Copies.Select(c => (JsonNode)c.Item.QualifiedId).ToArray()) : new JsonArray(),
             ["spells"] = character is not null ? new JsonArray(character.Spells.Select(s => (JsonNode)s.QualifiedId).ToArray()) : new JsonArray(),
@@ -845,6 +1048,14 @@ public static partial class CharacterRules
                 return false;
             }
 
+            JsonNode? parsedChoices = root.TryGetProperty("choices", out JsonElement choicesEl) && choicesEl.ValueKind != JsonValueKind.Null
+                ? JsonNode.Parse(choicesEl.GetRawText())
+                : null;
+            if (parsedChoices is not null)
+            {
+                stageChoices[stage] = parsedChoices;
+            }
+
             directive = new CreationStepDirective(
                 Attributes: ReadDecMap(root, "attributes"),
                 Traits: ReadStringMap(root, "traits"),
@@ -852,6 +1063,9 @@ public static partial class CharacterRules
                 BonusCap: root.TryGetProperty("bonus_cap", out JsonElement bcEl) && bcEl.TryGetInt32(out int bc) ? bc : null,
                 AutoSpend: ReadDecMap(root, "auto_spend"),
                 PoolBudgets: ReadDecMap(root, "pool_budgets"),
+                StatBonuses: ReadDecMap(root, "stat_bonuses"),
+                RankedSkills: ReadIntMap(root, "ranked_skills"),
+                Choices: parsedChoices,
                 Equipment: ReadStringList(root, "equipment"),
                 Pack: ReadStringList(root, "pack"),
                 Spells: ReadStringList(root, "spells"),
@@ -950,6 +1164,12 @@ public static partial class CharacterRules
             {
                 foreach ((string k, decimal v) in bonusOverrides)
                 {
+                    if (!rules.Stats.ContainsKey(k))
+                    {
+                        problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize referenced unknown stat '{k}'."));
+                        return false;
+                    }
+
                     character.StatBonuses[k] = v;
                 }
             }
@@ -1093,7 +1313,7 @@ public static partial class CharacterRules
                 }
                 else
                 {
-                    character.Equipment.Add(ItemCopy.Default(item));
+                    TryAddLegalEquipment(rules, character, item, "character.kit", problems);
                 }
             }
         }
@@ -1123,9 +1343,9 @@ public static partial class CharacterRules
                 {
                     problems.Add(new ModuleDiagnostic("character.kit", $"Creation hook referenced unknown spell '{rawSpell}'."));
                 }
-                else if (!character.Spells.Contains(spell))
+                else
                 {
-                    character.Spells.Add(spell);
+                    TryAddLegalSpell(rules, character, spell, "character.kit", problems);
                 }
             }
         }
@@ -1136,6 +1356,10 @@ public static partial class CharacterRules
             if (asset is null)
             {
                 problems.Add(new ModuleDiagnostic("character.kit", $"Creation hook referenced unknown portrait asset '{portrait}'."));
+            }
+            else if (PortraitProblem(asset) is string portraitErr)
+            {
+                problems.Add(new ModuleDiagnostic("character.kit", portraitErr));
             }
             else
             {
@@ -1245,6 +1469,25 @@ public static partial class CharacterRules
         foreach (JsonProperty p in el.EnumerateObject())
         {
             if (p.Value.TryGetDecimal(out decimal val))
+            {
+                result[p.Name] = val;
+            }
+        }
+
+        return result;
+    }
+
+    private static Dictionary<string, int>? ReadIntMap(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out JsonElement el) || el.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        Dictionary<string, int> result = new(StringComparer.Ordinal);
+        foreach (JsonProperty p in el.EnumerateObject())
+        {
+            if (p.Value.TryGetInt32(out int val))
             {
                 result[p.Name] = val;
             }

@@ -217,7 +217,7 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>A new campaign: the party at the start entry, variables at their initial values.</summary>
-    public static CampaignState NewState(RuleSet rules, Definition campaign, IEnumerable<Character> party, ulong seed)
+    public static CampaignState NewState(RuleSet rules, Definition campaign, IEnumerable<Character> party, ulong seed, IEnumerable<Character>? roster = null)
     {
         Definition area = rules.Reference(campaign, "$.start.area");
         CampaignState state = new() { Campaign = campaign, Seed = seed, Domains = DomainState.New(rules.Domains), Area = area };
@@ -252,9 +252,29 @@ public sealed partial class CampaignRunner
             character.ForfeitsExperience = character.UsesFormerClasses;
         }
 
+        if (roster is not null)
+        {
+            if (!PartyDomain.IsIn(rules.Domains) && roster.Any())
+            {
+                throw new RuleFailure(new ModuleDiagnostic(
+                    "play.party",
+                    $"{campaign.Name}'s module set has no party domain, so it takes no reserve roster.",
+                    campaign.Module,
+                    campaign.File,
+                    "$.party"));
+            }
+
+            foreach (Character reserve in roster)
+            {
+                reserve.Perception = null;
+                reserve.ForfeitsExperience = reserve.UsesFormerClasses;
+                state.Roster.Add(reserve);
+            }
+        }
+
         if (campaign.Json.TryGetProperty("starting_roster", out JsonElement startingRoster))
         {
-            HashSet<Definition> activeNpcs = state.Party.Where(c => c.Npc is not null).Select(c => c.Npc!).ToHashSet();
+            HashSet<Definition> activeNpcs = state.Party.Concat(state.Roster).Where(c => c.Npc is not null).Select(c => c.Npc!).ToHashSet();
             for (int index = 0; index < startingRoster.GetArrayLength(); index++)
             {
                 Definition npc = rules.Reference(campaign, $"$.starting_roster[{index}]");
@@ -280,6 +300,18 @@ public sealed partial class CampaignRunner
                 : Located(variable, "$.initial", () => evaluator.Evaluate(rules.Expression(variable, "$.initial"), null, null));
         }
 
+        // Apply any carried pre-game legacy import story_flags that match declared campaign variables (R12007-3).
+        foreach (Character member in state.Party.Concat(state.Roster))
+        {
+            foreach ((string flagKey, Value flagVal) in member.StoryFlags)
+            {
+                if (TryResolveStoryFlag(rules, flagKey, flagVal, out string? variableId, out _))
+                {
+                    state.Variables[variableId!] = flagVal;
+                }
+            }
+        }
+
         foreach (Definition knownArea in rules.OfType(DefinitionTypes.Area))
         {
             Dictionary<string, Value> values = state.ValuesFor(knownArea);
@@ -293,6 +325,41 @@ public sealed partial class CampaignRunner
         GridExploration.PlaceAt(state, area, entry);
         Puzzles.SeedFloorItems(rules, state);
         return state;
+    }
+
+    /// <summary>
+    /// Resolves and type-checks a story flag against declared campaign variables (R12007-3),
+    /// accepting either a local variable ID or qualified <c>module:id</c>.
+    /// </summary>
+    public static bool TryResolveStoryFlag(RuleSet rules, string rawKey, Value value, out string? variableId, out string? error)
+    {
+        variableId = null;
+        error = null;
+        string trimmed = rawKey.Trim();
+        Definition? variable = rules.Variables.GetValueOrDefault(trimmed)
+            ?? rules.Find(DefinitionTypes.Variable, trimmed, out _);
+        if (variable is null)
+        {
+            error = $"Unknown campaign variable '{rawKey}' in story_flags.";
+            return false;
+        }
+
+        string expectedName = variable.Json.GetProperty("value_type").GetString()!;
+        ExprType expected = expectedName switch
+        {
+            "boolean" => ExprType.Boolean,
+            "number" => ExprType.Number,
+            "text" => ExprType.Text,
+            _ => ExprType.Text,
+        };
+        if (value.Type != expected)
+        {
+            error = $"Story flag '{rawKey}' has type {value.Type.ToString().ToLowerInvariant()}, but variable '{variable.QualifiedId}' expects {expectedName}.";
+            return false;
+        }
+
+        variableId = variable.Id;
+        return true;
     }
 
     /// <summary>Begins play: where the party is, then the campaign's intro event. Rolls on scope tales.play.0.</summary>

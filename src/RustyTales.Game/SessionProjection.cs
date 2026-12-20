@@ -1520,6 +1520,7 @@ internal static partial class SessionProjection
                 ["race"] = entry.Race,
                 ["classText"] = entry.ClassText,
                 ["level"] = entry.Level,
+                ["active"] = entry.Active,
                 ["originCampaign"] = entry.OriginCampaign,
                 ["portraitPicture"] = portraitPicture,
                 ["json"] = entry.Data.ToJsonString(),
@@ -1779,6 +1780,11 @@ internal static partial class SessionProjection
         if (creation.Json.TryGetProperty("skill_points", out JsonElement skillPoints))
         {
             choice["skillPoints"] = JsonNode.Parse(skillPoints.GetRawText());
+        }
+
+        if (creation.Json.TryGetProperty("traits", out JsonElement creationTraits) && creationTraits.ValueKind == JsonValueKind.Array)
+        {
+            choice["traits"] = JsonNode.Parse(creationTraits.GetRawText());
         }
 
         return choice;
@@ -2778,6 +2784,7 @@ internal static partial class SessionProjection
             ["derived"] = SheetValues(rules, character),
             ["conditions"] = Strings(character.Conditions.Select(condition => condition.Name)),
             ["tags"] = Strings(character.Tags.Order(StringComparer.Ordinal)),
+            ["traits"] = new JsonObject(character.Traits.Select(kv => new KeyValuePair<string, JsonNode?>(kv.Key, kv.Value))),
             ["conditionIcons"] = ConditionIconsFor(rules, character.Conditions.Select(c => c.QualifiedId).ToList(), imageUrl),
             ["skillPoints"] = skillPoints is null ? null : new JsonObject
             {

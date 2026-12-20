@@ -1315,14 +1315,18 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             : "none";
     }
 
-    public void CharacterSheet(RuleSet rules, Character character, string? path, ulong? seed, IReadOnlyList<DiceRoll> rolls, IReadOnlyList<LevelGain> gains)
+    public void CharacterSheet(RuleSet rules, Character character, string? path, ulong? seed, IReadOnlyList<DiceRoll> rolls, IReadOnlyList<LevelGain> gains, CreationStageMetadata? creationMetadata = null)
     {
         List<SheetStat> stats = Core.Characters.CharacterSheet.Stats(rules, character);
         List<SheetTrack> tracks = Core.Characters.CharacterSheet.Tracks(rules, character);
         string levelTrack = rules.LevelTrack?.Name.ToLowerInvariant() ?? "level track";
         if (json)
         {
-            WriteJson(new
+            bool hasCreationMeta = creationMetadata is not null
+                && (creationMetadata.BonusBudget is not null
+                    || creationMetadata.PoolBudgets.Count > 0
+                    || creationMetadata.StageChoices.Count > 0);
+            JsonObject payload = JsonSerializer.SerializeToNode(new
             {
                 ok = true,
                 saved_to = path is null ? null : Display(path),
@@ -1349,7 +1353,19 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 levels_gained = gains.Select(gain => new { level = gain.Level, @class = gain.Class.QualifiedId, gained = gain.Amount }),
                 seed,
                 rolls = rolls.Select(RollJson),
-            });
+            }, JsonOptions)!.AsObject();
+            if (hasCreationMeta)
+            {
+                payload["creation_metadata"] = JsonSerializer.SerializeToNode(new
+                {
+                    bonus_budget = creationMetadata!.BonusBudget,
+                    bonus_cap = creationMetadata.BonusCap,
+                    pool_budgets = creationMetadata.PoolBudgets,
+                    choices = creationMetadata.StageChoices,
+                }, JsonOptions);
+            }
+
+            WriteJson(payload);
             return;
         }
 

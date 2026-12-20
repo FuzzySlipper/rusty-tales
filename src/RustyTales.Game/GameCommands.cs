@@ -569,7 +569,20 @@ internal static class GameCommands
                     string? race = payload.TryGetProperty("race", out _) ? Text(payload, "race") : null;
                     string? characterClass = payload.TryGetProperty("class", out _) ? Text(payload, "class") : null;
                     int terms = payload.TryGetProperty("terms", out _) ? Integer(payload, "terms") : 0;
-                    session.Roll(engine, Text(payload, "name").Trim(), race, characterClass, portrait, features, boosts, skillPoints, creation, lifepath, careers, skillTables, benefits, terms, attributes, priority);
+                    Dictionary<string, string>? traits = null;
+                    if (payload.TryGetProperty("traits", out JsonElement traitsEl) && traitsEl.ValueKind == JsonValueKind.Object)
+                    {
+                        traits = new Dictionary<string, string>(StringComparer.Ordinal);
+                        foreach (JsonProperty tp in traitsEl.EnumerateObject())
+                        {
+                            if (tp.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tp.Value.GetString()))
+                            {
+                                traits[tp.Name] = tp.Value.GetString()!.Trim();
+                            }
+                        }
+                    }
+
+                    session.Roll(engine, Text(payload, "name").Trim(), race, characterClass, portrait, features, boosts, skillPoints, creation, lifepath, careers, skillTables, benefits, terms, attributes, priority, traits);
                     break;
                 case "drop":
                     session.Drop(Integer(payload, "member"));
@@ -579,6 +592,9 @@ internal static class GameCommands
                     break;
                 case "stable-import":
                     session.ImportFromStable(Text(payload, "id"));
+                    break;
+                case "stable-load-active":
+                    session.LoadActiveRoster();
                     break;
                 case "stable-import-json":
                     session.ImportCharacterJson(engine, Text(payload, "json"));

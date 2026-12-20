@@ -261,6 +261,7 @@ internal static class CharacterCommand
         string[] classes = parsed.Single("--class")?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) ?? [];
         List<string> careers = Values(parsed, "--career");
         List<string> spellPicks = Values(parsed, "--spell-pick");
+        List<string> equipmentPicks = parsed.All("--equipment").Count > 0 ? Values(parsed, "--equipment") : [];
         CreationRequest request = new(
             parsed.Single("--name") ?? "Unnamed",
             classes.FirstOrDefault(),
@@ -280,10 +281,12 @@ internal static class CharacterCommand
             Traits: traits,
             BonusAllocations: bonusAllocations,
             PoolAllocations: poolAllocations,
-            SpellPicks: spellPicks.Count == 0 ? null : spellPicks);
+            SpellPicks: spellPicks.Count == 0 ? null : spellPicks,
+            EquipmentPicks: equipmentPicks.Count == 0 ? null : equipmentPicks);
         List<ModuleDiagnostic> problems = [];
+        CreationStageMetadata? creationMeta = null;
         (Character? character, IReadOnlyList<DiceRoll> rolls) = EngineDice.Run(seed, RandomScope, dice =>
-            CharacterRules.Create(set.Rules, Character.StampsOf(set), request, dice, problems));
+            CharacterRules.CreateWithMetadata(set.Rules, Character.StampsOf(set), request, dice, problems, out creationMeta));
         if (character is null
             || (parsed.Single("--portrait") is string portrait && !CharacterRules.SetPortrait(set.Rules, character, portrait, problems))
             || ((parsed.Single("--look") is not null || parsed.Single("--choices") is not null)
@@ -294,19 +297,13 @@ internal static class CharacterCommand
             return output.Problems(problems);
         }
 
-        if (parsed.All("--equipment").Count > 0
-            && !CharacterRules.SetEquipment(set.Rules, character, Values(parsed, "--equipment"), problems))
-        {
-            return output.Problems(problems);
-        }
-
         string? outPath = parsed.Single("--out") is string target ? Path.GetFullPath(target, workingDirectory) : null;
         if (outPath is not null && Save(outPath, character, output) is int failed)
         {
             return failed;
         }
 
-        output.CharacterSheet(set.Rules, character, outPath, seed, rolls, []);
+        output.CharacterSheet(set.Rules, character, outPath, seed, rolls, [], creationMeta);
         return TalesCli.Ok;
     }
 

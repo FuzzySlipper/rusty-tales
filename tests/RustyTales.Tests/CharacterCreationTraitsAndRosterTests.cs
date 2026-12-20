@@ -1,5 +1,8 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Rusty.Engine;
+using Rusty.Engine.Testing;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
@@ -7,6 +10,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Game;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
@@ -67,7 +71,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
                 "id": "northfolk",
                 "name": "Northfolk",
                 "ability_adjustments": { "str": 1, "pie": 0, "int": 0 },
-                "ability_limits": { "str": [6, 19] }
+                "ability_limits": { "str": [6, 15] }
               },
               { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 20 },
               {
@@ -164,6 +168,19 @@ public sealed class CharacterCreationTraitsAndRosterTests
                     "budget": "4",
                     "cap": 10,
                     "class_skills": { "valkyrie": ["polearm", "sword"], "fighter": ["sword"] }
+                  },
+                  {
+                    "id": "valkyrie_only",
+                    "name": "Valkyrie Only",
+                    "budget": "2",
+                    "cap": 10,
+                    "class_skills": { "valkyrie": ["polearm"] }
+                  },
+                  {
+                    "id": "unrestricted",
+                    "name": "Unrestricted",
+                    "budget": "2",
+                    "cap": 10
                   },
                   {
                     "id": "physical",
@@ -263,11 +280,35 @@ public sealed class CharacterCreationTraitsAndRosterTests
 
         Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
         File.WriteAllText(Path.Combine(campDir, "scripts", "creation.ts"), """
-            // Creation lifecycle hooks: enforce female-only Valkyrie + finalize karma/affinity/bitsets!
+            // Creation lifecycle hooks: enforce female-only Valkyrie, publish choice metadata,
+            // validate class-specific item picks, apply skill math, and finalize karma/affinity/bitsets!
             hook("creation.step", (q) => {
-                const draft = JSON.parse(q.draft_json) as { traits: Record<string, string> };
+                const draft = JSON.parse(q.draft_json) as {
+                    traits: Record<string, string>;
+                    equipment_picks?: string[];
+                };
+                if (q.stage === "traits") {
+                    return JSON.stringify({
+                        choices: { trait_hint: "Select gender for class & gear eligibility." },
+                    });
+                }
                 if (q.stage === "class" && q.class_id === "cc-rules:valkyrie" && draft.traits["gender"] !== "female") {
                     return JSON.stringify({ error: "Valkyrie requires gender=female." });
+                }
+                if (q.stage === "skills" && q.class_id === "cc-rules:fighter") {
+                    return JSON.stringify({
+                        stat_bonuses: { athletics: 1 },
+                        choices: { recommended_skill: "sword" },
+                    });
+                }
+                if (q.stage === "kits") {
+                    const picks = draft.equipment_picks ?? [];
+                    if (q.class_id === "cc-rules:fighter" && picks.indexOf("cc-rules:ration") >= 0) {
+                        return JSON.stringify({ error: "Fighter starting equipment picks cannot choose ration." });
+                    }
+                    return JSON.stringify({
+                        choices: { kit_ready: true, received_picks: picks },
+                    });
                 }
                 return null;
             });
@@ -311,6 +352,33 @@ public sealed class CharacterCreationTraitsAndRosterTests
             }
 
             hook("character.import", (q) => {
+                // R12007-9: Verify both CLI and live campaign imports pass the exact baseline ruleset ID ("cc-rules").
+                if (q.ruleset !== "cc-rules") {
+                    return JSON.stringify({ error: `Unexpected ruleset '${q.ruleset}'; expected 'cc-rules'.` });
+                }
+                if (q.format === "legacy-bad-flag") {
+                    return JSON.stringify({
+                        character: {
+                            format: 1,
+                            name: "BadFlag",
+                            race: "cc-rules:northfolk",
+                            creation: "cc-rules:w7_creation",
+                            traits: { gender: "male" },
+                            levels: [ { class: "cc-rules:fighter", gain: 28 } ],
+                            experience: 0,
+                            attributes: { str: 10, pie: 10, int: 10 },
+                            tracks: { hp: { current: 28, max: 28 } },
+                            balances: { gp: 10 },
+                            equipment: [],
+                            pack: [],
+                            spells: [],
+                            conditions: [],
+                        },
+                        story_flags: {
+                            nonexistent_flag: true,
+                        },
+                    });
+                }
                 if (q.format !== "legacy-432" || q.byte_length !== 432) {
                     return null;
                 }
@@ -396,6 +464,35 @@ public sealed class CharacterCreationTraitsAndRosterTests
                 op({ op: "manage_roster", action: "delete", member: words[1] ?? "" });
             });
 
+            command("roster-deactivate", (words) => {
+                op({ op: "manage_roster", action: "deactivate", member: words[1] ?? "" });
+            });
+
+            command("roster-create-overcap", (words) => {
+                op({
+                    op: "manage_roster",
+                    action: "create",
+                    active: true,
+                    max_active: 99,
+                    request_json: JSON.stringify({
+                        name: words[1] ?? "Extra",
+                        race: "cc-rules:northfolk",
+                        class: "cc-rules:fighter",
+                        traits: { gender: "male" },
+                    }),
+                });
+            });
+
+            command("roster-import-b64", (words) => {
+                op({
+                    op: "manage_roster",
+                    action: "import_legacy",
+                    format: words[1] ?? "legacy-432",
+                    data_base64: words[2] ?? "",
+                    active: words[3] === "active",
+                });
+            });
+
             command("set-gender", (words) => {
                 op({ op: "set_character_trait", member: words[1] ?? "1", trait: "gender", value: words[2] ?? "male" });
             });
@@ -403,7 +500,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
             project("roster_diag", () => {
                 const members = roster_members();
                 const active = members.filter(m => m.active).length;
-                return `total=${members.length}|active=${active}|names=${members.map(m => m.name).join(",")}`;
+                return `total=${members.length}|active=${active}|names=${members.map(m => m.name).join(",")}|vet=${String(read("vars.imported_veteran"))}`;
             });
             """);
 
@@ -541,6 +638,113 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Assert.Equal("female", reloaded!.Traits["gender"]);
         Assert.Equal(10m, reloaded.Maps["karma"]["default"]);
         Assert.Contains(7, reloaded.Bitsets["origin_flags"]);
+
+        // 6. R12007-5: Masked skill pool with no fallback denies unmatched classes; unrestricted pool rejects unknown skills!
+        List<ModuleDiagnostic> unmatchedPoolProblems = [];
+        Character? deniedPool = CharacterRules.Create(
+            rules,
+            stamps,
+            new CreationRequest(
+                "NoMask",
+                "fighter",
+                "northfolk",
+                Traits: new Dictionary<string, string> { ["gender"] = "male" },
+                PoolAllocations: new Dictionary<string, IReadOnlyDictionary<string, decimal>>
+                {
+                    ["valkyrie_only"] = new Dictionary<string, decimal> { ["polearm"] = 1m },
+                }),
+            new DiceRoller(DeterministicRandom.Shared, 4UL, "test"),
+            unmatchedPoolProblems);
+        Assert.Null(deniedPool);
+        Assert.Contains(unmatchedPoolProblems, p => p.Message.Contains("not eligible", StringComparison.Ordinal));
+
+        List<ModuleDiagnostic> badSkillProblems = [];
+        Character? badSkill = CharacterRules.Create(
+            rules,
+            stamps,
+            new CreationRequest(
+                "Typo",
+                "fighter",
+                "northfolk",
+                Traits: new Dictionary<string, string> { ["gender"] = "male" },
+                PoolAllocations: new Dictionary<string, IReadOnlyDictionary<string, decimal>>
+                {
+                    ["unrestricted"] = new Dictionary<string, decimal> { ["not_a_real_skill"] = 1m },
+                }),
+            new DiceRoller(DeterministicRandom.Shared, 5UL, "test"),
+            badSkillProblems);
+        Assert.Null(badSkill);
+        Assert.Contains(badSkillProblems, p => p.Message.Contains("Unknown skill", StringComparison.Ordinal));
+
+        // 7. R12007-6: Bonus spending respects race attribute maximum (Northfolk str max = 15 < bonus cap 18)!
+        //    Fighter base str = 8 + 1 (northfolk) + 1 (male) = 10; spending +6 pushes str to 16 > 15 -> REFUSED!
+        List<ModuleDiagnostic> raceCapProblems = [];
+        Character? overRaceMax = CharacterRules.Create(
+            rules,
+            stamps,
+            new CreationRequest(
+                "TooStrong",
+                "fighter",
+                "northfolk",
+                Traits: new Dictionary<string, string> { ["gender"] = "male" },
+                BonusAllocations: new Dictionary<string, decimal> { ["str"] = 6m }),
+            new DiceRoller(DeterministicRandom.Shared, 6UL, "test"),
+            raceCapProblems);
+        Assert.Null(overRaceMax);
+        Assert.Contains(raceCapProblems, p => p.Message.Contains("northfolk maximum 15", StringComparison.Ordinal));
+
+        // 8. R12007-8: Spell pick for a class with NO applicable pick slots (fighter) is REFUSED cleanly!
+        List<ModuleDiagnostic> badSpellPickProblems = [];
+        Character? badSpellPick = CharacterRules.Create(
+            rules,
+            stamps,
+            new CreationRequest(
+                "NoSpells",
+                "fighter",
+                "northfolk",
+                Traits: new Dictionary<string, string> { ["gender"] = "male" },
+                SpellPicks: ["cc-rules:heal"]),
+            new DiceRoller(DeterministicRandom.Shared, 7UL, "test"),
+            badSpellPickProblems);
+        Assert.Null(badSpellPick);
+        Assert.Contains(badSpellPickProblems, p => p.Message.Contains("spell-pick", StringComparison.Ordinal));
+
+        // 9. R12007-1: Normal CLI creation caller receives creation.step `choices` metadata, applies `skills` stat_bonuses,
+        //    and routes `--equipment` picks through `creation.step("kits")` for class-specific validation!
+        using (StringWriter swCli = new())
+        {
+            int okCode = TalesCli.Run([
+                "character", "new",
+                "--module", campDir, "--modules", scratch.Root,
+                "--name", "Sven",
+                "--race", "northfolk",
+                "--class", "fighter",
+                "--trait", "gender=male",
+                "--json",
+            ], swCli, scratch.Root, TalesDomains.Default);
+            Assert.True(okCode == TalesCli.Ok, swCli.ToString());
+            string cliJson = swCli.ToString();
+            Assert.Contains("\"trait_hint\": \"Select gender for class & gear eligibility.\"", cliJson, StringComparison.Ordinal);
+            Assert.Contains("\"recommended_skill\": \"sword\"", cliJson, StringComparison.Ordinal);
+            Assert.Contains("\"kit_ready\": true", cliJson, StringComparison.Ordinal);
+            Assert.Contains("\"athletics\": 1", cliJson, StringComparison.Ordinal);
+        }
+
+        using (StringWriter swBadEq = new())
+        {
+            int badEqCode = TalesCli.Run([
+                "character", "new",
+                "--module", campDir, "--modules", scratch.Root,
+                "--name", "SvenBad",
+                "--race", "northfolk",
+                "--class", "fighter",
+                "--trait", "gender=male",
+                "--equipment", "cc-rules:ration",
+                "--json",
+            ], swBadEq, scratch.Root, TalesDomains.Default);
+            Assert.NotEqual(TalesCli.Ok, badEqCode);
+            Assert.Contains("Fighter starting equipment picks cannot choose ration", swBadEq.ToString(), StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -623,13 +827,45 @@ public sealed class CharacterCreationTraitsAndRosterTests
             Assert.Equal("Commander", loaded[0].Data["name"]!.GetValue<string>());
         }
 
-        // 2. In-campaign manage_roster + roster_members() + set_character_trait + SaveFile round-trip:
+        // R12007-2: Start the campaign directly from the persisted 6-active + 9-reserve roster via `tales play --roster <storeDir>`!
+        string rosterSavePath = Path.Combine(scratch.Root, "from_roster_save.json");
+        string playScriptPath = Path.Combine(scratch.Root, "play_roster.txt");
+        File.WriteAllText(playScriptPath, "view cc-camp:roster_diag\n");
+        using (StringWriter swPlay = new())
+        {
+            int playCode = TalesCli.Run([
+                "play",
+                "--campaign", campDir, "--modules", scratch.Root,
+                "--roster", storeDir,
+                "--script", playScriptPath,
+                "--save", rosterSavePath,
+            ], swPlay, scratch.Root, TalesDomains.Default);
+            Assert.True(playCode == TalesCli.Ok, swPlay.ToString());
+            Assert.Contains("total=15|active=6|names=Commander,Hero2,Hero3,Hero4,Hero5,Hero6", swPlay.ToString(), StringComparison.Ordinal);
+        }
+
+        // Verify the save created from `--roster` reloads cleanly with all 6 active members + 9 reserves!
         ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
         RuleSet rules = set.Rules!;
+        List<ModuleDiagnostic> rosterSaveProblems = [];
+        CampaignState loadedFromRoster = SaveFile.Read(File.ReadAllBytes(rosterSavePath), rosterSavePath, set, rosterSaveProblems)!;
+        Assert.Empty(rosterSaveProblems);
+        Assert.Equal(6, loadedFromRoster.Party.Count);
+        Assert.Equal(9, loadedFromRoster.Roster.Count);
+        Assert.Equal("Commander", loadedFromRoster.Party[0].Name);
+
+        // 2. In-campaign manage_roster + roster_members() + set_character_trait + R12007-7 min/max & pack bounds + SaveFile round-trip:
         Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
         CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 5);
         CampaignRunner runner = new(rules, state);
         runner.Begin(DeterministicRandom.Shared);
+
+        // R12007-7: Deactivating or deleting the ONLY active party member outside a tavern is REFUSED (party.min = 1)!
+        List<PlayFact> refuseDeact = runner.Execute("roster-deactivate Starter", DeterministicRandom.Shared);
+        Assert.Contains(refuseDeact.OfType<RefusedFact>(), r => r.Reason.Contains("requires at least 1", StringComparison.Ordinal));
+        List<PlayFact> refuseDel = runner.Execute("roster-delete Starter", DeterministicRandom.Shared);
+        Assert.Contains(refuseDel.OfType<RefusedFact>(), r => r.Reason.Contains("requires at least 1", StringComparison.Ordinal));
+        Assert.Single(state.Party);
 
         runner.Execute("roster-create Astrid active", DeterministicRandom.Shared);
         runner.Execute("roster-create Leif reserve", DeterministicRandom.Shared);
@@ -637,15 +873,24 @@ public sealed class CharacterCreationTraitsAndRosterTests
         runner.Execute("roster-activate Leifson", DeterministicRandom.Shared);
         runner.Execute("set-gender Astrid female", DeterministicRandom.Shared);
 
+        // R12007-7: Even with max_active: 99, campaign party.max (6) cannot be exceeded!
+        runner.Execute("roster-create-overcap Extra4", DeterministicRandom.Shared);
+        runner.Execute("roster-create-overcap Extra5", DeterministicRandom.Shared);
+        runner.Execute("roster-create-overcap Extra6", DeterministicRandom.Shared);
+        Assert.Equal(6, state.Party.Count);
+        List<PlayFact> refuse7th = runner.Execute("roster-create-overcap Extra7", DeterministicRandom.Shared);
+        Assert.Contains(refuse7th.OfType<RefusedFact>(), r => r.Reason.Contains("6/6", StringComparison.Ordinal));
+        Assert.Equal(6, state.Party.Count);
+
         string diag = string.Join(" ", runner.Execute("view cc-camp:roster_diag", DeterministicRandom.Shared).Select(f => f.Describe()));
-        Assert.Contains("total=3|active=3|names=Starter,Astrid,Leifson", diag, StringComparison.Ordinal);
+        Assert.Contains("total=6|active=6|names=Starter,Astrid,Leifson,Extra4,Extra5,Extra6", diag, StringComparison.Ordinal);
         Assert.Equal("female", state.Party.Single(p => p.Name == "Astrid").Traits["gender"]);
 
         string saved = SaveFile.ToJson(state, set);
         List<ModuleDiagnostic> saveProblems = [];
         CampaignState reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "roster_save.json", set, saveProblems)!;
         Assert.Empty(saveProblems);
-        Assert.Equal(3, reloadedState.Party.Count);
+        Assert.Equal(6, reloadedState.Party.Count);
         Assert.Equal("female", reloadedState.Party.Single(p => p.Name == "Astrid").Traits["gender"]);
     }
 
@@ -733,5 +978,136 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Assert.Equal("Valeria", entry.Name);
         Assert.True(entry.Active);
         Assert.Equal("cc-art:portrait_legacy", entry.PortraitId);
+
+        // 3. R12007-3: Pre-game legacy import carries story_flags into campaign start (BOTH via --party AND via --roster) and survives save/reload!
+        string playLegacyScript = Path.Combine(scratch.Root, "play_legacy.txt");
+        File.WriteAllText(playLegacyScript, "view cc-camp:roster_diag\n");
+        string legacySaveFromParty = Path.Combine(scratch.Root, "legacy_party_save.json");
+        using (StringWriter swParty = new())
+        {
+            int code = TalesCli.Run([
+                "play", "--campaign", campDir, "--modules", scratch.Root,
+                "--party", outCharPath, "--script", playLegacyScript, "--save", legacySaveFromParty,
+            ], swParty, scratch.Root, TalesDomains.Default);
+            Assert.True(code == TalesCli.Ok, swParty.ToString());
+            Assert.Contains("vet=true", swParty.ToString(), StringComparison.Ordinal);
+        }
+
+        List<ModuleDiagnostic> lpProblems = [];
+        CampaignState lpLoaded = SaveFile.Read(File.ReadAllBytes(legacySaveFromParty), legacySaveFromParty, set, lpProblems)!;
+        Assert.Empty(lpProblems);
+        Assert.True(lpLoaded.Variables["imported_veteran"].Boolean);
+
+        string legacySaveFromRoster = Path.Combine(scratch.Root, "legacy_roster_save.json");
+        using (StringWriter swFromRoster = new())
+        {
+            int code = TalesCli.Run([
+                "play", "--campaign", campDir, "--modules", scratch.Root,
+                "--roster", storeDir, "--script", playLegacyScript, "--save", legacySaveFromRoster,
+            ], swFromRoster, scratch.Root, TalesDomains.Default);
+            Assert.True(code == TalesCli.Ok, swFromRoster.ToString());
+            Assert.Contains("vet=true", swFromRoster.ToString(), StringComparison.Ordinal);
+        }
+
+        // 4. R12007-9 & R12007-3 (live campaign manage_roster import_legacy):
+        //    - Passes exact baseline ruleset ID ("cc-rules", NOT "cc-art") to character.import!
+        //    - Refuses unknown/mismatched story_flags cleanly without poisoning state or breaking saves!
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState liveState = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 9);
+        CampaignRunner liveRunner = new(rules, liveState);
+        liveRunner.Begin(DeterministicRandom.Shared);
+        Assert.False(liveState.Variables["imported_veteran"].Boolean);
+
+        string b64 = Convert.ToBase64String(record);
+        List<PlayFact> liveOk = liveRunner.Execute($"roster-import-b64 legacy-432 {b64} active", DeterministicRandom.Shared);
+        Assert.DoesNotContain(liveOk, f => f is RefusedFact);
+        Assert.True(liveState.Variables["imported_veteran"].Boolean);
+        Assert.Contains(liveState.Party, c => c.Name == "Valeria");
+
+        // Unknown story flag on live import is refused cleanly without mutating state:
+        List<PlayFact> liveBadFlag = liveRunner.Execute($"roster-import-b64 legacy-bad-flag {b64} reserve", DeterministicRandom.Shared);
+        Assert.Contains(liveBadFlag.OfType<RefusedFact>(), r => r.Reason.Contains("Unknown campaign variable", StringComparison.Ordinal));
+        Assert.DoesNotContain(liveState.Roster, c => c.Name == "BadFlag");
+
+        List<ModuleDiagnostic> liveSaveProblems = [];
+        CampaignState? reloadedLive = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(liveState, set)), "live_legacy.json", set, liveSaveProblems);
+        Assert.Empty(liveSaveProblems);
+        Assert.NotNull(reloadedLive);
+        Assert.True(reloadedLive!.Variables["imported_veteran"].Boolean);
+    }
+
+    [Fact]
+    public void GameSession_PartyScreenProjectsTraits_RollsWithTraitsPreservingKitPortrait_AndLoadsActiveRoster()
+    {
+        using TempModules scratch = new();
+        (string rulesDir, string artDir, string campDir) = WriteW7LikeCreationFixture(scratch);
+        List<string> containers = new[] { artDir, rulesDir, campDir }
+            .Select(dir => EngineContentTests.Pack(dir, scratch))
+            .ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            session.Refresh();
+            session.Open(Assert.Single(session.Campaigns).Bundle, seed: 1);
+            Assert.Equal(Screen.Party, session.Screen);
+            session.Party.Clear();
+
+            // R12007-4: Party screen projection exposes declared creation.traits!
+            JsonObject beforeRoll = SessionProjection.Build(session);
+            JsonArray? creationTraits = beforeRoll["creation"]?["traits"]?.AsArray();
+            Assert.NotNull(creationTraits);
+            Assert.Contains(creationTraits!, t => t?["id"]?.GetValue<string>() == "gender");
+
+            // Roll via GameCommands ("roll") with traits: { gender: "female" } and NO portrait -> succeeds AND preserves kit portrait!
+            using JsonDocument rollCmd = JsonDocument.Parse("""
+                {
+                  "action": "roll",
+                  "name": "FreyaGame",
+                  "race": "cc-rules:northfolk",
+                  "class": "cc-rules:valkyrie",
+                  "traits": { "gender": "female" }
+                }
+                """);
+            GameCommands.Run(session, engine, rollCmd.RootElement);
+            Assert.Single(session.Party);
+            Assert.Equal("female", session.Party[0].Traits["gender"]);
+            Assert.Equal("cc-art:portrait_valk", session.Party[0].Portrait?.QualifiedId);
+
+            // Party projection shows saved traits in character review!
+            JsonObject afterRoll = SessionProjection.Build(session);
+            Assert.Equal("female", afterRoll["party"]?[0]?["traits"]?["gender"]?.GetValue<string>());
+
+            // R12007-2: Mark persisted stable entries active/reserve, load active roster via GameCommands, and begin campaign!
+            session.Stable.Clear();
+            ModuleSet set = session.Set!;
+            RuleSet rules = set.Rules!;
+            for (int i = 1; i <= 4; i++)
+            {
+                List<ModuleDiagnostic> probs = [];
+                Character ch = CharacterRules.Create(
+                    rules,
+                    Character.StampsOf(set),
+                    new CreationRequest($"Roster{i}", "fighter", "northfolk", Traits: new Dictionary<string, string> { ["gender"] = "male" }),
+                    new DiceRoller(DeterministicRandom.Shared, (ulong)i, "test"),
+                    probs)!;
+                StableEntry entry = CharacterRoster.CreateEntry(set, ch, existing: session.Stable) with { Active = i <= 2 };
+                session.Stable.Add(entry);
+            }
+
+            using JsonDocument loadCmd = JsonDocument.Parse("""{ "action": "stable-load-active" }""");
+            GameCommands.Run(session, engine, loadCmd.RootElement);
+            Assert.Equal(2, session.Party.Count);
+            Assert.Equal("Roster1", session.Party[0].Name);
+            Assert.Equal("Roster2", session.Party[1].Name);
+
+            session.Begin(engine);
+            Assert.Equal(Screen.Play, session.Screen);
+            Assert.Equal(2, session.Runner!.State.Party.Count);
+            Assert.Equal(2, session.Runner.State.Roster.Count);
+        });
     }
 }
