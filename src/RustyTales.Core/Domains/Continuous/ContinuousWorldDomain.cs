@@ -165,8 +165,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         state.Facing = ContinuousAreaConfig.NearestFacing(pose.Yaw);
     }
 
-    /// <summary>Runs one fixed-step Engine spatial step from held/explicit intent.</summary>
-    internal static void StepOnce(
+    /// <summary>Runs one fixed-step Engine spatial step from held/explicit intent. Returns <c>true</c> when uninterrupted, or <c>false</c> if relocation (cross-area or same-area), pit, blocking choice/combat, or campaign end halted movement.</summary>
+    internal static bool StepOnce(
         CampaignRunner runner,
         double forward,
         double strafe,
@@ -185,7 +185,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         Definition area = state.Area;
         if (!ContinuousAreaConfig.IsContinuous(area))
         {
-            return;
+            return false;
         }
 
         ContinuousPoseState pose = StateOf(state.Domains);
@@ -219,7 +219,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 facts.Add(new RefusedFact(moveRefused));
             }
 
-            return;
+            return false;
         }
 
         // Check flight eligibility every step (mirrors PartyMotion: indoor areas forbid flight, guard may expire mid-air).
@@ -347,6 +347,9 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             facts.Add(new ContinuousMovedFact(area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
         }
 
+        // Capture clamped solved endpoint before fall/surface/pipeline events so relocation detection compares against clamped pose.
+        WorldPoint solvedEnd = new(area.QualifiedId, pose.X, pose.Y, pose.Z);
+
         // Trigger fall event if drop exceeded safe_height.
         if (landedFallHeight > 0 && config.Fall is ContinuousFallConfig fall && landedFallHeight > fall.SafeHeight)
         {
@@ -362,267 +365,216 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             }
         }
 
-        // Trigger surface on_enter event when stepping onto a different named surface.
-        if (!string.Equals(previousSurface, resolvedSurface?.Id, StringComparison.Ordinal) && previousSurface is not null)
-        {
-            pose.SurfaceStayElapsedMs.Remove(previousSurface);
-        }
-
-        if (resolvedSurface is not null
-            && !string.Equals(previousSurface, resolvedSurface.Id, StringComparison.Ordinal)
-            && resolvedSurface.OnEnterEventPath is not null
-            && runner.Rules.References.TryGetValue((area, resolvedSurface.OnEnterEventPath), out Definition? surfaceEvent))
-        {
-            runner.Chain.Run(surfaceEvent, dice, facts);
-        }
-
         long stepMsLong = Math.Max(1, (long)Math.Round(stepSeconds * 1000.0));
-        if (runner.State.Area == area
-            && !runner.State.Ended
-            && resolvedSurface is not null
-            && resolvedSurface.OnStayEventPath is not null
-            && resolvedSurface.StayIntervalMs > 0
-            && runner.Rules.References.TryGetValue((area, resolvedSurface.OnStayEventPath), out Definition? stayEvent))
-        {
-            long elapsed = pose.SurfaceStayElapsedMs.GetValueOrDefault(resolvedSurface.Id) + stepMsLong;
-            while (elapsed >= resolvedSurface.StayIntervalMs && runner.State.Area == area && !runner.State.Ended)
-            {
-                elapsed -= resolvedSurface.StayIntervalMs;
-                runner.Chain.Run(stayEvent, dice, facts);
-            }
-
-            pose.SurfaceStayElapsedMs[resolvedSurface.Id] = elapsed;
-        }
-
-        // Feed committed horizontal continuous movement through the shared ordered movement pipeline.
-        // Idle waiting, turning/pitching in place, jumping in place, and pushing against walls
-        // produce zero horizontal post-collision displacement and never accrue travel steps.
-        double horizDx = pose.X - before.X;
-        double horizDy = pose.Y - before.Y;
+        double horizDx = solvedEnd.X - before.X;
+        double horizDy = solvedEnd.Y - before.Y;
         double horizDist = Math.Sqrt((horizDx * horizDx) + (horizDy * horizDy));
         bool movedHorizontally = horizDist > 1e-6;
-        bool interrupted = runner.State.Area != area || runner.State.Ended || runner.IsAwaitingInput();
+        bool interrupted = RelocatedFrom(runner, area, pose, solvedEnd.X, solvedEnd.Y, solvedEnd.Z)
+            || runner.State.Ended
+            || runner.IsAwaitingInput();
 
         if (!movedHorizontally)
         {
             if (!interrupted)
             {
-                PlaceMeshDomain.EvaluateTriggers(runner, area, pose.Pose, dice, facts, stepMsLong);
+                interrupted = ApplySurfaceEvents(runner, area, pose, previousSurface, resolvedSurface, stepMsLong, solvedEnd.X, solvedEnd.Y, solvedEnd.Z, dice, facts);
             }
 
-            if (runner.State.Area == area && !runner.State.Ended && !runner.IsAwaitingInput())
+            if (!interrupted)
+            {
+                PlaceMeshDomain.EvaluateTriggers(runner, area, pose.Pose, dice, facts, stepMsLong);
+                interrupted = RelocatedFrom(runner, area, pose, solvedEnd.X, solvedEnd.Y, solvedEnd.Z)
+                    || runner.State.Ended
+                    || runner.IsAwaitingInput();
+            }
+
+            if (!interrupted)
             {
                 AutomapDomain.SweepExplored(runner);
                 WorldInteraction.ScanPassiveSecrets(runner, dice, facts);
                 WorldInteraction.ScanAutoPickups(runner, dice, facts);
+                interrupted = RelocatedFrom(runner, area, pose, solvedEnd.X, solvedEnd.Y, solvedEnd.Z)
+                    || runner.State.Ended
+                    || runner.IsAwaitingInput();
             }
         }
         else
         {
-            List<(int X, int Y)> crossedCells = GridExploration.TraceCrossedCells(before.X, before.Y, pose.X, pose.Y);
-            List<(int X, int Y)> visitedCells = [];
-            WorldPoint reachedPoint = new(area.QualifiedId, pose.X, pose.Y, pose.Z);
+            double x0 = before.X;
+            double y0 = before.Y;
+            double z0 = before.Z;
+            double x1 = solvedEnd.X;
+            double y1 = solvedEnd.Y;
+            double z1 = solvedEnd.Z;
+            double dx = x1 - x0;
+            double dy = y1 - y0;
+            double dz = z1 - z0;
+            double initialProgress = pose.StepDistanceProgress;
+            double stepDist = config.StepDistance > 0 && double.IsFinite(config.StepDistance) ? config.StepDistance : 1.0;
+            bool distanceMode = string.Equals(config.StepMode, "distance", StringComparison.Ordinal);
+            bool cellMode = string.Equals(config.StepMode, "cell", StringComparison.Ordinal);
             int endCellX = state.X;
             int endCellY = state.Y;
+
+            List<(int X, int Y)> visitedCells = [];
             int executedSteps = 0;
+            double reachedT = 0.0;
+            WorldPoint reachedPoint = before;
 
             if (!interrupted)
             {
-                double stepDist = Math.Max(0.05, config.StepDistance);
-                bool distanceMode = string.Equals(config.StepMode, "distance", StringComparison.Ordinal);
-                double totalProgress = distanceMode ? pose.StepDistanceProgress + horizDist : 0.0;
-                int stepsToRun = config.StepMode switch
+                List<SegmentEvent> events = [];
+                foreach ((double cellT, int cx, int cy) in GridExploration.TraceCrossedCellsWithT(x0, y0, x1, y1))
                 {
-                    "none" => 0,
-                    "cell" => crossedCells.Count,
-                    _ => (int)Math.Floor((totalProgress + 1e-9) / stepDist),
-                };
+                    events.Add(new SegmentEvent(cellT, SegmentEventKind.CellCross, cx, cy));
+                }
 
-                if (stepsToRun == 0)
+                if (distanceMode)
                 {
-                    if (distanceMode)
+                    double totalProgress = initialProgress + horizDist;
+                    int totalThresholds = (int)Math.Floor((totalProgress + 1e-9) / stepDist);
+                    for (int k = 1; k <= totalThresholds; k++)
                     {
-                        pose.StepDistanceProgress = totalProgress;
+                        double thresholdT = Math.Clamp(((k * stepDist) - initialProgress) / horizDist, 0.0, 1.0);
+                        events.Add(new SegmentEvent(thresholdT, SegmentEventKind.DistanceStep, 0, 0));
+                    }
+                }
+
+                foreach (double trigT in PlaceMeshDomain.FindTriggerEntryParameters(runner, area, before, solvedEnd, config.BodyHeight, config.BoundsMin, config.BoundsMax))
+                {
+                    events.Add(new SegmentEvent(trigT, SegmentEventKind.TriggerEntry, 0, 0));
+                }
+
+                events.Add(new SegmentEvent(1.0, SegmentEventKind.SegmentEnd, endCellX, endCellY));
+                events.Sort(static (a, b) =>
+                {
+                    int cmp = a.T.CompareTo(b.T);
+                    return cmp != 0 ? cmp : ((int)a.Kind).CompareTo((int)b.Kind);
+                });
+
+                int currentCellX = (int)Math.Floor(x0);
+                int currentCellY = (int)Math.Floor(y0);
+                double prevT = 0.0;
+                WorldPoint prevPoint = before;
+                int idx = 0;
+                while (idx < events.Count)
+                {
+                    double stopT = events[idx].T;
+                    bool hasCellCross = false;
+                    int crossX = currentCellX;
+                    int crossY = currentCellY;
+                    bool hasDistanceStep = false;
+                    bool isSegmentEnd = false;
+
+                    // Merge co-located events at the same parametric T (within 1e-9), keeping distinct CellCross and DistanceStep passes separate.
+                    while (idx < events.Count && Math.Abs(events[idx].T - stopT) <= 1e-9)
+                    {
+                        SegmentEvent ev = events[idx];
+                        if (ev.Kind == SegmentEventKind.CellCross)
+                        {
+                            if (hasCellCross)
+                            {
+                                break;
+                            }
+
+                            hasCellCross = true;
+                            crossX = ev.CellX;
+                            crossY = ev.CellY;
+                        }
+                        else if (ev.Kind == SegmentEventKind.DistanceStep)
+                        {
+                            if (hasDistanceStep)
+                            {
+                                break;
+                            }
+
+                            hasDistanceStep = true;
+                        }
+                        else if (ev.Kind == SegmentEventKind.SegmentEnd)
+                        {
+                            isSegmentEnd = true;
+                        }
+
+                        idx++;
                     }
 
-                    if (crossedCells.Count <= 1)
-                    {
-                        if (crossedCells.Count == 1)
-                        {
-                            visitedCells.Add(crossedCells[0]);
-                        }
+                    double segX = isSegmentEnd ? x1 : x0 + (stopT * dx);
+                    double segY = isSegmentEnd ? y1 : y0 + (stopT * dy);
+                    double segZ = isSegmentEnd ? z1 : z0 + (stopT * dz);
+                    pose.X = segX;
+                    pose.Y = segY;
+                    pose.Z = segZ;
 
-                        CommittedMovement partial = new()
-                        {
-                            Mover = "party",
-                            Cause = "continuous",
-                            AreaId = area.QualifiedId,
-                            Start = before,
-                            End = reachedPoint,
-                            CrossedCells = crossedCells,
-                            Distance = horizDist,
-                            Continuous = true,
-                            HasTravelStep = false,
-                            EnteredNewCell = crossedCells.Count > 0,
-                            StepMs = stepMsLong,
-                        };
-                        if (!GridExploration.RunMovementPipeline(runner, partial, dice, facts))
-                        {
-                            interrupted = true;
-                        }
+                    IReadOnlyList<(int X, int Y)> passCrossed;
+                    if (hasCellCross)
+                    {
+                        currentCellX = crossX;
+                        currentCellY = crossY;
+                        visitedCells.Add((crossX, crossY));
+                        passCrossed = [(crossX, crossY)];
                     }
                     else
                     {
-                        for (int ci = 0; ci < crossedCells.Count; ci++)
-                        {
-                            (int cx, int cy) = crossedCells[ci];
-                            state.X = cx;
-                            state.Y = cy;
-                            visitedCells.Add((cx, cy));
-                            CommittedMovement cellPass = new()
-                            {
-                                Mover = "party",
-                                Cause = "continuous",
-                                AreaId = area.QualifiedId,
-                                Start = before,
-                                End = reachedPoint,
-                                CrossedCells = [(cx, cy)],
-                                Distance = ci == 0 ? horizDist : 0.0,
-                                Continuous = true,
-                                HasTravelStep = false,
-                                EnteredNewCell = true,
-                                StepMs = ci == 0 ? stepMsLong : 0,
-                            };
-                            if (!GridExploration.RunMovementPipeline(runner, cellPass, dice, facts))
-                            {
-                                interrupted = true;
-                                if (state.Area == area && state.X == cx && state.Y == cy && (cx != endCellX || cy != endCellY))
-                                {
-                                    pose.X = cx + 0.5;
-                                    pose.Y = cy + 0.5;
-                                    reachedPoint = new(area.QualifiedId, pose.X, pose.Y, pose.Z);
-                                }
-
-                                break;
-                            }
-                        }
-
-                        if (!interrupted && state.Area == area)
-                        {
-                            state.X = endCellX;
-                            state.Y = endCellY;
-                        }
+                        passCrossed = [];
                     }
-                }
-                else
-                {
-                    for (int s = 0; s < stepsToRun; s++)
-                    {
-                        bool enteredCellOnStep;
-                        IReadOnlyList<(int X, int Y)> stepCrossed;
-                        int stepCellX = endCellX;
-                        int stepCellY = endCellY;
-                        if (s < crossedCells.Count)
-                        {
-                            (stepCellX, stepCellY) = crossedCells[s];
-                            state.X = stepCellX;
-                            state.Y = stepCellY;
-                            enteredCellOnStep = true;
-                            stepCrossed = [(stepCellX, stepCellY)];
-                            visitedCells.Add((stepCellX, stepCellY));
-                        }
-                        else
-                        {
-                            state.X = endCellX;
-                            state.Y = endCellY;
-                            enteredCellOnStep = false;
-                            stepCrossed = [];
-                        }
 
+                    state.X = currentCellX;
+                    state.Y = currentCellY;
+                    ContinuousSurfaceRule? stopSurface = config.ClassifySurface(segX, segY, segZ, result.SurfaceId);
+                    pose.SurfaceId = stopSurface?.Id ?? result.SurfaceId;
+
+                    bool hasTravelStep = hasDistanceStep || (cellMode && hasCellCross);
+                    if (hasTravelStep)
+                    {
                         state.ElapsedSteps++;
                         executedSteps++;
-                        CommittedMovement stepMove = new()
-                        {
-                            Mover = "party",
-                            Cause = "continuous",
-                            AreaId = area.QualifiedId,
-                            Start = before,
-                            End = reachedPoint,
-                            CrossedCells = stepCrossed,
-                            Distance = distanceMode ? stepDist : horizDist / stepsToRun,
-                            Continuous = true,
-                            HasTravelStep = true,
-                            EnteredNewCell = enteredCellOnStep,
-                            StepMs = s == 0 ? stepMsLong : 0,
-                        };
-                        if (!GridExploration.RunMovementPipeline(runner, stepMove, dice, facts))
-                        {
-                            interrupted = true;
-                            if (distanceMode && state.Area == area)
-                            {
-                                pose.StepDistanceProgress = 0.0;
-                            }
-
-                            if (state.Area == area && state.X == stepCellX && state.Y == stepCellY && (stepCellX != endCellX || stepCellY != endCellY))
-                            {
-                                pose.X = stepCellX + 0.5;
-                                pose.Y = stepCellY + 0.5;
-                                reachedPoint = new(area.QualifiedId, pose.X, pose.Y, pose.Z);
-                            }
-
-                            break;
-                        }
                     }
 
-                    if (!interrupted && distanceMode && state.Area == area)
+                    if (distanceMode)
                     {
-                        double remainder = totalProgress - (stepsToRun * stepDist);
-                        pose.StepDistanceProgress = remainder < 1e-9 ? 0.0 : remainder;
+                        double prefixProgress = (initialProgress + (stopT * horizDist)) - (executedSteps * stepDist);
+                        pose.StepDistanceProgress = prefixProgress < 1e-12 ? 0.0 : prefixProgress;
                     }
 
-                    // If more integer cells were crossed than discrete travel steps, process remaining crossed cells in order without extra travel steps.
-                    if (!interrupted && crossedCells.Count > stepsToRun && state.Area == area)
+                    WorldPoint stopPoint = new(area.QualifiedId, segX, segY, segZ);
+                    double deltaDist = Math.Max(0.0, (stopT - prevT) * horizDist);
+                    CommittedMovement stopMove = new()
                     {
-                        for (int ci = stepsToRun; ci < crossedCells.Count; ci++)
-                        {
-                            (int cx, int cy) = crossedCells[ci];
-                            state.X = cx;
-                            state.Y = cy;
-                            visitedCells.Add((cx, cy));
-                            CommittedMovement extraCell = new()
-                            {
-                                Mover = "party",
-                                Cause = "continuous",
-                                AreaId = area.QualifiedId,
-                                Start = before,
-                                End = reachedPoint,
-                                CrossedCells = [(cx, cy)],
-                                Distance = 0.0,
-                                Continuous = true,
-                                HasTravelStep = false,
-                                EnteredNewCell = true,
-                                StepMs = 0,
-                            };
-                            if (!GridExploration.RunMovementPipeline(runner, extraCell, dice, facts))
-                            {
-                                interrupted = true;
-                                if (state.Area == area && state.X == cx && state.Y == cy && (cx != endCellX || cy != endCellY))
-                                {
-                                    pose.X = cx + 0.5;
-                                    pose.Y = cy + 0.5;
-                                    reachedPoint = new(area.QualifiedId, pose.X, pose.Y, pose.Z);
-                                }
+                        Mover = "party",
+                        Cause = "continuous",
+                        AreaId = area.QualifiedId,
+                        Start = prevPoint,
+                        End = stopPoint,
+                        CrossedCells = passCrossed,
+                        Distance = deltaDist,
+                        Continuous = true,
+                        HasTravelStep = hasTravelStep,
+                        EnteredNewCell = hasCellCross,
+                        StepMs = isSegmentEnd ? stepMsLong : 0,
+                    };
 
-                                break;
-                            }
-                        }
-                    }
-
-                    if (!interrupted && state.Area == area)
+                    reachedT = stopT;
+                    reachedPoint = stopPoint;
+                    bool ok = GridExploration.RunMovementPipeline(runner, stopMove, dice, facts);
+                    if (!ok)
                     {
-                        state.X = endCellX;
-                        state.Y = endCellY;
+                        interrupted = true;
+                        break;
                     }
+
+                    prevT = stopT;
+                    prevPoint = stopPoint;
+                }
+
+                if (!interrupted && runner.State.Area == area)
+                {
+                    pose.X = x1;
+                    pose.Y = y1;
+                    pose.Z = z1;
+                    SyncGridPosition(state, area, pose);
+                    pose.SurfaceId = resolvedSurface?.Id;
+                    interrupted = ApplySurfaceEvents(runner, area, pose, previousSurface, resolvedSurface, stepMsLong, x1, y1, z1, dice, facts);
                 }
             }
 
@@ -634,7 +586,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 Start = before,
                 End = reachedPoint,
                 CrossedCells = visitedCells,
-                Distance = horizDist,
+                Distance = reachedT * horizDist,
                 Continuous = true,
                 HasTravelStep = executedSteps > 0,
                 EnteredNewCell = visitedCells.Count > 0,
@@ -648,6 +600,84 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         {
             Tactics.TacticsPacing.SpendMovement(runner, (long)Math.Round(stepSeconds * 1000.0), dice, facts);
         }
+
+        return !interrupted;
+    }
+
+    private enum SegmentEventKind
+    {
+        CellCross = 0,
+        TriggerEntry = 1,
+        DistanceStep = 2,
+        SegmentEnd = 3,
+    }
+
+    private readonly record struct SegmentEvent(double T, SegmentEventKind Kind, int CellX, int CellY);
+
+    private static bool RelocatedFrom(CampaignRunner runner, Definition area, ContinuousPoseState pose, double x, double y, double z)
+    {
+        return runner.State.Area != area
+            || !pose.Active
+            || pose.Area != area
+            || Math.Abs(pose.X - x) > 1e-4
+            || Math.Abs(pose.Y - y) > 1e-4
+            || Math.Abs(pose.Z - z) > 1e-4;
+    }
+
+    private static bool ApplySurfaceEvents(
+        CampaignRunner runner,
+        Definition area,
+        ContinuousPoseState pose,
+        string? previousSurface,
+        ContinuousSurfaceRule? resolvedSurface,
+        long stepMsLong,
+        double expectedX,
+        double expectedY,
+        double expectedZ,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        if (!string.Equals(previousSurface, resolvedSurface?.Id, StringComparison.Ordinal) && previousSurface is not null)
+        {
+            pose.SurfaceStayElapsedMs.Remove(previousSurface);
+        }
+
+        if (resolvedSurface is not null
+            && !string.Equals(previousSurface, resolvedSurface.Id, StringComparison.Ordinal)
+            && resolvedSurface.OnEnterEventPath is not null
+            && runner.Rules.References.TryGetValue((area, resolvedSurface.OnEnterEventPath), out Definition? surfaceEvent))
+        {
+            runner.Chain.Run(surfaceEvent, dice, facts);
+            if (RelocatedFrom(runner, area, pose, expectedX, expectedY, expectedZ) || runner.State.Ended || runner.IsAwaitingInput())
+            {
+                return true;
+            }
+        }
+
+        if (runner.State.Area == area
+            && !runner.State.Ended
+            && !runner.IsAwaitingInput()
+            && resolvedSurface is not null
+            && resolvedSurface.OnStayEventPath is not null
+            && resolvedSurface.StayIntervalMs > 0
+            && runner.Rules.References.TryGetValue((area, resolvedSurface.OnStayEventPath), out Definition? stayEvent))
+        {
+            long elapsed = pose.SurfaceStayElapsedMs.GetValueOrDefault(resolvedSurface.Id) + stepMsLong;
+            while (elapsed >= resolvedSurface.StayIntervalMs && runner.State.Area == area && !runner.State.Ended && !runner.IsAwaitingInput())
+            {
+                elapsed -= resolvedSurface.StayIntervalMs;
+                runner.Chain.Run(stayEvent, dice, facts);
+                if (RelocatedFrom(runner, area, pose, expectedX, expectedY, expectedZ) || runner.State.Ended || runner.IsAwaitingInput())
+                {
+                    pose.SurfaceStayElapsedMs.Remove(resolvedSurface.Id);
+                    return true;
+                }
+            }
+
+            pose.SurfaceStayElapsedMs[resolvedSurface.Id] = elapsed;
+        }
+
+        return false;
     }
 
     private static void TickIdleHazardsAndPickups(
@@ -1029,8 +1059,10 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                     break;
                 }
 
-                StepOnce(runner, forward, strafe, 0, 0, vertical, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: i == steps - 1);
-                if (runner.State.Area != startArea || runner.State.Ended || runner.IsAwaitingInput())
+                if (!StepOnce(runner, forward, strafe, 0, 0, vertical, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: i == steps - 1)
+                    || runner.State.Area != startArea
+                    || runner.State.Ended
+                    || runner.IsAwaitingInput())
                 {
                     break;
                 }
@@ -1316,8 +1348,10 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             Definition startArea = runner.State.Area;
             for (int i = 0; i < steps; i++)
             {
-                StepOnce(runner, 0, 0, 0, 0, vertical, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: i == steps - 1);
-                if (runner.State.Area != startArea || runner.State.Ended || runner.IsAwaitingInput())
+                if (!StepOnce(runner, 0, 0, 0, 0, vertical, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: i == steps - 1)
+                    || runner.State.Area != startArea
+                    || runner.State.Ended
+                    || runner.IsAwaitingInput())
                 {
                     break;
                 }
@@ -1404,8 +1438,10 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 double vertical = payload.Z is double tz && pose.Flying ? Math.Sign(tz - pose.Z) : 0.0;
 
                 pose.Yaw = targetYaw;
-                StepOnce(runner, 1.0, 0.0, 0, 0, vertical, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: false);
-                if (runner.State.Area != area || runner.State.Ended || runner.IsAwaitingInput())
+                if (!StepOnce(runner, 1.0, 0.0, 0, 0, vertical, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: false)
+                    || runner.State.Area != area
+                    || runner.State.Ended
+                    || runner.IsAwaitingInput())
                 {
                     return;
                 }
@@ -1631,8 +1667,10 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             double dt = i == steps - 1
                 ? Math.Max(0.01, totalSeconds - (i * stepSeconds))
                 : stepSeconds;
-            StepOnce(runner, forward, strafe, 0, 0, 0, false, false, dt, dice, facts, emitMovedFact: false);
-            if (runner.State.Area != startArea || runner.State.Ended || runner.IsAwaitingInput())
+            if (!StepOnce(runner, forward, strafe, 0, 0, 0, false, false, dt, dice, facts, emitMovedFact: false)
+                || runner.State.Area != startArea
+                || runner.State.Ended
+                || runner.IsAwaitingInput())
             {
                 return;
             }

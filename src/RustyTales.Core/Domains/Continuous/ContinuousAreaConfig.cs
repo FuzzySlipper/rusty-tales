@@ -437,7 +437,8 @@ public sealed record ContinuousAreaConfig(
         string? fpsViewmodel = cont.TryGetProperty("fps_viewmodel", out JsonElement fvmEl) && fvmEl.ValueKind == JsonValueKind.String
             ? fvmEl.GetString()
             : null;
-        double stepDistance = Math.Max(0.05, DoubleOr(cont, "step_distance", 1.0));
+        double rawStepDistance = DoubleOr(cont, "step_distance", 1.0);
+        double stepDistance = rawStepDistance > 0 && double.IsFinite(rawStepDistance) ? rawStepDistance : 1.0;
         string stepMode = cont.TryGetProperty("step_mode", out JsonElement smEl) && smEl.ValueKind == JsonValueKind.String
             ? smEl.GetString()!
             : "distance";

@@ -295,16 +295,23 @@ public sealed class GridExploration(CampaignRunner runner)
         }
 
         facts.Add(new MovedFact(x, y, State.Facing));
-        CompleteMovementStep(dice, facts, startX, startY, cause);
-        return true;
+        return CompleteMovementStep(dice, facts, startX, startY, cause);
     }
 
-    internal void CompleteMovementStep(DiceRoller dice, List<PlayFact> facts, int? fromX = null, int? fromY = null, string cause = "walk")
+    internal bool CompleteMovementStep(
+        DiceRoller dice,
+        List<PlayFact> facts,
+        int? fromX = null,
+        int? fromY = null,
+        string cause = "walk",
+        string? sourceAreaId = null)
     {
-        Definition area = State.Area;
+        Definition destArea = State.Area;
+        string startAreaId = sourceAreaId ?? destArea.QualifiedId;
         int sx = fromX ?? State.X;
         int sy = fromY ?? State.Y;
-        IReadOnlyList<(int X, int Y)> crossed = sx != State.X || sy != State.Y || string.Equals(cause, "sector_exit", StringComparison.Ordinal)
+        bool crossedArea = !string.Equals(startAreaId, destArea.QualifiedId, StringComparison.Ordinal);
+        IReadOnlyList<(int X, int Y)> crossed = crossedArea || sx != State.X || sy != State.Y
             ? [(State.X, State.Y)]
             : [];
         double dist = crossed.Count > 0 ? 1.0 : 0.0;
@@ -312,9 +319,9 @@ public sealed class GridExploration(CampaignRunner runner)
         {
             Mover = "party",
             Cause = cause,
-            AreaId = area.QualifiedId,
-            Start = new WorldPoint(area.QualifiedId, sx, sy, 0.0),
-            End = new WorldPoint(area.QualifiedId, State.X, State.Y, 0.0),
+            AreaId = startAreaId,
+            Start = new WorldPoint(startAreaId, sx, sy, 0.0),
+            End = new WorldPoint(destArea.QualifiedId, State.X, State.Y, 0.0),
             CrossedCells = crossed,
             Distance = dist,
             Continuous = false,
@@ -322,8 +329,9 @@ public sealed class GridExploration(CampaignRunner runner)
             EnteredNewCell = true,
             StepMs = 0,
         };
-        RunMovementPipeline(runner, move, dice, facts);
+        bool ok = RunMovementPipeline(runner, move, dice, facts);
         RaiseMovementCommitted(runner, move, completedSteps: 1, dice, facts);
+        return ok;
     }
 
     /// <summary>
@@ -438,8 +446,8 @@ public sealed class GridExploration(CampaignRunner runner)
         RaiseMovementCommitted(runner, move, completedSteps: 0, dice, facts);
     }
 
-    /// <summary>Traces integer cells entered along a continuous 2D segment in exact traversal order (excluding the starting cell).</summary>
-    internal static List<(int X, int Y)> TraceCrossedCells(double x0, double y0, double x1, double y1)
+    /// <summary>Traces integer cells entered along a continuous 2D segment in exact traversal order (excluding the starting cell), paired with each cell's parametric entry fraction <c>T</c> in <c>[0, 1]</c>.</summary>
+    internal static List<(double T, int X, int Y)> TraceCrossedCellsWithT(double x0, double y0, double x1, double y1)
     {
         int cx = (int)Math.Floor(x0);
         int cy = (int)Math.Floor(y0);
@@ -461,31 +469,39 @@ public sealed class GridExploration(CampaignRunner runner)
         double tMaxX = stepX != 0 && Math.Abs(dx) > 1e-12 ? (nextBoundaryX - x0) / dx : double.PositiveInfinity;
         double tMaxY = stepY != 0 && Math.Abs(dy) > 1e-12 ? (nextBoundaryY - y0) / dy : double.PositiveInfinity;
 
-        List<(int X, int Y)> cells = [];
+        List<(double T, int X, int Y)> cells = [];
         int maxIter = Math.Abs(ex - cx) + Math.Abs(ey - cy) + 2;
         for (int i = 0; i < maxIter && (cx != ex || cy != ey); i++)
         {
+            double entryT;
             if (tMaxX <= tMaxY && cx != ex)
             {
+                entryT = tMaxX;
                 cx += stepX;
                 tMaxX += tDeltaX;
             }
             else if (cy != ey)
             {
+                entryT = tMaxY;
                 cy += stepY;
                 tMaxY += tDeltaY;
             }
             else
             {
+                entryT = tMaxX;
                 cx += stepX;
                 tMaxX += tDeltaX;
             }
 
-            cells.Add((cx, cy));
+            cells.Add((Math.Clamp(entryT, 0.0, 1.0), cx, cy));
         }
 
         return cells;
     }
+
+    /// <summary>Traces integer cells entered along a continuous 2D segment in exact traversal order (excluding the starting cell).</summary>
+    internal static List<(int X, int Y)> TraceCrossedCells(double x0, double y0, double x1, double y1)
+        => TraceCrossedCellsWithT(x0, y0, x1, y1).Select(c => (c.X, c.Y)).ToList();
 
     internal bool IsTilemapCellConditional(Definition area, int x, int y)
     {

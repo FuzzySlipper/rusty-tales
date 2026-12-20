@@ -406,7 +406,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         domain.Fact("travel", "The party completed a costed area transition.");
         domain.MovementStep(new MovementStep(MovementPhase.Triggers, "place_mesh.triggers", static (context, move) =>
         {
-            if (!move.Continuous || !move.IsParty || move.StepMs <= 0)
+            if (!move.Continuous || !move.IsParty)
             {
                 return MovementOutcome.Continue;
             }
@@ -867,6 +867,9 @@ public sealed class PlaceMeshDomain : ITalesDomain
         SpatialVec3 bMax = contConfig?.BoundsMax ?? mesh.BoundsMax;
 
         PlaceMeshAreaState areaState = StateOf(runner.State.Domains).Area(area.QualifiedId);
+        WorldPoint startPoint = pose.Point;
+        int startCellX = runner.State.X;
+        int startCellY = runner.State.Y;
         bool firedAny = false;
 
         foreach (PlaceTriggerDef trigger in mesh.Triggers)
@@ -876,7 +879,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
                 continue;
             }
 
-            bool inside = IsInsideTrigger(trigger, pose.Point, bodyHeight, bMin, bMax);
+            bool inside = IsInsideTrigger(trigger, startPoint, bodyHeight, bMin, bMax);
             bool wasInside = areaState.InsideTriggers.Contains(trigger.Id);
             if (!inside)
             {
@@ -899,6 +902,12 @@ public sealed class PlaceMeshDomain : ITalesDomain
                         elapsed -= trigger.StayIntervalMs;
                         runner.Chain.Run(stayEvt, dice, facts);
                         firedAny = true;
+                        if (TriggerRelocated(runner, area, startPoint, startCellX, startCellY))
+                        {
+                            areaState.InsideTriggers.Clear();
+                            areaState.TriggerStayElapsedMs.Remove(trigger.Id);
+                            return true;
+                        }
                     }
 
                     areaState.TriggerStayElapsedMs[trigger.Id] = elapsed;
@@ -933,9 +942,10 @@ public sealed class PlaceMeshDomain : ITalesDomain
             {
                 firedAny = true;
                 runner.Chain.Run(evt, dice, facts);
-                if (runner.State.Area != area || runner.State.Ended || runner.IsAwaitingInput())
+                bool relocated = TriggerRelocated(runner, area, startPoint, startCellX, startCellY);
+                if (relocated || runner.State.Ended || runner.IsAwaitingInput())
                 {
-                    if (runner.State.Area != area)
+                    if (relocated)
                     {
                         areaState.InsideTriggers.Clear();
                     }
@@ -946,6 +956,144 @@ public sealed class PlaceMeshDomain : ITalesDomain
         }
 
         return firedAny;
+    }
+
+    /// <summary>
+    /// Computes parametric entry fractions <c>T</c> in <c>[0, 1]</c> along the continuous segment
+    /// <paramref name="start"/> → <paramref name="end"/> where the body enters any eligible
+    /// <c>place_mesh.triggers</c> volume (including thin volumes crossed mid-segment).
+    /// </summary>
+    internal static List<double> FindTriggerEntryParameters(
+        CampaignRunner runner,
+        Definition area,
+        WorldPoint start,
+        WorldPoint end,
+        double bodyHeight,
+        SpatialVec3 boundsMin,
+        SpatialVec3 boundsMax)
+    {
+        List<double> hits = [];
+        if (!HasPlaceMesh(area))
+        {
+            return hits;
+        }
+
+        CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
+        if (mesh.Triggers.Count == 0)
+        {
+            return hits;
+        }
+
+        PlaceMeshAreaState areaState = StateOf(runner.State.Domains).Area(area.QualifiedId);
+        double dx = end.X - start.X;
+        double dy = end.Y - start.Y;
+        double dz = end.Z - start.Z;
+
+        foreach (PlaceTriggerDef trigger in mesh.Triggers)
+        {
+            if (trigger.Once && areaState.FiredTriggers.Contains(trigger.Id))
+            {
+                continue;
+            }
+
+            if (areaState.InsideTriggers.Contains(trigger.Id))
+            {
+                continue;
+            }
+
+            if (TryIntersectTriggerSegment(trigger, start, dx, dy, dz, bodyHeight, boundsMin, boundsMax, out double tEnter))
+            {
+                hits.Add(tEnter);
+            }
+        }
+
+        return hits;
+    }
+
+    private static bool TriggerRelocated(CampaignRunner runner, Definition area, WorldPoint startPoint, int startCellX, int startCellY)
+    {
+        if (runner.State.Area != area)
+        {
+            return true;
+        }
+
+        if (runner.State.X != startCellX || runner.State.Y != startCellY)
+        {
+            return true;
+        }
+
+        return ContinuousWorldDomain.Find(runner.State.Domains) is { Active: true } livePose
+            && (Math.Abs(livePose.X - startPoint.X) > 1e-4
+                || Math.Abs(livePose.Y - startPoint.Y) > 1e-4
+                || Math.Abs(livePose.Z - startPoint.Z) > 1e-4);
+    }
+
+    private static bool TryIntersectTriggerSegment(
+        PlaceTriggerDef trigger,
+        WorldPoint start,
+        double dx,
+        double dy,
+        double dz,
+        double bodyHeight,
+        SpatialVec3 boundsMin,
+        SpatialVec3 boundsMax,
+        out double tSample)
+    {
+        tSample = 0.0;
+        double tMin = 0.0;
+        double tMax = 1.0;
+
+        if (string.Equals(trigger.Kind, "border", StringComparison.Ordinal))
+        {
+            double m = Math.Max(0.05, trigger.BorderMargin);
+            bool ok = trigger.BorderEdge switch
+            {
+                Facing.North => ClipSlab(start.Y, dy, double.NegativeInfinity, boundsMin.Y + m, ref tMin, ref tMax),
+                Facing.South => ClipSlab(start.Y, dy, boundsMax.Y - m, double.PositiveInfinity, ref tMin, ref tMax),
+                Facing.West => ClipSlab(start.X, dx, double.NegativeInfinity, boundsMin.X + m, ref tMin, ref tMax),
+                Facing.East => ClipSlab(start.X, dx, boundsMax.X - m, double.PositiveInfinity, ref tMin, ref tMax),
+                _ => false,
+            };
+            if (!ok)
+            {
+                return false;
+            }
+        }
+        else if (trigger.MinTales is SpatialVec3 min && trigger.MaxTales is SpatialVec3 max)
+        {
+            if (!ClipSlab(start.X, dx, min.X, max.X, ref tMin, ref tMax)
+                || !ClipSlab(start.Y, dy, min.Y, max.Y, ref tMin, ref tMax)
+                || !ClipSlab(start.Z, dz, min.Z - bodyHeight, max.Z, ref tMin, ref tMax))
+            {
+                return false;
+            }
+        }
+        else
+        {
+            return false;
+        }
+
+        tSample = tMax > tMin
+            ? Math.Min(tMax, tMin + Math.Min(1e-4, (tMax - tMin) * 0.5))
+            : tMin;
+        return tSample >= 0.0 && tSample <= 1.0;
+    }
+
+    private static bool ClipSlab(double p0, double dp, double min, double max, ref double tMin, ref double tMax)
+    {
+        if (Math.Abs(dp) < 1e-12)
+        {
+            return p0 >= min && p0 <= max;
+        }
+
+        double inv = 1.0 / dp;
+        double a = double.IsNegativeInfinity(min) ? (dp > 0 ? double.NegativeInfinity : double.PositiveInfinity) : (min - p0) * inv;
+        double b = double.IsPositiveInfinity(max) ? (dp > 0 ? double.PositiveInfinity : double.NegativeInfinity) : (max - p0) * inv;
+        double lo = Math.Min(a, b);
+        double hi = Math.Max(a, b);
+        tMin = Math.Max(tMin, lo);
+        tMax = Math.Min(tMax, hi);
+        return tMin <= tMax;
     }
 
     internal static bool ExecuteTravel(

@@ -462,6 +462,9 @@ public sealed class Interactions(CampaignRunner runner)
             return true;
         }
 
+        string sourceAreaId = area.QualifiedId;
+        int sourceX = State.X;
+        int sourceY = State.Y;
         State.Area = targetArea;
         State.X = destX;
         State.Y = destY;
@@ -480,7 +483,7 @@ public sealed class Interactions(CampaignRunner runner)
         facts.Add(new ArrivedFact(targetArea.Name, destX, destY, State.Facing));
         runner.SyncTactics(dice, facts);
         runner.RaiseAreaEntered(area.QualifiedId, targetEntryName, dice, facts);
-        runner.Grid.CompleteMovementStep(dice, facts, destX, destY, cause: "sector_exit");
+        runner.Grid.CompleteMovementStep(dice, facts, sourceX, sourceY, cause: "sector_exit", sourceAreaId: sourceAreaId);
         return true;
     }
 }

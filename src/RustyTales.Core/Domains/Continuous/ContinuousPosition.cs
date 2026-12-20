@@ -149,9 +149,9 @@ public sealed class ContinuousPositionSection : StateSection<ContinuousPoseState
             writer.WriteEndObject();
         }
 
-        if (state.StepDistanceProgress > 1e-9 && double.IsFinite(state.StepDistanceProgress))
+        if (state.StepDistanceProgress > 0.0 && double.IsFinite(state.StepDistanceProgress))
         {
-            writer.WriteNumber("step_progress", Math.Round(state.StepDistanceProgress, 6));
+            writer.WriteNumber("step_progress", state.StepDistanceProgress);
         }
     }
 

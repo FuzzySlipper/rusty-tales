@@ -819,4 +819,416 @@ public sealed class SharedMovementPipelineTests
             });
             """);
     }
+
+    [Fact]
+    public void MovementPipeline_ReviewRegressions_SubStepDistance_SameAreaTeleport_ParametricOrder_ExactProgress_And_SectorExit()
+    {
+        using TempModules scratch = new();
+        WriteReviewRegressionsFixture(scratch);
+        Validate(scratch.Root, Path.Combine(scratch.Root, "rv-rules"), Path.Combine(scratch.Root, "rv-camp"));
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "rv-camp"), [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            // R11999-1: Valid step_distance 0.025 (< 0.05) is honored verbatim (40 steps per 1.0u, NOT clamped to 0.05/20).
+            CampaignRunner fineRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 11))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            fineRun.Begin(DeterministicRandom.Shared);
+            ContinuousPoseState finePose = ContinuousWorldDomain.StateOf(fineRun.State.Domains);
+            double fineStartX = finePose.X;
+            fineRun.Execute("move east 1", DeterministicRandom.Shared);
+            double fineDist = finePose.X - fineStartX;
+            int expectedFineSteps = (int)Math.Floor((fineDist + 1e-9) / 0.025);
+            Assert.True(expectedFineSteps >= 35, $"Expected ~40 steps for ~1u at step_distance=0.025, moved {fineDist}u ({expectedFineSteps} steps).");
+            Assert.Equal(expectedFineSteps, fineRun.State.ElapsedSteps);
+            Assert.Equal((decimal)expectedFineSteps, fineRun.State.Variables["moves"].Number);
+
+            // R11999-2 (continuous): Same-area teleport portal + overlapping second trigger at departure + timed move with ticks remaining.
+            // Must land at exact arrival entry [1.5, 5.5, 0.0], NOT fire overlapping departure trigger, and NOT move past arrival!
+            CampaignRunner tpRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 12))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            tpRun.Begin(DeterministicRandom.Shared);
+            tpRun.Execute("go-same-area-hall", DeterministicRandom.Shared);
+            ContinuousPoseState tpPose = ContinuousWorldDomain.StateOf(tpRun.State.Domains);
+            Assert.Equal("rv-camp:same_hall", tpRun.State.Area.QualifiedId);
+            tpRun.Execute("move east 1000ms", DeterministicRandom.Shared);
+            Assert.Equal("rv-camp:same_hall", tpRun.State.Area.QualifiedId);
+            Assert.Equal(1.5, tpPose.X, 3);
+            Assert.Equal(5.5, tpPose.Y, 3);
+            Assert.Equal(0m, tpRun.State.Variables["overlap_fired"].Number);
+            Assert.Equal(0m, tpRun.State.Variables["post_portal_fired"].Number);
+            Assert.Contains("interrupted=true", tpRun.State.Variables["hook_log"].Text, StringComparison.Ordinal);
+
+            // R11999-2 (grid transport): Speed-2 overhead transport hitting a same-area teleport with the same facing stops at destination!
+            CampaignRunner trRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 13))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            trRun.Begin(DeterministicRandom.Shared);
+            trRun.Execute("go-grid-transport", DeterministicRandom.Shared);
+            Assert.Equal("rv-camp:west_sector", trRun.State.Area.QualifiedId);
+            Assert.Equal(1, trRun.State.X);
+            Assert.Equal(1, trRun.State.Y);
+            trRun.Execute("east", DeterministicRandom.Shared); // Steps onto (2,1) same-area teleport -> (5,1) facing east; must NOT continue to (6,1)!
+            Assert.Equal(5, trRun.State.X);
+            Assert.Equal(1, trRun.State.Y);
+
+            // R11999-3 (Case A): step_distance 0.5, progress 0.48, single resolved segment x=5.96 -> 6.04 crossing cell 5 -> cell 6 (pit in cell 6).
+            // Threshold at x=5.98 (cell 5) MUST run periodic move_tick BEFORE cell 6's pit drops the party!
+            CampaignRunner orderRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 14))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            orderRun.Begin(DeterministicRandom.Shared);
+            orderRun.Execute("go-parametric-hall", DeterministicRandom.Shared);
+            ContinuousPoseState orderPose = ContinuousWorldDomain.StateOf(orderRun.State.Domains);
+            orderPose.X = 5.96;
+            orderPose.Y = 2.5;
+            orderPose.Z = 0.0;
+            orderPose.Yaw = 90.0;
+            orderPose.StepDistanceProgress = 0.48;
+            orderRun.State.X = 5;
+            orderRun.State.Y = 2;
+            orderRun.State.Variables["moves"] = Kernel.Expressions.Value.Of(0m);
+            orderRun.State.ElapsedSteps = 0;
+            orderRun.Execute("move east 50ms", DeterministicRandom.Shared);
+            // Walk speed 20.0, clock step_ms 50 -> 1 single resolved solver segment crossing x=5.98 (step 1 in cell 5!) then cell 6 pit!
+            Assert.Equal("rv-camp:fine_road", orderRun.State.Area.QualifiedId); // Dropped by cell 6 pit!
+            Assert.Equal(1m, orderRun.State.Variables["moves"].Number); // Step 1 ran at x=5.98 BEFORE cell 6 pit!
+
+            // R11999-3 (Case B): Single resolved multi-cell segment x=5.5 -> ~7.5 (walk_speed 20, clock step_ms 120)
+            // with step threshold at x=5.9 (progress 0.1, step_distance 0.5), thin portal at x=[6.2, 6.4], and post-portal trap at x=[7.0, 7.4].
+            // Thin portal crossed mid-segment MUST fire, threshold before portal MUST fire, post-portal trap MUST NOT fire,
+            // and movement.committed MUST report reached prefix end/distance (NOT full solver distance)!
+            CampaignRunner thinRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 15))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            thinRun.Begin(DeterministicRandom.Shared);
+            thinRun.Execute("go-thin-portal-hall", DeterministicRandom.Shared);
+            ContinuousPoseState thinPose = ContinuousWorldDomain.StateOf(thinRun.State.Domains);
+            thinPose.X = 5.5;
+            thinPose.Y = 2.5;
+            thinPose.Z = 0.0;
+            thinPose.Yaw = 90.0;
+            thinPose.StepDistanceProgress = 0.1; // Next step threshold at +0.4u -> x=5.9 (before thin portal [6.2, 6.4])!
+            thinRun.State.X = 5;
+            thinRun.State.Y = 2;
+            thinRun.State.Variables["moves"] = Kernel.Expressions.Value.Of(0m);
+            thinRun.State.Variables["hook_log"] = Kernel.Expressions.Value.Of("");
+            thinRun.State.ElapsedSteps = 0;
+            thinRun.Execute("move east 50ms", DeterministicRandom.Shared);
+            Assert.Equal("rv-camp:fine_road", thinRun.State.Area.QualifiedId); // Thin portal [6.2, 6.4] caught mid-segment!
+            Assert.Equal(1m, thinRun.State.Variables["moves"].Number); // Pre-portal threshold at x=5.9 fired!
+            Assert.Equal(0m, thinRun.State.Variables["post_portal_fired"].Number); // Post-portal trap at [7.0, 7.4] did NOT fire!
+            // Hook distance must reflect reached prefix (~0.7u to portal at 6.2), NOT full ~2.4u solver segment!
+            string thinHook = thinRun.State.Variables["hook_log"].Text;
+            Assert.Contains("interrupted=true", thinHook, StringComparison.Ordinal);
+            Assert.Contains("to=6.2", thinHook, StringComparison.Ordinal);
+
+            // R11999-3 (Case C): Non-relocating dialogue trigger at x=[6.2, 6.4] on a single resolved multi-cell segment
+            // keeps live pose on-path at the trigger entry (~6.2, NOT snapped to cell center 6.5 and NOT at 7.5)!
+            CampaignRunner dlgSegRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 16))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            dlgSegRun.Begin(DeterministicRandom.Shared);
+            dlgSegRun.Execute("go-thin-portal-hall", DeterministicRandom.Shared);
+            ContinuousPoseState dlgPose = ContinuousWorldDomain.StateOf(dlgSegRun.State.Domains);
+            dlgPose.X = 5.5;
+            dlgPose.Y = 5.5; // Lane y=5.5 hits thin dialogue menu trigger at x=[6.2, 6.4], y=[4.5, 6.5]!
+            dlgPose.Z = 0.0;
+            dlgPose.Yaw = 90.0;
+            dlgPose.StepDistanceProgress = 0.0;
+            dlgSegRun.State.X = 5;
+            dlgSegRun.State.Y = 5;
+            dlgSegRun.Execute("move east 50ms", DeterministicRandom.Shared);
+            Assert.True(dlgSegRun.IsAwaitingInput());
+            Assert.InRange(dlgPose.X, 6.19, 6.25); // On-path at trigger entry, NOT snapped to 6.5 or 7.5!
+            Assert.Equal(5.5, dlgPose.Y, 3);
+
+            // R11999-4: Exact IEEE-754 float-precision split-save round-trip (no 6-digit rounding!).
+            // First segment leaves 0.10000002384185791; saving & reloading preserves full precision so adding 0.8999999761581421 crosses 1.0!
+            CampaignRunner fpRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 17))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            fpRun.Begin(DeterministicRandom.Shared);
+            fpRun.Execute("go-same-area-hall", DeterministicRandom.Shared);
+            ContinuousPoseState fpPose = ContinuousWorldDomain.StateOf(fpRun.State.Domains);
+            const double exactPartial = 0.10000002384185791;
+            fpPose.StepDistanceProgress = exactPartial;
+            string fpSave = SaveFile.ToJson(fpRun.State, set);
+            List<ModuleDiagnostic> fpProblems = [];
+            CampaignState? fpLoaded = SaveFile.Read(Encoding.UTF8.GetBytes(fpSave), "fp.json", set, fpProblems);
+            Assert.NotNull(fpLoaded);
+            Assert.Empty(fpProblems);
+            double restoredPartial = ContinuousWorldDomain.StateOf(fpLoaded!.Domains).StepDistanceProgress;
+            Assert.Equal(exactPartial, restoredPartial);
+            Assert.True(restoredPartial + 0.8999999761581421 >= 1.0);
+
+            // R11999-5: Sector exit from west_sector (7, 1) east into east_sector (0, 1) reports
+            // source area ("rv-camp:west_sector"), source from (7, 1), destination to (0, 1), crossed_cells [(0, 1)], distance 1!
+            CampaignRunner secRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 18))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            secRun.Begin(DeterministicRandom.Shared);
+            secRun.Execute("go-sector-edge", DeterministicRandom.Shared);
+            Assert.Equal("rv-camp:west_sector", secRun.State.Area.QualifiedId);
+            Assert.Equal(7, secRun.State.X);
+            Assert.Equal(1, secRun.State.Y);
+            secRun.State.Variables["hook_log"] = Kernel.Expressions.Value.Of("");
+            secRun.Execute("east", DeterministicRandom.Shared);
+            Assert.Equal("rv-camp:east_sector", secRun.State.Area.QualifiedId);
+            Assert.Equal(0, secRun.State.X);
+            Assert.Equal(1, secRun.State.Y);
+            string secHook = secRun.State.Variables["hook_log"].Text;
+            Assert.Contains("cause=sector_exit", secHook, StringComparison.Ordinal);
+            Assert.Contains("area=rv-camp:west_sector", secHook, StringComparison.Ordinal);
+            Assert.Contains("from=7,1", secHook, StringComparison.Ordinal);
+            Assert.Contains("to=0,1", secHook, StringComparison.Ordinal);
+            Assert.Contains("cells=0,1", secHook, StringComparison.Ordinal);
+            Assert.Contains("dist=1", secHook, StringComparison.Ordinal);
+        });
+    }
+
+    private static void WriteReviewRegressionsFixture(TempModules scratch)
+    {
+        scratch.Manifest("tiny-art", """
+            { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+        scratch.Manifest("rv-rules", """
+            { "format": 1, "id": "rv-rules", "kind": "ruleset", "version": "0.1.0", "title": "RV Rules", "requires": [], "provenance": "Test." }
+            """);
+        scratch.Write(Path.Combine("rv-rules", "rules.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "class", "id": "runner", "name": "Runner", "levels": [{ "xp": 0, "hp": "20" }] },
+              { "type": "transport", "id": "steed", "name": "Steed", "speed": 2, "terrain": "all", "allow_indoor": true }
+            ]
+            """);
+        scratch.Manifest("rv-camp", """
+            {
+              "format": 1,
+              "id": "rv-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "RV Camp",
+              "requires": [
+                { "id": "rv-rules", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": { "files": ["scripts/rv.ts"] }
+            }
+            """);
+        // Open 8x3 sector maps where west_sector has open east edge at (7, 1) and east_sector has open west edge at (0, 1).
+        string westMap = """
+            [
+              "+--+--+--+--+--+--+--+--+",
+              "|                       |",
+              "+  +  +  +  +  +  +  +  +",
+              "|                        ",
+              "+  +  +  +  +  +  +  +  +",
+              "|                       |",
+              "+--+--+--+--+--+--+--+--+"
+            ]
+            """;
+        string eastMap = """
+            [
+              "+--+--+--+--+--+--+--+--+",
+              "|                       |",
+              "+  +  +  +  +  +  +  +  +",
+              "                        |",
+              "+  +  +  +  +  +  +  +  +",
+              "|                       |",
+              "+--+--+--+--+--+--+--+--+"
+            ]
+            """;
+        scratch.Write(Path.Combine("rv-camp", "world.json"), $$"""
+            [
+              { "type": "variable", "id": "moves", "value_type": "number", "initial": "0" },
+              { "type": "variable", "id": "overlap_fired", "value_type": "number", "initial": "0" },
+              { "type": "variable", "id": "post_portal_fired", "value_type": "number", "initial": "0" },
+              { "type": "variable", "id": "hook_log", "value_type": "text", "initial": "''" },
+              { "type": "event", "id": "tick_move", "kind": "set", "variable": "moves", "value": "campaign.var.moves + 1" },
+              { "type": "event", "id": "overlap_evt", "kind": "set", "variable": "overlap_fired", "value": "campaign.var.overlap_fired + 1" },
+              { "type": "event", "id": "post_portal_evt", "kind": "set", "variable": "post_portal_fired", "value": "campaign.var.post_portal_fired + 1" },
+              { "type": "event", "id": "same_area_tp", "kind": "teleport", "area": "same_hall", "entry": "arrival" },
+              { "type": "event", "id": "grid_same_tp", "kind": "teleport", "area": "west_sector", "entry": "tp_dest" },
+              { "type": "event", "id": "thin_tp", "kind": "teleport", "area": "fine_road", "entry": "start" },
+              { "type": "event", "id": "thin_menu", "kind": "menu", "text": "Halt!", "options": [{ "label": "Ok", "next": "thin_done" }] },
+              { "type": "event", "id": "thin_done", "kind": "text", "text": "Done." },
+              { "type": "event", "id": "to_same_hall", "kind": "teleport", "area": "same_hall", "entry": "start" },
+              { "type": "event", "id": "to_param_hall", "kind": "teleport", "area": "param_hall", "entry": "start" },
+              { "type": "event", "id": "to_thin_hall", "kind": "teleport", "area": "thin_hall", "entry": "start" },
+              { "type": "event", "id": "to_west_transport", "kind": "teleport", "area": "west_sector", "entry": "start", "next": "mount_steed" },
+              { "type": "event", "id": "mount_steed", "kind": "transport", "transport": "rv-rules:steed" },
+              { "type": "event", "id": "to_west_edge", "kind": "teleport", "area": "west_sector", "entry": "east_edge" },
+              {
+                "type": "area",
+                "id": "fine_road",
+                "name": "Fine Road",
+                "renderer": "place_mesh",
+                "clock": { "mode": "real_time" },
+                "continuous": {
+                  "bounds": { "min": [0, 0, 0], "max": [12, 6, 4] },
+                  "walk_speed": 4.0,
+                  "step_stride": 1.05,
+                  "step_distance": 0.025,
+                  "step_mode": "distance"
+                },
+                "place_mesh": {
+                  "materials": [{ "id": "stone", "color": "#888888" }],
+                  "parts": [{ "id": "floor", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [12, 6, 0] }] }]
+                },
+                "entries": { "start": { "at": [1, 2], "pos": [1.5, 2.5, 0.0], "facing": "east", "yaw": 90 } }
+              },
+              {
+                "type": "area",
+                "id": "same_hall",
+                "name": "Same Area Hall",
+                "renderer": "place_mesh",
+                "clock": { "mode": "real_time" },
+                "continuous": {
+                  "bounds": { "min": [0, 0, 0], "max": [12, 8, 4] },
+                  "walk_speed": 4.0,
+                  "step_distance": 1.0,
+                  "step_mode": "distance"
+                },
+                "place_mesh": {
+                  "materials": [{ "id": "stone", "color": "#888888" }],
+                  "parts": [{ "id": "floor", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [12, 8, 0] }] }],
+                  "triggers": [
+                    { "id": "portal_a", "kind": "portal", "min": [2.2, 0.5, 0], "max": [3.2, 3.5, 3], "event": "same_area_tp" },
+                    { "id": "overlap_b", "kind": "plate", "min": [2.2, 0.5, 0], "max": [3.2, 3.5, 3], "event": "overlap_evt" },
+                    { "id": "after_c", "kind": "plate", "min": [3.5, 0.5, 0], "max": [4.5, 3.5, 3], "event": "post_portal_evt" }
+                  ]
+                },
+                "entries": {
+                  "start": { "at": [1, 2], "pos": [1.5, 2.0, 0.0], "facing": "east", "yaw": 90 },
+                  "arrival": { "at": [1, 5], "pos": [1.5, 5.5, 0.0], "facing": "east", "yaw": 90 }
+                }
+              },
+              {
+                "type": "area",
+                "id": "param_hall",
+                "name": "Parametric Hall",
+                "renderer": "place_mesh",
+                "clock": { "mode": "real_time" },
+                "continuous": {
+                  "bounds": { "min": [0, 0, 0], "max": [12, 6, 4] },
+                  "walk_speed": 20.0,
+                  "step_distance": 0.5,
+                  "step_mode": "distance"
+                },
+                "place_mesh": {
+                  "materials": [{ "id": "stone", "color": "#888888" }],
+                  "parts": [{ "id": "floor", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [12, 6, 0] }] }]
+                },
+                "cells": [
+                  { "at": [6, 2], "pit": { "to_area": "fine_road", "to_at": [1, 2], "text": "Pit!" } }
+                ],
+                "entries": { "start": { "at": [5, 2], "pos": [5.5, 2.5, 0.0], "facing": "east", "yaw": 90 } }
+              },
+              {
+                "type": "area",
+                "id": "thin_hall",
+                "name": "Thin Portal Hall",
+                "renderer": "place_mesh",
+                "clock": { "mode": "real_time" },
+                "continuous": {
+                  "bounds": { "min": [0, 0, 0], "max": [12, 8, 4] },
+                  "walk_speed": 45.0,
+                  "step_distance": 0.5,
+                  "step_mode": "distance"
+                },
+                "place_mesh": {
+                  "materials": [{ "id": "stone", "color": "#888888" }],
+                  "parts": [{ "id": "floor", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [12, 8, 0] }] }],
+                  "triggers": [
+                    { "id": "thin_portal", "kind": "portal", "min": [6.2, 1.5, 0], "max": [6.4, 3.5, 3], "event": "thin_tp" },
+                    { "id": "post_thin", "kind": "plate", "min": [7.0, 1.5, 0], "max": [7.4, 3.5, 3], "event": "post_portal_evt" },
+                    { "id": "thin_dlg", "kind": "plate", "min": [6.2, 4.5, 0], "max": [6.4, 6.5, 3], "event": "thin_menu" }
+                  ]
+                },
+                "entries": { "start": { "at": [5, 2], "pos": [5.5, 2.5, 0.0], "facing": "east", "yaw": 90 } }
+              },
+              {
+                "type": "area",
+                "id": "west_sector",
+                "name": "West Sector",
+                "view": "overhead",
+                "map": {{westMap}},
+                "clock": { "mode": "turn" },
+                "cells": [
+                  { "at": [2, 1], "event": "grid_same_tp" }
+                ],
+                "exits": {
+                  "east": { "area": "east_sector", "preserve": true }
+                },
+                "entries": {
+                  "start": { "at": [1, 1], "facing": "east" },
+                  "tp_dest": { "at": [5, 1], "facing": "east" },
+                  "east_edge": { "at": [7, 1], "facing": "east" }
+                }
+              },
+              {
+                "type": "area",
+                "id": "east_sector",
+                "name": "East Sector",
+                "view": "overhead",
+                "map": {{eastMap}},
+                "clock": { "mode": "turn" },
+                "entries": { "start": { "at": [0, 1], "facing": "east" } }
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Runner",
+                  "levels": [{ "class": "rv-rules:runner", "gain": 20 }],
+                  "attributes": { "str": 12 },
+                  "tracks": { "hp": { "current": 20, "max": 20 } }
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "rv",
+                "name": "RV Camp",
+                "start": { "area": "fine_road", "entry": "start" },
+                "party": { "min": 1, "max": 1 },
+                "step_events": [{ "every": 1, "event": "tick_move" }],
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+        scratch.Write(Path.Combine("rv-camp", "scripts", "rv.ts"), """
+            command("go-same-area-hall", () => { op({ op: "run_event", event: "rv-camp:to_same_hall" }); });
+            command("go-parametric-hall", () => { op({ op: "run_event", event: "rv-camp:to_param_hall" }); });
+            command("go-thin-portal-hall", () => { op({ op: "run_event", event: "rv-camp:to_thin_hall" }); });
+            command("go-grid-transport", () => {
+              op({ op: "run_event", event: "rv-camp:to_west_transport" });
+            });
+            command("go-sector-edge", () => { op({ op: "run_event", event: "rv-camp:to_west_edge" }); });
+
+            on("movement.committed", (e) => {
+              const prev = String(read("vars.hook_log") ?? "");
+              const cells = e.crossed_cells.map(c => `${c.x},${c.y}`).join(";");
+              const entry = `cause=${e.cause}|area=${e.area}|from=${e.from.x},${e.from.y}|to=${e.to.x},${e.to.y}|cells=${cells}|dist=${e.distance}|steps=${e.steps}|interrupted=${e.interrupted}`;
+              op({ op: "set_variable", variable: "rv-camp:hook_log", value: prev ? prev + "\n" + entry : entry });
+            });
+            """);
+    }
 }
