@@ -1890,9 +1890,10 @@ public sealed class PlaceMeshDomain : ITalesDomain
             CampaignContext campaign = CampaignContext.Of(context);
             Definition area = campaign.Campaign.Area;
             CompiledPlaceMesh mesh = campaign.Runner.Continuous.PlaceMeshOf(area);
-            IReadOnlyList<AreaPointLight> activeLights = ActiveLights(campaign.Runner, area);
+            List<AreaLightSnapshot> allLights = InspectLights(campaign.Runner, area);
+            int activeLightsCount = allLights.Count(l => l.On);
             context.Emit(new TextFact(
-                $"{area.Name}: {mesh.Parts.Count} parts, {mesh.Doors.Count} doors, {mesh.Switches.Count} switches, {activeLights.Count}/{mesh.Lights.Count} lights active, {mesh.Triggers.Count} triggers."));
+                $"{area.Name}: {mesh.Parts.Count} parts, {mesh.Doors.Count} doors, {mesh.Switches.Count} switches, {activeLightsCount}/{allLights.Count} lights active, {mesh.Triggers.Count} triggers."));
         }
     }
 }

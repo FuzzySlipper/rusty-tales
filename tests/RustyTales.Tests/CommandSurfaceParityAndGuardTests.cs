@@ -471,6 +471,9 @@ public sealed class CommandSurfaceParityAndGuardTests
                 "name": "Binary Hall",
                 "renderer": "place_mesh",
                 "continuous": { "bounds": { "min": [0, 0, -2], "max": [10, 10, 8] }, "eye_height": 1.5, "indoor": true },
+                "lights": [
+                  { "id": "skylight_top", "pos": [5, 5, 6], "color": "#ffffff", "intensity": 1.2, "range": 10.0, "starts_on": true }
+                ],
                 "place_mesh": {
                   "materials": [{ "id": "stone", "color": "#888888", "double_sided": true }],
                   "mesh": "meshes/hall.pmesh",
@@ -514,10 +517,10 @@ public sealed class CommandSurfaceParityAndGuardTests
         runner.Begin(DeterministicRandom.Shared);
 
         string placeCmdOut = string.Join("\n", runner.Execute("place", DeterministicRandom.Shared).Select(f => f.Describe()));
-        Assert.Contains("Binary Hall: 2 parts, 1 doors, 1 switches, 1/2 lights active, 1 triggers.", placeCmdOut, StringComparison.Ordinal);
+        Assert.Contains("Binary Hall: 2 parts, 1 doors, 1 switches, 2/3 lights active, 1 triggers.", placeCmdOut, StringComparison.Ordinal);
 
         string sliceOut = string.Join("\n", runner.Execute("probe-pm", DeterministicRandom.Shared).Select(f => f.Describe()));
-        Assert.Contains("area=pm-camp:hall|name=Binary Hall|parts=2|doors=1|switches=1|lights=1/2|triggers=1:portal/plate/true", sliceOut, StringComparison.Ordinal);
+        Assert.Contains("area=pm-camp:hall|name=Binary Hall|parts=2|doors=1|switches=1|lights=2/3|triggers=1:portal/plate/true", sliceOut, StringComparison.Ordinal);
     }
 
     [Fact]
