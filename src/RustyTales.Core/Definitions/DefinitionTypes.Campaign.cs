@@ -1414,9 +1414,11 @@ public static partial class DefinitionTypes
     [
         new("prompt", new TextKind(), false, "Prompt shown when waiting for a topic; defaults to the node's \"say\" line or \"What would you ask?\"."),
         new("speaker_id", new TextKind(), false, "Optional persistent speaker memory key (defaults to the actor or roaming party talked to)."),
+        new("scripted", new BooleanKind(), false, "If true, input is handled by `dialogue.input` script hooks (allows zero static keywords/topic_tables and enables bare free-text input)."),
+        new("allow_free_text", new BooleanKind(), false, "If true, players may type free-text replies directly without prefixing `ask `."),
         new("topic_tables", new ListKind(new ReferenceKind("topic-table")), false, "Optional reusable topic-table definitions merged with this node's keywords."),
         new("suggested", new ListKind(new TextKind()), false, "Starter topic chips offered immediately, for example [\"name\", \"job\", \"health\"]."),
-        new("keywords", new MapKind(new TextKind(), SceneAskEntry), false, "Map of primary keyword -> reply/actions (case-insensitive). Optional when topic_tables is provided."),
+        new("keywords", new MapKind(new TextKind(), SceneAskEntry), false, "Map of primary keyword -> reply/actions (case-insensitive). Optional when topic_tables or scripted is provided."),
         new("_default", SceneAskEntry, false, "Optional fallback reply/actions when the player asks an unknown keyword."),
         new("bye", SceneAskEntry, false, "Optional farewell reply/actions when the player says `bye` or `leave`."),
     ]);

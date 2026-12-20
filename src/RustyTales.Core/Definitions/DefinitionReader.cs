@@ -309,12 +309,16 @@ public static partial class DefinitionReader
 
             if (type == DefinitionTypes.Event && diagnostics.Count == _errorsBefore && root.GetProperty("kind").GetString() == "ask")
             {
-                JsonElement topics = root.GetProperty("topics");
-                if (topics.GetArrayLength() == 0)
+                bool isScripted = root.TryGetProperty("scripted", out JsonElement scriptedEl) && scriptedEl.ValueKind == JsonValueKind.True;
+                bool hasTopicTables = root.TryGetProperty("topic_tables", out JsonElement tablesEl)
+                    && tablesEl.ValueKind == JsonValueKind.Array
+                    && tablesEl.GetArrayLength() > 0;
+                bool hasTopics = root.TryGetProperty("topics", out JsonElement topics) && topics.ValueKind == JsonValueKind.Array;
+                if (!isScripted && !hasTopicTables && (!hasTopics || topics.GetArrayLength() == 0))
                 {
-                    Error("event.ask", "$.topics", "An ask event needs at least one topic in \"topics\".");
+                    Error("event.ask", "$.topics", "An ask event needs at least one topic in \"topics\", at least one entry in \"topic_tables\", or \"scripted\": true.");
                 }
-                else
+                else if (hasTopics)
                 {
                     int ti = 0;
                     foreach (JsonElement topic in topics.EnumerateArray())

@@ -235,6 +235,7 @@ internal static class SceneLowerer
         if (node.TryGetProperty("ask", out JsonElement ask))
         {
             string askPath = $"{nodePath}.ask";
+            bool isScripted = ask.TryGetProperty("scripted", out JsonElement scEl) && scEl.ValueKind == JsonValueKind.True;
             bool hasTopicTables = ask.TryGetProperty("topic_tables", out JsonElement ttEl) && ttEl.GetArrayLength() > 0;
             int topicCount = 0;
             if (ask.TryGetProperty("keywords", out JsonElement keywordsEl))
@@ -257,9 +258,9 @@ internal static class SceneLowerer
                 }
             }
 
-            if (topicCount == 0 && !hasTopicTables)
+            if (topicCount == 0 && !hasTopicTables && !isScripted)
             {
-                Error(scene, diagnostics, "scene.ask", $"{askPath}.keywords", "An ask node needs at least one keyword topic in \"keywords\" or at least one entry in \"topic_tables\".");
+                Error(scene, diagnostics, "scene.ask", $"{askPath}.keywords", "An ask node needs at least one keyword topic in \"keywords\", at least one entry in \"topic_tables\", or \"scripted\": true.");
             }
 
             if (ask.TryGetProperty("_default", out JsonElement defaultEntry))
@@ -758,6 +759,18 @@ internal static class SceneLowerer
             {
                 askObj["speaker_id"] = spkIdEl.GetString()!;
                 askOrigins["speaker_id"] = Origin(scene, $"{askPath}.speaker_id");
+            }
+
+            if (askElement.TryGetProperty("scripted", out JsonElement scriptedAskEl) && (scriptedAskEl.ValueKind == JsonValueKind.True || scriptedAskEl.ValueKind == JsonValueKind.False))
+            {
+                askObj["scripted"] = scriptedAskEl.GetBoolean();
+                askOrigins["scripted"] = Origin(scene, $"{askPath}.scripted");
+            }
+
+            if (askElement.TryGetProperty("allow_free_text", out JsonElement freeTextEl) && (freeTextEl.ValueKind == JsonValueKind.True || freeTextEl.ValueKind == JsonValueKind.False))
+            {
+                askObj["allow_free_text"] = freeTextEl.GetBoolean();
+                askOrigins["allow_free_text"] = Origin(scene, $"{askPath}.allow_free_text");
             }
 
             if (askElement.TryGetProperty("topic_tables", out JsonElement topicTablesEl))

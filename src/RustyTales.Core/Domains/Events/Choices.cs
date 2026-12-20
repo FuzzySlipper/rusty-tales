@@ -232,6 +232,11 @@ public sealed class Choices(CampaignRunner runner)
                 runner.Chain.Run(next, dice, facts);
             }
         }
+
+        if (speakerBound && InteractionDomain.Find(State.Domains) is AskWait afterWait && State.PendingAsk is null && !afterWait.SpeakerBoundWait)
+        {
+            afterWait.Session = null;
+        }
     }
 
     /// <summary>The waiting menu's options, numbered as <c>choose</c> takes them; empty when no menu waits.</summary>

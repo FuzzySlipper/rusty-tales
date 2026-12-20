@@ -1003,7 +1003,7 @@ public sealed partial class CampaignRunner
 
         if (_state.PendingAsk is not null && !plainLook && verb is not ("ask" or "tell" or "topics" or "bye" or "leave" or "view" or "status" or "journal" or "codex" or "inspect" or "help"))
         {
-            if (Asking.MatchesActiveTopic(command))
+            if (Asking.AcceptsFreeTextInput(_state.PendingAsk) || Asking.MatchesActiveTopic(command))
             {
                 Asking.AskTopic(command, dice, facts);
                 PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);

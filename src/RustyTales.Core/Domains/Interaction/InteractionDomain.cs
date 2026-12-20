@@ -6,6 +6,7 @@ using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Domains;
 
@@ -23,6 +24,27 @@ public sealed class SpeakerMemory
     public HashSet<string> AskedTopics { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public HashSet<string> OnceTopics { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Persistent per-speaker custom scalar state (flags, pronouns, stages, etc.) surviving across conversations and saves.</summary>
+    public Dictionary<string, Value> Data { get; } = new(StringComparer.Ordinal);
+}
+
+/// <summary>Active conversation session state for scripted/typed dialogues; preserved across same-speaker scene transitions and mid-conversation saves, cleared when the conversation ends.</summary>
+public sealed class DialogueSession
+{
+    public string? EventId { get; set; }
+
+    public string? SpeakerId { get; set; }
+
+    public int Turn { get; set; }
+
+    public string? SpeakerOverride { get; set; }
+
+    public string? PromptOverride { get; set; }
+
+    public List<string>? TopicsOverride { get; set; }
+
+    public Dictionary<string, Value> Data { get; } = new(StringComparer.Ordinal);
 }
 
 /// <summary>A conversation waiting for <c>ask &lt;topic&gt;</c> or <c>bye</c>, plus persistent per-speaker dialogue memory.</summary>
@@ -48,6 +70,9 @@ public sealed class AskWait
 
     /// <summary>True when a currently pending menu/prompt was opened directly from an active speaker interaction (so choosing an option that opens a shop retains merchant speaker context).</summary>
     internal bool SpeakerBoundWait { get; set; }
+
+    /// <summary>Active scripted/typed conversation session state, or null when no conversation session is active.</summary>
+    public DialogueSession? Session { get; set; }
 
     /// <summary>Campaign-wide known topics unlocked across conversations.</summary>
     public HashSet<string> KnownTopics { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -76,17 +101,19 @@ public sealed class InteractionDomain : ITalesDomain
     /// <summary>The open conversation, saved.</summary>
     public static AskSection Section { get; } = new();
 
-    /// <summary>The ask event kind: a conversation that waits for topics.</summary>
+    /// <summary>The ask event kind: a conversation that waits for topics or scripted typed input.</summary>
     public static DefinitionType Ask { get; } = new(
         "ask",
-        "Opens a keyword/topic conversation; play waits for `ask <keyword>`, `topics`, or `bye` / `leave`.",
+        "Opens a keyword/topic or scripted typed-input conversation; play waits for `ask <text>`, bare free text (when scripted/allow_free_text), `topics`, or `bye` / `leave`.",
         [
             new("text", new TextKind(), true, "Prompt shown when the conversation opens."),
             new("speaker", new TextKind(), false, "Optional speaker name shown on the dialogue panel."),
             new("speaker_id", new TextKind(), false, "Optional persistent speaker memory key (defaults to the actor or roaming party talked to)."),
+            new("scripted", new BooleanKind(), false, "If true, input is handled by `dialogue.input` script hooks (allows zero static topics/topic_tables and enables bare free-text input)."),
+            new("allow_free_text", new BooleanKind(), false, "If true, players may type free-text replies directly without prefixing `ask `."),
             new("topic_tables", new ListKind(new ReferenceKind("topic-table")), false, "Optional reusable topic-table definitions merged with local topics."),
             new("suggested", new ListKind(new TextKind()), false, "Starter topic chips offered immediately (for example [\"name\", \"job\", \"health\"])."),
-            new("topics", new ListKind(DefinitionTypes.AskTopicFieldKind), false, "Keyword topics the player may ask about (optional when topic_tables is provided)."),
+            new("topics", new ListKind(DefinitionTypes.AskTopicFieldKind), false, "Keyword topics the player may ask about (optional when topic_tables or scripted is provided)."),
             new("default_text", new TextKind(), false, "Fallback reply when an unknown keyword is asked."),
             new("default_next", new ReferenceKind("event"), false, "Optional fallback event when an unknown keyword is asked."),
             new("bye_text", new TextKind(), false, "Optional farewell line emitted on `bye` or `leave`."),
@@ -96,6 +123,55 @@ public sealed class InteractionDomain : ITalesDomain
             EventTypes.Music,
         ],
         """{ "type": "event", "id": "ask_bard", "kind": "ask", "speaker": "Iolo", "text": "What wouldst thou ask?", "suggested": ["name", "job"], "topics": [{ "keywords": ["name"], "text": "Iolo: I am Iolo, keeper of the [mantra]." }, { "keywords": ["mantra"], "text": "Iolo: The mantra is MU." }], "bye_text": "Iolo: Farewell!" }""");
+
+    private static readonly ObjectKind ActionTableCallTarget = new(
+    [
+        new("table", new ReferenceKind("action_table"), false, "Target action_table definition (defaults to the current table)."),
+        new("subtable", new TextKind(), false, "Optional named sub-table inside the target table's `tables` map."),
+        new("index", new IntegerKind(), false, "Optional 0-based start index in the called table (defaults to 0)."),
+        new("label", new TextKind(), false, "Optional entry `id` label to start at in the called table."),
+    ]);
+
+    private static readonly ObjectKind ActionTableEntryKind = new(
+    [
+        new("id", new TextKind(), false, "Optional label for jump (`next`/`else_next`) or nested `call` targeting."),
+        new("opcode", new ScalarKind(), true, "Opcode identifier (integer opcode number or string opcode name) dispatched to `action_table.opcode`."),
+        new("args", new ListKind(new AnyJsonKind()), false, "Optional ordered argument list passed to `action_table.opcode` as `args_json`."),
+        new("when", EventTypes.Guard, false, "Optional campaign expression guard; when false, skips this entry (or jumps to `else_next`)."),
+        new("chance", new NumberKind(), false, "Optional deterministic 0–100 percent random gate rolled via the campaign dice stream; when failed, skips this entry (or jumps to `else_next`)."),
+        new("next", new ScalarKind(), false, "Optional jump target (0-based integer index or string `id` label) executed after this entry."),
+        new("else_next", new ScalarKind(), false, "Optional jump target (0-based integer index or string `id` label) when `when` or `chance` fails."),
+        new("call", ActionTableCallTarget, false, "Optional nested table/sub-table call pushed onto the execution stack; returns to the next entry."),
+        new("return", new BooleanKind(), false, "If true, returns from the current call frame (or halts if at top level)."),
+        new("stop", new BooleanKind(), false, "If true, halts action_table execution immediately after this entry."),
+    ]);
+
+    /// <summary>Data-driven table of numbered/labeled action records executed via <c>action_table.opcode</c>.</summary>
+    public static DefinitionType ActionTable { get; } = new(
+        "action_table",
+        "A data-driven table of numbered or labeled action records (opcodes + args, guards, deterministic random gates, jumps, and nested table calls/returns) interpreted through the `action_table.opcode` script hook.",
+        [
+            new("name", new TextKind(), false, "Optional display name for the action table."),
+            new("entries", new ListKind(ActionTableEntryKind), false, "Ordered root list of action records (optional when `tables` is provided)."),
+            new("tables", new MapKind(new TextKind(), new ListKind(ActionTableEntryKind)), false, "Optional map of named sub-tables of action records for lookup/call redirection."),
+        ],
+        """{ "type": "action_table", "id": "npc_actions", "name": "NPC Actions", "entries": [{ "id": "start", "opcode": 10, "args": ["greet"], "chance": 50, "else_next": "alt" }, { "opcode": 20, "args": [50], "stop": true }, { "id": "alt", "opcode": 10, "args": ["busy"] }] }""");
+
+    /// <summary>Event kind that executes an <c>action_table</c> definition.</summary>
+    public static DefinitionType ActionTableEvent { get; } = new(
+        "action_table",
+        "Executes a data-driven `action_table` definition (with jumps, nested calls/returns, random gates, and `action_table.opcode` script dispatch).",
+        [
+            new("table", new ReferenceKind("action_table"), true, "The `action_table` definition to execute."),
+            new("subtable", new TextKind(), false, "Optional named sub-table inside `table.tables`."),
+            new("start_index", new IntegerKind(), false, "Optional 0-based start index (defaults to 0)."),
+            new("start_label", new TextKind(), false, "Optional entry `id` label to start at."),
+            new("speaker_id", new TextKind(), false, "Optional speaker ID context passed to `action_table.opcode`."),
+            new("state", new MapKind(new TextKind(), new ScalarKind()), false, "Optional initial runtime-only state scalars."),
+            new("max_steps", new IntegerKind(), false, "Optional maximum executed steps before halting (default 256, max 4096)."),
+            new("next", new ReferenceKind("event"), false, "Optional follow-up event after the table completes (when the table did not pause for input or end the game)."),
+        ],
+        """{ "type": "event", "id": "run_broker_table", "kind": "action_table", "table": "npc_actions", "start_label": "start" }""");
 
     public string Id => "interaction";
 
@@ -117,12 +193,14 @@ public sealed class InteractionDomain : ITalesDomain
             Kernel.Modules.ScriptBehavior.BoardObjectOwner,
             "A grid board object: an area.objects entry or one spawn_object made. Its key is board_object:<area>@<object>; self.owner has kind, key, area, object, object_kind, name, x, y and here (whether the party is in its area). Verbs aimed at it (use, open, push, light, ...) reach its behaviors first.",
             (context, id) => context is CampaignContext campaign ? campaign.Runner.Board.BehaviorOwnerView(id) : null));
+        domain.DefinitionType(ActionTable);
         domain.Kind(new DefinitionKind("event", Ask, RunAsk));
+        domain.Kind(new DefinitionKind("event", ActionTableEvent, RunActionTableEvent));
         domain.Command(new AskCommand("ask"));
         domain.Command(new AskCommand("tell"));
         domain.Command(new TopicsCommand());
         domain.Command(new ByeCommand());
-        const string dialogueSliceType = "{ speaker_id: string | null; speaker_name: string | null; faction: string | null; roaming_party_id: string | null; attitude: number; known_topics: string[]; asked_topics: string[]; speakers: Record<string, { attitude: number; meetings: number; last_area: string | null; last_step: number; asked_topics: string[]; once_topics: string[] }> }";
+        const string dialogueSliceType = "{ speaker_id: string | null; speaker_name: string | null; faction: string | null; roaming_party_id: string | null; attitude: number; known_topics: string[]; asked_topics: string[]; session: { event_id: string | null; turn: number; speaker: string | null; prompt: string | null; topics: string[] | null; data: Record<string, boolean | number | string> } | null; speakers: Record<string, { attitude: number; meetings: number; last_area: string | null; last_step: number; asked_topics: string[]; once_topics: string[]; data: Record<string, boolean | number | string> }> }";
         domain.ProjectionSlice(new ProjectionSlice("dialogue", context => CampaignContext.Of(context).Runner.Asking.ProjectDialogue(), dialogueSliceType));
         foreach (string verb in new[] { "interact", "read", "press", "pull", "examine" })
         {
@@ -134,6 +212,102 @@ public sealed class InteractionDomain : ITalesDomain
         domain.Command(new GiveCommand());
         domain.Command(new LookAtCommand());
         domain.Fact("ask", "An open conversation: its speaker, prompt and the topics the player can ask about.");
+        domain.ScriptOperation(new ScriptOperation(SetDialogueStateOp, ApplySetDialogueState));
+        domain.ScriptOperation(new ScriptOperation(RunActionTableOp, ApplyRunActionTable));
+        domain.ScriptQuery(new ScriptQuery(
+            "dialogue_session",
+            "Returns the active scripted/typed conversation session state (open, event_id, speaker identity, attitude, turn, prompt, topics, session data, and persistent speaker data), or null when no conversation session is active.",
+            [],
+            ScriptField.RecordOf("session", DialogueSessionInfo, "Active dialogue session and persistent speaker data, or null.", nullable: true),
+            (context, _) => CampaignContext.Of(context).Runner.Asking.DialogueSessionView()));
+    }
+
+    private static readonly ScriptRecord DialogueSessionInfo = new(
+        "DialogueSession",
+        "Active scripted/typed conversation session state and persistent per-speaker data.",
+        [
+            new("open", ExprType.Boolean, "True while an ask conversation is open."),
+            new("event_id", ExprType.Text, "Qualified ID of the open/active ask event, or \"\"."),
+            new("speaker_id", ExprType.Text, "Resolved speaker ID, or \"\"."),
+            new("speaker_name", ExprType.Text, "Active speaker display name, or \"\"."),
+            new("speaker_faction", ExprType.Text, "Active speaker faction, or \"\"."),
+            new("roaming_party_id", ExprType.Text, "Active roaming party ID, or \"\"."),
+            new("attitude", ExprType.Number, "Current speaker's persisted dialogue attitude."),
+            new("turn", ExprType.Number, "Number of turns taken in this conversation session."),
+            new("prompt", ExprType.Text, "Current ask prompt text."),
+            new("topics", ExprType.Text, "Current offered topic chips.", List: true),
+            ScriptField.ScalarMap("data", "Session-scoped scalar map (aliases, pronouns, modes, etc.), saved while the conversation is open."),
+            ScriptField.ScalarMap("persistent", "Speaker's persisted scalar map surviving across conversations and saves."),
+        ]);
+
+    private static readonly DefinitionType SetDialogueStateOp = new(
+        "set_dialogue_state",
+        "Updates active conversation session state (data, prompt, speaker, topics, clear_session, close) and/or per-speaker persistent data.",
+        [
+            new("speaker_id", new TextKind(), false, "Optional speaker ID for persistent data (defaults to the active speaker)."),
+            new("session", new TextKind(), false, "Optional JSON object of session scalar updates (set key to null to remove)."),
+            new("persistent", new TextKind(), false, "Optional JSON object of persistent per-speaker scalar updates (set key to null to remove)."),
+            new("prompt", new TextKind(), false, "Optional prompt text override for the open ask conversation (empty string clears override)."),
+            new("speaker", new TextKind(), false, "Optional speaker display name override for the open ask conversation (empty string clears override)."),
+            new("topics", new ListKind(new TextKind()), false, "Optional override list of topic chips shown for the open ask conversation."),
+            new("clear_session", new BooleanKind(), false, "If true, clears session data and prompt/speaker/topic overrides before applying new patches."),
+            new("close", new BooleanKind(), false, "If true, closes the open ask conversation and clears its session."),
+        ],
+        """{ "op": "set_dialogue_state", "session": "{\"last_topic\":\"relic\",\"pronoun_it\":\"relic\"}", "persistent": "{\"met_stage\":2}" }""");
+
+    private static readonly DefinitionType RunActionTableOp = new(
+        "run_action_table",
+        "Executes a data-driven `action_table` definition (with jumps, nested calls/returns, random gates, runtime-only state, and `action_table.opcode` dispatch).",
+        [
+            new("table", new ReferenceKind("action_table"), true, "Qualified ID (module:id) of the `action_table` definition to run."),
+            new("subtable", new TextKind(), false, "Optional named sub-table inside `table.tables`."),
+            new("start_index", new IntegerKind(), false, "Optional 0-based start index (defaults to 0)."),
+            new("start_label", new TextKind(), false, "Optional entry `id` label to start at."),
+            new("speaker_id", new TextKind(), false, "Optional speaker ID context passed to `action_table.opcode`."),
+            new("state_json", new TextKind(), false, "Optional JSON object string of initial runtime-only state scalars."),
+            new("max_steps", new IntegerKind(), false, "Optional maximum executed steps (default 256, max 4096)."),
+        ],
+        """{ "op": "run_action_table", "table": "my-camp:npc_actions", "start_label": "start" }""");
+
+    private static void ApplySetDialogueState(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string? speakerId = json.TryGetProperty("speaker_id", out JsonElement sidEl) && sidEl.ValueKind == JsonValueKind.String ? sidEl.GetString() : null;
+        string? sessionJson = json.TryGetProperty("session", out JsonElement sessEl) && sessEl.ValueKind == JsonValueKind.String ? sessEl.GetString() : null;
+        string? persistentJson = json.TryGetProperty("persistent", out JsonElement persEl) && persEl.ValueKind == JsonValueKind.String ? persEl.GetString() : null;
+        string? prompt = json.TryGetProperty("prompt", out JsonElement prEl) && prEl.ValueKind == JsonValueKind.String ? prEl.GetString() : null;
+        string? speaker = json.TryGetProperty("speaker", out JsonElement spkEl) && spkEl.ValueKind == JsonValueKind.String ? spkEl.GetString() : null;
+        List<string>? topics = null;
+        if (json.TryGetProperty("topics", out JsonElement topsEl) && topsEl.ValueKind == JsonValueKind.Array)
+        {
+            topics = [];
+            foreach (JsonElement item in topsEl.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String)
+                {
+                    topics.Add(item.GetString()!);
+                }
+            }
+        }
+
+        bool clearSession = json.TryGetProperty("clear_session", out JsonElement csEl) && csEl.ValueKind == JsonValueKind.True;
+        bool close = json.TryGetProperty("close", out JsonElement clEl) && clEl.ValueKind == JsonValueKind.True;
+
+        campaign.Runner.Asking.ApplyDialogueStateOp(speakerId, sessionJson, persistentJson, prompt, speaker, topics, clearSession, close, campaign.FactSink);
+    }
+
+    private static void ApplyRunActionTable(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string tableId = json.GetProperty("table").GetString()!;
+        string? subtable = json.TryGetProperty("subtable", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.String ? stEl.GetString() : null;
+        int startIndex = json.TryGetProperty("start_index", out JsonElement siEl) && siEl.TryGetInt32(out int si) ? si : 0;
+        string? startLabel = json.TryGetProperty("start_label", out JsonElement slEl) && slEl.ValueKind == JsonValueKind.String ? slEl.GetString() : null;
+        string? speakerId = json.TryGetProperty("speaker_id", out JsonElement spEl) && spEl.ValueKind == JsonValueKind.String ? spEl.GetString() : null;
+        string? stateJson = json.TryGetProperty("state_json", out JsonElement sjEl) && sjEl.ValueKind == JsonValueKind.String ? sjEl.GetString() : null;
+        int? maxSteps = json.TryGetProperty("max_steps", out JsonElement msEl) && msEl.TryGetInt32(out int ms) ? ms : null;
+
+        campaign.Runner.Asking.RunActionTableFromScript(tableId, subtable, startIndex, startLabel, speakerId, stateJson, maxSteps, context.Dice, campaign.FactSink);
     }
 
     private static IDefinition? RunAsk(DomainContext context, IDefinition evt)
@@ -141,6 +315,12 @@ public sealed class InteractionDomain : ITalesDomain
         CampaignContext campaign = CampaignContext.Of(context);
         campaign.Runner.Asking.OpenAsk((Definition)evt, campaign.FactSink);
         return null;
+    }
+
+    private static IDefinition? RunActionTableEvent(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        return campaign.Runner.Asking.RunActionTableEvent((Definition)evt, context.Dice, campaign.FactSink);
     }
 
     /// <summary>Runs <paramref name="command"/> on the area's objects and actors, then the empty-party fallback; false when nothing here matches.</summary>
@@ -455,7 +635,7 @@ public sealed class InteractionDomain : ITalesDomain
 /// </summary>
 public sealed class AskSection : StateSection<AskWait>
 {
-    private static readonly string[] Fields = ["event", "keywords", "active_speaker", "known_topics", "speakers"];
+    private static readonly string[] Fields = ["event", "keywords", "active_speaker", "known_topics", "speakers", "session", "speaker_bound_wait"];
 
     public override string Id => "ask";
 
@@ -497,6 +677,54 @@ public sealed class AskSection : StateSection<AskWait>
             if (state.ActiveRoamingPartyId is not null)
             {
                 writer.WriteString("roaming_party", state.ActiveRoamingPartyId);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        if (state.SpeakerBoundWait)
+        {
+            writer.WriteBoolean("speaker_bound_wait", true);
+        }
+
+        if (state.Session is DialogueSession session && (state.Event is not null || state.SpeakerBoundWait))
+        {
+            writer.WriteStartObject("session");
+            if (session.EventId is not null)
+            {
+                writer.WriteString("event_id", session.EventId);
+            }
+
+            if (session.SpeakerId is not null)
+            {
+                writer.WriteString("speaker_id", session.SpeakerId);
+            }
+
+            writer.WriteNumber("turn", session.Turn);
+            if (session.SpeakerOverride is not null)
+            {
+                writer.WriteString("speaker", session.SpeakerOverride);
+            }
+
+            if (session.PromptOverride is not null)
+            {
+                writer.WriteString("prompt", session.PromptOverride);
+            }
+
+            if (session.TopicsOverride is not null)
+            {
+                writer.WriteStartArray("topics");
+                foreach (string topic in session.TopicsOverride)
+                {
+                    writer.WriteStringValue(topic);
+                }
+
+                writer.WriteEndArray();
+            }
+
+            if (session.Data.Count > 0)
+            {
+                WriteScalarMap(writer, "data", session.Data);
             }
 
             writer.WriteEndObject();
@@ -547,6 +775,11 @@ public sealed class AskSection : StateSection<AskWait>
                     }
 
                     writer.WriteEndArray();
+                }
+
+                if (mem.Data.Count > 0)
+                {
+                    WriteScalarMap(writer, "data", mem.Data);
                 }
 
                 writer.WriteEndObject();
@@ -625,6 +858,47 @@ public sealed class AskSection : StateSection<AskWait>
                         }
                     }
                 }
+
+                if (obj.TryGetProperty("data", out JsonElement dataEl) && dataEl.ValueKind == JsonValueKind.Object)
+                {
+                    ReadScalarMap(dataEl, mem.Data);
+                }
+            }
+        }
+
+        if (json.TryGetProperty("speaker_bound_wait", out JsonElement sbwEl) && sbwEl.ValueKind == JsonValueKind.True)
+        {
+            wait.SpeakerBoundWait = true;
+        }
+
+        DialogueSession? parsedSession = null;
+        if (json.TryGetProperty("session", out JsonElement sessionEl) && sessionEl.ValueKind == JsonValueKind.Object)
+        {
+            parsedSession = new DialogueSession
+            {
+                EventId = sessionEl.TryGetProperty("event_id", out JsonElement evId) && evId.ValueKind == JsonValueKind.String ? evId.GetString() : null,
+                SpeakerId = sessionEl.TryGetProperty("speaker_id", out JsonElement spId) && spId.ValueKind == JsonValueKind.String ? spId.GetString() : null,
+                Turn = sessionEl.TryGetProperty("turn", out JsonElement turnEl) && turnEl.TryGetInt32(out int turn) ? Math.Max(0, turn) : 0,
+                SpeakerOverride = sessionEl.TryGetProperty("speaker", out JsonElement spkOv) && spkOv.ValueKind == JsonValueKind.String ? spkOv.GetString() : null,
+                PromptOverride = sessionEl.TryGetProperty("prompt", out JsonElement prOv) && prOv.ValueKind == JsonValueKind.String ? prOv.GetString() : null,
+            };
+            if (sessionEl.TryGetProperty("topics", out JsonElement topsEl) && topsEl.ValueKind == JsonValueKind.Array)
+            {
+                List<string> topicsList = [];
+                foreach (JsonElement item in topsEl.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                    {
+                        topicsList.Add(item.GetString()!.Trim());
+                    }
+                }
+
+                parsedSession.TopicsOverride = topicsList;
+            }
+
+            if (sessionEl.TryGetProperty("data", out JsonElement sDataEl) && sDataEl.ValueKind == JsonValueKind.Object)
+            {
+                ReadScalarMap(sDataEl, parsedSession.Data);
             }
         }
 
@@ -633,6 +907,11 @@ public sealed class AskSection : StateSection<AskWait>
             if (json.TryGetProperty("keywords", out _))
             {
                 context.Error("$.keywords", "keywords belong to an open conversation; give its event.");
+            }
+
+            if (wait.SpeakerBoundWait && parsedSession is not null)
+            {
+                wait.Session = parsedSession;
             }
 
             return wait;
@@ -658,6 +937,7 @@ public sealed class AskSection : StateSection<AskWait>
         }
 
         wait.Event = ask;
+        wait.Session = parsedSession;
         if (!json.TryGetProperty("keywords", out JsonElement keywords))
         {
             return wait;
@@ -685,5 +965,47 @@ public sealed class AskSection : StateSection<AskWait>
         }
 
         return wait;
+    }
+
+    private static void WriteScalarMap(Utf8JsonWriter writer, string propertyName, Dictionary<string, Value> map)
+    {
+        writer.WriteStartObject(propertyName);
+        foreach ((string k, Value v) in map.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            switch (v.Type)
+            {
+                case ExprType.Boolean:
+                    writer.WriteBoolean(k, v.Boolean);
+                    break;
+                case ExprType.Number:
+                    writer.WriteNumber(k, v.Number);
+                    break;
+                default:
+                    writer.WriteString(k, v.Text);
+                    break;
+            }
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadScalarMap(JsonElement obj, Dictionary<string, Value> target)
+    {
+        foreach (JsonProperty prop in obj.EnumerateObject())
+        {
+            switch (prop.Value.ValueKind)
+            {
+                case JsonValueKind.True:
+                case JsonValueKind.False:
+                    target[prop.Name] = Value.Of(prop.Value.GetBoolean());
+                    break;
+                case JsonValueKind.Number when prop.Value.TryGetDecimal(out decimal num):
+                    target[prop.Name] = Value.Of(num);
+                    break;
+                case JsonValueKind.String:
+                    target[prop.Name] = Value.Of(prop.Value.GetString() ?? "");
+                    break;
+            }
+        }
     }
 }

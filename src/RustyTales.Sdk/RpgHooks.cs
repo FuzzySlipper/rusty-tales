@@ -819,6 +819,78 @@ public static class RpgHooks
             ("first_time", ScriptArg.Of(raised.FirstTime)),
         ]);
 
+    /// <summary>Asked when a player submits typed input in an open ask conversation (before static topic matching).</summary>
+    public static HookPoint<DialogueInputQuery, DialogueInputAnswer> DialogueInput { get; } = new(
+        "dialogue.input",
+        "Asked when a player submits typed input during an open ask/scene conversation (via `ask <text>`, `tell <text>`, or bare typed text when `scripted` / `allow_free_text` is enabled), before static keyword topic matching. Return a JSON object ({ handled?, text?, lines?, speaker?, prompt?, topics?, unlocks?, attitude_delta?, session?, persistent?, clear_session?, exit?, next? }) to handle the turn with full conversation and speaker state access, or null/undefined (or { handled: false }) to fall through to authored topic matching.",
+        [
+            new("event_id", ExprType.Text, "The open ask event (module:id).", "event"),
+            new("speaker_id", ExprType.Text, "Resolved speaker ID (roaming party ID, speaker_id, or speaker name; \"\" when unnamed)."),
+            new("speaker_name", ExprType.Text, "Active speaker display name, or \"\"."),
+            new("speaker_faction", ExprType.Text, "Active speaker faction, or \"\"."),
+            new("roaming_party_id", ExprType.Text, "Active roaming party ID, or \"\"."),
+            new("attitude", ExprType.Number, "Current speaker's persisted dialogue attitude (0 when none)."),
+            new("raw_input", ExprType.Text, "Exact player-entered text."),
+            new("normalized_input", ExprType.Text, "Trimmed, punctuation-stripped lowercase text."),
+            new("turn", ExprType.Number, "1-based turn number in the active conversation session."),
+            new("session_json", ExprType.Text, "Serialized JSON of the active conversation session ({ turn, speaker, prompt, topics, data })."),
+            new("persistent_json", ExprType.Text, "Serialized JSON of the speaker's persisted memory ({ attitude, meetings, asked_topics, once_topics, data })."),
+        ],
+        query =>
+        [
+            ("event_id", ScriptArg.Of(query.EventId)),
+            ("speaker_id", ScriptArg.Of(query.SpeakerId)),
+            ("speaker_name", ScriptArg.Of(query.SpeakerName)),
+            ("speaker_faction", ScriptArg.Of(query.SpeakerFaction)),
+            ("roaming_party_id", ScriptArg.Of(query.RoamingPartyId)),
+            ("attitude", ScriptArg.Of(query.Attitude)),
+            ("raw_input", ScriptArg.Of(query.RawInput)),
+            ("normalized_input", ScriptArg.Of(query.NormalizedInput)),
+            ("turn", ScriptArg.Of(query.Turn)),
+            ("session_json", ScriptArg.Of(query.SessionJson)),
+            ("persistent_json", ScriptArg.Of(query.PersistentJson)),
+        ],
+        ExprType.Text,
+        answer => new DialogueInputAnswer(answer?.Text),
+        answerMayBeNull: true,
+        nullPasses: true);
+
+    /// <summary>Asked for each executed entry in a data-driven <c>action_table</c> definition.</summary>
+    public static HookPoint<ActionTableOpcodeQuery, ActionTableOpcodeAnswer> ActionTableOpcode { get; } = new(
+        "action_table.opcode",
+        "Asked when executing an entry in an `action_table` (from an `action_table` event or the `run_action_table` script operation), after any `when` guard and `chance` random gate succeed. Return a JSON object ({ handled?, text?, lines?, state?, next_index?, next_label?, call_table?, call_subtable?, call_index?, call_label?, return?, stop?, event? }) to execute opcode semantics and drive jumps, nested calls/returns, runtime-only state, or follow-up events, or null/undefined to fall through to the entry's static next/call/return/stop fields.",
+        [
+            new("table", ExprType.Text, "Current action_table definition (module:id).", "action_table"),
+            new("subtable", ExprType.Text, "Current named sub-table inside `tables`, or \"\" for the root `entries` list."),
+            new("index", ExprType.Number, "0-based index of the current entry."),
+            new("label", ExprType.Text, "Optional `id` label of the current entry, or \"\"."),
+            new("opcode", ExprType.Text, "Entry opcode as text (for numeric opcodes, its invariant decimal string)."),
+            new("opcode_number", ExprType.Number, "Entry opcode as an integer when numeric, or -1 otherwise."),
+            new("args_json", ExprType.Text, "JSON array string of the entry's `args`."),
+            new("depth", ExprType.Number, "Current nested call stack depth (0 at top-level)."),
+            new("step", ExprType.Number, "1-based step count executed in this run."),
+            new("speaker_id", ExprType.Text, "Speaker context ID for this execution, or \"\"."),
+            new("state_json", ExprType.Text, "JSON object string of runtime-only execution state shared across frames in this run."),
+        ],
+        query =>
+        [
+            ("table", ScriptArg.Of(query.Table)),
+            ("subtable", ScriptArg.Of(query.Subtable)),
+            ("index", ScriptArg.Of(query.Index)),
+            ("label", ScriptArg.Of(query.Label)),
+            ("opcode", ScriptArg.Of(query.Opcode)),
+            ("opcode_number", ScriptArg.Of(query.OpcodeNumber)),
+            ("args_json", ScriptArg.Of(query.ArgsJson)),
+            ("depth", ScriptArg.Of(query.Depth)),
+            ("step", ScriptArg.Of(query.Step)),
+            ("speaker_id", ScriptArg.Of(query.SpeakerId)),
+            ("state_json", ScriptArg.Of(query.StateJson)),
+        ],
+        ExprType.Text,
+        answer => new ActionTableOpcodeAnswer(answer?.Text),
+        answerMayBeNull: true,
+        nullPasses: true);
+
     /// <summary>Raised whenever runtime wall removal or cell opening removes the supporting wall behind a wall-mounted interactable, light, or tactical body.</summary>
     public static EventPoint<VoxelSupportLostRaised> VoxelSupportLost { get; } = new(
         "voxel.support_lost",
@@ -1920,3 +1992,37 @@ public sealed record RoamingTurnQuery(
 
 /// <summary>True when a script handled this roaming party's simulation tick; false/null runs default fixed-route movement.</summary>
 public sealed record RoamingTurnAnswer(bool? Handled);
+
+/// <summary>Asked when a player submits typed input in an open ask/scene conversation.</summary>
+public sealed record DialogueInputQuery(
+    string EventId,
+    string SpeakerId,
+    string SpeakerName,
+    string SpeakerFaction,
+    string RoamingPartyId,
+    int Attitude,
+    string RawInput,
+    string NormalizedInput,
+    int Turn,
+    string SessionJson,
+    string PersistentJson);
+
+/// <summary>Optional JSON response returned by <see cref="RpgHooks.DialogueInput"/>.</summary>
+public sealed record DialogueInputAnswer(string? ResponseJson);
+
+/// <summary>Asked for each executed record in a data-driven <c>action_table</c>.</summary>
+public sealed record ActionTableOpcodeQuery(
+    string Table,
+    string Subtable,
+    int Index,
+    string Label,
+    string Opcode,
+    int OpcodeNumber,
+    string ArgsJson,
+    int Depth,
+    int Step,
+    string SpeakerId,
+    string StateJson);
+
+/// <summary>Optional JSON control/effect directive returned by <see cref="RpgHooks.ActionTableOpcode"/>.</summary>
+public sealed record ActionTableOpcodeAnswer(string? ResponseJson);

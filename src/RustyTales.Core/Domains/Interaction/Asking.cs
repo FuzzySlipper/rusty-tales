@@ -15,7 +15,7 @@ namespace RustyTales.Core.Domains;
 /// <c>topic-table</c> definitions with per-event topics, and tracks per-speaker
 /// asked topics, <c>once</c> gates, attitude, and campaign-wide known topics.
 /// </summary>
-public sealed class Asking(CampaignRunner runner)
+public sealed partial class Asking(CampaignRunner runner)
 {
     private CampaignState State => runner.State;
 
@@ -159,11 +159,18 @@ public sealed class Asking(CampaignRunner runner)
             return null;
         }
 
-        string text = ask.Json.GetProperty("text").GetString()!;
-        string? speaker = ask.Json.TryGetProperty("speaker", out JsonElement spk)
-            ? spk.GetString()
-            : Ask.ActiveSpeakerName;
-        return new AskFact(text, speaker, AvailableAskTopics(ask));
+        string text = !string.IsNullOrWhiteSpace(Ask.Session?.PromptOverride)
+            ? Ask.Session!.PromptOverride!
+            : ask.Json.GetProperty("text").GetString()!;
+        string? speaker = !string.IsNullOrWhiteSpace(Ask.Session?.SpeakerOverride)
+            ? Ask.Session!.SpeakerOverride
+            : (ask.Json.TryGetProperty("speaker", out JsonElement spk)
+                ? spk.GetString()
+                : Ask.ActiveSpeakerName);
+        List<string> topics = Ask.Session?.TopicsOverride is not null
+            ? [.. Ask.Session.TopicsOverride]
+            : AvailableAskTopics(ask);
+        return new AskFact(text, speaker, topics);
     }
 
     private List<ResolvedTopic> AllTopicsOf(Definition ask)
@@ -368,6 +375,8 @@ public sealed class Asking(CampaignRunner runner)
 
     internal void OpenAsk(Definition ask, List<PlayFact> facts)
     {
+        bool fromSpeakerInteraction = IsInSpeakerInteraction;
+        string? previousSpeaker = ResolveSpeakerId(State.PendingAsk);
         State.PendingAsk = ask;
         State.DiscoveredAskKeywords.Clear();
         if (ask.Json.TryGetProperty("speaker_id", out JsonElement sidEl) && sidEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(sidEl.GetString()))
@@ -376,8 +385,36 @@ public sealed class Asking(CampaignRunner runner)
             if (!string.Equals(Ask.ActiveSpeakerId, sid, StringComparison.Ordinal))
             {
                 string spkName = ask.Json.TryGetProperty("speaker", out JsonElement spk) && spk.ValueKind == JsonValueKind.String ? spk.GetString()! : sid;
-                SetActiveSpeaker(sid, spkName, Ask.ActiveSpeakerFaction, Ask.ActiveRoamingPartyId, State.Area, State.ElapsedSteps);
+                SetActiveSpeaker(sid, spkName, faction: null, roamingPartyId: null, State.Area, State.ElapsedSteps);
             }
+        }
+        else if (!fromSpeakerInteraction && ask.Json.TryGetProperty("speaker", out JsonElement standaloneSpk) && standaloneSpk.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(standaloneSpk.GetString()))
+        {
+            string spkName = standaloneSpk.GetString()!.Trim();
+            if (!string.Equals(Ask.ActiveSpeakerId, spkName, StringComparison.Ordinal))
+            {
+                SetActiveSpeaker(spkName, spkName, faction: null, roamingPartyId: null, State.Area, State.ElapsedSteps);
+            }
+        }
+
+        string? resolvedSpeaker = ResolveSpeakerId(ask);
+        bool keepSession = fromSpeakerInteraction
+            && Ask.Session is not null
+            && (string.IsNullOrEmpty(Ask.Session.SpeakerId)
+                || string.Equals(Ask.Session.SpeakerId, resolvedSpeaker, StringComparison.Ordinal)
+                || string.Equals(previousSpeaker, resolvedSpeaker, StringComparison.Ordinal));
+        if (keepSession)
+        {
+            Ask.Session!.EventId = ask.QualifiedId;
+            Ask.Session.SpeakerId = resolvedSpeaker;
+        }
+        else
+        {
+            Ask.Session = new DialogueSession
+            {
+                EventId = ask.QualifiedId,
+                SpeakerId = resolvedSpeaker,
+            };
         }
 
         string text = ask.Json.GetProperty("text").GetString()!;
@@ -403,6 +440,11 @@ public sealed class Asking(CampaignRunner runner)
         if (string.Equals(query, "bye", StringComparison.OrdinalIgnoreCase))
         {
             LeaveAsk(dice, facts);
+            return;
+        }
+
+        if (TryHandleDialogueInputHook(ask, rawKeyword, query, dice, facts))
+        {
             return;
         }
 
@@ -513,6 +555,11 @@ public sealed class Asking(CampaignRunner runner)
                 RunInSpeakerInteraction(() => runner.Chain.Run(nextEvent, dice, facts));
             }
 
+            if (State.PendingAsk is null && !Ask.SpeakerBoundWait)
+            {
+                Ask.Session = null;
+            }
+
             return;
         }
 
@@ -535,6 +582,10 @@ public sealed class Asking(CampaignRunner runner)
             else if (State.PendingAsk is null)
             {
                 State.DiscoveredAskKeywords.Clear();
+                if (!Ask.SpeakerBoundWait)
+                {
+                    Ask.Session = null;
+                }
             }
         }
     }
@@ -629,6 +680,8 @@ public sealed class Asking(CampaignRunner runner)
 
         State.PendingAsk = null;
         State.DiscoveredAskKeywords.Clear();
+        Ask.Session = null;
+        Ask.SpeakerBoundWait = false;
 
         if (ask.Json.TryGetProperty("bye_text", out JsonElement byeText))
         {
@@ -690,8 +743,21 @@ public sealed class Asking(CampaignRunner runner)
                 ["last_step"] = mem.LastStep,
                 ["asked_topics"] = new JsonArray(mem.AskedTopics.Order(StringComparer.OrdinalIgnoreCase).Select(t => (JsonNode)t).ToArray()),
                 ["once_topics"] = new JsonArray(mem.OnceTopics.Order(StringComparer.OrdinalIgnoreCase).Select(t => (JsonNode)t).ToArray()),
+                ["data"] = ScalarMapToJsonObject(mem.Data),
             };
         }
+
+        JsonObject? sessionNode = Ask.Session is DialogueSession sess
+            ? new JsonObject
+            {
+                ["event_id"] = sess.EventId,
+                ["turn"] = sess.Turn,
+                ["speaker"] = sess.SpeakerOverride,
+                ["prompt"] = sess.PromptOverride,
+                ["topics"] = sess.TopicsOverride is not null ? new JsonArray(sess.TopicsOverride.Select(t => (JsonNode)t).ToArray()) : null,
+                ["data"] = ScalarMapToJsonObject(sess.Data),
+            }
+            : null;
 
         return new JsonObject
         {
@@ -704,6 +770,7 @@ public sealed class Asking(CampaignRunner runner)
             ["asked_topics"] = activeMem is not null
                 ? new JsonArray(activeMem.AskedTopics.Order(StringComparer.OrdinalIgnoreCase).Select(t => (JsonNode)t).ToArray())
                 : new JsonArray(),
+            ["session"] = sessionNode,
             ["speakers"] = speakersObj,
         };
     }
