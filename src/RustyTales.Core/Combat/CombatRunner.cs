@@ -934,7 +934,8 @@ public sealed partial class CombatRunner
         IReadOnlyList<DiceRoll>? committedRolls = null,
         int? committedPortions = null,
         IReadOnlyDictionary<string, decimal>? committedSpellCosts = null,
-        IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = null)
+        IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = null,
+        bool itemAlreadyPaid = false)
     {
         Definition action = use.Action;
         if (selectedTargets is not null)
@@ -988,7 +989,7 @@ public sealed partial class CombatRunner
                     actor.Character?.EffectiveId ?? actor.Id,
                     targets.FirstOrDefault()?.Id ?? string.Empty,
                     usedItem.QualifiedId,
-                    use.ItemKey ?? string.Empty,
+                    use.ItemKey is string rawItemKey ? $"combat:{actor.Id}:{rawItemKey}" : string.Empty,
                     itemStateCopy?.Charges ?? -1,
                     itemStateCopy?.Count ?? 1,
                     itemStateCopy?.Level ?? 0,
@@ -1005,7 +1006,11 @@ public sealed partial class CombatRunner
 
         if (!alreadyPaid)
         {
-            PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts);
+            PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts, payItem: !itemAlreadyPaid);
+        }
+        else if (!itemAlreadyPaid)
+        {
+            PayItemUse(actor, use);
         }
 
         Definition? effectiveSpell = use.Spell ?? use.DeviceSpell;
@@ -1091,14 +1096,12 @@ public sealed partial class CombatRunner
         Combatant actor,
         UseOption use,
         IReadOnlyDictionary<string, decimal>? committedSpellCosts = null,
-        IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = null)
+        IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = null,
+        bool payItem = true)
     {
-        if (use.ItemKey is string key)
+        if (payItem)
         {
-            int chargesToSpend = use.Item is not null && use.DeviceSpell is not null
-                ? ItemProperties.DeviceSpellChargesPerCast(use.Item)
-                : 1;
-            ConsumeCombatItem(actor, key, chargesToSpend);
+            PayItemUse(actor, use);
         }
 
         Definition? pricedSpell = PricedSpellOf(use);
@@ -1118,6 +1121,17 @@ public sealed partial class CombatRunner
         else if (use.DeviceSpell is Definition devCast && devCast.Json.TryGetProperty("skill", out JsonElement devSkill))
         {
             RecordSkillPractice(actor, devSkill.GetString()!, succeeded: true);
+        }
+    }
+
+    private void PayItemUse(Combatant actor, UseOption use)
+    {
+        if (use.ItemKey is string key)
+        {
+            int chargesToSpend = use.Item is not null && use.DeviceSpell is not null
+                ? ItemProperties.DeviceSpellChargesPerCast(use.Item)
+                : 1;
+            ConsumeCombatItem(actor, key, chargesToSpend);
         }
     }
 
@@ -1174,6 +1188,7 @@ public sealed partial class CombatRunner
         string trimmed = placeKey.Trim();
         Combatant? targetOwner = preferred ?? _activeActor;
         string itemKey = trimmed;
+        bool explicitOwner = false;
         if (trimmed.StartsWith("combat:", StringComparison.OrdinalIgnoreCase))
         {
             string rest = trimmed[7..];
@@ -1185,12 +1200,18 @@ public sealed partial class CombatRunner
 
             targetOwner = CombatantById(rest[..sep]);
             itemKey = rest[(sep + 1)..];
+            explicitOwner = true;
         }
 
         if (targetOwner is not null
             && targetOwner.Items.FirstOrDefault(i => !i.Consumed && string.Equals(i.Key, itemKey, StringComparison.Ordinal)) is CombatItemCopy ownItem)
         {
             return (targetOwner, ownItem);
+        }
+
+        if (explicitOwner || (!itemKey.StartsWith("shared:", StringComparison.OrdinalIgnoreCase) && targetOwner is not null))
+        {
+            return null;
         }
 
         foreach (Combatant member in Everyone)
@@ -1885,6 +1906,11 @@ public sealed partial class CombatRunner
                     ? FindLiveCombatItem(placeKey, who)
                     : null;
                 if (resolved is not (Combatant itemOwner, CombatItemCopy combatCopy))
+                {
+                    return false;
+                }
+
+                if (!combatCopy.Copy.Carries(stateKey))
                 {
                     return false;
                 }

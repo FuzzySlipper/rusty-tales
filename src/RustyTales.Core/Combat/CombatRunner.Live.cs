@@ -869,11 +869,12 @@ public sealed partial class CombatRunner
 
         int rollsBefore = _dice.Rolls.Count;
         Spend(actor, use.Action);
-        PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts);
+        PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts, payItem: false);
         decimal maximum = Number(use.Action, "$.max_targets", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy));
         int cap = (int)Math.Clamp(decimal.Floor(maximum), 0, candidates.Count);
         if (cap == 0)
         {
+            PayItemUse(actor, use);
             _pendingDecision = null;
             return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
         }
@@ -912,12 +913,13 @@ public sealed partial class CombatRunner
         int? committedPortions)
     {
         int rollsBefore = _dice.Rolls.Count;
+        Spend(actor, use.Action);
+        PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts, payItem: false);
         decimal maximum = Number(use.Action, "$.max_targets", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy));
         int cap = (int)Math.Clamp(decimal.Floor(maximum), 0, targets.Count);
         if (cap == 0)
         {
-            Spend(actor, use.Action);
-            PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts);
+            PayItemUse(actor, use);
             _pendingDecision = null;
             return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
         }
@@ -927,7 +929,7 @@ public sealed partial class CombatRunner
             use,
             targets,
             path,
-            alreadyPaid: false,
+            alreadyPaid: true,
             committedMaxTargets: cap,
             rollsBefore: rollsBefore,
             committedRolls: null,

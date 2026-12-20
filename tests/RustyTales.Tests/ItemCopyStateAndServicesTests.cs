@@ -698,6 +698,354 @@ public sealed class ItemCopyStateAndServicesTests
         Assert.Equal(74m, step2.Observation.Combatants.Single(c => c.Id == dummyId).Tracks["hp"]);
     }
 
+    [Fact]
+    public void ItemCopyReviewRegressions_R12010_Round3()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("r3-art", """
+            { "format": 1, "id": "r3-art", "kind": "assets", "version": "1.0.0", "title": "R3 Art", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "r3-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "r3-rules", "kind": "ruleset", "version": "1.0.0", "title": "R3 Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "track", "id": "mana", "name": "Mana", "min": 0, "max": "10", "start": "2" },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 20 },
+              {
+                "type": "class",
+                "id": "cleric",
+                "name": "Cleric",
+                "levels": [ { "xp": 0, "hp": "50" } ]
+              },
+              {
+                "type": "action",
+                "id": "wait",
+                "name": "Wait",
+                "cost": { "act": 1 },
+                "target": "self",
+                "always": []
+              },
+              {
+                "type": "action",
+                "id": "salve_act",
+                "name": "Apply Salve",
+                "cost": { "act": 1 },
+                "target": "ally",
+                "always": [ { "op": "heal", "track": "hp", "to": "target", "amount": "1" } ]
+              },
+              {
+                "type": "action",
+                "id": "tool_act",
+                "name": "Ring Bell",
+                "cost": { "act": 1 },
+                "target": "self",
+                "always": []
+              },
+              {
+                "type": "action",
+                "id": "mana_bolt_act",
+                "name": "Mana Bolt",
+                "cost": { "act": 1 },
+                "target": "enemy",
+                "max_targets": "self.mana",
+                "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "5" } ]
+              },
+              {
+                "type": "spell",
+                "id": "mana_bolt",
+                "name": "Mana Bolt",
+                "lists": { "cleric": 1 },
+                "range": "medium",
+                "duration": "instant",
+                "area": "self.mana creatures",
+                "casting_time": "1 action",
+                "description": "Costs 1 mana; hits up to remaining self.mana targets.",
+                "cost": { "mana": "1" },
+                "effect": { "action": "mana_bolt_act" }
+              },
+              {
+                "type": "item",
+                "id": "heal_salve",
+                "name": "Heal Salve",
+                "kind": "misc",
+                "weight": 0.5,
+                "cost": 10,
+                "currency": "gp",
+                "charges": 1,
+                "combat_use": { "action": { "action": "salve_act" } }
+              },
+              {
+                "type": "item",
+                "id": "reusable_bell",
+                "name": "Reusable Bell",
+                "kind": "tool",
+                "weight": 0.5,
+                "cost": 10,
+                "currency": "gp",
+                "combat_use": { "action": { "action": "tool_act" } }
+              },
+              {
+                "type": "monster",
+                "id": "dummy",
+                "name": "Dummy",
+                "xp": 10,
+                "tracks": { "hp": "100" },
+                "actions": [ { "action": "wait" } ]
+              },
+              {
+                "type": "combat",
+                "id": "standard",
+                "name": "Standard",
+                "initiative": "10",
+                "initiative_by": "creature",
+                "initiative_order": "highest-first",
+                "initiative_each": "combat",
+                "track": "hp",
+                "round_seconds": 6,
+                "budget": [ { "id": "act", "per_turn": 1 } ],
+                "defeated": "self.hp <= 0",
+                "actions": [ { "action": "wait" } ]
+              },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "attributes": ["str"],
+                "attribute_roll": "10",
+                "starting": { "cleric": { "gp": "50" } }
+              }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "r3-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "r3-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "R3 Campaign",
+              "provenance": "Test fixture",
+              "requires": [
+                { "id": "r3-rules", "version": ">=1.0.0" },
+                { "id": "r3-art", "version": ">=1.0.0" }
+              ],
+              "scripts": {
+                "files": ["scripts/r3.ts"],
+                "state": {}
+              }
+            }
+            """);
+
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Hall",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "encounter",
+                "id": "pair",
+                "name": "Pair",
+                "monsters": [ { "monster": "r3-rules:dummy", "count": 2 } ]
+              },
+              {
+                "type": "event",
+                "id": "pair_fight",
+                "kind": "combat",
+                "encounter": "pair",
+                "combat": "r3-rules:standard"
+              },
+              {
+                "type": "npc",
+                "id": "alice",
+                "control": "manual",
+                "character": {
+                  "id": "alice",
+                  "name": "Alice",
+                  "race": "r3-rules:human",
+                  "creation": "r3-rules:standard",
+                  "levels": [ { "class": "r3-rules:cleric", "gain": 50 } ],
+                  "experience": 0,
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 40, "max": 50 }, "mana": { "current": 2, "max": 10 } },
+                  "spells": ["r3-rules:mana_bolt"],
+                  "balances": { "gp": 50 },
+                  "equipment": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "npc",
+                "id": "bob",
+                "control": "manual",
+                "character": {
+                  "id": "bob",
+                  "name": "Bob",
+                  "race": "r3-rules:human",
+                  "creation": "r3-rules:standard",
+                  "levels": [ { "class": "r3-rules:cleric", "gain": 50 } ],
+                  "experience": 0,
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 20, "max": 50 }, "mana": { "current": 2, "max": 10 } },
+                  "spells": ["r3-rules:mana_bolt"],
+                  "balances": { "gp": 50 },
+                  "equipment": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "R3 Campaign",
+                "start": { "area": "hall", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["alice", "bob"],
+                "inventory": { "shared": false, "spaces": 12 }
+              }
+            ]
+            """);
+
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "r3.ts"), """
+            command("start-pair", () => {
+                op({ op: "run_event", event: "r3-camp:pair_fight" });
+            });
+
+            hook("item.use", {
+                when: (q) => q.context === "combat" && (q.item === "r3-rules:heal_salve" || q.item === "r3-rules:reusable_bell"),
+                run: (q) => {
+                    if (q.item === "r3-rules:heal_salve") {
+                        // Target recipient (Bob!) while passing q.place (Alice's pack:0) AND repeating after depletion:
+                        op({
+                            op: "apply",
+                            creature: q.target,
+                            operations: [
+                                { op: "heal", track: "r3-rules:hp", amount: "10" },
+                                { op: "set_item_state", place: q.place, state: "charges", value: "0" },
+                                { op: "set_item_state", place: q.place, state: "charges", value: "0" }
+                            ]
+                        });
+                        return true as const;
+                    }
+                    // R12010-10: writing charges=0 and count=0 on an uncharged, unstackable tool must be a no-op!
+                    op({
+                        op: "apply",
+                        creature: q.actor_id,
+                        operations: [
+                            { op: "set_item_state", place: q.place, state: "charges", value: "0" },
+                            { op: "set_item_state", place: q.place, state: "count", value: "0" }
+                        ]
+                    });
+                    return true as const;
+                },
+            });
+            """);
+
+        using (StringWriter sw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        // Test 1 (R12010-8 & R12010-10): individual packs with salve at cell 0 for BOTH Alice and Bob, plus reusable_bell at cell 1 for Alice.
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 201);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        Definition salveDef = rules.Find(DefinitionTypes.Item, "r3-rules:heal_salve", out _)!;
+        Definition bellDef = rules.Find(DefinitionTypes.Item, "r3-rules:reusable_bell", out _)!;
+        state.Party[0].Pack.Put(0, ItemCopy.Default(salveDef));
+        state.Party[0].Pack.Put(1, ItemCopy.Default(bellDef));
+        state.Party[1].Pack.Put(0, ItemCopy.Default(salveDef));
+
+        runner.Execute("start-pair", DeterministicRandom.Shared);
+        CombatObservation? obs1 = runner.Fights.ObserveCombat(DeterministicRandom.Shared);
+        Assert.NotNull(obs1);
+        string aliceId = obs1!.ActiveActorId!;
+        string bobId = obs1.Combatants.Single(c => c.Name == "Bob").Id;
+
+        // Alice uses her salve on Bob -> Alice's salve is spent, Bob is healed (20 -> 30), Bob's salve at pack:0 is STILL intact!
+        CombatActionChoice salveChoice = obs1.PendingDecision!.Actions.Single(a => a.Name == "Heal Salve");
+        CampaignCombatCommandResult salveRes = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(aliceId, salveChoice.Id, [bobId], null),
+            DeterministicRandom.Shared);
+        Assert.True(salveRes.Accepted, salveRes.Reason ?? "salve failed");
+        Assert.Equal(30m, salveRes.Observation.Combatants.Single(c => c.Id == bobId).Tracks["hp"]);
+
+        // Now it is Bob's turn -> Bob MUST still have his Heal Salve available!
+        CombatObservation obsBob = salveRes.Observation;
+        Assert.Equal(bobId, obsBob.ActiveActorId);
+        Assert.Contains(obsBob.PendingDecision!.Actions, a => a.Name == "Heal Salve");
+
+        // R12010-9 (staged): Bob casts Mana Bolt with 2 mana and NO explicit targets -> pays 1 mana first (leaving 1), so MaximumTargets == 1!
+        CombatActionChoice bobBolt = obsBob.PendingDecision.Actions.Single(a => a.Name == "Mana Bolt");
+        CampaignCombatCommandResult stagedRes = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(bobId, bobBolt.Id, [], null),
+            DeterministicRandom.Shared);
+        Assert.True(stagedRes.Accepted, stagedRes.Reason ?? "staged mana bolt failed");
+        Assert.Equal(CombatDecisionKind.Targets, stagedRes.Observation.PendingDecision!.Kind);
+        Assert.Equal(1, stagedRes.Observation.PendingDecision.MaximumTargets);
+        string dummy1Id = stagedRes.Observation.PendingDecision.Actions[0].Targets[0].Id;
+        string dummy2Id = stagedRes.Observation.PendingDecision.Actions[0].Targets[1].Id;
+        CampaignCombatCommandResult stagedFinish = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(bobId, bobBolt.Id, [dummy1Id], null),
+            DeterministicRandom.Shared);
+        Assert.True(stagedFinish.Accepted, stagedFinish.Reason ?? "staged finish failed");
+
+        // Round 2: Alice's turn -> Alice's Heal Salve is GONE, Reusable Bell is present!
+        // First test R12010-10: Alice uses Reusable Bell (hook sets absent charges=0 & count=0), then on round 3 Bell MUST STILL BE PRESENT!
+        CombatObservation obsAlice2 = stagedFinish.Observation;
+        Assert.Equal(aliceId, obsAlice2.ActiveActorId);
+        Assert.DoesNotContain(obsAlice2.PendingDecision!.Actions, a => a.Name == "Heal Salve");
+        CombatActionChoice bellChoice = obsAlice2.PendingDecision.Actions.Single(a => a.Name == "Reusable Bell");
+        CampaignCombatCommandResult bellRes = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(aliceId, bellChoice.Id, [aliceId], null),
+            DeterministicRandom.Shared);
+        Assert.True(bellRes.Accepted, bellRes.Reason ?? "bell failed");
+
+        // Bob waits on round 2:
+        CombatActionChoice bobWait = bellRes.Observation.PendingDecision!.Actions.Single(a => a.Name == "Wait");
+        CampaignCombatCommandResult afterBobWait = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(bobId, bobWait.Id, [bobId], null),
+            DeterministicRandom.Shared);
+        Assert.True(afterBobWait.Accepted);
+
+        // Round 3: Alice STILL has Reusable Bell (R12010-10!), AND test R12010-9 (direct explicit targets):
+        // Alice has 2 mana; casting Mana Bolt with BOTH dummies explicitly MUST only damage 1 (cap == 1 after paying 1 mana, matching staged!).
+        CombatObservation obsAlice3 = afterBobWait.Observation;
+        Assert.Equal(aliceId, obsAlice3.ActiveActorId);
+        Assert.Contains(obsAlice3.PendingDecision!.Actions, a => a.Name == "Reusable Bell");
+
+        CombatActionChoice aliceBolt = obsAlice3.PendingDecision.Actions.Single(a => a.Name == "Mana Bolt");
+        decimal d1Before = obsAlice3.Combatants.Single(c => c.Id == dummy1Id).Tracks["hp"]!.Value;
+        decimal d2Before = obsAlice3.Combatants.Single(c => c.Id == dummy2Id).Tracks["hp"]!.Value;
+        CampaignCombatCommandResult directBolt = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(aliceId, aliceBolt.Id, [dummy1Id, dummy2Id], null),
+            DeterministicRandom.Shared);
+        Assert.True(directBolt.Accepted, directBolt.Reason ?? "direct mana bolt failed");
+        decimal d1After = directBolt.Observation.Combatants.Single(c => c.Id == dummy1Id).Tracks["hp"]!.Value;
+        decimal d2After = directBolt.Observation.Combatants.Single(c => c.Id == dummy2Id).Tracks["hp"]!.Value;
+        // Cap evaluated AFTER paying 1 mana -> 1 target hit (5 total damage across both dummies, NOT 10)!
+        Assert.Equal(5m, (d1Before - d1After) + (d2Before - d2After));
+    }
+
     private static string RepoRoot
     {
         get

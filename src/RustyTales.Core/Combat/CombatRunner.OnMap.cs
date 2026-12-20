@@ -51,7 +51,7 @@ public sealed partial class CombatRunner
                 return [];
             }
 
-            runner.Act(actor, use, targets, alreadyPaid: true);
+            runner.Act(actor, use, targets, alreadyPaid: true, itemAlreadyPaid: true);
             return runner._facts;
         }
         finally
