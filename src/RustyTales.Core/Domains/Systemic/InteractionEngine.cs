@@ -1579,10 +1579,9 @@ public static class InteractionEngine
 
                 ItemCopy taken = contents[takeIdx];
                 contents.RemoveAt(takeIdx);
-                EntityPlace oldPlace = EntityPlace.ObjectItem(target.Place.AreaId!, target.Place.TargetId!, takeIdx);
-                index.Remove(oldPlace);
                 int cell = runner.State.Inventory.Add(taken);
-                index.Update(EntityPlace.PackItem(-1, cell), taken.CopyConditionSet());
+                // Shifting surviving container entries (indices > takeIdx) invalidates cached EntityPlace indices.
+                index.MarkDirty();
                 facts.Add(new TextFact($"Took {taken.DisplayName} from {target.Name}."));
                 break;
             }

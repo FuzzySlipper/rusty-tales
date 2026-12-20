@@ -34,7 +34,8 @@ internal sealed record ResolvedItemPlace(
     int? DisplayCell,
     string? DisplayMember,
     string? DisplaySlot,
-    int? DisplaySlotPosition = null);
+    int? DisplaySlotPosition = null,
+    Func<Action>? TakeWithUndo = null);
 
 /// <summary>
 /// Canonical item-copy enumeration and resolution over <see cref="EntityPlace"/> across all
@@ -261,11 +262,29 @@ internal static class ItemPlaceResolver
                 }
 
                 return WrapNested(
+                    runner,
                     place,
                     rootCopy,
                     readRoot: () => cell < pack.CopyCells.Count ? pack.CopyAt(cell) : null,
-                    takeRoot: () => pack.RemoveAt(cell),
-                    replaceRoot: updated => pack.Put(cell, updated),
+                    takeRootWithUndo: () =>
+                    {
+                        ItemCopy? removed = cell < pack.CopyCells.Count ? pack.CopyAt(cell) : null;
+                        pack.RemoveAt(cell);
+                        DirtySystemicClock(runner);
+                        return () =>
+                        {
+                            if (removed is not null)
+                            {
+                                pack.Put(cell, removed);
+                                DirtySystemicClock(runner);
+                            }
+                        };
+                    },
+                    replaceRoot: updated =>
+                    {
+                        pack.Put(cell, updated);
+                        DirtySystemicClock(runner);
+                    },
                     holderLabel: label,
                     sourceKind: "pack",
                     sourceId: memberName ?? "pack",
@@ -292,7 +311,11 @@ internal static class ItemPlaceResolver
                 }
 
                 ItemCopy rootCopy = member.Equipment.CopyAt(eqIndex);
+                SlotPlacement?[] placements = EquipmentSlots.Place(runner.Rules, member.Equipment);
+                string displaySlot = eqIndex < placements.Length && placements[eqIndex] is SlotPlacement placed ? placed.Slot.Id : place.Slot;
+                int displaySlotPos = eqIndex < placements.Length && placements[eqIndex] is SlotPlacement placedPos ? placedPos.Position + 1 : place.SlotPosition + 1;
                 return WrapNested(
+                    runner,
                     place,
                     rootCopy,
                     readRoot: () =>
@@ -300,13 +323,22 @@ internal static class ItemPlaceResolver
                         int cur = FindEquipmentIndex(runner.Rules, member, place.Slot, place.SlotPosition);
                         return cur >= 0 && cur < member.Equipment.Count ? member.Equipment.CopyAt(cur) : null;
                     },
-                    takeRoot: () =>
+                    takeRootWithUndo: () =>
                     {
                         int cur = FindEquipmentIndex(runner.Rules, member, place.Slot, place.SlotPosition);
-                        if (cur >= 0 && cur < member.Equipment.Count)
+                        if (cur < 0 || cur >= member.Equipment.Count)
                         {
-                            member.Equipment.RemoveAt(cur);
+                            return static () => { };
                         }
+
+                        ItemCopy removed = member.Equipment.CopyAt(cur);
+                        member.Equipment.RemoveAt(cur);
+                        DirtySystemicClock(runner);
+                        return () =>
+                        {
+                            member.Equipment.Insert(Math.Min(cur, member.Equipment.Count), removed);
+                            DirtySystemicClock(runner);
+                        };
                     },
                     replaceRoot: updated =>
                     {
@@ -314,18 +346,19 @@ internal static class ItemPlaceResolver
                         if (cur >= 0 && cur < member.Equipment.Count)
                         {
                             member.Equipment.SetCopy(cur, updated);
+                            DirtySystemicClock(runner);
                         }
                     },
-                    holderLabel: $"{member.Name}'s {place.Slot}",
+                    holderLabel: $"{member.Name}'s {displaySlot}",
                     sourceKind: "worn",
-                    sourceId: $"{member.Name}:{place.Slot}",
+                    sourceId: $"{member.Name}:{displaySlot}",
                     sourceOwner: "party",
                     theftPolicy: "allow",
                     onTheft: null,
                     displayCell: null,
                     displayMember: member.Name,
-                    displaySlot: place.Slot,
-                    displaySlotPosition: place.SlotPosition + 1);
+                    displaySlot: place.ContainerPath.Count == 0 ? displaySlot : null,
+                    displaySlotPosition: place.ContainerPath.Count == 0 ? displaySlotPos : null);
             }
 
             case EntityPlaceKind.VaultItem:
@@ -352,11 +385,29 @@ internal static class ItemPlaceResolver
                 }
 
                 return WrapNested(
+                    runner,
                     place,
                     rootCopy,
                     readRoot: () => cell < vault.Stored.CopyCells.Count ? vault.Stored.CopyAt(cell) : null,
-                    takeRoot: () => vault.Stored.RemoveAt(cell),
-                    replaceRoot: updated => vault.Stored.Put(cell, updated),
+                    takeRootWithUndo: () =>
+                    {
+                        ItemCopy? removed = cell < vault.Stored.CopyCells.Count ? vault.Stored.CopyAt(cell) : null;
+                        vault.Stored.RemoveAt(cell);
+                        DirtySystemicClock(runner);
+                        return () =>
+                        {
+                            if (removed is not null)
+                            {
+                                vault.Stored.Put(cell, removed);
+                                DirtySystemicClock(runner);
+                            }
+                        };
+                    },
+                    replaceRoot: updated =>
+                    {
+                        vault.Stored.Put(cell, updated);
+                        DirtySystemicClock(runner);
+                    },
                     holderLabel: "vault",
                     sourceKind: "vault",
                     sourceId: "vault",
@@ -391,21 +442,32 @@ internal static class ItemPlaceResolver
                 int idx = place.Index;
                 ItemCopy rootCopy = contents[idx];
                 return WrapNested(
+                    runner,
                     place,
                     rootCopy,
                     readRoot: () => idx < contents.Count ? contents[idx] : null,
-                    takeRoot: () =>
+                    takeRootWithUndo: () =>
                     {
-                        if (idx < contents.Count)
+                        if (idx >= contents.Count)
                         {
-                            contents.RemoveAt(idx);
+                            return static () => { };
                         }
+
+                        ItemCopy removed = contents[idx];
+                        contents.RemoveAt(idx);
+                        DirtySystemicClock(runner);
+                        return () =>
+                        {
+                            contents.Insert(Math.Min(idx, contents.Count), removed);
+                            DirtySystemicClock(runner);
+                        };
                     },
                     replaceRoot: updated =>
                     {
                         if (idx < contents.Count)
                         {
                             contents[idx] = updated;
+                            DirtySystemicClock(runner);
                         }
                     },
                     holderLabel: container.Value.Label,
@@ -445,21 +507,32 @@ internal static class ItemPlaceResolver
                 int idx = place.Index;
                 ItemCopy rootCopy = contents[idx];
                 return WrapNested(
+                    runner,
                     place,
                     rootCopy,
                     readRoot: () => idx < contents.Count ? contents[idx] : null,
-                    takeRoot: () =>
+                    takeRootWithUndo: () =>
                     {
-                        if (idx < contents.Count)
+                        if (idx >= contents.Count)
                         {
-                            contents.RemoveAt(idx);
+                            return static () => { };
                         }
+
+                        ItemCopy removed = contents[idx];
+                        contents.RemoveAt(idx);
+                        DirtySystemicClock(runner);
+                        return () =>
+                        {
+                            contents.Insert(Math.Min(idx, contents.Count), removed);
+                            DirtySystemicClock(runner);
+                        };
                     },
                     replaceRoot: updated =>
                     {
                         if (idx < contents.Count)
                         {
                             contents[idx] = updated;
+                            DirtySystemicClock(runner);
                         }
                     },
                     holderLabel: place.TargetId,
@@ -495,6 +568,7 @@ internal static class ItemPlaceResolver
                 FloorItem stack = state.Features.FloorItems[rawIndex];
                 string cellOwner = runner.AreaObjects.OwnerOfCell(area, place.X, place.Y);
                 return WrapNested(
+                    runner,
                     place,
                     stack.Copy,
                     readRoot: () =>
@@ -502,21 +576,33 @@ internal static class ItemPlaceResolver
                         int cur = FindFloorRawIndex(state.Features.FloorItems, area, place.X, place.Y, place.Index);
                         return cur >= 0 ? state.Features.FloorItems[cur].Copy : null;
                     },
-                    takeRoot: () =>
+                    takeRootWithUndo: () =>
                     {
                         int cur = FindFloorRawIndex(state.Features.FloorItems, area, place.X, place.Y, place.Index);
-                        if (cur >= 0)
+                        if (cur < 0)
                         {
-                            FloorItem current = state.Features.FloorItems[cur];
-                            if (current.Count > 1)
-                            {
-                                current.Count--;
-                            }
-                            else
-                            {
-                                state.Features.FloorItems.RemoveAt(cur);
-                            }
+                            return static () => { };
                         }
+
+                        FloorItem current = state.Features.FloorItems[cur];
+                        if (current.Count > 1)
+                        {
+                            current.Count--;
+                            DirtySystemicClock(runner);
+                            return () =>
+                            {
+                                current.Count++;
+                                DirtySystemicClock(runner);
+                            };
+                        }
+
+                        state.Features.FloorItems.RemoveAt(cur);
+                        DirtySystemicClock(runner);
+                        return () =>
+                        {
+                            state.Features.FloorItems.Insert(Math.Min(cur, state.Features.FloorItems.Count), current);
+                            DirtySystemicClock(runner);
+                        };
                     },
                     replaceRoot: updated =>
                     {
@@ -554,6 +640,8 @@ internal static class ItemPlaceResolver
                                     Count = 1,
                                 };
                             }
+
+                            DirtySystemicClock(runner);
                         }
                     },
                     holderLabel: $"floor ({place.X},{place.Y})",
@@ -611,11 +699,17 @@ internal static class ItemPlaceResolver
         return -1;
     }
 
+    private static void DirtySystemicClock(CampaignRunner runner)
+    {
+        runner.State.Domains.Find(Domains.Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
+    }
+
     private static ResolvedItemPlace? WrapNested(
+        CampaignRunner runner,
         EntityPlace place,
         ItemCopy rootCopy,
         Func<ItemCopy?> readRoot,
-        Action takeRoot,
+        Func<Action> takeRootWithUndo,
         Action<ItemCopy> replaceRoot,
         string holderLabel,
         string sourceKind,
@@ -634,7 +728,7 @@ internal static class ItemPlaceResolver
                 place,
                 rootCopy,
                 readRoot,
-                takeRoot,
+                () => takeRootWithUndo(),
                 replaceRoot,
                 holderLabel,
                 sourceKind,
@@ -645,7 +739,8 @@ internal static class ItemPlaceResolver
                 displayCell,
                 displayMember,
                 displaySlot,
-                displaySlotPosition);
+                displaySlotPosition,
+                TakeWithUndo: takeRootWithUndo);
         }
 
         ItemCopy? target = FollowPath(rootCopy, place.ContainerPath);
@@ -656,22 +751,33 @@ internal static class ItemPlaceResolver
 
         IReadOnlyList<int> path = place.ContainerPath;
         int nestedDisplayCell = path[^1] + 1;
+        Action TakeNestedWithUndo()
+        {
+            if (readRoot() is not ItemCopy previousRoot)
+            {
+                return static () => { };
+            }
+
+            replaceRoot(ReplaceAtPath(previousRoot, path, 0, null));
+            DirtySystemicClock(runner);
+            return () =>
+            {
+                replaceRoot(previousRoot);
+                DirtySystemicClock(runner);
+            };
+        }
+
         return new ResolvedItemPlace(
             place,
             target,
             Read: () => readRoot() is ItemCopy r ? FollowPath(r, path) : null,
-            Take: () =>
-            {
-                if (readRoot() is ItemCopy r)
-                {
-                    replaceRoot(ReplaceAtPath(r, path, 0, null));
-                }
-            },
+            Take: () => TakeNestedWithUndo(),
             Replace: updated =>
             {
                 if (readRoot() is ItemCopy r)
                 {
                     replaceRoot(ReplaceAtPath(r, path, 0, updated));
+                    DirtySystemicClock(runner);
                 }
             },
             HolderLabel: holderLabel,
@@ -682,8 +788,9 @@ internal static class ItemPlaceResolver
             OnTheft: onTheft,
             DisplayCell: nestedDisplayCell,
             DisplayMember: displayMember,
-            DisplaySlot: displaySlot,
-            DisplaySlotPosition: displaySlotPosition);
+            DisplaySlot: null,
+            DisplaySlotPosition: null,
+            TakeWithUndo: TakeNestedWithUndo);
     }
 
     private static ItemCopy? FollowPath(ItemCopy root, IReadOnlyList<int> path)

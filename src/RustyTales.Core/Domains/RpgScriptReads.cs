@@ -741,6 +741,14 @@ internal static class RpgScriptReads
         {
             copies = ItemPlaceResolver.EnumerateActor(campaign.Runner, area, holder[6..].Trim());
         }
+        else if (holder.StartsWith("inside:", StringComparison.OrdinalIgnoreCase))
+        {
+            copies = ItemPlaceResolver.EnumerateNested(campaign.Runner, holder[7..].Trim());
+        }
+        else if (EntityPlace.TryParse(holder, out _))
+        {
+            copies = ItemPlaceResolver.EnumerateNested(campaign.Runner, holder);
+        }
         else if (holder.StartsWith("floor:", StringComparison.OrdinalIgnoreCase))
         {
             string[] parts = holder[6..].Split(',', StringSplitOptions.TrimEntries);
@@ -752,14 +760,6 @@ internal static class RpgScriptReads
             }
 
             copies = ItemPlaceResolver.EnumerateFloor(campaign.Runner, area, fx, fy);
-        }
-        else if (holder.StartsWith("inside:", StringComparison.OrdinalIgnoreCase))
-        {
-            copies = ItemPlaceResolver.EnumerateNested(campaign.Runner, holder[7..].Trim());
-        }
-        else if (EntityPlace.TryParse(holder, out _))
-        {
-            copies = ItemPlaceResolver.EnumerateNested(campaign.Runner, holder);
         }
         else
         {

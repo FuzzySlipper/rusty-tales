@@ -53,7 +53,15 @@ public sealed class Items(CampaignRunner runner)
     }
 
     /// <summary>One carried copy, where it is (including its canonical <see cref="EntityPlace"/>), and how to take or replace it.</summary>
-    internal sealed record Held(ItemCopy Copy, string? Holder, bool IsEquipped, Action Take, Action<ItemCopy> Replace, EntityPlace? Place = null)
+    internal sealed record Held(
+        ItemCopy Copy,
+        string? Holder,
+        bool IsEquipped,
+        Action Take,
+        Action<ItemCopy> Replace,
+        EntityPlace? Place = null,
+        string? DisplaySlot = null,
+        int? DisplaySlotPosition = null)
     {
         public Definition Item => Copy.Item;
     }
@@ -106,6 +114,7 @@ public sealed class Items(CampaignRunner runner)
             }
 
             Dictionary<string, int> slotCounts = new(StringComparer.Ordinal);
+            SlotPlacement?[] placements = EquipmentSlots.Place(Rules, character.Equipment);
             for (int index = 0; index < character.Equipment.Count; index++)
             {
                 int taken = index;
@@ -113,13 +122,17 @@ public sealed class Items(CampaignRunner runner)
                 string slot = ItemPlaceResolver.SlotOfItem(Rules, eqCopy.Item);
                 int slotPos = slotCounts.GetValueOrDefault(slot);
                 slotCounts[slot] = slotPos + 1;
+                string displaySlot = index < placements.Length && placements[index] is SlotPlacement placed ? placed.Slot.Id : slot;
+                int displaySlotPos = index < placements.Length && placements[index] is SlotPlacement placedPos ? placedPos.Position + 1 : slotPos + 1;
                 foreach (Held held in YieldRecursive(
                     eqCopy,
                     character.Name,
                     true,
                     () => character.Equipment.RemoveAt(taken),
                     updated => character.Equipment.SetCopy(taken, updated),
-                    path => EntityPlace.WornItem(mIdx, slot, slotPos, path)))
+                    path => EntityPlace.WornItem(mIdx, slot, slotPos, path),
+                    displaySlot: displaySlot,
+                    displaySlotPosition: displaySlotPos))
                 {
                     yield return held;
                 }
@@ -134,9 +147,19 @@ public sealed class Items(CampaignRunner runner)
         Action take,
         Action<ItemCopy> replace,
         Func<IReadOnlyList<int>?, EntityPlace> makePlace,
-        List<int>? path = null)
+        List<int>? path = null,
+        string? displaySlot = null,
+        int? displaySlotPosition = null)
     {
-        yield return new Held(copy, holder, isEquipped, take, replace, makePlace(path));
+        yield return new Held(
+            copy,
+            holder,
+            isEquipped,
+            take,
+            replace,
+            makePlace(path),
+            DisplaySlot: path is null ? displaySlot : null,
+            DisplaySlotPosition: path is null ? displaySlotPosition : null);
         for (int i = 0; i < copy.Contents.Count; i++)
         {
             if (copy.Contents[i] is ItemCopy child)

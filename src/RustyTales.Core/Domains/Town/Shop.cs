@@ -250,8 +250,8 @@ public sealed class Shop(CampaignRunner runner)
             int? displayCell = held.Place is { Kind: Conditions.EntityPlaceKind.PackItem } p
                 ? (p.ContainerPath.Count == 0 ? p.Index + 1 : p.ContainerPath[^1] + 1)
                 : (held.Place is { ContainerPath.Count: > 0 } nested ? nested.ContainerPath[^1] + 1 : null);
-            string? displaySlot = held.Place is { Kind: Conditions.EntityPlaceKind.WornItem } w ? w.Slot : null;
-            int? displaySlotPos = held.Place is { Kind: Conditions.EntityPlaceKind.WornItem } wp ? wp.SlotPosition + 1 : null;
+            string? displaySlot = held.DisplaySlot;
+            int? displaySlotPos = held.DisplaySlotPosition;
             ShopOffer offer = new(
                 carried.Count + 1,
                 item,

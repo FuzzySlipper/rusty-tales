@@ -1106,4 +1106,223 @@ public sealed class ItemPlaceAndShopOfferTests
         Assert.Contains(Exec(runner, "pull-to-ada"), f => f is RefusedFact);
         Assert.Single(box.Value.Contents);
     }
+
+    [Fact]
+    public void Review_R11983_9_Direct_floor_container_place_in_items_in_enumerates_contents()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteWandAndShopFixture(scratch, """
+            command("inspect-floor-satchel", () => {
+              const onFloor = items_in("floor:1,1");
+              const satchel = onFloor.find(i => i.id === "place-rules:satchel");
+              if (!satchel) return "no satchel on floor";
+              const insideDirect = items_in(satchel.place);
+              const insidePrefix = items_in("inside:" + satchel.place);
+              say(`direct=${insideDirect.map(i => `${i.place}|${i.state.engraving}`).join(",")};prefix=${insidePrefix.length}`);
+              return undefined;
+            });
+            """);
+
+        string rulesPath = Path.Combine(scratch.Root, "place-rules", "rules.json");
+        string rulesJson = File.ReadAllText(rulesPath);
+        int lastBracket = rulesJson.LastIndexOf(']');
+        rulesJson = rulesJson[..lastBracket] + """
+              ,
+              { "type": "item", "id": "satchel", "name": "Satchel", "kind": "tool", "weight": 1, "cost": 5, "currency": "gold", "container": { "spaces": 4 } }
+            ]
+            """;
+        File.WriteAllText(rulesPath, rulesJson);
+
+        (_, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+        Definition satchelDef = runner.Rules.Find(DefinitionTypes.Item, "place-rules:satchel", out _)!;
+        Definition wandDef = runner.Rules.Find(DefinitionTypes.Item, "place-rules:wand_of_sparks", out _)!;
+        ItemCopy wand = new(wandDef, new Dictionary<string, Value> { ["charges"] = Value.Of(5m), ["attuned"] = Value.Of(true), ["engraving"] = Value.Of("floor-bag-wand") });
+        ItemCopy satchel = ItemCopy.Default(satchelDef).PutInContainer(0, wand);
+        runner.State.Features.FloorItems.Add(new FloorItem { Area = runner.State.Area, X = 1, Y = 1, Copy = satchel, Count = 1 });
+
+        string output = string.Join("\n", Exec(runner, "inspect-floor-satchel").Select(f => f.Describe()));
+        Assert.Contains("direct=floor:place-camp:hall@1,1:0/0|floor-bag-wand;prefix=1", output);
+    }
+
+    [Fact]
+    public void Review_R11983_10_ShopCarried_and_ItemAt_use_EquipmentSlots_slot_and_position()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteWandAndShopFixture(scratch, """
+            project("worn_check", () => {
+              const p = party()[0]?.items ?? [];
+              const at = p.map(e => item_at(e.place));
+              const shop = shop_offers();
+              return { party_items: p, item_at_items: at, shop_carried: shop ? shop.carried : [] };
+            });
+            command("open-shop", () => op({ op: "run_event", event: "place-camp:guarded_shop" }));
+            """);
+
+        string rulesPath = Path.Combine(scratch.Root, "place-rules", "rules.json");
+        string rulesJson = File.ReadAllText(rulesPath);
+        int lastBracket = rulesJson.LastIndexOf(']');
+        rulesJson = rulesJson[..lastBracket] + """
+              ,
+              { "type": "slot", "id": "finger", "name": "Finger", "kinds": ["ring"], "count": 2 },
+              { "type": "slot", "id": "left_ear", "name": "Left Ear", "kinds": ["earring"] },
+              { "type": "slot", "id": "right_ear", "name": "Right Ear", "kinds": ["earring"] },
+              { "type": "item", "id": "signet", "name": "Signet Ring", "kind": "ring", "weight": 0.1, "cost": 10, "currency": "gold" },
+              { "type": "item", "id": "stud", "name": "Silver Stud", "kind": "earring", "weight": 0.1, "cost": 8, "currency": "gold" }
+            ]
+            """;
+        File.WriteAllText(rulesPath, rulesJson);
+
+        (_, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+        Definition ringDef = runner.Rules.Find(DefinitionTypes.Item, "place-rules:signet", out _)!;
+        Definition studDef = runner.Rules.Find(DefinitionTypes.Item, "place-rules:stud", out _)!;
+        Character ada = runner.State.Party[0];
+        ada.Equipment.Add(ItemCopy.Default(ringDef));
+        ada.Equipment.Add(ItemCopy.Default(ringDef));
+        ada.Equipment.Add(ItemCopy.Default(studDef));
+        ada.Equipment.Add(ItemCopy.Default(studDef));
+
+        Exec(runner, "open-shop");
+        ScriptViewFact view = Assert.Single(Exec(runner, "view worn_check").OfType<ScriptViewFact>());
+
+        (string Slot, int Pos)[] expected = [("finger", 1), ("finger", 2), ("left_ear", 1), ("right_ear", 1)];
+        foreach (string listName in new[] { "party_items", "item_at_items", "shop_carried" })
+        {
+            var arr = view.Data.GetProperty(listName);
+            Assert.Equal(4, arr.GetArrayLength());
+            for (int i = 0; i < 4; i++)
+            {
+                Assert.Equal(expected[i].Slot, arr[i].GetProperty("slot").GetString());
+                Assert.Equal(expected[i].Pos, arr[i].GetProperty("slot_position").GetInt32());
+            }
+        }
+    }
+
+    [Fact]
+    public void Review_R11983_11_Transfer_of_worn_capacity_boosting_item_restores_item_when_post_removal_weight_fails()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteWandAndShopFixture(scratch, """
+            command("unequip-belt-via-transfer", () => {
+              const belt = (party()[0]?.items ?? []).find(i => i.id === "place-rules:load_belt");
+              if (!belt) return "no belt";
+              op({ op: "apply", do: { op: "transfer_item", place: belt.place, to: "pack" } });
+              return undefined;
+            });
+            """);
+
+        string rulesPath = Path.Combine(scratch.Root, "place-rules", "rules.json");
+        string rulesJson = File.ReadAllText(rulesPath);
+        int lastBracket = rulesJson.LastIndexOf(']');
+        rulesJson = rulesJson[..lastBracket] + """
+              ,
+              { "type": "slot", "id": "waist", "name": "Waist", "kinds": ["belt"] },
+              { "type": "item", "id": "load_belt", "name": "Belt of Burden", "kind": "belt", "weight": 1, "cost": 20, "currency": "gold", "tags": ["load_bearing"] },
+              { "type": "item", "id": "brick", "name": "Lead Brick", "kind": "tool", "weight": 5, "cost": 2, "currency": "gold" }
+            ]
+            """;
+        File.WriteAllText(rulesPath, rulesJson);
+
+        string campPath = Path.Combine(scratch.Root, "place-camp", "campaign.json");
+        string campJson = File.ReadAllText(campPath).Replace(
+            "\"inventory\": { \"shared\": true, \"spaces\": 12 },",
+            "\"inventory\": { \"shared\": true, \"spaces\": 12, \"max_weight\": \"5 + 10 * equipped(item.tag.load_bearing)\" },");
+        File.WriteAllText(campPath, campJson);
+
+        (_, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+        Definition beltDef = runner.Rules.Find(DefinitionTypes.Item, "place-rules:load_belt", out _)!;
+        Definition brickDef = runner.Rules.Find(DefinitionTypes.Item, "place-rules:brick", out _)!;
+        runner.State.Party[0].Equipment.Add(ItemCopy.Default(beltDef));
+        runner.State.Inventory.Put(0, ItemCopy.Default(brickDef));
+
+        // Removing load_belt drops shared max_weight from 15 to 5, so 5 (brick) + 1 (belt) > 5 MUST refuse AND leave belt worn!
+        List<PlayFact> facts = Exec(runner, "unequip-belt-via-transfer");
+        Assert.Contains(facts, f => f is RefusedFact);
+        Assert.DoesNotContain(facts.OfType<TextFact>(), f => f.Text.StartsWith("Transferred", StringComparison.Ordinal));
+        Assert.Single(runner.State.Party[0].Equipment.Copies, c => c.Item == beltDef);
+        Assert.DoesNotContain(runner.State.Inventory.Copies, c => c.Item == beltDef);
+    }
+
+    [Fact]
+    public void Review_R11983_12_Container_take_and_floor_split_keep_systemic_condition_timers_aligned_without_reload()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteWandAndShopFixture(scratch, """
+            command("split-floor", () => {
+              const first = items_in("floor:1,1")[0];
+              if (!first) return "no floor item";
+              op({ op: "apply", do: { op: "set_item_state", place: first.place, state: "engraving", value: expr_text("split-copy") } });
+              return undefined;
+            });
+            """);
+
+        string rulesPath = Path.Combine(scratch.Root, "place-rules", "rules.json");
+        string rulesJson = File.ReadAllText(rulesPath);
+        int lastBracket = rulesJson.LastIndexOf(']');
+        rulesJson = rulesJson[..lastBracket] + """
+              ,
+              {
+                "type": "condition",
+                "id": "warm_glow",
+                "name": "Warm Glow",
+                "after_ms": 1000
+              },
+              {
+                "type": "interaction",
+                "id": "pluck_first",
+                "verbs": ["pluck"],
+                "target": { "kind": "object", "id": "puzzle_box" },
+                "operations": [
+                  { "op": "take_from_container", "place": "objitem:place-camp:hall@puzzle_box:0" }
+                ]
+              }
+            ]
+            """;
+        File.WriteAllText(rulesPath, rulesJson);
+
+        // Give hall a real-time clock (and omit turn-based actors) so `tick` advances the systemic ConditionClockIndex without reloading!
+        string campPath = Path.Combine(scratch.Root, "place-camp", "campaign.json");
+        var campArr = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(campPath))!.AsArray();
+        var hallObj = campArr.Select(n => n!.AsObject()).Single(o => o["id"]?.GetValue<string>() == "hall");
+        hallObj["clock"] = new System.Text.Json.Nodes.JsonObject { ["mode"] = "real_time" };
+        hallObj.Remove("actors");
+        File.WriteAllText(campPath, campArr.ToJsonString());
+
+        (_, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+        Definition wandDef = runner.Rules.Find(DefinitionTypes.Item, "place-rules:wand_of_sparks", out _)!;
+        Definition glowDef = runner.Rules.Find(DefinitionTypes.Condition, "place-rules:warm_glow", out _)!;
+
+        // 1. Put two wands in puzzle_box; put timed `warm_glow` (due at ElapsedMs + 1000) on the SECOND item (index 1).
+        var box = runner.AreaObjects.ContainerOf(runner.State.Area, "puzzle_box")!;
+        ItemCopy firstCopy = new(wandDef, new Dictionary<string, Value> { ["charges"] = Value.Of(1m), ["attuned"] = Value.Of(false), ["engraving"] = Value.Of("first") });
+        ConditionSet secondConds = new();
+        secondConds.Apply(glowDef, ConditionExpiry.GameMs(runner.State.Clock.ElapsedMs + 1000));
+        ItemCopy secondCopy = new ItemCopy(wandDef, new Dictionary<string, Value> { ["charges"] = Value.Of(2m), ["attuned"] = Value.Of(false), ["engraving"] = Value.Of("second") })
+            .WithConditions(secondConds);
+        box.Value.Contents.Add(firstCopy);
+        box.Value.Contents.Add(secondCopy);
+
+        // 2. Also put a Count=2 floor stack with timed `warm_glow` (due at ElapsedMs + 1000) at (1, 1).
+        ConditionSet floorConds = new();
+        floorConds.Apply(glowDef, ConditionExpiry.GameMs(runner.State.Clock.ElapsedMs + 1000));
+        ItemCopy floorCopy = ItemCopy.Default(wandDef).WithConditions(floorConds);
+        runner.State.Features.FloorItems.Add(new FloorItem { Area = runner.State.Area, X = 1, Y = 1, Copy = floorCopy, Count = 2 });
+
+        // Force the ConditionClockIndex to be built before mutating!
+        Exec(runner, "tick 1");
+        Assert.Single(box.Value.Contents[1].CopyConditionSet().Entries);
+
+        // Shift box[1] -> box[0] via take_from_container on index 0, AND split the Count=2 floor stack via set_item_state!
+        Assert.DoesNotContain(Exec(runner, "pluck puzzle_box"), f => f is RefusedFact);
+        Assert.Single(box.Value.Contents);
+        Assert.Equal("second", box.Value.Contents[0].State["engraving"].Text);
+
+        Assert.DoesNotContain(Exec(runner, "split-floor"), f => f is RefusedFact);
+        Assert.Equal(2, runner.State.Features.FloorItems.Count);
+
+        // Advance game clock past expiry WITHOUT reloading: BOTH shifted box[0] AND BOTH split floor entries must expire cleanly!
+        Exec(runner, "wait 2s");
+        Assert.True(runner.State.Clock.ElapsedMs >= 1000);
+        Assert.Empty(box.Value.Contents[0].CopyConditionSet().Entries);
+        Assert.All(runner.State.Features.FloorItems, fi => Assert.Empty(fi.Copy.CopyConditionSet().Entries));
+    }
 }

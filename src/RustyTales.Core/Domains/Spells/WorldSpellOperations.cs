@@ -1177,7 +1177,24 @@ internal static class WorldSpellOperations
                 sourceList!.Remove(candidate);
             }
 
-            dest.Add(outgoing);
+            if (!dest.TryAdd(outgoing, facts))
+            {
+                // Restore source cleanly if post-removal capacity changed (for example, dynamic weight limit).
+                if (sourceIsPack)
+                {
+                    runner.Packs.Stow(runner.State, candidate);
+                }
+                else if (sourceIsVault)
+                {
+                    runner.State.Domains.Find(VaultDomain.Section)?.Stored.Add(candidate);
+                }
+                else
+                {
+                    sourceList!.Add(candidate);
+                }
+
+                break;
+            }
 
             lastMoved = outgoing;
             moved++;
@@ -1188,6 +1205,7 @@ internal static class WorldSpellOperations
             return;
         }
 
+        runner.State.Domains.Find(Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
         if (dest.FloorArea is Definition destFloorArea)
         {
             runner.Puzzles.SyncWeightedTriggers(destFloorArea, dice, facts);
@@ -1210,7 +1228,7 @@ internal static class WorldSpellOperations
     private readonly record struct TransferDestination(
         string Label,
         Func<ItemCopy, List<PlayFact>, bool> CanAccept,
-        Action<ItemCopy> Add,
+        Func<ItemCopy, List<PlayFact>, bool> TryAdd,
         Definition? FloorArea = null);
 
     private static bool TryFindPackPlacement(
@@ -1313,12 +1331,16 @@ internal static class WorldSpellOperations
 
                     return true;
                 },
-                item =>
+                (item, sink) =>
                 {
-                    if (TryFindPackPlacement(runner, null, item, out Pack targetPack, out int freeCell, out _))
+                    if (!TryFindPackPlacement(runner, null, item, out Pack targetPack, out int freeCell, out string refusal))
                     {
-                        targetPack.Put(freeCell, item);
+                        sink.Add(new RefusedFact(refusal));
+                        return false;
                     }
+
+                    targetPack.Put(freeCell, item);
+                    return true;
                 });
             return true;
         }
@@ -1345,12 +1367,16 @@ internal static class WorldSpellOperations
 
                     return true;
                 },
-                item =>
+                (item, sink) =>
                 {
-                    if (TryFindPackPlacement(runner, member, item, out Pack targetPack, out int freeCell, out _))
+                    if (!TryFindPackPlacement(runner, member, item, out Pack targetPack, out int freeCell, out string refusal))
                     {
-                        targetPack.Put(freeCell, item);
+                        sink.Add(new RefusedFact(refusal));
+                        return false;
                     }
+
+                    targetPack.Put(freeCell, item);
+                    return true;
                 });
             return true;
         }
@@ -1367,7 +1393,7 @@ internal static class WorldSpellOperations
             dest = new TransferDestination(
                 "vault",
                 (_, _) => true,
-                item => vault.Stored.Add(item));
+                (item, _) => { vault.Stored.Add(item); return true; });
             return true;
         }
 
@@ -1385,14 +1411,18 @@ internal static class WorldSpellOperations
             dest = new TransferDestination(
                 $"floor ({fx},{fy})",
                 (_, _) => true,
-                item => runner.State.Features.FloorItems.Add(new FloorItem
+                (item, _) =>
                 {
-                    Area = area,
-                    X = fx,
-                    Y = fy,
-                    Copy = item,
-                    Count = 1,
-                }),
+                    runner.State.Features.FloorItems.Add(new FloorItem
+                    {
+                        Area = area,
+                        X = fx,
+                        Y = fy,
+                        Copy = item,
+                        Count = 1,
+                    });
+                    return true;
+                },
                 FloorArea: area);
             return true;
         }
@@ -1432,7 +1462,7 @@ internal static class WorldSpellOperations
 
                     return true;
                 },
-                item => destList.Add(item));
+                (item, _) => { destList.Add(item); return true; });
             return true;
         }
 
@@ -1450,7 +1480,7 @@ internal static class WorldSpellOperations
             dest = new TransferDestination(
                 actorId,
                 (_, _) => true,
-                item => destList.Add(item));
+                (item, _) => { destList.Add(item); return true; });
             return true;
         }
 
@@ -1512,8 +1542,19 @@ internal static class WorldSpellOperations
             return;
         }
 
-        resolved.Take();
-        dest.Add(outgoing);
+        Action? undo = resolved.TakeWithUndo is not null ? resolved.TakeWithUndo() : null;
+        if (undo is null)
+        {
+            resolved.Take();
+        }
+
+        if (!dest.TryAdd(outgoing, facts))
+        {
+            undo?.Invoke();
+            return;
+        }
+
+        runner.State.Domains.Find(Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
 
         Definition? srcFloorArea = resolved.Place.Kind == Conditions.EntityPlaceKind.FloorItem
             ? (!string.IsNullOrEmpty(resolved.Place.AreaId)
