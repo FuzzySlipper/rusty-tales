@@ -1828,7 +1828,8 @@ public static class InteractionEngine
         // Precedence: object > party member > actor/bodymember/body/other > floor item; within each group exact ID wins immediately,
         // and shared names/aliases break ties by nearest distance to the party.
         Definition area = runner.State.Area;
-        (double partyX, double partyY) = PartyPosition(runner);
+        bool continuous = ContinuousWorldDomain.IsActive(runner.State);
+        (double partyX, double partyY, double partyZ) = PartyPosition(runner);
         CampaignContext ctx = new(runner, new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.token"), []);
         IReadOnlyList<WorldTarget> spatial = runner.Rules.Domains.EnumerateSpatialTargets(ctx, area.QualifiedId);
 
@@ -1888,11 +1889,13 @@ public static class InteractionEngine
             }
 
             int priority = KindPriority(candidate.Kind);
-            double cx = candidate.Position is WorldPoint pt ? pt.X + (ContinuousWorldDomain.IsActive(runner.State) ? 0.0 : 0.5) : partyX;
-            double cy = candidate.Position is WorldPoint pt2 ? pt2.Y + (ContinuousWorldDomain.IsActive(runner.State) ? 0.0 : 0.5) : partyY;
+            double cx = candidate.Position is WorldPoint pt ? pt.X + (continuous ? 0.0 : 0.5) : partyX;
+            double cy = candidate.Position is WorldPoint pt2 ? pt2.Y + (continuous ? 0.0 : 0.5) : partyY;
+            double cz = candidate.Position is WorldPoint pt3 && continuous ? pt3.Z : partyZ;
             double dx = cx - partyX;
             double dy = cy - partyY;
-            double distSq = (dx * dx) + (dy * dy);
+            double dz = cz - partyZ;
+            double distSq = (dx * dx) + (dy * dy) + (dz * dz);
 
             if (best is null
                 || priority < bestPriority
@@ -1917,16 +1920,24 @@ public static class InteractionEngine
             return carriedFallback;
         }
 
-        // Floor items at current cell (from unified spatial targets)
+        // Floor items at current cell (or within 3D reach in continuous areas, from unified spatial targets)
+        double continuousFloorReach = continuous
+            ? (ContinuousAreaConfig.Read(area).Reticle ?? ContinuousReticleConfig.Default).Reach
+            : 0.0;
+        SpatialVec3 partyPoint = new(partyX, partyY, partyZ);
         foreach (WorldTarget floorTarget in spatial)
         {
             if (floorTarget.Kind == "item"
                 && floorTarget.OwnerPayload is ResolvedEntity { ItemCopy: ItemCopy copy } floorEntity
-                && floorEntity.X == runner.State.X
-                && floorEntity.Y == runner.State.Y
                 && ItemMatchesToken(copy, token))
             {
-                return floorEntity;
+                bool near = continuous
+                    ? ContinuousSpatialTargeting.DistanceToTarget(partyPoint, floorTarget) <= continuousFloorReach + 1e-6
+                    : floorEntity.X == runner.State.X && floorEntity.Y == runner.State.Y;
+                if (near)
+                {
+                    return floorEntity;
+                }
             }
         }
 
@@ -1945,15 +1956,15 @@ public static class InteractionEngine
         return comma > 0 && !rest.Contains('@') && int.TryParse(rest[..comma], out _) && int.TryParse(rest[(comma + 1)..], out _);
     }
 
-    private static (double X, double Y) PartyPosition(CampaignRunner runner)
+    private static (double X, double Y, double Z) PartyPosition(CampaignRunner runner)
     {
         if (ContinuousWorldDomain.IsActive(runner.State))
         {
             ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
-            return (pose.X, pose.Y);
+            return (pose.X, pose.Y, pose.Z);
         }
 
-        return (runner.State.X + 0.5, runner.State.Y + 0.5);
+        return (runner.State.X + 0.5, runner.State.Y + 0.5, 0.0);
     }
 
     private static ResolvedEntity? FindCarriedItem(CampaignRunner runner, string token)
@@ -2136,8 +2147,67 @@ public static class InteractionEngine
             return true;
         }
 
-        if (target.AreaId is null || target.X is not int tx || target.Y is not int ty
+        if (target.AreaId is null
             || !string.Equals(target.AreaId, runner.State.Area.QualifiedId, StringComparison.Ordinal))
+        {
+            reason = $"{target.Name} is not here.";
+            return false;
+        }
+
+        if (ContinuousAreaConfig.IsContinuous(runner.State.Area)
+            && ContinuousWorldDomain.Find(runner.State.Domains) is ContinuousPoseState pose)
+        {
+            Definition area = runner.State.Area;
+            ContinuousAreaConfig config = ContinuousAreaConfig.Read(area);
+            SpatialVec3 eye = new(pose.X, pose.Y, pose.Z + config.EyeHeight);
+            CampaignContext ctx = new(runner, new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.spatial"), []);
+            WorldTarget wt = runner.Rules.Domains.ResolveTarget(ctx, target.Place.Key)
+                ?? CoreTargetHelpers.WrapResolved(target);
+            if (wt.Position is null)
+            {
+                reason = $"{target.Name} is not here.";
+                return false;
+            }
+
+            double dist3d = ContinuousSpatialTargeting.DistanceToTarget(eye, wt);
+            if (pattern.Reach is int contReach && dist3d > contReach + 1e-6)
+            {
+                reason = string.Create(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    $"{target.Name} is too far away (distance {dist3d:F2}u, reach {contReach}).");
+                return false;
+            }
+
+            if (pattern.Facing && dist3d > 0.15)
+            {
+                ContinuousSpatialTargeting.TargetBounds bounds = ContinuousSpatialTargeting.BoundsOf(wt);
+                double fdx = bounds.Center.X - eye.X;
+                double fdy = bounds.Center.Y - eye.Y;
+                double hDist = Math.Sqrt((fdx * fdx) + (fdy * fdy));
+                if (hDist > 1e-4)
+                {
+                    double targetYaw = Math.Atan2(fdx, -fdy) * (180.0 / Math.PI);
+                    double delta = (targetYaw - pose.Yaw) % 360.0;
+                    if (delta > 180.0) delta -= 360.0;
+                    if (delta < -180.0) delta += 360.0;
+                    if (Math.Abs(delta) > 65.0)
+                    {
+                        reason = $"Turn to face toward {target.Name} first.";
+                        return false;
+                    }
+                }
+            }
+
+            if (pattern.Los && !ContinuousSpatialTargeting.HasSight(runner, area, eye, wt))
+            {
+                reason = $"Your view of {target.Name} is blocked.";
+                return false;
+            }
+
+            return true;
+        }
+
+        if (target.X is not int tx || target.Y is not int ty)
         {
             reason = $"{target.Name} is not here.";
             return false;

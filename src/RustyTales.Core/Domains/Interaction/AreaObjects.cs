@@ -11,6 +11,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
@@ -445,7 +446,15 @@ public sealed class AreaObjects(CampaignRunner runner)
 
     internal List<AreaObjectEntry> ActiveObjectsInArea(Definition area, bool reachableOnly, bool includeConcealed = false)
     {
-        AreaMap map = runner.Grid.Map(area);
+        bool continuous = ContinuousAreaConfig.IsContinuous(area);
+        AreaMap? map = continuous ? null : runner.Grid.Map(area);
+        ContinuousAreaConfig? contConfig = continuous ? ContinuousAreaConfig.Read(area) : null;
+        ContinuousReticleConfig? reticle = continuous ? (contConfig!.Reticle ?? ContinuousReticleConfig.Default) : null;
+        ContinuousPoseState? contPose = continuous ? ContinuousWorldDomain.Find(State.Domains) : null;
+        SpatialVec3 eye = continuous && contPose is not null
+            ? new SpatialVec3(contPose.X, contPose.Y, contPose.Z + contConfig!.EyeHeight)
+            : default;
+
         List<AreaObjectEntry> result = [];
         if (area.Json.TryGetProperty("objects", out JsonElement objects) && objects.ValueKind == JsonValueKind.Array)
         {
@@ -468,14 +477,38 @@ public sealed class AreaObjects(CampaignRunner runner)
 
                 (int ox, int oy) = EffectiveObjectCell(area, id, obj);
                 Facing? direction = null;
-                bool inReach = ox == State.X && oy == State.Y;
-                if (!inReach && AreaActors.Distance(ox, oy, State.X, State.Y) == 1)
+                bool inReach;
+                if (continuous && contPose is not null && reticle is not null)
                 {
-                    Facing dir = DirectionFromTo(State.X, State.Y, ox, oy);
-                    if (runner.Grid.EdgeFor(map, State.X, State.Y, dir) == Edge.Open)
+                    string objKey = Systemic.StimulusEngine.ObjectKey(area.QualifiedId, id);
+                    State.Features.ObjectStates.TryGetValue(objKey, out WorldObjectState? objState);
+                    (double wx, double wy, double wz, double rad, double h) = Systemic.CoreTargetHelpers.ResolveObjectWorldPose(runner, area, obj, objState, ox, oy);
+                    ox = (int)Math.Floor(wx);
+                    oy = (int)Math.Floor(wy);
+                    WorldTarget probe = new()
                     {
-                        inReach = true;
-                        direction = dir;
+                        Place = Conditions.EntityPlace.AreaObject(area.QualifiedId, id).Key,
+                        Name = id,
+                        Kind = "object",
+                        AreaId = area.QualifiedId,
+                        Position = new WorldPoint(area.QualifiedId, wx, wy, wz),
+                        Extents = (rad, rad, h),
+                        Tags = new HashSet<string>(),
+                    };
+                    inReach = ContinuousSpatialTargeting.DistanceToTarget(eye, probe) <= reticle.Reach + 1e-6
+                        && ContinuousSpatialTargeting.HasSight(runner, area, eye, probe);
+                }
+                else
+                {
+                    inReach = ox == State.X && oy == State.Y;
+                    if (!inReach && AreaActors.Distance(ox, oy, State.X, State.Y) == 1)
+                    {
+                        Facing dir = DirectionFromTo(State.X, State.Y, ox, oy);
+                        if (runner.Grid.EdgeFor(map!, State.X, State.Y, dir) == Edge.Open)
+                        {
+                            inReach = true;
+                            direction = dir;
+                        }
                     }
                 }
 
@@ -506,23 +539,45 @@ public sealed class AreaObjects(CampaignRunner runner)
             int ox = dyn.X;
             int oy = dyn.Y;
             Facing? direction = null;
-            bool inReach = State.X >= ox && State.X < ox + dyn.Width && State.Y >= oy && State.Y < oy + dyn.Height;
-            if (!inReach)
+            bool inReach;
+            if (continuous && contPose is not null && reticle is not null)
             {
-                // Multi-cell footprints count as in reach if any covered cell is orthogonally adjacent across an open edge.
-                for (int dy = 0; dy < dyn.Height && !inReach; dy++)
+                double wx = ox + (dyn.Width * 0.5);
+                double wy = oy + (dyn.Height * 0.5);
+                double wz = runner.World.Ground(new WorldPoint(area.QualifiedId, wx, wy));
+                WorldTarget probe = new()
                 {
-                    for (int dx = 0; dx < dyn.Width && !inReach; dx++)
+                    Place = Conditions.EntityPlace.AreaObject(area.QualifiedId, dyn.Id).Key,
+                    Name = dyn.Name,
+                    Kind = "object",
+                    AreaId = area.QualifiedId,
+                    Position = new WorldPoint(area.QualifiedId, wx, wy, wz),
+                    Extents = (dyn.Width * 0.45, dyn.Height * 0.45, 0.9),
+                    Tags = new HashSet<string>(),
+                };
+                inReach = ContinuousSpatialTargeting.DistanceToTarget(eye, probe) <= reticle.Reach + 1e-6
+                    && ContinuousSpatialTargeting.HasSight(runner, area, eye, probe);
+            }
+            else
+            {
+                inReach = State.X >= ox && State.X < ox + dyn.Width && State.Y >= oy && State.Y < oy + dyn.Height;
+                if (!inReach)
+                {
+                    // Multi-cell footprints count as in reach if any covered cell is orthogonally adjacent across an open edge.
+                    for (int dy = 0; dy < dyn.Height && !inReach; dy++)
                     {
-                        int cx = ox + dx;
-                        int cy = oy + dy;
-                        if (AreaActors.Distance(cx, cy, State.X, State.Y) == 1)
+                        for (int dx = 0; dx < dyn.Width && !inReach; dx++)
                         {
-                            Facing dir = DirectionFromTo(State.X, State.Y, cx, cy);
-                            if (runner.Grid.EdgeFor(map, State.X, State.Y, dir) == Edge.Open)
+                            int cx = ox + dx;
+                            int cy = oy + dy;
+                            if (AreaActors.Distance(cx, cy, State.X, State.Y) == 1)
                             {
-                                inReach = true;
-                                direction = dir;
+                                Facing dir = DirectionFromTo(State.X, State.Y, cx, cy);
+                                if (runner.Grid.EdgeFor(map!, State.X, State.Y, dir) == Edge.Open)
+                                {
+                                    inReach = true;
+                                    direction = dir;
+                                }
                             }
                         }
                     }

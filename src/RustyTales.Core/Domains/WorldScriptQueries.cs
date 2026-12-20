@@ -337,18 +337,15 @@ internal static class WorldScriptQueries
         // A continuous area keeps every coordinate as it is, height included; a grid area's things stand on
         // the origin's level and are seen cell to cell.
         bool continuous = ContinuousAreaConfig.IsContinuous(area);
-        List<(string Kind, string Id, string Name, string? Place, double X, double Y, double Z)> candidates = [];
+        List<(string Kind, string Id, string Name, string? Place, double X, double Y, double Z, WorldTarget? Target)> candidates = [];
 
-        // A continuous door is seen as the interaction owner sees it: up to its own surface, so its collider
-        // doesn't hide it, while a wall or another door between still does. Keyed by result row, since two
-        // interaction points may name the same door from different places.
-        Dictionary<int, WorldInteraction.Candidate> continuousDoors = [];
         bool Wants(string kind) => kinds is null || kinds.Contains(kind);
         bool WantsSpatialTarget(string kind) => kinds is not null
             ? kinds.Contains(kind)
             : kind is not ("party" or "item" or "bodymember");
 
-        // Shared spatial lookup across every registered IWorldTargetProvider (objects, live actors, tactical bodies/members, SDK targets like beacons).
+        // Shared spatial lookup across every registered IWorldTargetProvider (objects, live actors, tactical bodies/members,
+        // continuous interactables, door surfaces, dropped pickups, and custom SDK targets like beacons).
         foreach (WorldTarget spatialTarget in runner.Rules.Domains.EnumerateSpatialTargets(campaign, area.QualifiedId))
         {
             if (spatialTarget.Concealed || spatialTarget.Position is not WorldPoint pt || !WantsSpatialTarget(spatialTarget.Kind))
@@ -357,23 +354,10 @@ internal static class WorldScriptQueries
             }
 
             double tz = continuous ? pt.Z : origin.Z;
-            candidates.Add((spatialTarget.Kind, spatialTarget.LocalId ?? spatialTarget.Place, spatialTarget.Name, spatialTarget.Place, pt.X, pt.Y, tz));
+            candidates.Add((spatialTarget.Kind, spatialTarget.LocalId ?? spatialTarget.Place, spatialTarget.Name, spatialTarget.Place, pt.X, pt.Y, tz, spatialTarget));
         }
 
-        if (Wants("door") && continuous)
-        {
-            // The continuous interaction owner's doors: authored door interactables, place_mesh doors at their
-            // current bounds, and map doors.
-            ContinuousAreaConfig config = ContinuousAreaConfig.Read(area);
-            List<WorldInteraction.Candidate> interactables = WorldInteraction.CollectCandidates(
-                runner, area, config, config.Reticle ?? ContinuousReticleConfig.Default, WorldInteractionDomain.StateOf(campaign.State), includeUndiscoveredSecrets: false);
-            foreach (WorldInteraction.Candidate door in interactables.Where(candidate => candidate.Kind == "door"))
-            {
-                continuousDoors[candidates.Count] = door;
-                candidates.Add(("door", door.MapDoorEdge?.Key ?? door.DoorId ?? door.Id, door.Name, null, door.X, door.Y, door.Z));
-            }
-        }
-        else if (Wants("door") && (area.Json.TryGetProperty("map", out _) || runner.Rules.AreaTilemaps.ContainsKey(area)))
+        if (Wants("door") && !continuous && (area.Json.TryGetProperty("map", out _) || runner.Rules.AreaTilemaps.ContainsKey(area)))
         {
             // The grid owner's resolved edges: an ASCII map's doors, or a tilemap's synthesized door edges.
             AreaMap map = runner.Grid.Map(area);
@@ -389,7 +373,7 @@ internal static class WorldScriptQueries
                             continue;
                         }
 
-                        candidates.Add(("door", edge.Key, "door", null, x, y, origin.Z));
+                        candidates.Add(("door", edge.Key, "door", null, x, y, origin.Z, null));
                     }
                 }
             }
@@ -400,14 +384,14 @@ internal static class WorldScriptQueries
             // Authored and runtime lights where they are now (moved or spawned by script included).
             foreach (AreaLightSnapshot light in PlaceMeshDomain.InspectLights(runner, area))
             {
-                candidates.Add(("light", light.Id, light.Id, null, light.X, light.Y, continuous ? light.Z : origin.Z));
+                candidates.Add(("light", light.Id, light.Id, null, light.X, light.Y, continuous ? light.Z : origin.Z, null));
             }
         }
 
         List<(double Distance, string Kind, string Id, IReadOnlyList<(string Name, ScriptArg Value)> Record)> found = [];
         for (int row = 0; row < candidates.Count; row++)
         {
-            (string kind, string id, string name, string? place, double x, double y, double z) = candidates[row];
+            (string kind, string id, string name, string? place, double x, double y, double z, WorldTarget? spatialTarget) = candidates[row];
             double dx = x - origin.X;
             double dy = y - origin.Y;
             double dz = z - origin.Z;
@@ -420,8 +404,8 @@ internal static class WorldScriptQueries
             WorldPoint target = continuous
                 ? origin with { X = x, Y = y, Z = z }
                 : SightPoint(origin, x, y);
-            bool visible = continuousDoors.TryGetValue(row, out WorldInteraction.Candidate? continuousDoor)
-                ? WorldInteraction.InSightOf(runner, area, new SpatialVec3(origin.X, origin.Y, origin.Z), continuousDoor)
+            bool visible = continuous && spatialTarget is not null
+                ? ContinuousSpatialTargeting.HasSight(runner, area, new SpatialVec3(origin.X, origin.Y, origin.Z), spatialTarget)
                 : runner.World.InSight(origin, target);
             if (sightOnly && !visible)
             {

@@ -80,6 +80,19 @@ public sealed class WorldTarget
     /// <summary>Optional 3D bounding half-extents (halfX, halfY, height) for continuous 3D targeting.</summary>
     public (double HalfX, double HalfY, double Height)? Extents { get; init; }
 
+    /// <summary>
+    /// Whether <see cref="Position"/> is the vertical center of <see cref="Extents"/> (<see langword="true"/>,
+    /// as for doors and point interactables) rather than its base/feet (<see langword="false"/>, the default).
+    /// </summary>
+    public bool PositionIsCenter { get; init; }
+
+    /// <summary>
+    /// Optional surface-approach tolerance in world units for continuous 3D line-of-sight checks
+    /// (for example a solid door slab or wall-mounted switch targeted at its own surface so its
+    /// collider does not occlude itself, while walls or other doors in front still do).
+    /// </summary>
+    public double? SurfaceMargin { get; init; }
+
     /// <summary>Own tags carried by this target (used for material binding and interaction rule matching).</summary>
     public required IReadOnlySet<string> Tags { get; init; }
 

@@ -313,8 +313,28 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
 
         foreach (ActiveActor actor in runner.Actors.InArea(area))
         {
-            double z = Ground(new WorldPoint(area.QualifiedId, actor.X + 0.5, actor.Y + 0.5));
-            occupants.Add(new WorldOccupant(actor.Id, new WorldPose(new WorldPoint(area.QualifiedId, actor.X + 0.5, actor.Y + 0.5, z), 0)));
+            (double ax, double ay, double az) = Systemic.CoreTargetHelpers.ResolveActorWorldPose(runner, area, actor.Id, actor.X, actor.Y);
+            occupants.Add(new WorldOccupant(actor.Id, new WorldPose(new WorldPoint(area.QualifiedId, ax, ay, az), 0)));
+        }
+
+        if (Tactics.TacticsDomain.Find(state.Domains) is Tactics.TacticsState tactics
+            && tactics.Areas.TryGetValue(area.QualifiedId, out SortedDictionary<string, Tactics.TacticalBody>? bodies)
+            && Tactics.TacticsArea.Find(runner.Rules, area.QualifiedId) is Tactics.TacticsArea tacticsArea)
+        {
+            foreach (Tactics.TacticalBody body in bodies.Values)
+            {
+                Tactics.BodyPlacement? placement = tacticsArea.ResolvePlacement(body.Id, tactics, state.Party);
+                if (placement is null || placement.Party)
+                {
+                    continue;
+                }
+
+                double bx = body.WorldX ?? (body.X + 0.5);
+                double by = body.WorldY ?? (body.Y + 0.5);
+                double bz = body.WorldZ ?? Ground(new WorldPoint(area.QualifiedId, bx, by));
+                double yaw = body.Yaw ?? ((int)body.Facing * 90.0);
+                occupants.Add(new WorldOccupant(body.Id, new WorldPose(new WorldPoint(area.QualifiedId, bx, by, bz), yaw)));
+            }
         }
 
         return occupants;

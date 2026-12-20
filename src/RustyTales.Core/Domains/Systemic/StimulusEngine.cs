@@ -197,37 +197,66 @@ public static class StimulusEngine
         index.MarkBuilt();
     }
 
-    /// <summary>Ensures any <c>area.objects[].conditions</c> authored on <paramref name="area"/> are applied once on area init.</summary>
+    /// <summary>Ensures any <c>area.objects[].conditions</c> and <c>area.interactables[].conditions</c> authored on <paramref name="area"/> are applied once on area init.</summary>
     public static void InitializeAreaConditions(CampaignRunner runner, Definition area, ConditionClockIndex index)
     {
-        if (!area.Json.TryGetProperty("objects", out JsonElement objects) || objects.ValueKind != JsonValueKind.Array)
+        long nowMs = CurrentGameMs(runner);
+        if (area.Json.TryGetProperty("objects", out JsonElement objects) && objects.ValueKind == JsonValueKind.Array)
         {
-            return;
+            foreach (JsonElement obj in objects.EnumerateArray())
+            {
+                if (!obj.TryGetProperty("conditions", out JsonElement condsEl) || condsEl.ValueKind != JsonValueKind.Array || condsEl.GetArrayLength() == 0)
+                {
+                    continue;
+                }
+
+                string objId = obj.GetProperty("id").GetString()!;
+                string key = ObjectKey(area.QualifiedId, objId);
+                if (runner.State.Features.ObjectStates.ContainsKey(key))
+                {
+                    continue;
+                }
+
+                EntityPlace place = EntityPlace.AreaObject(area.QualifiedId, objId);
+                List<PlayFact> ignored = [];
+                foreach (JsonElement cEl in condsEl.EnumerateArray())
+                {
+                    if (cEl.ValueKind == JsonValueKind.String
+                        && runner.Rules.Find(DefinitionTypes.Condition, cEl.GetString()!, out _, area.Module) is Definition cond)
+                    {
+                        ApplyCondition(runner, place, cond, nowMs, null, null, index, ignored, "initial");
+                    }
+                }
+            }
         }
 
-        long nowMs = CurrentGameMs(runner);
-        foreach (JsonElement obj in objects.EnumerateArray())
+        if (area.Json.TryGetProperty("interactables", out JsonElement interactables) && interactables.ValueKind == JsonValueKind.Array)
         {
-            if (!obj.TryGetProperty("conditions", out JsonElement condsEl) || condsEl.ValueKind != JsonValueKind.Array || condsEl.GetArrayLength() == 0)
+            WorldInteractionState wiState = WorldInteractionDomain.StateOf(runner.State.Domains);
+            foreach (JsonElement item in interactables.EnumerateArray())
             {
-                continue;
-            }
-
-            string objId = obj.GetProperty("id").GetString()!;
-            string key = ObjectKey(area.QualifiedId, objId);
-            if (runner.State.Features.ObjectStates.ContainsKey(key))
-            {
-                continue;
-            }
-
-            EntityPlace place = EntityPlace.AreaObject(area.QualifiedId, objId);
-            List<PlayFact> ignored = [];
-            foreach (JsonElement cEl in condsEl.EnumerateArray())
-            {
-                if (cEl.ValueKind == JsonValueKind.String
-                    && runner.Rules.Find(DefinitionTypes.Condition, cEl.GetString()!, out _, area.Module) is Definition cond)
+                if (!item.TryGetProperty("conditions", out JsonElement condsEl) || condsEl.ValueKind != JsonValueKind.Array || condsEl.GetArrayLength() == 0)
                 {
-                    ApplyCondition(runner, place, cond, nowMs, null, null, index, ignored, "initial");
+                    continue;
+                }
+
+                string id = item.GetProperty("id").GetString()!;
+                string key = WorldInteractionState.Key(area.QualifiedId, id);
+                if (wiState.Conditions.ContainsKey(key))
+                {
+                    continue;
+                }
+
+                string placeKey = WorldInteractionTargetProvider.InteractablePlace(area.QualifiedId, id);
+                EntityPlace place = EntityPlace.Custom(placeKey, areaId: area.QualifiedId, targetId: id);
+                List<PlayFact> ignored = [];
+                foreach (JsonElement cEl in condsEl.EnumerateArray())
+                {
+                    if (cEl.ValueKind == JsonValueKind.String
+                        && runner.Rules.Find(DefinitionTypes.Condition, cEl.GetString()!, out _, area.Module) is Definition cond)
+                    {
+                        ApplyCondition(runner, place, cond, nowMs, null, null, index, ignored, "initial");
+                    }
                 }
             }
         }
@@ -825,7 +854,7 @@ public static class StimulusEngine
                 }
 
                 HashSet<string> expandedContentsHolders = new(StringComparer.Ordinal);
-                List<EntityPlace> targets = ResolveEmissionTargets(runner, holder, emit.Scope, emit.Respect, stim, emit.Amount, dueMs, dice, facts, expandedContentsHolders);
+                List<EntityPlace> targets = ResolveEmissionTargets(runner, holder, emit.Scope, emit.Respect, stim, emit.Amount, dueMs, dice, facts, expandedContentsHolders, emit.Radius);
                 HashSet<string> pulseVisited = new(StringComparer.Ordinal);
                 foreach (EntityPlace target in targets)
                 {
@@ -846,7 +875,8 @@ public static class StimulusEngine
         long nowMs = 0,
         DiceRoller? dice = null,
         List<PlayFact>? facts = null,
-        HashSet<string>? expandedContentsHolders = null)
+        HashSet<string>? expandedContentsHolders = null,
+        double? radius = null)
     {
         HashSet<string> seen = new(StringComparer.Ordinal) { source.Place.Key };
         List<EntityPlace> targets = [];
@@ -1027,35 +1057,85 @@ public static class StimulusEngine
                     break;
 
                 case "cell":
-                    if (source.AreaId is string cArea && source.X is int cx && source.Y is int cy
-                        && CanCrossEnclosingContainers())
+                    if (source.AreaId is string cArea && CanCrossEnclosingContainers())
                     {
-                        CollectCell(cArea, cx, cy);
+                        if (runner.Rules.Find(DefinitionTypes.Area, cArea, out _) is Definition cAreaDef
+                            && ContinuousAreaConfig.IsContinuous(cAreaDef))
+                        {
+                            CollectContinuous(cAreaDef, radius ?? 1.0, respect, includeCellTile: true);
+                        }
+                        else if (source.X is int cx && source.Y is int cy)
+                        {
+                            CollectCell(cArea, cx, cy);
+                        }
                     }
 
                     break;
 
                 case "adjacent":
-                    if (source.AreaId is string aArea && source.X is int ax && source.Y is int ay
-                        && CanCrossEnclosingContainers())
+                    if (source.AreaId is string aArea && CanCrossEnclosingContainers())
                     {
-                        Definition? areaDef = respect is not null
-                            ? runner.Rules.Find(DefinitionTypes.Area, aArea, out _)
-                            : null;
-                        foreach ((int dx, int dy, Facing dir) in new[] { (0, -1, Facing.North), (1, 0, Facing.East), (0, 1, Facing.South), (-1, 0, Facing.West) })
+                        Definition? areaDef = runner.Rules.Find(DefinitionTypes.Area, aArea, out _);
+                        if (areaDef is not null && ContinuousAreaConfig.IsContinuous(areaDef))
                         {
-                            int nx = ax + dx;
-                            int ny = ay + dy;
-                            if (respect is not null && areaDef is not null && !CanTraverseAdjacent(runner, areaDef, ax, ay, dir, nx, ny, respect))
+                            CollectContinuous(areaDef, radius ?? 1.35, respect, includeCellTile: false);
+                        }
+                        else if (source.X is int ax && source.Y is int ay)
+                        {
+                            foreach ((int dx, int dy, Facing dir) in new[] { (0, -1, Facing.North), (1, 0, Facing.East), (0, 1, Facing.South), (-1, 0, Facing.West) })
                             {
-                                continue;
-                            }
+                                int nx = ax + dx;
+                                int ny = ay + dy;
+                                if (respect is not null && areaDef is not null && !CanTraverseAdjacent(runner, areaDef, ax, ay, dir, nx, ny, respect))
+                                {
+                                    continue;
+                                }
 
-                            CollectCell(aArea, nx, ny);
+                                CollectCell(aArea, nx, ny);
+                            }
                         }
                     }
 
                     break;
+            }
+        }
+
+        void CollectContinuous(Definition area, double effectiveRadius, string? barrierRule, bool includeCellTile)
+        {
+            WorldTarget? sourceTarget = runner.Rules.Domains.ResolveTarget(ctx, source.Place.Key);
+            SpatialVec3 origin = ContinuousSpatialTargeting.SourceOriginOf(runner, area, source, sourceTarget);
+
+            if (includeCellTile
+                && (area.Json.TryGetProperty("tilemap", out _) || area.Json.TryGetProperty("map", out _)))
+            {
+                int tileX = (int)Math.Floor(origin.X);
+                int tileY = (int)Math.Floor(origin.Y);
+                (_, _, bool inBounds) = ReadTileInfo(runner.Rules, area, tileX, tileY);
+                if (inBounds)
+                {
+                    AddKey(EntityPlace.Tile(area.QualifiedId, tileX, tileY).Key);
+                }
+            }
+
+            foreach (WorldTarget candidate in SpatialIn(area.QualifiedId))
+            {
+                if (!candidate.ReceiveSpatialStimulus || candidate.Position is null)
+                {
+                    continue;
+                }
+
+                double dist = ContinuousSpatialTargeting.DistanceToTarget(origin, candidate);
+                if (dist > effectiveRadius + 1e-6)
+                {
+                    continue;
+                }
+
+                if (!ContinuousSpatialTargeting.HasPropagationPath(runner, area, origin, candidate, barrierRule))
+                {
+                    continue;
+                }
+
+                AddKey(candidate.Place);
             }
         }
 

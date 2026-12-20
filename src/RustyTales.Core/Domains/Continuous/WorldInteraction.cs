@@ -49,7 +49,9 @@ public static class WorldInteraction
         AreaEdge? MapDoorEdge = null,
         int? DownedCompanionIndex = null,
         FloorItem? FloorPickup = null,
-        ActiveActor? AreaActor = null);
+        ActiveActor? AreaActor = null,
+        string? AreaObjectId = null,
+        DroppedPickup? DroppedPickup = null);
 
     public sealed record Evaluation(
         WorldTargetSummary? Focused,
@@ -904,6 +906,47 @@ public static class WorldInteraction
             return;
         }
 
+        // 1e2. Runtime 3D dropped pickups.
+        if (target.DroppedPickup is DroppedPickup dropped)
+        {
+            if (verb is not ("use" or "take" or "open" or "pick"))
+            {
+                facts.Add(new RefusedFact($"try `use` to pick up {target.Name}."));
+                return;
+            }
+
+            if (!runner.Equipment.HasRoom())
+            {
+                facts.Add(new RefusedFact("The party's packs are full."));
+                return;
+            }
+
+            int idx = state.DroppedPickups.IndexOf(dropped);
+            if (idx >= 0)
+            {
+                state.DroppedPickups.RemoveAt(idx);
+                if (runner.Rules.Find(DefinitionTypes.Item, dropped.ItemId, out _) is Definition itemDef)
+                {
+                    runner.Packs.Stow(runner.State, Characters.ItemCopy.Default(itemDef));
+                    facts.Add(new WorldInteractionFact(area.QualifiedId, dropped.Id, dropped.Name, "pickup", "collect", $"Picked up {dropped.Name}."));
+                }
+            }
+
+            return;
+        }
+
+        // 1e3. Active area.objects in continuous 3D areas (delegated after 3D LOS and reach checks above).
+        if (target.AreaObjectId is string areaObjId)
+        {
+            if (TryFallbackToSystemicOrAreaObject(runner, area, verb, areaObjId, itemToken, rawArgs, dice, facts, reportNearMiss: true))
+            {
+                return;
+            }
+
+            facts.Add(new RefusedFact($"you can't {verb} {target.Name} ({target.Id})."));
+            return;
+        }
+
         // 1d. Downed party-backed 3D companion body: revive via `use` / `revive`.
         if (target.DownedCompanionIndex is int compIdx && compIdx >= 0 && compIdx < runner.State.Party.Count)
         {
@@ -1598,9 +1641,8 @@ public static class WorldInteraction
                 continue;
             }
 
-            double ax = actor.X + 0.5;
-            double ay = actor.Y + 0.5;
-            double az = runner.Grid.GroundAt(area, ax, ay) + 0.9;
+            (double ax, double ay, double azBase) = Systemic.CoreTargetHelpers.ResolveActorWorldPose(runner, area, actor.Id, actor.X, actor.Y);
+            double az = azBase + 0.9;
             result.Add(new Candidate(
                 actor.Id,
                 actor.Name,
@@ -1622,6 +1664,135 @@ public static class WorldInteraction
                 IsCorpse: false,
                 IsAutoDoor: false,
                 AreaActor: actor));
+            existingIds.Add(actor.Id);
+        }
+
+        // 5c. Active area.objects in continuous 3D areas (shared with AreaObjectTargetProvider at their real 3D poses).
+        if (area.Json.TryGetProperty("objects", out JsonElement areaObjsEl) && areaObjsEl.ValueKind == JsonValueKind.Array)
+        {
+            int objIdx = 0;
+            foreach (JsonElement obj in areaObjsEl.EnumerateArray())
+            {
+                string objPath = $"$.objects[{objIdx}]";
+                objIdx++;
+                if (obj.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{objPath}.when"))
+                {
+                    continue;
+                }
+
+                string oid = obj.GetProperty("id").GetString()!;
+                if (existingIds.Contains(oid) || runner.AreaObjects.IsObjectConcealed(area, oid, obj))
+                {
+                    continue;
+                }
+
+                string objKey = Systemic.StimulusEngine.ObjectKey(area.QualifiedId, oid);
+                runner.State.Features.ObjectStates.TryGetValue(objKey, out WorldObjectState? objState);
+                if (objState?.Removed == true)
+                {
+                    continue;
+                }
+
+                int ox = objState?.X ?? obj.GetProperty("at")[0].GetInt32();
+                int oy = objState?.Y ?? obj.GetProperty("at")[1].GetInt32();
+                (double wx, double wy, double wz, double rad, double h) = Systemic.CoreTargetHelpers.ResolveObjectWorldPose(runner, area, obj, objState, ox, oy);
+                string oName = obj.GetProperty("name").GetString()!;
+                string oKind = obj.TryGetProperty("kind", out JsonElement okEl) && okEl.ValueKind == JsonValueKind.String
+                    ? okEl.GetString()!
+                    : "object";
+                string? oDesc = obj.TryGetProperty("description", out JsonElement odEl) && odEl.ValueKind == JsonValueKind.String
+                    ? odEl.GetString()
+                    : null;
+                result.Add(new Candidate(
+                    oid,
+                    oName,
+                    oKind,
+                    wx, wy, wz + (h * 0.5),
+                    Radius: rad,
+                    Reach: reticle.Reach,
+                    RequiresSight: true,
+                    Label: DefaultLabel(oKind, oName),
+                    Description: oDesc,
+                    DoorId: null,
+                    SwitchId: null,
+                    Locked: false,
+                    Trapped: false,
+                    Opened: false,
+                    Once: false,
+                    AuthoredIndex: null,
+                    Json: default,
+                    IsCorpse: false,
+                    IsAutoDoor: false,
+                    AreaObjectId: oid));
+                existingIds.Add(oid);
+            }
+        }
+
+        foreach (DynamicWorldObject dyn in runner.State.Features.DynamicObjects.Values)
+        {
+            if (!string.Equals(dyn.AreaId, area.QualifiedId, StringComparison.Ordinal) || existingIds.Contains(dyn.Id))
+            {
+                continue;
+            }
+
+            double wx = dyn.X + (dyn.Width * 0.5);
+            double wy = dyn.Y + (dyn.Height * 0.5);
+            double wz = runner.World.Ground(new WorldPoint(area.QualifiedId, wx, wy));
+            double rad = Math.Max(0.35, Math.Max(dyn.Width, dyn.Height) * 0.45);
+            result.Add(new Candidate(
+                dyn.Id,
+                dyn.Name,
+                dyn.Kind,
+                wx, wy, wz + 0.45,
+                Radius: rad,
+                Reach: reticle.Reach,
+                RequiresSight: true,
+                Label: DefaultLabel(dyn.Kind, dyn.Name),
+                Description: null,
+                DoorId: null,
+                SwitchId: null,
+                Locked: false,
+                Trapped: false,
+                Opened: false,
+                Once: false,
+                AuthoredIndex: null,
+                Json: default,
+                IsCorpse: false,
+                IsAutoDoor: false,
+                AreaObjectId: dyn.Id));
+            existingIds.Add(dyn.Id);
+        }
+
+        // 5d. Runtime 3D dropped pickups in this area.
+        foreach (DroppedPickup dropped in state.DroppedPickups)
+        {
+            if (!string.Equals(dropped.AreaId, area.QualifiedId, StringComparison.Ordinal) || existingIds.Contains(dropped.Id))
+            {
+                continue;
+            }
+
+            result.Add(new Candidate(
+                dropped.Id,
+                dropped.Name,
+                "pickup",
+                dropped.X, dropped.Y, dropped.Z + 0.18,
+                Radius: 0.35,
+                Reach: reticle.Reach,
+                RequiresSight: true,
+                Label: $"Take {dropped.Name}",
+                Description: null,
+                DoorId: null,
+                SwitchId: null,
+                Locked: false,
+                Trapped: false,
+                Opened: false,
+                Once: false,
+                AuthoredIndex: null,
+                Json: default,
+                IsCorpse: false,
+                IsAutoDoor: false,
+                DroppedPickup: dropped));
+            existingIds.Add(dropped.Id);
         }
 
         // 6. Dropped/tossed continuous 3D floor item stacks (#11876).
@@ -1666,7 +1837,18 @@ public static class WorldInteraction
         PlaceDoorDef door,
         PlaceMeshAreaState pmArea,
         out SpatialVec3 centerTales,
-        out double halfRadius)
+        out double halfRadius) =>
+        TryDoorBoundsTales(mesh, door, pmArea, out centerTales, out halfRadius, out _, out _, out _);
+
+    internal static bool TryDoorBoundsTales(
+        CompiledPlaceMesh mesh,
+        PlaceDoorDef door,
+        PlaceMeshAreaState pmArea,
+        out SpatialVec3 centerTales,
+        out double halfRadius,
+        out double halfX,
+        out double halfY,
+        out double height)
     {
         double progress = pmArea.Doors.TryGetValue(door.Id, out PlaceDoorState? ds)
             ? ds.Progress
@@ -1696,6 +1878,9 @@ public static class WorldInteraction
         {
             centerTales = default;
             halfRadius = 0.5;
+            halfX = 0.5;
+            halfY = 0.5;
+            height = 1.8;
             return false;
         }
 
@@ -1703,6 +1888,9 @@ public static class WorldInteraction
         Vector3 ext = (max - min) * 0.5f;
         // Engine (X, Y-up, Z-south) -> Tales (X, Y-south, Z-up).
         centerTales = new SpatialVec3(mid.X, mid.Z, mid.Y);
+        halfX = ext.X;
+        halfY = ext.Z;
+        height = ext.Y * 2.0;
         halfRadius = Math.Max(0.3, Math.Min(1.5, Math.Max(ext.X, ext.Z)));
         return true;
     }
@@ -1754,7 +1942,7 @@ public static class WorldInteraction
     private static bool IsSpent(Candidate c) =>
         c.Opened && (c.Once || c.Kind is "chest" or "container");
 
-    private static double SurfaceMarginFor(string kind, bool hasDoor, bool hasSwitch, double targetRadius)
+    internal static double SurfaceMarginFor(string kind, bool hasDoor, bool hasSwitch, double targetRadius)
     {
         if (hasDoor || string.Equals(kind, "door", StringComparison.OrdinalIgnoreCase))
         {

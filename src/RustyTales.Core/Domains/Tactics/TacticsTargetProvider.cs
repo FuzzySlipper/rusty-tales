@@ -257,6 +257,10 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
             },
         };
 
+        (double HalfX, double HalfY, double Height)? extents = world.IsContinuous
+            ? (Math.Max(0.25, placement.Radius), Math.Max(0.25, placement.Radius), Math.Max(0.25, placement.Height))
+            : null;
+
         return new WorldTarget
         {
             Place = placeKey,
@@ -268,6 +272,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
             DefinitionId = monsterDef.QualifiedId,
             AreaId = areaId,
             Position = new WorldPoint(areaId, wx, wy, wz),
+            Extents = extents,
             Tags = tags,
             OwnerPayload = resolved,
         };
@@ -324,6 +329,10 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
             },
         };
 
+        (double HalfX, double HalfY, double Height)? bodyExtents = world.IsContinuous
+            ? (Math.Max(0.25, placement.Radius), Math.Max(0.25, placement.Radius), Math.Max(0.25, placement.Height))
+            : null;
+
         return new WorldTarget
         {
             Place = placeKey,
@@ -334,6 +343,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
             DefinitionId = placement.Body.QualifiedId,
             AreaId = areaId,
             Position = new WorldPoint(areaId, wx, wy, wz),
+            Extents = bodyExtents,
             Tags = tags,
             ReceiveSpatialStimulus = receiveSpatialStimulus,
             OwnerPayload = resolved,

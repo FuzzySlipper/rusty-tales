@@ -38,6 +38,9 @@ public sealed class WorldInteractionState
     /// <summary>Runtime ground pickups dropped in continuous 3D areas (persisted).</summary>
     public List<DroppedPickup> DroppedPickups { get; } = [];
 
+    /// <summary>Persisted systemic conditions on continuous interactables ("area@id") and doors ("door:area@id").</summary>
+    public Dictionary<string, Conditions.ConditionSet> Conditions { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Transient manually cycled/pinned focus target ID (not persisted).</summary>
     public string? PinnedFocusId { get; set; }
 
@@ -58,7 +61,7 @@ public sealed class WorldInteractionState
 /// </summary>
 public sealed class WorldInteractionSection : StateSection<WorldInteractionState>
 {
-    private static readonly string[] Fields = ["opened", "unlocked", "disarmed_traps", "discovered_secrets", "dropped_pickups"];
+    private static readonly string[] Fields = ["opened", "unlocked", "disarmed_traps", "discovered_secrets", "dropped_pickups", "conditions"];
 
     public override string Id => "world_interaction";
 
@@ -90,6 +93,24 @@ public sealed class WorldInteractionSection : StateSection<WorldInteractionState
             }
 
             writer.WriteEndArray();
+        }
+
+        List<KeyValuePair<string, Conditions.ConditionSet>> nonEmptyConditions = state.Conditions
+            .Where(e => e.Value.Count > 0)
+            .OrderBy(e => e.Key, StringComparer.Ordinal)
+            .ToList();
+        if (nonEmptyConditions.Count > 0)
+        {
+            writer.WriteStartObject("conditions");
+            foreach ((string key, Conditions.ConditionSet set) in nonEmptyConditions)
+            {
+                writer.WritePropertyName(key);
+                writer.WriteStartObject();
+                set.WriteFields(writer, omitWhenEmpty: false);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndObject();
         }
     }
 
@@ -130,6 +151,24 @@ public sealed class WorldInteractionSection : StateSection<WorldInteractionState
                         itemEl.GetString()!,
                         item.TryGetProperty("name", out JsonElement nEl) ? nEl.GetString()! : itemEl.GetString()!,
                         item.TryGetProperty("radius", out JsonElement rEl) ? rEl.GetDouble() : 1.2));
+                }
+            }
+        }
+
+        if (json.TryGetProperty("conditions", out JsonElement condsEl) && condsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty entry in condsEl.EnumerateObject())
+            {
+                if (entry.Value.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                Conditions.ConditionSet set = new();
+                set.ReadFields(entry.Value, $"$.conditions.{entry.Name}", rules, context.Dropped, context.Dropped);
+                if (set.Count > 0)
+                {
+                    state.Conditions[entry.Name] = set;
                 }
             }
         }

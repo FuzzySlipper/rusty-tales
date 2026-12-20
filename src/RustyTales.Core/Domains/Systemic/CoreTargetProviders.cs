@@ -10,7 +10,13 @@ namespace RustyTales.Core.Domains.Systemic;
 
 internal static class CoreTargetHelpers
 {
-    public static WorldTarget WrapResolved(ResolvedEntity resolved, IReadOnlyList<string>? aliases = null, bool concealed = false)
+    public static WorldTarget WrapResolved(
+        ResolvedEntity resolved,
+        IReadOnlyList<string>? aliases = null,
+        bool concealed = false,
+        (double HalfX, double HalfY, double Height)? extents = null,
+        bool positionIsCenter = false,
+        double? surfaceMargin = null)
     {
         WorldPoint? pos = null;
         if (resolved.AreaId is string areaId)
@@ -36,10 +42,76 @@ internal static class CoreTargetHelpers
             DefinitionId = resolved.DefinitionId,
             AreaId = resolved.AreaId,
             Position = pos,
+            Extents = extents,
+            PositionIsCenter = positionIsCenter,
+            SurfaceMargin = surfaceMargin,
             Tags = resolved.Tags,
             Concealed = concealed,
             OwnerPayload = resolved,
         };
+    }
+
+    public static (double X, double Y, double Z, double Radius, double Height) ResolveObjectWorldPose(
+        CampaignRunner runner,
+        Definition area,
+        JsonElement objJson,
+        WorldObjectState? objState,
+        int ox,
+        int oy)
+    {
+        double radius = objJson.ValueKind == JsonValueKind.Object
+            && objJson.TryGetProperty("radius", out JsonElement radEl) && radEl.ValueKind == JsonValueKind.Number
+            ? Math.Max(0.05, radEl.GetDouble())
+            : 0.45;
+        double height = objJson.ValueKind == JsonValueKind.Object
+            && objJson.TryGetProperty("height", out JsonElement hEl) && hEl.ValueKind == JsonValueKind.Number
+            ? Math.Max(0.05, hEl.GetDouble())
+            : 0.9;
+
+        if (objState?.X is null
+            && objState?.Y is null
+            && objJson.ValueKind == JsonValueKind.Object
+            && objJson.TryGetProperty("pos", out JsonElement posEl)
+            && posEl.ValueKind == JsonValueKind.Array
+            && posEl.GetArrayLength() == 3)
+        {
+            return (posEl[0].GetDouble(), posEl[1].GetDouble(), posEl[2].GetDouble(), radius, height);
+        }
+
+        double wx = ox + 0.5;
+        double wy = oy + 0.5;
+        double wz = runner.World.Ground(new WorldPoint(area.QualifiedId, wx, wy));
+        return (wx, wy, wz, radius, height);
+    }
+
+    public static (double X, double Y, double Z) ResolveActorWorldPose(
+        CampaignRunner runner,
+        Definition area,
+        string actorId,
+        int ax,
+        int ay)
+    {
+        if (StimulusEngine.TryFindAreaActor(area, actorId, out JsonElement actorJson)
+            && actorJson.TryGetProperty("pos", out JsonElement posEl)
+            && posEl.ValueKind == JsonValueKind.Array
+            && posEl.GetArrayLength() == 3)
+        {
+            int anchorX = actorJson.TryGetProperty("at", out JsonElement atEl) && atEl.GetArrayLength() >= 2
+                ? atEl[0].GetInt32()
+                : (int)Math.Floor(posEl[0].GetDouble());
+            int anchorY = actorJson.TryGetProperty("at", out JsonElement atEl2) && atEl2.GetArrayLength() >= 2
+                ? atEl2[1].GetInt32()
+                : (int)Math.Floor(posEl[1].GetDouble());
+            if (ax == anchorX && ay == anchorY)
+            {
+                return (posEl[0].GetDouble(), posEl[1].GetDouble(), posEl[2].GetDouble());
+            }
+        }
+
+        double wx = ax + 0.5;
+        double wy = ay + 0.5;
+        double wz = runner.World.Ground(new WorldPoint(area.QualifiedId, wx, wy));
+        return (wx, wy, wz);
     }
 
     public static IEnumerable<string> EnumerateNestedItemPlaces(EntityPlace parent, ItemCopy copy)
@@ -181,7 +253,14 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
             WorldY = wy,
             WorldZ = wz,
         };
-        return CoreTargetHelpers.WrapResolved(resolved);
+        (double HalfX, double HalfY, double Height)? partyExtents = null;
+        if (ContinuousAreaConfig.IsContinuous(state.Area))
+        {
+            ContinuousAreaConfig cfg = runner.Continuous.ConfigOf(state.Area);
+            partyExtents = (cfg.BodyRadius, cfg.BodyRadius, cfg.BodyHeight);
+        }
+
+        return CoreTargetHelpers.WrapResolved(resolved, extents: partyExtents);
     }
 
     public IEnumerable<WorldTarget> EnumerateSpatial(DomainContext context, string areaId)
@@ -696,6 +775,19 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                     }
                 }
 
+                bool isDynContinuous = ContinuousAreaConfig.IsContinuous(area);
+                double? dynWx = null;
+                double? dynWy = null;
+                double? dynWz = null;
+                (double HalfX, double HalfY, double Height)? dynExtents = null;
+                if (isDynContinuous)
+                {
+                    dynWx = dyn.X + 0.5;
+                    dynWy = dyn.Y + 0.5;
+                    dynWz = runner.World.Ground(new WorldPoint(area.QualifiedId, dynWx.Value, dynWy.Value));
+                    dynExtents = (0.45, 0.45, 0.9);
+                }
+
                 ResolvedEntity dynResolved = new()
                 {
                     Place = parsed,
@@ -711,6 +803,9 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                     AreaId = area.QualifiedId,
                     X = dyn.X,
                     Y = dyn.Y,
+                    WorldX = dynWx,
+                    WorldY = dynWy,
+                    WorldZ = dynWz,
                     CommitObjectState = CommitDynState,
                     CommitConditions = _ => CommitDynState(),
                     TransformInto = targetId =>
@@ -720,7 +815,7 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                         return true;
                     },
                 };
-                return CoreTargetHelpers.WrapResolved(dynResolved);
+                return CoreTargetHelpers.WrapResolved(dynResolved, extents: dynExtents);
             }
 
             if (!StimulusEngine.TryFindAreaObject(area, parsed.TargetId, out JsonElement objJson))
@@ -765,6 +860,22 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                 ? alEl.EnumerateArray().Where(a => a.ValueKind == JsonValueKind.String).Select(a => a.GetString()!).ToList()
                 : [];
 
+            bool isObjContinuous = ContinuousAreaConfig.IsContinuous(area);
+            double? objWx = null;
+            double? objWy = null;
+            double? objWz = null;
+            (double HalfX, double HalfY, double Height)? objExtents = null;
+            if (isObjContinuous)
+            {
+                (double rx, double ry, double rz, double rad, double h) = CoreTargetHelpers.ResolveObjectWorldPose(runner, area, objJson, objState, ox, oy);
+                objWx = rx;
+                objWy = ry;
+                objWz = rz;
+                ox = (int)Math.Floor(rx);
+                oy = (int)Math.Floor(ry);
+                objExtents = (rad, rad, h);
+            }
+
             ResolvedEntity resolved = new()
             {
                 Place = parsed,
@@ -781,6 +892,9 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                 AreaId = area.QualifiedId,
                 X = ox,
                 Y = oy,
+                WorldX = objWx,
+                WorldY = objWy,
+                WorldZ = objWz,
                 CommitConditions = _ => StimulusEngine.SyncConditionLighting(objState),
                 TransformInto = targetId =>
                 {
@@ -790,7 +904,7 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                     return true;
                 },
             };
-            return CoreTargetHelpers.WrapResolved(resolved, aliases);
+            return CoreTargetHelpers.WrapResolved(resolved, aliases, extents: objExtents);
         }
 
         if (parsed.Kind == EntityPlaceKind.ObjectItem)
@@ -817,6 +931,19 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
 
             int ox = objState.X ?? objJson.GetProperty("at")[0].GetInt32();
             int oy = objState.Y ?? objJson.GetProperty("at")[1].GetInt32();
+            double? itemWx = null;
+            double? itemWy = null;
+            double? itemWz = null;
+            if (ContinuousAreaConfig.IsContinuous(area))
+            {
+                (double rx, double ry, double rz, _, _) = CoreTargetHelpers.ResolveObjectWorldPose(runner, area, objJson, objState, ox, oy);
+                itemWx = rx;
+                itemWy = ry;
+                itemWz = rz;
+                ox = (int)Math.Floor(rx);
+                oy = (int)Math.Floor(ry);
+            }
+
             ResolvedEntity resolved = new()
             {
                 Place = parsed,
@@ -832,6 +959,9 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                 AreaId = area.QualifiedId,
                 X = ox,
                 Y = oy,
+                WorldX = itemWx,
+                WorldY = itemWy,
+                WorldZ = itemWz,
                 CommitConditions = updated =>
                 {
                     if (objState.Contents is not null && parsed.Index >= 0 && parsed.Index < objState.Contents.Count)
@@ -895,7 +1025,7 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
             {
                 if (!visibleIds.Contains(boardObj.Id) && target.OwnerPayload is ResolvedEntity resolved)
                 {
-                    yield return CoreTargetHelpers.WrapResolved(resolved, target.Aliases, concealed: true);
+                    yield return CoreTargetHelpers.WrapResolved(resolved, target.Aliases, concealed: true, extents: target.Extents, positionIsCenter: target.PositionIsCenter, surfaceMargin: target.SurfaceMargin);
                 }
                 else
                 {
@@ -1029,6 +1159,18 @@ internal sealed class FloorItemTargetProvider : IWorldTargetProvider
             return null;
         }
 
+        double? floorWx = stack.WorldX;
+        double? floorWy = stack.WorldY;
+        double? floorWz = stack.WorldZ;
+        (double HalfX, double HalfY, double Height)? floorExtents = null;
+        if (ContinuousAreaConfig.IsContinuous(stack.Area))
+        {
+            floorWx ??= stack.X + 0.5;
+            floorWy ??= stack.Y + 0.5;
+            floorWz ??= runner.World.Ground(new WorldPoint(stack.Area.QualifiedId, floorWx.Value, floorWy.Value));
+            floorExtents = (0.35, 0.35, 0.35);
+        }
+
         ResolvedEntity resolved = new()
         {
             Place = parsed,
@@ -1044,9 +1186,9 @@ internal sealed class FloorItemTargetProvider : IWorldTargetProvider
             AreaId = parsed.AreaId,
             X = parsed.X,
             Y = parsed.Y,
-            WorldX = stack.WorldX,
-            WorldY = stack.WorldY,
-            WorldZ = stack.WorldZ,
+            WorldX = floorWx,
+            WorldY = floorWy,
+            WorldZ = floorWz,
             CommitConditions = updated =>
             {
                 StimulusEngine.WriteFloorCopy(state, parsed, leafCopy => leafCopy.WithConditions(updated));
@@ -1062,7 +1204,7 @@ internal sealed class FloorItemTargetProvider : IWorldTargetProvider
                 return StimulusEngine.WriteFloorCopy(state, parsed, _ => ItemCopy.Default(nextItem));
             },
         };
-        return CoreTargetHelpers.WrapResolved(resolved);
+        return CoreTargetHelpers.WrapResolved(resolved, extents: floorExtents);
     }
 
     public IEnumerable<WorldTarget> EnumerateSpatial(DomainContext context, string areaId)
@@ -1180,6 +1322,21 @@ internal sealed class AreaActorTargetProvider : IWorldTargetProvider
                 state.Features.ActorConditions[key] = conds;
             }
 
+            double? actorWx = null;
+            double? actorWy = null;
+            double? actorWz = null;
+            (double HalfX, double HalfY, double Height)? actorExtents = null;
+            if (ContinuousAreaConfig.IsContinuous(area))
+            {
+                (double rx, double ry, double rz) = CoreTargetHelpers.ResolveActorWorldPose(runner, area, resolvedId, ax, ay);
+                actorWx = rx;
+                actorWy = ry;
+                actorWz = rz;
+                ax = (int)Math.Floor(rx);
+                ay = (int)Math.Floor(ry);
+                actorExtents = (0.45, 0.45, 1.8);
+            }
+
             ResolvedEntity resolved = new()
             {
                 Place = parsed,
@@ -1193,8 +1350,11 @@ internal sealed class AreaActorTargetProvider : IWorldTargetProvider
                 AreaId = area.QualifiedId,
                 X = ax,
                 Y = ay,
+                WorldX = actorWx,
+                WorldY = actorWy,
+                WorldZ = actorWz,
             };
-            return CoreTargetHelpers.WrapResolved(resolved);
+            return CoreTargetHelpers.WrapResolved(resolved, extents: actorExtents);
         }
 
         if (parsed.Kind == EntityPlaceKind.ActorItem)

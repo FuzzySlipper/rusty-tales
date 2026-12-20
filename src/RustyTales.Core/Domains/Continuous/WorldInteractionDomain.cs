@@ -111,6 +111,7 @@ public sealed class WorldInteractionDomain : ITalesDomain
     public void Register(DomainRegistration domain)
     {
         domain.StateSection(Section);
+        domain.TargetProvider(new WorldInteractionTargetProvider());
         domain.SetCheck("area.interactables", CheckInteractables);
 
         domain.Command(new WorldTargetsCommand());
