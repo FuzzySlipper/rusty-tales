@@ -76,7 +76,8 @@ public sealed class Wandering(CampaignRunner runner)
         }
 
         bool scripted = TryPolicyField("scripted", out JsonElement scriptedEl, out _) && scriptedEl.ValueKind == JsonValueKind.True;
-        decimal chance = TryPolicyField("chance", out JsonElement chanceEl, out _) ? chanceEl.GetDecimal() : 0m;
+        bool hasChance = TryPolicyField("chance", out JsonElement chanceEl, out _);
+        decimal chance = hasChance ? chanceEl.GetDecimal() : 0m;
         if (!scripted && (chance <= 0m || !dice.Chance(chance)))
         {
             return;
@@ -110,13 +111,20 @@ public sealed class Wandering(CampaignRunner runner)
                 maxLevel));
         if (!string.IsNullOrWhiteSpace(selection?.Selection))
         {
-            if (TryStartDynamicEncounter(selection.Selection!, policyCombat, dice, facts))
+            string trimmed = selection.Selection.Trim();
+            if (string.Equals(trimmed, "none", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (TryStartDynamicEncounter(trimmed, policyCombat, dice, facts))
             {
                 return;
             }
         }
 
-        if (scripted)
+        // When the hook passes (null/undefined), delegate to the authored fallback table/event if declared (R12005-6).
+        if (scripted && hasChance && (chance <= 0m || !dice.Chance(chance)))
         {
             return;
         }

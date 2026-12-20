@@ -536,7 +536,6 @@ public sealed partial class CampaignRunner
     {
         if (_inPassHook
             || _state.Ended
-            || _state.PendingCombat is not null
             || !_rules.Domains.HasEventListeners(RpgHooks.ExplorationPass, _rules.Scripts))
         {
             return;
@@ -559,7 +558,7 @@ public sealed partial class CampaignRunner
                 _state.ElapsedTurns,
                 _state.ElapsedSteps));
             PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-            if (!_state.Ended && !IsAwaitingInput() && _state.PendingEvents.Count > 0)
+            if (!_state.Ended && _state.PendingCombat is null && !IsAwaitingInput() && _state.PendingEvents.Count > 0)
             {
                 Chain.RunQueued(dice, facts);
                 PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
@@ -860,6 +859,7 @@ public sealed partial class CampaignRunner
         List<PlayFact> facts = [];
         string[] words = SplitWords(command);
         string verb = words.Length == 0 ? "" : words[0].ToLowerInvariant();
+        bool startedInExploration = _nestedCommandDepth == 0 && !_state.Ended && _state.PendingCombat is null && !IsAwaitingInput();
         if (_state.Ended)
         {
             if (verb == "journal")
@@ -1105,11 +1105,11 @@ public sealed partial class CampaignRunner
             consumedTurn = true;
         }
 
+        bool inExplorationNow = !_state.Ended && _state.PendingCombat is null && !IsAwaitingInput();
         if (_nestedCommandDepth == 0
             && !_inPassHook
             && !_state.Ended
-            && _state.PendingCombat is null
-            && !IsAwaitingInput())
+            && (startedInExploration || inExplorationNow))
         {
             RaiseExplorationPass(command.Trim(), verb, consumedTurn, facts.Any(fact => fact is RefusedFact), dice, facts);
         }

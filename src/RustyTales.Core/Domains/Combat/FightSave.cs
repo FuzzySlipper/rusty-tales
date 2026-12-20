@@ -63,6 +63,11 @@ internal sealed class FightSave(StateReadContext context)
             writer.WriteNull("event");
         }
         writer.WriteString("encounter", pending.Encounter.QualifiedId);
+        if (string.Equals(pending.Encounter.Module, "__inline", StringComparison.Ordinal))
+        {
+            writer.WritePropertyName("encounter_inline");
+            pending.Encounter.Json.WriteTo(writer);
+        }
         writer.WriteString("combat", pending.Combat.QualifiedId);
         writer.WriteBoolean("finalized", pending.Finalized);
         if (pending.AreaOrigin is CombatAreaOrigin origin)
@@ -150,7 +155,20 @@ internal sealed class FightSave(StateReadContext context)
         Definition? evt = data.TryGetProperty("event", out JsonElement eventValue) && eventValue.ValueKind != JsonValueKind.Null
             ? Resolve(eventValue, "$.pending.event", DefinitionTypes.Event)
             : null;
-        Definition? encounter = ResolveProperty(data, "encounter", "$.pending.encounter", DefinitionTypes.Encounter);
+        Definition? encounter;
+        if (data.TryGetProperty("encounter_inline", out JsonElement inlineEncounter) && inlineEncounter.ValueKind == JsonValueKind.Object)
+        {
+            encounter = _rules.CompileInlineDefinition("encounter", inlineEncounter.GetRawText(), out string? inlineError);
+            if (inlineError is not null || encounter is null)
+            {
+                Error("$.pending.encounter_inline", inlineError ?? "Inline encounter definition could not be compiled.");
+                encounter = null;
+            }
+        }
+        else
+        {
+            encounter = ResolveProperty(data, "encounter", "$.pending.encounter", DefinitionTypes.Encounter);
+        }
         Definition? combat = ResolveProperty(data, "combat", "$.pending.combat", DefinitionTypes.Combat);
         if (evt is not null)
         {

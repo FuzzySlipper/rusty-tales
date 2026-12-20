@@ -630,6 +630,12 @@ public sealed partial class AreaActors
 
         if (string.Equals(mode, "fight", StringComparison.OrdinalIgnoreCase))
         {
+            if (string.Equals(rp.Status, "defeated", StringComparison.OrdinalIgnoreCase))
+            {
+                facts.Add(new RefusedFact($"Roaming party '{partyId}' has already been defeated."));
+                return false;
+            }
+
             if (customEncounter is not null)
             {
                 string partyPath = $"$.roaming_parties[{index}]";
@@ -710,6 +716,12 @@ public sealed partial class AreaActors
         if (!Places.RoamingParties.TryGetValue(partyId, out RoamingPartyState? rp)
             || FindRoamingPartyDef(partyId) is not (JsonElement party, int index))
         {
+            return false;
+        }
+
+        if (string.Equals(rp.Status, "defeated", StringComparison.OrdinalIgnoreCase))
+        {
+            facts.Add(new RefusedFact($"Roaming party '{partyId}' has already been defeated."));
             return false;
         }
 

@@ -171,8 +171,19 @@ public sealed class ActorsDomain : ITalesDomain
         domain.Kind(new DefinitionKind("event", SetRoamingState, RunSetRoamingState));
         domain.ClockJump(new ClockJumpHandler("roaming-parties", (context, jump) =>
         {
-            int ticks = Math.Max(1, (int)Math.Floor(jump.DeltaDays * 24m));
             CampaignContext campaign = CampaignContext.Of(context);
+            if (campaign.Runner.SuppressRoamingClockJump)
+            {
+                return;
+            }
+
+            if (campaign.Campaign.Campaign.Json.TryGetProperty("roaming_auto_advance", out JsonElement autoEl)
+                && autoEl.ValueKind == JsonValueKind.False)
+            {
+                return;
+            }
+
+            int ticks = Math.Max(1, (int)Math.Floor(jump.DeltaDays * 24m));
             campaign.Runner.Actors.AdvanceRoamingParties(ticks, context.Dice, campaign.FactSink);
         }));
         domain.ClockJump(new ClockJumpHandler("scheduled-actors", (context, _) =>

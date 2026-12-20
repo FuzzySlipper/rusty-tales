@@ -227,6 +227,8 @@ public sealed partial class CampaignRunner
         JumpInternal(deltaGameMs, deltaDays, reason, dice, facts, emitFact);
     }
 
+    internal bool SuppressRoamingClockJump { get; set; }
+
     private void JumpInternal(long deltaGameMs, decimal deltaDays, string reason, DiceRoller dice, List<PlayFact> facts, bool emitFact)
     {
         CalendarConfig calendar = Calendar;

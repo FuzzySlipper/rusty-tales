@@ -657,10 +657,10 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     }
 
     /// <summary>A monster as a combatant: its track maxima rolled, every track at its start, and its spells before its actions.</summary>
-    public static Combatant FromMonster(RuleSet rules, Definition monster, string name, Evaluator evaluator)
+    public static Combatant FromMonster(RuleSet rules, Definition monster, string name, Evaluator evaluator, int? levelOverride = null)
     {
         Creature creature = new(name);
-        creature.Become(rules, monster);
+        creature.Become(rules, monster, levelOverride);
         if (monster.Json.TryGetProperty("tracks", out JsonElement tracks))
         {
             foreach (JsonProperty entry in tracks.EnumerateObject())

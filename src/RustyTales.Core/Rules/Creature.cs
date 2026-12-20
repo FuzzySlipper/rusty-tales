@@ -240,11 +240,13 @@ public sealed class Creature
     }
 
     /// <summary>Makes this creature the monster: its class and level, if it names them, count as one class level.</summary>
-    public void Become(RuleSet rules, Definition monster)
+    public void Become(RuleSet rules, Definition monster, int? levelOverride = null)
     {
         Monster = monster;
         Class = monster.Json.TryGetProperty("class", out _) ? rules.Reference(monster, "$.class") : null;
-        Level = monster.Json.TryGetProperty("level", out JsonElement level) ? level.GetInt32() : null;
+        Level = levelOverride is int overrideLvl && overrideLvl > 0
+            ? overrideLvl
+            : (monster.Json.TryGetProperty("level", out JsonElement level) ? level.GetInt32() : null);
         ClassLevels.Clear();
         if (Class is not null && Level is int classLevel)
         {

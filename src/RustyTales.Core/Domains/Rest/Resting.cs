@@ -34,30 +34,84 @@ public sealed class Resting(CampaignRunner runner)
             int unitMinutes = unit == "minutes" && policy.Json.TryGetProperty("unit_minutes", out JsonElement unitMinEl)
                 ? Math.Max(1, unitMinEl.GetInt32())
                 : 1;
-            decimal days = unit switch
+            CalendarConfig calendar = runner.Calendar;
+            long? tickMs = unit switch
             {
-                "minutes" => unitMinutes / 1440m,
-                "hours" => 1m / 24m,
-                "rounds" => Rules.Reference(policy, "$.combat").Json.GetProperty("round_seconds").GetDecimal() / 86400m,
-                _ => 1m,
+                "minutes" => checked((long)unitMinutes * calendar.MsPerMinute),
+                "hours" when calendar.Declared => calendar.MsPerHour,
+                "rounds" when calendar.Declared => (long)decimal.Round(Rules.Reference(policy, "$.combat").Json.GetProperty("round_seconds").GetDecimal() * 1000m, MidpointRounding.AwayFromZero),
+                _ => null,
             };
+            decimal days = tickMs is long ms
+                ? calendar.GameMsToDays(ms)
+                : unit switch
+                {
+                    "hours" => 1m / 24m,
+                    "rounds" => Rules.Reference(policy, "$.combat").Json.GetProperty("round_seconds").GetDecimal() / 86400m,
+                    _ => 1m,
+                };
             int checkEvery = json.TryGetProperty("check_every", out JsonElement evtCheckEl)
                 ? Math.Max(1, evtCheckEl.GetInt32())
                 : (policy.Json.TryGetProperty("check_every", out JsonElement polCheckEl)
                     ? Math.Max(1, polCheckEl.GetInt32())
                     : 1);
+            bool advanceRoaming = json.TryGetProperty("advance_roaming", out JsonElement evtRoamEl)
+                ? evtRoamEl.GetBoolean()
+                : (!policy.Json.TryGetProperty("advance_roaming", out JsonElement polRoamEl) || polRoamEl.GetBoolean());
             int periods = json.GetProperty("periods").GetInt32();
             string unitLabel = unit == "minutes" && unitMinutes > 1 ? $"{unitMinutes} minutes" : unit;
+            long elapsedMs = 0L;
             for (int period = 0; period < periods; period++)
             {
-                CampaignRunner.Located(evt, "$.periods", () =>
+                bool prevSuppress = runner.SuppressRoamingClockJump;
+                if (!advanceRoaming)
                 {
-                    runner.JumpDays(days, "rest", dice, facts, emitFact: false);
-                    return true;
-                });
-                elapsedDays += days;
+                    runner.SuppressRoamingClockJump = true;
+                }
+
+                try
+                {
+                    CampaignRunner.Located(evt, "$.periods", () =>
+                    {
+                        if (tickMs is long periodMs)
+                        {
+                            runner.JumpTime(periodMs, "rest", dice, facts, emitFact: false);
+                        }
+                        else
+                        {
+                            runner.JumpDays(days, "rest", dice, facts, emitFact: false);
+                        }
+
+                        return true;
+                    });
+                }
+                finally
+                {
+                    runner.SuppressRoamingClockJump = prevSuppress;
+                }
+
+                if (tickMs is long addedMs)
+                {
+                    elapsedMs = checked(elapsedMs + addedMs);
+                    elapsedDays = calendar.GameMsToDays(elapsedMs);
+                }
+                else
+                {
+                    elapsedDays += days;
+                }
+
+                decimal elapsedHours = tickMs is not null
+                    ? (decimal)elapsedMs / calendar.MsPerHour
+                    : elapsedDays * calendar.HoursPerDay;
                 int tickNum = period + 1;
                 bool isCheckTick = checkEvery <= 1 || tickNum % checkEvery == 0;
+
+                // If a clock jump handler or timer opened combat or a modal interaction, stop rest immediately (R12005-1).
+                if (State.Ended || State.PendingCombat is not null || runner.IsAwaitingInput())
+                {
+                    RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
+                    return null;
+                }
 
                 // Ask rest.tick hook so rulesets can run custom world turns, roaming ticks,
                 // periodic encounter checks, safe-cell logic, aging, or auto-rest completion.
@@ -73,9 +127,9 @@ public sealed class Resting(CampaignRunner runner)
                         tickNum,
                         periods,
                         unit,
-                        elapsedDays * 24m,
+                        elapsedHours,
                         isCheckTick));
-                if (State.Ended || State.PendingCombat is not null)
+                if (State.Ended || State.PendingCombat is not null || runner.IsAwaitingInput())
                 {
                     RaiseRestCompleted(elapsedDays, interrupted: true, dice, facts);
                     return null;

@@ -1208,6 +1208,7 @@ public static partial class DefinitionTypes
             ]), false, "Optional Spellbook drawer configuration, including quick-spell hooks."),
             new("starting_roster", new ListKind(new ReferenceKind("npc")), false, "Optional pre-authored NPC characters who start in the campaign's reserve roster, ready to be added at a tavern event."),
             new("roaming_parties", RoamingPartiesFieldKind, false, "Optional persistent campaign-level roaming NPC parties that travel across areas along deterministic routes on the campaign clock/turn tick, persist across saves, and integrate with talk, on_contact, dialogue memory, and combat."),
+            new("roaming_auto_advance", new BooleanKind(), false, "Whether movement steps and discrete clock jumps automatically advance roaming parties (default true; set false when scripts drive roaming cadence via advance_roaming)."),
             new("wipe", new ObjectKind(
             [
                 new("area", new ReferenceKind("area"), true, "The hub area to return to after a party wipe."),
