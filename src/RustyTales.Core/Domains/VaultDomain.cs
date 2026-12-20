@@ -46,6 +46,7 @@ public sealed class VaultDomain : ITalesDomain
     {
         domain.Kind(new DefinitionKind("event", Kind, Open));
         domain.StateSection(Section);
+        domain.TargetProvider(new Systemic.VaultItemTargetProvider());
         domain.Command(new DepositCommand());
         domain.Command(new WithdrawCommand());
         domain.Command(new DepositCoinCommand());

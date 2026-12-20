@@ -477,6 +477,56 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>
+    /// Applies floored systemic stimulus track damage directly to one living non-party tactical
+    /// member through Tactics' own state, facts, pain/damaged reactions, member-down, and defeat pipeline.
+    /// Safe for both the active area and already-persisted offscreen areas.
+    /// </summary>
+    internal bool ApplyStimulusTrackDamage(string bodyId, string memberId, Definition track, decimal flooredAmount, string stimulusId)
+    {
+        if (flooredAmount <= 0m || !_bodies.TryGetValue(bodyId, out TacticalBody? body))
+        {
+            return false;
+        }
+
+        BodyPlacement placement = PlacementOf(body);
+        if (placement.Party || !body.Members.TryGetValue(memberId, out BodyMember? fighter))
+        {
+            return false;
+        }
+
+        MemberPlacement? named = placement.Members.FirstOrDefault(entry => string.Equals(entry.Id, memberId, StringComparison.Ordinal));
+        if (named is null)
+        {
+            return false;
+        }
+
+        if (fighter.Defeated)
+        {
+            return false;
+        }
+
+        Evaluator evaluator = new(_context.Rules, _context.Dice);
+        Creature creature = Combatant.FromMonsterState(_context.Rules, (Definition)named.Monster, fighter.Name, fighter.State).Creature;
+        TrackOperations.Damage(evaluator, creature, track, flooredAmount);
+        decimal remaining = creature.Track(track.Id).Current ?? 0m;
+        _context.Emit(new SceneDamageFact(0, fighter.Name, track, flooredAmount, remaining, stimulusId));
+
+        Actor hitActor = new(body, memberId, fighter.Name, null, fighter);
+        HandleMemberDamaged(body, placement, hitActor, null, flooredAmount);
+        Definition? combat = Combat.DefeatedRule.DefaultCombat(_context.Rules);
+        bool fell = combat is not null
+            ? CampaignRunner.Located(combat, "$.defeated", () => evaluator.Evaluate(_context.Rules.Expression(combat, "$.defeated"), creature, null).Boolean)
+            : remaining <= 0m;
+        if (fell)
+        {
+            fighter.Defeated = true;
+            Fall(hitActor, null);
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Every member of <paramref name="body"/> is down: it leaves the area for good (its
     /// motion, actions and what it remembered go with it, and it is never placed again), the
     /// party is paid its members' monsters' xp and loot, then its placement's on_defeat event runs,
@@ -492,9 +542,10 @@ internal sealed partial class TacticalWorld
             _state.Defeated[Area.QualifiedId] = defeated;
         }
 
+        bool partyInArea = IsPartyArea;
         defeated.Add(body.Id);
         _context.Emit(new BodyDefeatedFact(Area.QualifiedId, body.Id, placement.Name, body.X, body.Y, NowMs));
-        if (placement.ActorId is string defeatedActor)
+        if (partyInArea && placement.ActorId is string defeatedActor)
         {
             _context.Emit(new FaultFact("kill", Area.QualifiedId, body.X, body.Y, $"actor:{defeatedActor}", defeatedActor, []));
         }
@@ -503,9 +554,13 @@ internal sealed partial class TacticalWorld
             List<Definition> monsters = placement.Members.Select(member => (Definition)member.Monster).ToList();
             if (IsContinuous && placement.DropPickups && WorldInteractionDomain.Find(Campaign.Domains) is WorldInteractionState wiState)
             {
-                _context.Runner.PayTacticalXp(monsters, _context.Dice, _context.FactSink);
+                if (partyInArea)
+                {
+                    _context.Runner.PayTacticalXp(monsters, _context.Dice, _context.FactSink);
+                }
+
                 (Dictionary<string, decimal> coins, List<string> items) = _context.Runner.RollTacticalCorpseLoot(monsters, _context.Dice);
-                if (coins.Count > 0)
+                if (partyInArea && coins.Count > 0)
                 {
                     _context.Runner.DeliverCorpseLoot(coins, [], _context.FactSink);
                 }
@@ -525,12 +580,12 @@ internal sealed partial class TacticalWorld
                         itemName));
                 }
             }
-            else
+            else if (partyInArea)
             {
                 _context.PaySpoils(monsters);
             }
         }
-        if (placement.OnDefeat is IDefinition onDefeat)
+        if (partyInArea && placement.OnDefeat is IDefinition onDefeat)
         {
             SpatialVec3? prevPos = _state.LastDefeatedPos;
             string? prevId = _state.LastDefeatedBodyId;

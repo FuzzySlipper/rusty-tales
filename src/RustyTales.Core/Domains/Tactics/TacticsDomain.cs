@@ -333,6 +333,7 @@ public sealed class TacticsDomain : ITalesDomain
 
     public void Register(DomainRegistration domain)
     {
+        domain.TargetProvider(new TacticsTargetProvider());
         domain.DefinitionType(TacticsTypes.SlotLayout);
         domain.DefinitionType(TacticsTypes.Body);
         domain.DefinitionType(TacticsTypes.Tactics);

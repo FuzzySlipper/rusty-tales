@@ -88,9 +88,10 @@ internal static class WorldScriptQueries
         "WorldThing",
         "Something near a point.",
         [
-            new("kind", ExprType.Text, "object, actor, body, door or light."),
-            new("id", ExprType.Text, "Its ID: a board object, actor or tactical body ID, a map door's edge key (\"x,y,facing\"), a continuous door's ID, or a light ID."),
+            new("kind", ExprType.Text, "Target kind: object, actor, body, bodymember, party, item, door, light, or a domain-registered target kind."),
+            new("id", ExprType.Text, "Its ID: a board object, actor, tactical body/member ID, a map door's edge key (\"x,y,facing\"), a continuous door's ID, a light ID, or a registered target ID."),
             new("name", ExprType.Text, "Display name."),
+            new("place", ExprType.Text, "Canonical opaque EntityPlace handle when addressable by systemic/item operations, or null.", Nullable: true),
             new("x", ExprType.Number, "X (a cell on a grid, world units in a continuous area)."),
             new("y", ExprType.Number, "Y."),
             new("z", ExprType.Number, "Height: its own in a continuous area; on a grid, the asked point's."),
@@ -164,14 +165,14 @@ internal static class WorldScriptQueries
         domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
             Namespace,
             "nearby",
-            "Lists board objects, area actors, tactical bodies, doors and lights (where they are now) within radius of a point, height included, sorted by (distance, kind, id). filter: kinds (any of object, actor, body, door, light), in_sight (only those in line of sight), area (default the party's).",
+            "Lists live spatial targets from registered domain providers (objects, actors, tactical bodies/members, custom domain targets), doors and lights (where they are now) within radius of a point, height included, sorted by (distance, kind, id). filter: kinds (default: object, actor, body, door, light, plus custom domain kinds; pass explicit kinds to also query bodymember, party, or item), in_sight (only those in line of sight), area (default the party's).",
             "for (const t of world.nearby([2, 2], 3, { kinds: [\"object\", \"actor\"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);",
             [
                 new("pos", PointType),
                 new("radius", ScriptPrimitiveType.Number),
                 new("filter", new ScriptRecordType(
                 [
-                    new("kinds", new ScriptListType(new ScriptEnumType(["object", "actor", "body", "door", "light"]), Nullable: true)),
+                    new("kinds", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
                     new("in_sight", OptionalBoolean),
                     new("area", OptionalText),
                 ], Nullable: true)),
@@ -336,32 +337,55 @@ internal static class WorldScriptQueries
         // A continuous area keeps every coordinate as it is, height included; a grid area's things stand on
         // the origin's level and are seen cell to cell.
         bool continuous = ContinuousAreaConfig.IsContinuous(area);
-        List<(string Kind, string Id, string Name, double X, double Y, double Z)> candidates = [];
+        List<(string Kind, string Id, string Name, string? Place, double X, double Y, double Z)> candidates = [];
 
         // A continuous door is seen as the interaction owner sees it: up to its own surface, so its collider
         // doesn't hide it, while a wall or another door between still does. Keyed by result row, since two
         // interaction points may name the same door from different places.
         Dictionary<int, WorldInteraction.Candidate> continuousDoors = [];
         bool Wants(string kind) => kinds is null || kinds.Contains(kind);
-        if (Wants("object"))
+        bool WantsSpatialTarget(string kind) => kinds is not null
+            ? kinds.Contains(kind)
+            : kind is not ("party" or "item" or "bodymember" or "body");
+
+        // Shared spatial lookup across every registered IWorldTargetProvider (objects, live actors, tactical members, SDK targets like beacons).
+        foreach (WorldTarget spatialTarget in runner.Rules.Domains.EnumerateSpatialTargets(campaign, area.QualifiedId))
         {
-            candidates.AddRange(runner.Board.AllInArea(area).Select(obj => ("object", obj.Id, obj.Name, (double)obj.X, (double)obj.Y, origin.Z)));
+            if (spatialTarget.Position is not WorldPoint pt || !WantsSpatialTarget(spatialTarget.Kind))
+            {
+                continue;
+            }
+
+            double tz = continuous ? pt.Z : origin.Z;
+            candidates.Add((spatialTarget.Kind, spatialTarget.LocalId ?? spatialTarget.Place, spatialTarget.Name, spatialTarget.Place, pt.X, pt.Y, tz));
         }
 
-        if (Wants("actor"))
-        {
-            candidates.AddRange(runner.Actors.InArea(area).Select(actor => ("actor", actor.Id, actor.Name, (double)actor.X, (double)actor.Y, origin.Z)));
-        }
-
-        if (Wants("body") && campaign.Campaign.Area == area
+        // Body-level tactical view (reading already-persisted state for the explicit area, including offscreen areas).
+        if (Wants("body")
             && campaign.State.Find(TacticsDomain.Section) is TacticsState tactics
-            && TacticalWorld.OpenReadOnly(campaign, tactics.Now(campaign.Campaign.Clock)) is TacticalWorld bodies)
+            && TacticalWorld.OpenReadOnlyForArea(campaign, area.QualifiedId, tactics.Now(campaign.Campaign.Clock)) is TacticalWorld bodies)
         {
             foreach (TacticalBody body in bodies.Bodies)
             {
+                BodyPlacement? placement = bodies.Setup.ResolvePlacement(body.Id, tactics, campaign.Campaign.Party);
+                if (placement is null)
+                {
+                    continue;
+                }
+
+                if (placement.Party && campaign.Campaign.Area != area)
+                {
+                    continue;
+                }
+
                 SpatialVec3 pos = bodies.WorldPosOf(body);
                 (double bx, double by, double bz) = bodies.IsContinuous ? (pos.X, pos.Y, pos.Z) : (body.X, body.Y, origin.Z);
-                candidates.Add(("body", body.Id, bodies.PlacementOf(body).Name, bx, by, bz));
+                string? bodyPlace = placement.Party
+                    ? (campaign.Campaign.Party.Count > 0 ? Conditions.EntityPlace.PartyMember(0).Key : null)
+                    : (placement.Members.Count == 1
+                        ? TacticsTargetProvider.MemberPlace(area.QualifiedId, body.Id, placement.Members[0].Id)
+                        : TacticsTargetProvider.BodyPlace(area.QualifiedId, body.Id));
+                candidates.Add(("body", body.Id, placement.Name, bodyPlace, bx, by, bz));
             }
         }
 
@@ -375,7 +399,7 @@ internal static class WorldScriptQueries
             foreach (WorldInteraction.Candidate door in interactables.Where(candidate => candidate.Kind == "door"))
             {
                 continuousDoors[candidates.Count] = door;
-                candidates.Add(("door", door.MapDoorEdge?.Key ?? door.DoorId ?? door.Id, door.Name, door.X, door.Y, door.Z));
+                candidates.Add(("door", door.MapDoorEdge?.Key ?? door.DoorId ?? door.Id, door.Name, null, door.X, door.Y, door.Z));
             }
         }
         else if (Wants("door") && (area.Json.TryGetProperty("map", out _) || runner.Rules.AreaTilemaps.ContainsKey(area)))
@@ -394,7 +418,7 @@ internal static class WorldScriptQueries
                             continue;
                         }
 
-                        candidates.Add(("door", edge.Key, "door", x, y, origin.Z));
+                        candidates.Add(("door", edge.Key, "door", null, x, y, origin.Z));
                     }
                 }
             }
@@ -405,14 +429,14 @@ internal static class WorldScriptQueries
             // Authored and runtime lights where they are now (moved or spawned by script included).
             foreach (AreaLightSnapshot light in PlaceMeshDomain.InspectLights(runner, area))
             {
-                candidates.Add(("light", light.Id, light.Id, light.X, light.Y, continuous ? light.Z : origin.Z));
+                candidates.Add(("light", light.Id, light.Id, null, light.X, light.Y, continuous ? light.Z : origin.Z));
             }
         }
 
         List<(double Distance, string Kind, string Id, IReadOnlyList<(string Name, ScriptArg Value)> Record)> found = [];
         for (int row = 0; row < candidates.Count; row++)
         {
-            (string kind, string id, string name, double x, double y, double z) = candidates[row];
+            (string kind, string id, string name, string? place, double x, double y, double z) = candidates[row];
             double dx = x - origin.X;
             double dy = y - origin.Y;
             double dz = z - origin.Z;
@@ -438,6 +462,7 @@ internal static class WorldScriptQueries
                 ("kind", ScriptArg.Of(kind)),
                 ("id", ScriptArg.Of(id)),
                 ("name", ScriptArg.Of(name)),
+                ("place", place is string p ? ScriptArg.Of(p) : ScriptArg.Null),
                 ("x", ScriptArg.Of(Round(x))),
                 ("y", ScriptArg.Of(Round(y))),
                 ("z", ScriptArg.Of(Round(z))),

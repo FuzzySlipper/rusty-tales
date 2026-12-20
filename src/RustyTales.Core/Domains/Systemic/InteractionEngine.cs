@@ -1765,27 +1765,33 @@ public static class InteractionEngine
             return null;
         }
 
-        // Exact opaque EntityPlace key (e.g. worn:0:light:0, pack:-1:0, pack:0:1/0, vault:0,
-        // object:area@id, tile:area@x,y, actor:area@id, actoritem:area@id:0, floor:area@x,y:0, party:0).
-        // Never falls back to name/alias matching so selecting one copy never silently mutates another.
+        // Exact opaque place key owned by any registered IWorldTargetProvider (e.g. worn:0:light:0,
+        // pack:-1:0, vault:0, object:area@id, tile:area@x,y, actor:area@id, bodymember:area@b:m, beacon:mod:id).
+        // Never falls back to name/alias matching so selecting one copy/target never silently mutates another.
         if (EntityPlace.TryParse(token, out EntityPlace? parsedPlace) && parsedPlace is not null)
         {
-            return StimulusEngine.Resolve(runner, parsedPlace);
+            return StimulusEngine.Resolve(runner, parsedPlace.Key);
         }
 
-        // Explicit tile coordinates: "tile:3,4" or "3,4"
+        if (runner.Rules.Domains.HasTargetPrefix(token)
+            && !IsShortGridTileCoord(token))
+        {
+            return StimulusEngine.Resolve(runner, token);
+        }
+
+        // Explicit short tile coordinates in the active area: "tile:3,4" or "3,4"
         string coordStr = token.StartsWith("tile:", StringComparison.OrdinalIgnoreCase) ? token[5..] : token;
         int comma = coordStr.IndexOf(',');
         if (comma > 0 && int.TryParse(coordStr[..comma], out int tx) && int.TryParse(coordStr[(comma + 1)..], out int ty))
         {
-            return StimulusEngine.Resolve(runner, EntityPlace.Tile(runner.State.Area.QualifiedId, tx, ty));
+            return StimulusEngine.Resolve(runner, EntityPlace.Tile(runner.State.Area.QualifiedId, tx, ty).Key);
         }
 
         if (string.Equals(token, "self", StringComparison.OrdinalIgnoreCase)
             || string.Equals(token, "me", StringComparison.OrdinalIgnoreCase)
             || string.Equals(token, "party", StringComparison.OrdinalIgnoreCase))
         {
-            return runner.State.Party.Count > 0 ? StimulusEngine.Resolve(runner, EntityPlace.PartyMember(0)) : null;
+            return runner.State.Party.Count > 0 ? StimulusEngine.Resolve(runner, EntityPlace.PartyMember(0).Key) : null;
         }
 
         if (preferInventory)
@@ -1796,118 +1802,98 @@ public static class InteractionEngine
             }
         }
 
-        // Area objects in current area: exact ID wins immediately; among shared names/aliases
-        // (e.g. "brazier" across multiple towns), break ties by nearest distance to the party (#11980).
+        // Unified spatial lookup across all registered IWorldTargetProviders in the active area:
+        // objects, live actors (including moved/visiting), tactical bodies/members, floor items, and SDK targets (e.g. beacons).
+        // Precedence: object > party member > actor/bodymember/body/other > floor item; within each group exact ID wins immediately,
+        // and shared names/aliases break ties by nearest distance to the party.
         Definition area = runner.State.Area;
         (double partyX, double partyY) = PartyPosition(runner);
-        if (area.Json.TryGetProperty("objects", out JsonElement objects) && objects.ValueKind == JsonValueKind.Array)
+        CampaignContext ctx = new(runner, new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.token"), []);
+        IReadOnlyList<WorldTarget> spatial = runner.Rules.Domains.EnumerateSpatialTargets(ctx, area.QualifiedId);
+
+        static int MatchRank(WorldTarget t, string tok)
         {
-            ResolvedEntity? bestObj = null;
-            int bestRank = 0;
-            double bestDistSq = double.MaxValue;
-            foreach (JsonElement obj in objects.EnumerateArray())
+            if (t.LocalId is not null && string.Equals(t.LocalId, tok, StringComparison.OrdinalIgnoreCase))
             {
-                string id = obj.GetProperty("id").GetString()!;
-                string name = obj.GetProperty("name").GetString()!;
-                int rank = string.Equals(id, token, StringComparison.OrdinalIgnoreCase)
-                    ? 3
-                    : string.Equals(name, token, StringComparison.OrdinalIgnoreCase)
-                        ? 2
-                        : (obj.TryGetProperty("aliases", out JsonElement al) && al.ValueKind == JsonValueKind.Array
-                            && al.EnumerateArray().Any(a => a.ValueKind == JsonValueKind.String && string.Equals(a.GetString(), token, StringComparison.OrdinalIgnoreCase)))
-                            ? 1
-                            : 0;
-                if (rank == 0)
-                {
-                    continue;
-                }
-
-                if (StimulusEngine.Resolve(runner, EntityPlace.AreaObject(area.QualifiedId, id)) is not ResolvedEntity objEntity)
-                {
-                    continue;
-                }
-
-                if (rank == 3)
-                {
-                    return objEntity;
-                }
-
-                double ox = (objEntity.X ?? runner.State.X) + 0.5;
-                double oy = (objEntity.Y ?? runner.State.Y) + 0.5;
-                double dx = ox - partyX;
-                double dy = oy - partyY;
-                double distSq = (dx * dx) + (dy * dy);
-                if (bestObj is null
-                    || distSq < bestDistSq - 1e-6
-                    || (Math.Abs(distSq - bestDistSq) <= 1e-6 && rank > bestRank))
-                {
-                    bestObj = objEntity;
-                    bestRank = rank;
-                    bestDistSq = distSq;
-                }
+                return 3;
             }
 
-            if (bestObj is not null)
+            if (t.DefinitionId is not null && string.Equals(t.DefinitionId, tok, StringComparison.OrdinalIgnoreCase))
             {
-                return bestObj;
+                return 3;
+            }
+
+            if (string.Equals(t.Name, tok, StringComparison.OrdinalIgnoreCase))
+            {
+                return 2;
+            }
+
+            if (t.Aliases.Any(a => string.Equals(a, tok, StringComparison.OrdinalIgnoreCase)))
+            {
+                return 1;
+            }
+
+            return 0;
+        }
+
+        static int KindPriority(string kind) => kind switch
+        {
+            "object" => 0,
+            "party" => 1,
+            "actor" => 2,
+            "bodymember" or "body" => 3,
+            "item" => 5,
+            _ => 4,
+        };
+
+        WorldTarget? best = null;
+        int bestPriority = int.MaxValue;
+        int bestRank = 0;
+        double bestDistSq = double.MaxValue;
+        foreach (WorldTarget candidate in spatial)
+        {
+            if (candidate.Kind == "item")
+            {
+                // Floor items at the party's cell are checked after carried items below to preserve inventory precedence.
+                continue;
+            }
+
+            int rank = MatchRank(candidate, token);
+            if (rank == 0)
+            {
+                continue;
+            }
+
+            int priority = KindPriority(candidate.Kind);
+            double cx = candidate.Position is WorldPoint pt ? pt.X + (ContinuousWorldDomain.IsActive(runner.State) ? 0.0 : 0.5) : partyX;
+            double cy = candidate.Position is WorldPoint pt2 ? pt2.Y + (ContinuousWorldDomain.IsActive(runner.State) ? 0.0 : 0.5) : partyY;
+            double dx = cx - partyX;
+            double dy = cy - partyY;
+            double distSq = (dx * dx) + (dy * dy);
+
+            if (best is null
+                || priority < bestPriority
+                || (priority == bestPriority && rank == 3 && bestRank < 3)
+                || (priority == bestPriority && (rank == 3) == (bestRank == 3)
+                    && (distSq < bestDistSq - 1e-6 || (Math.Abs(distSq - bestDistSq) <= 1e-6 && rank > bestRank))))
+            {
+                best = candidate;
+                bestPriority = priority;
+                bestRank = rank;
+                bestDistSq = distSq;
             }
         }
 
-        // Party members by name
-        for (int i = 0; i < runner.State.Party.Count; i++)
+        if (best is not null)
         {
-            if (string.Equals(runner.State.Party[i].Name, token, StringComparison.OrdinalIgnoreCase))
-            {
-                return StimulusEngine.Resolve(runner, EntityPlace.PartyMember(i));
-            }
-        }
-
-        // Live area actors (including scheduled visitors from other areas; exact ID wins immediately, shared names break ties by nearest distance to the party).
-        {
-            ResolvedEntity? bestActor = null;
-            double bestDistSq = double.MaxValue;
-            foreach (ActiveActor liveActor in runner.Actors.InArea(area))
-            {
-                bool exactId = string.Equals(liveActor.Id, token, StringComparison.OrdinalIgnoreCase);
-                bool exactName = !exactId && string.Equals(liveActor.Name, token, StringComparison.OrdinalIgnoreCase);
-                if (!exactId && !exactName)
-                {
-                    continue;
-                }
-
-                if (StimulusEngine.Resolve(runner, EntityPlace.AreaActor(area.QualifiedId, liveActor.Id)) is not ResolvedEntity actorEntity)
-                {
-                    continue;
-                }
-
-                if (exactId)
-                {
-                    return actorEntity;
-                }
-
-                double ax = (actorEntity.X ?? liveActor.X) + 0.5;
-                double ay = (actorEntity.Y ?? liveActor.Y) + 0.5;
-                double dx = ax - partyX;
-                double dy = ay - partyY;
-                double distSq = (dx * dx) + (dy * dy);
-                if (bestActor is null || distSq < bestDistSq - 1e-6)
-                {
-                    bestActor = actorEntity;
-                    bestDistSq = distSq;
-                }
-            }
-
-            if (bestActor is not null)
-            {
-                return bestActor;
-            }
+            return StimulusEngine.FromWorldTarget(runner, best);
         }
 
         // Fallback to authored actors declared on this area (e.g., off-schedule local actors).
         if (area.Json.TryGetProperty("actors", out JsonElement actors) && actors.ValueKind == JsonValueKind.Array)
         {
             ResolvedEntity? bestActor = null;
-            double bestDistSq = double.MaxValue;
+            double bestActorDistSq = double.MaxValue;
             foreach (JsonElement actor in actors.EnumerateArray())
             {
                 string id = actor.TryGetProperty("id", out JsonElement idEl) ? idEl.GetString()! : "";
@@ -1919,7 +1905,7 @@ public static class InteractionEngine
                     continue;
                 }
 
-                if (StimulusEngine.Resolve(runner, EntityPlace.AreaActor(area.QualifiedId, id)) is not ResolvedEntity actorEntity)
+                if (StimulusEngine.Resolve(runner, EntityPlace.AreaActor(area.QualifiedId, id).Key) is not ResolvedEntity actorEntity)
                 {
                     continue;
                 }
@@ -1934,10 +1920,10 @@ public static class InteractionEngine
                 double dx = ax - partyX;
                 double dy = ay - partyY;
                 double distSq = (dx * dx) + (dy * dy);
-                if (bestActor is null || distSq < bestDistSq - 1e-6)
+                if (bestActor is null || distSq < bestActorDistSq - 1e-6)
                 {
                     bestActor = actorEntity;
-                    bestDistSq = distSq;
+                    bestActorDistSq = distSq;
                 }
             }
 
@@ -1952,22 +1938,32 @@ public static class InteractionEngine
             return carriedFallback;
         }
 
-        // Floor items at current cell
-        int floorIdx = 0;
-        foreach (FloorItem stack in runner.State.Features.FloorItems)
+        // Floor items at current cell (from unified spatial targets)
+        foreach (WorldTarget floorTarget in spatial)
         {
-            if (stack.Area.QualifiedId == area.QualifiedId && stack.X == runner.State.X && stack.Y == runner.State.Y)
+            if (floorTarget.Kind == "item"
+                && floorTarget.OwnerPayload is ResolvedEntity { ItemCopy: ItemCopy copy } floorEntity
+                && floorEntity.X == runner.State.X
+                && floorEntity.Y == runner.State.Y
+                && ItemMatchesToken(copy, token))
             {
-                if (ItemMatchesToken(stack.Copy, token))
-                {
-                    return StimulusEngine.Resolve(runner, EntityPlace.FloorItem(area.QualifiedId, stack.X, stack.Y, floorIdx));
-                }
-
-                floorIdx++;
+                return floorEntity;
             }
         }
 
         return null;
+    }
+
+    private static bool IsShortGridTileCoord(string token)
+    {
+        if (!token.StartsWith("tile:", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string rest = token[5..];
+        int comma = rest.IndexOf(',');
+        return comma > 0 && !rest.Contains('@') && int.TryParse(rest[..comma], out _) && int.TryParse(rest[(comma + 1)..], out _);
     }
 
     private static (double X, double Y) PartyPosition(CampaignRunner runner)

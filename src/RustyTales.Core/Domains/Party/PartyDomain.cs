@@ -130,6 +130,7 @@ public sealed class PartyDomain : ITalesDomain
     public void Register(DomainRegistration domain)
     {
         domain.StateSection(Section);
+        domain.TargetProvider(new Systemic.PartyTargetProvider());
         domain.Kind(new DefinitionKind("event", Join, RunChange));
         domain.Kind(new DefinitionKind("event", Dismiss, RunChange));
         domain.Kind(new DefinitionKind("event", Experience, RunExperience));

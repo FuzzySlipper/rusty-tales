@@ -27,7 +27,7 @@ internal sealed partial class TacticalWorld
 
     private readonly long _readOnlyNowMs;
 
-    private TacticalWorld(CampaignContext context, TacticsArea setup, long nowMs, bool readOnly = false)
+    private TacticalWorld(CampaignContext context, TacticsArea setup, long nowMs, bool readOnly = false, bool skipSetup = false)
     {
         _context = context;
         _state = TacticsDomain.StateOf(context.State);
@@ -36,11 +36,17 @@ internal sealed partial class TacticalWorld
         Setup = setup;
         _layout = SlotLayout.For(context.Definitions, setup.Area, context.Campaign.Campaign);
         string areaId = setup.Area.QualifiedId;
-        if (readOnly)
+        if (readOnly || skipSetup)
         {
             _bodies = _state.Areas.TryGetValue(areaId, out SortedDictionary<string, TacticalBody>? existing)
                 ? existing
                 : new SortedDictionary<string, TacticalBody>(StringComparer.Ordinal);
+            if (!readOnly)
+            {
+                _state.NowMs = nowMs;
+                _state.NowStep = context.Campaign.Clock.Step;
+            }
+
             return;
         }
 
@@ -68,6 +74,9 @@ internal sealed partial class TacticalWorld
 
     private bool PartyHere => Campaign.Area == Area && Campaign.Party.Count > 0;
 
+    /// <summary>Whether the party is currently in this tactical area (even in party-free campaigns).</summary>
+    private bool IsPartyArea => Campaign.Area == Area;
+
     /// <summary>Whether this moment's world is done with: the game ended, or the party fell or left mid-step.</summary>
     private bool Over => Campaign.Ended || !PartyHere;
 
@@ -75,11 +84,53 @@ internal sealed partial class TacticalWorld
     public static TacticalWorld? Open(CampaignContext context, long nowMs) =>
         TacticsArea.Find(context.Definitions, context.Campaign.Area.QualifiedId) is TacticsArea setup ? new TacticalWorld(context, setup, nowMs) : null;
 
+    /// <summary>
+    /// Opens an explicit tactical area <paramref name="areaId"/> at <paramref name="nowMs"/>.
+    /// For the active area, behaves like <see cref="Open"/>; for an offscreen area, uses only
+    /// already-persisted bodies in <see cref="TacticsState.Areas"/> without spawning unvisited areas
+    /// or touching the party body, returning <see langword="null"/> if never visited.
+    /// </summary>
+    public static TacticalWorld? OpenForArea(CampaignContext context, string areaId, long nowMs)
+    {
+        if (TacticsArea.Find(context.Definitions, areaId) is not TacticsArea setup)
+        {
+            return null;
+        }
+
+        if (string.Equals(context.Campaign.Area.QualifiedId, areaId, StringComparison.Ordinal))
+        {
+            return new TacticalWorld(context, setup, nowMs);
+        }
+
+        TacticsState? tactics = TacticsDomain.Find(context.State);
+        if (tactics is null || !tactics.Areas.ContainsKey(areaId))
+        {
+            return null;
+        }
+
+        return new TacticalWorld(context, setup, nowMs, readOnly: false, skipSetup: true);
+    }
+
     /// <summary>Read-only view of already-placed tactical bodies for projection slices; never mutates state or rolls dice.</summary>
     public static TacticalWorld? OpenReadOnly(CampaignContext context, long nowMs) =>
-        TacticsArea.Find(context.Definitions, context.Campaign.Area.QualifiedId) is TacticsArea setup
-            ? new TacticalWorld(context, setup, nowMs, readOnly: true)
-            : null;
+        OpenReadOnlyForArea(context, context.Campaign.Area.QualifiedId, nowMs);
+
+    /// <summary>Read-only view of already-persisted tactical bodies in an explicit <paramref name="areaId"/>; never mutates state or spawns unvisited areas.</summary>
+    public static TacticalWorld? OpenReadOnlyForArea(CampaignContext context, string areaId, long nowMs)
+    {
+        if (TacticsArea.Find(context.Definitions, areaId) is not TacticsArea setup)
+        {
+            return null;
+        }
+
+        TacticsState? tactics = TacticsDomain.Find(context.State);
+        if (tactics is null || !tactics.Areas.ContainsKey(areaId))
+        {
+            return null;
+        }
+
+        return new TacticalWorld(context, setup, nowMs, readOnly: true);
+    }
 
     public TacticalBody? Body(string id) => _bodies.GetValueOrDefault(id);
 

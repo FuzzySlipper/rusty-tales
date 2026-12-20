@@ -108,6 +108,8 @@ public sealed class FeaturesDomain : ITalesDomain
         domain.Kind(new DefinitionKind("event", SetWallsEvent, RunSetWalls));
         domain.Kind(new DefinitionKind("event", SetTilesEvent, RunSetTiles));
         domain.StateSection(Section);
+        domain.TargetProvider(new Systemic.AreaObjectTargetProvider());
+        domain.TargetProvider(new Systemic.FloorItemTargetProvider());
         domain.SetCheck("area.features", FeatureChecks.Check);
         domain.SetCheck("event.set_walls", CheckSetWalls);
         foreach (ICommand command in FeatureCommands.All)

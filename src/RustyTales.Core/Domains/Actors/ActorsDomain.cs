@@ -162,6 +162,7 @@ public sealed class ActorsDomain : ITalesDomain
     public void Register(DomainRegistration domain)
     {
         domain.StateSection(Section);
+        domain.TargetProvider(new Systemic.AreaActorTargetProvider());
         domain.Command(new GridTalkCommand());
         domain.Kind(new DefinitionKind("event", MoveActor, RunMoveActor));
         domain.Kind(new DefinitionKind("event", Observe, RunObserve));

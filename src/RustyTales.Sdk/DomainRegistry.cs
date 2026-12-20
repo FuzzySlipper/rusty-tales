@@ -74,6 +74,17 @@ public sealed class DomainRegistry
         EventPoints = registrations.SelectMany(registration => registration.EventPoints).ToList();
         EventHandlers = registrations.SelectMany(registration => registration.EventHandlers).ToList();
         BehaviorOwners = registrations.SelectMany(registration => registration.BehaviorOwners).ToList();
+        TargetProviders = registrations.SelectMany(registration => registration.TargetProviders).ToList();
+        Dictionary<string, IWorldTargetProvider> byPrefix = new(StringComparer.Ordinal);
+        foreach (IWorldTargetProvider provider in TargetProviders)
+        {
+            foreach (string prefix in provider.Prefixes)
+            {
+                byPrefix[prefix] = provider;
+            }
+        }
+
+        TargetProvidersByPrefix = byPrefix;
         World = world;
     }
 
@@ -81,6 +92,84 @@ public sealed class DomainRegistry
 
     /// <summary>The owner kinds module behaviors attach to, by the domains that own them.</summary>
     public IReadOnlyList<BehaviorOwner> BehaviorOwners { get; }
+
+    /// <summary>Every registered world target / entity-holder provider, in registration order.</summary>
+    public IReadOnlyList<IWorldTargetProvider> TargetProviders { get; }
+
+    /// <summary>Registered world target providers indexed by their canonical opaque place prefix.</summary>
+    public IReadOnlyDictionary<string, IWorldTargetProvider> TargetProvidersByPrefix { get; }
+
+    /// <summary>Whether <paramref name="place"/> begins with a registered target provider prefix.</summary>
+    public bool HasTargetPrefix(string? place) =>
+        WorldPlace.PrefixOf(place) is string prefix && TargetProvidersByPrefix.ContainsKey(prefix);
+
+    /// <summary>Resolves an exact canonical opaque place key through its owning <see cref="IWorldTargetProvider"/>, or <see langword="null"/>.</summary>
+    public WorldTarget? ResolveTarget(DomainContext context, string? place)
+    {
+        if (string.IsNullOrWhiteSpace(place))
+        {
+            return null;
+        }
+
+        string trimmed = place.Trim();
+        return WorldPlace.PrefixOf(trimmed) is string prefix
+            && TargetProvidersByPrefix.TryGetValue(prefix, out IWorldTargetProvider? provider)
+            ? provider.Resolve(context, trimmed)
+            : null;
+    }
+
+    /// <summary>Enumerates all live spatial targets in <paramref name="areaId"/> across every registered provider, deduplicated by canonical place.</summary>
+    public IReadOnlyList<WorldTarget> EnumerateSpatialTargets(DomainContext context, string areaId)
+    {
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        List<WorldTarget> results = [];
+        foreach (IWorldTargetProvider provider in TargetProviders)
+        {
+            foreach (WorldTarget target in provider.EnumerateSpatial(context, areaId))
+            {
+                if (seen.Add(target.Place))
+                {
+                    results.Add(target);
+                }
+            }
+        }
+
+        return results;
+    }
+
+    /// <summary>Returns canonical places contained directly inside <paramref name="place"/> via its owning provider.</summary>
+    public IEnumerable<string> EnumerateTargetChildren(DomainContext context, string place) =>
+        WorldPlace.PrefixOf(place) is string prefix && TargetProvidersByPrefix.TryGetValue(prefix, out IWorldTargetProvider? provider)
+            ? provider.EnumerateChildren(context, place)
+            : [];
+
+    /// <summary>Returns the direct container place holding <paramref name="place"/> via its owning provider.</summary>
+    public string? ParentOfTarget(DomainContext context, string place) =>
+        WorldPlace.PrefixOf(place) is string prefix && TargetProvidersByPrefix.TryGetValue(prefix, out IWorldTargetProvider? provider)
+            ? provider.ParentOf(context, place)
+            : null;
+
+    /// <summary>Returns the holding creature/object place for <paramref name="place"/> via its owning provider.</summary>
+    public string? HolderOfTarget(DomainContext context, string place) =>
+        WorldPlace.PrefixOf(place) is string prefix && TargetProvidersByPrefix.TryGetValue(prefix, out IWorldTargetProvider? provider)
+            ? provider.HolderOf(context, place)
+            : null;
+
+    /// <summary>Enumerates all persisted/live target places across every registered provider (for cross-area clock index rebuilds).</summary>
+    public IEnumerable<string> EnumerateAllTargetPlaces(DomainContext context)
+    {
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (IWorldTargetProvider provider in TargetProviders)
+        {
+            foreach (string place in provider.EnumerateAllPlaces(context))
+            {
+                if (seen.Add(place))
+                {
+                    yield return place;
+                }
+            }
+        }
+    }
 
     public IReadOnlyList<ITalesDomain> Domains { get; }
 
@@ -227,6 +316,8 @@ public sealed class DomainRegistry
         }
 
         Unique(registrations, registration => registration.RendererKinds.Select(kind => $"{kind.Subject.ToString().ToLowerInvariant()} renderer {kind.Name}"), "renderer kind");
+        Unique(registrations, registration => registration.TargetProviders.Select(provider => provider.Id), "target provider");
+        Unique(registrations, registration => registration.TargetProviders.SelectMany(provider => provider.Prefixes), "target place prefix");
 
         List<SpatialWorld> replacing = registrations.SelectMany(registration => registration.Worlds).Where(world => world.Id != defaultWorld).ToList();
         if (replacing.Count > 1)

@@ -15,6 +15,7 @@ public enum EntityPlaceKind
     Tile = 7,
     VaultItem = 8,
     ActorItem = 9,
+    Custom = 10,
 }
 
 /// <summary>
@@ -116,6 +117,10 @@ public sealed record EntityPlace : IComparable<EntityPlace>
     public static EntityPlace ActorItem(string areaId, string actorId, int itemIndex, IReadOnlyList<int>? containerPath = null) =>
         new(EntityPlaceKind.ActorItem, $"actoritem:{areaId}@{actorId}:{itemIndex}{FormatPath(containerPath)}",
             areaId: areaId, targetId: actorId, index: itemIndex, containerPath: containerPath);
+
+    /// <summary>Wraps any domain-registered opaque place key (for example <c>body:...</c>, <c>bodymember:...</c>, <c>beacon:...</c>).</summary>
+    public static EntityPlace Custom(string key, string? areaId = null, string? targetId = null, int x = 0, int y = 0) =>
+        new(EntityPlaceKind.Custom, key, areaId: areaId, targetId: targetId, x: x, y: y);
 
     /// <summary>
     /// Parses a canonical <see cref="Key"/> back into an <see cref="EntityPlace"/>, returning

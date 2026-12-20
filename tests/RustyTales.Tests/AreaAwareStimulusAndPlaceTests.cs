@@ -56,8 +56,9 @@ public sealed class AreaAwareStimulusAndPlaceTests
             string waitOut = string.Join("\n", runner.Execute("wait 3s", DeterministicRandom.Shared).Select(f => f.Describe()));
             Assert.Contains("evt=uw-camp:floor_a|tile:uw-camp:floor_a@4,3|object:uw-camp:floor_a@crate|4,3,0|same=true", waitOut, StringComparison.Ordinal);
 
+            // 2 native fire damage (#11995 direct tactics delivery) + 2 from the test's tile-event bridge script = 4 damage (10 -> 6 HP).
             string membersOut = string.Join("\n", runner.Execute("members", DeterministicRandom.Shared).Select(f => f.Describe()));
-            Assert.Contains("Goblin Scout (scout_a) of Goblin Scout: hp 8/10", membersOut, StringComparison.Ordinal);
+            Assert.Contains("Goblin Scout (scout_a) of Goblin Scout: hp 6/10", membersOut, StringComparison.Ordinal);
         }
 
         // 2. Cross-floor + save/reload: ignite crate on floor_a, move to floor_b before first pulse,

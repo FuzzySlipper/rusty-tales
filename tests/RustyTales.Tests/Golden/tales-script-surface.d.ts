@@ -255,12 +255,14 @@ interface WorldRay {
 
 /** Something near a point. */
 interface WorldThing {
-    /** object, actor, body, door or light. */
+    /** Target kind: object, actor, body, bodymember, party, item, door, light, or a domain-registered target kind. */
     readonly kind: string;
-    /** Its ID: a board object, actor or tactical body ID, a map door's edge key ("x,y,facing"), a continuous door's ID, or a light ID. */
+    /** Its ID: a board object, actor, tactical body/member ID, a map door's edge key ("x,y,facing"), a continuous door's ID, a light ID, or a registered target ID. */
     readonly id: string;
     /** Display name. */
     readonly name: string;
+    /** Canonical opaque EntityPlace handle when addressable by systemic/item operations, or null. */
+    readonly place: string | null;
     /** X (a cell on a grid, world units in a continuous area). */
     readonly x: number;
     /** Y. */
@@ -1418,6 +1420,6 @@ declare namespace world {
     function raycast(from: readonly number[], to: readonly number[], area?: string | null): WorldRay;
     /** Whether point b can be seen from point a through the spatial world: nothing that blocks sight lies between them. Points are [x, y] or [x, y, z]; area defaults to the party's. Example: `if (world.in_sight([1, 1], [4, 1])) say("seen");` */
     function in_sight(a: readonly number[], b: readonly number[], area?: string | null): boolean;
-    /** Lists board objects, area actors, tactical bodies, doors and lights (where they are now) within radius of a point, height included, sorted by (distance, kind, id). filter: kinds (any of object, actor, body, door, light), in_sight (only those in line of sight), area (default the party's). Example: `for (const t of world.nearby([2, 2], 3, { kinds: ["object", "actor"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);` */
-    function nearby(pos: readonly number[], radius: number, filter?: { readonly kinds?: readonly ("object" | "actor" | "body" | "door" | "light")[] | null; readonly in_sight?: boolean | null; readonly area?: string | null; } | null): readonly (WorldThing)[];
+    /** Lists live spatial targets from registered domain providers (objects, actors, tactical bodies/members, custom domain targets), doors and lights (where they are now) within radius of a point, height included, sorted by (distance, kind, id). filter: kinds (default: object, actor, body, door, light, plus custom domain kinds; pass explicit kinds to also query bodymember, party, or item), in_sight (only those in line of sight), area (default the party's). Example: `for (const t of world.nearby([2, 2], 3, { kinds: ["object", "actor"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);` */
+    function nearby(pos: readonly number[], radius: number, filter?: { readonly kinds?: readonly string[] | null; readonly in_sight?: boolean | null; readonly area?: string | null; } | null): readonly (WorldThing)[];
 }

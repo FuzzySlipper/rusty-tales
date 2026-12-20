@@ -19,6 +19,8 @@ public sealed class ResolvedEntity
 
     public required string Kind { get; init; }
 
+    public string? DisplayToken { get; init; }
+
     public string? DefinitionId { get; init; }
 
     public string? LocalId { get; init; }
@@ -59,738 +61,116 @@ public sealed class ResolvedEntity
 
     /// <summary>Replaces this item or transforms this object into <paramref name="targetDefId"/>.</summary>
     public Func<string, bool>? TransformInto { get; init; }
+
+    /// <summary>Optional owner-provided damage callback (for example routing tactical member damage and defeat through Tactics).</summary>
+    public Func<CampaignRunner, Definition, decimal, string, DiceRoller, List<PlayFact>, bool>? ApplyTrackDamage { get; init; }
+
+    /// <summary>Optional SDK-level callback invoked when a stimulus resolves on an SDK-registered target (such as Beacons).</summary>
+    public Action<WorldStimulusDelivery>? OnStimulusDelivered { get; init; }
 }
 
 /// <summary>
 /// Unified stimulus delivery, condition lifecycle, material threshold-band / accumulation
-/// evaluation, condition-owned lighting, and cross-area clock advancement over <see cref="EntityPlace"/>.
+/// evaluation, condition-owned lighting, and cross-area clock advancement over registered
+/// <see cref="IWorldTargetProvider"/>s.
 /// </summary>
 public static class StimulusEngine
 {
-    /// <summary>Resolves <paramref name="place"/> to its live holder, or null if no longer present.</summary>
-    public static ResolvedEntity? Resolve(CampaignRunner runner, EntityPlace place)
+    /// <summary>Resolves <paramref name="place"/> to its live holder through the registered target providers, or null if absent.</summary>
+    public static ResolvedEntity? Resolve(CampaignRunner runner, EntityPlace place) => Resolve(runner, place.Key);
+
+    /// <summary>Resolves any canonical opaque <paramref name="placeKey"/> through its registered <see cref="IWorldTargetProvider"/>, or null if absent.</summary>
+    public static ResolvedEntity? Resolve(CampaignRunner runner, string placeKey)
     {
-        CampaignState state = runner.State;
-        RuleSet rules = runner.Rules;
-
-        switch (place.Kind)
+        if (string.IsNullOrWhiteSpace(placeKey))
         {
-            case EntityPlaceKind.PartyMember:
-            {
-                if (place.MemberIndex < 0 || place.MemberIndex >= state.Party.Count)
-                {
-                    return null;
-                }
-
-                Character member = state.Party[place.MemberIndex];
-                Creature creature = member.ToLiveCreature(member.Name);
-                HashSet<string> tags = CollectCreatureTags(creature);
-                return new ResolvedEntity
-                {
-                    Place = place,
-                    Name = member.Name,
-                    Kind = "party",
-                    LocalId = (place.MemberIndex + 1).ToString(),
-                    Character = member,
-                    Creature = creature,
-                    Tags = tags,
-                    Conditions = member.ActiveConditions,
-                    AreaId = state.Area.QualifiedId,
-                    X = state.X,
-                    Y = state.Y,
-                };
-            }
-
-            case EntityPlaceKind.WornItem:
-            {
-                if (place.MemberIndex < 0 || place.MemberIndex >= state.Party.Count)
-                {
-                    return null;
-                }
-
-                Character member = state.Party[place.MemberIndex];
-                int equipIdx = FindWornEquipIndex(rules, member, place.Slot!, place.SlotPosition);
-                if (equipIdx < 0)
-                {
-                    return null;
-                }
-
-                ItemCopy root = member.Equipment.CopyAt(equipIdx);
-                ItemCopy? leaf = FollowContainerPath(root, place.ContainerPath);
-                if (leaf is null)
-                {
-                    return null;
-                }
-
-                ConditionSet condSet = leaf.CopyConditionSet();
-                return new ResolvedEntity
-                {
-                    Place = place,
-                    Name = leaf.DisplayName,
-                    Kind = "item",
-                    DefinitionId = leaf.Item.QualifiedId,
-                    LocalId = leaf.Item.Id,
-                    Definition = leaf.Item,
-                    ItemCopy = leaf,
-                    Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
-                    Conditions = condSet,
-                    AreaId = state.Area.QualifiedId,
-                    X = state.X,
-                    Y = state.Y,
-                    CommitConditions = updated =>
-                    {
-                        ItemCopy currentRoot = member.Equipment.CopyAt(equipIdx);
-                        ItemCopy replaced = ReplaceAtContainerPath(currentRoot, place.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
-                        member.Equipment.SetCopy(equipIdx, replaced);
-                    },
-                    UpdateItemCopy = updater =>
-                    {
-                        ItemCopy currentRoot = member.Equipment.CopyAt(equipIdx);
-                        ItemCopy replaced = ReplaceAtContainerPath(currentRoot, place.ContainerPath, updater);
-                        member.Equipment.SetCopy(equipIdx, replaced);
-                        return true;
-                    },
-                    TransformInto = targetId =>
-                    {
-                        if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem)
-                        {
-                            return false;
-                        }
-
-                        ItemCopy currentRoot = member.Equipment.CopyAt(equipIdx);
-                        ItemCopy replaced = ReplaceAtContainerPath(currentRoot, place.ContainerPath, _ => ItemCopy.Default(nextItem));
-                        member.Equipment.SetCopy(equipIdx, replaced);
-                        return true;
-                    },
-                };
-            }
-
-            case EntityPlaceKind.PackItem:
-            {
-                Pack? pack = place.MemberIndex < 0
-                    ? state.Inventory
-                    : (place.MemberIndex < state.Party.Count ? state.Party[place.MemberIndex].Pack : null);
-                if (pack is null)
-                {
-                    return null;
-                }
-
-                ItemCopy? root = pack.CopyAt(place.Index);
-                if (root is null)
-                {
-                    return null;
-                }
-
-                ItemCopy? leaf = FollowContainerPath(root, place.ContainerPath);
-                if (leaf is null)
-                {
-                    return null;
-                }
-
-                ConditionSet condSet = leaf.CopyConditionSet();
-                return new ResolvedEntity
-                {
-                    Place = place,
-                    Name = leaf.DisplayName,
-                    Kind = "item",
-                    DefinitionId = leaf.Item.QualifiedId,
-                    LocalId = leaf.Item.Id,
-                    Definition = leaf.Item,
-                    ItemCopy = leaf,
-                    Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
-                    Conditions = condSet,
-                    AreaId = state.Area.QualifiedId,
-                    X = state.X,
-                    Y = state.Y,
-                    CommitConditions = updated =>
-                    {
-                        if (pack.CopyAt(place.Index) is ItemCopy currentRoot)
-                        {
-                            ItemCopy replaced = ReplaceAtContainerPath(currentRoot, place.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
-                            pack.Put(place.Index, replaced);
-                        }
-                    },
-                    UpdateItemCopy = updater =>
-                    {
-                        if (pack.CopyAt(place.Index) is not ItemCopy currentRoot)
-                        {
-                            return false;
-                        }
-
-                        ItemCopy replaced = ReplaceAtContainerPath(currentRoot, place.ContainerPath, updater);
-                        pack.Put(place.Index, replaced);
-                        return true;
-                    },
-                    TransformInto = targetId =>
-                    {
-                        if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem || pack.CopyAt(place.Index) is not ItemCopy currentRoot)
-                        {
-                            return false;
-                        }
-
-                        ItemCopy replaced = ReplaceAtContainerPath(currentRoot, place.ContainerPath, _ => ItemCopy.Default(nextItem));
-                        pack.Put(place.Index, replaced);
-                        return true;
-                    },
-                };
-            }
-
-            case EntityPlaceKind.AreaObject:
-            {
-                if (place.AreaId is null || place.TargetId is null
-                    || rules.Find(DefinitionTypes.Area, place.AreaId, out _) is not Definition area
-                    || !TryFindAreaObject(area, place.TargetId, out JsonElement objJson))
-                {
-                    return null;
-                }
-
-                string key = ObjectKey(area.QualifiedId, place.TargetId);
-                WorldObjectState objState = GetOrCreateObjectState(state, area, place.TargetId, objJson, rules);
-                if (objState.Removed)
-                {
-                    return null;
-                }
-
-                int ox = objState.X ?? objJson.GetProperty("at")[0].GetInt32();
-                int oy = objState.Y ?? objJson.GetProperty("at")[1].GetInt32();
-                string name = objJson.GetProperty("name").GetString()!;
-                HashSet<string> tags = SystemicDefinitions.ReadTags(objJson);
-                Definition? transformedDef = null;
-                if (!string.IsNullOrWhiteSpace(objState.TransformedTo))
-                {
-                    if (rules.Find(DefinitionTypes.Item, objState.TransformedTo, out _, area.Module) is Definition trItem)
-                    {
-                        transformedDef = trItem;
-                        name = trItem.Name;
-                        tags = SystemicDefinitions.ReadTags(trItem.Json);
-                    }
-                    else if (TryFindAreaObject(area, objState.TransformedTo, out JsonElement trObj))
-                    {
-                        name = trObj.TryGetProperty("name", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String
-                            ? nEl.GetString()!
-                            : objState.TransformedTo;
-                        tags = SystemicDefinitions.ReadTags(trObj);
-                    }
-                    else
-                    {
-                        // Unknown transform target still drops the original object's tags so it no longer acts as original fuel.
-                        name = objState.TransformedTo;
-                        tags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    }
-                }
-
-                return new ResolvedEntity
-                {
-                    Place = place,
-                    Name = name,
-                    Kind = "object",
-                    DefinitionId = key,
-                    LocalId = place.TargetId,
-                    Definition = transformedDef,
-                    ObjectState = objState,
-                    ObjectJson = objJson,
-                    Tags = tags,
-                    Conditions = objState.ActiveConditions,
-                    AreaId = area.QualifiedId,
-                    X = ox,
-                    Y = oy,
-                    CommitConditions = _ => SyncConditionLighting(objState),
-                    TransformInto = targetId =>
-                    {
-                        objState.TransformedTo = targetId;
-                        objState.ActiveConditions.Clear();
-                        SyncConditionLighting(objState);
-                        return true;
-                    },
-                };
-            }
-
-            case EntityPlaceKind.ObjectItem:
-            {
-                if (place.AreaId is null || place.TargetId is null
-                    || rules.Find(DefinitionTypes.Area, place.AreaId, out _) is not Definition area
-                    || !TryFindAreaObject(area, place.TargetId, out JsonElement objJson))
-                {
-                    return null;
-                }
-
-                WorldObjectState objState = GetOrCreateObjectState(state, area, place.TargetId, objJson, rules);
-                if (objState.Removed || objState.Contents is null || place.Index < 0 || place.Index >= objState.Contents.Count)
-                {
-                    return null;
-                }
-
-                ItemCopy root = objState.Contents[place.Index];
-                ItemCopy? leaf = FollowContainerPath(root, place.ContainerPath);
-                if (leaf is null)
-                {
-                    return null;
-                }
-
-                int ox = objState.X ?? objJson.GetProperty("at")[0].GetInt32();
-                int oy = objState.Y ?? objJson.GetProperty("at")[1].GetInt32();
-                ConditionSet condSet = leaf.CopyConditionSet();
-                return new ResolvedEntity
-                {
-                    Place = place,
-                    Name = leaf.DisplayName,
-                    Kind = "item",
-                    DefinitionId = leaf.Item.QualifiedId,
-                    LocalId = leaf.Item.Id,
-                    Definition = leaf.Item,
-                    ItemCopy = leaf,
-                    ObjectState = objState,
-                    Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
-                    Conditions = condSet,
-                    AreaId = area.QualifiedId,
-                    X = ox,
-                    Y = oy,
-                    CommitConditions = updated =>
-                    {
-                        if (objState.Contents is not null && place.Index >= 0 && place.Index < objState.Contents.Count)
-                        {
-                            ItemCopy currentRoot = objState.Contents[place.Index];
-                            objState.Contents[place.Index] = ReplaceAtContainerPath(currentRoot, place.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
-                        }
-                    },
-                    UpdateItemCopy = updater =>
-                    {
-                        if (objState.Contents is null || place.Index < 0 || place.Index >= objState.Contents.Count)
-                        {
-                            return false;
-                        }
-
-                        ItemCopy currentRoot = objState.Contents[place.Index];
-                        objState.Contents[place.Index] = ReplaceAtContainerPath(currentRoot, place.ContainerPath, updater);
-                        return true;
-                    },
-                    TransformInto = targetId =>
-                    {
-                        if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem
-                            || objState.Contents is null || place.Index < 0 || place.Index >= objState.Contents.Count)
-                        {
-                            return false;
-                        }
-
-                        ItemCopy currentRoot = objState.Contents[place.Index];
-                        objState.Contents[place.Index] = ReplaceAtContainerPath(currentRoot, place.ContainerPath, _ => ItemCopy.Default(nextItem));
-                        return true;
-                    },
-                };
-            }
-
-            case EntityPlaceKind.FloorItem:
-            {
-                if (place.AreaId is null)
-                {
-                    return null;
-                }
-
-                List<int> matchingIndices = [];
-                for (int i = 0; i < state.Features.FloorItems.Count; i++)
-                {
-                    FloorItem fi = state.Features.FloorItems[i];
-                    if (fi.Area.QualifiedId == place.AreaId && fi.X == place.X && fi.Y == place.Y)
-                    {
-                        matchingIndices.Add(i);
-                    }
-                }
-
-                if (place.Index < 0 || place.Index >= matchingIndices.Count)
-                {
-                    return null;
-                }
-
-                int globalIndex = matchingIndices[place.Index];
-                FloorItem stack = state.Features.FloorItems[globalIndex];
-                ItemCopy? leaf = FollowContainerPath(stack.Copy, place.ContainerPath);
-                if (leaf is null)
-                {
-                    return null;
-                }
-
-                ConditionSet condSet = leaf.CopyConditionSet();
-                return new ResolvedEntity
-                {
-                    Place = place,
-                    Name = leaf.DisplayName,
-                    Kind = "item",
-                    DefinitionId = leaf.Item.QualifiedId,
-                    LocalId = leaf.Item.Id,
-                    Definition = leaf.Item,
-                    ItemCopy = leaf,
-                    Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
-                    Conditions = condSet,
-                    AreaId = place.AreaId,
-                    X = place.X,
-                    Y = place.Y,
-                    WorldX = stack.WorldX,
-                    WorldY = stack.WorldY,
-                    WorldZ = stack.WorldZ,
-                    CommitConditions = updated =>
-                    {
-                        WriteFloorCopy(state, place, leafCopy => leafCopy.WithConditions(updated));
-                    },
-                    UpdateItemCopy = updater => WriteFloorCopy(state, place, updater),
-                    TransformInto = targetId =>
-                    {
-                        if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem)
-                        {
-                            return false;
-                        }
-
-                        return WriteFloorCopy(state, place, _ => ItemCopy.Default(nextItem));
-                    },
-                };
-            }
-
-            case EntityPlaceKind.AreaActor:
-            {
-                if (place.AreaId is null || place.TargetId is null
-                    || rules.Find(DefinitionTypes.Area, place.AreaId, out _) is not Definition area)
-                {
-                    return null;
-                }
-
-                ActiveActor? liveActor = runner.Actors.InArea(area)
-                    .FirstOrDefault(a => string.Equals(a.Id, place.TargetId, StringComparison.OrdinalIgnoreCase));
-                string resolvedId;
-                string name;
-                int ax;
-                int ay;
-                HashSet<string> tags;
-                if (liveActor is not null)
-                {
-                    resolvedId = liveActor.Id;
-                    name = liveActor.Name;
-                    ax = liveActor.X;
-                    ay = liveActor.Y;
-                    tags = new HashSet<string>(liveActor.Tags ?? [], StringComparer.OrdinalIgnoreCase);
-                }
-                else if (TryFindAreaActor(area, place.TargetId, out JsonElement actorJson))
-                {
-                    resolvedId = actorJson.TryGetProperty("id", out JsonElement idEl) ? idEl.GetString()! : place.TargetId;
-                    name = actorJson.TryGetProperty("name", out JsonElement nEl) ? nEl.GetString()! : resolvedId;
-                    ax = actorJson.TryGetProperty("at", out JsonElement atEl) && atEl.GetArrayLength() >= 2 ? atEl[0].GetInt32() : 0;
-                    ay = actorJson.TryGetProperty("at", out JsonElement atEl2) && atEl2.GetArrayLength() >= 2 ? atEl2[1].GetInt32() : 0;
-                    tags = new HashSet<string>(runner.Actors.TagsOf(area, resolvedId), StringComparer.OrdinalIgnoreCase);
-                }
-                else
-                {
-                    return null;
-                }
-
-                string key = ObjectKey(area.QualifiedId, resolvedId);
-                if (!state.Features.ActorConditions.TryGetValue(key, out ConditionSet? conds))
-                {
-                    conds = new ConditionSet();
-                    state.Features.ActorConditions[key] = conds;
-                }
-
-                return new ResolvedEntity
-                {
-                    Place = place,
-                    Name = name,
-                    Kind = "actor",
-                    DefinitionId = key,
-                    LocalId = resolvedId,
-                    Tags = tags,
-                    Conditions = conds,
-                    AreaId = area.QualifiedId,
-                    X = ax,
-                    Y = ay,
-                };
-            }
-
-            case EntityPlaceKind.Tile:
-            {
-                if (place.AreaId is null || rules.Find(DefinitionTypes.Area, place.AreaId, out _) is not Definition area)
-                {
-                    return null;
-                }
-
-                (string tileName, HashSet<string> tileTags, bool inBounds) = ReadTileInfo(rules, area, place.X, place.Y);
-                if (!inBounds)
-                {
-                    return null;
-                }
-
-                string key = TileKey(area.QualifiedId, place.X, place.Y);
-                if (!state.Features.TileConditions.TryGetValue(key, out ConditionSet? conds))
-                {
-                    conds = new ConditionSet();
-                    state.Features.TileConditions[key] = conds;
-                }
-
-                return new ResolvedEntity
-                {
-                    Place = place,
-                    Name = $"{tileName} [{place.X}, {place.Y}]",
-                    Kind = "tile",
-                    DefinitionId = key,
-                    LocalId = $"{place.X},{place.Y}",
-                    Tags = tileTags,
-                    Conditions = conds,
-                    AreaId = area.QualifiedId,
-                    X = place.X,
-                    Y = place.Y,
-                    CommitConditions = updated =>
-                    {
-                        if (updated.Count == 0)
-                        {
-                            state.Features.TileConditions.Remove(key);
-                        }
-                    },
-                };
-            }
-
-            case EntityPlaceKind.VaultItem:
-            {
-                VaultState? vault = state.Domains.Find(VaultDomain.Section);
-                if (vault is null || place.Index < 0 || place.Index >= vault.Stored.CopyCells.Count
-                    || vault.Stored.CopyAt(place.Index) is not ItemCopy root)
-                {
-                    return null;
-                }
-
-                ItemCopy? leaf = FollowContainerPath(root, place.ContainerPath);
-                if (leaf is null)
-                {
-                    return null;
-                }
-
-                ConditionSet condSet = leaf.CopyConditionSet();
-                return new ResolvedEntity
-                {
-                    Place = place,
-                    Name = leaf.DisplayName,
-                    Kind = "item",
-                    DefinitionId = leaf.Item.QualifiedId,
-                    LocalId = leaf.Item.Id,
-                    Definition = leaf.Item,
-                    ItemCopy = leaf,
-                    Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
-                    Conditions = condSet,
-                    CommitConditions = updated =>
-                    {
-                        if (place.Index < vault.Stored.CopyCells.Count && vault.Stored.CopyAt(place.Index) is ItemCopy currentRoot)
-                        {
-                            ItemCopy replaced = ReplaceAtContainerPath(currentRoot, place.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
-                            vault.Stored.Put(place.Index, replaced);
-                        }
-                    },
-                    UpdateItemCopy = updater =>
-                    {
-                        if (place.Index >= vault.Stored.CopyCells.Count || vault.Stored.CopyAt(place.Index) is not ItemCopy currentRoot)
-                        {
-                            return false;
-                        }
-
-                        ItemCopy replaced = ReplaceAtContainerPath(currentRoot, place.ContainerPath, updater);
-                        vault.Stored.Put(place.Index, replaced);
-                        return true;
-                    },
-                    TransformInto = targetId =>
-                    {
-                        if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem
-                            || place.Index >= vault.Stored.CopyCells.Count
-                            || vault.Stored.CopyAt(place.Index) is not ItemCopy currentRoot)
-                        {
-                            return false;
-                        }
-
-                        ItemCopy replaced = ReplaceAtContainerPath(currentRoot, place.ContainerPath, _ => ItemCopy.Default(nextItem));
-                        vault.Stored.Put(place.Index, replaced);
-                        return true;
-                    },
-                };
-            }
-
-            case EntityPlaceKind.ActorItem:
-            {
-                if (place.AreaId is null || place.TargetId is null
-                    || rules.Find(DefinitionTypes.Area, place.AreaId, out _) is not Definition area)
-                {
-                    return null;
-                }
-
-                string actorOwner = runner.AreaObjects.OwnerOfActor(area, place.TargetId);
-                string effectiveOwner = string.Equals(actorOwner, "none", StringComparison.OrdinalIgnoreCase)
-                    ? $"actor:{place.TargetId}"
-                    : actorOwner;
-                List<ItemCopy>? contents = WorldSpellOperations.GetOrInitActorContainer(runner, area, place.TargetId, effectiveOwner);
-                if (contents is null || place.Index < 0 || place.Index >= contents.Count)
-                {
-                    return null;
-                }
-
-                ItemCopy root = contents[place.Index];
-                ItemCopy? leaf = FollowContainerPath(root, place.ContainerPath);
-                if (leaf is null)
-                {
-                    return null;
-                }
-
-                ActiveActor? liveActor = runner.Actors.InArea(area)
-                    .FirstOrDefault(a => string.Equals(a.Id, place.TargetId, StringComparison.OrdinalIgnoreCase));
-                int? ax = liveActor?.X;
-                int? ay = liveActor?.Y;
-                if (ax is null && TryFindAreaActor(area, place.TargetId, out JsonElement actorJson)
-                    && actorJson.TryGetProperty("at", out JsonElement atEl) && atEl.GetArrayLength() >= 2)
-                {
-                    ax = atEl[0].GetInt32();
-                    ay = atEl[1].GetInt32();
-                }
-
-                ConditionSet condSet = leaf.CopyConditionSet();
-                return new ResolvedEntity
-                {
-                    Place = place,
-                    Name = leaf.DisplayName,
-                    Kind = "item",
-                    DefinitionId = leaf.Item.QualifiedId,
-                    LocalId = leaf.Item.Id,
-                    Definition = leaf.Item,
-                    ItemCopy = leaf,
-                    Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
-                    Conditions = condSet,
-                    AreaId = area.QualifiedId,
-                    X = ax,
-                    Y = ay,
-                    CommitConditions = updated =>
-                    {
-                        if (place.Index < contents.Count)
-                        {
-                            ItemCopy currentRoot = contents[place.Index];
-                            contents[place.Index] = ReplaceAtContainerPath(currentRoot, place.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
-                        }
-                    },
-                    UpdateItemCopy = updater =>
-                    {
-                        if (place.Index >= contents.Count)
-                        {
-                            return false;
-                        }
-
-                        ItemCopy currentRoot = contents[place.Index];
-                        contents[place.Index] = ReplaceAtContainerPath(currentRoot, place.ContainerPath, updater);
-                        return true;
-                    },
-                    TransformInto = targetId =>
-                    {
-                        if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem || place.Index >= contents.Count)
-                        {
-                            return false;
-                        }
-
-                        ItemCopy currentRoot = contents[place.Index];
-                        contents[place.Index] = ReplaceAtContainerPath(currentRoot, place.ContainerPath, _ => ItemCopy.Default(nextItem));
-                        return true;
-                    },
-                };
-            }
-
-            default:
-                return null;
+            return null;
         }
+
+        CampaignContext ctx = new(runner, new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.resolve"), []);
+        WorldTarget? target = runner.Rules.Domains.ResolveTarget(ctx, placeKey);
+        return target is null ? null : FromWorldTarget(runner, target);
     }
 
-    /// <summary>Rebuilds the derived cross-area due-time index from every live holder in the campaign.</summary>
+    internal static ResolvedEntity FromWorldTarget(CampaignRunner runner, WorldTarget target)
+    {
+        if (target.OwnerPayload is ResolvedEntity coreResolved)
+        {
+            return coreResolved;
+        }
+
+        int? cellX = target.Position is WorldPoint p1 ? (int)Math.Floor(p1.X) : null;
+        int? cellY = target.Position is WorldPoint p2 ? (int)Math.Floor(p2.Y) : null;
+        EntityPlace ep = EntityPlace.TryParse(target.Place, out EntityPlace? parsed) && parsed is not null
+            ? parsed
+            : EntityPlace.Custom(target.Place, areaId: target.AreaId, targetId: target.LocalId, x: cellX ?? 0, y: cellY ?? 0);
+
+        ConditionSet conds = new();
+        if (target.ReadConditions is not null)
+        {
+            foreach (string cid in target.ReadConditions())
+            {
+                if (runner.Rules.Find(DefinitionTypes.Condition, cid, out _) is Definition cdef)
+                {
+                    conds.Apply(cdef);
+                }
+            }
+        }
+
+        return new ResolvedEntity
+        {
+            Place = ep,
+            Name = target.Name,
+            Kind = target.Kind,
+            DisplayToken = target.DisplayToken ?? target.LocalId ?? target.Name,
+            DefinitionId = target.DefinitionId,
+            LocalId = target.LocalId,
+            Tags = new HashSet<string>(target.Tags, StringComparer.OrdinalIgnoreCase),
+            Conditions = conds,
+            AreaId = target.AreaId,
+            X = cellX,
+            Y = cellY,
+            WorldX = target.Position?.X,
+            WorldY = target.Position?.Y,
+            WorldZ = target.Position?.Z,
+            OnStimulusDelivered = target.OnStimulusDelivered,
+            CommitConditions = target.ApplyCondition is not null || target.RemoveCondition is not null
+                ? updated =>
+                {
+                    HashSet<string> wanted = updated.Entries.Select(e => e.Condition.QualifiedId).ToHashSet(StringComparer.Ordinal);
+                    HashSet<string> before = target.ReadConditions is not null
+                        ? target.ReadConditions().ToHashSet(StringComparer.Ordinal)
+                        : [];
+                    if (target.ApplyCondition is not null)
+                    {
+                        foreach (string add in wanted.Except(before))
+                        {
+                            target.ApplyCondition(add);
+                        }
+                    }
+
+                    if (target.RemoveCondition is not null)
+                    {
+                        foreach (string rem in before.Except(wanted))
+                        {
+                            target.RemoveCondition(rem);
+                        }
+                    }
+                }
+                : null,
+        };
+    }
+
+    /// <summary>Rebuilds the derived cross-area due-time index from every registered <see cref="IWorldTargetProvider"/>.</summary>
     public static void RebuildIndex(CampaignRunner runner, ConditionClockIndex index)
     {
         index.MarkDirty();
-        CampaignState state = runner.State;
-        RuleSet rules = runner.Rules;
-
-        // 1. Party members, worn items, and member packs.
-        for (int i = 0; i < state.Party.Count; i++)
+        CampaignContext ctx = new(runner, new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.index"), []);
+        foreach (string placeKey in runner.Rules.Domains.EnumerateAllTargetPlaces(ctx))
         {
-            Character member = state.Party[i];
-            index.Update(EntityPlace.PartyMember(i), member.ActiveConditions);
-            IndexWornItems(rules, member, i, index);
-            IndexPackItems(member.Pack, i, index);
-        }
-
-        // 2. Shared party pack.
-        IndexPackItems(state.Inventory, -1, index);
-
-        // 3. Area objects and actor containers (stored in ObjectStates under "actor:<area>@<id>") across all areas.
-        foreach ((string key, WorldObjectState objState) in state.Features.ObjectStates)
-        {
-            if (objState.Removed)
+            if (Resolve(runner, placeKey) is ResolvedEntity holder && holder.Conditions.Count > 0)
             {
-                continue;
-            }
-
-            if (key.StartsWith("actor:", StringComparison.Ordinal))
-            {
-                if (objState.Contents is not null && TrySplitObjectKey(key[6..], out string actorAreaId, out string actorId))
-                {
-                    for (int idx = 0; idx < objState.Contents.Count; idx++)
-                    {
-                        int capturedIdx = idx;
-                        IndexItemCopyTree(objState.Contents[idx], path => EntityPlace.ActorItem(actorAreaId, actorId, capturedIdx, path), index);
-                    }
-                }
-
-                continue;
-            }
-
-            if (!TrySplitObjectKey(key, out string areaId, out string objId))
-            {
-                continue;
-            }
-
-            index.Update(EntityPlace.AreaObject(areaId, objId), objState.ActiveConditions);
-            if (objState.Contents is not null)
-            {
-                for (int idx = 0; idx < objState.Contents.Count; idx++)
-                {
-                    int capturedIdx = idx;
-                    IndexItemCopyTree(objState.Contents[idx], path => EntityPlace.ObjectItem(areaId, objId, capturedIdx, path), index);
-                }
-            }
-        }
-
-        // 4. Floor items across all areas.
-        Dictionary<(string AreaId, int X, int Y), int> floorCounters = [];
-        foreach (FloorItem stack in state.Features.FloorItems)
-        {
-            (string, int, int) cellKey = (stack.Area.QualifiedId, stack.X, stack.Y);
-            int idx = floorCounters.GetValueOrDefault(cellKey);
-            floorCounters[cellKey] = idx + 1;
-            IndexItemCopyTree(stack.Copy, path => EntityPlace.FloorItem(stack.Area.QualifiedId, stack.X, stack.Y, idx, path), index);
-        }
-
-        // 5. Sparse tile conditions across all areas.
-        foreach ((string key, ConditionSet conds) in state.Features.TileConditions)
-        {
-            if (TrySplitTileKey(key, out string areaId, out int x, out int y))
-            {
-                index.Update(EntityPlace.Tile(areaId, x, y), conds);
-            }
-        }
-
-        // 6. Sparse area actor conditions across all areas.
-        foreach ((string key, ConditionSet conds) in state.Features.ActorConditions)
-        {
-            if (TrySplitObjectKey(key, out string areaId, out string actorId))
-            {
-                index.Update(EntityPlace.AreaActor(areaId, actorId), conds);
-            }
-        }
-
-        // 7. Town vault items (including nested containers).
-        if (state.Domains.Find(VaultDomain.Section) is VaultState vault)
-        {
-            IReadOnlyList<ItemCopy?> vaultCells = vault.Stored.CopyCells;
-            for (int cell = 0; cell < vaultCells.Count; cell++)
-            {
-                if (vaultCells[cell] is ItemCopy copy)
-                {
-                    int capturedCell = cell;
-                    IndexItemCopyTree(copy, path => EntityPlace.VaultItem(capturedCell, path), index);
-                }
+                index.Update(placeKey, holder.Conditions);
             }
         }
 
@@ -1149,26 +529,46 @@ public static class StimulusEngine
             decimal floored = decimal.Floor(effective);
             if (floored > 0m)
             {
-                TrackOperations.Damage(evaluator, targetCreature, track, floored);
-                if (holder.Character is Character ch)
+                if (holder.ApplyTrackDamage is not null)
                 {
-                    SceneOperations.Sync(ch, targetCreature);
-                    int memberNumber = runner.State.Party.IndexOf(ch) + 1;
-                    facts.Add(new SceneDamageFact(memberNumber, ch.Name, track, floored, targetCreature.Track(track.Id).Current ?? 0m, stimulus.Id));
-                    if (runner.State.PendingCombat is null
-                        && Domains.Tactics.TacticsArea.Find(runner.Rules, runner.State.Area.QualifiedId) is null)
+                    holder.ApplyTrackDamage(runner, track, floored, stimulus.Id, dice, facts);
+                }
+                else
+                {
+                    TrackOperations.Damage(evaluator, targetCreature, track, floored);
+                    if (holder.Character is Character ch)
                     {
-                        runner.PartyStatus.CheckNonCombatPartyDefeat(dice, facts);
+                        SceneOperations.Sync(ch, targetCreature);
+                        int memberNumber = runner.State.Party.IndexOf(ch) + 1;
+                        facts.Add(new SceneDamageFact(memberNumber, ch.Name, track, floored, targetCreature.Track(track.Id).Current ?? 0m, stimulus.Id));
+                        if (runner.State.PendingCombat is null
+                            && Domains.Tactics.TacticsArea.Find(runner.Rules, runner.State.Area.QualifiedId) is null)
+                        {
+                            runner.PartyStatus.CheckNonCombatPartyDefeat(dice, facts);
+                        }
                     }
                 }
             }
         }
 
+        // Phase 5: Notify SDK-registered target providers (for example SDK-only domains like Beacons).
+        if (holder.OnStimulusDelivered is not null)
+        {
+            holder.OnStimulusDelivered(new WorldStimulusDelivery(
+                new CampaignContext(runner, dice, facts),
+                stimulus.QualifiedId,
+                rawAmount,
+                effective,
+                sourcePlace?.Key,
+                nowMs));
+        }
+
         if (runner.Rules.Domains.EventPoints.Contains(SystemicHooks.StimulusDelivered))
         {
-            string targetToken = holder.Place.Kind == EntityPlaceKind.Tile
-                ? $"tile:{holder.Place.X},{holder.Place.Y}"
-                : holder.Place.TargetId ?? holder.Name;
+            string targetToken = holder.DisplayToken
+                ?? (holder.Place.Kind == EntityPlaceKind.Tile
+                    ? $"tile:{holder.Place.X},{holder.Place.Y}"
+                    : holder.Place.TargetId ?? holder.Name);
 
             new CampaignContext(runner, dice, facts).Raise(
                 SystemicHooks.StimulusDelivered,
@@ -1190,7 +590,7 @@ public static class StimulusEngine
         return effective;
     }
 
-    /// <summary>Drains all cross-area expiries and periodic emissions due at or before <paramref name="nowMs"/> in strict <c>(DueGameMs, EntityPlace)</c> order.</summary>
+    /// <summary>Drains all cross-area expiries and periodic emissions due at or before <paramref name="nowMs"/> in strict <c>(DueGameMs, PlaceKey)</c> order.</summary>
     public static void AdvanceClock(CampaignRunner runner, long nowMs, DiceRoller dice, ConditionClockIndex index, List<PlayFact> facts)
     {
         RuleSet rules = runner.Rules;
@@ -1201,16 +601,18 @@ public static class StimulusEngine
                 RebuildIndex(runner, index);
             }
 
-            if (!index.TryPopDue(nowMs, out long dueMs, out EntityPlace? place))
+            if (!index.TryPopDue(nowMs, out long dueMs, out string? placeKey))
             {
                 break;
             }
-            ResolvedEntity? holder = Resolve(runner, place!);
+
+            ResolvedEntity? holder = Resolve(runner, placeKey!);
             if (holder is null)
             {
                 continue;
             }
 
+            EntityPlace place = holder.Place;
             bool transformed = false;
             List<(Definition Condition, ConditionEmitSpec Spec)> pendingEmits = [];
 
@@ -1244,7 +646,7 @@ public static class StimulusEngine
                     if (onExpire?.TransformTo is string trId && holder.TransformInto?.Invoke(trId) == true)
                     {
                         transformed = true;
-                        facts.Add(new ConditionTransitionFact(place!.Key, holder.Name, entry.Condition.QualifiedId, null, trId, "expired"));
+                        facts.Add(new ConditionTransitionFact(place.Key, holder.Name, entry.Condition.QualifiedId, null, trId, "expired"));
                         break;
                     }
 
@@ -1256,11 +658,11 @@ public static class StimulusEngine
                         long? nextIv = SystemicDefinitions.EmitIntervalMsOf(nextCond);
                         long? nextEm = nextIv is long ivMs && ivMs > 0 && SystemicDefinitions.EmitsOf(nextCond).Count > 0 ? checked(dueMs + ivMs) : null;
                         holder.Conditions.Apply(nextCond, nextExp, null, nextEm, replaceExpiry: true);
-                        facts.Add(new ConditionTransitionFact(place!.Key, holder.Name, entry.Condition.QualifiedId, nextCond.QualifiedId, null, "expired"));
+                        facts.Add(new ConditionTransitionFact(place.Key, holder.Name, entry.Condition.QualifiedId, nextCond.QualifiedId, null, "expired"));
                     }
                     else
                     {
-                        facts.Add(new ConditionTransitionFact(place!.Key, holder.Name, entry.Condition.QualifiedId, null, null, "expired"));
+                        facts.Add(new ConditionTransitionFact(place.Key, holder.Name, entry.Condition.QualifiedId, null, null, "expired"));
                     }
                 }
             }
@@ -1268,7 +670,7 @@ public static class StimulusEngine
             if (!transformed)
             {
                 holder.CommitConditions?.Invoke(holder.Conditions);
-                index.Update(place!, holder.Conditions);
+                index.Update(place.Key, holder.Conditions);
             }
 
             // Deliver due emissions to resolved scopes (self-excluded & deduplicated).
@@ -1293,17 +695,21 @@ public static class StimulusEngine
         }
     }
 
-    /// <summary>Resolves all target places in <paramref name="scope"/> relative to <paramref name="source"/>, excluding self and deduplicating by key.</summary>
+    /// <summary>Resolves all target places in <paramref name="scope"/> relative to <paramref name="source"/> through the registered <see cref="IWorldTargetProvider"/>s, excluding self and deduplicating by canonical place key.</summary>
     public static List<EntityPlace> ResolveEmissionTargets(CampaignRunner runner, ResolvedEntity source, string scope, string? respect = null)
     {
         HashSet<string> seen = new(StringComparer.Ordinal) { source.Place.Key };
         List<EntityPlace> targets = [];
+        CampaignContext ctx = new(runner, new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.emit"), []);
 
-        void Add(EntityPlace p)
+        void AddKey(string placeKey)
         {
-            if (seen.Add(p.Key))
+            if (seen.Add(placeKey))
             {
-                targets.Add(p);
+                EntityPlace ep = EntityPlace.TryParse(placeKey, out EntityPlace? parsed) && parsed is not null
+                    ? parsed
+                    : EntityPlace.Custom(placeKey);
+                targets.Add(ep);
             }
         }
 
@@ -1311,49 +717,69 @@ public static class StimulusEngine
             ? ["contents", "container", "holder", "cell"]
             : [scope];
 
-        CampaignState state = runner.State;
+        IReadOnlyList<WorldTarget>? cachedSpatial = null;
+        string? cachedSpatialArea = null;
+        IReadOnlyList<WorldTarget> SpatialIn(string areaId)
+        {
+            if (cachedSpatial is not null && string.Equals(cachedSpatialArea, areaId, StringComparison.Ordinal))
+            {
+                return cachedSpatial;
+            }
+
+            cachedSpatialArea = areaId;
+            cachedSpatial = runner.Rules.Domains.EnumerateSpatialTargets(ctx, areaId);
+            return cachedSpatial;
+        }
+
+        void CollectCell(string areaId, int x, int y)
+        {
+            if (runner.Rules.Find(DefinitionTypes.Area, areaId, out _) is not Definition area)
+            {
+                return;
+            }
+
+            (_, _, bool inBounds) = ReadTileInfo(runner.Rules, area, x, y);
+            if (!inBounds)
+            {
+                return;
+            }
+
+            AddKey(EntityPlace.Tile(areaId, x, y).Key);
+            foreach (WorldTarget candidate in SpatialIn(areaId))
+            {
+                if (candidate.Position is WorldPoint pt
+                    && (int)Math.Floor(pt.X) == x
+                    && (int)Math.Floor(pt.Y) == y)
+                {
+                    AddKey(candidate.Place);
+                }
+            }
+        }
+
         foreach (string s in scopes)
         {
             switch (s)
             {
                 case "contents":
-                    if (source.Place.Kind == EntityPlaceKind.AreaObject
-                        && source.ObjectState?.Contents is List<ItemCopy> objItems)
+                    foreach (string child in runner.Rules.Domains.EnumerateTargetChildren(ctx, source.Place.Key))
                     {
-                        for (int i = 0; i < objItems.Count; i++)
-                        {
-                            Add(EntityPlace.ObjectItem(source.Place.AreaId!, source.Place.TargetId!, i));
-                        }
-                    }
-                    else if (source.ItemCopy is ItemCopy containerItem && containerItem.Contents.Count > 0)
-                    {
-                        for (int i = 0; i < containerItem.Contents.Count; i++)
-                        {
-                            if (containerItem.Contents[i] is not null)
-                            {
-                                Add(ChildItemPlace(source.Place, i));
-                            }
-                        }
+                        AddKey(child);
                     }
 
                     break;
 
                 case "container":
-                    if (ParentContainerPlace(source.Place) is EntityPlace parent)
+                    if (runner.Rules.Domains.ParentOfTarget(ctx, source.Place.Key) is string parentKey)
                     {
-                        Add(parent);
+                        AddKey(parentKey);
                     }
 
                     break;
 
                 case "holder":
-                    if (source.Place.Kind is EntityPlaceKind.WornItem or EntityPlaceKind.PackItem && source.Place.MemberIndex >= 0)
+                    if (runner.Rules.Domains.HolderOfTarget(ctx, source.Place.Key) is string holderKey)
                     {
-                        Add(EntityPlace.PartyMember(source.Place.MemberIndex));
-                    }
-                    else if (source.Place.Kind == EntityPlaceKind.ObjectItem)
-                    {
-                        Add(EntityPlace.AreaObject(source.Place.AreaId!, source.Place.TargetId!));
+                        AddKey(holderKey);
                     }
 
                     break;
@@ -1361,7 +787,7 @@ public static class StimulusEngine
                 case "cell":
                     if (source.AreaId is string cArea && source.X is int cx && source.Y is int cy)
                     {
-                        CollectCellEntities(runner, cArea, cx, cy, Add);
+                        CollectCell(cArea, cx, cy);
                     }
 
                     break;
@@ -1381,7 +807,7 @@ public static class StimulusEngine
                                 continue;
                             }
 
-                            CollectCellEntities(runner, aArea, nx, ny, Add);
+                            CollectCell(aArea, nx, ny);
                         }
                     }
 
@@ -1528,7 +954,7 @@ public static class StimulusEngine
         return objState;
     }
 
-    private static void SyncConditionLighting(WorldObjectState objState)
+    internal static void SyncConditionLighting(WorldObjectState objState)
     {
         bool hasConditionLight = objState.ActiveConditions.Entries.Any(e => SystemicDefinitions.LightRadiusOf(e.Condition) is > 0);
         if (hasConditionLight)
@@ -1647,82 +1073,7 @@ public static class StimulusEngine
         return "__transform__";
     }
 
-    private static void CollectCellEntities(CampaignRunner runner, string areaId, int x, int y, Action<EntityPlace> add)
-    {
-        CampaignState state = runner.State;
-        RuleSet rules = runner.Rules;
-        if (rules.Find(DefinitionTypes.Area, areaId, out _) is not Definition area)
-        {
-            return;
-        }
-
-        // Tile itself.
-        (_, _, bool inBounds) = ReadTileInfo(rules, area, x, y);
-        if (!inBounds)
-        {
-            return;
-        }
-
-        add(EntityPlace.Tile(areaId, x, y));
-
-        // Party members standing on this cell.
-        if (state.Area.QualifiedId == areaId && state.X == x && state.Y == y)
-        {
-            for (int i = 0; i < state.Party.Count; i++)
-            {
-                add(EntityPlace.PartyMember(i));
-            }
-        }
-
-        // Area objects sitting on this cell.
-        if (area.Json.TryGetProperty("objects", out JsonElement objects) && objects.ValueKind == JsonValueKind.Array)
-        {
-            foreach (JsonElement obj in objects.EnumerateArray())
-            {
-                string objId = obj.GetProperty("id").GetString()!;
-                string key = ObjectKey(areaId, objId);
-                state.Features.ObjectStates.TryGetValue(key, out WorldObjectState? objState);
-                if (objState?.Removed == true)
-                {
-                    continue;
-                }
-
-                int ox = objState?.X ?? obj.GetProperty("at")[0].GetInt32();
-                int oy = objState?.Y ?? obj.GetProperty("at")[1].GetInt32();
-                if (ox == x && oy == y)
-                {
-                    add(EntityPlace.AreaObject(areaId, objId));
-                }
-            }
-        }
-
-        // Floor items on this cell.
-        int floorIdx = 0;
-        foreach (FloorItem stack in state.Features.FloorItems)
-        {
-            if (stack.Area.QualifiedId == areaId && stack.X == x && stack.Y == y)
-            {
-                add(EntityPlace.FloorItem(areaId, x, y, floorIdx));
-                floorIdx++;
-            }
-        }
-
-        // Area actors on this cell.
-        if (area.Json.TryGetProperty("actors", out JsonElement actors) && actors.ValueKind == JsonValueKind.Array)
-        {
-            foreach (JsonElement actor in actors.EnumerateArray())
-            {
-                if (actor.TryGetProperty("at", out JsonElement atEl) && atEl.GetArrayLength() >= 2
-                    && atEl[0].GetInt32() == x && atEl[1].GetInt32() == y
-                    && actor.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String)
-                {
-                    add(EntityPlace.AreaActor(areaId, idEl.GetString()!));
-                }
-            }
-        }
-    }
-
-    private static (string Name, HashSet<string> Tags, bool InBounds) ReadTileInfo(RuleSet rules, Definition area, int x, int y)
+    internal static (string Name, HashSet<string> Tags, bool InBounds) ReadTileInfo(RuleSet rules, Definition area, int x, int y)
     {
         if (rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? resolved))
         {
@@ -1843,7 +1194,7 @@ public static class StimulusEngine
         return ("Tile", [], x >= 0 && y >= 0);
     }
 
-    private static bool TryFindAreaObject(Definition area, string objectId, out JsonElement objJson)
+    internal static bool TryFindAreaObject(Definition area, string objectId, out JsonElement objJson)
     {
         objJson = default;
         if (!area.Json.TryGetProperty("objects", out JsonElement objects) || objects.ValueKind != JsonValueKind.Array)
@@ -1863,7 +1214,7 @@ public static class StimulusEngine
         return false;
     }
 
-    private static bool TryFindAreaActor(Definition area, string actorId, out JsonElement actorJson)
+    internal static bool TryFindAreaActor(Definition area, string actorId, out JsonElement actorJson)
     {
         actorJson = default;
         if (!area.Json.TryGetProperty("actors", out JsonElement actors) || actors.ValueKind != JsonValueKind.Array)
@@ -1883,7 +1234,7 @@ public static class StimulusEngine
         return false;
     }
 
-    private static HashSet<string> CollectCreatureTags(Creature creature)
+    internal static HashSet<string> CollectCreatureTags(Creature creature)
     {
         HashSet<string> tags = new(creature.Tags, StringComparer.OrdinalIgnoreCase);
         foreach (Definition source in creature.ModifierSources())
@@ -1897,7 +1248,7 @@ public static class StimulusEngine
         return tags;
     }
 
-    private static int FindWornEquipIndex(RuleSet rules, Character member, string slotId, int slotPosition)
+    internal static int FindWornEquipIndex(RuleSet rules, Character member, string slotId, int slotPosition)
     {
         int seen = 0;
         for (int i = 0; i < member.Equipment.Count; i++)
@@ -1938,56 +1289,7 @@ public static class StimulusEngine
         return kind;
     }
 
-    private static void IndexWornItems(RuleSet rules, Character member, int memberIndex, ConditionClockIndex index)
-    {
-        Dictionary<string, int> slotCounts = new(StringComparer.Ordinal);
-        for (int i = 0; i < member.Equipment.Count; i++)
-        {
-            ItemCopy copy = member.Equipment.CopyAt(i);
-            string slot = SlotOfItem(rules, copy.Item);
-            int pos = slotCounts.GetValueOrDefault(slot);
-            slotCounts[slot] = pos + 1;
-            IndexItemCopyTree(copy, path => EntityPlace.WornItem(memberIndex, slot, pos, path), index);
-        }
-    }
-
-    private static void IndexPackItems(Pack pack, int memberIndex, ConditionClockIndex index)
-    {
-        IReadOnlyList<ItemCopy?> cells = pack.CopyCells;
-        for (int cell = 0; cell < cells.Count; cell++)
-        {
-            if (cells[cell] is ItemCopy copy)
-            {
-                IndexItemCopyTree(copy, path => EntityPlace.PackItem(memberIndex, cell, path), index);
-            }
-        }
-    }
-
-    private static void IndexItemCopyTree(ItemCopy copy, Func<IReadOnlyList<int>?, EntityPlace> makePlace, ConditionClockIndex index, List<int>? path = null)
-    {
-        if (copy.Conditions.Count > 0)
-        {
-            index.Update(makePlace(path), copy.CopyConditionSet());
-        }
-
-        if (copy.Contents.Count == 0)
-        {
-            return;
-        }
-
-        List<int> childPath = path is null ? [] : [.. path];
-        for (int i = 0; i < copy.Contents.Count; i++)
-        {
-            if (copy.Contents[i] is ItemCopy child)
-            {
-                childPath.Add(i);
-                IndexItemCopyTree(child, makePlace, index, childPath);
-                childPath.RemoveAt(childPath.Count - 1);
-            }
-        }
-    }
-
-    private static ItemCopy? FollowContainerPath(ItemCopy root, IReadOnlyList<int> path)
+    internal static ItemCopy? FollowContainerPath(ItemCopy root, IReadOnlyList<int> path)
     {
         ItemCopy current = root;
         for (int i = 0; i < path.Count; i++)
@@ -2004,7 +1306,7 @@ public static class StimulusEngine
         return current;
     }
 
-    private static ItemCopy ReplaceAtContainerPath(ItemCopy root, IReadOnlyList<int> path, Func<ItemCopy, ItemCopy> transform)
+    internal static ItemCopy ReplaceAtContainerPath(ItemCopy root, IReadOnlyList<int> path, Func<ItemCopy, ItemCopy> transform)
     {
         if (path.Count == 0)
         {
@@ -2024,7 +1326,7 @@ public static class StimulusEngine
         return current.PutInContainer(idx, updatedChild);
     }
 
-    private static bool WriteFloorCopy(CampaignState state, EntityPlace place, Func<ItemCopy, ItemCopy> updateLeaf)
+    internal static bool WriteFloorCopy(CampaignState state, EntityPlace place, Func<ItemCopy, ItemCopy> updateLeaf)
     {
         if (place.AreaId is null)
         {
@@ -2101,7 +1403,7 @@ public static class StimulusEngine
         return true;
     }
 
-    private static EntityPlace ChildItemPlace(EntityPlace parent, int childSlot)
+    internal static EntityPlace ChildItemPlace(EntityPlace parent, int childSlot)
     {
         int[] nextPath = [.. parent.ContainerPath, childSlot];
         return parent.Kind switch
@@ -2116,7 +1418,7 @@ public static class StimulusEngine
         };
     }
 
-    private static EntityPlace? ParentContainerPlace(EntityPlace child)
+    internal static EntityPlace? ParentContainerPlace(EntityPlace child)
     {
         if (child.ContainerPath.Count > 0)
         {
@@ -2142,7 +1444,7 @@ public static class StimulusEngine
         };
     }
 
-    private static bool TrySplitObjectKey(string key, out string areaId, out string targetId)
+    internal static bool TrySplitObjectKey(string key, out string areaId, out string targetId)
     {
         int at = key.LastIndexOf('@');
         if (at <= 0 || at >= key.Length - 1)
@@ -2157,7 +1459,7 @@ public static class StimulusEngine
         return true;
     }
 
-    private static bool TrySplitTileKey(string key, out string areaId, out int x, out int y)
+    internal static bool TrySplitTileKey(string key, out string areaId, out int x, out int y)
     {
         x = 0;
         y = 0;

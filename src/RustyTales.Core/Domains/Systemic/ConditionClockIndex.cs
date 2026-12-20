@@ -4,7 +4,7 @@ namespace RustyTales.Core.Domains.Systemic;
 
 /// <summary>
 /// Derived, non-persisted cross-area due-time index mapping every active timed or periodically
-/// emitting condition to its earliest due <c>GameMs</c>, ordered strictly by <c>(DueGameMs, EntityPlace)</c>.
+/// emitting condition to its earliest due <c>GameMs</c>, ordered strictly by <c>(DueGameMs, PlaceKey)</c>.
 /// Rebuilt on first tick after load and updated incrementally on every condition apply/remove/emit so
 /// idle ticks are O(1) and clock jumps across areas drain in exact deterministic chronological order.
 /// </summary>
@@ -27,39 +27,45 @@ public sealed class ConditionClockIndex
 
     public void MarkBuilt() => _built = true;
 
-    /// <summary>Recomputes and updates the earliest due timestamp for <paramref name="place"/> from its active conditions.</summary>
-    public void Update(EntityPlace place, ConditionSet? set)
+    /// <summary>Recomputes and updates the earliest due timestamp for <paramref name="placeKey"/> from its active conditions.</summary>
+    public void Update(string placeKey, ConditionSet? set)
     {
         long? earliest = EarliestDueMs(set);
-        if (_byPlace.TryGetValue(place.Key, out long oldDue))
+        if (_byPlace.TryGetValue(placeKey, out long oldDue))
         {
             if (earliest == oldDue)
             {
                 return;
             }
 
-            _queue.Remove(new DueEntry(oldDue, place));
-            _byPlace.Remove(place.Key);
+            _queue.Remove(new DueEntry(oldDue, placeKey));
+            _byPlace.Remove(placeKey);
         }
 
         if (earliest is long due)
         {
-            _byPlace[place.Key] = due;
-            _queue.Add(new DueEntry(due, place));
+            _byPlace[placeKey] = due;
+            _queue.Add(new DueEntry(due, placeKey));
+        }
+    }
+
+    /// <summary>Recomputes and updates the earliest due timestamp for <paramref name="place"/>.</summary>
+    public void Update(EntityPlace place, ConditionSet? set) => Update(place.Key, set);
+
+    /// <summary>Removes <paramref name="placeKey"/> from the index.</summary>
+    public void Remove(string placeKey)
+    {
+        if (_byPlace.Remove(placeKey, out long oldDue))
+        {
+            _queue.Remove(new DueEntry(oldDue, placeKey));
         }
     }
 
     /// <summary>Removes <paramref name="place"/> from the index.</summary>
-    public void Remove(EntityPlace place)
-    {
-        if (_byPlace.Remove(place.Key, out long oldDue))
-        {
-            _queue.Remove(new DueEntry(oldDue, place));
-        }
-    }
+    public void Remove(EntityPlace place) => Remove(place.Key);
 
     /// <summary>O(1) peek at whether any indexed holder has work due at or before <paramref name="nowMs"/>.</summary>
-    public bool TryPopDue(long nowMs, out long dueMs, out EntityPlace? place)
+    public bool TryPopDue(long nowMs, out long dueMs, out string? placeKey)
     {
         if (_queue.Count > 0)
         {
@@ -67,15 +73,15 @@ public sealed class ConditionClockIndex
             if (min.DueMs <= nowMs)
             {
                 _queue.Remove(min);
-                _byPlace.Remove(min.Place.Key);
+                _byPlace.Remove(min.PlaceKey);
                 dueMs = min.DueMs;
-                place = min.Place;
+                placeKey = min.PlaceKey;
                 return true;
             }
         }
 
         dueMs = 0L;
-        place = null;
+        placeKey = null;
         return false;
     }
 
@@ -104,7 +110,7 @@ public sealed class ConditionClockIndex
         return best;
     }
 
-    private readonly record struct DueEntry(long DueMs, EntityPlace Place);
+    private readonly record struct DueEntry(long DueMs, string PlaceKey);
 
     private sealed class DueEntryComparer : IComparer<DueEntry>
     {
@@ -113,7 +119,7 @@ public sealed class ConditionClockIndex
         public int Compare(DueEntry x, DueEntry y)
         {
             int cmp = x.DueMs.CompareTo(y.DueMs);
-            return cmp != 0 ? cmp : x.Place.CompareTo(y.Place);
+            return cmp != 0 ? cmp : string.CompareOrdinal(x.PlaceKey, y.PlaceKey);
         }
     }
 }

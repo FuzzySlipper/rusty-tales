@@ -2173,7 +2173,11 @@ internal sealed partial class TacticalWorld
         }
 
         List<Definition> monsters = placement.Members.Select(m => (Definition)m.Monster).ToList();
-        _context.Runner.PayTacticalXp(monsters, _context.Dice, _context.FactSink);
+        if (IsPartyArea)
+        {
+            _context.Runner.PayTacticalXp(monsters, _context.Dice, _context.FactSink);
+        }
+
         (Dictionary<string, decimal> coins, List<string> items) = _context.Runner.RollTacticalCorpseLoot(monsters, _context.Dice);
 
         SpatialVec3 pos = WorldPosOf(body);

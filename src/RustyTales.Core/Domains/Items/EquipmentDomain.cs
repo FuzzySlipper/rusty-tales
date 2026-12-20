@@ -16,6 +16,7 @@ public sealed class EquipmentDomain : ITalesDomain
 
     public void Register(DomainRegistration domain)
     {
+        domain.TargetProvider(new Systemic.WornItemTargetProvider());
         domain.Command(new EquipCommand(equip: true));
         domain.Command(new EquipCommand(equip: false));
         domain.Command(new MoveCommand());

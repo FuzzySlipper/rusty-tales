@@ -26,6 +26,9 @@ public sealed class BeaconDomain : ITalesDomain
             new("name", new TextKind(), true, "What the beacon is called."),
             new("links", new ListKind(new ReferenceKind("beacon")), false, "Beacons this one lights in turn."),
             new("burn_ms", new IntegerKind(), false, "How long the beacon burns once lit, in game milliseconds; it burns on without it."),
+            new("area", new ReferenceKind("area"), false, "Optional area where this beacon stands spatially."),
+            new("at", new ListKind(new NumberKind(), 2), false, "Optional [x, y] cell or world coordinate in its area."),
+            new("tags", new ListKind(new TextKind()), false, "Optional static tags carried by this beacon."),
         ],
         """{ "type": "beacon", "id": "hill", "name": "Hill beacon", "links": ["tower"] }""");
 
@@ -78,6 +81,7 @@ public sealed class BeaconDomain : ITalesDomain
             new JsonArray(context.State.Get(Section).Lit.Order(StringComparer.Ordinal).Select(id => (JsonNode)id).ToArray())));
         domain.Fact("beacon_out", "A beacon burned out.");
         domain.ClockStep(new ClockStep(ClockPhase.Effects, "beacons.smoulder", Smoulder));
+        domain.TargetProvider(new BeaconTargetProvider());
         domain.RendererKind(new RendererKind("beacon_flame", RendererSubject.Figure, "A beacon's flame, drawn as particles over a model."));
         domain.GeneratorStep(new GeneratorStep(Ring, layer =>
         {
@@ -157,31 +161,118 @@ public sealed class BeaconDomain : ITalesDomain
             return context.State.Get(Section).Lit.Contains(beacon.QualifiedId) ? $"{DefinitionJson.Text(beacon, "name")} is already lit." : null;
         }
 
-        public override void Run(DomainContext context, IDefinition? beacon)
+        public override void Run(DomainContext context, IDefinition? beacon) => LightChain(context, beacon!);
+    }
+
+    internal static void LightChain(DomainContext context, IDefinition beacon)
+    {
+        HashSet<string> lit = context.State.Get(Section).Lit;
+        Queue<IDefinition> next = new([beacon]);
+        while (next.TryDequeue(out IDefinition? current))
         {
-            HashSet<string> lit = context.State.Get(Section).Lit;
-            Queue<IDefinition> next = new([beacon!]);
-            while (next.TryDequeue(out IDefinition? current))
+            if (!lit.Add(current.QualifiedId))
             {
-                if (!lit.Add(current.QualifiedId))
-                {
-                    continue;
-                }
+                continue;
+            }
 
-                context.Emit(new BeaconLitFact(current.QualifiedId, DefinitionJson.Text(current, "name")!));
-                if (current.Json.TryGetProperty("burn_ms", out JsonElement burn))
-                {
-                    context.State.Get(Section).Fuel[current.QualifiedId] = burn.GetInt32();
-                }
+            context.Emit(new BeaconLitFact(current.QualifiedId, DefinitionJson.Text(current, "name")!));
+            if (current.Json.TryGetProperty("burn_ms", out JsonElement burn))
+            {
+                context.State.Get(Section).Fuel[current.QualifiedId] = burn.GetInt32();
+            }
 
-                if (current.Json.TryGetProperty("links", out JsonElement links))
+            if (current.Json.TryGetProperty("links", out JsonElement links))
+            {
+                for (int i = 0; i < links.GetArrayLength(); i++)
                 {
-                    for (int i = 0; i < links.GetArrayLength(); i++)
+                    next.Enqueue(context.Definitions.Reference(current, $"$.links[{i}]"));
+                }
+            }
+        }
+    }
+
+    /// <summary>SDK-only <see cref="IWorldTargetProvider"/> proving a domain referencing only <c>RustyTales.Sdk</c> can register addressable spatial targets and receive systemic stimuli.</summary>
+    private sealed class BeaconTargetProvider : IWorldTargetProvider
+    {
+        public string Id => "beacons.targets";
+
+        public IReadOnlyList<string> Prefixes => ["beacon"];
+
+        public WorldTarget? Resolve(DomainContext context, string place)
+        {
+            if (!place.StartsWith("beacon:", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            string id = place[7..];
+            return context.Definitions.Find("beacon", id) is IDefinition beacon
+                ? ToTarget(context, beacon)
+                : null;
+        }
+
+        public IEnumerable<WorldTarget> EnumerateSpatial(DomainContext context, string areaId)
+        {
+            foreach (IDefinition beacon in context.Definitions.OfType("beacon"))
+            {
+                if (AreaOf(context, beacon) == areaId && PositionOf(beacon, areaId) is not null)
+                {
+                    yield return ToTarget(context, beacon);
+                }
+            }
+        }
+
+        private static string? AreaOf(DomainContext context, IDefinition beacon) =>
+            beacon.Json.TryGetProperty("area", out _)
+                ? context.Definitions.Reference(beacon, "$.area").QualifiedId
+                : null;
+
+        private static WorldPoint? PositionOf(IDefinition beacon, string areaId)
+        {
+            if (!beacon.Json.TryGetProperty("at", out JsonElement at) || at.ValueKind != JsonValueKind.Array || at.GetArrayLength() < 2)
+            {
+                return null;
+            }
+
+            return new WorldPoint(areaId, at[0].GetDouble(), at[1].GetDouble(), 0);
+        }
+
+        private static WorldTarget ToTarget(DomainContext context, IDefinition beacon)
+        {
+            string? areaId = AreaOf(context, beacon);
+            WorldPoint? pos = areaId is not null ? PositionOf(beacon, areaId) : null;
+            HashSet<string> tags = new(StringComparer.OrdinalIgnoreCase) { "beacon" };
+            if (beacon.Json.TryGetProperty("tags", out JsonElement tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement t in tagsEl.EnumerateArray())
+                {
+                    if (t.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(t.GetString()))
                     {
-                        next.Enqueue(context.Definitions.Reference(current, $"$.links[{i}]"));
+                        tags.Add(t.GetString()!);
                     }
                 }
             }
+
+            return new WorldTarget
+            {
+                Place = $"beacon:{beacon.QualifiedId}",
+                Name = DefinitionJson.Text(beacon, "name")!,
+                Kind = "beacon",
+                LocalId = beacon.Id,
+                DefinitionId = beacon.QualifiedId,
+                AreaId = areaId,
+                Position = pos,
+                Tags = tags,
+                OnStimulusDelivered = delivery =>
+                {
+                    if (delivery.EffectiveAmount > 0m
+                        && (delivery.StimulusId.EndsWith(":fire", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(delivery.StimulusId, "fire", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        LightChain(delivery.Context, beacon);
+                    }
+                },
+            };
         }
     }
 }

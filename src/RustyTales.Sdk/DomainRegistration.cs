@@ -72,6 +72,10 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<Scripts.BehaviorOwner> BehaviorOwners => _behaviorOwners;
 
+    public IReadOnlyList<IWorldTargetProvider> TargetProviders => _targetProviders;
+
+    private readonly List<IWorldTargetProvider> _targetProviders = [];
+
     private readonly List<Scripts.BehaviorOwner> _behaviorOwners = [];
 
     private readonly List<EventPoint> _eventPoints = [];
@@ -142,6 +146,9 @@ public sealed class DomainRegistration
 
     /// <summary>An owner kind module behaviors attach to (<c>scripts.behaviors</c>): how scripts find an owner's attachments by key.</summary>
     public void BehaviorOwner(Scripts.BehaviorOwner owner) => _behaviorOwners.Add(owner);
+
+    /// <summary>A domain-owned world target / entity-holder provider for addressing, spatial lookup, and containment.</summary>
+    public void TargetProvider(IWorldTargetProvider provider) => _targetProviders.Add(provider);
 
     /// <summary>A check across the loaded module set, run after references resolve.</summary>
     public void SetCheck(string rule, DefinitionSetCheck check) => _setChecks.Add((rule, check));

@@ -47,6 +47,7 @@ public sealed class GridWorldDomain : ITalesDomain
     public void Register(DomainRegistration domain)
     {
         domain.StateSection(Section);
+        domain.TargetProvider(new Systemic.TileTargetProvider());
         domain.SpatialWorld(new SpatialWorld(
             WorldId,
             "Spaces are areas (\"module:id\"); points are whole cells, X east and Y south; yaw is 0, 90, 180 or 270; distance is steps.",

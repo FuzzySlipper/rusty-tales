@@ -75,6 +75,7 @@ public sealed class PackDomain : ITalesDomain
 
     public void Register(DomainRegistration domain)
     {
+        domain.TargetProvider(new Systemic.PackItemTargetProvider());
         domain.Kind(new DefinitionKind("event", Give, ChangeItems));
         domain.Kind(new DefinitionKind("event", Take, ChangeItems));
         domain.StateSection(Section);
