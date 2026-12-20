@@ -1085,6 +1085,35 @@ public static class WorldInteraction
             return;
         }
 
+        // 1e4. Custom/SDK-registered spatial targets (for example Beacons): dispatch through the systemic verb engine
+        // using the target's canonical opaque place rather than falling through to a generic "activated" fact.
+        if (target.AuthoredIndex is null
+            && target.DoorId is null
+            && target.SwitchId is null
+            && target.MapDoorEdge is null
+            && target.AreaActor is null
+            && !target.IsTacticalNpc
+            && !target.IsCorpse
+            && target.FloorPickup is null
+            && target.DroppedPickup is null
+            && target.AreaObjectId is null
+            && target.DownedCompanionIndex is null
+            && target.Target is WorldTarget sdkTarget)
+        {
+            string sysArgs = !string.IsNullOrWhiteSpace(itemToken)
+                ? $"{itemToken.Trim()} on {sdkTarget.Place}"
+                : sdkTarget.Place;
+            if (Systemic.SystemicDomain.TryDispatch(runner, verb, sysArgs, dice) is List<PlayFact> sdkFacts)
+            {
+                facts.AddRange(sdkFacts);
+                runner.PartyStatus.EnsureEmptyPartyWipeFallback(area, dice, facts);
+                return;
+            }
+
+            facts.Add(new RefusedFact($"you can't {verb} {target.Name} ({target.Id})."));
+            return;
+        }
+
         // 1d. Downed party-backed 3D companion body: revive via `use` / `revive`.
         if (target.DownedCompanionIndex is int compIdx && compIdx >= 0 && compIdx < runner.State.Party.Count)
         {
@@ -2021,6 +2050,11 @@ public static class WorldInteraction
             StringComparer.OrdinalIgnoreCase);
         foreach (WorldTarget wt in spatialByPlace.Values)
         {
+            if (wt.Concealed)
+            {
+                continue;
+            }
+
             string localId = string.IsNullOrWhiteSpace(wt.LocalId) ? wt.Place : wt.LocalId;
             if (wt.Position is not WorldPoint pos || emittedPlaces.Contains(wt.Place) || existingIds.Contains(localId))
             {

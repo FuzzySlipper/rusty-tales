@@ -788,22 +788,21 @@ public static class InteractionEngine
         bool selfUsable = normVerb == "use" && item.ItemCopy?.Item.Json.TryGetProperty("use", out _) == true;
         if (matchingRules.Count > 0)
         {
-            // Find any currently reachable area objects matching one of the target patterns.
+            // Discover all currently reachable spatial targets across every registered IWorldTargetProvider
+            // (area objects, actors, tactical bodies, and SDK targets such as Beacons), honoring concealment and reach.
             List<string> reachableTargets = [];
-            if (runner.State.Area.Json.TryGetProperty("objects", out JsonElement objs) && objs.ValueKind == JsonValueKind.Array)
+            CampaignContext hintCtx = new(runner, null, []);
+            foreach (WorldTarget wt in runner.Rules.Domains.EnumerateSpatialTargets(hintCtx, runner.State.Area.QualifiedId))
             {
-                foreach (JsonElement obj in objs.EnumerateArray())
+                if (wt.Concealed || string.Equals(wt.Kind, "item", StringComparison.OrdinalIgnoreCase))
                 {
-                    string objId = obj.GetProperty("id").GetString()!;
-                    if (StimulusEngine.Resolve(runner, EntityPlace.AreaObject(runner.State.Area.QualifiedId, objId)) is not ResolvedEntity target)
-                    {
-                        continue;
-                    }
+                    continue;
+                }
 
-                    if (matchingRules.Any(r => MatchesPattern(runner.Rules, r.Target, target) && CheckSpatialConstraints(runner, r.Target, target, out _)))
-                    {
-                        reachableTargets.Add(objId);
-                    }
+                ResolvedEntity target = StimulusEngine.FromWorldTarget(runner, wt);
+                if (matchingRules.Any(r => MatchesPattern(runner.Rules, r.Target, target) && CheckSpatialConstraints(runner, r.Target, target, out _)))
+                {
+                    reachableTargets.Add(wt.LocalId ?? wt.Name);
                 }
             }
 
@@ -1233,7 +1232,7 @@ public static class InteractionEngine
         List<StimulusEngine.ExplainMaterialOutcome> materialOutcomes = [];
         if (winners.Count == 1)
         {
-            foreach ((Definition stim, decimal amount) in CollectRuleStimuli(rules, winners[0]))
+            foreach ((Definition stim, decimal amount, _) in CollectRuleStimuli(rules, winners[0]))
             {
                 materialOutcomes.Add(StimulusEngine.PreviewStatic(rules, stim, amount, tTags, targetConditions));
             }
@@ -1350,9 +1349,9 @@ public static class InteractionEngine
                 continue;
             }
 
-            if (rule.HasWhen && !EvaluateWhenDryRun(runner, rule))
+            if (!EvaluateWhenDryRun(runner, rule, target))
             {
-                rawEval.Add((rule, false, "when guard evaluated false", "when_guard"));
+                rawEval.Add((rule, false, "when guard or inline verb availability evaluated false", "when_guard"));
                 continue;
             }
 
@@ -1398,41 +1397,99 @@ public static class InteractionEngine
             }
         }
 
-        // Evaluate enclosing container transmission + material outcomes for winning rule stimuli & any explicit --stimulus override.
-        List<(Definition Stimulus, decimal Amount)> stimuliToPreview = [];
+        // Evaluate actual operation recipients, boundary transmission, and material outcomes for winning rule operations
+        // and any explicit --stimulus override (matching runtime delivery semantics without mutating state or drawing RNG).
+        List<(Definition Stimulus, decimal Amount, string To)> ruleOps = [];
         if (winners.Count == 1)
         {
-            stimuliToPreview.AddRange(CollectRuleStimuli(rules, winners[0]));
+            ruleOps.AddRange(CollectRuleStimuli(rules, winners[0]));
         }
 
-        if (!string.IsNullOrWhiteSpace(stimulusOverride)
-            && rules.Find(SystemicDefinitions.Stimulus, stimulusOverride, out _) is Definition explicitStim)
-        {
-            stimuliToPreview.Add((explicitStim, amountOverride ?? 1m));
-        }
+        Definition? explicitStim = !string.IsNullOrWhiteSpace(stimulusOverride)
+            ? rules.Find(SystemicDefinitions.Stimulus, stimulusOverride, out _)
+            : null;
 
-        Definition? primaryStim = stimuliToPreview.Count > 0 ? stimuliToPreview[0].Stimulus : null;
-        decimal primaryAmount = stimuliToPreview.Count > 0 ? stimuliToPreview[0].Amount : (amountOverride ?? 1m);
-        (string transmissionStatus, string? transmissionDetail, List<StimulusEngine.ExplainTransmissionDecision> enclosingDecisions) =
-            StimulusEngine.InspectEnclosingTransmission(runner, target.Place, primaryStim, primaryAmount);
-
-        if (exclusionReason is null && transmissionStatus is "sealed" or "blocked" or "hook_denied")
-        {
-            exclusionReason = transmissionStatus;
-            exclusionDetail = transmissionDetail;
-        }
-
+        string transmissionStatus = "direct";
+        string? transmissionDetail = null;
         List<StimulusEngine.ExplainMaterialOutcome> materialOutcomes = [];
-        foreach ((Definition stim, decimal amount) in stimuliToPreview)
+
+        if (ruleOps.Count > 0)
         {
-            StimulusEngine.ExplainMaterialOutcome preview = StimulusEngine.PreviewDelivery(runner, stim, amount, target.Place);
-            if (enclosingDecisions.Count > 0)
+            foreach ((Definition stim, decimal amount, string to) in ruleOps)
             {
-                List<StimulusEngine.ExplainTransmissionDecision> combined = [.. enclosingDecisions, .. preview.Transmissions];
-                preview = preview with { Transmissions = combined };
+                if (string.Equals(to, "contents", StringComparison.Ordinal))
+                {
+                    (string cStatus, string? cDetail, List<EntityPlace> allowedChildren, List<StimulusEngine.ExplainTransmissionDecision> cDecisions) =
+                        StimulusEngine.InspectContentsTransmission(runner, target, stim, amount);
+                    transmissionStatus = cStatus;
+                    if (cDetail is not null)
+                    {
+                        transmissionDetail ??= cDetail;
+                    }
+
+                    if (allowedChildren.Count == 0 && cStatus is "sealed" or "blocked" or "hook_denied")
+                    {
+                        if (exclusionReason is null)
+                        {
+                            exclusionReason = cStatus;
+                            exclusionDetail = cDetail;
+                        }
+
+                        continue;
+                    }
+
+                    foreach (EntityPlace childPlace in allowedChildren)
+                    {
+                        StimulusEngine.ExplainMaterialOutcome preview = StimulusEngine.PreviewDelivery(runner, stim, amount, childPlace, subject?.Place);
+                        if (cDecisions.Count > 0)
+                        {
+                            preview = preview with { Transmissions = [.. cDecisions, .. preview.Transmissions] };
+                        }
+
+                        materialOutcomes.Add(preview);
+                    }
+                }
+                else
+                {
+                    List<EntityPlace> recipients = ResolveOpRecipients(runner, to, subject, target, allowDice: false);
+                    foreach (EntityPlace rec in recipients)
+                    {
+                        StimulusEngine.ExplainMaterialOutcome preview = StimulusEngine.PreviewDelivery(runner, stim, amount, rec, subject?.Place);
+                        materialOutcomes.Add(preview);
+                    }
+                }
+            }
+        }
+
+        if (explicitStim is not null)
+        {
+            decimal explicitAmount = amountOverride ?? 1m;
+            (string encStatus, string? encDetail, List<StimulusEngine.ExplainTransmissionDecision> encDecisions) =
+                StimulusEngine.InspectEnclosingTransmission(runner, target.Place, explicitStim, explicitAmount);
+            if (ruleOps.Count == 0)
+            {
+                transmissionStatus = encStatus;
+                transmissionDetail = encDetail;
             }
 
-            materialOutcomes.Add(preview);
+            if (encStatus is "sealed" or "blocked" or "hook_denied")
+            {
+                if (exclusionReason is null)
+                {
+                    exclusionReason = encStatus;
+                    exclusionDetail = encDetail;
+                }
+            }
+            else
+            {
+                StimulusEngine.ExplainMaterialOutcome preview = StimulusEngine.PreviewDelivery(runner, explicitStim, explicitAmount, target.Place, subject?.Place);
+                if (encDecisions.Count > 0)
+                {
+                    preview = preview with { Transmissions = [.. encDecisions, .. preview.Transmissions] };
+                }
+
+                materialOutcomes.Add(preview);
+            }
         }
 
         return new ExplainResult(
@@ -1453,9 +1510,9 @@ public static class InteractionEngine
             MaterialOutcomes: materialOutcomes);
     }
 
-    private static List<(Definition Stimulus, decimal Amount)> CollectRuleStimuli(RuleSet rules, CompiledInteractionRule rule)
+    private static List<(Definition Stimulus, decimal Amount, string To)> CollectRuleStimuli(RuleSet rules, CompiledInteractionRule rule)
     {
-        List<(Definition Stimulus, decimal Amount)> list = [];
+        List<(Definition Stimulus, decimal Amount, string To)> list = [];
         if (rule.IsLoweredInline || !rule.Owner.Json.TryGetProperty("operations", out JsonElement ops) || ops.ValueKind != JsonValueKind.Array)
         {
             return list;
@@ -1473,16 +1530,68 @@ public static class InteractionEngine
                 decimal amt = op.TryGetProperty("amount", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.Number
                     ? aEl.GetDecimal()
                     : 1m;
-                list.Add((stim, amt));
+                string to = op.TryGetProperty("to", out JsonElement toEl) && toEl.ValueKind == JsonValueKind.String
+                    ? toEl.GetString()!
+                    : "target";
+                list.Add((stim, amt, to));
             }
         }
 
         return list;
     }
 
-    private static bool EvaluateWhenDryRun(CampaignRunner runner, CompiledInteractionRule rule)
+    private static bool EvaluateWhenDryRun(CampaignRunner runner, CompiledInteractionRule rule, ResolvedEntity target)
     {
-        if (rule.IsLoweredInline || !rule.Owner.Json.TryGetProperty("when", out _))
+        if (rule.IsLoweredInline)
+        {
+            if (rule.ObjectId is null || rule.Verbs.Count == 0)
+            {
+                return false;
+            }
+
+            if (runner.AreaObjects.ActiveObjectsInArea(rule.Owner, reachableOnly: false, includeConcealed: true)
+                    .FirstOrDefault(e => string.Equals(e.Id, rule.ObjectId, StringComparison.OrdinalIgnoreCase)) is not AreaObjects.AreaObjectEntry entry
+                || !entry.Json.TryGetProperty("verbs", out JsonElement verbsEl)
+                || verbsEl.ValueKind != JsonValueKind.Array)
+            {
+                return false;
+            }
+
+            string canonicalVerb = rule.Verbs[0];
+            int verbIndex = 0;
+            foreach (JsonElement vEntry in verbsEl.EnumerateArray())
+            {
+                int currentIdx = verbIndex++;
+                if (!vEntry.TryGetProperty("verb", out JsonElement vEl)
+                    || vEl.ValueKind != JsonValueKind.String
+                    || !string.Equals(vEl.GetString()!.Trim(), canonicalVerb, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string rulePath = $"$.objects[{entry.Index}].verbs[{currentIdx}]";
+                if (!runner.AreaObjects.IsVerbRuleActive(rule.Owner, entry, currentIdx, vEntry, rulePath))
+                {
+                    continue;
+                }
+
+                Definition? reqItem = vEntry.TryGetProperty("requires_item", out _)
+                    ? runner.Rules.TryReference(rule.Owner, $"{rulePath}.requires_item")
+                    : null;
+                Definition? reqSpell = vEntry.TryGetProperty("requires_spell", out _)
+                    ? runner.Rules.TryReference(rule.Owner, $"{rulePath}.requires_spell")
+                    : null;
+                (bool available, _) = runner.AreaObjects.EvaluateVerbAvailability(reqItem, reqSpell);
+                if (available)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (!rule.HasWhen || !rule.Owner.Json.TryGetProperty("when", out _))
         {
             return true;
         }
@@ -2267,13 +2376,13 @@ public static class InteractionEngine
         // Never falls back to name/alias matching so selecting one copy/target never silently mutates another.
         if (EntityPlace.TryParse(token, out EntityPlace? parsedPlace) && parsedPlace is not null)
         {
-            return StimulusEngine.Resolve(runner, parsedPlace.Key);
+            return StimulusEngine.Resolve(runner, parsedPlace.Key, allowDice);
         }
 
         if (runner.Rules.Domains.HasTargetPrefix(token)
             && !IsShortGridTileCoord(token))
         {
-            return StimulusEngine.Resolve(runner, token);
+            return StimulusEngine.Resolve(runner, token, allowDice);
         }
 
         // Explicit short tile coordinates in the active area: "tile:3,4" or "3,4"
@@ -2281,19 +2390,19 @@ public static class InteractionEngine
         int comma = coordStr.IndexOf(',');
         if (comma > 0 && int.TryParse(coordStr[..comma], out int tx) && int.TryParse(coordStr[(comma + 1)..], out int ty))
         {
-            return StimulusEngine.Resolve(runner, EntityPlace.Tile(runner.State.Area.QualifiedId, tx, ty).Key);
+            return StimulusEngine.Resolve(runner, EntityPlace.Tile(runner.State.Area.QualifiedId, tx, ty).Key, allowDice);
         }
 
         if (string.Equals(token, "self", StringComparison.OrdinalIgnoreCase)
             || string.Equals(token, "me", StringComparison.OrdinalIgnoreCase)
             || string.Equals(token, "party", StringComparison.OrdinalIgnoreCase))
         {
-            return runner.State.Party.Count > 0 ? StimulusEngine.Resolve(runner, EntityPlace.PartyMember(0).Key) : null;
+            return runner.State.Party.Count > 0 ? StimulusEngine.Resolve(runner, EntityPlace.PartyMember(0).Key, allowDice) : null;
         }
 
         if (preferInventory)
         {
-            if (FindCarriedItem(runner, token) is ResolvedEntity carried)
+            if (FindCarriedItem(runner, token, allowDice) is ResolvedEntity carried)
             {
                 return carried;
             }
@@ -2391,7 +2500,7 @@ public static class InteractionEngine
             return StimulusEngine.FromWorldTarget(runner, best);
         }
 
-        if (!preferInventory && FindCarriedItem(runner, token) is ResolvedEntity carriedFallback)
+        if (!preferInventory && FindCarriedItem(runner, token, allowDice) is ResolvedEntity carriedFallback)
         {
             return carriedFallback;
         }
@@ -2443,7 +2552,7 @@ public static class InteractionEngine
         return (runner.State.X + 0.5, runner.State.Y + 0.5, 0.0);
     }
 
-    private static ResolvedEntity? FindCarriedItem(CampaignRunner runner, string token)
+    private static ResolvedEntity? FindCarriedItem(CampaignRunner runner, string token, bool allowDice = true)
     {
         // Shared party pack
         IReadOnlyList<ItemCopy?> shared = runner.State.Inventory.CopyCells;
@@ -2451,7 +2560,7 @@ public static class InteractionEngine
         {
             if (shared[c] is ItemCopy copy && ItemMatchesToken(copy, token))
             {
-                return StimulusEngine.Resolve(runner, EntityPlace.PackItem(-1, c));
+                return StimulusEngine.Resolve(runner, EntityPlace.PackItem(-1, c), allowDice);
             }
         }
 
@@ -2464,7 +2573,7 @@ public static class InteractionEngine
             {
                 if (pack[c] is ItemCopy copy && ItemMatchesToken(copy, token))
                 {
-                    return StimulusEngine.Resolve(runner, EntityPlace.PackItem(m, c));
+                    return StimulusEngine.Resolve(runner, EntityPlace.PackItem(m, c), allowDice);
                 }
             }
 
@@ -2477,7 +2586,7 @@ public static class InteractionEngine
                 slotPos[slot] = pos + 1;
                 if (ItemMatchesToken(copy, token))
                 {
-                    return StimulusEngine.Resolve(runner, EntityPlace.WornItem(m, slot, pos));
+                    return StimulusEngine.Resolve(runner, EntityPlace.WornItem(m, slot, pos), allowDice);
                 }
             }
         }
@@ -2488,7 +2597,7 @@ public static class InteractionEngine
             if (shared[c] is ItemCopy container
                 && FindNestedInContainer(container, token, []) is List<int> path)
             {
-                return StimulusEngine.Resolve(runner, EntityPlace.PackItem(-1, c, path));
+                return StimulusEngine.Resolve(runner, EntityPlace.PackItem(-1, c, path), allowDice);
             }
         }
 
@@ -2501,7 +2610,7 @@ public static class InteractionEngine
                 if (pack[c] is ItemCopy container
                     && FindNestedInContainer(container, token, []) is List<int> path)
                 {
-                    return StimulusEngine.Resolve(runner, EntityPlace.PackItem(m, c, path));
+                    return StimulusEngine.Resolve(runner, EntityPlace.PackItem(m, c, path), allowDice);
                 }
             }
         }
@@ -2585,13 +2694,13 @@ public static class InteractionEngine
         return new EntityPattern(id, kind, tags, condId, notCondId, state, reach, facing, los);
     }
 
-    private static List<EntityPlace> ResolveOpRecipients(CampaignRunner runner, string to, ResolvedEntity? subject, ResolvedEntity target) => to switch
+    private static List<EntityPlace> ResolveOpRecipients(CampaignRunner runner, string to, ResolvedEntity? subject, ResolvedEntity target, bool allowDice = true) => to switch
     {
         "subject" => subject is not null ? [subject.Place] : [],
         "actor" or "self" => runner.State.Party.Count > 0 ? [EntityPlace.PartyMember(0)] : [],
-        "contents" => StimulusEngine.ResolveEmissionTargets(runner, target, "contents"),
-        "cell" => StimulusEngine.ResolveEmissionTargets(runner, target, "cell"),
-        "adjacent" => StimulusEngine.ResolveEmissionTargets(runner, target, "adjacent"),
+        "contents" => StimulusEngine.ResolveEmissionTargets(runner, target, "contents", allowDice: allowDice),
+        "cell" => StimulusEngine.ResolveEmissionTargets(runner, target, "cell", allowDice: allowDice),
+        "adjacent" => StimulusEngine.ResolveEmissionTargets(runner, target, "adjacent", allowDice: allowDice),
         _ => [target.Place],
     };
 

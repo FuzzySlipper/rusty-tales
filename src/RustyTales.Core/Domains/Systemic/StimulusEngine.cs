@@ -83,17 +83,17 @@ public sealed class ResolvedEntity
 public static class StimulusEngine
 {
     /// <summary>Resolves <paramref name="place"/> to its live holder through the registered target providers, or null if absent.</summary>
-    public static ResolvedEntity? Resolve(CampaignRunner runner, EntityPlace place) => Resolve(runner, place.Key);
+    public static ResolvedEntity? Resolve(CampaignRunner runner, EntityPlace place, bool allowDice = true) => Resolve(runner, place.Key, allowDice);
 
     /// <summary>Resolves any canonical opaque <paramref name="placeKey"/> through its registered <see cref="IWorldTargetProvider"/>, or null if absent.</summary>
-    public static ResolvedEntity? Resolve(CampaignRunner runner, string placeKey)
+    public static ResolvedEntity? Resolve(CampaignRunner runner, string placeKey, bool allowDice = true)
     {
         if (string.IsNullOrWhiteSpace(placeKey))
         {
             return null;
         }
 
-        CampaignContext ctx = new(runner, new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.resolve"), []);
+        CampaignContext ctx = new(runner, allowDice ? new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.resolve") : null, []);
         WorldTarget? target = runner.Rules.Domains.ResolveTarget(ctx, placeKey);
         return target is null ? null : FromWorldTarget(runner, target);
     }
@@ -885,11 +885,12 @@ public static class StimulusEngine
         DiceRoller? dice = null,
         List<PlayFact>? facts = null,
         HashSet<string>? expandedContentsHolders = null,
-        double? radius = null)
+        double? radius = null,
+        bool allowDice = true)
     {
         HashSet<string> seen = new(StringComparer.Ordinal) { source.Place.Key };
         List<EntityPlace> targets = [];
-        DiceRoller effectiveDice = dice ?? new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.emit");
+        DiceRoller? effectiveDice = dice ?? (allowDice ? new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.emit") : null);
         List<PlayFact> effectiveFacts = facts ?? [];
         CampaignContext ctx = new(runner, effectiveDice, effectiveFacts);
 
@@ -1793,7 +1794,7 @@ public static class StimulusEngine
 
     private static bool AskTransmit(
         CampaignRunner runner,
-        DiceRoller dice,
+        DiceRoller? dice,
         List<PlayFact> facts,
         Definition stimulus,
         decimal rawAmount,
@@ -2111,77 +2112,21 @@ public static class StimulusEngine
                 break;
             }
 
-            ResolvedEntity? parentHolder = Resolve(runner, parentKey);
+            ResolvedEntity? parentHolder = Resolve(runner, parentKey, allowDice: false);
             if (parentHolder is not null && TryGetContainerJson(rules, parentHolder, out JsonElement containerJson, out string? ownerModule))
             {
-                bool sealedFlag = IsContainerSealed(parentHolder, containerJson);
-                bool exposedContents = containerJson.TryGetProperty("exposed_contents", out JsonElement expEl) && expEl.ValueKind == JsonValueKind.True;
-                bool blocksStim = stimulus is not null && MatchesStimulusRefList(rules, containerJson, "blocks_stimuli", ownerModule, stimulus);
-                bool hasTransmits = containerJson.TryGetProperty("transmits", out JsonElement trEl) && trEl.ValueKind == JsonValueKind.Array && trEl.GetArrayLength() > 0;
-                bool matchesTransmits = stimulus is not null && hasTransmits && MatchesStimulusRefList(rules, containerJson, "transmits", ownerModule, stimulus);
-
-                bool defaultAllow = stimulus is not null
-                    ? ContainerAllowsExternalContents(rules, parentHolder, stimulus)
-                    : !sealedFlag && exposedContents;
-
-                bool allowed = defaultAllow;
-                if (stimulus is not null && rules.Domains.HookPoints.Contains(SystemicHooks.SystemicTransmit))
-                {
-                    SystemicTransmitAnswer? answer = rules.Domains.Ask(
-                        SystemicHooks.SystemicTransmit,
-                        readCtx,
-                        new SystemicTransmitQuery(
-                            stimulus.QualifiedId,
-                            rawAmount,
-                            "contents",
-                            parentKey,
-                            parentHolder.Kind,
-                            null,
-                            cur,
-                            defaultAllow,
-                            nowMs));
-                    if (answer?.Allow is bool decided)
-                    {
-                        allowed = decided;
-                    }
-                }
-
-                string hopStatus;
-                string hopReason;
-                if (allowed)
-                {
-                    hopStatus = "transmitted";
-                    hopReason = !defaultAllow
-                        ? $"allowed by systemic.transmit hook through {parentHolder.Name}"
-                        : matchesTransmits
-                            ? $"container {parentHolder.Name} transmits {stimulus!.Id} to exposed contents"
-                            : $"container {parentHolder.Name} exposes contents";
-                }
-                else if (defaultAllow)
-                {
-                    hopStatus = "hook_denied";
-                    hopReason = $"blocked by systemic.transmit hook on {parentHolder.Name}";
-                }
-                else if (blocksStim)
-                {
-                    hopStatus = "blocked";
-                    hopReason = $"container {parentHolder.Name} declares blocks_stimuli for {stimulus!.Id}";
-                }
-                else if (sealedFlag)
-                {
-                    hopStatus = "sealed";
-                    hopReason = $"container {parentHolder.Name} is sealed";
-                }
-                else if (hasTransmits && !matchesTransmits)
-                {
-                    hopStatus = "blocked";
-                    hopReason = $"container {parentHolder.Name} transmits only listed stimuli (excludes {stimulus?.Id ?? "stimulus"})";
-                }
-                else
-                {
-                    hopStatus = "sealed";
-                    hopReason = $"container {parentHolder.Name} shields contents (exposed_contents is false)";
-                }
+                (bool allowed, string hopStatus, string hopReason) = EvaluateContainerTransmissionDryRun(
+                    runner,
+                    readCtx,
+                    parentHolder,
+                    containerJson,
+                    ownerModule,
+                    stimulus,
+                    rawAmount,
+                    sourcePlaceKey: null,
+                    targetPlaceKey: cur,
+                    useBoundaryPolicy: false,
+                    nowMs);
 
                 decisions.Add(new ExplainTransmissionDecision("contents", parentKey, cur, allowed, hopStatus, hopReason));
                 if (!allowed)
@@ -2200,15 +2145,183 @@ public static class StimulusEngine
         return (overallStatus, detail, decisions);
     }
 
+    /// <summary>
+    /// Dry-run mirror of <c>ResolveEmissionTargets(..., "contents", ...)</c>: evaluates container boundary rules and
+    /// <c>systemic.transmit</c> hooks (passing <paramref name="container"/>'s canonical place as <c>source</c>, matching runtime)
+    /// without mutating state or drawing RNG.
+    /// </summary>
+    internal static (string Status, string? Detail, List<EntityPlace> AllowedRecipients, List<ExplainTransmissionDecision> Decisions) InspectContentsTransmission(
+        CampaignRunner runner,
+        ResolvedEntity container,
+        Definition stimulus,
+        decimal rawAmount)
+    {
+        List<EntityPlace> allowedRecipients = [];
+        List<ExplainTransmissionDecision> decisions = [];
+        RuleSet rules = runner.Rules;
+        CampaignContext readCtx = new(runner, null, []);
+        long nowMs = CurrentGameMs(runner);
+
+        string overallStatus = "direct";
+        string? firstDeniedStatus = null;
+        string? firstDeniedDetail = null;
+
+        Queue<ResolvedEntity> pending = new();
+        pending.Enqueue(container);
+        HashSet<string> expanded = new(StringComparer.Ordinal) { container.Place.Key };
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        bool sawAnyChild = false;
+
+        while (pending.Count > 0)
+        {
+            ResolvedEntity cur = pending.Dequeue();
+            bool hasContainerMeta = TryGetContainerJson(rules, cur, out JsonElement containerJson, out string? ownerModule);
+            foreach (string childKey in rules.Domains.EnumerateTargetChildren(readCtx, cur.Place.Key))
+            {
+                sawAnyChild = true;
+                (bool allowed, string hopStatus, string hopReason) = hasContainerMeta
+                    ? EvaluateContainerTransmissionDryRun(
+                        runner,
+                        readCtx,
+                        cur,
+                        containerJson,
+                        ownerModule,
+                        stimulus,
+                        rawAmount,
+                        sourcePlaceKey: container.Place.Key,
+                        targetPlaceKey: childKey,
+                        useBoundaryPolicy: true,
+                        nowMs)
+                    : (true, "transmitted", $"exposed contents of {cur.Name}");
+
+                decisions.Add(new ExplainTransmissionDecision("contents", cur.Place.Key, childKey, allowed, hopStatus, hopReason));
+                if (!allowed)
+                {
+                    firstDeniedStatus ??= hopStatus;
+                    firstDeniedDetail ??= hopReason;
+                    continue;
+                }
+
+                if (seen.Add(childKey))
+                {
+                    EntityPlace childPlace = EntityPlace.TryParse(childKey, out EntityPlace? parsed) && parsed is not null
+                        ? parsed
+                        : EntityPlace.Custom(childKey);
+                    allowedRecipients.Add(childPlace);
+                }
+
+                if (expanded.Add(childKey)
+                    && Resolve(runner, childKey, allowDice: false) is ResolvedEntity childHolder
+                    && HasContainerChildren(childHolder))
+                {
+                    pending.Enqueue(childHolder);
+                }
+            }
+        }
+
+        if (allowedRecipients.Count > 0)
+        {
+            overallStatus = "transmitted";
+        }
+        else if (firstDeniedStatus is not null)
+        {
+            overallStatus = firstDeniedStatus;
+        }
+        else if (!sawAnyChild && TryGetContainerJson(rules, container, out JsonElement emptyJson, out string? emptyMod))
+        {
+            (bool allowed, string hopStatus, string hopReason) = EvaluateContainerTransmissionDryRun(
+                runner,
+                readCtx,
+                container,
+                emptyJson,
+                emptyMod,
+                stimulus,
+                rawAmount,
+                sourcePlaceKey: container.Place.Key,
+                targetPlaceKey: container.Place.Key,
+                useBoundaryPolicy: true,
+                nowMs);
+            if (!allowed)
+            {
+                overallStatus = hopStatus;
+                firstDeniedDetail = hopReason;
+            }
+        }
+
+        return (overallStatus, allowedRecipients.Count > 0 ? null : firstDeniedDetail, allowedRecipients, decisions);
+    }
+
+    private static (bool Allowed, string Status, string Reason) EvaluateContainerTransmissionDryRun(
+        CampaignRunner runner,
+        CampaignContext readCtx,
+        ResolvedEntity containerHolder,
+        JsonElement containerJson,
+        string? ownerModule,
+        Definition? stimulus,
+        decimal rawAmount,
+        string? sourcePlaceKey,
+        string targetPlaceKey,
+        bool useBoundaryPolicy,
+        long nowMs)
+    {
+        RuleSet rules = runner.Rules;
+        bool sealedFlag = IsContainerSealed(containerHolder, containerJson);
+        bool exposedContents = containerJson.TryGetProperty("exposed_contents", out JsonElement expEl) && expEl.ValueKind == JsonValueKind.True;
+        bool blocksStim = stimulus is not null && MatchesStimulusRefList(rules, containerJson, "blocks_stimuli", ownerModule, stimulus);
+        bool hasTransmits = containerJson.TryGetProperty("transmits", out JsonElement trEl) && trEl.ValueKind == JsonValueKind.Array && trEl.GetArrayLength() > 0;
+        bool matchesTransmits = stimulus is not null && hasTransmits && MatchesStimulusRefList(rules, containerJson, "transmits", ownerModule, stimulus);
+
+        bool defaultAllow = stimulus is not null
+            ? (useBoundaryPolicy ? ContainerAllowsBoundary(rules, containerHolder, stimulus) : ContainerAllowsExternalContents(rules, containerHolder, stimulus))
+            : !sealedFlag && exposedContents;
+
+        bool allowed = stimulus is not null
+            ? AskTransmitReadOnly(runner, readCtx, stimulus, rawAmount, "contents", containerHolder.Place.Key, containerHolder.Kind, sourcePlaceKey, targetPlaceKey, defaultAllow, nowMs)
+            : defaultAllow;
+
+        if (allowed)
+        {
+            string reason = !defaultAllow
+                ? $"allowed by systemic.transmit hook through {containerHolder.Name}"
+                : matchesTransmits
+                    ? $"container {containerHolder.Name} transmits {stimulus!.Id} to exposed contents"
+                    : $"container {containerHolder.Name} exposes contents";
+            return (true, "transmitted", reason);
+        }
+
+        if (defaultAllow)
+        {
+            return (false, "hook_denied", $"blocked by systemic.transmit hook on {containerHolder.Name}");
+        }
+
+        if (blocksStim)
+        {
+            return (false, "blocked", $"container {containerHolder.Name} declares blocks_stimuli for {stimulus!.Id}");
+        }
+
+        if (sealedFlag)
+        {
+            return (false, "sealed", $"container {containerHolder.Name} is sealed");
+        }
+
+        if (hasTransmits && !matchesTransmits)
+        {
+            return (false, "blocked", $"container {containerHolder.Name} transmits only listed stimuli (excludes {stimulus?.Id ?? "stimulus"})");
+        }
+
+        return (false, "sealed", $"container {containerHolder.Name} shields contents (exposed_contents is false)");
+    }
+
     /// <summary>Pure dry-run preview of delivering <paramref name="stimulus"/> to live <paramref name="targetPlace"/> (zero state mutation, zero RNG draws).</summary>
     internal static ExplainMaterialOutcome PreviewDelivery(
         CampaignRunner runner,
         Definition stimulus,
         decimal rawAmount,
-        EntityPlace targetPlace)
+        EntityPlace targetPlace,
+        EntityPlace? sourcePlace = null)
     {
         RuleSet rules = runner.Rules;
-        ResolvedEntity? holder = Resolve(runner, targetPlace.Key);
+        ResolvedEntity? holder = Resolve(runner, targetPlace.Key, allowDice: false);
         if (holder is null)
         {
             return new ExplainMaterialOutcome(stimulus.QualifiedId, rawAmount, 0m, [], [], [], null, ["target_not_found"], []);
@@ -2330,17 +2443,27 @@ public static class StimulusEngine
                             effects.Add($"accumulate:{accCond.Id}({nextVal:0.##}/{threshold:0.##})");
                         }
                     }
+                    else if (caught.TransformTo is string immediateTrId)
+                    {
+                        transformTo = immediateTrId;
+                        effects.Add($"transform:{immediateTrId}");
+                        break;
+                    }
                     else if (caught.BecomesRef is string applyRef
                         && rules.Find(DefinitionTypes.Condition, applyRef, out _, mat.Module) is Definition applyCond)
                     {
                         string? applySlot = ActiveCondition.ConditionSlotOf(applyCond);
-                        if (applySlot is not null && slotsTransitioned.Contains(applySlot))
+                        if (applySlot is not null && (slotsTransitioned.Contains(applySlot) || holder.Conditions.FindInSlot(applySlot) is not null))
                         {
                             continue;
                         }
 
                         applied.Add(applyCond.QualifiedId);
                         effects.Add($"apply:{applyCond.Id}");
+                        if (applySlot is not null)
+                        {
+                            slotsTransitioned.Add(applySlot);
+                        }
                     }
                 }
             }
@@ -2350,7 +2473,11 @@ public static class StimulusEngine
                 && trackEl.ValueKind == JsonValueKind.String
                 && !string.IsNullOrWhiteSpace(trackEl.GetString()))
             {
-                effects.Add($"damage:{trackEl.GetString()}({effective:0.##})");
+                decimal floored = decimal.Floor(effective);
+                if (floored > 0m)
+                {
+                    effects.Add($"damage:{trackEl.GetString()}({floored:0.##})");
+                }
             }
 
             if (effects.Count == 0)
@@ -2373,7 +2500,7 @@ public static class StimulusEngine
                     ? placements[eqIdx]?.Slot
                     : null;
                 bool defaultAllow = IsWornItemExposed(rules, worn.Copy.Item, actualSlot);
-                bool allowed = AskTransmitReadOnly(runner, readCtx, stimulus, rawAmount, "worn", holder.Place.Key, holder.Kind, null, worn.Place.Key, defaultAllow, nowMs);
+                bool allowed = AskTransmitReadOnly(runner, readCtx, stimulus, rawAmount, "worn", holder.Place.Key, holder.Kind, sourcePlace?.Key, worn.Place.Key, defaultAllow, nowMs);
                 string st = allowed ? "transmitted" : (defaultAllow ? "hook_denied" : "shielded");
                 string rsn = allowed
                     ? (defaultAllow ? $"worn {worn.Copy.DisplayName} is exposed" : $"allowed by systemic.transmit hook")
@@ -2387,7 +2514,7 @@ public static class StimulusEngine
             bool defaultAllow = ContainerAllowsExternalContents(rules, holder, stimulus);
             foreach (string childKey in rules.Domains.EnumerateTargetChildren(readCtx, holder.Place.Key))
             {
-                bool allowed = AskTransmitReadOnly(runner, readCtx, stimulus, rawAmount, "contents", holder.Place.Key, holder.Kind, null, childKey, defaultAllow, nowMs);
+                bool allowed = AskTransmitReadOnly(runner, readCtx, stimulus, rawAmount, "contents", holder.Place.Key, holder.Kind, sourcePlace?.Key, childKey, defaultAllow, nowMs);
                 string st = allowed ? "transmitted" : (defaultAllow ? "hook_denied" : "sealed");
                 string rsn = allowed
                     ? (defaultAllow ? $"{holder.Name} transmits {stimulus.Id} to {childKey}" : "allowed by systemic.transmit hook")
@@ -2444,12 +2571,24 @@ public static class StimulusEngine
         }
         else
         {
+            HashSet<string> slotsTransitioned = new(StringComparer.Ordinal);
+            HashSet<string> activeSlots = new(StringComparer.Ordinal);
             foreach (Definition cond in activeConds)
             {
+                if (ActiveCondition.ConditionSlotOf(cond) is string existingSlot)
+                {
+                    activeSlots.Add(existingSlot);
+                }
+
                 ConditionEndSpec? bestEnd = SelectBestEnd(rules, cond, stimulus, effective);
                 if (bestEnd is null)
                 {
                     continue;
+                }
+
+                if (ActiveCondition.ConditionSlotOf(cond) is string endedSlot)
+                {
+                    slotsTransitioned.Add(endedSlot);
                 }
 
                 removed.Add(cond.QualifiedId);
@@ -2499,11 +2638,28 @@ public static class StimulusEngine
 
                 foreach ((Definition mat, MaterialCatchSpec caught) in bestByBucket.Values)
                 {
+                    if (caught.TransformTo is string immediateTrId && caught.AccumulateConditionRef is null)
+                    {
+                        transformTo = immediateTrId;
+                        effects.Add($"transform:{immediateTrId}");
+                        break;
+                    }
+
                     if (caught.BecomesRef is string applyRef
                         && rules.Find(DefinitionTypes.Condition, applyRef, out _, mat.Module) is Definition applyCond)
                     {
+                        string? applySlot = ActiveCondition.ConditionSlotOf(applyCond);
+                        if (applySlot is not null && (slotsTransitioned.Contains(applySlot) || activeSlots.Contains(applySlot)))
+                        {
+                            continue;
+                        }
+
                         applied.Add(applyCond.QualifiedId);
                         effects.Add($"apply:{applyCond.Id}");
+                        if (applySlot is not null)
+                        {
+                            slotsTransitioned.Add(applySlot);
+                        }
                     }
                     else if (caught.AccumulateConditionRef is string accRef
                         && rules.Find(DefinitionTypes.Condition, accRef, out _, mat.Module) is Definition accCond)
