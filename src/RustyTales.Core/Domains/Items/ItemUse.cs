@@ -365,7 +365,8 @@ public sealed class ItemUse(CampaignRunner runner)
                 {
                     facts.Add(new ItemDecayFact(character.Name, item, decayedTo));
                 }
-            });
+            },
+            powerBoundsOverride: devBounds);
         return castOk;
     }
 

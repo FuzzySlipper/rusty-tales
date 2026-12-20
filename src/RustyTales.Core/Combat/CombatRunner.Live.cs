@@ -1222,7 +1222,7 @@ public sealed partial class CombatRunner
                 ActionUseId(actor, index, use),
                 use.Action.QualifiedId,
                 use.Name,
-                use.Spell?.QualifiedId,
+                (use.Spell ?? use.DeviceSpell)?.QualifiedId,
                 use.Action.Json.GetProperty("cost").EnumerateObject().ToDictionary(entry => entry.Name, entry => entry.Value.GetInt32()),
                 candidates.Select(ToTargetChoice).ToList(),
                 moves,
@@ -1286,22 +1286,38 @@ public sealed partial class CombatRunner
                 int? movePowerMax = null;
                 int? movePowerDefault = null;
                 bool spellOrItemBlocked = !actor.CanUseItem(use);
-                if (!spellOrItemBlocked && use.Spell is Definition pureMoveSpell)
+                if (!spellOrItemBlocked && use.DeviceSpell is not null && !CanKnowDeviceSpell(actor, use))
                 {
-                    spellOrItemBlocked = (_setup?.AntiMagic == true) || !actor.CanCast(pureMoveSpell);
-                    if (!spellOrItemBlocked && !actor.CastsLeft.ContainsKey(pureMoveSpell))
+                    spellOrItemBlocked = true;
+                }
+
+                if (!spellOrItemBlocked && use.Spell is Definition pureMoveKnownSpell)
+                {
+                    spellOrItemBlocked = (_setup?.AntiMagic == true) || !actor.CanCast(pureMoveKnownSpell);
+                }
+
+                if (!spellOrItemBlocked && (use.Spell is not null || use.DeviceSpell is not null))
+                {
+                    try
                     {
-                        try
+                        RustyTales.Core.Domains.SpellPowerBounds moveBounds = ResolveUsePowerBounds(actor, use, null);
+                        movePowerMin = moveBounds.Min;
+                        movePowerMax = moveBounds.Max;
+                        movePowerDefault = moveBounds.Default;
+                        if (PricedSpellOf(use) is Definition pureMoveSpell && !actor.CastsLeft.ContainsKey(pureMoveSpell))
                         {
-                            RustyTales.Core.Domains.SpellPowerBounds moveBounds = RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, actor.Creature, pureMoveSpell, null);
-                            movePowerMin = moveBounds.Min;
-                            movePowerMax = moveBounds.Max;
-                            movePowerDefault = moveBounds.Default;
                             IReadOnlyDictionary<string, decimal>? minTrackCosts = PreviewSpellCostValuesAt(actor, pureMoveSpell, moveBounds.Min, moveBounds.Max);
                             IReadOnlyDictionary<string, decimal>? minPoolCosts = RustyTales.Core.Domains.SpellPower.TryPreviewPoolCosts(_rules, actor.Creature, pureMoveSpell, moveBounds.Min, moveBounds.Max);
                             if (minTrackCosts is not null && minPoolCosts is not null)
                             {
-                                spellOrItemBlocked = !SpellAffordableAt(actor, pureMoveSpell, moveBounds.Min, moveBounds.Max, minTrackCosts, minPoolCosts);
+                                spellOrItemBlocked = !SpellAffordableAt(
+                                    actor,
+                                    pureMoveSpell,
+                                    moveBounds.Min,
+                                    moveBounds.Max,
+                                    minTrackCosts,
+                                    minPoolCosts,
+                                    ignoreKnown: use.DeviceSpell is not null && use.DeviceIgnoreKnown);
                             }
 
                             if (!spellOrItemBlocked)
@@ -1310,10 +1326,10 @@ public sealed partial class CombatRunner
                                 spellPoolCosts = RustyTales.Core.Domains.SpellPower.TryPreviewPoolCosts(_rules, actor.Creature, pureMoveSpell, moveBounds.Default, moveBounds.Max);
                             }
                         }
-                        catch (RuleFailure)
-                        {
-                            spellOrItemBlocked = true;
-                        }
+                    }
+                    catch (RuleFailure)
+                    {
+                        spellOrItemBlocked = true;
                     }
                 }
 
@@ -1327,7 +1343,7 @@ public sealed partial class CombatRunner
                             actionChoiceId,
                             use.Action.QualifiedId,
                             use.Name,
-                            use.Spell?.QualifiedId,
+                            (use.Spell ?? use.DeviceSpell)?.QualifiedId,
                             cost,
                             [],
                             [],

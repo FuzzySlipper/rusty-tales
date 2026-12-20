@@ -684,8 +684,8 @@ public sealed partial class CombatRunner
             ConditionValues: frame.Scope.ConditionValues,
             IsCursor: true,
             SpellId: frame.Scope.Spell?.QualifiedId,
-            SpellPower: frame.Scope.Spell is not null ? frame.Scope.SpellPower : null,
-            SpellMaxPower: frame.Scope.Spell is not null ? frame.Scope.SpellMaxPower : null)));
+            SpellPower: (frame.Scope.Spell is not null || frame.Scope.SpellPower > 1) ? frame.Scope.SpellPower : null,
+            SpellMaxPower: (frame.Scope.Spell is not null || frame.Scope.SpellMaxPower > 1) ? frame.Scope.SpellMaxPower : null)));
     }
 
     private void RestoreOperationFrames(CombatContinuationState state)
@@ -1427,9 +1427,18 @@ public sealed partial class CombatRunner
         if (frame.Trigger == "hit" && frame.Target is not null && frame.Track is not null)
         {
             ApplyResumedDamage(frame, damage);
-            if (_phase != CombatPhase.AwaitingInterrupt && frame.Action is not null)
+            if (_phase != CombatPhase.AwaitingInterrupt)
             {
-                ResumeOperationFramesForAction(frame.Action);
+                if (frame.Action is not null)
+                {
+                    ResumeOperationFramesForAction(frame.Action);
+                }
+                else if (_operationFrames.Count > 0)
+                {
+                    // Resume remaining operations on an interrupted timed-effect recipient (R12004-10).
+                    ResumeOperationFrames(0);
+                    CheckDefeated(frame.Target);
+                }
             }
 
             if (_phase != CombatPhase.AwaitingInterrupt && frame.Action is not null)
@@ -1453,17 +1462,26 @@ public sealed partial class CombatRunner
                 }
             }
         }
-        else if (frame.Trigger is "damaged" or "ally_defeated"
-            && frame.Action is not null
-            && !frame.Action.Actor.Defeated)
+        else if (frame.Trigger is "damaged" or "ally_defeated")
         {
-            // These triggers fire after the current operation has already
-            // applied. Resume at the next target; rerunning the action would
-            // duplicate the operation that caused the reaction.
-            ResumeOperationFramesForAction(frame.Action);
-            if (_phase != CombatPhase.AwaitingInterrupt)
+            if (frame.Action is not null && !frame.Action.Actor.Defeated)
             {
-                ContinueRemainingTargets(frame.Action);
+                // These triggers fire after the current operation has already
+                // applied. Resume at the next target; rerunning the action would
+                // duplicate the operation that caused the reaction.
+                ResumeOperationFramesForAction(frame.Action);
+                if (_phase != CombatPhase.AwaitingInterrupt)
+                {
+                    ContinueRemainingTargets(frame.Action);
+                }
+            }
+            else if (frame.Action is null && _operationFrames.Count > 0)
+            {
+                ResumeOperationFrames(0);
+                if (frame.Target is not null)
+                {
+                    CheckDefeated(frame.Target);
+                }
             }
         }
 
@@ -2108,9 +2126,17 @@ public sealed partial class CombatRunner
         if (frame.Trigger == "hit" && frame.Target is not null && frame.Track is not null)
         {
             ApplyResumedDamage(frame, amount);
-            if (_phase != CombatPhase.AwaitingInterrupt && frame.Action is not null)
+            if (_phase != CombatPhase.AwaitingInterrupt)
             {
-                ResumeOperationFramesForAction(frame.Action);
+                if (frame.Action is not null)
+                {
+                    ResumeOperationFramesForAction(frame.Action);
+                }
+                else if (_operationFrames.Count > 0)
+                {
+                    ResumeOperationFrames(0);
+                    CheckDefeated(frame.Target);
+                }
             }
 
             if (_phase != CombatPhase.AwaitingInterrupt && frame.Action is not null)
@@ -2168,8 +2194,35 @@ public sealed partial class CombatRunner
             return CombatCommandResult.AcceptedResult(Advance());
         }
 
+        if (_queuedScriptResistSaves.Count > 0)
+        {
+            try
+            {
+                DrainQueuedScriptResistSaves();
+            }
+            catch (CombatSuspendedException)
+            {
+                return CombatCommandResult.AcceptedResult(Observe());
+            }
+
+            if (_phase == CombatPhase.AwaitingInterrupt)
+            {
+                return CombatCommandResult.AcceptedResult(Observe());
+            }
+        }
+
         if (_activeActor is null)
         {
+            _phase = CombatPhase.Advancing;
+            return CombatCommandResult.AcceptedResult(Advance());
+        }
+
+        // Preserve explicit scheduled action slot completion policy across interrupts (R12004-13):
+        // an explicit slot ends immediately after its single committed action instead of spending leftover budget.
+        if (IsActionSlotsSchedule && (_activeSlotHandledByOrder || (_activeSlot is not null && !string.IsNullOrWhiteSpace(_activeSlot.ActionId))))
+        {
+            _activeSlotHandledByOrder = false;
+            FinishCurrentTurn();
             _phase = CombatPhase.Advancing;
             return CombatCommandResult.AcceptedResult(Advance());
         }

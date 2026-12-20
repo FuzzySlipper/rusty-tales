@@ -118,7 +118,8 @@ public sealed class Spells(CampaignRunner runner)
         string context = "field",
         bool ignoreKnown = false,
         bool ignoreCosts = false,
-        Action? onAdmitted = null)
+        Action? onAdmitted = null,
+        SpellPowerBounds? powerBoundsOverride = null)
     {
         string normalizedContext = string.IsNullOrWhiteSpace(context) ? "field" : context.Trim().ToLowerInvariant();
         if (runner.Grid.IsAntiMagicAtParty())
@@ -180,7 +181,7 @@ public sealed class Spells(CampaignRunner runner)
             return false;
         }
 
-        SpellPowerBounds powerBounds = SpellPower.ResolveBounds(Rules, caster.ToCreature(), spell, dice);
+        SpellPowerBounds powerBounds = powerBoundsOverride ?? SpellPower.ResolveBounds(Rules, caster.ToCreature(), spell, dice);
         if (!SpellPower.TryChoosePower(powerBounds, requestedPower, spell, out int chosenPower, out string? powerError))
         {
             facts.Add(new RefusedFact(powerError!));

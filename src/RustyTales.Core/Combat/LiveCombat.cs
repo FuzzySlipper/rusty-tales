@@ -374,6 +374,23 @@ public sealed record CombatTimedEffectState(
     int PlacedRound = 0,
     int LastTickedRound = 0);
 
+/// <summary>A queued script <c>resist_save</c> invocation persisted across manual reaction interrupts and saves (R12004-11).</summary>
+public sealed record CombatQueuedScriptResistSave(
+    string TargetId,
+    string? ActorId,
+    string Effect,
+    decimal Threshold,
+    decimal? FullThreshold,
+    decimal? ExplicitRoll,
+    string Direction,
+    int? DiceCount,
+    int? DiceSides,
+    decimal Bonus,
+    decimal? DirectAmount,
+    decimal? PartialScale,
+    string? DamageType,
+    string? TrackId);
+
 /// <summary>Serializable continuation for an in-progress timed combat effect pulse suspended by a manual reaction.</summary>
 public sealed record CombatPendingEffectPulseState(
     string EffectId,
@@ -711,6 +728,18 @@ public sealed class CombatContinuationState
 
     /// <summary>In-progress timed effect pulse suspended on a manual reaction, if any.</summary>
     public CombatPendingEffectPulseState? PendingEffectPulse { get; set; }
+
+    /// <summary>Queued script resist_save operations waiting to drain across manual reactions (R12004-11).</summary>
+    public List<CombatQueuedScriptResistSave> PendingScriptResistSaves { get; set; } = [];
+
+    /// <summary>True when the active scheduled slot was already handled by a combat.order hook (R12004-13).</summary>
+    public bool ActiveSlotHandledByOrder { get; set; }
+
+    /// <summary>Round in which combat.tick was last raised (R12004-15).</summary>
+    public int LastTickEventRound { get; set; }
+
+    /// <summary>Tick on which combat.tick was last raised (R12004-15).</summary>
+    public int LastTickEventTick { get; set; } = int.MinValue;
 
     public List<CombatantState> Combatants { get; set; } = [];
 

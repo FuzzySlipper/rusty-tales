@@ -834,7 +834,14 @@ public sealed partial class CombatRunner
                     IReadOnlyDictionary<string, decimal>? minPoolCosts = RustyTales.Core.Domains.SpellPower.TryPreviewPoolCosts(_rules, actor.Creature, spell, bounds.Min, bounds.Max);
                     if (minTrackCosts is not null && minPoolCosts is not null)
                     {
-                        spellUnavailable = !SpellAffordableAt(actor, spell, bounds.Min, bounds.Max, minTrackCosts, minPoolCosts);
+                        spellUnavailable = !SpellAffordableAt(
+                            actor,
+                            spell,
+                            bounds.Min,
+                            bounds.Max,
+                            minTrackCosts,
+                            minPoolCosts,
+                            ignoreKnown: use.DeviceSpell is not null && use.DeviceIgnoreKnown);
                     }
 
                     if (!spellUnavailable)
@@ -2968,9 +2975,10 @@ public sealed partial class CombatRunner
         int power,
         int maxPower,
         IReadOnlyDictionary<string, decimal>? committedCosts = null,
-        IReadOnlyDictionary<string, decimal>? committedPoolCosts = null)
+        IReadOnlyDictionary<string, decimal>? committedPoolCosts = null,
+        bool ignoreKnown = false)
     {
-        if (RustyTales.Core.Domains.SpellAccess.LevelProblem(_rules, caster.Name, caster.Creature, spell) is not null)
+        if (!ignoreKnown && RustyTales.Core.Domains.SpellAccess.LevelProblem(_rules, caster.Name, caster.Creature, spell) is not null)
         {
             return false;
         }
@@ -3116,7 +3124,14 @@ public sealed partial class CombatRunner
 
         try
         {
-            if (!SpellAffordableAt(actor, spell, chosenPower, maxPower, committedCosts, committedPoolCosts))
+            if (!SpellAffordableAt(
+                actor,
+                spell,
+                chosenPower,
+                maxPower,
+                committedCosts,
+                committedPoolCosts,
+                ignoreKnown: use.DeviceSpell is not null && use.DeviceIgnoreKnown))
             {
                 reason = CommittedSpellCostReason(actor, use, spell, committedCosts, committedPoolCosts);
                 return false;
@@ -3140,7 +3155,8 @@ public sealed partial class CombatRunner
         IReadOnlyDictionary<string, decimal> committedCosts,
         IReadOnlyDictionary<string, decimal>? committedPoolCosts = null)
     {
-        if (RustyTales.Core.Domains.SpellAccess.LevelProblem(_rules, actor.Name, actor.Creature, spell) is string levelReason)
+        if (!(use.DeviceSpell is not null && use.DeviceIgnoreKnown)
+            && RustyTales.Core.Domains.SpellAccess.LevelProblem(_rules, actor.Name, actor.Creature, spell) is string levelReason)
         {
             return levelReason;
         }

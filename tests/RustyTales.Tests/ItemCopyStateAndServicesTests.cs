@@ -1387,4 +1387,176 @@ public sealed class ItemCopyStateAndServicesTests
             });
             """);
     }
+
+    [Fact]
+    public void PricedDeviceSpell_IgnoresLevelGateWhenIgnoreKnownTrue_AndUsesDeviceBoundsInFieldAndCombat()
+    {
+        // Covers R12010-3 (ignore_known: true, ignore_costs: false skips SpellAccess.LevelProblem in combat too)
+        // and R12010-4 (field ItemUse passes devBounds to Spells.Cast so spell.max_power and bounds match combat).
+        using TempModules scratch = new();
+        scratch.Manifest("dv-art", """
+            { "format": 1, "id": "dv-art", "kind": "assets", "version": "1.0.0", "title": "DV Art", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "dv-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "dv-rules", "kind": "ruleset", "version": "1.0.0", "title": "DV Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "track", "id": "mana", "name": "Mana", "min": 0, "max": "20", "start": "10" },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
+              { "type": "class", "id": "novice", "name": "Novice", "levels": [ { "xp": 0, "hp": "40" } ] },
+              { "type": "action", "id": "wait", "name": "Wait", "cost": { "act": 1 }, "target": "self", "always": [] },
+              {
+                "type": "action",
+                "id": "high_bolt_act",
+                "name": "High Bolt",
+                "cost": { "act": 1 },
+                "target": "enemy",
+                "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "spell.power + spell.max_power" } ]
+              },
+              {
+                "type": "spell",
+                "id": "high_mend",
+                "name": "High Mend",
+                "lists": { "novice": 5 },
+                "min_level": 5,
+                "range": "touch",
+                "duration": "instant",
+                "area": "1 creature",
+                "casting_time": "1 action",
+                "description": "High-level spell gated by min_level 5.",
+                "cost": { "mana": "1" },
+                "power": { "min": 1, "max": "4", "default": "1" },
+                "effect": { "action": "high_bolt_act" },
+                "field": {
+                  "target": "ally",
+                  "operations": [ { "op": "heal", "track": "hp", "amount": "spell.power + spell.max_power" } ]
+                }
+              },
+              {
+                "type": "item",
+                "id": "high_wand",
+                "name": "High Wand",
+                "kind": "tool",
+                "cost": 50,
+                "currency": "gp",
+                "weight": 1,
+                "charges": 5,
+                "device_spell": {
+                  "spell": "high_mend",
+                  "ignore_known": true,
+                  "ignore_costs": false,
+                  "min_power": 1,
+                  "max_power": 6,
+                  "power": 6,
+                  "contexts": ["field", "combat"]
+                }
+              },
+              {
+                "type": "monster",
+                "id": "slime",
+                "name": "Slime",
+                "xp": 5,
+                "tracks": { "hp": "50" },
+                "actions": [ { "action": "wait" } ]
+              },
+              {
+                "type": "combat",
+                "id": "standard",
+                "name": "Standard",
+                "initiative": "10",
+                "initiative_by": "creature",
+                "initiative_order": "highest-first",
+                "initiative_each": "combat",
+                "track": "hp",
+                "round_seconds": 6,
+                "budget": [ { "id": "act", "per_turn": 1 } ],
+                "defeated": "self.hp <= 0",
+                "actions": [ { "action": "wait" } ]
+              },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "novice": { "gp": "10" } } }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "dv-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "dv-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "DV Camp",
+              "provenance": "Test fixture",
+              "requires": [
+                { "id": "dv-rules", "version": ">=1.0.0" },
+                { "id": "dv-art", "version": ">=1.0.0" }
+              ]
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
+              { "type": "encounter", "id": "slime_fight", "name": "Slime Fight", "monsters": [ { "monster": "dv-rules:slime", "count": 1 } ] },
+              { "type": "event", "id": "start_slime", "kind": "combat", "encounter": "slime_fight", "combat": "dv-rules:standard" },
+              {
+                "type": "npc",
+                "id": "rookie",
+                "control": "manual",
+                "character": {
+                  "id": "rookie",
+                  "name": "Rookie",
+                  "race": "dv-rules:human",
+                  "creation": "dv-rules:standard",
+                  "levels": [ { "class": "dv-rules:novice", "gain": 40 } ],
+                  "experience": 0,
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 10, "max": 40 }, "mana": { "current": 10, "max": 20 } },
+                  "balances": { "gp": 10 },
+                  "equipment": [ { "item": "dv-rules:high_wand" } ],
+                  "conditions": []
+                }
+              },
+              { "type": "campaign", "id": "main", "name": "DV Camp", "start": { "area": "yard", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["rookie"] }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 41);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+
+        // 1. Field cast (R12010-4): device max_power=6 exceeds spell's own max_power=4, and spell.max_power=6!
+        //    Default power=6 -> heals 6 + 6 = 12 HP (10 -> 22)!
+        IReadOnlyList<PlayFact> useFacts = runner.Execute("use 1 high_wand 1", DeterministicRandom.Shared);
+        Assert.DoesNotContain(useFacts, f => f is RefusedFact);
+        Assert.Equal(22m, state.Party[0].Tracks["hp"].Current);
+        Assert.Equal(9m, state.Party[0].Tracks["mana"].Current);
+
+        // 2. Combat cast (R12010-3 & R12010-4): level-1 Rookie has ignore_known=true, ignore_costs=false on a min_level=5 spell!
+        //    Must be OFFERED and ACCEPTED in combat, dealing 6 + 6 = 12 damage (50 -> 38)!
+        runner.RunEvent(rules.OfType(DefinitionTypes.Event).Single(e => e.QualifiedId == "dv-camp:start_slime"), DeterministicRandom.Shared);
+        CombatObservation obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatActionChoice wand = obs.PendingDecision!.Actions.Single(a => a.ItemId == "dv-rules:high_wand");
+        Assert.Equal(6, wand.PowerMax);
+        Assert.Equal(6, wand.PowerDefault);
+        string slimeId = wand.Targets.Single().Id;
+        CampaignCombatCommandResult res = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(obs.ActiveActorId!, wand.Id, [slimeId], null, Power: 6),
+            DeterministicRandom.Shared);
+        Assert.True(res.Accepted, res.Reason ?? "combat wand failed");
+        Assert.Equal(38m, res.Observation.Combatants.Single(c => c.Side == 1).Tracks["hp"]);
+        Assert.Equal(8m, res.Observation.Combatants.Single(c => c.Side == 0).Tracks["mana"]);
+    }
 }

@@ -95,12 +95,15 @@ public sealed partial class CombatRunner
     private int _nextSlotSequence;
     private readonly List<ScheduledSlot> _scheduledSlots = [];
     private ScheduledSlot? _activeSlot;
+    private bool _activeSlotHandledByOrder;
     private readonly Dictionary<string, MutableCombatOrder> _combatantOrders = new(StringComparer.Ordinal);
     private int _nextTimedEffectSequence;
     private readonly List<ActiveTimedEffect> _timedEffects = [];
     private CombatPendingEffectPulseState? _pendingEffectPulse;
+    private readonly List<CombatQueuedScriptResistSave> _queuedScriptResistSaves = [];
+    private bool _deferringScriptResistSaves;
     private int _lastTickEventRound;
-    private int _lastTickEventTick;
+    private int _lastTickEventTick = int.MinValue;
 
     /// <summary>Combat schedule mode: <c>"initiative"</c> (default) or <c>"action_slots"</c>.</summary>
     internal string ScheduleMode => _combat.Json.TryGetProperty("schedule", out JsonElement sched)
@@ -225,6 +228,27 @@ public sealed partial class CombatRunner
     }
 
     /// <summary>Enqueues a scheduled action or event slot on the current round's combat timeline.</summary>
+    private int NormalizeScheduledSlotTick(int requestedTick)
+    {
+        int clamped = Math.Clamp(requestedTick, 1, TicksPerRound);
+        if (IsActionSlotsSchedule && _roundOpen && _currentTick >= 1 && _currentTick <= TicksPerRound)
+        {
+            // Keep timeline strictly monotonic: hastening or inserting a slot past _currentTick
+            // clamps it to _currentTick so processed ticks and combat.tick events never replay (R12004-14).
+            if (ScheduleDescending && clamped > _currentTick)
+            {
+                return _currentTick;
+            }
+
+            if (!ScheduleDescending && clamped < _currentTick)
+            {
+                return _currentTick;
+            }
+        }
+
+        return clamped;
+    }
+
     internal string ScheduleSlot(
         string actorId,
         int tick,
@@ -244,7 +268,7 @@ public sealed partial class CombatRunner
         {
             Id = id,
             ActorId = normalizedActor,
-            Tick = tick,
+            Tick = NormalizeScheduledSlotTick(tick),
             SlotIndex = Math.Max(0, resolvedSlotIndex),
             Order = order?.Trim() ?? string.Empty,
             ActionId = string.IsNullOrWhiteSpace(actionId) ? null : actionId.Trim(),
@@ -299,7 +323,7 @@ public sealed partial class CombatRunner
 
             if (newTick is int t)
             {
-                slot.Tick = t;
+                slot.Tick = NormalizeScheduledSlotTick(t);
             }
 
             if (newOrder is not null)
@@ -470,6 +494,7 @@ public sealed partial class CombatRunner
     {
         _scheduledSlots.Clear();
         _activeSlot = null;
+        _activeSlotHandledByOrder = false;
         _currentTick = IsActionSlotsSchedule
             ? (ScheduleDescending ? TicksPerRound + 1 : 0)
             : 0;
@@ -493,17 +518,27 @@ public sealed partial class CombatRunner
         if (_hookContext is not null)
         {
             List<PlayFact> roundFacts = [];
-            _rules.Domains.Raise(
-                Sdk.RpgHooks.CombatRoundStart,
-                _hookContext(roundFacts),
-                new Sdk.CombatRoundStartRaised(
-                    _round,
-                    _combat.QualifiedId,
-                    ScheduleMode,
-                    TicksPerRound,
-                    livingActors,
-                    _timedEffects.Count));
+            bool prevDefer = _deferringScriptResistSaves;
+            _deferringScriptResistSaves = true;
+            try
+            {
+                _rules.Domains.Raise(
+                    Sdk.RpgHooks.CombatRoundStart,
+                    _hookContext(roundFacts),
+                    new Sdk.CombatRoundStartRaised(
+                        _round,
+                        _combat.QualifiedId,
+                        ScheduleMode,
+                        TicksPerRound,
+                        livingActors,
+                        _timedEffects.Count));
+            }
+            finally
+            {
+                _deferringScriptResistSaves = prevDefer;
+            }
             PublishHookFacts(roundFacts);
+            DrainQueuedScriptResistSaves();
         }
 
         if (!IsActionSlotsSchedule)
@@ -687,6 +722,7 @@ public sealed partial class CombatRunner
             {
                 _currentTick = nextTick;
                 _activeSlot = null;
+        _activeSlotHandledByOrder = false;
                 SetCombatMoment(_round);
 
                 // 1. Tick scheduled timed effects at this tick (may suspend on manual reaction).
@@ -769,18 +805,28 @@ public sealed partial class CombatRunner
             .ToList();
 
         List<PlayFact> tickFacts = [];
-        _rules.Domains.Raise(
-            Sdk.RpgHooks.CombatTick,
-            _hookContext(tickFacts),
-            new Sdk.CombatTickRaised(
-                _round,
-                tick,
-                ScheduleDirection,
-                _combat.QualifiedId,
-                readyActors,
-                slotIds,
-                tags));
+        bool prevDefer = _deferringScriptResistSaves;
+        _deferringScriptResistSaves = true;
+        try
+        {
+            _rules.Domains.Raise(
+                Sdk.RpgHooks.CombatTick,
+                _hookContext(tickFacts),
+                new Sdk.CombatTickRaised(
+                    _round,
+                    tick,
+                    ScheduleDirection,
+                    _combat.QualifiedId,
+                    readyActors,
+                    slotIds,
+                    tags));
+        }
+        finally
+        {
+            _deferringScriptResistSaves = prevDefer;
+        }
         PublishHookFacts(tickFacts);
+        DrainQueuedScriptResistSaves();
     }
 
     private ScheduledSlot? PickNextPendingSlot()
@@ -1093,28 +1139,45 @@ public sealed partial class CombatRunner
             : (_activeSlot?.TargetIds ?? orderState?.TargetIds ?? (IReadOnlyList<string>)[]);
 
         List<PlayFact> hookFacts = [];
-        Sdk.CombatOrderAnswer? answer = _rules.Domains.Ask(
-            Sdk.RpgHooks.CombatOrder,
-            _hookContext(hookFacts),
-            new Sdk.CombatOrderQuery(
-                phase,
-                _round,
-                _currentTick,
-                _activeSlot?.Id ?? string.Empty,
-                _activeSlot?.SlotIndex ?? -1,
-                actor.Id,
-                actor.DisplayName,
-                actor.Side,
-                actor.Group,
-                actor.Row,
-                currentOrder,
-                currentStance,
-                resolvedAction,
-                actionName ?? string.Empty,
-                resolvedTargets,
-                _activeSlot?.Tag ?? string.Empty));
+        bool prevDefer = _deferringScriptResistSaves;
+        _deferringScriptResistSaves = true;
+        Sdk.CombatOrderAnswer? answer;
+        try
+        {
+            answer = _rules.Domains.Ask(
+                Sdk.RpgHooks.CombatOrder,
+                _hookContext(hookFacts),
+                new Sdk.CombatOrderQuery(
+                    phase,
+                    _round,
+                    _currentTick,
+                    _activeSlot?.Id ?? string.Empty,
+                    _activeSlot?.SlotIndex ?? -1,
+                    actor.Id,
+                    actor.DisplayName,
+                    actor.Side,
+                    actor.Group,
+                    actor.Row,
+                    currentOrder,
+                    currentStance,
+                    resolvedAction,
+                    actionName ?? string.Empty,
+                    resolvedTargets,
+                    _activeSlot?.Tag ?? string.Empty));
+        }
+        finally
+        {
+            _deferringScriptResistSaves = prevDefer;
+        }
         PublishHookFacts(hookFacts);
-        return answer?.Handled == true;
+        bool handled = answer?.Handled == true;
+        if (handled && string.Equals(phase, "execute", StringComparison.OrdinalIgnoreCase))
+        {
+            _activeSlotHandledByOrder = true;
+        }
+
+        DrainQueuedScriptResistSaves();
+        return handled;
     }
 
     private bool TryExecuteScheduledAction(Combatant actor)
@@ -1363,23 +1426,17 @@ public sealed partial class CombatRunner
         }
     }
 
-    private (string Outcome, decimal SaveRoll, decimal Magnitude) ResolveResistSaveValues(
+    private (string Outcome, decimal SaveRoll, decimal PartialScale) ResolveResistSaveOutcome(
         decimal threshold,
         decimal? fullThreshold,
         string direction,
         decimal? explicitRoll,
-        int? diceCount,
-        int? diceSides,
-        decimal bonus,
-        decimal? directAmount,
-        decimal? partialScaleOpt,
-        bool hasOnPartial)
+        bool canHavePartial,
+        decimal? partialScaleOpt)
     {
         decimal saveRoll = explicitRoll ?? _dice.Roll(1, 100);
         bool Compare(decimal r, decimal t) => direction == "over_or_equal" ? r >= t : r <= t;
         bool passedThreshold = Compare(saveRoll, threshold);
-        bool hasDice = diceCount is not null && diceSides is not null;
-        bool hasAmount = directAmount is not null;
         decimal partialScale = partialScaleOpt is decimal ps ? Math.Max(0m, ps) : 0.5m;
 
         string outcome;
@@ -1389,7 +1446,7 @@ public sealed partial class CombatRunner
         }
         else if (passedThreshold)
         {
-            bool canPartial = (hasDice || hasAmount || hasOnPartial) && partialScale > 0m;
+            bool canPartial = canHavePartial && partialScale > 0m;
             outcome = canPartial ? "partial" : "resist";
         }
         else
@@ -1397,39 +1454,55 @@ public sealed partial class CombatRunner
             outcome = "full";
         }
 
-        decimal magnitude = 0m;
-        if (outcome != "resist")
-        {
-            if (hasDice)
-            {
-                int fullDice = Math.Max(0, diceCount!.Value);
-                int sides = Math.Max(1, diceSides!.Value);
-                int diceToRoll = outcome == "partial"
-                    ? (fullDice == 0 || partialScale <= 0m ? 0 : Math.Max(1, (int)decimal.Floor(fullDice * partialScale)))
-                    : fullDice;
-                long rolledSum = diceToRoll > 0 ? _dice.Roll(diceToRoll, sides) : 0;
-                decimal effectiveBonus = outcome == "partial" ? decimal.Floor(bonus * partialScale) : bonus;
-                magnitude = Math.Max(0m, rolledSum + effectiveBonus);
-            }
-            else if (hasAmount)
-            {
-                decimal fullAmount = Math.Max(0m, directAmount!.Value + bonus);
-                magnitude = outcome == "partial"
-                    ? (fullAmount <= 0m || partialScale <= 0m ? 0m : Math.Max(1m, decimal.Floor(fullAmount * partialScale)))
-                    : fullAmount;
-            }
-            else if (bonus > 0m)
-            {
-                magnitude = outcome == "partial"
-                    ? Math.Max(0m, decimal.Floor(bonus * partialScale))
-                    : bonus;
-            }
-        }
-
-        return (outcome, saveRoll, magnitude);
+        return (outcome, saveRoll, partialScale);
     }
 
-    /// <summary>Executes the shared <c>resist_save</c> resolver directly from a TypeScript combat hook (R12004-2).</summary>
+    private decimal ResolveResistSaveMagnitude(
+        string outcome,
+        decimal partialScale,
+        int? diceCount,
+        int? diceSides,
+        decimal bonus,
+        decimal? directAmount)
+    {
+        if (outcome == "resist")
+        {
+            return 0m;
+        }
+
+        bool hasDice = diceCount is not null && diceSides is not null;
+        bool hasAmount = directAmount is not null;
+        if (hasDice)
+        {
+            int fullDice = Math.Max(0, diceCount!.Value);
+            int sides = Math.Max(1, diceSides!.Value);
+            int diceToRoll = outcome == "partial"
+                ? (fullDice == 0 || partialScale <= 0m ? 0 : Math.Max(1, (int)decimal.Floor(fullDice * partialScale)))
+                : fullDice;
+            long rolledSum = diceToRoll > 0 ? _dice.Roll(diceToRoll, sides) : 0;
+            decimal effectiveBonus = outcome == "partial" ? decimal.Floor(bonus * partialScale) : bonus;
+            return Math.Max(0m, rolledSum + effectiveBonus);
+        }
+
+        if (hasAmount)
+        {
+            decimal fullAmount = Math.Max(0m, directAmount!.Value + bonus);
+            return outcome == "partial"
+                ? (fullAmount <= 0m || partialScale <= 0m ? 0m : Math.Max(1m, decimal.Floor(fullAmount * partialScale)))
+                : fullAmount;
+        }
+
+        if (bonus > 0m)
+        {
+            return outcome == "partial"
+                ? Math.Max(0m, decimal.Floor(bonus * partialScale))
+                : bonus;
+        }
+
+        return 0m;
+    }
+
+    /// <summary>Executes or enqueues the shared <c>resist_save</c> resolver from a TypeScript combat hook (R12004-2 &amp; R12004-11).</summary>
     internal void RunScriptResistSave(
         string targetId,
         string? actorId,
@@ -1446,29 +1519,76 @@ public sealed partial class CombatRunner
         string? damageType,
         Definition? track)
     {
-        Combatant? who = CombatantById(targetId);
+        CombatQueuedScriptResistSave entry = new(
+            targetId,
+            actorId,
+            effect,
+            threshold,
+            fullThreshold,
+            explicitRoll,
+            direction,
+            diceCount,
+            diceSides,
+            bonus,
+            directAmount,
+            partialScale,
+            damageType,
+            track?.QualifiedId);
+        if (_deferringScriptResistSaves)
+        {
+            _queuedScriptResistSaves.Add(entry);
+            return;
+        }
+
+        ExecuteQueuedScriptResistSave(entry);
+    }
+
+    private void DrainQueuedScriptResistSaves()
+    {
+        while (_queuedScriptResistSaves.Count > 0)
+        {
+            if (Winner() is not null || StandingSides() <= 1)
+            {
+                _queuedScriptResistSaves.Clear();
+                return;
+            }
+
+            CombatQueuedScriptResistSave next = _queuedScriptResistSaves[0];
+            _queuedScriptResistSaves.RemoveAt(0);
+            ExecuteQueuedScriptResistSave(next);
+        }
+    }
+
+    private void ExecuteQueuedScriptResistSave(CombatQueuedScriptResistSave entry)
+    {
+        Combatant? who = CombatantById(entry.TargetId);
         if (who is null || who.Defeated)
         {
             return;
         }
 
-        Combatant source = (actorId is not null ? CombatantById(actorId) : null) ?? _activeActor ?? who;
+        Combatant source = (entry.ActorId is not null ? CombatantById(entry.ActorId) : null) ?? _activeActor ?? who;
         int before = _dice.Rolls.Count;
-        (string outcome, decimal saveRoll, decimal magnitude) = ResolveResistSaveValues(
-            threshold, fullThreshold, direction, explicitRoll, diceCount, diceSides, bonus, directAmount, partialScale, hasOnPartial: false);
+        bool canPartial = (entry.DiceCount is not null && entry.DiceSides is not null) || entry.DirectAmount is not null;
+        (string outcome, decimal saveRoll, decimal partialScale) = ResolveResistSaveOutcome(
+            entry.Threshold, entry.FullThreshold, entry.Direction, entry.ExplicitRoll, canPartial, entry.PartialScale);
+        decimal magnitude = ResolveResistSaveMagnitude(
+            outcome, partialScale, entry.DiceCount, entry.DiceSides, entry.Bonus, entry.DirectAmount);
 
         Record(
-            new CombatResistSaveFact(who.DisplayName, effect, outcome, saveRoll, threshold, magnitude),
+            new CombatResistSaveFact(who.DisplayName, entry.Effect, outcome, saveRoll, entry.Threshold, magnitude),
             before,
             subject: source,
             targets: [who]);
 
-        if (magnitude > 0m && (diceCount is not null || directAmount is not null || damageType is not null || track is not null))
+        if (magnitude > 0m && (entry.DiceCount is not null || entry.DirectAmount is not null || entry.DamageType is not null || entry.TrackId is not null))
         {
-            Definition targetTrack = track ?? _track;
+            Definition targetTrack = entry.TrackId is not null && _rules.Find(DefinitionTypes.Track, entry.TrackId, out _) is Definition resolved
+                ? resolved
+                : _track;
             int dmgBefore = _dice.Rolls.Count;
             TrackOperations.TrackDamageResult res = ApplyStandardCombatDamage(
-                _combat, "$", new Scope(source.Creature, who.Creature), who, source, source, targetTrack, damageType, magnitude, dmgBefore);
+                _combat, "$", new Scope(source.Creature, who.Creature), who, source, source, targetTrack, entry.DamageType, magnitude, dmgBefore);
             TriggerPostDamageReactions(who, source, res.PrimaryApplied);
         }
     }
@@ -1479,6 +1599,7 @@ public sealed partial class CombatRunner
         string effect = operation.GetProperty("effect").GetString()!;
         int before = _dice.Rolls.Count;
 
+        // Evaluate threshold and roll the save FIRST so full negation never rolls damage/amount dice (R12004-12).
         decimal threshold = Number(owner, $"{path}.threshold", scope);
         decimal? fullThreshold = operation.TryGetProperty("full_threshold", out _)
             ? Number(owner, $"{path}.full_threshold", scope)
@@ -1490,16 +1611,29 @@ public sealed partial class CombatRunner
             ? Number(owner, $"{path}.roll", scope)
             : null;
         bool hasDice = operation.TryGetProperty("dice_count", out _) && operation.TryGetProperty("dice_sides", out _);
-        int? diceCount = hasDice ? (int)decimal.Floor(Number(owner, $"{path}.dice_count", scope)) : null;
-        int? diceSides = hasDice ? (int)decimal.Floor(Number(owner, $"{path}.dice_sides", scope)) : null;
         bool hasAmount = operation.TryGetProperty("amount", out _);
-        decimal? directAmount = hasAmount ? Number(owner, $"{path}.amount", scope) : null;
-        decimal bonus = operation.TryGetProperty("bonus", out _) ? Number(owner, $"{path}.bonus", scope) : 0m;
-        decimal? partialScale = operation.TryGetProperty("partial_scale", out _) ? Number(owner, $"{path}.partial_scale", scope) : null;
         bool hasOnPartial = operation.TryGetProperty("on_partial", out _);
+        decimal? partialScaleOpt = operation.TryGetProperty("partial_scale", out _)
+            ? Number(owner, $"{path}.partial_scale", scope)
+            : null;
 
-        (string outcome, decimal saveRoll, decimal magnitude) = ResolveResistSaveValues(
-            threshold, fullThreshold, direction, explicitRoll, diceCount, diceSides, bonus, directAmount, partialScale, hasOnPartial);
+        (string outcome, decimal saveRoll, decimal partialScale) = ResolveResistSaveOutcome(
+            threshold,
+            fullThreshold,
+            direction,
+            explicitRoll,
+            canHavePartial: hasDice || hasAmount || hasOnPartial,
+            partialScaleOpt);
+
+        decimal magnitude = 0m;
+        if (outcome != "resist")
+        {
+            int? diceCount = hasDice ? (int)decimal.Floor(Number(owner, $"{path}.dice_count", scope)) : null;
+            int? diceSides = hasDice ? (int)decimal.Floor(Number(owner, $"{path}.dice_sides", scope)) : null;
+            decimal? directAmount = hasAmount ? Number(owner, $"{path}.amount", scope) : null;
+            decimal bonus = operation.TryGetProperty("bonus", out _) ? Number(owner, $"{path}.bonus", scope) : 0m;
+            magnitude = ResolveResistSaveMagnitude(outcome, partialScale, diceCount, diceSides, bonus, directAmount);
+        }
 
         Record(
             new CombatResistSaveFact(who.DisplayName, effect, outcome, saveRoll, threshold, magnitude),
@@ -1740,7 +1874,7 @@ public sealed partial class CombatRunner
                 targets: affected);
 
             RunTimedEffectPulseTargets(effect, phase, tick, fallbackRoundEnd, allAffectedIds, startIndex: 0);
-            FinishTimedEffectPulse(effect, tick, allAffectedIds);
+            FinishTimedEffectPulse(effect, phase, tick, fallbackRoundEnd, allAffectedIds);
         }
     }
 
@@ -1819,39 +1953,68 @@ public sealed partial class CombatRunner
         }
     }
 
-    private void FinishTimedEffectPulse(ActiveTimedEffect effect, int? tick, List<string> allAffectedIds)
+    private void FinishTimedEffectPulse(ActiveTimedEffect effect, string phase, int? tick, bool fallbackRoundEnd, List<string> allAffectedIds)
     {
-        effect.LastTickedRound = _round;
-
         if (_hookContext is not null && _timedEffects.Contains(effect))
         {
+            // Persist continuation BEFORE dispatching combat.effect_tick so if a script's resist_save
+            // suspends on a manual hit reaction, remaining queued saves and duration decay resume cleanly (R12004-11).
+            _pendingEffectPulse = new CombatPendingEffectPulseState(
+                effect.Id,
+                phase,
+                tick,
+                fallbackRoundEnd,
+                [.. allAffectedIds],
+                NextTargetIndex: allAffectedIds.Count,
+                NeedsTickEvent: false,
+                NeedsDecrement: true,
+                ContinuationStage: phase);
+
             List<string> stillStanding = allAffectedIds
                 .Select(Find)
                 .Where(m => m is not null && !m.Defeated && !m.Escaped)
                 .Select(m => m!.Id)
                 .ToList();
             List<PlayFact> tickFacts = [];
-            _rules.Domains.Raise(
-                Sdk.RpgHooks.CombatEffectTick,
-                _hookContext(tickFacts),
-                new Sdk.CombatEffectTickRaised(
-                    effect.Id,
-                    effect.Kind,
-                    effect.Tag,
-                    effect.Name,
-                    effect.Scope,
-                    effect.TargetSide ?? -1,
-                    effect.TargetGroup ?? -1,
-                    effect.TargetActorId ?? string.Empty,
-                    effect.OwnerId,
-                    effect.Power,
-                    effect.RemainingRounds,
-                    _round,
-                    tick ?? _currentTick,
-                    stillStanding));
+            bool prevDefer = _deferringScriptResistSaves;
+            _deferringScriptResistSaves = true;
+            try
+            {
+                _rules.Domains.Raise(
+                    Sdk.RpgHooks.CombatEffectTick,
+                    _hookContext(tickFacts),
+                    new Sdk.CombatEffectTickRaised(
+                        effect.Id,
+                        effect.Kind,
+                        effect.Tag,
+                        effect.Name,
+                        effect.Scope,
+                        effect.TargetSide ?? -1,
+                        effect.TargetGroup ?? -1,
+                        effect.TargetActorId ?? string.Empty,
+                        effect.OwnerId,
+                        effect.Power,
+                        effect.RemainingRounds,
+                        _round,
+                        tick ?? _currentTick,
+                        stillStanding));
+            }
+            finally
+            {
+                _deferringScriptResistSaves = prevDefer;
+            }
+
             PublishHookFacts(tickFacts);
+            DrainQueuedScriptResistSaves();
+            _pendingEffectPulse = null;
         }
 
+        ApplyTimedEffectDecayAndExpiry(effect);
+    }
+
+    private void ApplyTimedEffectDecayAndExpiry(ActiveTimedEffect effect)
+    {
+        effect.LastTickedRound = _round;
         if (!_timedEffects.Contains(effect))
         {
             return;
@@ -1870,7 +2033,7 @@ public sealed partial class CombatRunner
         }
     }
 
-    /// <summary>Resumes a timed combat effect pulse after a manual reaction completes (R12004-4).</summary>
+    /// <summary>Resumes a timed combat effect pulse after a manual reaction completes (R12004-4 &amp; R12004-11).</summary>
     private void ResumePendingEffectPulse()
     {
         CombatPendingEffectPulseState? pulse = _pendingEffectPulse;
@@ -1879,12 +2042,30 @@ public sealed partial class CombatRunner
             return;
         }
 
+        if (_queuedScriptResistSaves.Count > 0)
+        {
+            // Keep _pendingEffectPulse active while draining remaining queued saves so another
+            // manual reaction can suspend and resume again cleanly (R12004-11).
+            DrainQueuedScriptResistSaves();
+        }
+
         _pendingEffectPulse = null;
         ActiveTimedEffect? effect = _timedEffects.FirstOrDefault(e => string.Equals(e.Id, pulse.EffectId, StringComparison.Ordinal));
         if (effect is not null)
         {
-            RunTimedEffectPulseTargets(effect, pulse.Phase, pulse.Tick, pulse.FallbackRoundEnd, pulse.AllAffectedIds, pulse.NextTargetIndex);
-            FinishTimedEffectPulse(effect, pulse.Tick, pulse.AllAffectedIds);
+            if (pulse.NextTargetIndex < pulse.AllAffectedIds.Count)
+            {
+                RunTimedEffectPulseTargets(effect, pulse.Phase, pulse.Tick, pulse.FallbackRoundEnd, pulse.AllAffectedIds, pulse.NextTargetIndex);
+            }
+
+            if (pulse.NeedsTickEvent)
+            {
+                FinishTimedEffectPulse(effect, pulse.Phase, pulse.Tick, pulse.FallbackRoundEnd, pulse.AllAffectedIds);
+            }
+            else if (pulse.NeedsDecrement)
+            {
+                ApplyTimedEffectDecayAndExpiry(effect);
+            }
         }
 
         // Complete any remaining due effects for the same phase/tick.
@@ -1954,12 +2135,16 @@ public sealed partial class CombatRunner
     {
         state.CurrentTick = _currentTick;
         state.ActiveSlotId = _activeSlot?.Id;
+        state.ActiveSlotHandledByOrder = _activeSlotHandledByOrder;
         state.NextSlotSequence = _nextSlotSequence;
         state.ScheduledSlots = ObserveScheduledSlots().ToList();
         state.CombatantOrders = ObserveCombatantOrders().ToList();
         state.NextTimedEffectSequence = _nextTimedEffectSequence;
         state.TimedEffects = ObserveTimedEffects().ToList();
         state.PendingEffectPulse = _pendingEffectPulse;
+        state.PendingScriptResistSaves = [.. _queuedScriptResistSaves];
+        state.LastTickEventRound = _lastTickEventRound;
+        state.LastTickEventTick = _lastTickEventTick;
     }
 
     private void RestoreScheduleAndEffects(CombatContinuationState state)
@@ -1987,6 +2172,7 @@ public sealed partial class CombatRunner
         _activeSlot = string.IsNullOrWhiteSpace(state.ActiveSlotId)
             ? null
             : _scheduledSlots.FirstOrDefault(s => string.Equals(s.Id, state.ActiveSlotId, StringComparison.Ordinal));
+        _activeSlotHandledByOrder = state.ActiveSlotHandledByOrder;
 
         _combatantOrders.Clear();
         foreach (CombatOrderState order in state.CombatantOrders)
@@ -2029,5 +2215,9 @@ public sealed partial class CombatRunner
         }
 
         _pendingEffectPulse = state.PendingEffectPulse;
+        _queuedScriptResistSaves.Clear();
+        _queuedScriptResistSaves.AddRange(state.PendingScriptResistSaves);
+        _lastTickEventRound = state.LastTickEventRound;
+        _lastTickEventTick = state.LastTickEventTick;
     }
 }
