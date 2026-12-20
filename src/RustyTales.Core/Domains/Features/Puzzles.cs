@@ -92,7 +92,7 @@ public sealed class Puzzles(CampaignRunner runner)
             return;
         }
 
-        FloorItem? existing = worldX is null
+        FloorItem? existing = worldX is null && copy.Conditions.Count == 0 && copy.Contents.Count == 0
             ? state.FloorItems.FirstOrDefault(s =>
                 s.Area == area
                 && s.WorldX is null
@@ -102,11 +102,14 @@ public sealed class Puzzles(CampaignRunner runner)
                 && s.Copy.Identified == copy.Identified
                 && s.Copy.Cursed == copy.Cursed
                 && s.Copy.Charges == copy.Charges
+                && s.Copy.Conditions.Count == 0
+                && s.Copy.Contents.Count == 0
                 && SameItemState(s.Copy, copy))
             : null;
         if (existing is not null)
         {
             existing.Count += count;
+            state.Domains.Find(Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
             return;
         }
 
@@ -121,6 +124,7 @@ public sealed class Puzzles(CampaignRunner runner)
             Copy = copy,
             Count = count,
         });
+        state.Domains.Find(Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
     }
 
     /// <summary>Returns all persistent floor item stacks resting at <c>(x, y)</c> in <paramref name="area"/>.</summary>
@@ -143,6 +147,8 @@ public sealed class Puzzles(CampaignRunner runner)
         {
             State.FloorItems.Remove(stack);
         }
+
+        State.Domains.Find(Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
     }
 
     private bool TryTakePackCopy(int? member, string itemOrPlace, string verb, List<PlayFact> facts, out Character actor, out Pack sourcePack, out int cellIndex, out ItemCopy copy)

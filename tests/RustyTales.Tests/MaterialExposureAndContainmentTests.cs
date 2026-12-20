@@ -4,8 +4,10 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Systemic;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
 namespace RustyTales.Tests;
@@ -228,6 +230,404 @@ public sealed class MaterialExposureAndContainmentTests
         string endResumed = string.Join("\n", resumed.Execute("probe-all-pack-torches", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Equal(endUnint, endResumed);
         Assert.Equal(uninterrupted.State.Time.GameMs, resumed.State.Time.GameMs);
+    }
+
+    [Fact]
+    public void ReviewRegressions_TouchingPulse_NestedSeal_NonStimulusContents_DynamicState_ModuleIdentity_DropTake_AndActualSlot()
+    {
+        // R11996-1, R11996-2, R11996-3, R11996-4, R11996-5, R11996-6, R11996-7
+        using TempModules scratch = new();
+        WriteExposureFixture(scratch);
+
+        // Add an extension module declaring its OWN `ext-rules:fire` stimulus (R11996-2)
+        // plus two same-kind slots (`slot_a`, `slot_b`) to test actual slot placement (R11996-7),
+        // touching emitter + exposed_contents chest (R11996-1), chest unseal + non-stimulus contents op (R11996-4/5),
+        // and dynamic object state persistence (R11996-6).
+        scratch.Manifest("ext-rules", """
+            {
+              "format": 1,
+              "id": "ext-rules",
+              "kind": "extension",
+              "version": "0.1.0",
+              "title": "Extension Rules",
+              "requires": [{ "id": "exp-rules", "version": "^0.1.0" }],
+              "provenance": "Test."
+            }
+            """);
+        scratch.Write(Path.Combine("ext-rules", "ext.json"), """
+            [
+              { "type": "stimulus", "id": "fire", "name": "Arcane Fire", "default_track": "exp-rules:hp" },
+              { "type": "condition", "id": "marked", "name": "Marked", "after_ms": 5000 },
+              {
+                "type": "condition",
+                "id": "touch_ember",
+                "name": "Touching Ember",
+                "after_ms": 60000,
+                "every_ms": 3000,
+                "emit": [{ "stimulus": "exp-rules:fire", "amount": 2, "to": "touching" }]
+              },
+              {
+                "type": "condition",
+                "id": "ext_heat_contents",
+                "name": "Ext Heat Contents",
+                "after_ms": 60000,
+                "every_ms": 3000,
+                "emit": [{ "stimulus": "ext-rules:fire", "amount": 2, "to": "contents" }]
+              },
+              {
+                "type": "material",
+                "id": "ext_paper",
+                "name": "Arcane Paper",
+                "tag": "paper",
+                "catches": [{ "on": "ext-rules:fire", "at_least": 1, "becomes": "ext-rules:marked" }]
+              },
+              { "type": "slot", "id": "left_hand", "name": "Left Hand", "kinds": ["wand"], "count": 1, "exposed": true },
+              { "type": "slot", "id": "belt_pouch", "name": "Belt Pouch", "kinds": ["wand"], "count": 1 },
+              { "type": "item", "id": "tinder_wand", "name": "Tinder Wand", "kind": "wand", "tags": ["torch_fuel"], "weight": 1, "cost": 1, "currency": "exp-rules:gold" },
+              {
+                "type": "interaction",
+                "id": "unseal_chest",
+                "verb": "unseal",
+                "target": { "kind": "object" },
+                "operations": [{ "op": "set_state", "to": "target", "key": "sealed", "value": false }]
+              },
+              {
+                "type": "interaction",
+                "id": "mark_direct_contents",
+                "verb": "stamp",
+                "target": { "kind": "object" },
+                "operations": [{ "op": "apply_condition", "to": "contents", "condition": "ext-rules:marked" }]
+              },
+              {
+                "type": "interaction",
+                "id": "arm_prop",
+                "verb": "arm",
+                "target": { "kind": "object", "tags": ["wood"] },
+                "operations": [{ "op": "set_state", "to": "target", "key": "mode", "value": "armed" }]
+              },
+              {
+                "type": "interaction",
+                "id": "trigger_armed_prop",
+                "verb": "trigger",
+                "target": { "kind": "object", "tags": ["wood"], "state": { "mode": "armed" } },
+                "text": "Armed prop triggered!"
+              }
+            ]
+            """);
+
+        scratch.Manifest("ext-camp", """
+            {
+              "format": 1,
+              "id": "ext-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Regression Campaign",
+              "requires": [
+                { "id": "exp-rules", "version": "^0.1.0" },
+                { "id": "ext-rules", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": { "files": ["scripts/checks.ts"] }
+            }
+            """);
+        scratch.Write(Path.Combine("ext-camp", "world.json"), """
+            [
+              {
+                "type": "area",
+                "id": "room",
+                "name": "Regression Room",
+                "clock": { "mode": "real_time" },
+                "map": [
+                  "+--+--+--+--+--+",
+                  "|              |",
+                  "+  +  +  +  +  +",
+                  "|              |",
+                  "+  +  +  +  +  +",
+                  "|              |",
+                  "+  +  +  +  +  +",
+                  "|              |",
+                  "+--+--+--+--+--+"
+                ],
+                "objects": [
+                  { "id": "brazier", "name": "Brazier", "kind": "prop", "at": [1, 1], "tags": ["stone"] },
+                  { "id": "open_chest", "name": "Open Chest", "kind": "container", "at": [1, 1], "container": { "spaces": 6, "exposed_contents": true } },
+                  { "id": "sealed_chest", "name": "Sealed Chest", "kind": "container", "at": [3, 1], "container": { "spaces": 6, "sealed": true } },
+                  { "id": "crate", "name": "Dry Crate", "kind": "prop", "at": [3, 3], "tags": ["wood"] }
+                ],
+                "entries": { "start": { "at": [2, 3], "facing": "east" } }
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Delver",
+                  "levels": [{ "class": "exp-rules:delver", "gain": 20 }],
+                  "attributes": { "str": 12 },
+                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "equipment": ["exp-rules:pitch_torch", "ext-rules:tinder_wand", "ext-rules:tinder_wand"],
+                  "pack": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "ext",
+                "name": "Regression Test",
+                "start": { "area": "room", "entry": "start" },
+                "party": { "min": 1, "max": 1 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+        scratch.Write(Path.Combine("ext-camp", "scripts", "checks.ts"), """
+            command("light-brazier", () => {
+              op({ op: "apply_systemic_condition", condition: "ext-rules:touch_ember", target: "object:ext-camp:room@brazier" });
+            });
+            command("heat-sealed-chest", () => {
+              op({ op: "apply_systemic_condition", condition: "exp-rules:heating_contents", target: "object:ext-camp:room@sealed_chest" });
+            });
+            command("ext-heat-open-chest", () => {
+              op({ op: "apply_systemic_condition", condition: "ext-rules:ext_heat_contents", target: "object:ext-camp:room@open_chest" });
+            });
+            command("spawn-keg", () => {
+              op({ op: "spawn_object", id: "dyn_keg", kind: "keg", name: "Dynamic Keg", at: [2, 2], tags: ["wood"] });
+            });
+            command("mark-keg", () => {
+              op({ op: "apply_systemic_condition", condition: "ext-rules:marked", target: "object:ext-camp:room@dyn_keg" });
+            });
+            command("burn-party", () => {
+              op({ op: "deliver_stimulus", stimulus: "exp-rules:fire", target: "party:0", amount: 2 });
+            });
+            command("probe-wands", () => {
+              const p = slice("party")[0];
+              if (!p) return;
+              const wands = p.equipment.filter(i => i.local_id === "tinder_wand");
+              const res = wands.map(w => w.slot + ":" + systemic_conditions(w.place).map(c => c.id).join(",")).join("|");
+              say("wands=" + res);
+            }, { costs_time: false });
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "exp-rules");
+        string extDir = Path.Combine(scratch.Root, "ext-rules");
+        string campDir = Path.Combine(scratch.Root, "ext-camp");
+        Validate(scratch.Root, rulesDir, extDir);
+        using (StringWriter valCamp = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], valCamp, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valCamp.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        // 1) R11996-1: touching pulse reaches open exposed_contents chest AND its scroll once.
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+            runner.Begin(DeterministicRandom.Shared);
+            Definition scroll = rules.Find(DefinitionTypes.Item, "exp-rules:dry_scroll", out _)!;
+            runner.State.Features.ObjectStates["ext-camp:room@open_chest"] = new WorldObjectState { Contents = [ItemCopy.Default(scroll)] };
+            runner.Execute("light-brazier", DeterministicRandom.Shared);
+            IReadOnlyList<PlayFact> waitFacts = runner.Execute("wait 3s", DeterministicRandom.Shared);
+            int scrollHits = waitFacts.OfType<StimulusDeliveredFact>().Count(f => f.TargetPlace == "objitem:ext-camp:room@open_chest:0");
+            Assert.Equal(1, scrollHits);
+            Assert.Contains(
+                runner.State.Features.ObjectStates["ext-camp:room@open_chest"].Contents![0].Conditions,
+                c => c.Condition.QualifiedId == "exp-rules:burning");
+        }
+
+        // 2) R11996-2: vented_case (transmits: ["fire"] in exp-rules) must NOT transmit ext-rules:fire.
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+            runner.Begin(DeterministicRandom.Shared);
+            Definition scroll = rules.Find(DefinitionTypes.Item, "exp-rules:dry_scroll", out _)!;
+            Definition ventedCase = rules.Find(DefinitionTypes.Item, "exp-rules:vented_case", out _)!;
+            runner.State.Features.ObjectStates["ext-camp:room@open_chest"] = new WorldObjectState
+            {
+                Contents = [ItemCopy.Default(ventedCase).WithContents([ItemCopy.Default(scroll)])],
+            };
+            runner.Execute("ext-heat-open-chest", DeterministicRandom.Shared);
+            runner.Execute("wait 3s", DeterministicRandom.Shared);
+            ItemCopy nestedScroll = runner.State.Features.ObjectStates["ext-camp:room@open_chest"].Contents![0].Contents[0]!;
+            Assert.Empty(nestedScroll.Conditions);
+        }
+
+        // 3) R11996-4 & R11996-5: opening outer chest does NOT unseal nested sealed_pouch;
+        //    and non-stimulus `stamp` (`apply_condition` to `contents`) only affects direct child, not nested scroll.
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+            runner.Begin(DeterministicRandom.Shared);
+            Definition scroll = rules.Find(DefinitionTypes.Item, "exp-rules:dry_scroll", out _)!;
+            Definition sealedPouch = rules.Find(DefinitionTypes.Item, "exp-rules:sealed_pouch", out _)!;
+            runner.State.Features.ObjectStates["ext-camp:room@sealed_chest"] = new WorldObjectState
+            {
+                Contents = [ItemCopy.Default(sealedPouch).WithContents([ItemCopy.Default(scroll)])],
+            };
+            runner.Execute("unseal sealed_chest", DeterministicRandom.Shared);
+            runner.Execute("stamp sealed_chest", DeterministicRandom.Shared);
+            ItemCopy pouchAfterStamp = runner.State.Features.ObjectStates["ext-camp:room@sealed_chest"].Contents![0];
+            Assert.Contains(pouchAfterStamp.Conditions, c => c.Condition.QualifiedId == "ext-rules:marked");
+            Assert.Empty(pouchAfterStamp.Contents[0]!.Conditions);
+
+            runner.Execute("heat-sealed-chest", DeterministicRandom.Shared);
+            runner.Execute("wait 3s", DeterministicRandom.Shared);
+            ItemCopy scrollAfterHeat = runner.State.Features.ObjectStates["ext-camp:room@sealed_chest"].Contents![0].Contents[0]!;
+            Assert.DoesNotContain(scrollAfterHeat.Conditions, c => c.Condition.QualifiedId == "exp-rules:burning");
+        }
+
+        // 4) R11996-6: runtime-spawned object persists set_state across subsequent interactions AND condition expiry.
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+            runner.Begin(DeterministicRandom.Shared);
+            runner.Execute("spawn-keg", DeterministicRandom.Shared);
+            runner.Execute("arm dyn_keg", DeterministicRandom.Shared);
+            string trig1 = string.Join("\n", runner.Execute("trigger dyn_keg", DeterministicRandom.Shared).Select(f => f.Describe()));
+            Assert.Contains("Armed prop triggered!", trig1, StringComparison.Ordinal);
+            runner.Execute("mark-keg", DeterministicRandom.Shared);
+            runner.Execute("wait 6s", DeterministicRandom.Shared); // expires `marked` (5s)
+            string trig2 = string.Join("\n", runner.Execute("trigger dyn_keg", DeterministicRandom.Shared).Select(f => f.Describe()));
+            Assert.Contains("Armed prop triggered!", trig2, StringComparison.Ordinal);
+        }
+
+        // 5) R11996-7: actual EquipmentSlots placement governs exposure (only copy in exposed left_hand catches fire, not belt_pouch).
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+            runner.Begin(DeterministicRandom.Shared);
+            runner.Execute("burn-party", DeterministicRandom.Shared);
+            string probe = string.Join("\n", runner.Execute("probe-wands", DeterministicRandom.Shared).Select(f => f.Describe()));
+            Assert.Contains("wands=left_hand:exp-rules:lit|belt_pouch:", probe, StringComparison.Ordinal);
+            Assert.DoesNotContain("belt_pouch:exp-rules:lit", probe, StringComparison.Ordinal);
+        }
+
+        // 6) R11996-3: dropping a lit torch onto the floor and taking it back both keep its expiry ticking identically across uninterrupted and save/reload runs.
+        {
+            CampaignRunner unint = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+            unint.Begin(DeterministicRandom.Shared);
+            unint.Execute("burn-party", DeterministicRandom.Shared); // lights worn pitch_torch (20s duration)
+            unint.Execute("unequip 1 pitch_torch", DeterministicRandom.Shared);
+            unint.Execute("wait 5s", DeterministicRandom.Shared); // builds index with pack key
+            unint.Execute("drop pitch_torch", DeterministicRandom.Shared); // moves lit torch to floor!
+            Assert.Single(unint.State.Features.FloorItems);
+            Assert.Contains(unint.State.Features.FloorItems[0].Copy.Conditions, c => c.Condition.QualifiedId == "exp-rules:lit");
+
+            string savedAfterDrop = SaveFile.ToJson(unint.State, set);
+            List<RustyTales.Kernel.Modules.ModuleDiagnostic> dropProblems = [];
+            CampaignState? loadedAfterDrop = SaveFile.Read(Encoding.UTF8.GetBytes(savedAfterDrop), "drop.json", set, dropProblems);
+            Assert.NotNull(loadedAfterDrop);
+            Assert.Empty(dropProblems);
+            CampaignRunner resumedDrop = new(rules, loadedAfterDrop!);
+
+            unint.Execute("wait 16s", DeterministicRandom.Shared); // total 21s > 20s -> must expire on floor!
+            resumedDrop.Execute("wait 16s", DeterministicRandom.Shared);
+            Assert.Empty(unint.State.Features.FloorItems[0].Copy.Conditions);
+            Assert.Empty(resumedDrop.State.Features.FloorItems[0].Copy.Conditions);
+
+            // Reverse direction: take a lit torch from the floor into pack and verify expiry without save/reload!
+            CampaignRunner takeRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+            takeRun.Begin(DeterministicRandom.Shared);
+            takeRun.Execute("burn-party", DeterministicRandom.Shared);
+            takeRun.Execute("unequip 1 pitch_torch", DeterministicRandom.Shared);
+            takeRun.Execute("drop pitch_torch", DeterministicRandom.Shared);
+            takeRun.Execute("wait 5s", DeterministicRandom.Shared); // builds index with floor key
+            takeRun.Execute("take pitch_torch", DeterministicRandom.Shared); // moves lit torch back to pack!
+            takeRun.Execute("wait 16s", DeterministicRandom.Shared); // total 21s > 20s -> must expire in pack!
+            Assert.All(takeRun.State.Inventory.CopyCells.Concat(takeRun.State.Party[0].Pack.CopyCells).Where(c => c is not null), c => Assert.Empty(c!.Conditions));
+        }
+
+        // 7) R11996-7 reversed slot order: when slot_1 (left_hand) is covered and slot_2 (belt_pouch) is exposed, ONLY belt_pouch catches fire!
+        using TempModules scratchRev = new();
+        WriteExposureFixture(scratchRev);
+        scratchRev.Manifest("rev-rules", """
+            {
+              "format": 1,
+              "id": "rev-rules",
+              "kind": "extension",
+              "version": "0.1.0",
+              "title": "Reversed Slot Rules",
+              "requires": [{ "id": "exp-rules", "version": "^0.1.0" }],
+              "provenance": "Test."
+            }
+            """);
+        scratchRev.Write(Path.Combine("rev-rules", "rev.json"), """
+            [
+              { "type": "slot", "id": "covered_hand", "name": "Covered Hand", "kinds": ["wand"], "count": 1 },
+              { "type": "slot", "id": "exposed_belt", "name": "Exposed Belt", "kinds": ["wand"], "count": 1, "exposed": true },
+              { "type": "item", "id": "tinder_wand", "name": "Tinder Wand", "kind": "wand", "tags": ["torch_fuel"], "weight": 1, "cost": 1, "currency": "exp-rules:gold" }
+            ]
+            """);
+        scratchRev.Manifest("rev-camp", """
+            {
+              "format": 1,
+              "id": "rev-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Reversed Slot Camp",
+              "requires": [
+                { "id": "exp-rules", "version": "^0.1.0" },
+                { "id": "rev-rules", "version": "^0.1.0" },
+                { "id": "tiny-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": { "files": ["scripts/rev.ts"] }
+            }
+            """);
+        scratchRev.Write(Path.Combine("rev-camp", "world.json"), """
+            [
+              {
+                "type": "area",
+                "id": "room",
+                "name": "Room",
+                "clock": { "mode": "real_time" },
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Delver",
+                  "levels": [{ "class": "exp-rules:delver", "gain": 20 }],
+                  "attributes": { "str": 12 },
+                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "equipment": ["rev-rules:tinder_wand", "rev-rules:tinder_wand"],
+                  "pack": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "rev",
+                "name": "Reversed",
+                "start": { "area": "room", "entry": "start" },
+                "party": { "min": 1, "max": 1 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+        scratchRev.Write(Path.Combine("rev-camp", "scripts", "rev.ts"), """
+            command("burn-party", () => {
+              op({ op: "deliver_stimulus", stimulus: "exp-rules:fire", target: "party:0", amount: 2 });
+            });
+            command("probe-wands", () => {
+              const p = slice("party")[0];
+              if (!p) return;
+              const wands = p.equipment.filter(i => i.local_id === "tinder_wand");
+              const res = wands.map(w => w.slot + ":" + systemic_conditions(w.place).map(c => c.id).join(",")).join("|");
+              say("wands=" + res);
+            }, { costs_time: false });
+            """);
+        Validate(scratchRev.Root, Path.Combine(scratchRev.Root, "exp-rules"), Path.Combine(scratchRev.Root, "rev-rules"));
+        using (StringWriter valRev = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", Path.Combine(scratchRev.Root, "rev-camp"), "--json"], valRev, scratchRev.Root, TalesDomains.Default) == TalesCli.Ok, valRev.ToString());
+        }
+
+        ModuleSet revSet = ModuleLoader.Load(Path.Combine(scratchRev.Root, "rev-camp"), [scratchRev.Root], domains: TalesDomains.Default);
+        Assert.True(revSet.IsValid, string.Join(Environment.NewLine, revSet.Diagnostics));
+        CampaignRunner revRunner = new(revSet.Rules!, CampaignRunner.NewState(revSet.Rules!, revSet.Rules!.OfType(DefinitionTypes.Campaign).Single(), CampaignRunner.StartingParty(revSet.Rules!, revSet.Rules!.OfType(DefinitionTypes.Campaign).Single())!, seed: 1));
+        revRunner.Begin(DeterministicRandom.Shared);
+        revRunner.Execute("burn-party", DeterministicRandom.Shared);
+        string revProbe = string.Join("\n", revRunner.Execute("probe-wands", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("wands=covered_hand:|exposed_belt:exp-rules:lit", revProbe, StringComparison.Ordinal);
     }
 
     private static void SeedFourNestedPouchesInChest(CampaignRunner runner, RuleSet rules)

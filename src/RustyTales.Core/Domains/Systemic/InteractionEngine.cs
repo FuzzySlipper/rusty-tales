@@ -1431,8 +1431,9 @@ public static class InteractionEngine
                 }
 
                 decimal amount = aEl.GetDecimal();
+                HashSet<string>? expandedContentsHolders = to == "contents" ? new HashSet<string>(StringComparer.Ordinal) : null;
                 List<EntityPlace> stimRecipients = to == "contents"
-                    ? StimulusEngine.ResolveEmissionTargets(runner, target, "contents", null, stim, amount, nowMs, dice, facts)
+                    ? StimulusEngine.ResolveEmissionTargets(runner, target, "contents", null, stim, amount, nowMs, dice, facts, expandedContentsHolders)
                     : recipients;
                 HashSet<string> batchVisited = new(StringComparer.Ordinal);
                 foreach (EntityPlace rec in stimRecipients)
@@ -1449,7 +1450,7 @@ public static class InteractionEngine
                         facts,
                         applyCreatureTrackDamage: true,
                         batchVisited,
-                        skipExternalContainerProp: to == "contents");
+                        expandedContentsHolders);
                 }
 
                 break;
@@ -1557,6 +1558,7 @@ public static class InteractionEngine
 
                 target.ObjectState.Contents ??= [];
                 target.ObjectState.Contents.Add(copy);
+                target.CommitObjectState?.Invoke();
                 int newIdx = target.ObjectState.Contents.Count - 1;
                 EntityPlace newPlace = EntityPlace.ObjectItem(target.Place.AreaId!, target.Place.TargetId!, newIdx);
                 ConsumeItemAtPlace(runner, subject.Place, index);
@@ -1590,6 +1592,7 @@ public static class InteractionEngine
 
                 ItemCopy taken = contents[takeIdx];
                 contents.RemoveAt(takeIdx);
+                target.CommitObjectState?.Invoke();
                 int cell = runner.State.Inventory.Add(taken);
                 // Shifting surviving container entries (indices > takeIdx) invalidates cached EntityPlace indices.
                 index.MarkDirty();
@@ -1610,13 +1613,14 @@ public static class InteractionEngine
                 foreach (EntityPlace rec in recipients)
                 {
                     ResolvedEntity? holder = StimulusEngine.Resolve(runner, rec);
-                    if (holder?.ObjectState is WorldObjectState os)
-                    {
-                        os.Values[k] = vText;
-                    }
-                    else if (holder?.ItemCopy is not null && holder.UpdateItemCopy is not null)
+                    if (holder?.ItemCopy is not null && holder.UpdateItemCopy is not null)
                     {
                         holder.UpdateItemCopy(copy => ApplyItemState(copy, k, vEl));
+                    }
+                    else if (holder?.ObjectState is WorldObjectState os)
+                    {
+                        os.Values[k] = vText;
+                        holder.CommitObjectState?.Invoke();
                     }
                 }
 
@@ -1722,9 +1726,10 @@ public static class InteractionEngine
 
                 foreach (EntityPlace rec in recipients)
                 {
-                    if (StimulusEngine.Resolve(runner, rec)?.ObjectState is WorldObjectState os)
+                    if (StimulusEngine.Resolve(runner, rec) is ResolvedEntity holder && holder.ObjectState is WorldObjectState os)
                     {
                         os.Locked = lEl.GetBoolean();
+                        holder.CommitObjectState?.Invoke();
                     }
                 }
 

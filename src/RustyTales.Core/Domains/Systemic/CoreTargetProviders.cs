@@ -673,6 +673,29 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                     }
                 }
 
+                static bool HasPersistedObjectState(WorldObjectState s) =>
+                    s.ActiveConditions.Count > 0
+                    || !string.IsNullOrWhiteSpace(s.TransformedTo)
+                    || s.Values.Count > 0
+                    || s.Locked.HasValue
+                    || s.Lit.HasValue
+                    || s.Contents is { Count: > 0 }
+                    || s.X.HasValue
+                    || s.Y.HasValue
+                    || s.Removed;
+
+                void CommitDynState()
+                {
+                    if (HasPersistedObjectState(dynObjState))
+                    {
+                        state.Features.ObjectStates[dynStateKey] = dynObjState;
+                    }
+                    else
+                    {
+                        state.Features.ObjectStates.Remove(dynStateKey);
+                    }
+                }
+
                 ResolvedEntity dynResolved = new()
                 {
                     Place = parsed,
@@ -688,21 +711,12 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                     AreaId = area.QualifiedId,
                     X = dyn.X,
                     Y = dyn.Y,
-                    CommitConditions = updated =>
-                    {
-                        if (updated.Count > 0 || !string.IsNullOrWhiteSpace(dynObjState.TransformedTo))
-                        {
-                            state.Features.ObjectStates[dynStateKey] = dynObjState;
-                        }
-                        else
-                        {
-                            state.Features.ObjectStates.Remove(dynStateKey);
-                        }
-                    },
+                    CommitObjectState = CommitDynState,
+                    CommitConditions = _ => CommitDynState(),
                     TransformInto = targetId =>
                     {
                         dynObjState.TransformedTo = targetId;
-                        state.Features.ObjectStates[dynStateKey] = dynObjState;
+                        CommitDynState();
                         return true;
                     },
                 };
@@ -813,7 +827,6 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                 LocalId = leaf.Item.Id,
                 Definition = leaf.Item,
                 ItemCopy = leaf,
-                ObjectState = objState,
                 Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
                 Conditions = leaf.CopyConditionSet(),
                 AreaId = area.QualifiedId,
