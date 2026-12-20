@@ -237,7 +237,9 @@ public static class CharacterImport
                 inner.Character.StoryFlags[fk] = fv;
             }
 
-            return new LegacyCharacterImportResult(inner.Character, storyFlags, log, problems);
+            // R12007-12: Return the merged story_flags from both the outer wrapper and wrapped canonical character.
+            Dictionary<string, Value> mergedStoryFlags = new(inner.Character.StoryFlags, StringComparer.Ordinal);
+            return new LegacyCharacterImportResult(inner.Character, mergedStoryFlags, log, problems);
         }
         catch (JsonException ex)
         {
@@ -1050,8 +1052,30 @@ public static class CharacterImport
             return;
         }
 
+        int eqIndex = 0;
         foreach (JsonElement entry in equipment.EnumerateArray())
         {
+            // R12007-14: Preserve full item copy state, owner, conditions, inscribed spells, and container contents when valid.
+            bool readError = false;
+            ItemCopy? canonicalCopy = CharacterFile.ReadItemCopy(
+                entry,
+                $"$.equipment[{eqIndex}]",
+                rules,
+                (_, _) => readError = true,
+                (_, _) => readError = true);
+            eqIndex++;
+            if (canonicalCopy is not null && !readError)
+            {
+                if (CharacterRules.EquipmentProblem(rules, character, canonicalCopy.Item) is string refusedCanonical)
+                {
+                    log.Add($"Dropped item '{canonicalCopy.Item.Name}' ({refusedCanonical}).");
+                    continue;
+                }
+
+                character.Equipment.Add(canonicalCopy);
+                continue;
+            }
+
             string? raw = null;
             if (entry.ValueKind == JsonValueKind.String)
             {
@@ -1387,10 +1411,28 @@ public static class CharacterImport
 
         if (root.TryGetProperty("pack", out JsonElement packEl) && packEl.ValueKind == JsonValueKind.Array)
         {
+            int cell = 0;
             foreach (JsonElement itemEl in packEl.EnumerateArray())
             {
                 if (itemEl.ValueKind == JsonValueKind.Null)
                 {
+                    cell++;
+                    continue;
+                }
+
+                // R12007-14: Use CharacterFile.ReadItemCopy first so charges, state, owner, conditions,
+                // inscribed spells, and nested container contents survive intact; fall back to local-ID remapping.
+                bool readError = false;
+                ItemCopy? canonicalCopy = CharacterFile.ReadItemCopy(
+                    itemEl,
+                    $"$.pack[{cell}]",
+                    rules,
+                    (_, _) => readError = true,
+                    (_, _) => readError = true);
+                if (canonicalCopy is not null && !readError)
+                {
+                    character.Pack.Put(cell, canonicalCopy);
+                    cell++;
                     continue;
                 }
 
@@ -1399,18 +1441,26 @@ public static class CharacterImport
                     : (itemEl.ValueKind == JsonValueKind.Object && itemEl.TryGetProperty("item", out JsonElement idEl) ? idEl.GetString() : null);
                 if (string.IsNullOrWhiteSpace(rawItem))
                 {
+                    cell++;
                     continue;
                 }
 
                 Definition? item = ResolveOptional(rules, DefinitionTypes.Item, rawItem, "pack item", log);
                 if (item is not null)
                 {
-                    character.Pack.Add(ItemCopy.Default(item));
+                    ItemCopy copy = itemEl.ValueKind == JsonValueKind.Object
+                        && itemEl.TryGetProperty("state", out JsonElement stEl)
+                        && stEl.ValueKind == JsonValueKind.Object
+                        ? ItemStates.Read(item, stEl.EnumerateObject().Select(p => new KeyValuePair<string, JsonElement>(p.Name, p.Value)), $"$.pack[{cell}].state", (_, msg) => log.Add($"Pack item '{item.Name}': {msg}"))
+                        : ItemCopy.Default(item);
+                    character.Pack.Put(cell, copy);
                 }
                 else
                 {
                     log.Add($"Dropped unknown pack item '{rawItem}'.");
                 }
+
+                cell++;
             }
         }
 

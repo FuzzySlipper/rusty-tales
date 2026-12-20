@@ -190,6 +190,16 @@ internal static partial class SessionProjection
                     ["scores"] = new JsonObject(draft.Select(entry => KeyValuePair.Create(entry.Key, (JsonNode?)JsonValue.Create((double)entry.Value)))),
                 }
                 : null;
+            projection["creationMetadata"] = session.LastCreationMetadata is CreationStageMetadata meta
+                && (meta.BonusBudget is not null || meta.PoolBudgets.Count > 0 || meta.StageChoices.Count > 0)
+                ? new JsonObject
+                {
+                    ["bonusBudget"] = meta.BonusBudget is decimal bb ? (double)bb : null,
+                    ["bonusCap"] = meta.BonusCap,
+                    ["poolBudgets"] = new JsonObject(meta.PoolBudgets.Select(entry => KeyValuePair.Create(entry.Key, (JsonNode?)JsonValue.Create((double)entry.Value)))),
+                    ["choices"] = new JsonObject(meta.StageChoices.Select(entry => KeyValuePair.Create(entry.Key, entry.Value?.DeepClone()))),
+                }
+                : null;
             projection["items"] = ItemChoices(rules);
             projection["portraits"] = new JsonArray(rules.OfType(DefinitionTypes.Asset)
                 .Where(asset => asset.Json.TryGetProperty("tags", out JsonElement tags) && tags.EnumerateArray().Any(tag => tag.GetString() == "portrait"))

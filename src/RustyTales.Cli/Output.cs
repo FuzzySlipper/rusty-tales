@@ -1292,11 +1292,33 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
     }
 
     /// <summary>Rule problems that stop a command, such as a class requirement the character misses.</summary>
-    public int Problems(IReadOnlyList<ModuleDiagnostic> problems)
+    public int Problems(IReadOnlyList<ModuleDiagnostic> problems, CreationStageMetadata? creationMetadata = null)
     {
         if (json)
         {
-            WriteJson(new { ok = false, diagnostics = problems.Select(ToJson) });
+            bool hasCreationMeta = creationMetadata is not null
+                && (creationMetadata.BonusBudget is not null
+                    || creationMetadata.PoolBudgets.Count > 0
+                    || creationMetadata.StageChoices.Count > 0);
+            if (hasCreationMeta)
+            {
+                WriteJson(new
+                {
+                    ok = false,
+                    diagnostics = problems.Select(ToJson),
+                    creation_metadata = new
+                    {
+                        bonus_budget = creationMetadata!.BonusBudget,
+                        bonus_cap = creationMetadata.BonusCap,
+                        pool_budgets = creationMetadata.PoolBudgets,
+                        choices = creationMetadata.StageChoices,
+                    },
+                });
+            }
+            else
+            {
+                WriteJson(new { ok = false, diagnostics = problems.Select(ToJson) });
+            }
         }
         else
         {

@@ -397,6 +397,8 @@ public static partial class CharacterRules
             }
         }
 
+        // R12007-1: Export the effective remaining bonus budget after auto-spend and manual allocations.
+        resolvedBudget = remaining;
         return problems.Count == 0;
     }
 
@@ -581,6 +583,20 @@ public static partial class CharacterRules
 
         if (allocations is null || allocations.Count == 0)
         {
+            // R12007-1: Even with zero allocations, reflect unspent alias transfers in exported effective pool budgets.
+            foreach (EvaluatedSkillPool pool in orderedPools)
+            {
+                if (pool.AliasPool is not null && pools.TryGetValue(pool.AliasPool, out EvaluatedSkillPool? targetPool))
+                {
+                    targetPool.Budget = checked(targetPool.Budget + pool.Budget);
+                }
+            }
+
+            foreach (EvaluatedSkillPool pool in orderedPools)
+            {
+                observedPoolBudgets[pool.Id] = pool.Budget;
+            }
+
             return true;
         }
 
@@ -617,6 +633,11 @@ public static partial class CharacterRules
                     targetPool.Budget = checked(targetPool.Budget + unspent);
                 }
             }
+        }
+
+        foreach (EvaluatedSkillPool pool in orderedPools)
+        {
+            observedPoolBudgets[pool.Id] = pool.Budget;
         }
 
         foreach (string poolId in validationOrder)
@@ -700,6 +721,11 @@ public static partial class CharacterRules
             }
         }
 
+        foreach (EvaluatedSkillPool pool in orderedPools)
+        {
+            observedPoolBudgets[pool.Id] = Math.Max(0m, pool.Budget - pool.Spent);
+        }
+
         return true;
     }
 
@@ -743,8 +769,11 @@ public static partial class CharacterRules
         string? explicitPortrait,
         DomainContext? hookContext,
         Dictionary<string, JsonNode?> stageChoices,
+        out bool kitGrantedEquipment,
         List<ModuleDiagnostic> problems)
     {
+        int equipmentBefore = character.Equipment.Count;
+        kitGrantedEquipment = false;
         List<SpellPickSlot> pickSlots = [];
         if (creation.Json.TryGetProperty("starting_kits", out JsonElement kitsEl) && kitsEl.ValueKind == JsonValueKind.Array)
         {
@@ -864,25 +893,7 @@ public static partial class CharacterRules
             }
         }
 
-        // R12007-1: Apply caller-supplied equipment picks after creation.step("kits") has inspected/validated them.
-        if (equipmentPicks is not null && equipmentPicks.Count > 0)
-        {
-            int beforeEq = problems.Count;
-            foreach (string rawPick in equipmentPicks)
-            {
-                if (Find(rules, DefinitionTypes.Item, rawPick, "equipment", problems) is not Definition item)
-                {
-                    continue;
-                }
-
-                TryAddLegalEquipment(rules, character, item, "character.equipment", problems);
-            }
-
-            if (problems.Count > beforeEq)
-            {
-                return false;
-            }
-        }
+        kitGrantedEquipment = character.Equipment.Count > equipmentBefore;
 
         // R12007-8: Require a matching spell-pick slot AND class spell legality for every starting spell pick.
         if (spellPicks is not null && spellPicks.Count > 0)
@@ -930,6 +941,27 @@ public static partial class CharacterRules
         }
 
         return problems.Count == 0;
+    }
+
+    private static bool ApplyEquipmentPicks(RuleSet rules, Character character, IReadOnlyList<string> equipmentPicks, bool appendToExisting, List<ModuleDiagnostic> problems)
+    {
+        if (!appendToExisting)
+        {
+            return SetEquipment(rules, character, equipmentPicks, problems);
+        }
+
+        int beforeEq = problems.Count;
+        foreach (string rawPick in equipmentPicks)
+        {
+            if (Find(rules, DefinitionTypes.Item, rawPick, "equipment", problems) is not Definition item)
+            {
+                continue;
+            }
+
+            TryAddLegalEquipment(rules, character, item, "character.equipment", problems);
+        }
+
+        return problems.Count == beforeEq;
     }
 
     private static bool TryAddLegalEquipment(RuleSet rules, Character character, Definition item, string ruleCode, List<ModuleDiagnostic> problems)
@@ -1042,18 +1074,20 @@ public static partial class CharacterRules
                 return false;
             }
 
-            if (root.TryGetProperty("error", out JsonElement errEl) && errEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(errEl.GetString()))
-            {
-                problems.Add(new ModuleDiagnostic("character.creation-hook", errEl.GetString()!));
-                return false;
-            }
-
+            // R12007-1: Capture hook-published `choices` BEFORE checking `error`, so callers receive
+            // choice metadata even when the hook refuses pending an item/option selection.
             JsonNode? parsedChoices = root.TryGetProperty("choices", out JsonElement choicesEl) && choicesEl.ValueKind != JsonValueKind.Null
                 ? JsonNode.Parse(choicesEl.GetRawText())
                 : null;
             if (parsedChoices is not null)
             {
                 stageChoices[stage] = parsedChoices;
+            }
+
+            if (root.TryGetProperty("error", out JsonElement errEl) && errEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(errEl.GetString()))
+            {
+                problems.Add(new ModuleDiagnostic("character.creation-hook", errEl.GetString()!));
+                return false;
             }
 
             directive = new CreationStepDirective(

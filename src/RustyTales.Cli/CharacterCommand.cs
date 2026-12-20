@@ -294,7 +294,7 @@ internal static class CharacterCommand
             || (parsed.Single("--palette") is string palette && !CharacterFigure.SetPalette(character, Choices(palette), clear: false, problems))
             || (parsed.Single("--spells") is string spells && !CharacterRules.SetSpells(set.Rules, character, List(spells), problems)))
         {
-            return output.Problems(problems);
+            return output.Problems(problems, creationMeta);
         }
 
         string? outPath = parsed.Single("--out") is string target ? Path.GetFullPath(target, workingDirectory) : null;

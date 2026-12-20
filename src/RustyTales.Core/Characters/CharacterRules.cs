@@ -177,8 +177,18 @@ public static partial class CharacterRules
         Dictionary<string, string> resolvedTraits = new(StringComparer.Ordinal);
         Dictionary<string, decimal> traitStatModifiers = new(StringComparer.Ordinal);
         HashSet<string> traitTags = new(StringComparer.Ordinal);
+
+        CreationStageMetadata BuildMetadata(IReadOnlyDictionary<string, decimal> curScores) => new(
+            new Dictionary<string, decimal>(curScores, StringComparer.Ordinal),
+            new Dictionary<string, string>(resolvedTraits, StringComparer.Ordinal),
+            observedBonusBudget,
+            observedBonusCap,
+            new Dictionary<string, decimal>(observedPoolBudgets, StringComparer.Ordinal),
+            stageChoices);
+
         if (!ResolveCreationTraits(rules, creation, request, race, characterClass, scores, resolvedTraits, traitStatModifiers, traitTags, hookContext, stageChoices, problems))
         {
+            metadata = BuildMetadata(scores);
             return null;
         }
 
@@ -198,6 +208,7 @@ public static partial class CharacterRules
         // Stage 2: creation.step("attributes") + race limits.
         if (!RunCreationStepHook(rules, hookContext, "attributes", creation, request.Name, race, characterClass, resolvedTraits, scores, null, null, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, request.EquipmentPicks, null, stageChoices, out CreationStepDirective? attrDirective, problems))
         {
+            metadata = BuildMetadata(scores);
             return null;
         }
 
@@ -211,12 +222,14 @@ public static partial class CharacterRules
         // Stage 3: Bonus attribute points (rolled budget, optional class auto-spend, manual allocation, cap & race limits) + creation.step("bonus").
         if (!ApplyBonusPointsStage(rules, creation, request, race, classes, scores, resolvedTraits, evaluator, hookContext, stageChoices, out observedBonusBudget, out observedBonusCap, problems))
         {
+            metadata = BuildMetadata(scores);
             return null;
         }
 
         // Stage 4: creation.step("class") + race/class & class attribute requirement checks.
         if (!RunCreationStepHook(rules, hookContext, "class", creation, request.Name, race, characterClass, resolvedTraits, scores, observedBonusBudget, observedBonusCap, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, request.EquipmentPicks, null, stageChoices, out CreationStepDirective? classDirective, problems))
         {
+            metadata = BuildMetadata(scores);
             return null;
         }
 
@@ -242,6 +255,7 @@ public static partial class CharacterRules
 
         if (problems.Count > 0)
         {
+            metadata = BuildMetadata(scores);
             return null;
         }
 
@@ -322,39 +336,50 @@ public static partial class CharacterRules
                 character.Balances[currency] = amount;
             }
 
-            if (!ApplyStartingKitsAndSpellPicks(rules, creation, character, classes, request.SpellPicks, request.EquipmentPicks, request.Portrait, hookContext, stageChoices, problems))
+            if (!ApplyStartingKitsAndSpellPicks(rules, creation, character, classes, request.SpellPicks, request.EquipmentPicks, request.Portrait, hookContext, stageChoices, out bool kitGrantedEquipment, problems))
             {
+                metadata = BuildMetadata(character.Attributes);
                 return null;
             }
 
             if (request.Lifepath is string lifepath
                 && !RunLifepath(rules, character, lifepath, request.Careers, request.SkillTables, request.Benefits, request.Terms, dice, problems))
             {
+                metadata = BuildMetadata(character.Attributes);
                 return null;
+            }
+
+            // R12007-13: Apply caller --equipment picks after lifepath so existing lifepath --equipment
+            // replaces benefit equipment as before, while kit/hook-equipped characters append validated picks.
+            if (request.EquipmentPicks is not null && request.EquipmentPicks.Count > 0)
+            {
+                if (!ApplyEquipmentPicks(rules, character, request.EquipmentPicks, appendToExisting: kitGrantedEquipment, problems))
+                {
+                    metadata = BuildMetadata(character.Attributes);
+                    return null;
+                }
             }
 
             if (!RunCreationFinalizeHook(rules, creation, character, hookContext, problems))
             {
+                metadata = BuildMetadata(character.Attributes);
                 return null;
             }
 
-            metadata = new CreationStageMetadata(
-                new Dictionary<string, decimal>(character.Attributes, StringComparer.Ordinal),
-                new Dictionary<string, string>(character.Traits, StringComparer.Ordinal),
-                observedBonusBudget,
-                observedBonusCap,
-                new Dictionary<string, decimal>(observedPoolBudgets, StringComparer.Ordinal),
-                stageChoices);
+            metadata = BuildMetadata(character.Attributes);
         }
         catch (RuleFailure failure)
         {
             problems.Add(failure.Diagnostic);
+            metadata ??= BuildMetadata(character.Attributes);
         }
         catch (OverflowException)
         {
             problems.Add(new ModuleDiagnostic("character.skill-points", "The staged skill budgets or values are too large to calculate safely."));
+            metadata ??= BuildMetadata(character.Attributes);
         }
 
+        metadata ??= BuildMetadata(character.Attributes);
         return problems.Count > 0 ? null : character;
     }
 

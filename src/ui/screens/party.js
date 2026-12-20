@@ -490,6 +490,10 @@ export function createParty(send, rerender) {
                 element('span', { class: 'gb-muted' }, ` · ${[entry.race, entry.classText].filter(Boolean).join(' ')}`)),
               ...(entry.originCampaign ? [element('div', { class: 'gb-muted gb-stable-origin' }, `Last in ${entry.originCampaign}`)] : [])),
             element('div', { class: 'gb-badge-row' },
+              button(entry.active ? 'Reserve' : 'Set active', () => send({ action: 'stable-set-active', id: entry.id, active: !entry.active }), {
+                class: 'gb-btn-xs',
+                'data-focus-key': `party:stable:active:${entry.id}`,
+              }),
               importBtn,
               button('Copy JSON', () => navigator.clipboard?.writeText(entry.json ?? ''), { class: 'gb-btn-xs' }),
               button('Remove', () => send({ action: 'stable-remove', id: entry.id }), { class: 'gb-btn-xs' })));

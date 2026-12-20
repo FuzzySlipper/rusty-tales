@@ -1454,6 +1454,8 @@ internal sealed class GameSession(ModuleLibrary library)
         _draftScores = null;
         NewGameOptionValues.Clear();
         Party.Clear();
+        _pendingReserves.Clear();
+        LastCreationMetadata = null;
         if (CampaignRunner.StartingParty(set.Rules!, Campaign) is List<Character> fixedParty)
         {
             Party.AddRange(fixedParty);
@@ -1517,6 +1519,8 @@ internal sealed class GameSession(ModuleLibrary library)
         };
 
         Party.Clear();
+        _pendingReserves.Clear();
+        LastCreationMetadata = null;
         if (!usePartyForge)
         {
             if (CampaignRunner.StartingParty(rules, campaign) is List<Character> fixedParty)
@@ -1560,6 +1564,8 @@ internal sealed class GameSession(ModuleLibrary library)
         Runner?.DisposeSpatial();
         Runner = null;
         Party.Clear();
+        _pendingReserves.Clear();
+        LastCreationMetadata = null;
         if (CampaignRunner.StartingParty(Rules, Campaign) is List<Character> fixedParty)
         {
             Party.AddRange(fixedParty);
@@ -1631,6 +1637,9 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <param name="priority">Attribute priority supplied by an authored array or arranged-roll method, when selected.</param>
     private readonly List<Character> _pendingReserves = [];
 
+    /// <summary>Stage-by-stage hook-published creation choices and effective budgets from the most recent Roll attempt (R12007-1).</summary>
+    public CreationStageMetadata? LastCreationMetadata { get; private set; }
+
     public void Roll(IEngineContext engine, string name, string? race, string? characterClass, string? portrait = null, IReadOnlyList<string>? features = null, IReadOnlyList<string>? boosts = null, IReadOnlyList<SkillAllocation>? skillPoints = null, string? creation = null, string? lifepath = null, IReadOnlyList<string>? careers = null, IReadOnlyList<string>? skillTables = null, IReadOnlyList<string>? benefits = null, int terms = 0, IReadOnlyDictionary<string, decimal>? attributes = null, IReadOnlyList<string>? priority = null, IReadOnlyDictionary<string, string>? traits = null)
     {
         Notes.Clear();
@@ -1652,7 +1661,8 @@ internal sealed class GameSession(ModuleLibrary library)
         int roll = ++_rolls;
         using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(Seed, $"{CharacterScope}.{roll}");
         DiceRoller dice = new(DeterministicRandom.Shared, stream);
-        Character? character = CharacterRules.Create(rules, Character.StampsOf(Set!), new CreationRequest(name, characterClass, race, Creation: creation, Attributes: attributes, Priority: priority, SkillPoints: skillPoints, Features: features, Boosts: boosts, Lifepath: lifepath, Careers: careers, SkillTables: skillTables, Benefits: benefits, Terms: terms, Traits: traits), dice, problems);
+        Character? character = CharacterRules.CreateWithMetadata(rules, Character.StampsOf(Set!), new CreationRequest(name, characterClass, race, Creation: creation, Attributes: attributes, Priority: priority, SkillPoints: skillPoints, Features: features, Boosts: boosts, Lifepath: lifepath, Careers: careers, SkillTables: skillTables, Benefits: benefits, Terms: terms, Traits: traits), dice, problems, out CreationStageMetadata? creationMeta);
+        LastCreationMetadata = creationMeta;
         if (character is null)
         {
             Notes.AddRange(problems.Select(problem => problem.Message));
@@ -1671,6 +1681,28 @@ internal sealed class GameSession(ModuleLibrary library)
         string kind = string.Join(" ", new[] { character.Race?.Name, character.Class?.Name }.Where(part => part is not null));
         Notes.Add($"Rolled {character.Name}{(kind.Length > 0 ? $", a {kind}" : "")} (seed {Seed}, roll {roll}).");
         RollDraftScores(creation, silent: true);
+    }
+
+    /// <summary>Durably marks a stable character entry active or inactive and persists to the character stable (R12007-10).</summary>
+    public void SetStableActive(IEngineContext engine, string stableId, bool active)
+    {
+        Notes.Clear();
+        int maxActive = Campaign is not null ? PartyDomain.SizeOf(Campaign).Max : CharacterRoster.DefaultMaxActive;
+        if (maxActive <= 0)
+        {
+            maxActive = CharacterRoster.DefaultMaxActive;
+        }
+
+        if (!CharacterRoster.TrySetActive(Stable, stableId, active, out StableEntry? updated, out string? error, maxActive))
+        {
+            Notes.Add(error!);
+            return;
+        }
+
+        CharacterStable.Save(engine, this);
+        Notes.Add(active
+            ? $"Marked {updated!.Name} active in the character roster."
+            : $"Moved {updated!.Name} to roster reserve.");
     }
 
     /// <summary>Loads the persisted active roster selection into the starting party and puts remaining compatible stable entries into reserves (R12007-2).</summary>
@@ -1936,6 +1968,8 @@ internal sealed class GameSession(ModuleLibrary library)
         int existingIndex = Stable.FindIndex(item => item.Id == entry.Id);
         if (existingIndex >= 0)
         {
+            // R12007-10: Preserve the persisted active roster selection across in-game edits/upserts.
+            entry = entry with { Active = Stable[existingIndex].Active };
             Stable[existingIndex] = entry;
         }
         else
@@ -2757,6 +2791,8 @@ internal sealed class GameSession(ModuleLibrary library)
                 Seed = ulong.Parse(campaign.GetProperty("seed").GetString()!, System.Globalization.CultureInfo.InvariantCulture);
                 Runner = null;
                 Party.Clear();
+                _pendingReserves.Clear();
+                LastCreationMetadata = null;
                 int index = 0;
                 foreach (JsonElement character in view.GetProperty("party").EnumerateArray())
                 {
@@ -2912,6 +2948,8 @@ internal sealed class GameSession(ModuleLibrary library)
         Campaign = null;
         NewGameOptionValues.Clear();
         Party.Clear();
+        _pendingReserves.Clear();
+        LastCreationMetadata = null;
         Log.Clear();
         TableChat.Clear();
         _sounds.Clear();

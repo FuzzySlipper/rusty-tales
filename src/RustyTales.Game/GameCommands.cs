@@ -596,6 +596,9 @@ internal static class GameCommands
                 case "stable-load-active":
                     session.LoadActiveRoster();
                     break;
+                case "stable-set-active":
+                    session.SetStableActive(engine, Text(payload, "id"), payload.TryGetProperty("active", out JsonElement activeEl) && activeEl.ValueKind == JsonValueKind.True);
+                    break;
                 case "stable-import-json":
                     session.ImportCharacterJson(engine, Text(payload, "json"));
                     break;

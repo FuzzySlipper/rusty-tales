@@ -138,6 +138,8 @@ public sealed class CharacterCreationTraitsAndRosterTests
                 "equip_when": "self.trait.gender == \"female\""
               },
               { "type": "item", "id": "ration", "name": "Travel Ration", "kind": "consumable", "cost": 5, "currency": "gp", "weight": 0.5 },
+              { "type": "item", "id": "wand", "name": "Charged Wand", "kind": "misc", "cost": 20, "currency": "gp", "weight": 0.5, "charges": 5, "max_charges": 5, "use": { "target": "ally", "operations": [ { "op": "heal", "track": "hp", "amount": "5" } ] } },
+              { "type": "item", "id": "satchel", "name": "Field Satchel", "kind": "misc", "cost": 10, "currency": "gp", "weight": 1, "container": { "spaces": 4 } },
               {
                 "type": "character-creation",
                 "id": "w7_creation",
@@ -293,7 +295,10 @@ public sealed class CharacterCreationTraitsAndRosterTests
                     });
                 }
                 if (q.stage === "class" && q.class_id === "cc-rules:valkyrie" && draft.traits["gender"] !== "female") {
-                    return JSON.stringify({ error: "Valkyrie requires gender=female." });
+                    return JSON.stringify({
+                        choices: { required_gender: "female" },
+                        error: "Valkyrie requires gender=female.",
+                    });
                 }
                 if (q.stage === "skills" && q.class_id === "cc-rules:fighter") {
                     return JSON.stringify({
@@ -304,7 +309,10 @@ public sealed class CharacterCreationTraitsAndRosterTests
                 if (q.stage === "kits") {
                     const picks = draft.equipment_picks ?? [];
                     if (q.class_id === "cc-rules:fighter" && picks.indexOf("cc-rules:ration") >= 0) {
-                        return JSON.stringify({ error: "Fighter starting equipment picks cannot choose ration." });
+                        return JSON.stringify({
+                            choices: { kit_ready: false, allowed_picks: ["cc-rules:spear"] },
+                            error: "Fighter starting equipment picks cannot choose ration.",
+                        });
                     }
                     return JSON.stringify({
                         choices: { kit_ready: true, received_picks: picks },
@@ -376,6 +384,29 @@ public sealed class CharacterCreationTraitsAndRosterTests
                         },
                         story_flags: {
                             nonexistent_flag: true,
+                        },
+                    });
+                }
+                if (q.format === "legacy-wrapped-flag" || q.format === "legacy-wrapped-bad-flag") {
+                    return JSON.stringify({
+                        character: {
+                            format: 1,
+                            name: q.format === "legacy-wrapped-flag" ? "WrappedOk" : "WrappedBad",
+                            race: "cc-rules:northfolk",
+                            creation: "cc-rules:w7_creation",
+                            traits: { gender: "male" },
+                            levels: [ { class: "cc-rules:fighter", gain: 28 } ],
+                            experience: 0,
+                            attributes: { str: 10, pie: 10, int: 10 },
+                            tracks: { hp: { current: 28, max: 28 } },
+                            balances: { gp: 10 },
+                            equipment: [],
+                            pack: [],
+                            spells: [],
+                            conditions: [],
+                            story_flags: q.format === "legacy-wrapped-flag"
+                                ? { imported_veteran: true }
+                                : { nonexistent_flag: true },
                         },
                     });
                 }
@@ -743,7 +774,35 @@ public sealed class CharacterCreationTraitsAndRosterTests
                 "--json",
             ], swBadEq, scratch.Root, TalesDomains.Default);
             Assert.NotEqual(TalesCli.Ok, badEqCode);
-            Assert.Contains("Fighter starting equipment picks cannot choose ration", swBadEq.ToString(), StringComparison.Ordinal);
+            string badEqJson = swBadEq.ToString();
+            Assert.Contains("Fighter starting equipment picks cannot choose ration", badEqJson, StringComparison.Ordinal);
+
+            // R12007-1: Failed staged creation STILL returns creation_metadata with stage choices and effective post-alias pool budgets!
+            using JsonDocument badDoc = JsonDocument.Parse(badEqJson);
+            JsonElement meta = badDoc.RootElement.GetProperty("creation_metadata");
+            Assert.Equal("cc-rules:spear", meta.GetProperty("choices").GetProperty("kits").GetProperty("allowed_picks")[0].GetString());
+            Assert.Equal(10m, meta.GetProperty("bonus_budget").GetDecimal());
+            Assert.Equal(5m, meta.GetProperty("pool_budgets").GetProperty("personal").GetDecimal());
+        }
+
+        // R12007-1: Valkyrie CLI creation exports POST-auto-spend remaining bonus_budget (5, not raw 10) and POST-alias pool_budgets.personal (5)!
+        using (StringWriter swValkMeta = new())
+        {
+            int valkCode = TalesCli.Run([
+                "character", "new",
+                "--module", campDir, "--modules", scratch.Root,
+                "--name", "FreyaMeta",
+                "--race", "northfolk",
+                "--class", "valkyrie",
+                "--trait", "gender=female",
+                "--spell-pick", "cc-rules:heal",
+                "--json",
+            ], swValkMeta, scratch.Root, TalesDomains.Default);
+            Assert.True(valkCode == TalesCli.Ok, swValkMeta.ToString());
+            using JsonDocument valkDoc = JsonDocument.Parse(swValkMeta.ToString());
+            JsonElement meta = valkDoc.RootElement.GetProperty("creation_metadata");
+            Assert.Equal(5m, meta.GetProperty("bonus_budget").GetDecimal());
+            Assert.Equal(5m, meta.GetProperty("pool_budgets").GetProperty("personal").GetDecimal());
         }
     }
 
@@ -1035,6 +1094,26 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Assert.Empty(liveSaveProblems);
         Assert.NotNull(reloadedLive);
         Assert.True(reloadedLive!.Variables["imported_veteran"].Boolean);
+
+        // 5. R12007-12: Live manage_roster import_legacy validates and applies story_flags inside the wrapped canonical `character` object too!
+        CampaignState wrappedState = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 10);
+        CampaignRunner wrappedRunner = new(rules, wrappedState);
+        wrappedRunner.Begin(DeterministicRandom.Shared);
+        Assert.False(wrappedState.Variables["imported_veteran"].Boolean);
+
+        List<PlayFact> wrappedBad = wrappedRunner.Execute($"roster-import-b64 legacy-wrapped-bad-flag {b64} reserve", DeterministicRandom.Shared);
+        Assert.Contains(wrappedBad.OfType<RefusedFact>(), r => r.Reason.Contains("Unknown campaign variable", StringComparison.Ordinal));
+        Assert.DoesNotContain(wrappedState.Roster, c => c.Name == "WrappedBad");
+        Assert.False(wrappedState.Variables["imported_veteran"].Boolean);
+
+        List<PlayFact> wrappedOk = wrappedRunner.Execute($"roster-import-b64 legacy-wrapped-flag {b64} active", DeterministicRandom.Shared);
+        Assert.DoesNotContain(wrappedOk, f => f is RefusedFact);
+        Assert.True(wrappedState.Variables["imported_veteran"].Boolean);
+        Assert.Contains(wrappedState.Party, c => c.Name == "WrappedOk");
+        List<ModuleDiagnostic> wrappedSaveProblems = [];
+        CampaignState? reloadedWrapped = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(wrappedState, set)), "wrapped_legacy.json", set, wrappedSaveProblems);
+        Assert.Empty(wrappedSaveProblems);
+        Assert.True(reloadedWrapped!.Variables["imported_veteran"].Boolean);
     }
 
     [Fact]
@@ -1045,69 +1124,355 @@ public sealed class CharacterCreationTraitsAndRosterTests
         List<string> containers = new[] { artDir, rulesDir, campDir }
             .Select(dir => EngineContentTests.Pack(dir, scratch))
             .ToList();
+        string persistenceRoot = Path.Combine(scratch.Root, "game-persist");
+        string? roster1Id = null;
+        string? roster2Id = null;
 
-        using EngineTestHost host = EngineTestHost.Create();
-        host.Call(engine =>
+        // Session 1: verify failure & success creationMetadata projection (R12007-1), roll with traits preserving kit portrait (R12007-4),
+        // and durably mark 2 of 4 roster entries active via GameCommands("stable-set-active") while preserving active on re-upsert (R12007-10).
+        using (EngineTestHost host1 = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = persistenceRoot }))
         {
-            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
-            GameSession session = new(library);
-            session.Refresh();
-            session.Open(Assert.Single(session.Campaigns).Bundle, seed: 1);
-            Assert.Equal(Screen.Party, session.Screen);
-            session.Party.Clear();
-
-            // R12007-4: Party screen projection exposes declared creation.traits!
-            JsonObject beforeRoll = SessionProjection.Build(session);
-            JsonArray? creationTraits = beforeRoll["creation"]?["traits"]?.AsArray();
-            Assert.NotNull(creationTraits);
-            Assert.Contains(creationTraits!, t => t?["id"]?.GetValue<string>() == "gender");
-
-            // Roll via GameCommands ("roll") with traits: { gender: "female" } and NO portrait -> succeeds AND preserves kit portrait!
-            using JsonDocument rollCmd = JsonDocument.Parse("""
-                {
-                  "action": "roll",
-                  "name": "FreyaGame",
-                  "race": "cc-rules:northfolk",
-                  "class": "cc-rules:valkyrie",
-                  "traits": { "gender": "female" }
-                }
-                """);
-            GameCommands.Run(session, engine, rollCmd.RootElement);
-            Assert.Single(session.Party);
-            Assert.Equal("female", session.Party[0].Traits["gender"]);
-            Assert.Equal("cc-art:portrait_valk", session.Party[0].Portrait?.QualifiedId);
-
-            // Party projection shows saved traits in character review!
-            JsonObject afterRoll = SessionProjection.Build(session);
-            Assert.Equal("female", afterRoll["party"]?[0]?["traits"]?["gender"]?.GetValue<string>());
-
-            // R12007-2: Mark persisted stable entries active/reserve, load active roster via GameCommands, and begin campaign!
-            session.Stable.Clear();
-            ModuleSet set = session.Set!;
-            RuleSet rules = set.Rules!;
-            for (int i = 1; i <= 4; i++)
+            host1.Call(engine =>
             {
-                List<ModuleDiagnostic> probs = [];
-                Character ch = CharacterRules.Create(
-                    rules,
-                    Character.StampsOf(set),
-                    new CreationRequest($"Roster{i}", "fighter", "northfolk", Traits: new Dictionary<string, string> { ["gender"] = "male" }),
-                    new DiceRoller(DeterministicRandom.Shared, (ulong)i, "test"),
-                    probs)!;
-                StableEntry entry = CharacterRoster.CreateEntry(set, ch, existing: session.Stable) with { Active = i <= 2 };
-                session.Stable.Add(entry);
-            }
+                ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+                GameSession session = new(library);
+                CharacterStable.Load(engine, session);
+                session.Refresh();
+                session.Open(Assert.Single(session.Campaigns).Bundle, seed: 1);
+                Assert.Equal(Screen.Party, session.Screen);
+                session.Party.Clear();
 
-            using JsonDocument loadCmd = JsonDocument.Parse("""{ "action": "stable-load-active" }""");
-            GameCommands.Run(session, engine, loadCmd.RootElement);
-            Assert.Equal(2, session.Party.Count);
-            Assert.Equal("Roster1", session.Party[0].Name);
-            Assert.Equal("Roster2", session.Party[1].Name);
+                // R12007-4: Party screen projection exposes declared creation.traits!
+                JsonObject beforeRoll = SessionProjection.Build(session);
+                JsonArray? creationTraits = beforeRoll["creation"]?["traits"]?.AsArray();
+                Assert.NotNull(creationTraits);
+                Assert.Contains(creationTraits!, t => t?["id"]?.GetValue<string>() == "gender");
 
-            session.Begin(engine);
-            Assert.Equal(Screen.Play, session.Screen);
-            Assert.Equal(2, session.Runner!.State.Party.Count);
-            Assert.Equal(2, session.Runner.State.Roster.Count);
-        });
+                // R12007-1: Failed roll (male Valkyrie) still publishes creationMetadata (post-auto-spend bonusBudget & class hook choices) in projection!
+                using (JsonDocument failRollCmd = JsonDocument.Parse("""
+                    {
+                      "action": "roll",
+                      "name": "BjornGame",
+                      "race": "cc-rules:northfolk",
+                      "class": "cc-rules:valkyrie",
+                      "traits": { "gender": "male" }
+                    }
+                    """))
+                {
+                    GameCommands.Run(session, engine, failRollCmd.RootElement);
+                }
+
+                Assert.Empty(session.Party);
+                JsonObject afterFail = SessionProjection.Build(session);
+                Assert.Equal("female", afterFail["creationMetadata"]?["choices"]?["class"]?["required_gender"]?.GetValue<string>());
+                Assert.Equal(5.0, afterFail["creationMetadata"]?["bonusBudget"]?.GetValue<double>());
+
+                // Roll via GameCommands ("roll") with traits: { gender: "female" } and NO portrait -> succeeds AND preserves kit portrait!
+                using (JsonDocument rollCmd = JsonDocument.Parse("""
+                    {
+                      "action": "roll",
+                      "name": "FreyaGame",
+                      "race": "cc-rules:northfolk",
+                      "class": "cc-rules:valkyrie",
+                      "traits": { "gender": "female" }
+                    }
+                    """))
+                {
+                    GameCommands.Run(session, engine, rollCmd.RootElement);
+                }
+
+                Assert.Single(session.Party);
+                Assert.Equal("female", session.Party[0].Traits["gender"]);
+                Assert.Equal("cc-art:portrait_valk", session.Party[0].Portrait?.QualifiedId);
+
+                // Party projection shows saved traits + post-auto-spend/post-alias creationMetadata!
+                JsonObject afterRoll = SessionProjection.Build(session);
+                Assert.Equal("female", afterRoll["party"]?[0]?["traits"]?["gender"]?.GetValue<string>());
+                Assert.Equal(5.0, afterRoll["creationMetadata"]?["bonusBudget"]?.GetValue<double>());
+                Assert.Equal(5.0, afterRoll["creationMetadata"]?["poolBudgets"]?["personal"]?.GetValue<double>());
+                Assert.True(afterRoll["creationMetadata"]?["choices"]?["kits"]?["kit_ready"]?.GetValue<bool>());
+
+                // Clear FreyaGame from stable and roll 4 clean fighter entries through the real Game workflow:
+                string freyaStableId = Assert.Single(session.Stable).Id;
+                using (JsonDocument removeFreya = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "stable-remove", id = freyaStableId })))
+                {
+                    GameCommands.Run(session, engine, removeFreya.RootElement);
+                }
+
+                session.Party.Clear();
+                for (int i = 1; i <= 4; i++)
+                {
+                    using JsonDocument rollFighter = JsonDocument.Parse(JsonSerializer.Serialize(new
+                    {
+                        action = "roll",
+                        name = $"Roster{i}",
+                        race = "cc-rules:northfolk",
+                        @class = "cc-rules:fighter",
+                        traits = new Dictionary<string, string> { ["gender"] = "male" },
+                    }));
+                    GameCommands.Run(session, engine, rollFighter.RootElement);
+                }
+
+                Assert.Equal(4, session.Stable.Count);
+                roster1Id = session.Stable.Single(e => e.Name == "Roster1").Id;
+                roster2Id = session.Stable.Single(e => e.Name == "Roster2").Id;
+
+                // R12007-10: Durably mark Roster1 and Roster2 active via GameCommands("stable-set-active")!
+                foreach (string activeId in new[] { roster1Id, roster2Id })
+                {
+                    using JsonDocument setActiveCmd = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "stable-set-active", id = activeId, active = true }));
+                    GameCommands.Run(session, engine, setActiveCmd.RootElement);
+                }
+
+                // Re-upserting an existing edited member preserves its Active flag!
+                session.SaveMemberToStable(engine, 0);
+                Assert.True(session.Stable.Single(e => e.Id == roster1Id).Active);
+                Assert.True(session.Stable.Single(e => e.Id == roster2Id).Active);
+                Assert.False(session.Stable.Single(e => e.Name == "Roster3").Active);
+                Assert.False(session.Stable.Single(e => e.Name == "Roster4").Active);
+            });
+        }
+
+        // Session 2: Brand-new EngineTestHost & GameSession on the SAME PersistenceRoot reloads active flags durably (R12007-10),
+        // clears stale _pendingReserves on backing out of party setup (R12007-11), and starts cleanly from the active roster!
+        using (EngineTestHost host2 = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = persistenceRoot }))
+        {
+            host2.Call(engine =>
+            {
+                ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+                GameSession session2 = new(library);
+                CharacterStable.Load(engine, session2);
+                session2.Refresh();
+                string campaignBundle = Assert.Single(session2.Campaigns).Bundle;
+                session2.Open(campaignBundle, seed: 2);
+
+                Assert.Equal(4, session2.Stable.Count);
+                Assert.True(session2.Stable.Single(e => e.Id == roster1Id).Active);
+                Assert.True(session2.Stable.Single(e => e.Id == roster2Id).Active);
+
+                using (JsonDocument loadCmd = JsonDocument.Parse("""{ "action": "stable-load-active" }"""))
+                {
+                    GameCommands.Run(session2, engine, loadCmd.RootElement);
+                }
+
+                Assert.Equal(2, session2.Party.Count);
+                Assert.Equal(["Roster1", "Roster2"], session2.Party.Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
+
+                // R12007-11: Backing out of party setup and starting a normal campaign must NOT leak the previously loaded reserves!
+                session2.Quit();
+                session2.Open(campaignBundle, seed: 3);
+                session2.Begin(engine);
+                Assert.Equal(Screen.Play, session2.Screen);
+                Assert.Single(session2.Runner!.State.Party);
+                Assert.Equal("Starter", session2.Runner.State.Party[0].Name);
+                Assert.Empty(session2.Runner.State.Roster);
+
+                // Starting from the persisted active roster puts the 2 active members in Party and the 2 reserves in Roster!
+                session2.Quit();
+                session2.Open(campaignBundle, seed: 4);
+                using (JsonDocument loadCmd2 = JsonDocument.Parse("""{ "action": "stable-load-active" }"""))
+                {
+                    GameCommands.Run(session2, engine, loadCmd2.RootElement);
+                }
+
+                session2.Begin(engine);
+                Assert.Equal(Screen.Play, session2.Screen);
+                Assert.Equal(["Roster1", "Roster2"], session2.Runner!.State.Party.Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
+                Assert.Equal(["Roster3", "Roster4"], session2.Runner.State.Roster.Select(r => r.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
+            });
+        }
+    }
+
+    [Fact]
+    public void LifepathCreation_WithExplicitEquipmentFlag_PreservesReplacementSemantics()
+    {
+        // R12007-13: Lifepath benefit equipment + explicit --equipment still replaces benefit equipment (does not double-add).
+        using TempModules scratch = new();
+        string lpDir = Path.Combine(scratch.Root, "lp-replace");
+        Directory.CreateDirectory(lpDir);
+        File.WriteAllText(Path.Combine(lpDir, "module.json"), """
+            { "format": 1, "id": "lp-replace", "kind": "ruleset", "version": "1.0.0", "title": "LP Replace", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(lpDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "body", "name": "Body", "min": 1, "max": 12, "default": 7 },
+              { "type": "derived", "id": "craft", "name": "Craft", "value": "0" },
+              { "type": "currency", "id": "credits", "name": "Credits" },
+              { "type": "item", "id": "toolkit", "name": "Toolkit", "kind": "gear", "cost": 5, "currency": "credits", "weight": 1 },
+              { "type": "item", "id": "blade", "name": "Blade", "kind": "weapon", "cost": 10, "currency": "credits", "weight": 1 },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "default": true, "attributes": ["body"], "attribute_roll": "7" },
+              {
+                "type": "lifepath",
+                "id": "careers",
+                "name": "Careers",
+                "start_age": 18,
+                "term_years": 4,
+                "max_terms": 1,
+                "qualification_previous_career_modifier": 0,
+                "dice": {
+                  "career": { "count": 1, "sides": 6 },
+                  "skill": { "count": 1, "sides": 6 },
+                  "aging": { "count": 1, "sides": 6 },
+                  "benefit": { "count": 1, "sides": 6 }
+                },
+                "aging": { "start_age": 18, "start_term": 1, "term_modifier": 0, "zero_ends": false, "effects": [ { "min": -6, "max": 12, "changes": [] } ] },
+                "careers": [
+                  {
+                    "id": "maker",
+                    "name": "Maker",
+                    "qualification": { "stat": "body", "target": 1 },
+                    "survival": { "stat": "body", "target": 1 },
+                    "reenlistment": { "target": 1 },
+                    "skill_rolls": { "base": 1, "no_commission": 1, "commission": 1, "advancement": 1 },
+                    "skills": [
+                      {
+                        "id": "personal",
+                        "name": "Personal",
+                        "entries": [
+                          { "roll": 1, "kind": "skill", "stat": "craft" },
+                          { "roll": 2, "kind": "skill", "stat": "craft" },
+                          { "roll": 3, "kind": "skill", "stat": "craft" },
+                          { "roll": 4, "kind": "skill", "stat": "craft" },
+                          { "roll": 5, "kind": "skill", "stat": "craft" },
+                          { "roll": 6, "kind": "skill", "stat": "craft" }
+                        ]
+                      }
+                    ],
+                    "benefits": {
+                      "per_term": 1,
+                      "rank_benefits": [],
+                      "cash": [
+                        { "roll": 1, "currency": "credits", "amount": 10 },
+                        { "roll": 2, "currency": "credits", "amount": 10 },
+                        { "roll": 3, "currency": "credits", "amount": 10 },
+                        { "roll": 4, "currency": "credits", "amount": 10 },
+                        { "roll": 5, "currency": "credits", "amount": 10 },
+                        { "roll": 6, "currency": "credits", "amount": 10 }
+                      ],
+                      "material": [
+                        { "roll": 1, "kind": "item", "item": "toolkit" },
+                        { "roll": 2, "kind": "item", "item": "toolkit" },
+                        { "roll": 3, "kind": "item", "item": "toolkit" },
+                        { "roll": 4, "kind": "item", "item": "toolkit" },
+                        { "roll": 5, "kind": "item", "item": "toolkit" },
+                        { "roll": 6, "kind": "item", "item": "toolkit" }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+            """);
+
+        string noFlagPath = Path.Combine(scratch.Root, "benefit_only.json");
+        using (StringWriter sw1 = new())
+        {
+            int code1 = TalesCli.Run([
+                "character", "new", "--module", lpDir, "--name", "BenefitOnly",
+                "--lifepath", "careers", "--career", "maker", "--terms", "1",
+                "--skill-table", "personal", "--benefit", "material", "--seed", "1",
+                "--out", noFlagPath, "--json",
+            ], sw1, scratch.Root, TalesDomains.Default);
+            Assert.True(code1 == TalesCli.Ok, sw1.ToString());
+        }
+
+        string replacedPath = Path.Combine(scratch.Root, "replaced.json");
+        using (StringWriter sw2 = new())
+        {
+            int code2 = TalesCli.Run([
+                "character", "new", "--module", lpDir, "--name", "Replaced",
+                "--lifepath", "careers", "--career", "maker", "--terms", "1",
+                "--skill-table", "personal", "--benefit", "material", "--seed", "1",
+                "--equipment", "blade",
+                "--out", replacedPath, "--json",
+            ], sw2, scratch.Root, TalesDomains.Default);
+            Assert.True(code2 == TalesCli.Ok, sw2.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(lpDir, []);
+        List<ModuleDiagnostic> probs = [];
+        Character benefitOnly = CharacterFile.Read(noFlagPath, set, probs)!;
+        Character replaced = CharacterFile.Read(replacedPath, set, probs)!;
+        Assert.Empty(probs);
+        Assert.Equal(["toolkit"], benefitOnly.Equipment.Copies.Select(c => c.Item.Id).ToArray());
+        Assert.Equal(["blade"], replaced.Equipment.Copies.Select(c => c.Item.Id).ToArray());
+    }
+
+    [Fact]
+    public void RosterStartup_PreservesPackItemChargesAndNestedContainerContents()
+    {
+        // R12007-14: Starting a campaign from a persisted same-ruleset roster preserves non-default item copy
+        // charges/state and nested container contents in both equipment and pack.
+        using TempModules scratch = new();
+        (_, _, string campDir) = WriteW7LikeCreationFixture(scratch);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+
+        List<ModuleDiagnostic> probs = [];
+        Character hero = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Keeper", "fighter", "northfolk", Traits: new Dictionary<string, string> { ["gender"] = "male" }),
+            new DiceRoller(DeterministicRandom.Shared, 11UL, "test"),
+            probs)!;
+        Assert.Empty(probs);
+
+        Definition wandDef = rules.Find(DefinitionTypes.Item, "cc-rules:wand", out _)!;
+        Definition satchelDef = rules.Find(DefinitionTypes.Item, "cc-rules:satchel", out _)!;
+        Definition rationDef = rules.Find(DefinitionTypes.Item, "cc-rules:ration", out _)!;
+
+        ItemCopy equippedWand = new(wandDef, new Dictionary<string, Value> { ["charges"] = Value.Of(3m) });
+        hero.Equipment.Add(equippedWand);
+
+        ItemCopy packWand = new(wandDef, new Dictionary<string, Value> { ["charges"] = Value.Of(2m) });
+        hero.Pack.Add(packWand);
+
+        ItemCopy nestedWand = new(wandDef, new Dictionary<string, Value> { ["charges"] = Value.Of(1m) });
+        ItemCopy satchel = new(satchelDef, contents: [nestedWand, ItemCopy.Default(rationDef)]);
+        hero.Pack.Add(satchel);
+
+        string charPath = Path.Combine(scratch.Root, "keeper.json");
+        File.WriteAllText(charPath, CharacterFile.ToJson(hero));
+        string storeDir = Path.Combine(scratch.Root, "stateful-roster");
+
+        using (StringWriter swAdd = new())
+        {
+            int addCode = TalesCli.Run([
+                "character", "roster", "add", charPath,
+                "--module", campDir, "--modules", scratch.Root,
+                "--store", storeDir, "--active", "--json",
+            ], swAdd, scratch.Root, TalesDomains.Default);
+            Assert.True(addCode == TalesCli.Ok, swAdd.ToString());
+        }
+
+        string playScript = Path.Combine(scratch.Root, "stateful_play.txt");
+        File.WriteAllText(playScript, "view cc-camp:roster_diag\n");
+        string savePath = Path.Combine(scratch.Root, "stateful_save.json");
+        using (StringWriter swPlay = new())
+        {
+            int playCode = TalesCli.Run([
+                "play", "--campaign", campDir, "--modules", scratch.Root,
+                "--roster", storeDir, "--script", playScript, "--save", savePath,
+            ], swPlay, scratch.Root, TalesDomains.Default);
+            Assert.True(playCode == TalesCli.Ok, swPlay.ToString());
+        }
+
+        List<ModuleDiagnostic> saveProbs = [];
+        CampaignState reloaded = SaveFile.Read(File.ReadAllBytes(savePath), savePath, set, saveProbs)!;
+        Assert.Empty(saveProbs);
+        Character loadedHero = Assert.Single(reloaded.Party);
+        ItemCopy loadedEqWand = loadedHero.Equipment.Copies.Single(c => c.Item.Id == "wand");
+        Assert.Equal(3m, loadedEqWand.State["charges"].Number);
+
+        ItemCopy loadedPackWand = loadedHero.Pack.Copies.Single(c => c.Item.Id == "wand");
+        Assert.Equal(2m, loadedPackWand.State["charges"].Number);
+
+        ItemCopy loadedSatchel = loadedHero.Pack.Copies.Single(c => c.Item.Id == "satchel");
+        ItemCopy[] satchelContents = loadedSatchel.Contents.OfType<ItemCopy>().ToArray();
+        Assert.Equal(2, satchelContents.Length);
+        ItemCopy loadedNestedWand = satchelContents.Single(c => c.Item.Id == "wand");
+        Assert.Equal(1m, loadedNestedWand.State["charges"].Number);
+        Assert.Contains(satchelContents, c => c.Item.Id == "ration");
     }
 }
