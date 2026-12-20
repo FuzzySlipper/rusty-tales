@@ -171,30 +171,49 @@ public sealed class TrainingDomain : ITalesDomain
         }
     }
 
-    private sealed class ReclassCommand : Command<(int Member, string Class)>
+    private sealed class ReclassCommand : Command<(int Member, string Class, IReadOnlyList<string>? Features)>
     {
         public override string Verb => "reclass";
 
-        public override IReadOnlyList<string> Syntax => ["reclass <member> <class>"];
+        public override IReadOnlyList<string> Syntax => ["reclass <member> <class> [--feature <id>]"];
 
         public override string Description => "Pays the open trainer to change a member's class, where the ruleset allows it.";
 
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Class) payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Class, IReadOnlyList<string>? Features) payload)
         {
             payload = default;
-            if (words.Count == 3 && CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int reclassMember))
+            if (words.Count < 3 || !CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int reclassMember))
             {
-                payload = (reclassMember, words[2]);
-                return true;
+                return false;
             }
 
-            return false;
+            List<string>? features = null;
+            for (int index = 3; index < words.Count; index++)
+            {
+                if (words[index].Equals("--feature", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (index + 1 >= words.Count)
+                    {
+                        return false;
+                    }
+
+                    features ??= [];
+                    features.AddRange(words[++index].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+                }
+                else
+                {
+                    return false;
+                }
+            }
+
+            payload = (reclassMember, words[2], features);
+            return true;
         }
 
-        public override void Run(DomainContext context, (int Member, string Class) payload)
+        public override void Run(DomainContext context, (int Member, string Class, IReadOnlyList<string>? Features) payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            campaign.Runner.Trainer.Reclass(payload.Member, payload.Class, campaign.Dice, campaign.FactSink);
+            campaign.Runner.Trainer.Reclass(payload.Member, payload.Class, campaign.Dice, campaign.FactSink, payload.Features);
         }
     }
 }

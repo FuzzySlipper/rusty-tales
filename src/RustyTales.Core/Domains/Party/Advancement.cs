@@ -476,11 +476,19 @@ public sealed class Advancement(CampaignRunner runner)
 
         if (gains.Count == 0)
         {
-            facts.Add(new RefusedFact($"{character.Name} has no level available with those choices."));
+            facts.Add(new RefusedFact(problems.Count > 0
+                ? string.Join(" ", problems.Select(problem => problem.Message))
+                : $"{character.Name} has no level available with those choices."));
             return false;
         }
 
         ReportLevels(character, member, gains, before, dice, facts);
+        if (problems.Count > 0)
+        {
+            facts.Add(new RefusedFact(string.Join(" ", problems.Select(problem => problem.Message))));
+            return false;
+        }
+
         return true;
     }
 
@@ -524,6 +532,11 @@ public sealed class Advancement(CampaignRunner runner)
             {
                 totalGained += gains.Count;
                 ReportLevels(character, member, gains, before, dice, facts);
+            }
+
+            if (problems.Count > 0)
+            {
+                facts.Add(new RefusedFact(string.Join(" ", problems.Select(problem => problem.Message))));
             }
         }
 
@@ -599,9 +612,10 @@ public sealed class Advancement(CampaignRunner runner)
                 result.Unequipped.Select(item => item.QualifiedId).ToList()));
 
         // Reconcile equipment again after advancement.class_changed in case the callback lowered stats
-        // (for example capping attributes to racial minimums) and made worn gear ineligible (R12002-2).
+        // (for example capping attributes to racial minimums) and made worn gear ineligible (R12002-2 / R12002-10).
+        ChangeClassOptions effectiveOptions = options ?? new ChangeClassOptions();
         List<Definition> allUnequipped = [.. result.Unequipped];
-        ReconcileIneligibleEquipment(character, allUnequipped);
+        ReconcileIneligibleEquipment(character, allUnequipped, effectiveOptions.UnequipIneligible, effectiveOptions.ForceUnequipCursed);
 
         facts.Add(new ReclassFact(
             member,
@@ -618,8 +632,13 @@ public sealed class Advancement(CampaignRunner runner)
         return true;
     }
 
-    internal void ReconcileIneligibleEquipment(Character character, List<Definition> unequipped)
+    internal void ReconcileIneligibleEquipment(Character character, List<Definition> unequipped, bool unequipIneligible = true, bool forceUnequipCursed = false)
     {
+        if (!unequipIneligible)
+        {
+            return;
+        }
+
         Pack destination = runner.Packs.Shared ? State.Inventory : character.Pack;
         List<Definition> added = [];
         for (int idx = character.Equipment.Count - 1; idx >= 0; idx--)
@@ -627,6 +646,11 @@ public sealed class Advancement(CampaignRunner runner)
             ItemCopy copy = character.Equipment.CopyAt(idx);
             if (CharacterRules.EquipmentProblem(Rules, character, copy) is not null)
             {
+                if (copy.Cursed && !forceUnequipCursed)
+                {
+                    continue;
+                }
+
                 character.Equipment.RemoveAt(idx);
                 destination.Add(copy);
                 added.Add(copy.Item);
@@ -655,14 +679,27 @@ public sealed class Advancement(CampaignRunner runner)
         bool? keepSpells = evt.Json.TryGetProperty("keep_spells", out JsonElement ks) ? ks.GetBoolean() : null;
         bool resetXp = !evt.Json.TryGetProperty("reset_xp", out JsonElement rx) || rx.GetBoolean();
         bool unequip = !evt.Json.TryGetProperty("unequip_ineligible", out JsonElement ue) || ue.GetBoolean();
+        bool forceUnequip = evt.Json.TryGetProperty("force_unequip_cursed", out JsonElement fu) && fu.GetBoolean();
         bool bypass = evt.Json.TryGetProperty("bypass_requirements", out JsonElement br) && br.GetBoolean();
+        List<string>? features = null;
+        if (evt.Json.TryGetProperty("features", out JsonElement featsEl) && featsEl.ValueKind == JsonValueKind.Array && featsEl.GetArrayLength() > 0)
+        {
+            features = [];
+            for (int i = 0; i < featsEl.GetArrayLength(); i++)
+            {
+                features.Add(Rules.Reference(evt, $"$.features[{i}]").QualifiedId);
+            }
+        }
+
         ChangeClassOptions options = new(
             RequireConfig: false,
             BypassRequirements: bypass,
             KeepHp: keepHp,
             KeepSpells: keepSpells,
             ResetExperience: resetXp,
-            UnequipIneligible: unequip);
+            UnequipIneligible: unequip,
+            ForceUnequipCursed: forceUnequip,
+            Features: features);
 
         foreach (int index in members)
         {

@@ -217,6 +217,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
             new("force_unequip_cursed", new BooleanKind(), false, "If true, unequips forbidden cursed items instead of refusing (default false)."),
             new("bypass_requirements", new BooleanKind(), false, "If true, skips race/attribute/reclass.when checks while still firing advancement.class_change_check (default false)."),
             new("age_years", new IntegerKind(), false, "Optional explicit age years to add instead of evaluating advancement.reclass.age_years."),
+            new("features", new ListKind(new ReferenceKind("feature")), false, "Optional level-1 feature choices required by the target class."),
         ],
         """{ "op": "change_class", "member": "aria", "class": "rules:mage", "keep_hp": true }""");
 
@@ -1195,6 +1196,18 @@ public sealed class RpgScriptsDomain : ITalesDomain
         bool forceUnequip = json.TryGetProperty("force_unequip_cursed", out JsonElement fu) && fu.ValueKind == JsonValueKind.True;
         bool bypass = json.TryGetProperty("bypass_requirements", out JsonElement br) && br.ValueKind == JsonValueKind.True;
         int? ageYears = json.TryGetProperty("age_years", out JsonElement ay) && ay.ValueKind == JsonValueKind.Number ? ay.GetInt32() : null;
+        List<string>? features = null;
+        if (json.TryGetProperty("features", out JsonElement featsEl) && featsEl.ValueKind == JsonValueKind.Array && featsEl.GetArrayLength() > 0)
+        {
+            features = [];
+            foreach (JsonElement item in featsEl.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                {
+                    features.Add(item.GetString()!);
+                }
+            }
+        }
 
         Characters.ChangeClassOptions options = new(
             RequireConfig: false,
@@ -1204,7 +1217,8 @@ public sealed class RpgScriptsDomain : ITalesDomain
             ResetExperience: resetXp,
             UnequipIneligible: unequip,
             ForceUnequipCursed: forceUnequip,
-            AgeYears: ageYears);
+            AgeYears: ageYears,
+            Features: features);
         List<PlayFact> local = [];
         if (!campaign.Runner.Advancement.ChangeClass(member, classId, options, campaign.Dice, local))
         {

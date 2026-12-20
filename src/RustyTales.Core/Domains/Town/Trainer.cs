@@ -125,11 +125,11 @@ public sealed class Trainer(CampaignRunner runner)
         facts.Add(Snapshot()!);
     }
 
-    internal void Reclass(int member, string classId, DiceRoller dice, List<PlayFact> facts)
+    internal void Reclass(int member, string classId, DiceRoller dice, List<PlayFact> facts, IReadOnlyList<string>? features = null)
     {
         if (Opened.Open is not Definition trainer || member < 1 || member > State.Party.Count)
         {
-            facts.Add(new RefusedFact("reclass needs an open training event and a party member number: reclass <member> <class>."));
+            facts.Add(new RefusedFact("reclass needs an open training event and a party member number: reclass <member> <class> [--feature <id>]."));
             return;
         }
 
@@ -184,7 +184,8 @@ public sealed class Trainer(CampaignRunner runner)
             newClass,
             runner.Packs.Shared ? State.Inventory : null,
             dice,
-            problems);
+            problems,
+            features);
         if (result is null)
         {
             facts.Add(new RefusedFact(string.Join(" ", problems.Select(item => item.Message))));
@@ -210,7 +211,7 @@ public sealed class Trainer(CampaignRunner runner)
                 result.Unequipped.Select(item => item.QualifiedId).ToList()));
 
         List<Definition> allUnequipped = [.. result.Unequipped];
-        runner.Advancement.ReconcileIneligibleEquipment(character, allUnequipped);
+        runner.Advancement.ReconcileIneligibleEquipment(character, allUnequipped, unequipIneligible: true, forceUnequipCursed: false);
 
         facts.Add(new ReclassFact(
             member,

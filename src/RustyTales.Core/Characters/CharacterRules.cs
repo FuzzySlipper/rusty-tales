@@ -1095,32 +1095,11 @@ public static partial class CharacterRules
             return null;
         }
 
-        // Pre-validate the full multi-level pass on a copy before firing any onLevelGained side effects so
-        // a refused later level (for example a missing feat or boost choice) never leaks callbacks from
-        // rolled-back levels (R12002-3).
-        if (onLevelGained is not null)
-        {
-            List<ModuleDiagnostic> dryProblems = [];
-            Character probe = character.Copy();
-            List<LevelGain>? dryGains = Gain(
-                rules,
-                probe,
-                experience,
-                new DiceRoller(DeterministicRandom.Shared, 0, "level-check", 0),
-                dryProblems,
-                nextClass,
-                features,
-                boosts,
-                oneLevel,
-                onLevelGained: null);
-            if (dryGains is null)
-            {
-                problems.AddRange(dryProblems);
-                return null;
-            }
-        }
-
-        // All or nothing: a level that can't be taken leaves the character as it was.
+        // When no onLevelGained callback is supplied (or before any callback has fired),
+        // an error rolls back the entire pass atomically. Once onLevelGained has fired
+        // for a committed level, each subsequent level is snapshotted individually inside
+        // Advance so a failed later level rolls back only itself without discarding
+        // already-committed levels or duplicating script side effects (R12002-3 / R12002-11).
         LevelSnapshot before = LevelSnapshot.Of(character);
         List<LevelGain>? gains = Gain(rules, character, experience, dice, problems, nextClass, features, boosts, oneLevel, onLevelGained);
         if (gains is null)
@@ -1802,6 +1781,11 @@ public static partial class CharacterRules
 
                 if (!Advance(rules, character, characterClass, evaluator, gains, choices, boostChoices, problems, onLevelGained))
                 {
+                    if (onLevelGained is not null && gains.Count > 0)
+                    {
+                        return gains;
+                    }
+
                     return null;
                 }
             }
@@ -1809,10 +1793,15 @@ public static partial class CharacterRules
             if (boostChoices.Count > 0)
             {
                 problems.Add(new ModuleDiagnostic("character.boosts", $"No level reached grants boosts for {string.Join(", ", boostChoices)}; leave them out."));
-                return null;
+                return onLevelGained is not null && gains.Count > 0 ? gains : null;
             }
 
-            return NoneLeft(choices, problems) ? gains : null;
+            if (!NoneLeft(choices, problems))
+            {
+                return onLevelGained is not null && gains.Count > 0 ? gains : null;
+            }
+
+            return gains;
         }
         catch (Exception exception) when (exception is RuleFailure or OverflowException)
         {
@@ -1835,6 +1824,9 @@ public static partial class CharacterRules
         List<ModuleDiagnostic> problems,
         Action<LevelGain>? onLevelGained = null)
     {
+        LevelSnapshot levelBefore = LevelSnapshot.Of(character);
+        List<Definition> choicesCopy = [.. choices];
+        Queue<string> boostsCopy = new(boostChoices);
         Dictionary<Definition, decimal?> before = Maxima(rules, character, evaluator);
         (decimal kept, decimal bonus) = TakeLevels(rules, character, [characterClass], evaluator)[0];
         decimal gain = checked(kept + bonus);
@@ -1844,12 +1836,19 @@ public static partial class CharacterRules
             value.Max = checked((value.Max ?? 0) + kept);
         }
 
-        LevelGain levelGain = new(character.Level, characterClass, gain);
-        gains.Add(levelGain);
-        if (!Choose(rules, character, LevelGrants(rules, character, evaluator), choices, evaluator, problems)
-            || !LevelBoosts(rules, character, evaluator, boostChoices, problems))
+        if (!Choose(rules, character, LevelGrants(rules, character, evaluator), choicesCopy, evaluator, problems)
+            || !LevelBoosts(rules, character, evaluator, boostsCopy, problems))
         {
+            levelBefore.Restore(character);
             return false;
+        }
+
+        choices.Clear();
+        choices.AddRange(choicesCopy);
+        boostChoices.Clear();
+        foreach (string item in boostsCopy)
+        {
+            boostChoices.Enqueue(item);
         }
 
         // Whatever the level raised a maximum by (its gain, a toughness feat, a boosted stat) raises the current value too.
@@ -1874,6 +1873,8 @@ public static partial class CharacterRules
             }
         }
 
+        LevelGain levelGain = new(character.Level, characterClass, gain);
+        gains.Add(levelGain);
         onLevelGained?.Invoke(levelGain);
         return true;
     }

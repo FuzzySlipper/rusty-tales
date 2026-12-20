@@ -417,9 +417,10 @@ public static class CharacterMutations
         Definition newClass,
         Pack? sharedPack,
         DiceRoller dice,
-        List<ModuleDiagnostic> problems)
+        List<ModuleDiagnostic> problems,
+        IReadOnlyList<string>? features = null)
     {
-        return ChangeClass(rules, character, newClass, sharedPack, dice, problems, new ChangeClassOptions(RequireConfig: true));
+        return ChangeClass(rules, character, newClass, sharedPack, dice, problems, new ChangeClassOptions(RequireConfig: true, Features: features));
     }
 
     /// <summary>
@@ -511,22 +512,26 @@ public static class CharacterMutations
         probe.Levels.Add(new LevelTaken(newClass, 1, []));
         probe.LeftClasses.Clear();
         List<int> forbiddenIndices = [];
-        if (options.UnequipIneligible)
+        for (int index = 0; index < character.Equipment.Count; index++)
         {
-            for (int index = 0; index < character.Equipment.Count; index++)
+            ItemCopy copy = character.Equipment.CopyAt(index);
+            if (CharacterRules.EquipmentProblem(rules, probe, copy) is not null)
             {
-                ItemCopy copy = character.Equipment.CopyAt(index);
-                if (CharacterRules.EquipmentProblem(rules, probe, copy) is not null)
+                if (!options.UnequipIneligible)
                 {
-                    if (copy.Cursed && !options.ForceUnequipCursed)
-                    {
-                        problems.Add(new ModuleDiagnostic("character.reclass",
-                            $"{character.Name} cannot unequip cursed {copy.Item.Name}, which {newClass.Name} cannot wear."));
-                        return null;
-                    }
-
-                    forbiddenIndices.Add(index);
+                    problems.Add(new ModuleDiagnostic("character.reclass",
+                        $"{character.Name} wears {copy.Item.Name}, which {newClass.Name} cannot equip; unequip it first or allow unequip_ineligible."));
+                    return null;
                 }
+
+                if (copy.Cursed && !options.ForceUnequipCursed)
+                {
+                    problems.Add(new ModuleDiagnostic("character.reclass",
+                        $"{character.Name} cannot unequip cursed {copy.Item.Name}, which {newClass.Name} cannot wear."));
+                    return null;
+                }
+
+                forbiddenIndices.Add(index);
             }
         }
 

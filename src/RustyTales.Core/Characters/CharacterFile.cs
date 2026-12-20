@@ -1055,7 +1055,8 @@ public static class CharacterFile
             ReadPack(root, "pack", character.Pack);
             for (int index = 0; index < character.Equipment.Count; index++)
             {
-                if (CharacterRules.EquipmentProblem(_rules, character, character.Equipment[index]) is string refused)
+                ItemCopy copy = character.Equipment.CopyAt(index);
+                if (!copy.Cursed && CharacterRules.EquipmentProblem(_rules, character, copy) is string refused)
                 {
                     Error($"$.equipment[{index}]", refused);
                 }

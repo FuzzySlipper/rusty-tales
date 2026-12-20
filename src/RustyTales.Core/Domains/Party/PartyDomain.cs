@@ -112,7 +112,9 @@ public sealed class PartyDomain : ITalesDomain
             new("keep_spells", new BooleanKind(), false, "Whether to retain known spells (defaults to advancement.reclass.keep_spells or true)."),
             new("reset_xp", new BooleanKind(), false, "Whether to reset experience to 0 (default true)."),
             new("unequip_ineligible", new BooleanKind(), false, "Whether to move equipment forbidden by the new class to pack (default true)."),
+            new("force_unequip_cursed", new BooleanKind(), false, "If true, unequips forbidden cursed items instead of refusing (default false)."),
             new("bypass_requirements", new BooleanKind(), false, "If true, skips race/attribute/reclass.when checks (hooks still run)."),
+            new("features", new ListKind(new ReferenceKind("feature")), false, "Optional level-1 feature choices required by the target class."),
             EventTypes.Next,
         ],
         """{ "type": "event", "id": "retrain", "kind": "change_class", "member": 1, "class": "rules:mage", "next": "camp" }""");
@@ -313,27 +315,46 @@ public sealed class PartyDomain : ITalesDomain
         }
     }
 
-    private sealed class ChangeClassCommand : Command<(int Member, string Class)>
+    private sealed class ChangeClassCommand : Command<(int Member, string Class, IReadOnlyList<string>? Features)>
     {
         public override string Verb => "change_class";
 
-        public override IReadOnlyList<string> Syntax => ["change_class <member> <class>"];
+        public override IReadOnlyList<string> Syntax => ["change_class <member> <class> [--feature <id>]"];
 
         public override string Description => "Changes a member's class outside a training event when advancement.reclass.free is true.";
 
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Class) payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Class, IReadOnlyList<string>? Features) payload)
         {
             payload = default;
-            if (words.Count == 3 && CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int member))
+            if (words.Count < 3 || !CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int member))
             {
-                payload = (member, words[2]);
-                return true;
+                return false;
             }
 
-            return false;
+            List<string>? features = null;
+            for (int index = 3; index < words.Count; index++)
+            {
+                if (words[index].Equals("--feature", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (index + 1 >= words.Count)
+                    {
+                        return false;
+                    }
+
+                    features ??= [];
+                    features.AddRange(words[++index].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+                }
+                else
+                {
+                    return false;
+                }
+            }
+
+            payload = (member, words[2], features);
+            return true;
         }
 
-        public override void Run(DomainContext context, (int Member, string Class) payload)
+        public override void Run(DomainContext context, (int Member, string Class, IReadOnlyList<string>? Features) payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
             bool freeAllowed = campaign.Rules.Advancement is Definition adv
@@ -346,7 +367,7 @@ public sealed class PartyDomain : ITalesDomain
                 return;
             }
 
-            campaign.Runner.Advancement.ChangeClass(payload.Member, payload.Class, new ChangeClassOptions(RequireConfig: true), context.Dice, campaign.FactSink);
+            campaign.Runner.Advancement.ChangeClass(payload.Member, payload.Class, new ChangeClassOptions(RequireConfig: true, Features: payload.Features), context.Dice, campaign.FactSink);
         }
     }
 
