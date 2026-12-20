@@ -573,11 +573,9 @@ public sealed partial class Asking
             _actionTableTotalSteps = 0;
             _actionTableAborted = false;
         }
-        else
-        {
-            _actionTableRemainingSteps = Math.Min(_actionTableRemainingSteps, maxSteps);
-        }
 
+        // Scope each invocation's own max_steps locally while still charging every step to the enclosing shared budget (R12008-9).
+        int localRemainingSteps = maxSteps;
         List<ActionFrame> stack = [firstFrame!];
         _actionTableEntryDepth++;
         _actionTableFrameDepth++;
@@ -596,7 +594,7 @@ public sealed partial class Asking
                 continue;
             }
 
-            if (_actionTableRemainingSteps <= 0)
+            if (localRemainingSteps <= 0 || _actionTableRemainingSteps <= 0)
             {
                 facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' exceeded step limit ({maxSteps})."));
                 _actionTableAborted = true;
@@ -605,6 +603,7 @@ public sealed partial class Asking
 
             int currentIndex = frame.NextIndex;
             frame.NextIndex = currentIndex + 1;
+            localRemainingSteps--;
             _actionTableRemainingSteps--;
             _actionTableTotalSteps++;
 
@@ -751,8 +750,15 @@ public sealed partial class Asking
                         }
                     }
 
-                    if (root.TryGetProperty("next_index", out JsonElement niEl) && niEl.TryGetInt32(out int nextIdx))
+                    if (root.TryGetProperty("next_index", out JsonElement niEl) && niEl.ValueKind != JsonValueKind.Null)
                     {
+                        if (niEl.ValueKind != JsonValueKind.Number || !niEl.TryGetInt32(out int nextIdx))
+                        {
+                            facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' next_index must be an integer, got '{niEl.GetRawText()}'."));
+                            _actionTableAborted = true;
+                            return false;
+                        }
+
                         if (nextIdx < 0 || nextIdx >= frame.Entries.GetArrayLength())
                         {
                             facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' next_index {nextIdx} is out of range (0..{Math.Max(0, frame.Entries.GetArrayLength() - 1)})."));
@@ -763,8 +769,15 @@ public sealed partial class Asking
                         frame.NextIndex = nextIdx;
                         hookDirectedFlow = true;
                     }
-                    else if (root.TryGetProperty("next_label", out JsonElement nlEl) && nlEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(nlEl.GetString()))
+                    else if (root.TryGetProperty("next_label", out JsonElement nlEl) && nlEl.ValueKind != JsonValueKind.Null)
                     {
+                        if (nlEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(nlEl.GetString()))
+                        {
+                            facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' next_label must be a non-empty string, got '{nlEl.GetRawText()}'."));
+                            _actionTableAborted = true;
+                            return false;
+                        }
+
                         if (!frame.Labels.TryGetValue(nlEl.GetString()!.Trim(), out int targetIdx))
                         {
                             facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' has no label '{nlEl.GetString()}'."));
@@ -779,10 +792,10 @@ public sealed partial class Asking
                     hookStop = root.TryGetProperty("stop", out JsonElement stopEl) && stopEl.ValueKind == JsonValueKind.True;
                     hookReturn = root.TryGetProperty("return", out JsonElement retEl) && retEl.ValueKind == JsonValueKind.True;
 
-                    bool hasHookCall = root.TryGetProperty("call_table", out _)
-                        || root.TryGetProperty("call_subtable", out _)
-                        || root.TryGetProperty("call_index", out _)
-                        || root.TryGetProperty("call_label", out _);
+                    bool hasHookCall = (root.TryGetProperty("call_table", out JsonElement ctCheck) && ctCheck.ValueKind != JsonValueKind.Null)
+                        || (root.TryGetProperty("call_subtable", out JsonElement cstCheck) && cstCheck.ValueKind != JsonValueKind.Null)
+                        || (root.TryGetProperty("call_index", out JsonElement ciCheck) && ciCheck.ValueKind != JsonValueKind.Null)
+                        || (root.TryGetProperty("call_label", out JsonElement clCheck) && clCheck.ValueKind != JsonValueKind.Null);
 
                     if (!hookStop && !hookReturn && hasHookCall)
                     {
@@ -794,8 +807,16 @@ public sealed partial class Asking
                         }
 
                         Definition targetTable = frame.Table;
-                        if (root.TryGetProperty("call_table", out JsonElement ctEl) && ctEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(ctEl.GetString()))
+                        bool hasExplicitCallTable = root.TryGetProperty("call_table", out JsonElement ctEl) && ctEl.ValueKind != JsonValueKind.Null;
+                        if (hasExplicitCallTable)
                         {
+                            if (ctEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(ctEl.GetString()))
+                            {
+                                facts.Add(new RefusedFact($"action_table.opcode call_table must be a non-empty string, got '{ctEl.GetRawText()}'."));
+                                _actionTableAborted = true;
+                                return false;
+                            }
+
                             Definition? resolved = ResolveActionTableDefinition(frame.Table.Module, ctEl.GetString()!);
                             if (resolved is null)
                             {
@@ -807,13 +828,42 @@ public sealed partial class Asking
                             targetTable = resolved;
                         }
 
-                        string? targetSubtable = root.TryGetProperty("call_subtable", out JsonElement cstEl) && cstEl.ValueKind == JsonValueKind.String
-                            ? cstEl.GetString()
-                            : (targetTable == frame.Table && !root.TryGetProperty("call_table", out _) ? frame.Subtable : null);
-                        int targetIndex = root.TryGetProperty("call_index", out JsonElement ciEl) && ciEl.TryGetInt32(out int ci) ? ci : 0;
-                        string? targetLabel = root.TryGetProperty("call_label", out JsonElement clEl) && clEl.ValueKind == JsonValueKind.String
-                            ? clEl.GetString()
-                            : null;
+                        string? targetSubtable = targetTable == frame.Table && !hasExplicitCallTable ? frame.Subtable : null;
+                        if (root.TryGetProperty("call_subtable", out JsonElement cstEl) && cstEl.ValueKind != JsonValueKind.Null)
+                        {
+                            if (cstEl.ValueKind != JsonValueKind.String)
+                            {
+                                facts.Add(new RefusedFact($"action_table.opcode call_subtable must be a string, got '{cstEl.GetRawText()}'."));
+                                _actionTableAborted = true;
+                                return false;
+                            }
+
+                            targetSubtable = cstEl.GetString();
+                        }
+
+                        int targetIndex = 0;
+                        if (root.TryGetProperty("call_index", out JsonElement ciEl) && ciEl.ValueKind != JsonValueKind.Null)
+                        {
+                            if (ciEl.ValueKind != JsonValueKind.Number || !ciEl.TryGetInt32(out targetIndex))
+                            {
+                                facts.Add(new RefusedFact($"action_table.opcode call_index must be an integer, got '{ciEl.GetRawText()}'."));
+                                _actionTableAborted = true;
+                                return false;
+                            }
+                        }
+
+                        string? targetLabel = null;
+                        if (root.TryGetProperty("call_label", out JsonElement clEl) && clEl.ValueKind != JsonValueKind.Null)
+                        {
+                            if (clEl.ValueKind != JsonValueKind.String)
+                            {
+                                facts.Add(new RefusedFact($"action_table.opcode call_label must be a string, got '{clEl.GetRawText()}'."));
+                                _actionTableAborted = true;
+                                return false;
+                            }
+
+                            targetLabel = clEl.GetString();
+                        }
 
                         if (!TryBuildFrame(targetTable, targetSubtable, targetIndex, targetLabel, out ActionFrame? callee, out string? callErr))
                         {
@@ -836,6 +886,7 @@ public sealed partial class Asking
                 }
             }
 
+            bool eventOpenedWait = false;
             if (pendingEvent is not null)
             {
                 bool detachedAsk = initialPendingAsk is not null && ReferenceEquals(State.PendingAsk, initialPendingAsk);
@@ -863,13 +914,12 @@ public sealed partial class Asking
                     return false;
                 }
 
-                if (detachedAsk)
+                // Distinguish a wait genuinely opened by pendingEvent (even if it reopens the SAME ask Definition!)
+                // from restoring the detached prior ask when pendingEvent finished without waiting (R12008-10).
+                if (State.Ended || runner.IsAwaitingInput() || State.Area != areaBefore)
                 {
-                    if (!State.Ended && !runner.IsAwaitingInput() && State.Area == areaBefore)
-                    {
-                        State.PendingAsk = initialPendingAsk;
-                    }
-                    else if (State.PendingAsk is null)
+                    eventOpenedWait = true;
+                    if (detachedAsk && State.PendingAsk is null)
                     {
                         State.DiscoveredAskKeywords.Clear();
                         if (!Ask.SpeakerBoundWait)
@@ -878,9 +928,14 @@ public sealed partial class Asking
                         }
                     }
                 }
+                else if (detachedAsk)
+                {
+                    State.PendingAsk = initialPendingAsk;
+                }
             }
 
-            bool openedNewWait = HasNonAskWaitOrGate()
+            bool openedNewWait = eventOpenedWait
+                || HasNonAskWaitOrGate()
                 || !ReferenceEquals(State.PendingAsk, initialPendingAsk);
             if (State.Ended || openedNewWait)
             {

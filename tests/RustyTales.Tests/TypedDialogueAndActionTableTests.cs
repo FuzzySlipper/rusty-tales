@@ -505,6 +505,10 @@ public sealed class TypedDialogueAndActionTableTests
                   ],
                   "open_menu_sub": [
                     { "id": "open_menu", "opcode": 50, "args": ["at-camp:table_menu"] }
+                  ],
+                  "reopen_same_ask_sub": [
+                    { "id": "reopen", "opcode": 50, "args": ["at-camp:scripted_chat"] },
+                    { "id": "after_reopen", "opcode": 10, "args": ["SHOULD_NOT_RUN_AFTER_REOPEN"] }
                   ]
                 }
               },
@@ -585,6 +589,10 @@ public sealed class TypedDialogueAndActionTableTests
                 if (q.normalized_input === "invoke-menu") {
                     op({ op: "run_action_table", table: "at-camp:npc_records", subtable: "open_menu_sub", start_label: "open_menu" });
                     return JSON.stringify({ session: { opened_from_table: true } });
+                }
+                if (q.normalized_input === "invoke-reopen-ask") {
+                    op({ op: "run_action_table", table: "at-camp:npc_records", subtable: "reopen_same_ask_sub", start_label: "reopen" });
+                    return JSON.stringify({ text: "Reopened same ask." });
                 }
                 if (q.normalized_input === "check-session") {
                     const sess = JSON.parse(q.session_json) as { data: Record<string, string | number | boolean> };
@@ -740,6 +748,12 @@ public sealed class TypedDialogueAndActionTableTests
         Assert.NotNull(reloadedAtMenu.PendingAsk);
         List<PlayFact> sessionCheck = resumedRunner.Execute("check-session", DeterministicRandom.Shared);
         Assert.Contains(sessionCheck.OfType<TextFact>(), t => t.Text == "SESSION:true:turn=3");
+
+        // R12008-10: opcode event reopening the EXACT SAME ask Definition pauses the action table
+        // instead of treating the reopened wait as restoration and executing later records!
+        List<PlayFact> reopenFacts = resumedRunner.Execute("invoke-reopen-ask", DeterministicRandom.Shared);
+        Assert.NotNull(reloadedAtMenu.PendingAsk);
+        Assert.DoesNotContain(reopenFacts.OfType<TextFact>(), t => t.Text.Contains("SHOULD_NOT_RUN_AFTER_REOPEN", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -839,6 +853,21 @@ public sealed class TypedDialogueAndActionTableTests
                     { "opcode": 100 },
                     { "opcode": 101 }
                   ],
+                  "bad_jump_float": [
+                    { "opcode": 102 },
+                    { "opcode": 101 }
+                  ],
+                  "bad_jump_str": [
+                    { "opcode": 103 },
+                    { "opcode": 101 }
+                  ],
+                  "outer_budget": [
+                    { "opcode": 300 },
+                    { "opcode": 301 }
+                  ],
+                  "inner_budget": [
+                    { "opcode": 302 }
+                  ],
                   "cycle": [
                     { "opcode": 200 }
                   ]
@@ -846,6 +875,10 @@ public sealed class TypedDialogueAndActionTableTests
               },
               { "type": "event", "id": "after_done", "kind": "text", "text": "COMPLETION_EVENT_RAN" },
               { "type": "event", "id": "run_bad_jump", "kind": "action_table", "table": "runtime_guards", "subtable": "bad_jump", "next": "after_done" },
+              { "type": "event", "id": "run_bad_jump_float", "kind": "action_table", "table": "runtime_guards", "subtable": "bad_jump_float", "next": "after_done" },
+              { "type": "event", "id": "run_bad_jump_str", "kind": "action_table", "table": "runtime_guards", "subtable": "bad_jump_str", "next": "after_done" },
+              { "type": "event", "id": "run_inner_budget", "kind": "action_table", "table": "runtime_guards", "subtable": "inner_budget", "max_steps": 1 },
+              { "type": "event", "id": "run_outer_budget", "kind": "action_table", "table": "runtime_guards", "subtable": "outer_budget", "max_steps": 8, "next": "after_done" },
               { "type": "event", "id": "run_cycle", "kind": "action_table", "table": "runtime_guards", "subtable": "cycle", "next": "after_done" },
               {
                 "type": "area",
@@ -887,6 +920,9 @@ public sealed class TypedDialogueAndActionTableTests
         Directory.CreateDirectory(Path.Combine(goodCampDir, "scripts"));
         File.WriteAllText(Path.Combine(goodCampDir, "scripts", "guards.ts"), """
             command("go-bad-jump", () => { op({ op: "run_event", event: "guard-camp:run_bad_jump" }); });
+            command("go-bad-float", () => { op({ op: "run_event", event: "guard-camp:run_bad_jump_float" }); });
+            command("go-bad-str", () => { op({ op: "run_event", event: "guard-camp:run_bad_jump_str" }); });
+            command("go-nested-budget", () => { op({ op: "run_event", event: "guard-camp:run_outer_budget" }); });
             command("go-cycle", () => { op({ op: "run_event", event: "guard-camp:run_cycle" }); });
             project("flags", (state) => `rewarded=${String(state.rewarded)}`);
 
@@ -894,12 +930,27 @@ public sealed class TypedDialogueAndActionTableTests
                 if (q.opcode_number === 100) {
                     return JSON.stringify({ next_index: 99 });
                 }
+                if (q.opcode_number === 102) {
+                    return JSON.stringify({ next_index: 1.5 });
+                }
+                if (q.opcode_number === 103) {
+                    return JSON.stringify({ next_index: "1" });
+                }
                 if (q.opcode_number === 101) {
                     set("rewarded", true);
                     return JSON.stringify({ text: "REWARD_SHOULD_NOT_RUN" });
                 }
                 if (q.opcode_number === 200) {
                     return JSON.stringify({ event: "guard-camp:run_cycle" });
+                }
+                if (q.opcode_number === 300) {
+                    return JSON.stringify({ text: "OUTER_1", event: "guard-camp:run_inner_budget" });
+                }
+                if (q.opcode_number === 301) {
+                    return JSON.stringify({ text: "OUTER_2" });
+                }
+                if (q.opcode_number === 302) {
+                    return JSON.stringify({ text: "INNER_1" });
                 }
                 return null;
             });
@@ -925,6 +976,30 @@ public sealed class TypedDialogueAndActionTableTests
         Assert.DoesNotContain(badJumpFacts.OfType<TextFact>(), t => t.Text.Contains("COMPLETION_EVENT_RAN", StringComparison.Ordinal));
         string flags = string.Join(" ", badJumpRunner.Execute("view guard-camp:flags", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Contains("rewarded=false", flags, StringComparison.Ordinal);
+
+        // R12008-8: Malformed dynamic jumps (1.5 float and "1" string) diagnose refusal cleanly without throwing or falling through!
+        foreach (string cmd in new[] { "go-bad-float", "go-bad-str" })
+        {
+            CampaignState malState = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
+            CampaignRunner malRunner = new(rules, malState);
+            malRunner.Begin(DeterministicRandom.Shared);
+            List<PlayFact> malFacts = malRunner.Execute(cmd, DeterministicRandom.Shared);
+            Assert.Contains(malFacts.OfType<RefusedFact>(), r => r.Reason.Contains("must be an integer", StringComparison.Ordinal));
+            Assert.DoesNotContain(malFacts.OfType<TextFact>(), t => t.Text.Contains("REWARD_SHOULD_NOT_RUN", StringComparison.Ordinal));
+            Assert.DoesNotContain(malFacts.OfType<TextFact>(), t => t.Text.Contains("COMPLETION_EVENT_RAN", StringComparison.Ordinal));
+            string malFlags = string.Join(" ", malRunner.Execute("view guard-camp:flags", DeterministicRandom.Shared).Select(f => f.Describe()));
+            Assert.Contains("rewarded=false", malFlags, StringComparison.Ordinal);
+        }
+
+        // R12008-9: Nested table with smaller max_steps (1) does NOT permanently crush caller's max_steps (8);
+        // caller's second record AND completion event run cleanly!
+        CampaignState budgetState = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
+        CampaignRunner budgetRunner = new(rules, budgetState);
+        budgetRunner.Begin(DeterministicRandom.Shared);
+        List<PlayFact> budgetFacts = budgetRunner.Execute("go-nested-budget", DeterministicRandom.Shared);
+        Assert.DoesNotContain(budgetFacts, f => f is RefusedFact);
+        List<string> budgetTexts = budgetFacts.OfType<TextFact>().Select(t => t.Text).ToList();
+        Assert.Equal(["OUTER_1", "INNER_1", "OUTER_2", "COMPLETION_EVENT_RAN"], budgetTexts);
 
         // Opcode -> event -> action_table cycle hits shared max depth cleanly without stack overflow and does NOT run $.next!
         CampaignState cycleState = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
