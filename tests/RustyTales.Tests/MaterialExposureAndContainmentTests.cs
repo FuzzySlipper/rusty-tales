@@ -383,6 +383,12 @@ public sealed class MaterialExposureAndContainmentTests
             command("light-brazier", () => {
               op({ op: "apply_systemic_condition", condition: "ext-rules:touch_ember", target: "object:ext-camp:room@brazier" });
             });
+            command("light-sealed-chest-scroll", () => {
+              op({ op: "apply_systemic_condition", condition: "ext-rules:touch_ember", target: "objitem:ext-camp:room@sealed_chest:0" });
+            });
+            command("light-open-chest-scroll", () => {
+              op({ op: "apply_systemic_condition", condition: "ext-rules:touch_ember", target: "objitem:ext-camp:room@open_chest:0" });
+            });
             command("heat-sealed-chest", () => {
               op({ op: "apply_systemic_condition", condition: "exp-rules:heating_contents", target: "object:ext-camp:room@sealed_chest" });
             });
@@ -434,6 +440,18 @@ public sealed class MaterialExposureAndContainmentTests
             Assert.Contains(
                 runner.State.Features.ObjectStates["ext-camp:room@open_chest"].Contents![0].Conditions,
                 c => c.Condition.QualifiedId == "exp-rules:burning");
+        }
+
+        // 1b) R11996-8: touching pulse from inside sealed_chest MUST NOT escape via the cell route to the chest or tile!
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+            runner.Begin(DeterministicRandom.Shared);
+            Definition scroll = rules.Find(DefinitionTypes.Item, "exp-rules:dry_scroll", out _)!;
+            runner.State.Features.ObjectStates["ext-camp:room@sealed_chest"] = new WorldObjectState { Contents = [ItemCopy.Default(scroll)] };
+            runner.Execute("light-sealed-chest-scroll", DeterministicRandom.Shared);
+            IReadOnlyList<PlayFact> waitFacts = runner.Execute("wait 3s", DeterministicRandom.Shared);
+            Assert.DoesNotContain(waitFacts.OfType<StimulusDeliveredFact>(), f => f.TargetPlace == "object:ext-camp:room@sealed_chest");
+            Assert.DoesNotContain(waitFacts.OfType<StimulusDeliveredFact>(), f => f.TargetPlace == "tile:ext-camp:room@3,1");
         }
 
         // 2) R11996-2: vented_case (transmits: ["fire"] in exp-rules) must NOT transmit ext-rules:fire.
@@ -532,6 +550,28 @@ public sealed class MaterialExposureAndContainmentTests
             takeRun.Execute("take pitch_torch", DeterministicRandom.Shared); // moves lit torch back to pack!
             takeRun.Execute("wait 16s", DeterministicRandom.Shared); // total 21s > 20s -> must expire in pack!
             Assert.All(takeRun.State.Inventory.CopyCells.Concat(takeRun.State.Party[0].Pack.CopyCells).Where(c => c is not null), c => Assert.Empty(c!.Conditions));
+
+            // R11996-9: grid UI drag-and-drop (`ui-drop ... world_ground`) MUST also invalidate the clock index!
+            CampaignRunner uiDropRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+            uiDropRun.Begin(DeterministicRandom.Shared);
+            uiDropRun.Execute("burn-party", DeterministicRandom.Shared);
+            uiDropRun.Execute("unequip 1 pitch_torch", DeterministicRandom.Shared);
+            uiDropRun.Execute("wait 5s", DeterministicRandom.Shared); // builds index at pack key
+            uiDropRun.Execute("ui-drop item exp-rules:pitch_torch world_ground ground 1 - 2 3", DeterministicRandom.Shared);
+            Assert.Single(uiDropRun.State.Features.FloorItems);
+            Assert.Contains(uiDropRun.State.Features.FloorItems[0].Copy.Conditions, c => c.Condition.QualifiedId == "exp-rules:lit");
+
+            string savedUiDrop = SaveFile.ToJson(uiDropRun.State, set);
+            List<RustyTales.Kernel.Modules.ModuleDiagnostic> uiDropProblems = [];
+            CampaignState? loadedUiDrop = SaveFile.Read(Encoding.UTF8.GetBytes(savedUiDrop), "ui-drop.json", set, uiDropProblems);
+            Assert.NotNull(loadedUiDrop);
+            Assert.Empty(uiDropProblems);
+            CampaignRunner resumedUiDrop = new(rules, loadedUiDrop!);
+
+            uiDropRun.Execute("wait 16s", DeterministicRandom.Shared);
+            resumedUiDrop.Execute("wait 16s", DeterministicRandom.Shared);
+            Assert.Empty(uiDropRun.State.Features.FloorItems[0].Copy.Conditions);
+            Assert.Empty(resumedUiDrop.State.Features.FloorItems[0].Copy.Conditions);
         }
 
         // 7) R11996-7 reversed slot order: when slot_1 (left_hand) is covered and slot_2 (belt_pouch) is exposed, ONLY belt_pouch catches fire!

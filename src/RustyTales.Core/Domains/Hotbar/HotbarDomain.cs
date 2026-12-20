@@ -1421,6 +1421,7 @@ public sealed class HotbarDomain : ITalesDomain
                         || TryTakeFromPack(runner.State.Inventory, itemDef, out copy))
                     {
                         toChar.Pack.Add(copy!);
+                        runner.State.Domains.Find(Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
                         facts.Add(new TextFact($"{fromChar.Name} hands {copy!.DisplayName} to {toChar.Name}."));
                         return "portrait";
                     }
@@ -1485,14 +1486,7 @@ public sealed class HotbarDomain : ITalesDomain
                 return "world_ground";
             }
 
-            runner.State.Features.FloorItems.Add(new FloorItem
-            {
-                Area = runner.State.Area,
-                X = x,
-                Y = y,
-                Copy = removed,
-                Count = 1,
-            });
+            runner.Puzzles.DropCopyAtCell(runner.State.Area, x, y, removed);
             facts.Add(new TextFact($"Dropped {removed.DisplayName} at [{x}, {y}]."));
             return "world_ground";
         }

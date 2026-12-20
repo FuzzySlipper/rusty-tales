@@ -909,6 +909,38 @@ public static class StimulusEngine
             }
         }
 
+        bool CanCrossEnclosingContainers(string? stopBeforePlace = null)
+        {
+            if (stimulus is null)
+            {
+                return true;
+            }
+
+            string? cur = source.Place.Key;
+            for (int depth = 0; depth < 32 && cur is not null; depth++)
+            {
+                string? parent = runner.Rules.Domains.ParentOfTarget(ctx, cur);
+                if (parent is null || string.Equals(parent, stopBeforePlace, StringComparison.Ordinal))
+                {
+                    break;
+                }
+
+                if (Resolve(runner, parent) is ResolvedEntity parentHolder
+                    && (parentHolder.ItemCopy is not null || parentHolder.Place.Kind == EntityPlaceKind.AreaObject))
+                {
+                    bool defaultAllow = ContainerAllowsBoundary(runner.Rules, parentHolder, stimulus);
+                    if (!AskTransmit(runner, effectiveDice, effectiveFacts, stimulus, amount, "container", parent, parentHolder.Kind, source.Place.Key, parent, defaultAllow, nowMs))
+                    {
+                        return false;
+                    }
+                }
+
+                cur = parent;
+            }
+
+            return true;
+        }
+
         foreach (string s in scopes)
         {
             switch (s)
@@ -973,6 +1005,11 @@ public static class StimulusEngine
                 case "holder":
                     if (runner.Rules.Domains.HolderOfTarget(ctx, source.Place.Key) is string holderKey)
                     {
+                        if (!CanCrossEnclosingContainers(stopBeforePlace: holderKey))
+                        {
+                            break;
+                        }
+
                         if (stimulus is not null && Resolve(runner, holderKey) is ResolvedEntity outerHolder)
                         {
                             bool defaultAllow = outerHolder.Place.Kind == EntityPlaceKind.AreaObject
@@ -990,7 +1027,8 @@ public static class StimulusEngine
                     break;
 
                 case "cell":
-                    if (source.AreaId is string cArea && source.X is int cx && source.Y is int cy)
+                    if (source.AreaId is string cArea && source.X is int cx && source.Y is int cy
+                        && CanCrossEnclosingContainers())
                     {
                         CollectCell(cArea, cx, cy);
                     }
@@ -998,7 +1036,8 @@ public static class StimulusEngine
                     break;
 
                 case "adjacent":
-                    if (source.AreaId is string aArea && source.X is int ax && source.Y is int ay)
+                    if (source.AreaId is string aArea && source.X is int ax && source.Y is int ay
+                        && CanCrossEnclosingContainers())
                     {
                         Definition? areaDef = respect is not null
                             ? runner.Rules.Find(DefinitionTypes.Area, aArea, out _)

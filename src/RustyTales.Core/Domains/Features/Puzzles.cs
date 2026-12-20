@@ -284,6 +284,10 @@ public sealed class Puzzles(CampaignRunner runner)
         return (cx, cy, Math.Round(landX, 4), Math.Round(landY, 4), Math.Round(landZ, 4));
     }
 
+    /// <summary>Places <paramref name="copy"/> on floor cell (<paramref name="x"/>, <paramref name="y"/>) and invalidates the systemic condition clock index.</summary>
+    internal void DropCopyAtCell(Definition area, int x, int y, ItemCopy copy) =>
+        AddFloorItemToState(State, area, x, y, copy);
+
     /// <summary>Drops <paramref name="copy"/> into the current area (tossing forward with wall/floor clamping in continuous 3D areas).</summary>
     internal FloorItem DropCopyIntoWorld(ItemCopy copy, string actorName, List<PlayFact> facts)
     {
