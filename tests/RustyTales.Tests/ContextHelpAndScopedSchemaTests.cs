@@ -651,6 +651,14 @@ public sealed class ContextHelpAndScopedSchemaTests
               decide: (words) => words.length === 2 && words[1] === "fast" ? "take" : "pass",
               run: () => { say("express-boarded"); },
             });
+
+            addCommandForm("look", {
+              gate: "any",
+              syntax: "look around",
+              description: "Survey surroundings.",
+              decide: (words) => words.length === 2 && words[1] === "around" ? "take" : "pass",
+              run: () => { say("looked-around"); },
+            });
             """);
 
         string campDir = Path.Combine(scratch.Root, "port-camp");
@@ -679,11 +687,36 @@ public sealed class ContextHelpAndScopedSchemaTests
         Assert.DoesNotContain("ask <topic>", exploreHelp, StringComparison.Ordinal);
         Assert.Contains("board fast (Board the express ferry.)", exploreHelp, StringComparison.Ordinal);
 
-        // Enter travel_service gate: gate admits `board`, so gate:"any" `board fast` MUST appear in gate help too!
+        // Enter travel_service gate: gate admits `board`, so gate:"any" `board fast` MUST appear in gate help, while `look around` does NOT!
         runner.Execute("east", DeterministicRandom.Shared);
         string gateHelp = string.Join("\n", runner.Execute("help", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Contains("board <n|id>", gateHelp, StringComparison.Ordinal);
         Assert.Contains("board fast (Board the express ferry.)", gateHelp, StringComparison.Ordinal);
+        Assert.DoesNotContain("look around", gateHelp, StringComparison.Ordinal);
+        runner.Execute("leave", DeterministicRandom.Shared);
+
+        // R11989-6: Open PendingAsk modal via `talk healer` -> modal help omits `look around` (only exact 1-word `look` is allowed in modal gates), while `help all` still lists it.
+        runner.Execute("west", DeterministicRandom.Shared);
+        runner.Execute("talk healer", DeterministicRandom.Shared);
+        string askHelp = string.Join("\n", runner.Execute("help", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("ask <topic>", askHelp, StringComparison.Ordinal);
+        Assert.DoesNotContain("look around", askHelp, StringComparison.Ordinal);
+        string askHelpAll = string.Join("\n", runner.Execute("help all", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("look around [any]", askHelpAll, StringComparison.Ordinal);
+        runner.Execute("bye", DeterministicRandom.Shared);
+
+        // R11989-5: Voxel campaign with no place_mesh (`modules/wizardry-delve`) discovers `tween_object` in scoped schema operations.
+        string repoModules = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "modules"));
+        string wizDelve = Path.Combine(repoModules, "wizardry-delve");
+        if (Directory.Exists(wizDelve))
+        {
+            (int wizCode, string wizJson) = RunCli(scratch, "schema", "--module", wizDelve, "--modules", repoModules, "--json");
+            Assert.True(wizCode == 0, wizJson);
+            using JsonDocument wizDoc = JsonDocument.Parse(wizJson);
+            List<string> wizOps = wizDoc.RootElement.GetProperty("operations").EnumerateArray().Select(e => e.GetProperty("op").GetString()!).ToList();
+            Assert.Contains("tween_object", wizOps);
+            Assert.DoesNotContain("set_mesh_part", wizOps);
+        }
 
         // R11989-4: Console `help all` and `help pass-lead` expose `pass-lead` cleanly.
         string rulesPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "port-rules"), scratch);

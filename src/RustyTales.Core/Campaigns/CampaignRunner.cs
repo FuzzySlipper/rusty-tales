@@ -1595,22 +1595,22 @@ public sealed partial class CampaignRunner
 
         if (_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null)
         {
-            return verb is "choose" or "view" or "status" or "look" or "journal" or "codex" or "inspect";
+            return verb is "choose" or "view" or "status" or "journal" or "codex" or "inspect";
         }
 
         if (_state.PendingPrompt is not null)
         {
-            return verb is "answer" or "cancel" or "leave" or "bye" or "view" or "status" or "look" or "journal" or "codex" or "inspect";
+            return verb is "answer" or "cancel" or "leave" or "bye" or "view" or "status" or "journal" or "codex" or "inspect";
         }
 
         if (_state.PendingAsk is not null)
         {
-            return verb is "ask" or "tell" or "topics" or "bye" or "leave" or "view" or "status" or "look" or "journal" or "codex" or "inspect";
+            return verb is "ask" or "tell" or "topics" or "bye" or "leave" or "view" or "status" or "journal" or "codex" or "inspect";
         }
 
         if (_state.PendingCombat is not null)
         {
-            return verb is "status" or "look";
+            return verb is "status";
         }
 
         return true;
