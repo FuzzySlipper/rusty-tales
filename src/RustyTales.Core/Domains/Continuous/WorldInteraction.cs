@@ -2595,9 +2595,14 @@ public static class WorldInteraction
     {
         refusal = null;
         CampaignState state = runner.State;
+        (int w, int h) = PackRules.ItemSize(copy.Item);
+        int cols = runner.Packs.Columns;
+        int spaces = runner.Packs.Spaces;
+
         if (runner.Packs.Shared)
         {
-            if (state.Inventory.FreeCell(runner.Packs.Spaces) < 0)
+            int free = state.Inventory.FindFreeRect(w, h, cols, spaces);
+            if (free < 0)
             {
                 refusal = "the party pack is full.";
                 return false;
@@ -2612,7 +2617,7 @@ public static class WorldInteraction
                 return false;
             }
 
-            state.Inventory.Add(copy);
+            state.Inventory.Put(free, copy);
             return true;
         }
 
@@ -2625,7 +2630,8 @@ public static class WorldInteraction
             }
 
             Character chosen = state.Party[explicitMember - 1];
-            if (chosen.Pack.FreeCell(runner.Packs.Spaces) < 0)
+            int free = chosen.Pack.FindFreeRect(w, h, cols, spaces);
+            if (free < 0)
             {
                 refusal = $"{chosen.Name}'s pack is full.";
                 return false;
@@ -2637,14 +2643,15 @@ public static class WorldInteraction
                 return false;
             }
 
-            chosen.Pack.Add(copy);
+            chosen.Pack.Put(free, copy);
             return true;
         }
 
         string? lastWeightRefusal = null;
         foreach (Character candidate in state.Party)
         {
-            if (candidate.Pack.FreeCell(runner.Packs.Spaces) < 0)
+            int free = candidate.Pack.FindFreeRect(w, h, cols, spaces);
+            if (free < 0)
             {
                 continue;
             }
@@ -2655,7 +2662,7 @@ public static class WorldInteraction
                 continue;
             }
 
-            candidate.Pack.Add(copy);
+            candidate.Pack.Put(free, copy);
             return true;
         }
 

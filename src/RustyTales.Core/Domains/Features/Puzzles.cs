@@ -524,7 +524,7 @@ public sealed class Puzzles(CampaignRunner runner)
                     return;
                 }
 
-                if (ContinuousSpatialTargeting.DistanceToTarget(eye, wt) > reticle.Reach + 0.5)
+                if (ContinuousSpatialTargeting.DistanceToTarget(eye, wt) > reticle.Reach + 1e-6)
                 {
                     facts.Add(new RefusedFact($"{resolved.Copy.DisplayName} is out of reach."));
                     return;
@@ -559,7 +559,7 @@ public sealed class Puzzles(CampaignRunner runner)
                 ContinuousReticleConfig reticle = contConfig.Reticle ?? ContinuousReticleConfig.Default;
                 string rootKey = WorldInteractionTargetProvider.PickupPlace(place.AreaId!, place.TargetId!);
                 WorldTarget? wt = Rules.Domains.ResolveTarget(resolveCtx, rootKey);
-                double maxReach = Math.Max(reticle.Reach, pickup.CollectRadius) + 0.5;
+                double maxReach = reticle.Reach + 1e-6;
                 if (wt is not null)
                 {
                     if (ContinuousSpatialTargeting.DistanceToTarget(eye, wt) > maxReach)
@@ -582,7 +582,7 @@ public sealed class Puzzles(CampaignRunner runner)
             Tactics.TacticalCorpse? corpse = tactics.Corpses.FirstOrDefault(c =>
                 string.Equals(c.Area, place.AreaId, StringComparison.Ordinal)
                 && string.Equals(c.Id, place.TargetId, StringComparison.Ordinal));
-            long nowMs = Systemic.StimulusEngine.CurrentGameMs(runner);
+            long nowMs = tactics.Now(State.Clock);
             if (corpse is null || nowMs >= corpse.ExpiresAtMs)
             {
                 facts.Add(new RefusedFact($"No item copy was found at place '{place.Key}'."));

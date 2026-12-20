@@ -130,11 +130,75 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
                 .WithContents([nestedTorch, ItemCopy.Default(scrollDef)]);
 
             WorldInteractionState wiState = WorldInteractionDomain.StateOf(pickupRun.State.Domains);
-            wiState.DroppedPickups.Add(new DroppedPickup("drop_satchel", "sd-camp:hall", 2.8, 3.0, 0.0, satchelCopy, owner: "guild"));
+            wiState.DroppedPickups.Add(new DroppedPickup("drop_satchel", "sd-camp:hall", 3.2, 3.0, 0.0, satchelCopy, owner: "guild"));
             pickupRun.State.Domains.Find(SystemicDomain.Section)?.ClockIndex.MarkDirty();
 
-            // Save & reload right after spawning the burning dropped pickup.
+            // Save right after spawning the burning dropped pickup.
             string savedPickupJson = SaveFile.ToJson(pickupRun.State, set);
+
+            // R11998-4: Separate post-reload branch proving the nested burning condition expires IN PLACE
+            // while still in the ground DroppedPickup (proving WorldInteractionTargetProvider.EnumerateAllPlaces
+            // feeds StimulusEngine.RebuildIndex without needing pack recovery first).
+            List<ModuleDiagnostic> pickupExpiryProblems = [];
+            CampaignState? pickupInPlaceState = SaveFile.Read(Encoding.UTF8.GetBytes(savedPickupJson), "pickup-inplace.json", set, pickupExpiryProblems);
+            Assert.NotNull(pickupInPlaceState);
+            Assert.Empty(pickupExpiryProblems);
+            CampaignRunner pickupInPlace = new(rules, pickupInPlaceState!)
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            pickupInPlace.Execute("wait 22s", DeterministicRandom.Shared);
+            Assert.Empty(WorldInteractionDomain.StateOf(pickupInPlace.State.Domains).DroppedPickups[0].Copy.Contents[0]!.Conditions);
+
+            // R11998-3: Canonical place take enforces exact configured manual reach (4.0u, no +0.5u extension).
+            // Place pickup at x=6.6 (4.25u from eye at x=2.0 with radius 0.35 -> 4.0u < 4.25u < 4.5u).
+            {
+                ContinuousPoseState pPose = ContinuousWorldDomain.StateOf(pickupInPlace.State.Domains);
+                (pPose.X, pPose.Y, pPose.Z) = (2.0, 3.0, 0.0);
+                WorldInteractionState wiReach = WorldInteractionDomain.StateOf(pickupInPlace.State.Domains);
+                wiReach.DroppedPickups.Add(new DroppedPickup("far_scroll", "sd-camp:hall", 6.6, 3.0, 1.5, ItemCopy.Default(scrollDef), collectRadius: 5.0));
+                IReadOnlyList<PlayFact> farTake = pickupInPlace.Execute("take pickup:sd-camp:hall@far_scroll", DeterministicRandom.Shared);
+                Assert.Contains(farTake, f => f is RefusedFact);
+                Assert.Contains(wiReach.DroppedPickups, p => p.Id == "far_scroll");
+
+                // Same exact reach rule for floor items at 4.25u from eye!
+                pickupInPlace.State.FloorItems.Add(new FloorItem
+                {
+                    Area = pickupInPlace.State.Area,
+                    X = 6,
+                    Y = 3,
+                    WorldX = 6.6,
+                    WorldY = 3.0,
+                    WorldZ = 1.5,
+                    Copy = ItemCopy.Default(scrollDef),
+                    Count = 1,
+                });
+                IReadOnlyList<PlayFact> farFloorTake = pickupInPlace.Execute("take floor:sd-camp:hall@6,3:0", DeterministicRandom.Shared);
+                Assert.Contains(farFloorTake, f => f is RefusedFact);
+                Assert.Single(pickupInPlace.State.FloorItems);
+            }
+
+            // R11998-2: Multi-slot 2x1 item occupying A1+B1 in a 2-column, 2-space pack leaves B1's anchor covered;
+            // recovery via exact take, manual `use`, and corpse `loot` MUST refuse and keep the source copy intact!
+            {
+                Definition polearmDef = rules.Find(DefinitionTypes.Item, "sd-rules:polearm", out _)!;
+                Pack heroPack = pickupInPlace.State.Party[0].Pack;
+                heroPack.Clear();
+                heroPack.Put(0, ItemCopy.Default(polearmDef)); // 2x1 covers A1 (0) and B1 (1)!
+                IReadOnlyList<PlayFact> overlapTake = pickupInPlace.Execute("take pickup:sd-camp:hall@drop_satchel", DeterministicRandom.Shared);
+                Assert.Contains(overlapTake, f => f is RefusedFact);
+                Assert.Single(heroPack.Copies);
+                Assert.Null(heroPack.CopyAt(1));
+                Assert.Contains(WorldInteractionDomain.StateOf(pickupInPlace.State.Domains).DroppedPickups, p => p.Id == "drop_satchel");
+
+                // Free the 2x1 item -> now the source copy is still intact and recovers cleanly!
+                heroPack.RemoveAt(0);
+                IReadOnlyList<PlayFact> okAfterClear = pickupInPlace.Execute("take pickup:sd-camp:hall@drop_satchel", DeterministicRandom.Shared);
+                Assert.DoesNotContain(okAfterClear, f => f is RefusedFact);
+                Assert.Contains(heroPack.Copies, c => c.Item.Id == "satchel");
+            }
+
+            // Reload from the saved burning pickup snapshot for the recovery proof.
             List<ModuleDiagnostic> pickupProblems = [];
             CampaignState? loadedPickupState = SaveFile.Read(Encoding.UTF8.GetBytes(savedPickupJson), "pickup.json", set, pickupProblems);
             Assert.NotNull(loadedPickupState);
@@ -208,6 +272,34 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
             corpseRun.State.Domains.Find(SystemicDomain.Section)?.ClockIndex.MarkDirty();
 
             string savedCorpseJson = SaveFile.ToJson(corpseRun.State, set);
+            // R11998-4: Separate post-reload branch proving the nested burning condition expires IN PLACE
+            // while still inside the TacticalCorpse (proving TacticsTargetProvider.EnumerateAllPlaces
+            // feeds StimulusEngine.RebuildIndex without needing pack recovery first).
+            List<ModuleDiagnostic> corpseExpiryProblems = [];
+            CampaignState? corpseInPlaceState = SaveFile.Read(Encoding.UTF8.GetBytes(savedCorpseJson), "corpse-inplace.json", set, corpseExpiryProblems);
+            Assert.NotNull(corpseInPlaceState);
+            Assert.Empty(corpseExpiryProblems);
+            CampaignRunner corpseInPlace = new(rules, corpseInPlaceState!)
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            corpseInPlace.Execute("wait 22s", DeterministicRandom.Shared);
+            Assert.Empty(TacticsDomain.StateOf(corpseInPlace.State.Domains).Corpses[0].Items[0].Contents[0]!.Conditions);
+
+            // R11998-2: Multi-slot 2x1 item occupying A1+B1 in a 2-column, 2-space pack refuses corpse loot & exact corpseitem take
+            // without overlapping B1 or deleting the corpse items!
+            {
+                Definition polearmDef = rules.Find(DefinitionTypes.Item, "sd-rules:polearm", out _)!;
+                Pack cPack = corpseInPlace.State.Party[0].Pack;
+                cPack.Clear();
+                cPack.Put(0, ItemCopy.Default(polearmDef));
+                Assert.Contains(corpseInPlace.Execute("loot corpse:sd-camp:hall@corpse_1", DeterministicRandom.Shared), f => f is RefusedFact);
+                Assert.Contains(corpseInPlace.Execute("take corpseitem:sd-camp:hall@corpse_1:0", DeterministicRandom.Shared), f => f is RefusedFact);
+                Assert.Single(cPack.Copies);
+                Assert.Null(cPack.CopyAt(1));
+                Assert.Equal(2, TacticsDomain.StateOf(corpseInPlace.State.Domains).Corpses[0].Items.Count);
+            }
+
             List<ModuleDiagnostic> corpseProblems = [];
             CampaignState? loadedCorpseState = SaveFile.Read(Encoding.UTF8.GetBytes(savedCorpseJson), "corpse.json", set, corpseProblems);
             Assert.NotNull(loadedCorpseState);
@@ -355,6 +447,64 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
         });
     }
 
+    [Fact]
+    public void ExactCorpseRecovery_UsesTacticsSimulationClock_WithScaledCalendar()
+    {
+        // R11998-1: With a scaled calendar (time_scale: 60), after 2s of simulation time, calendar time is
+        // 120,000 ms while simulation time is 2,000 ms. A fresh corpse expiring at simulation 32,000 ms
+        // must remain recoverable via `take corpseitem:...` before 32,000 ms and refuse after 32,000 ms.
+        using TempModules scratch = new();
+        WriteFixture(scratch, timeScale: 60);
+        Validate(scratch.Root, Path.Combine(scratch.Root, "sd-rules"), Path.Combine(scratch.Root, "sd-camp"));
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "sd-camp"), [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 21))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            runner.Begin(DeterministicRandom.Shared);
+            runner.Execute("wait 2s", DeterministicRandom.Shared);
+
+            // Confirm calendar GameMs is scaled far ahead (120,000 ms) while tactics simulation time is 2,000 ms!
+            TacticsState tactics = TacticsDomain.StateOf(runner.State.Domains);
+            long simNow = runner.State.Clock.ElapsedMs;
+            Assert.Equal(2_000L, simNow);
+            Assert.True(StimulusEngine.CurrentGameMs(runner) >= 120_000L);
+
+            Definition scrollDef = rules.Find(DefinitionTypes.Item, "sd-rules:dry_scroll", out _)!;
+            TacticalCorpse fresh = new()
+            {
+                Id = "scaled_corpse",
+                Area = "sd-camp:hall",
+                SourceBodyId = "goblin_scout",
+                Name = "Goblin Scout",
+                X = 2.5,
+                Y = 3.0,
+                Z = 0.0,
+                ExpiresAtMs = simNow + 30_000L, // 32,000 ms simulation time (< 120,000 ms calendar time!)
+            };
+            fresh.Items.Add(ItemCopy.Default(scrollDef).WithOwner("scout"));
+            fresh.Items.Add(ItemCopy.Default(scrollDef).WithOwner("scout_2"));
+            tactics.Corpses.Add(fresh);
+
+            // Before 32,000 ms sim time: exact take MUST succeed (not falsely expired by calendar time)!
+            IReadOnlyList<PlayFact> okTake = runner.Execute("take corpseitem:sd-camp:hall@scaled_corpse:0", DeterministicRandom.Shared);
+            Assert.DoesNotContain(okTake, f => f is RefusedFact);
+            Assert.Contains(runner.State.Party[0].Pack.Copies, c => c.Owner == "scout");
+
+            // Advance 35s sim time (simNow = 37,000 ms > 32,000 ms): remaining corpse item MUST be expired/refused!
+            runner.Execute("wait 35s", DeterministicRandom.Shared);
+            IReadOnlyList<PlayFact> expiredTake = runner.Execute("take corpseitem:sd-camp:hall@scaled_corpse:0", DeterministicRandom.Shared);
+            Assert.Contains(expiredTake, f => f is RefusedFact);
+        });
+    }
+
     private static void Validate(string root, string rulesDir, string campDir)
     {
         using (StringWriter sw = new())
@@ -368,7 +518,7 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
         }
     }
 
-    private static void WriteFixture(TempModules scratch)
+    private static void WriteFixture(TempModules scratch, int timeScale = 1)
     {
         scratch.Manifest("tiny-art", """
             { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
@@ -428,6 +578,16 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
                 "weight": 1,
                 "cost": 5,
                 "currency": "gold"
+              },
+              {
+                "type": "item",
+                "id": "polearm",
+                "name": "Long Polearm",
+                "kind": "weapon",
+                "size": [2, 1],
+                "weight": 2,
+                "cost": 10,
+                "currency": "gold"
               }
             ]
             """);
@@ -447,8 +607,22 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
               "scripts": { "files": ["scripts/probes.ts"] }
             }
             """);
-        scratch.Write(Path.Combine("sd-camp", "world.json"), """
+        string calendarDef = timeScale > 1
+            ? $$"""
+              {
+                "type": "calendar",
+                "id": "cal",
+                "time_scale": {{timeScale}},
+                "minutes_per_hour": 60,
+                "hours_per_day": 24,
+                "days_per_month": 28,
+                "start": { "year": 1, "month": 1, "day": 1, "hour": 9, "minute": 0 }
+              },
+              """
+            : "";
+        scratch.Write(Path.Combine("sd-camp", "world.json"), $$"""
             [
+              {{calendarDef}}
               { "type": "event", "id": "vault_evt", "kind": "vault", "text": "The guild vault stands open." },
               {
                 "type": "area",
