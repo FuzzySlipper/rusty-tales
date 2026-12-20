@@ -15,7 +15,8 @@ internal sealed record EnumeratedItemCopy(
     int? DisplayCell,
     string? DisplayMember,
     string? DisplaySlot,
-    int? EquipmentIndex = null);
+    int? EquipmentIndex = null,
+    int? DisplaySlotPosition = null);
 
 /// <summary>Live handle to one existing item copy addressed by an <see cref="EntityPlace"/>.</summary>
 internal sealed record ResolvedItemPlace(
@@ -32,7 +33,8 @@ internal sealed record ResolvedItemPlace(
     Definition? OnTheft,
     int? DisplayCell,
     string? DisplayMember,
-    string? DisplaySlot);
+    string? DisplaySlot,
+    int? DisplaySlotPosition = null);
 
 /// <summary>
 /// Canonical item-copy enumeration and resolution over <see cref="EntityPlace"/> across all
@@ -89,13 +91,15 @@ internal static class ItemPlaceResolver
             int pos = slotCounts.GetValueOrDefault(canonicalSlot);
             slotCounts[canonicalSlot] = pos + 1;
             string? displaySlot = i < placements.Length && placements[i] is SlotPlacement placed ? placed.Slot.Id : canonicalSlot;
+            int displaySlotPos = i < placements.Length && placements[i] is SlotPlacement placedPos ? placedPos.Position + 1 : pos + 1;
             yield return new EnumeratedItemCopy(
                 EntityPlace.WornItem(memberIndex, canonicalSlot, pos),
                 copy,
                 DisplayCell: null,
                 DisplayMember: member.Name,
                 DisplaySlot: displaySlot,
-                EquipmentIndex: i);
+                EquipmentIndex: i,
+                DisplaySlotPosition: displaySlotPos);
         }
     }
 
@@ -108,6 +112,7 @@ internal static class ItemPlaceResolver
         }
 
         IReadOnlyList<ItemCopy?> cells = vault.Stored.CopyCells;
+        int withdrawNumber = 1;
         for (int cell = 0; cell < cells.Count; cell++)
         {
             if (cells[cell] is ItemCopy copy)
@@ -115,12 +120,48 @@ internal static class ItemPlaceResolver
                 yield return new EnumeratedItemCopy(
                     EntityPlace.VaultItem(cell),
                     copy,
-                    DisplayCell: cell + 1,
+                    DisplayCell: withdrawNumber++,
                     DisplayMember: null,
                     DisplaySlot: null);
             }
         }
     }
+
+    public static IEnumerable<EnumeratedItemCopy> EnumerateNested(CampaignRunner runner, string containerPlaceKey)
+    {
+        ResolvedItemPlace? parent = TryResolve(runner, containerPlaceKey);
+        if (parent is null || parent.Copy.Contents.Count == 0)
+        {
+            yield break;
+        }
+
+        for (int slot = 0; slot < parent.Copy.Contents.Count; slot++)
+        {
+            if (parent.Copy.Contents[slot] is ItemCopy child)
+            {
+                List<int> childPath = [.. parent.Place.ContainerPath, slot];
+                EntityPlace childPlace = ChildPlaceOf(parent.Place, childPath);
+                yield return new EnumeratedItemCopy(
+                    childPlace,
+                    child,
+                    DisplayCell: slot + 1,
+                    DisplayMember: parent.DisplayMember,
+                    DisplaySlot: parent.DisplaySlot,
+                    DisplaySlotPosition: parent.DisplaySlotPosition);
+            }
+        }
+    }
+
+    public static EntityPlace ChildPlaceOf(EntityPlace parent, IReadOnlyList<int> childPath) => parent.Kind switch
+    {
+        EntityPlaceKind.PackItem => EntityPlace.PackItem(parent.MemberIndex, parent.Index, childPath),
+        EntityPlaceKind.WornItem => EntityPlace.WornItem(parent.MemberIndex, parent.Slot!, parent.SlotPosition, childPath),
+        EntityPlaceKind.VaultItem => EntityPlace.VaultItem(parent.Index, childPath),
+        EntityPlaceKind.ObjectItem => EntityPlace.ObjectItem(parent.AreaId!, parent.TargetId!, parent.Index, childPath),
+        EntityPlaceKind.ActorItem => EntityPlace.ActorItem(parent.AreaId!, parent.TargetId!, parent.Index, childPath),
+        EntityPlaceKind.FloorItem => EntityPlace.FloorItem(parent.AreaId!, parent.X, parent.Y, parent.Index, childPath),
+        _ => parent,
+    };
 
     public static IEnumerable<EnumeratedItemCopy> EnumerateObject(CampaignRunner runner, Definition area, string objectId)
     {
@@ -283,7 +324,8 @@ internal static class ItemPlaceResolver
                     onTheft: null,
                     displayCell: null,
                     displayMember: member.Name,
-                    displaySlot: place.Slot);
+                    displaySlot: place.Slot,
+                    displaySlotPosition: place.SlotPosition + 1);
             }
 
             case EntityPlaceKind.VaultItem:
@@ -300,6 +342,15 @@ internal static class ItemPlaceResolver
                     return null;
                 }
 
+                int withdrawSlot = 0;
+                for (int c = 0; c <= cell; c++)
+                {
+                    if (vault.Stored.CopyAt(c) is not null)
+                    {
+                        withdrawSlot++;
+                    }
+                }
+
                 return WrapNested(
                     place,
                     rootCopy,
@@ -312,7 +363,7 @@ internal static class ItemPlaceResolver
                     sourceOwner: "party",
                     theftPolicy: "allow",
                     onTheft: null,
-                    displayCell: place.ContainerPath.Count == 0 ? cell + 1 : null,
+                    displayCell: place.ContainerPath.Count == 0 ? withdrawSlot : null,
                     displayMember: null,
                     displaySlot: null);
             }
@@ -473,17 +524,36 @@ internal static class ItemPlaceResolver
                         if (cur >= 0)
                         {
                             FloorItem current = state.Features.FloorItems[cur];
-                            state.Features.FloorItems[cur] = new FloorItem
+                            if (current.Count > 1)
                             {
-                                Area = current.Area,
-                                X = current.X,
-                                Y = current.Y,
-                                WorldX = current.WorldX,
-                                WorldY = current.WorldY,
-                                WorldZ = current.WorldZ,
-                                Copy = updated,
-                                Count = current.Count,
-                            };
+                                // Split one addressed copy out of the stack so untouched siblings retain their original state.
+                                current.Count--;
+                                state.Features.FloorItems.Insert(cur, new FloorItem
+                                {
+                                    Area = current.Area,
+                                    X = current.X,
+                                    Y = current.Y,
+                                    WorldX = current.WorldX,
+                                    WorldY = current.WorldY,
+                                    WorldZ = current.WorldZ,
+                                    Copy = updated,
+                                    Count = 1,
+                                });
+                            }
+                            else
+                            {
+                                state.Features.FloorItems[cur] = new FloorItem
+                                {
+                                    Area = current.Area,
+                                    X = current.X,
+                                    Y = current.Y,
+                                    WorldX = current.WorldX,
+                                    WorldY = current.WorldY,
+                                    WorldZ = current.WorldZ,
+                                    Copy = updated,
+                                    Count = 1,
+                                };
+                            }
                         }
                     },
                     holderLabel: $"floor ({place.X},{place.Y})",
@@ -555,7 +625,8 @@ internal static class ItemPlaceResolver
         Definition? onTheft,
         int? displayCell,
         string? displayMember,
-        string? displaySlot)
+        string? displaySlot,
+        int? displaySlotPosition = null)
     {
         if (place.ContainerPath.Count == 0)
         {
@@ -573,7 +644,8 @@ internal static class ItemPlaceResolver
                 onTheft,
                 displayCell,
                 displayMember,
-                displaySlot);
+                displaySlot,
+                displaySlotPosition);
         }
 
         ItemCopy? target = FollowPath(rootCopy, place.ContainerPath);
@@ -583,6 +655,7 @@ internal static class ItemPlaceResolver
         }
 
         IReadOnlyList<int> path = place.ContainerPath;
+        int nestedDisplayCell = path[^1] + 1;
         return new ResolvedItemPlace(
             place,
             target,
@@ -607,9 +680,10 @@ internal static class ItemPlaceResolver
             SourceOwner: sourceOwner,
             TheftPolicy: theftPolicy,
             OnTheft: onTheft,
-            DisplayCell: displayCell,
+            DisplayCell: nestedDisplayCell,
             DisplayMember: displayMember,
-            DisplaySlot: displaySlot);
+            DisplaySlot: displaySlot,
+            DisplaySlotPosition: displaySlotPosition);
     }
 
     private static ItemCopy? FollowPath(ItemCopy root, IReadOnlyList<int> path)

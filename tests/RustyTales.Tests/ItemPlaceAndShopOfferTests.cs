@@ -560,4 +560,550 @@ public sealed class ItemPlaceAndShopOfferTests
         Assert.Contains("smith:1|actoritem:place-camp:hall@smith:0|place-rules:wrench", actorOut);
         Assert.Contains(runner.State.Inventory.Copies, c => c.Item.Id == "wrench");
     }
+
+    [Fact]
+    public void Review_R11983_1_NestedContainers_VaultCommands_and_SystemicTakeFromContainer_accept_EntityPlace()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteWandAndShopFixture(scratch, """
+            command("inspect-nested", (words) => {
+              const bagPlace = words[1] ?? "";
+              const inside = items_in("inside:" + bagPlace);
+              const direct = items_in(bagPlace);
+              say(`inside=${inside.map(i => `${i.cell}|${i.place}|${i.state.engraving}`).join(",")};direct=${direct.length}`);
+            });
+
+            command("mark-nested", (words) => {
+              const targetPlace = words[1] ?? "";
+              op({ op: "apply", do: { op: "set_item_state", place: targetPlace, state: "engraving", value: expr_text("nested-edited") } });
+            });
+
+            command("open-vault", () => {
+              op({ op: "run_event", event: "place-camp:town_vault" });
+            });
+
+            command("find-wand-place", () => {
+              const found = items_in("pack").find(i => i.id === "place-rules:wand_of_sparks");
+              say("wand_place=" + (found ? found.place : "none"));
+            });
+            """);
+
+        // Add a container item (satchel) and systemic interaction using `take_from_container` with explicit `place`!
+        string rulesPath = Path.Combine(scratch.Root, "place-rules", "rules.json");
+        string rulesJson = File.ReadAllText(rulesPath);
+        int lastBracket = rulesJson.LastIndexOf(']');
+        rulesJson = rulesJson[..lastBracket] + """
+              ,
+              {
+                "type": "item",
+                "id": "satchel",
+                "name": "Satchel",
+                "kind": "tool",
+                "weight": 1,
+                "cost": 5,
+                "currency": "gold",
+                "container": { "spaces": 4 }
+              },
+              {
+                "type": "interaction",
+                "id": "pluck_second",
+                "verbs": ["pluck"],
+                "target": { "kind": "object", "id": "puzzle_box" },
+                "operations": [
+                  { "op": "take_from_container", "place": "objitem:place-camp:hall@puzzle_box:1" }
+                ]
+              }
+            ]
+            """;
+        File.WriteAllText(rulesPath, rulesJson);
+
+        (_, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+        Definition satchelDef = runner.Rules.Find(DefinitionTypes.Item, "place-rules:satchel", out _)!;
+        Definition wandDef = runner.Rules.Find(DefinitionTypes.Item, "place-rules:wand_of_sparks", out _)!;
+
+        runner.State.Inventory.Put(0, ItemCopy.Default(satchelDef));
+        runner.State.Inventory.Put(1, new ItemCopy(wandDef, new Dictionary<string, Value>
+        {
+            ["charges"] = Value.Of(4m),
+            ["attuned"] = Value.Of(false),
+            ["engraving"] = Value.Of("bag-A"),
+        }));
+        runner.State.Inventory.Put(2, new ItemCopy(wandDef, new Dictionary<string, Value>
+        {
+            ["charges"] = Value.Of(9m),
+            ["attuned"] = Value.Of(true),
+            ["engraving"] = Value.Of("bag-B"),
+        }));
+
+        // Stow both wands into satchel using opaque EntityPlace handles!
+        Assert.DoesNotContain(Exec(runner, "stow pack:-1:1 pack:-1:0"), f => f is RefusedFact);
+        Assert.DoesNotContain(Exec(runner, "stow pack:-1:2 pack:-1:0"), f => f is RefusedFact);
+
+        // Read nested copies via items_in("inside:<bag_place>") and direct items_in(<bag_place>).
+        string nestedOut = string.Join("\n", Exec(runner, "inspect-nested pack:-1:0").Select(f => f.Describe()));
+        Assert.Contains("inside=1|pack:-1:0/0|bag-A,2|pack:-1:0/1|bag-B;direct=2", nestedOut);
+
+        // Mutate the second nested copy directly by nested EntityPlace, then unpack it by nested EntityPlace.
+        Exec(runner, "mark-nested pack:-1:0/1");
+        Assert.DoesNotContain(Exec(runner, "unpack pack:-1:0/1"), f => f is RefusedFact);
+
+        ItemCopy? unpacked = runner.State.Inventory.Copies.FirstOrDefault(c => c.Item == wandDef);
+        Assert.NotNull(unpacked);
+        Assert.Equal("nested-edited", unpacked!.State["engraving"].Text);
+        Assert.Equal(9, unpacked.Charges);
+
+        // Deposit and withdraw in open vault using opaque EntityPlace handles.
+        string findOut = string.Join("\n", Exec(runner, "find-wand-place").Select(f => f.Describe()));
+        string wandPlace = findOut.Split("wand_place=")[1].Trim();
+        Exec(runner, "open-vault");
+        Assert.DoesNotContain(Exec(runner, $"deposit {wandPlace}"), f => f is RefusedFact);
+        Assert.DoesNotContain(runner.State.Inventory.Copies, c => c.Item == wandDef);
+        Assert.DoesNotContain(Exec(runner, "withdraw vault:0"), f => f is RefusedFact);
+        Assert.Contains(runner.State.Inventory.Copies, c => c.Item == wandDef && c.State["engraving"].Text == "nested-edited");
+        Exec(runner, "leave");
+
+        // Systemic interaction `take_from_container` with explicit `place` removes exact addressed copy.
+        var box = runner.AreaObjects.ContainerOf(runner.State.Area, "puzzle_box")!;
+        box.Value.Contents.Add(new ItemCopy(wandDef, new Dictionary<string, Value> { ["charges"] = Value.Of(1m), ["attuned"] = Value.Of(false), ["engraving"] = Value.Of("keep-me") }));
+        box.Value.Contents.Add(new ItemCopy(wandDef, new Dictionary<string, Value> { ["charges"] = Value.Of(2m), ["attuned"] = Value.Of(true), ["engraving"] = Value.Of("take-me") }));
+        Assert.DoesNotContain(Exec(runner, "pluck puzzle_box"), f => f is RefusedFact);
+        Assert.Single(box.Value.Contents);
+        Assert.Equal("keep-me", box.Value.Contents[0].State["engraving"].Text);
+    }
+
+    [Fact]
+    public void Review_R11983_2_PartyItems_ShopCarriedState_and_GappedVaultWithdrawSlots_expose_full_display_and_state()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteWandAndShopFixture(scratch, """
+            project("check_reads", { reads: ["vault"] }, (_state, reads) => ({
+              party: party(),
+              vault_items: items_in("vault"),
+              vault_slice: reads.vault,
+              shop: shop_offers(),
+            }));
+
+            command("open-vault", () => op({ op: "run_event", event: "place-camp:town_vault" }));
+            command("open-shop", () => op({ op: "run_event", event: "place-camp:guarded_shop" }));
+            """);
+
+        // Add a multi-position finger slot (count: 2) and ring item to rules.json.
+        string rulesPath = Path.Combine(scratch.Root, "place-rules", "rules.json");
+        string rulesJson = File.ReadAllText(rulesPath);
+        int lastBracket = rulesJson.LastIndexOf(']');
+        rulesJson = rulesJson[..lastBracket] + """
+              ,
+              { "type": "slot", "id": "finger", "name": "Finger", "kinds": ["ring"], "count": 2 },
+              {
+                "type": "item",
+                "id": "signet",
+                "name": "Signet Ring",
+                "kind": "ring",
+                "weight": 0.1,
+                "cost": 15,
+                "currency": "gold",
+                "state": { "attuned": "false", "engraving": "''" }
+              }
+            ]
+            """;
+        File.WriteAllText(rulesPath, rulesJson);
+
+        (_, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+        Definition ringDef = runner.Rules.Find(DefinitionTypes.Item, "place-rules:signet", out _)!;
+        Definition wandDef = runner.Rules.Find(DefinitionTypes.Item, "place-rules:wand_of_sparks", out _)!;
+        Character ada = runner.State.Party[0];
+
+        ada.Equipment.Add(new ItemCopy(ringDef, new Dictionary<string, Value> { ["attuned"] = Value.Of(true), ["engraving"] = Value.Of("left-hand") }));
+        ada.Equipment.Add(new ItemCopy(ringDef, new Dictionary<string, Value> { ["attuned"] = Value.Of(false), ["engraving"] = Value.Of("right-hand") }));
+
+        // Seed pack with a wand carrying full state for shop_offers().carried.
+        runner.State.Inventory.Put(1, new ItemCopy(wandDef, new Dictionary<string, Value>
+        {
+            ["charges"] = Value.Of(6m),
+            ["attuned"] = Value.Of(true),
+            ["engraving"] = Value.Of("shop-wand"),
+        }));
+
+        // Seed vault with two items and remove index 0 to leave a real gap at cell 0, survivor at cell 1!
+        VaultState vault = VaultDomain.StateOf(runner.State.Domains);
+        vault.Stored.Put(0, ItemCopy.Default(ringDef));
+        vault.Stored.Put(1, new ItemCopy(wandDef, new Dictionary<string, Value>
+        {
+            ["charges"] = Value.Of(12m),
+            ["attuned"] = Value.Of(true),
+            ["engraving"] = Value.Of("vault-survivor"),
+        }));
+        vault.Stored.RemoveAt(0);
+
+        Exec(runner, "open-vault");
+        ScriptViewFact vaultView = Assert.Single(Exec(runner, "view check_reads").OfType<ScriptViewFact>());
+
+        // party()[0].items includes member, slot, slot_position (1 and 2), convenience fields, and full state.
+        var wornItems = vaultView.Data.GetProperty("party")[0].GetProperty("items");
+        Assert.Equal(2, wornItems.GetArrayLength());
+        Assert.Equal("Ada", wornItems[0].GetProperty("member").GetString());
+        Assert.Equal(1, wornItems[0].GetProperty("slot_position").GetInt32());
+        Assert.Equal("left-hand", wornItems[0].GetProperty("state").GetProperty("engraving").GetString());
+        Assert.Equal(2, wornItems[1].GetProperty("slot_position").GetInt32());
+        Assert.Equal("right-hand", wornItems[1].GetProperty("state").GetProperty("engraving").GetString());
+
+        // Gapped vault: items_in("vault")[0].cell MUST be 1 (matching compact `withdraw 1`), while place is `vault:1`.
+        var vaultItem = vaultView.Data.GetProperty("vault_items")[0];
+        Assert.Equal(1, vaultItem.GetProperty("cell").GetInt32());
+        Assert.Equal("vault:1", vaultItem.GetProperty("place").GetString());
+        Assert.Equal("vault-survivor", vaultItem.GetProperty("state").GetProperty("engraving").GetString());
+
+        // Vault slice exposes full per-copy `state` too!
+        var vaultSliceStored = vaultView.Data.GetProperty("vault_slice").GetProperty("stored")[0];
+        Assert.Equal(1, vaultSliceStored.GetProperty("number").GetInt32());
+        Assert.Equal("vault:1", vaultSliceStored.GetProperty("item_place").GetString());
+        Assert.Equal("vault-survivor", vaultSliceStored.GetProperty("state").GetProperty("engraving").GetString());
+
+        // `withdraw 1` succeeds using the cell reported by `items_in("vault")[0].cell`!
+        Assert.DoesNotContain(Exec(runner, "withdraw 1"), f => f is RefusedFact);
+        Assert.Contains(runner.State.Inventory.Copies, c => c.State.TryGetValue("engraving", out Value v) && v.Text == "vault-survivor");
+        Exec(runner, "leave");
+
+        // Shop carried offers expose full `state` directly on `shop_offers().carried` without extra lookups.
+        Exec(runner, "open-shop");
+        ScriptViewFact shopView = Assert.Single(Exec(runner, "view check_reads").OfType<ScriptViewFact>());
+        var carried = shopView.Data.GetProperty("shop").GetProperty("carried").EnumerateArray().ToList();
+        var shopWand = Assert.Single(carried, c => c.GetProperty("state").TryGetProperty("engraving", out var e) && e.GetString() == "shop-wand");
+        Assert.Equal(2, shopWand.GetProperty("cell").GetInt32());
+        Assert.True(shopWand.GetProperty("state").GetProperty("attuned").GetBoolean());
+        Exec(runner, "leave");
+    }
+
+    [Fact]
+    public void Review_R11983_3_SetItemState_on_multi_count_floor_stack_splits_edited_copy_from_untouched_sibling()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteWandAndShopFixture(scratch, """
+            command("edit-floor", () => {
+              const first = items_in("floor:1,1")[0];
+              if (!first) return "nothing on floor";
+              op({ op: "apply", do: { op: "set_item_state", place: first.place, state: "engraving", value: expr_text("floor-marked") } });
+              op({ op: "apply", do: { op: "set_item_state", place: first.place, state: "charges", value: "7" } });
+              return undefined;
+            });
+            """);
+
+        (ModuleSet set, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+        Definition wandDef = runner.Rules.Find(DefinitionTypes.Item, "place-rules:wand_of_sparks", out _)!;
+
+        // Place a stack of 2 identical wands on floor (1, 1).
+        runner.State.Features.FloorItems.Add(new FloorItem
+        {
+            Area = runner.State.Area,
+            X = 1,
+            Y = 1,
+            Copy = ItemCopy.Default(wandDef),
+            Count = 2,
+        });
+
+        Exec(runner, "edit-floor");
+
+        // Must split cleanly into 2 floor entries: one edited (Count=1, charges=7, engraving="floor-marked") and one untouched (Count=1, charges=10, engraving="").
+        CampaignRunner reloaded = SaveAndReload(set, runner);
+        Assert.Equal(2, reloaded.State.Features.FloorItems.Count);
+        Assert.All(reloaded.State.Features.FloorItems, fi => Assert.Equal(1, fi.Count));
+        Assert.Single(reloaded.State.Features.FloorItems, fi => fi.Copy.Charges == 7 && fi.Copy.State["engraving"].Text == "floor-marked");
+        Assert.Single(reloaded.State.Features.FloorItems, fi => fi.Copy.Charges == 10 && fi.Copy.State["engraving"].Text == "");
+    }
+
+    [Fact]
+    public void Review_R11983_4_Explicit_place_miss_in_set_item_state_and_enchant_item_never_falls_back_to_ambient_item()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteWandAndShopFixture(scratch, "");
+
+        // Add a wand whose `use` tries to `set_item_state` on a non-existent `place`, and a spell whose `enchant_item` targets a non-existent `place`.
+        string rulesPath = Path.Combine(scratch.Root, "place-rules", "rules.json");
+        string rulesJson = File.ReadAllText(rulesPath);
+        int lastBracket = rulesJson.LastIndexOf(']');
+        rulesJson = rulesJson[..lastBracket] + """
+              ,
+              {
+                "type": "item",
+                "id": "probe_wand",
+                "name": "Probe Wand",
+                "kind": "wand",
+                "weight": 1,
+                "cost": 10,
+                "currency": "gold",
+                "charges": 5,
+                "state": { "attuned": "false", "engraving": "'intact'" },
+                "use": {
+                  "operations": [
+                    { "op": "set_item_state", "place": "pack:-1:99", "state": "engraving", "value": "'corrupted'" }
+                  ]
+                }
+              },
+              {
+                "type": "spell",
+                "id": "bad_enchant",
+                "name": "Bad Enchant",
+                "lists": { "delver": 1 },
+                "range": "touch",
+                "duration": "instant",
+                "area": "1 item",
+                "casting_time": "1",
+                "field": {
+                  "target": "item",
+                  "operations": [
+                    { "op": "enchant_item", "place": "pack:-1:99", "charges_delta": "5" }
+                  ]
+                },
+                "description": "Tries to enchant an explicit missing place."
+              }
+            ]
+            """;
+        File.WriteAllText(rulesPath, rulesJson);
+
+        (_, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+        Definition probeDef = runner.Rules.Find(DefinitionTypes.Item, "place-rules:probe_wand", out _)!;
+        Definition spellDef = runner.Rules.Find(DefinitionTypes.Spell, "place-rules:bad_enchant", out _)!;
+        runner.State.Inventory.Put(0, ItemCopy.Default(probeDef));
+        runner.State.Party[0].Spells.Add(spellDef);
+
+        // Using probe_wand consumes 1 charge (5 -> 4), and must NOT mutate probe_wand's engraving when explicit `place: "pack:-1:99"` misses.
+        List<PlayFact> useFacts = Exec(runner, "use 1 1");
+        Assert.Contains(useFacts, f => f is RefusedFact);
+        Assert.Equal("intact", runner.State.Inventory.CopyAt(0)!.State["engraving"].Text);
+        int chargesAfterUse = runner.State.Inventory.CopyAt(0)!.Charges!.Value;
+
+        // Casting bad_enchant targeting the carried wand must NOT mutate the targeted wand's charges when explicit `place: "pack:-1:99"` misses.
+        List<PlayFact> castFacts = Exec(runner, "cast 1 bad_enchant 1");
+        Assert.Contains(castFacts, f => f is RefusedFact);
+        Assert.Equal(chargesAfterUse, runner.State.Inventory.CopyAt(0)!.Charges);
+    }
+
+    [Fact]
+    public void Review_R11983_5_Transfer_and_TakeItem_by_floor_place_sync_weighted_pressure_plates()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteWandAndShopFixture(scratch, """
+            command("drop-boots", () => {
+              const boots = items_in("pack").find(i => i.id === "place-rules:boots");
+              if (!boots) return "no boots";
+              op({ op: "apply", do: { op: "transfer_item", place: boots.place, to: "floor:1,0" } });
+              return undefined;
+            });
+
+            command("consume-plate", () => {
+              const first = items_in("floor:1,0")[0];
+              if (!first) return "empty";
+              op({ op: "apply", do: { op: "take_item", place: first.place } });
+              return undefined;
+            });
+
+            command("lift-plate", () => {
+              const first = items_in("floor:1,0")[0];
+              if (!first) return "empty";
+              op({ op: "apply", do: { op: "transfer_item", place: first.place, to: "pack" } });
+              return undefined;
+            });
+            """);
+
+        // Add `plate_pressed` boolean variable and weighted trigger on (1, 0) in hall.
+        string campPath = Path.Combine(scratch.Root, "place-camp", "campaign.json");
+        string campJson = File.ReadAllText(campPath)
+            .Replace(
+                """{ "type": "variable", "id": "tools", "value_type": "number", "initial": "1" },""",
+                """{ "type": "variable", "id": "tools", "value_type": "number", "initial": "1" }, { "type": "variable", "id": "plate_pressed", "value_type": "boolean", "initial": "false" },""")
+            .Replace(
+                "\"entries\": { \"start\": { \"at\": [1, 1], \"facing\": \"north\" } },",
+                "\"entries\": { \"start\": { \"at\": [1, 1], \"facing\": \"north\" } }, \"triggers\": [{ \"id\": \"plate_1\", \"at\": [1, 0], \"weight_triggered\": true, \"set\": { \"plate_pressed\": \"true\" }, \"on_release\": { \"set\": { \"plate_pressed\": \"false\" } } }],");
+        File.WriteAllText(campPath, campJson);
+
+        (_, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+        Definition bootsDef = runner.Rules.Find(DefinitionTypes.Item, "place-rules:boots", out _)!;
+        runner.State.Inventory.Put(0, ItemCopy.Default(bootsDef));
+        runner.State.Inventory.Put(1, ItemCopy.Default(bootsDef));
+
+        bool IsPressed() => runner.State.Variables["plate_pressed"].Boolean;
+        Assert.False(IsPressed());
+
+        // Transfer onto floor:1,0 depresses the weighted plate.
+        Exec(runner, "drop-boots");
+        Assert.True(IsPressed());
+
+        // take_item by floor place removes the item and releases the weighted plate.
+        Exec(runner, "consume-plate");
+        Assert.False(IsPressed());
+
+        // Transfer second pair onto floor:1,0 depresses again; transfer_item by floor place back to pack releases it.
+        Exec(runner, "drop-boots");
+        Assert.True(IsPressed());
+        Exec(runner, "lift-plate");
+        Assert.False(IsPressed());
+    }
+
+    [Fact]
+    public void Review_R11983_6_Legacy_actor_pickpocket_spell_and_actoritem_place_share_one_live_inventory()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteWandAndShopFixture(scratch, """
+            command("steal-by-place", () => {
+              const first = items_in("actor:smith")[0];
+              if (!first) return "empty";
+              op({ op: "apply", do: { op: "transfer_item", place: first.place, to: "pack", policy: "ignore_owner" } });
+              return undefined;
+            });
+
+            command("smith-count", () => say("smith=" + items_in("actor:smith").length));
+            """);
+
+        string rulesPath = Path.Combine(scratch.Root, "place-rules", "rules.json");
+        string rulesJson = File.ReadAllText(rulesPath);
+        int lastBracket = rulesJson.LastIndexOf(']');
+        rulesJson = rulesJson[..lastBracket] + """
+              ,
+              {
+                "type": "spell",
+                "id": "filch",
+                "name": "Filch",
+                "lists": { "delver": 1 },
+                "range": "3",
+                "duration": "instant",
+                "area": "1 actor",
+                "casting_time": "1",
+                "field": {
+                  "target": "actor",
+                  "range": "3",
+                  "operations": [
+                    { "op": "transfer_item", "from": "target", "to": "pack", "policy": "ignore_owner" }
+                  ]
+                },
+                "description": "Lifts an item from an actor."
+              }
+            ]
+            """;
+        File.WriteAllText(rulesPath, rulesJson);
+
+        // Direction 1: steal by place first -> legacy spell sees empty inventory (no duplicate wrench!).
+        {
+            (_, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+            runner.State.Party[0].Spells.Add(runner.Rules.Find(DefinitionTypes.Spell, "place-rules:filch", out _)!);
+            Exec(runner, "steal-by-place");
+            Assert.Single(runner.State.Inventory.Copies, c => c.Item.Id == "wrench");
+
+            Exec(runner, "cast 1 filch smith");
+            Assert.Single(runner.State.Inventory.Copies, c => c.Item.Id == "wrench");
+        }
+
+        // Direction 2: legacy spell first -> items_in("actor:smith") sees empty inventory!
+        {
+            (_, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+            runner.State.Party[0].Spells.Add(runner.Rules.Find(DefinitionTypes.Spell, "place-rules:filch", out _)!);
+            Exec(runner, "cast 1 filch smith");
+            Assert.Single(runner.State.Inventory.Copies, c => c.Item.Id == "wrench");
+
+            string countOut = string.Join("\n", Exec(runner, "smith-count").Select(f => f.Describe()));
+            Assert.Contains("smith=0", countOut);
+        }
+    }
+
+    [Fact]
+    public void Review_R11983_7_Combat_action_transfer_item_rejects_place_cleanly_at_validation()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("combat-place-rules", """
+            {
+              "format": 1,
+              "id": "combat-place-rules",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "Combat Place Rules",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+        scratch.Write("combat-place-rules/rules.json", """
+            [
+              { "type": "attribute", "id": "might", "name": "Might", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
+              {
+                "type": "action",
+                "id": "bad_steal",
+                "name": "Bad Steal",
+                "target": "enemy",
+                "operations": [
+                  { "op": "transfer_item", "place": "pack:-1:0", "to": "pack" }
+                ]
+              }
+            ]
+            """);
+
+        (int code, string output) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "combat-place-rules"));
+        Assert.NotEqual(0, code);
+        Assert.Contains("place", output, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("combat", output, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Review_R11983_8_Transfer_to_member_pack_honors_multi_cell_footprint_and_weight_limit()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteWandAndShopFixture(scratch, """
+            command("pull-to-ada", () => {
+              const first = items_in("object:puzzle_box")[0];
+              if (!first) return "empty";
+              op({ op: "apply", do: { op: "transfer_item", place: first.place, to: "pack:1" } });
+              return undefined;
+            });
+            """);
+
+        // Add a 2x1 greatsword and a heavy 6-weight anvil to rules.json, and switch campaign inventory to per-member 2x2 grid with max_weight 5.
+        string rulesPath = Path.Combine(scratch.Root, "place-rules", "rules.json");
+        string rulesJson = File.ReadAllText(rulesPath);
+        int lastBracket = rulesJson.LastIndexOf(']');
+        rulesJson = rulesJson[..lastBracket] + """
+              ,
+              { "type": "item", "id": "greatsword", "name": "Greatsword", "kind": "tool", "weight": 2, "size": [2, 1], "cost": 10, "currency": "gold" },
+              { "type": "item", "id": "anvil", "name": "Iron Anvil", "kind": "tool", "weight": 6, "size": [1, 1], "cost": 10, "currency": "gold" }
+            ]
+            """;
+        File.WriteAllText(rulesPath, rulesJson);
+
+        string campPath = Path.Combine(scratch.Root, "place-camp", "campaign.json");
+        string campJson = File.ReadAllText(campPath).Replace(
+            "\"inventory\": { \"shared\": true, \"spaces\": 12 },",
+            "\"inventory\": { \"shared\": false, \"spaces\": 4, \"columns\": 2, \"max_weight\": \"5\" },");
+        File.WriteAllText(campPath, campJson);
+
+        (_, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+        Definition swordDef = runner.Rules.Find(DefinitionTypes.Item, "place-rules:greatsword", out _)!;
+        Definition anvilDef = runner.Rules.Find(DefinitionTypes.Item, "place-rules:anvil", out _)!;
+        Character ada = runner.State.Party[0];
+
+        // Put one 2x1 greatsword at cell 0 (occupying cells 0 and 1).
+        ada.Pack.Put(0, ItemCopy.Default(swordDef));
+
+        // Put two more greatswords in puzzle_box.
+        var box = runner.AreaObjects.ContainerOf(runner.State.Area, "puzzle_box")!;
+        box.Value.Contents.Add(ItemCopy.Default(swordDef));
+        box.Value.Contents.Add(ItemCopy.Default(swordDef));
+
+        // First transfer fits in row 2 (cell 2, NOT cell 1!).
+        Assert.DoesNotContain(Exec(runner, "pull-to-ada"), f => f is RefusedFact);
+        Assert.NotNull(ada.Pack.CopyAt(0));
+        Assert.Null(ada.Pack.CopyAt(1));
+        Assert.NotNull(ada.Pack.CopyAt(2));
+        Assert.Single(box.Value.Contents);
+
+        // Second transfer has no fitting 2x1 rect -> refused cleanly, source stays in puzzle_box!
+        Assert.Contains(Exec(runner, "pull-to-ada"), f => f is RefusedFact);
+        Assert.Single(box.Value.Contents);
+
+        // Clear Ada's pack and test overweight item (6 > weight_limit 5) -> refused cleanly, anvil stays in puzzle_box!
+        ada.Pack.Put(0, (ItemCopy?)null);
+        ada.Pack.Put(2, (ItemCopy?)null);
+        box.Value.Contents.Clear();
+        box.Value.Contents.Add(ItemCopy.Default(anvilDef));
+        Assert.Contains(Exec(runner, "pull-to-ada"), f => f is RefusedFact);
+        Assert.Single(box.Value.Contents);
+    }
 }

@@ -1807,6 +1807,12 @@ public sealed partial class CombatRunner
 
             case "transfer_item":
             {
+                if (operation.TryGetProperty("place", out _))
+                {
+                    // Campaign EntityPlace handles are not supported in turn-based combat; never silently take a different copy.
+                    break;
+                }
+
                 CombatItemCopy? stolen = who.Items.FirstOrDefault(item => !item.Consumed
                     && (!operation.TryGetProperty("item", out _) || item.Item == _rules.Reference(owner, $"{path}.item")));
                 if (stolen is not null)

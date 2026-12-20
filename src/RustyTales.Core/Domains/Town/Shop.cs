@@ -247,6 +247,11 @@ public sealed class Shop(CampaignRunner runner)
             decimal basePrice = CampaignRunner.Located(priceOwner, pricePath, () => checked(ItemCost(item) * fraction));
             Definition currency = Rules.Reference(item, "$.currency");
             decimal price = ApplyPriceMultiplier(shop, "sell", item, basePrice, currency);
+            int? displayCell = held.Place is { Kind: Conditions.EntityPlaceKind.PackItem } p
+                ? (p.ContainerPath.Count == 0 ? p.Index + 1 : p.ContainerPath[^1] + 1)
+                : (held.Place is { ContainerPath.Count: > 0 } nested ? nested.ContainerPath[^1] + 1 : null);
+            string? displaySlot = held.Place is { Kind: Conditions.EntityPlaceKind.WornItem } w ? w.Slot : null;
+            int? displaySlotPos = held.Place is { Kind: Conditions.EntityPlaceKind.WornItem } wp ? wp.SlotPosition + 1 : null;
             ShopOffer offer = new(
                 carried.Count + 1,
                 item,
@@ -258,7 +263,12 @@ public sealed class Shop(CampaignRunner runner)
                 Cursed: held.IsEquipped ? copy.Cursed : (copy.Identified && copy.Cursed),
                 Charges: copy.Identified ? copy.Charges : null,
                 NeedsRepair: TryRepairTarget(copy, repairKey, out _),
-                Place: held.Place?.Key);
+                Place: held.Place?.Key,
+                Cell: displayCell,
+                Slot: displaySlot,
+                SlotPosition: displaySlotPos,
+                Owner: copy.Owner,
+                State: new Dictionary<string, Value>(copy.State, StringComparer.Ordinal));
             string? refusal = SellRefusal(offer, held, buyingCurrency, buyingBalance, maximum);
             carried.Add((offer with { Sellable = refusal is null, RefusalReason = refusal }, held));
         }

@@ -727,6 +727,12 @@ public static partial class DefinitionReader
                 return;
             }
 
+            if (operation == OperationTypes.TransferItem && value.TryGetProperty("place", out _) && roots.HasFlag(Roots.Combat) && !roots.HasFlag(Roots.Campaign))
+            {
+                Error("definition.operation", $"{path}.place", "transfer_item \"place\" addresses campaign EntityPlace handles and is not supported inside turn-based combat actions; omit \"place\" or use \"item\" in combat.");
+                return;
+            }
+
             if (kind.Allowed is not null && operation == OperationTypes.Heal && !value.TryGetProperty("track", out _))
             {
                 Error("definition.field-required", $"{path}.track", "A service heal needs an explicit track; there is no combat track here.");

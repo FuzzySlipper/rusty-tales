@@ -583,6 +583,15 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                         string takenName = resolved.Copy.DisplayName;
                         resolved.Take();
+                        if (resolved.Place.Kind == Conditions.EntityPlaceKind.FloorItem)
+                        {
+                            Definition floorArea = !string.IsNullOrEmpty(resolved.Place.AreaId)
+                                && Rules.Find(DefinitionTypes.Area, resolved.Place.AreaId, out _) is Definition resolvedArea
+                                    ? resolvedArea
+                                    : State.Area;
+                            runner.Puzzles.SyncWeightedTriggers(floorArea, dice, facts);
+                        }
+
                         facts.Add(new TextFact($"Consumed 1x {takenName}."));
                         break;
                     }
@@ -1414,9 +1423,22 @@ public sealed class SceneOperations(CampaignRunner runner)
                 case "set_item_state":
                 {
                     (Character? affectedCharacter, _, Creature affectedCreature) = ResolveRecipient(operation);
-                    HeldItem? targetHeld = TryResolveTargetedItem(runner, owner, operation, path, affectedCharacter ?? selfCharacter, affectedCreature) ?? item;
+                    bool explicitTarget = HasExplicitItemTarget(operation);
+                    HeldItem? targetHeld = TryResolveTargetedItem(runner, owner, operation, path, affectedCharacter ?? selfCharacter, affectedCreature);
+                    if (targetHeld is null && !explicitTarget)
+                    {
+                        targetHeld = item;
+                    }
+
                     if (targetHeld?.Copy is not ItemCopy held)
                     {
+                        if (operation.TryGetProperty("place", out JsonElement missedPlaceEl)
+                            && missedPlaceEl.ValueKind == JsonValueKind.String
+                            && !string.IsNullOrWhiteSpace(missedPlaceEl.GetString()))
+                        {
+                            facts.Add(new RefusedFact($"No item copy was found at place '{missedPlaceEl.GetString()}'."));
+                        }
+
                         break;
                     }
 
@@ -1601,10 +1623,16 @@ public sealed class SceneOperations(CampaignRunner runner)
         return damagedNonCombat;
     }
 
+    internal static bool HasExplicitItemTarget(JsonElement operation) =>
+        (operation.TryGetProperty("place", out JsonElement placeEl) && placeEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(placeEl.GetString()))
+        || operation.TryGetProperty("slot", out _)
+        || operation.TryGetProperty("pack_index", out _)
+        || operation.TryGetProperty("item", out _);
+
     /// <summary>
     /// Resolves an explicit item target on <c>set_item_state</c> / <c>enchant_item</c>
-    /// via <c>slot</c> (equipped slot ID or item <c>kind</c>), <c>pack_index</c> (0-based
-    /// pack index), or <c>item</c> (first equipped or carried copy of that item definition).
+    /// via <c>place</c> (opaque <see cref="EntityPlace"/>), <c>slot</c> (equipped slot ID or item <c>kind</c>),
+    /// <c>pack_index</c> (0-based pack index), or <c>item</c> (first equipped or carried copy of that item definition).
     /// </summary>
     internal static HeldItem? TryResolveTargetedItem(
         CampaignRunner runner,

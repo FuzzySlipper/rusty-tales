@@ -142,19 +142,36 @@ public sealed class EquipmentDomain : ITalesDomain
     {
         public override string Verb => "unpack";
 
-        public override IReadOnlyList<string> Syntax => ["unpack <container> <slot> [to]"];
+        public override IReadOnlyList<string> Syntax => ["unpack <container> <slot> [to]", "unpack <place> [to]"];
 
-        public override string Description => "Takes an item out of a container slot (1-based) into a pack cell or the pack's first free space.";
+        public override string Description => "Takes an item out of a container slot (1-based) or nested EntityPlace handle into a pack cell or the pack's first free space.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string Container, int Slot, string? To) payload)
         {
             payload = default;
-            if (words.Count is < 3 or > 4 || !words[0].Equals("unpack", StringComparison.OrdinalIgnoreCase) || !int.TryParse(words[2], out int slot))
+            if (!words[0].Equals("unpack", StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
 
-            payload = (words[1], slot, words.Count == 4 ? words[3] : null);
+            if (words.Count is 2 or 3
+                && Conditions.EntityPlace.TryParse(words[1], out Conditions.EntityPlace? parsed)
+                && parsed is not null
+                && parsed.ContainerPath.Count > 0)
+            {
+                int slot = parsed.ContainerPath[^1] + 1;
+                int slash = parsed.Key.LastIndexOf('/');
+                string parentKey = slash > 0 ? parsed.Key[..slash] : parsed.Key;
+                payload = (parentKey, slot, words.Count == 3 ? words[2] : null);
+                return true;
+            }
+
+            if (words.Count is < 3 or > 4 || !int.TryParse(words[2], out int parsedSlot))
+            {
+                return false;
+            }
+
+            payload = (words[1], parsedSlot, words.Count == 4 ? words[3] : null);
             return true;
         }
 

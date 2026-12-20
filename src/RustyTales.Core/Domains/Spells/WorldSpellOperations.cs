@@ -1188,6 +1188,11 @@ internal static class WorldSpellOperations
             return;
         }
 
+        if (dest.FloorArea is Definition destFloorArea)
+        {
+            runner.Puzzles.SyncWeightedTriggers(destFloorArea, dice, facts);
+        }
+
         if (takingFromOwned)
         {
             facts.Add(new TheftFact(sourceKind, sourceId, sourceOwner, lastMoved?.Item, Refused: false));
@@ -1202,7 +1207,88 @@ internal static class WorldSpellOperations
         }
     }
 
-    private readonly record struct TransferDestination(string Label, Func<ItemCopy, List<PlayFact>, bool> CanAccept, Action<ItemCopy> Add);
+    private readonly record struct TransferDestination(
+        string Label,
+        Func<ItemCopy, List<PlayFact>, bool> CanAccept,
+        Action<ItemCopy> Add,
+        Definition? FloorArea = null);
+
+    private static bool TryFindPackPlacement(
+        CampaignRunner runner,
+        Character? specificMember,
+        ItemCopy item,
+        out Pack targetPack,
+        out int freeCell,
+        out string refusal)
+    {
+        targetPack = null!;
+        freeCell = -1;
+        refusal = "";
+        (int w, int h) = PackRules.ItemSize(item.Item);
+
+        if (runner.Packs.Shared)
+        {
+            int free = runner.State.Inventory.FindFreeRect(w, h, runner.Packs.Columns, runner.Packs.Spaces);
+            if (free < 0)
+            {
+                refusal = $"there is no room in the pack for {item.DisplayName}.";
+                return false;
+            }
+
+            if (runner.Packs.WeightRefusal(runner, null, item.TotalWeight) is string sharedOverweight)
+            {
+                refusal = sharedOverweight;
+                return false;
+            }
+
+            targetPack = runner.State.Inventory;
+            freeCell = free;
+            return true;
+        }
+
+        if (specificMember is not null)
+        {
+            int free = specificMember.Pack.FindFreeRect(w, h, runner.Packs.Columns, runner.Packs.Spaces);
+            if (free < 0)
+            {
+                refusal = $"there is no room in {specificMember.Name}'s pack for {item.DisplayName}.";
+                return false;
+            }
+
+            if (runner.Packs.WeightRefusal(runner, specificMember, item.TotalWeight) is string memberOverweight)
+            {
+                refusal = memberOverweight;
+                return false;
+            }
+
+            targetPack = specificMember.Pack;
+            freeCell = free;
+            return true;
+        }
+
+        string? weightRefusal = null;
+        foreach (Character member in runner.State.Party)
+        {
+            int free = member.Pack.FindFreeRect(w, h, runner.Packs.Columns, runner.Packs.Spaces);
+            if (free < 0)
+            {
+                continue;
+            }
+
+            if (runner.Packs.WeightRefusal(runner, member, item.TotalWeight) is string overweight)
+            {
+                weightRefusal ??= overweight;
+                continue;
+            }
+
+            targetPack = member.Pack;
+            freeCell = free;
+            return true;
+        }
+
+        refusal = weightRefusal ?? $"there is no room in the pack for {item.DisplayName}.";
+        return false;
+    }
 
     private static bool TryResolveTransferDestination(
         CampaignRunner runner,
@@ -1219,15 +1305,21 @@ internal static class WorldSpellOperations
                 "pack",
                 (item, sink) =>
                 {
-                    if (!runner.Equipment.HasRoom())
+                    if (!TryFindPackPlacement(runner, null, item, out _, out _, out string refusal))
                     {
-                        sink.Add(new RefusedFact($"there is no room in the pack for {item.DisplayName}."));
+                        sink.Add(new RefusedFact(refusal));
                         return false;
                     }
 
                     return true;
                 },
-                item => runner.Packs.Stow(runner.State, item));
+                item =>
+                {
+                    if (TryFindPackPlacement(runner, null, item, out Pack targetPack, out int freeCell, out _))
+                    {
+                        targetPack.Put(freeCell, item);
+                    }
+                });
             return true;
         }
 
@@ -1241,20 +1333,25 @@ internal static class WorldSpellOperations
             }
 
             Character member = runner.State.Party[memberOneBased - 1];
-            Pack targetPack = runner.Packs.Shared ? runner.State.Inventory : member.Pack;
             dest = new TransferDestination(
                 $"{member.Name}'s pack",
                 (item, sink) =>
                 {
-                    if (runner.Packs.Spaces > 0 && targetPack.Count >= runner.Packs.Spaces)
+                    if (!TryFindPackPlacement(runner, member, item, out _, out _, out string refusal))
                     {
-                        sink.Add(new RefusedFact($"there is no room in {member.Name}'s pack for {item.DisplayName}."));
+                        sink.Add(new RefusedFact(refusal));
                         return false;
                     }
 
                     return true;
                 },
-                item => targetPack.Add(item));
+                item =>
+                {
+                    if (TryFindPackPlacement(runner, member, item, out Pack targetPack, out int freeCell, out _))
+                    {
+                        targetPack.Put(freeCell, item);
+                    }
+                });
             return true;
         }
 
@@ -1295,7 +1392,8 @@ internal static class WorldSpellOperations
                     Y = fy,
                     Copy = item,
                     Count = 1,
-                }));
+                }),
+                FloorArea: area);
             return true;
         }
 
@@ -1417,6 +1515,22 @@ internal static class WorldSpellOperations
         resolved.Take();
         dest.Add(outgoing);
 
+        Definition? srcFloorArea = resolved.Place.Kind == Conditions.EntityPlaceKind.FloorItem
+            ? (!string.IsNullOrEmpty(resolved.Place.AreaId)
+                && runner.Rules.Find(DefinitionTypes.Area, resolved.Place.AreaId, out _) is Definition resolvedArea
+                    ? resolvedArea
+                    : area)
+            : null;
+        if (srcFloorArea is not null)
+        {
+            runner.Puzzles.SyncWeightedTriggers(srcFloorArea, dice, facts);
+        }
+
+        if (dest.FloorArea is Definition destFloorArea && destFloorArea != srcFloorArea)
+        {
+            runner.Puzzles.SyncWeightedTriggers(destFloorArea, dice, facts);
+        }
+
         if (takingFromOwned)
         {
             facts.Add(new TheftFact(resolved.SourceKind, resolved.SourceId, resolved.SourceOwner, outgoing.Item, Refused: false));
@@ -1470,9 +1584,7 @@ internal static class WorldSpellOperations
             return;
         }
 
-        if (target.Descriptor.ValueKind != JsonValueKind.Object
-            || !target.Descriptor.TryGetProperty("items", out JsonElement itemsEl)
-            || itemsEl.ValueKind != JsonValueKind.Array)
+        if (target.Descriptor.ValueKind != JsonValueKind.Object)
         {
             facts.Add(new TextFact($"{target.Label} carries nothing to take."));
             return;
@@ -1485,44 +1597,50 @@ internal static class WorldSpellOperations
             actorOwner = $"actor:{actorId}";
         }
 
-        int moved = 0;
-        int count = itemsEl.GetArrayLength();
-        for (int i = 0; i < count && moved < requestedCount; i++)
+        List<ItemCopy>? actorItems = GetOrInitActorContainer(runner, runner.State.Area, actorId, actorOwner);
+        if (actorItems is null || actorItems.Count == 0)
         {
-            string takenKey = $"{target.Key}:{i.ToString(CultureInfo.InvariantCulture)}";
-            if (runner.State.Features.ActorTakenItems.Contains(takenKey))
+            facts.Add(new TextFact($"{target.Label} has no matching item left to take."));
+            return;
+        }
+
+        int moved = 0;
+        for (int i = 0; i < requestedCount; i++)
+        {
+            ItemCopy? candidate = actorItems.FirstOrDefault(c => requestedItem is null || c.Item == requestedItem);
+            if (candidate is null)
             {
-                continue;
+                break;
             }
 
-            Definition itemDef = runner.Rules.Reference(runner.State.Area, $"$.actors[{target.Index}].items[{i}]");
-            if (requestedItem is not null && itemDef != requestedItem)
-            {
-                continue;
-            }
-
-            runner.State.Features.ActorTakenItems.Add(takenKey);
-            ItemCopy copy = ItemCopy.Default(itemDef);
+            ItemCopy outgoing = candidate;
             if (setOwner is not null)
             {
-                copy = copy.WithOwner(string.Equals(setOwner, "none", StringComparison.OrdinalIgnoreCase) ? null : setOwner);
+                outgoing = outgoing.WithOwner(string.Equals(setOwner, "none", StringComparison.OrdinalIgnoreCase) ? null : setOwner);
             }
-            else if (AreaObjects.IsOwnedByOther(actorOwner))
+            else if (AreaObjects.IsOwnedByOther(actorOwner) && string.IsNullOrEmpty(outgoing.Owner))
             {
-                copy = copy.WithOwner(actorOwner);
+                outgoing = outgoing.WithOwner(actorOwner);
             }
 
-            runner.Packs.Stow(runner.State, copy);
+            if (!TryFindPackPlacement(runner, null, outgoing, out Pack targetPack, out int freeCell, out string refusal))
+            {
+                facts.Add(new RefusedFact(refusal));
+                break;
+            }
+
+            actorItems.Remove(candidate);
+            targetPack.Put(freeCell, outgoing);
             if (!string.Equals(policyOverride, "ignore_owner", StringComparison.OrdinalIgnoreCase) && AreaObjects.IsOwnedByOther(actorOwner))
             {
-                facts.Add(new TheftFact("actor", actorId, actorOwner, itemDef, Refused: false));
+                facts.Add(new TheftFact("actor", actorId, actorOwner, outgoing.Item, Refused: false));
             }
 
-            facts.Add(new TextFact($"Transferred {copy.DisplayName} from {target.Label}."));
+            facts.Add(new TextFact($"Transferred {outgoing.DisplayName} from {target.Label}."));
             moved++;
         }
 
-        if (moved == 0)
+        if (moved == 0 && !facts.Any(f => f is RefusedFact))
         {
             facts.Add(new TextFact($"{target.Label} has no matching item left to take."));
         }
@@ -1691,13 +1809,14 @@ internal static class WorldSpellOperations
     {
         ItemCopy? initialCopy = null;
         Action<ItemCopy>? replaceCopy = null;
+        bool explicitTarget = SceneOperations.HasExplicitItemTarget(operation);
         if (SceneOperations.TryResolveTargetedItem(runner, owner, operation, path, selfCharacter, scope.Self) is HeldItem explicitHeld
             && explicitHeld.Copy is ItemCopy explicitCopy)
         {
             initialCopy = explicitCopy;
             replaceCopy = explicitHeld.Set;
         }
-        else if (target is { Kind: WorldTargetKind.Item, HeldItem: Items.Held held })
+        else if (!explicitTarget && target is { Kind: WorldTargetKind.Item, HeldItem: Items.Held held })
         {
             initialCopy = held.Copy;
             replaceCopy = held.Replace;
@@ -1705,7 +1824,17 @@ internal static class WorldSpellOperations
 
         if (initialCopy is null || replaceCopy is null)
         {
-            facts.Add(new RefusedFact("there is no carried item targeted to enchant."));
+            if (operation.TryGetProperty("place", out JsonElement missedPlaceEl)
+                && missedPlaceEl.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(missedPlaceEl.GetString()))
+            {
+                facts.Add(new RefusedFact($"no item copy was found at place '{missedPlaceEl.GetString()}'."));
+            }
+            else
+            {
+                facts.Add(new RefusedFact("there is no carried item targeted to enchant."));
+            }
+
             return;
         }
 

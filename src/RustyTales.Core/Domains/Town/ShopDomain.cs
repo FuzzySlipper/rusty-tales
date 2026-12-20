@@ -95,13 +95,17 @@ public sealed class ShopDomain : ITalesDomain
 
     public static ScriptRecord ShopCarriedOfferInfo { get; } = new(
         "ShopCarriedOfferInfo",
-        "One carried item copy priced by the open shop, with its opaque EntityPlace handle.",
+        "One carried item copy priced by the open shop, with its opaque EntityPlace handle, display location, and full per-copy item_state.",
         [
             new("number", ExprType.Number, "1-based display number in the current sell listing."),
             new("place", ExprType.Text, "Opaque EntityPlace key of this carried copy (pass to sell_item, take_item, transfer_item, set_item_state)."),
+            new("cell", ExprType.Number, "1-based pack/container slot number, or null for worn items.", Nullable: true),
+            new("slot", ExprType.Text, "Equipment slot ID for worn items, or null otherwise.", Nullable: true),
+            new("slot_position", ExprType.Number, "1-based position within the equipment slot for worn items, or null otherwise.", Nullable: true),
             new("item", ExprType.Text, "Qualified ID of the item definition."),
             new("name", ExprType.Text, "Display name of this copy."),
             new("holder", ExprType.Text, "Member name holding the copy, or null for the shared pack.", Nullable: true),
+            new("owner", ExprType.Text, "Owner stamp on this copy, or null.", Nullable: true),
             new("price", ExprType.Number, "Current unit sell price."),
             new("currency", ExprType.Text, "Qualified ID of the currency."),
             new("sellable", ExprType.Boolean, "True when the shop accepts this copy."),
@@ -109,6 +113,8 @@ public sealed class ShopDomain : ITalesDomain
             new("identified", ExprType.Boolean, "Whether this copy is identified."),
             new("cursed", ExprType.Boolean, "Whether this copy is known to be cursed."),
             new("charges", ExprType.Number, "Remaining charges when identified and charged, or null.", Nullable: true),
+            new("tags", ExprType.Text, "Tags declared on the item.", List: true),
+            ScriptField.ScalarMap("state", "Full per-copy item_state map carried by this copy."),
         ]);
 
     public static ScriptRecord ShopOffersInfo { get; } = new(
@@ -213,21 +219,33 @@ public sealed class ShopDomain : ITalesDomain
             .ToList();
 
         List<IReadOnlyList<(string Name, ScriptArg Value)>> carried = snap.Carried
-            .Select(o => (IReadOnlyList<(string Name, ScriptArg Value)>)
-            [
-                ("number", ScriptArg.Of(o.Number)),
-                ("place", ScriptArg.Of(o.Place ?? "")),
-                ("item", ScriptArg.Of(o.Item.QualifiedId)),
-                ("name", ScriptArg.Of(o.DisplayName ?? o.Item.Name)),
-                ("holder", o.Holder is not null ? ScriptArg.Of(o.Holder) : ScriptArg.Null),
-                ("price", ScriptArg.Of(o.Price)),
-                ("currency", ScriptArg.Of(o.Currency.QualifiedId)),
-                ("sellable", ScriptArg.Of(o.Sellable)),
-                ("refusal_reason", o.RefusalReason is not null ? ScriptArg.Of(o.RefusalReason) : ScriptArg.Null),
-                ("identified", ScriptArg.Of(o.Identified)),
-                ("cursed", ScriptArg.Of(o.Cursed)),
-                ("charges", o.Charges is int ch ? ScriptArg.Of(ch) : ScriptArg.Null),
-            ])
+            .Select(o =>
+            {
+                IReadOnlyList<string> tags = campaign.Rules.Tags.TryGetValue(o.Item, out HashSet<string>? tagSet)
+                    ? tagSet.Order(StringComparer.Ordinal).ToList()
+                    : [];
+                return (IReadOnlyList<(string Name, ScriptArg Value)>)
+                [
+                    ("number", ScriptArg.Of(o.Number)),
+                    ("place", ScriptArg.Of(o.Place ?? "")),
+                    ("cell", o.Cell is int c ? ScriptArg.Of(c) : ScriptArg.Null),
+                    ("slot", o.Slot is not null ? ScriptArg.Of(o.Slot) : ScriptArg.Null),
+                    ("slot_position", o.SlotPosition is int sp ? ScriptArg.Of(sp) : ScriptArg.Null),
+                    ("item", ScriptArg.Of(o.Item.QualifiedId)),
+                    ("name", ScriptArg.Of(o.DisplayName ?? o.Item.Name)),
+                    ("holder", o.Holder is not null ? ScriptArg.Of(o.Holder) : ScriptArg.Null),
+                    ("owner", o.Owner is not null ? ScriptArg.Of(o.Owner) : ScriptArg.Null),
+                    ("price", ScriptArg.Of(o.Price)),
+                    ("currency", ScriptArg.Of(o.Currency.QualifiedId)),
+                    ("sellable", ScriptArg.Of(o.Sellable)),
+                    ("refusal_reason", o.RefusalReason is not null ? ScriptArg.Of(o.RefusalReason) : ScriptArg.Null),
+                    ("identified", ScriptArg.Of(o.Identified)),
+                    ("cursed", ScriptArg.Of(o.Cursed)),
+                    ("charges", o.Charges is int ch ? ScriptArg.Of(ch) : ScriptArg.Null),
+                    ("tags", ScriptArg.List(tags)),
+                    ("state", ScriptArg.Map(o.State ?? new Dictionary<string, Value>(StringComparer.Ordinal))),
+                ];
+            })
             .ToList();
 
         return ScriptArg.Record(
@@ -596,7 +614,12 @@ public sealed record ShopOffer(
     int? Charges = null,
     bool NeedsRepair = false,
     string? OfferKey = null,
-    string? Place = null);
+    string? Place = null,
+    int? Cell = null,
+    string? Slot = null,
+    int? SlotPosition = null,
+    string? Owner = null,
+    IReadOnlyDictionary<string, Value>? State = null);
 
 public sealed record ShopFact(
     string Text,

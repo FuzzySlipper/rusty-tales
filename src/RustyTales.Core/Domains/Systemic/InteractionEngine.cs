@@ -1560,9 +1560,26 @@ public static class InteractionEngine
                     break;
                 }
 
-                ItemCopy taken = contents[^1];
-                contents.RemoveAt(contents.Count - 1);
-                EntityPlace oldPlace = EntityPlace.ObjectItem(target.Place.AreaId!, target.Place.TargetId!, contents.Count);
+                int takeIdx = contents.Count - 1;
+                if (opEl.TryGetProperty("place", out JsonElement placeEl) && placeEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(placeEl.GetString()))
+                {
+                    if (!EntityPlace.TryParse(placeEl.GetString()!, out EntityPlace? parsed)
+                        || parsed is not { Kind: EntityPlaceKind.ObjectItem, ContainerPath.Count: 0 }
+                        || !string.Equals(parsed.AreaId, target.Place.AreaId, StringComparison.Ordinal)
+                        || !string.Equals(parsed.TargetId, target.Place.TargetId, StringComparison.Ordinal)
+                        || parsed.Index < 0
+                        || parsed.Index >= contents.Count)
+                    {
+                        facts.Add(new RefusedFact($"No item copy was found at place '{placeEl.GetString()}'."));
+                        break;
+                    }
+
+                    takeIdx = parsed.Index;
+                }
+
+                ItemCopy taken = contents[takeIdx];
+                contents.RemoveAt(takeIdx);
+                EntityPlace oldPlace = EntityPlace.ObjectItem(target.Place.AreaId!, target.Place.TargetId!, takeIdx);
                 index.Remove(oldPlace);
                 int cell = runner.State.Inventory.Add(taken);
                 index.Update(EntityPlace.PackItem(-1, cell), taken.CopyConditionSet());

@@ -105,6 +105,7 @@ public static class SystemicDefinitions
         new("duration_minutes", new NumberKind(), false, "Optional duration in minutes for apply_condition."),
         new("values", new MapKind(new TextKind(), new NumberKind()), false, "Optional condition values for apply_condition."),
         new("item", new ReferenceKind("item"), false, "Item ID for transform_item / give_item / take_item."),
+        new("place", new TextKind(), false, "Optional opaque EntityPlace key for take_from_container, set_item_state, or take_item."),
         new("empty_transform_to", new ReferenceKind("item"), false, "Optional item ID to transform the item into when spend_charge reduces its charges to 0."),
         new("consume_when_empty", new BooleanKind(), false, "If true, removes the item copy when spend_charge reduces its charges to 0."),
         new("count", new IntegerKind(), false, "Item count for give_item / take_item (defaults to 1)."),

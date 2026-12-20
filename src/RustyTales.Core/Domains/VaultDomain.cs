@@ -7,6 +7,7 @@ using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Sdk;
 
@@ -60,7 +61,10 @@ public sealed class VaultDomain : ITalesDomain
             context => context.Emit(Snapshot(CampaignContext.Of(context))!)));
         domain.Fact("vault", "What an open vault holds: stored items, carried items and balances.");
         domain.Fact("vault_transfer", "An item or amount moved into or out of the vault.");
-        domain.ProjectionSlice(new ProjectionSlice("vault", context => Snapshot(CampaignContext.Of(context))?.Project()));
+        domain.ProjectionSlice(new ProjectionSlice(
+            "vault",
+            context => Snapshot(CampaignContext.Of(context))?.Project(),
+            ScriptType: "{ readonly text: string; readonly stored: readonly ({ readonly number: number; readonly name: string; readonly identified: boolean; readonly cursed: boolean; readonly item_place: string; readonly state: Readonly<Record<string, string | number | boolean>>; })[]; readonly carried: readonly ({ readonly member: number; readonly who: string; readonly place: number; readonly item_place: string; readonly name: string; readonly identified: boolean; readonly cursed: boolean; readonly state: Readonly<Record<string, string | number | boolean>>; })[]; readonly vaultBalances: Readonly<Record<string, number>>; readonly partyBalances: Readonly<Record<string, number>>; } | null"));
     }
 
     /// <summary>What the open vault shows, or null when no vault is open.</summary>
@@ -73,24 +77,24 @@ public sealed class VaultDomain : ITalesDomain
         }
 
         CampaignState state = context.Campaign;
-        List<(int Number, string Name, bool Identified, bool Cursed, string ItemPlace)> stored = [];
+        List<(int Number, string Name, bool Identified, bool Cursed, string ItemPlace, IReadOnlyDictionary<string, Value> State)> stored = [];
         int slot = 1;
         for (int cell = 0; cell < vaultState.Stored.CopyCells.Count; cell++)
         {
             if (vaultState.Stored.CopyCells[cell] is ItemCopy copy)
             {
-                stored.Add((slot++, copy.DisplayName, copy.Identified, copy.Cursed, EntityPlace.VaultItem(cell).Key));
+                stored.Add((slot++, copy.DisplayName, copy.Identified, copy.Cursed, EntityPlace.VaultItem(cell).Key, new Dictionary<string, Value>(copy.State, StringComparer.Ordinal)));
             }
         }
 
-        List<(int Member, string Who, int Place, string Name, bool Identified, bool Cursed, string ItemPlace)> carried = [];
+        List<(int Member, string Who, int Place, string Name, bool Identified, bool Cursed, string ItemPlace, IReadOnlyDictionary<string, Value> State)> carried = [];
         if (context.Runner.Packs.Shared)
         {
             for (int cell = 0; cell < state.Inventory.CopyCells.Count; cell++)
             {
                 if (state.Inventory.CopyCells[cell] is ItemCopy copy)
                 {
-                    carried.Add((0, "Party", cell + 1, copy.DisplayName, copy.Identified, copy.Cursed, EntityPlace.PackItem(-1, cell).Key));
+                    carried.Add((0, "Party", cell + 1, copy.DisplayName, copy.Identified, copy.Cursed, EntityPlace.PackItem(-1, cell).Key, new Dictionary<string, Value>(copy.State, StringComparer.Ordinal)));
                 }
             }
         }
@@ -103,7 +107,7 @@ public sealed class VaultDomain : ITalesDomain
                 {
                     if (character.Pack.CopyCells[cell] is ItemCopy copy)
                     {
-                        carried.Add((memberIndex + 1, character.Name, cell + 1, copy.DisplayName, copy.Identified, copy.Cursed, EntityPlace.PackItem(memberIndex, cell).Key));
+                        carried.Add((memberIndex + 1, character.Name, cell + 1, copy.DisplayName, copy.Identified, copy.Cursed, EntityPlace.PackItem(memberIndex, cell).Key, new Dictionary<string, Value>(copy.State, StringComparer.Ordinal)));
                     }
                 }
             }
@@ -198,43 +202,62 @@ public sealed class VaultDomain : ITalesDomain
     private static bool TryMember(DomainContext context, string token, out int member) =>
         CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, token, out member);
 
-    /// <summary><c>deposit [member] &lt;place&gt;</c>: an item from a pack into the vault.</summary>
-    private sealed class DepositCommand : Command<(int? Member, int Place)>
+    /// <summary><c>deposit [member] &lt;place&gt;</c> or <c>deposit &lt;entity_place&gt;</c>: an item from a pack into the vault.</summary>
+    private sealed class DepositCommand : Command<(int? Member, int Place, string? PlaceKey)>
     {
         public override string Verb => "deposit";
 
         public override IReadOnlyList<string> Syntax => ["deposit <place>", "deposit <member> <place>"];
 
-        public override string Description => "Moves a carried item into the open vault: from the shared pack, or from a member's pack.";
+        public override string Description => "Moves a carried item into the open vault: from the shared pack, a member's pack, or an opaque EntityPlace handle.";
 
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int? Member, int Place) payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int? Member, int Place, string? PlaceKey) payload)
         {
             payload = default;
             if (words.Count == 2 && int.TryParse(words[1], out int shared))
             {
-                payload = (null, shared);
+                payload = (null, shared, null);
+                return true;
+            }
+
+            if (words.Count == 2 && EntityPlace.TryParse(words[1], out EntityPlace? parsed) && parsed is { Kind: EntityPlaceKind.PackItem })
+            {
+                payload = (null, 0, words[1]);
                 return true;
             }
 
             if (words.Count == 3 && TryMember(context, words[1], out int member) && int.TryParse(words[2], out int place))
             {
-                payload = (member, place);
+                payload = (member, place, null);
                 return true;
             }
 
             return false;
         }
 
-        public override string? Refusal(DomainContext context, (int? Member, int Place) payload) =>
+        public override string? Refusal(DomainContext context, (int? Member, int Place, string? PlaceKey) payload) =>
             StateOf(context.State).Open is null ? "deposit can only be used while inside a vault." : null;
 
-        public override void Run(DomainContext context, (int? Member, int Place) payload)
+        public override void Run(DomainContext context, (int? Member, int Place, string? PlaceKey) payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
             CampaignState state = campaign.Campaign;
             ItemCopy? copy;
             string? who;
-            if (campaign.Runner.Packs.Shared)
+            if (payload.PlaceKey is string placeKey)
+            {
+                ResolvedItemPlace? resolved = ItemPlaceResolver.TryResolve(campaign.Runner, placeKey);
+                if (resolved is null || resolved.Place.Kind != EntityPlaceKind.PackItem)
+                {
+                    context.Emit(new RefusedFact($"there is no carried item at place '{placeKey}'."));
+                    return;
+                }
+
+                copy = resolved.Copy;
+                who = resolved.DisplayMember;
+                resolved.Take();
+            }
+            else if (campaign.Runner.Packs.Shared)
             {
                 int cell = payload.Place - 1;
                 copy = cell >= 0 && cell < state.Inventory.CopyCells.Count ? state.Inventory.CopyAt(cell) : null;
@@ -275,64 +298,112 @@ public sealed class VaultDomain : ITalesDomain
         }
     }
 
-    /// <summary><c>withdraw &lt;slot&gt; [member]</c>: a stored item back into a pack.</summary>
-    private sealed class WithdrawCommand : Command<(int Slot, int? Member)>
+    /// <summary><c>withdraw &lt;slot|vault_place&gt; [member]</c>: a stored item back into a pack.</summary>
+    private sealed class WithdrawCommand : Command<(int Slot, int? Member, string? PlaceKey)>
     {
         public override string Verb => "withdraw";
 
         public override IReadOnlyList<string> Syntax => ["withdraw <slot>", "withdraw <slot> <member>"];
 
-        public override string Description => "Takes a stored item out of the open vault, into the shared pack or a member's pack.";
+        public override string Description => "Takes a stored item (by 1-based slot or opaque vault EntityPlace handle) out of the open vault, into the shared pack or a member's pack.";
 
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Slot, int? Member) payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Slot, int? Member, string? PlaceKey) payload)
         {
             payload = default;
             if (words.Count == 2 && int.TryParse(words[1], out int slot))
             {
-                payload = (slot, null);
+                payload = (slot, null, null);
+                return true;
+            }
+
+            if (words.Count == 2 && EntityPlace.TryParse(words[1], out EntityPlace? parsedVault) && parsedVault is { Kind: EntityPlaceKind.VaultItem })
+            {
+                payload = (0, null, words[1]);
                 return true;
             }
 
             if (words.Count == 3 && int.TryParse(words[1], out int memberSlot) && TryMember(context, words[2], out int member))
             {
-                payload = (memberSlot, member);
+                payload = (memberSlot, member, null);
+                return true;
+            }
+
+            if (words.Count == 3
+                && EntityPlace.TryParse(words[1], out EntityPlace? parsedMemberVault)
+                && parsedMemberVault is { Kind: EntityPlaceKind.VaultItem }
+                && TryMember(context, words[2], out int targetMember))
+            {
+                payload = (0, targetMember, words[1]);
                 return true;
             }
 
             return false;
         }
 
-        public override string? Refusal(DomainContext context, (int Slot, int? Member) payload) =>
+        public override string? Refusal(DomainContext context, (int Slot, int? Member, string? PlaceKey) payload) =>
             StateOf(context.State).Open is null ? "withdraw can only be used while inside a vault." : null;
 
-        public override void Run(DomainContext context, (int Slot, int? Member) payload)
+        public override void Run(DomainContext context, (int Slot, int? Member, string? PlaceKey) payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
             CampaignState state = campaign.Campaign;
             Pack stored = StateOf(context.State).Stored;
-            List<(int Cell, ItemCopy Copy)> entries = [];
-            for (int cell = 0; cell < stored.CopyCells.Count; cell++)
+            ItemCopy copy;
+            Action takeFromVault;
+            if (payload.PlaceKey is string placeKey)
             {
-                if (stored.CopyCells[cell] is ItemCopy itemCopy)
+                ResolvedItemPlace? resolved = ItemPlaceResolver.TryResolve(campaign.Runner, placeKey);
+                if (resolved is null || resolved.Place.Kind != EntityPlaceKind.VaultItem)
                 {
-                    entries.Add((cell, itemCopy));
+                    context.Emit(new RefusedFact($"there is no stored item at vault place '{placeKey}'."));
+                    return;
                 }
-            }
 
-            if (payload.Slot < 1 || payload.Slot > entries.Count)
+                copy = resolved.Copy;
+                takeFromVault = resolved.Take;
+            }
+            else
             {
-                context.Emit(new RefusedFact(entries.Count == 0
-                    ? "the vault has no stored items."
-                    : $"choose a stored item from 1 to {entries.Count}: withdraw <slot> [member]."));
-                return;
+                List<(int Cell, ItemCopy Copy)> entries = [];
+                for (int cell = 0; cell < stored.CopyCells.Count; cell++)
+                {
+                    if (stored.CopyCells[cell] is ItemCopy itemCopy)
+                    {
+                        entries.Add((cell, itemCopy));
+                    }
+                }
+
+                if (payload.Slot < 1 || payload.Slot > entries.Count)
+                {
+                    context.Emit(new RefusedFact(entries.Count == 0
+                        ? "the vault has no stored items."
+                        : $"choose a stored item from 1 to {entries.Count}: withdraw <slot> [member]."));
+                    return;
+                }
+
+                (int targetCell, copy) = entries[payload.Slot - 1];
+                takeFromVault = () => stored.RemoveAt(targetCell);
             }
 
-            (int targetCell, ItemCopy copy) = entries[payload.Slot - 1];
             string? who = null;
             if (campaign.Runner.Packs.Shared)
             {
-                stored.RemoveAt(targetCell);
-                campaign.Runner.Packs.Stow(state, copy);
+                (int w, int h) = PackRules.ItemSize(copy.Item);
+                int free = state.Inventory.FindFreeRect(w, h, campaign.Runner.Packs.Columns, campaign.Runner.Packs.Spaces);
+                if (free < 0)
+                {
+                    context.Emit(new RefusedFact("the party pack is full; make room first."));
+                    return;
+                }
+
+                if (campaign.Runner.Packs.WeightRefusal(campaign.Runner, null, copy.TotalWeight) is string overweight)
+                {
+                    context.Emit(new RefusedFact(overweight));
+                    return;
+                }
+
+                takeFromVault();
+                state.Inventory.Put(free, copy);
             }
             else
             {
@@ -344,14 +415,21 @@ public sealed class VaultDomain : ITalesDomain
                 }
 
                 Character recipient = state.Party[member - 1];
-                int free = recipient.Pack.FreeCell(campaign.Runner.Packs.Spaces);
+                (int w, int h) = PackRules.ItemSize(copy.Item);
+                int free = recipient.Pack.FindFreeRect(w, h, campaign.Runner.Packs.Columns, campaign.Runner.Packs.Spaces);
                 if (free < 0)
                 {
                     context.Emit(new RefusedFact($"{recipient.Name}'s pack is full; choose another member or make room first."));
                     return;
                 }
 
-                stored.RemoveAt(targetCell);
+                if (campaign.Runner.Packs.WeightRefusal(campaign.Runner, recipient, copy.TotalWeight) is string overweight)
+                {
+                    context.Emit(new RefusedFact(overweight));
+                    return;
+                }
+
+                takeFromVault();
                 recipient.Pack.Put(free, copy);
                 who = recipient.Name;
             }
@@ -604,8 +682,8 @@ public sealed class VaultSection : StateSection<VaultState>
 /// <summary>Current view of an open town vault: stored items, carried items, and balances.</summary>
 public sealed record VaultFact(
     string Text,
-    IReadOnlyList<(int Number, string Name, bool Identified, bool Cursed, string ItemPlace)> StoredItems,
-    IReadOnlyList<(int Member, string Who, int Place, string Name, bool Identified, bool Cursed, string ItemPlace)> CarriedItems,
+    IReadOnlyList<(int Number, string Name, bool Identified, bool Cursed, string ItemPlace, IReadOnlyDictionary<string, Value> State)> StoredItems,
+    IReadOnlyList<(int Member, string Who, int Place, string Name, bool Identified, bool Cursed, string ItemPlace, IReadOnlyDictionary<string, Value> State)> CarriedItems,
     IReadOnlyDictionary<Definition, decimal> VaultBalances,
     IReadOnlyDictionary<Definition, decimal> PartyBalances) : PlayFact
 {
@@ -614,8 +692,8 @@ public sealed record VaultFact(
     public override (string Key, object Value)? Details => ("vault", new
     {
         text = Text,
-        stored = StoredItems.Select(item => new { number = item.Number, name = item.Name, identified = item.Identified, cursed = item.Cursed, itemPlace = item.ItemPlace }),
-        carried = CarriedItems.Select(item => new { member = item.Member, who = item.Who, place = item.Place, name = item.Name, identified = item.Identified, cursed = item.Cursed, itemPlace = item.ItemPlace }),
+        stored = StoredItems.Select(item => new { number = item.Number, name = item.Name, identified = item.Identified, cursed = item.Cursed, itemPlace = item.ItemPlace, state = StateDict(item.State) }),
+        carried = CarriedItems.Select(item => new { member = item.Member, who = item.Who, place = item.Place, name = item.Name, identified = item.Identified, cursed = item.Cursed, itemPlace = item.ItemPlace, state = StateDict(item.State) }),
         vaultBalances = VaultBalances.ToDictionary(entry => entry.Key.Id, entry => entry.Value),
         partyBalances = PartyBalances.ToDictionary(entry => entry.Key.Id, entry => entry.Value),
     });
@@ -645,6 +723,7 @@ public sealed record VaultFact(
             ["identified"] = item.Identified,
             ["cursed"] = item.Cursed,
             ["item_place"] = item.ItemPlace,
+            ["state"] = StateJson(item.State),
         }).ToArray()),
         ["carried"] = new JsonArray(CarriedItems.Select(item => (JsonNode)new JsonObject
         {
@@ -655,10 +734,43 @@ public sealed record VaultFact(
             ["name"] = item.Name,
             ["identified"] = item.Identified,
             ["cursed"] = item.Cursed,
+            ["state"] = StateJson(item.State),
         }).ToArray()),
         ["vaultBalances"] = Balances(VaultBalances),
         ["partyBalances"] = Balances(PartyBalances),
     };
+
+    private static JsonObject StateJson(IReadOnlyDictionary<string, Value> state)
+    {
+        JsonObject obj = [];
+        foreach ((string key, Value val) in state)
+        {
+            obj[key] = val.Type switch
+            {
+                ExprType.Boolean => JsonValue.Create(val.Boolean),
+                ExprType.Number => JsonValue.Create(val.Number),
+                _ => JsonValue.Create(val.Text),
+            };
+        }
+
+        return obj;
+    }
+
+    private static Dictionary<string, object> StateDict(IReadOnlyDictionary<string, Value> state)
+    {
+        Dictionary<string, object> dict = new(StringComparer.Ordinal);
+        foreach ((string key, Value val) in state)
+        {
+            dict[key] = val.Type switch
+            {
+                ExprType.Boolean => val.Boolean,
+                ExprType.Number => val.Number,
+                _ => val.Text,
+            };
+        }
+
+        return dict;
+    }
 
     private static JsonObject Balances(IReadOnlyDictionary<Definition, decimal> balances)
     {

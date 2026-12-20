@@ -1063,10 +1063,47 @@ public sealed class Equipment(CampaignRunner runner)
         ItemCopy Copy,
         string Label);
 
-    /// <summary>Resolves a pack cell or nested container path such as <c>pack/1</c>, <c>1/pack/2</c>, <c>pack/1:2</c>, or <c>pack/1:2:1</c>.</summary>
+    /// <summary>Resolves a pack cell, nested container path (<c>pack/1</c>, <c>1/pack/2</c>, <c>pack/1:2</c>), or opaque <see cref="Conditions.EntityPlace"/> key (<c>pack:-1:1/0</c>).</summary>
     private bool TryResolveNestedItem(string token, List<PlayFact> facts, out ResolvedItemRef? resolved)
     {
         resolved = null;
+        if (Conditions.EntityPlace.TryParse(token, out Conditions.EntityPlace? parsedPlace)
+            && parsedPlace is { Kind: Conditions.EntityPlaceKind.PackItem })
+        {
+            Pack? rootPack = parsedPlace.MemberIndex == -1
+                ? State.Inventory
+                : (parsedPlace.MemberIndex >= 0 && parsedPlace.MemberIndex < State.Party.Count
+                    ? State.Party[parsedPlace.MemberIndex].Pack
+                    : null);
+            if (rootPack is null || parsedPlace.Index < 0 || parsedPlace.Index >= rootPack.CopyCells.Count || rootPack.CopyAt(parsedPlace.Index) is not ItemCopy rootCopy)
+            {
+                facts.Add(new RefusedFact($"There is nothing at place '{token}'."));
+                return false;
+            }
+
+            ItemCopy currentCopy = rootCopy;
+            for (int i = 0; i < parsedPlace.ContainerPath.Count; i++)
+            {
+                int slot = parsedPlace.ContainerPath[i];
+                if (!currentCopy.IsContainer)
+                {
+                    facts.Add(new RefusedFact($"{currentCopy.DisplayName} is not a container."));
+                    return false;
+                }
+
+                if (slot < 0 || slot >= currentCopy.Contents.Count || currentCopy.Contents[slot] is not ItemCopy nestedChild)
+                {
+                    facts.Add(new RefusedFact($"Slot {slot + 1} of {currentCopy.DisplayName} is empty."));
+                    return false;
+                }
+
+                currentCopy = nestedChild;
+            }
+
+            resolved = new ResolvedItemRef(rootPack, parsedPlace.Index, parsedPlace.ContainerPath, currentCopy, token);
+            return true;
+        }
+
         string[] segments = token.Split(':', StringSplitOptions.None);
         if (segments.Length == 0 || string.IsNullOrWhiteSpace(segments[0]))
         {
