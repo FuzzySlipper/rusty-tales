@@ -603,6 +603,59 @@ public static class OperationTypes
         ],
         """{ "op": "set_variable", "variable": "camp:wind_dir", "value": "'north'" }""");
 
+    public static DefinitionType MapSet { get; } = new(
+        "map_set",
+        "Sets a signed numeric entry in a persistent scoped keyed map. " + Domains.KeyedState.ScopeDocumentation,
+        [
+            new("scope", new TextKind(), false, Domains.KeyedState.ScopeDocumentation),
+            new("map", new TextKind(), true, "Logical map name."),
+            new("key", new ExpressionKind(null, ActionRoots), true, "Expression evaluating to a text or numeric key."),
+            new("value", new ExpressionKind(ExprType.Number, ActionRoots), true, "Signed numeric value expression."),
+        ],
+        """{ "op": "map_set", "scope": "faction:umpani", "map": "attitude", "key": "'t_rang'", "value": "-25" }""");
+
+    public static DefinitionType MapAdd { get; } = new(
+        "map_add",
+        "Adds a signed numeric delta to an entry in a persistent scoped keyed map (defaulting unset keys to 0). " + Domains.KeyedState.ScopeDocumentation,
+        [
+            new("scope", new TextKind(), false, Domains.KeyedState.ScopeDocumentation),
+            new("map", new TextKind(), true, "Logical map name."),
+            new("key", new ExpressionKind(null, ActionRoots), true, "Expression evaluating to a text or numeric key."),
+            new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Signed numeric delta expression."),
+        ],
+        """{ "op": "map_add", "scope": "character", "map": "npc_affinity", "key": "12", "amount": "5" }""");
+
+    public static DefinitionType MapRemove { get; } = new(
+        "map_remove",
+        "Removes a key from a persistent scoped keyed map. " + Domains.KeyedState.ScopeDocumentation,
+        [
+            new("scope", new TextKind(), false, Domains.KeyedState.ScopeDocumentation),
+            new("map", new TextKind(), true, "Logical map name."),
+            new("key", new ExpressionKind(null, ActionRoots), true, "Expression evaluating to a text or numeric key."),
+        ],
+        """{ "op": "map_remove", "scope": "campaign", "map": "quest_maps", "key": "3" }""");
+
+    public static DefinitionType BitSet { get; } = new(
+        "bit_set",
+        "Sets (or clears when value evaluates to false) a non-negative bit index in a persistent scoped bitset. " + Domains.KeyedState.ScopeDocumentation,
+        [
+            new("scope", new TextKind(), false, Domains.KeyedState.ScopeDocumentation),
+            new("bitset", new TextKind(), true, "Logical bitset name."),
+            new("index", new ExpressionKind(ExprType.Number, ActionRoots), true, "Non-negative integer bit index expression."),
+            new("value", new ExpressionKind(ExprType.Boolean, ActionRoots), false, "Optional boolean expression (default true; false clears the bit)."),
+        ],
+        """{ "op": "bit_set", "scope": "area", "bitset": "level_flags", "index": "14", "value": "true" }""");
+
+    public static DefinitionType BitToggle { get; } = new(
+        "bit_toggle",
+        "Toggles a non-negative bit index in a persistent scoped bitset. " + Domains.KeyedState.ScopeDocumentation,
+        [
+            new("scope", new TextKind(), false, Domains.KeyedState.ScopeDocumentation),
+            new("bitset", new TextKind(), true, "Logical bitset name."),
+            new("index", new ExpressionKind(ExprType.Number, ActionRoots), true, "Non-negative integer bit index expression."),
+        ],
+        """{ "op": "bit_toggle", "scope": "character", "bitset": "action_bits", "index": "3" }""");
+
     public static DefinitionType SetTransport { get; } = new(
         "set_transport",
         "Boards a declared transport definition (respecting area.indoor) or dismounts to foot when transport is omitted (requiring walkable ground under the party).",
@@ -799,12 +852,12 @@ public static class OperationTypes
         SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState,
         MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetModifier, ClearModifier,
         SetObjectVisibility, TransferItem, CopyItem, EnchantItem,
-        GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport,
+        GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, MapSet, MapAdd, MapRemove, BitSet, BitToggle, SetTransport,
         MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty,
         MoveActor, PushParty, SetActorState, SetCharacterTag, InscribeSpell, SetPalette,
     ];
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetModifier, ClearModifier, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState, SetCharacterTag, InscribeSpell, SetPalette];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetModifier, ClearModifier, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, MapSet, MapAdd, MapRemove, BitSet, BitToggle, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState, SetCharacterTag, InscribeSpell, SetPalette];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

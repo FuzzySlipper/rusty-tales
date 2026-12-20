@@ -270,6 +270,7 @@ public sealed partial class CampaignRunner
         }
 
         PackRules.Of(campaign, state.Domains).Settle(state);
+        KeyedState.EnsureStableCharacterIds(state);
 
         Evaluator evaluator = new(rules, null);
         foreach (Definition variable in rules.Variables.Values)
@@ -709,6 +710,7 @@ public sealed partial class CampaignRunner
     private List<PlayFact> Begin(DiceRoller dice)
     {
         _clockArea = null;
+        KeyedState.EnsureStableCharacterIds(_state);
         Actors.SnapScheduled(_state.Area);
         Domains.Systemic.SystemicDomain.InitializeCurrentArea(this);
         HotbarDomain.SeedStartingHotbar(this);

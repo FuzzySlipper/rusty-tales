@@ -95,6 +95,7 @@ public sealed class RuleSet : IDefinitionLookup
     /// <summary>Stat names every creature has, whatever the ruleset defines.</summary>
     public static IReadOnlyDictionary<string, ExprType> BuiltInStats { get; } = new Dictionary<string, ExprType>
     {
+        ["id"] = ExprType.Text,
         ["level"] = ExprType.Number,
         ["class"] = ExprType.Text,
         ["race"] = ExprType.Text,

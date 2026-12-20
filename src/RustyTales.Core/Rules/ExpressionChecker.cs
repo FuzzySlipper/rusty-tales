@@ -630,6 +630,41 @@ internal sealed class ExpressionChecker(
             };
         }
 
+        if (function.Name is "map_get" or "map_has" or "map_count" or "bit_test" or "bit_count" or "bit_first")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException($"{function.Name}() reads persistent campaign keyed state, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count < function.MinArguments || call.Arguments.Count > function.MaxArguments)
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, $"{function.Name}()");
+            Expect(Check(call.Arguments[1]), ExprType.Text, call.Arguments[1].Column, $"{function.Name}()");
+            if (function.Name is "map_get" or "map_has")
+            {
+                ExprType keyType = Check(call.Arguments[2]);
+                if (keyType is not (ExprType.Text or ExprType.Number))
+                {
+                    throw new ExpressionException($"{function.Name}() key must be text or a number, but got {keyType}.", call.Arguments[2].Column);
+                }
+
+                if (function.Name == "map_get" && call.Arguments.Count == 4)
+                {
+                    Expect(Check(call.Arguments[3]), ExprType.Number, call.Arguments[3].Column, $"{function.Name}()");
+                }
+            }
+            else if (function.Name == "bit_test")
+            {
+                Expect(Check(call.Arguments[2]), ExprType.Number, call.Arguments[2].Column, $"{function.Name}()");
+            }
+
+            return function.Name is "map_has" or "bit_test" ? ExprType.Boolean : ExprType.Number;
+        }
+
         if (function.Name == "fault_count")
         {
             if (!roots.HasFlag(Roots.Campaign))

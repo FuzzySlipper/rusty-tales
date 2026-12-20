@@ -92,8 +92,9 @@ internal static class RpgScriptReads
 
     public static ScriptRecord PartyMember { get; } = new(
         "PartyMember",
-        "One active party member's live state: vitality, active timed action, formation slot, tracks, conditions and equipped items.",
+        "One active party member's live state: stable id, vitality, active timed action, formation slot, tracks, conditions and equipped items.",
         [
+            new("id", ExprType.Text, "Stable deterministic character ID persisted across party reorders, roster swaps, and saves."),
             new("name", ExprType.Text, "The member's name."),
             new("alive", ExprType.Boolean, "True while the member is standing (not defeated/down)."),
             new("down", ExprType.Boolean, "True when the member is defeated/down."),
@@ -290,7 +291,7 @@ internal static class RpgScriptReads
 
         const string itemCopyType = "{ place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }";
         const string fieldSpellType = "{ id: string; name: string; target: string; can_cast: boolean; reason: string | null }";
-        string partyType = "{ index: number; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; tags: string[]; spells: string[]; memorised: string[]; memorised_chosen: boolean; prepared: string[]; field_spells: " + fieldSpellType + "[]; equipment: " + itemCopyType + "[]; pack: " + itemCopyType + "[] }[]";
+        string partyType = "{ index: number; id: string; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; tags: string[]; spells: string[]; memorised: string[]; memorised_chosen: boolean; prepared: string[]; field_spells: " + fieldSpellType + "[]; equipment: " + itemCopyType + "[]; pack: " + itemCopyType + "[] }[]";
         string packType = "{ shared: boolean; spaces: number; items: " + itemCopyType + "[]; by_member: Record<string, " + itemCopyType + "[]> }";
         const string balancesType = "{ totals: Record<string, number>; by_member: Record<string, Record<string, number>> }";
 
@@ -615,6 +616,7 @@ internal static class RpgScriptReads
             members.Add((JsonNode?)new JsonObject
             {
                 ["index"] = index + 1,
+                ["id"] = m.EffectiveId,
                 ["name"] = m.Name,
                 ["class_id"] = m.Class?.QualifiedId,
                 ["class_text"] = m.ClassText,
@@ -1095,6 +1097,7 @@ internal static class RpgScriptReads
 
             members.Add(
             [
+                ("id", ScriptArg.Of(member.EffectiveId)),
                 ("name", ScriptArg.Of(member.Name)),
                 ("alive", ScriptArg.Of(!down)),
                 ("down", ScriptArg.Of(down)),

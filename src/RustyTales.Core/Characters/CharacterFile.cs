@@ -141,6 +141,9 @@ public static class CharacterFile
         new("forfeits_experience", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Experience forfeited this adventure."),
         new("combat_control", new RustyTales.Kernel.Definitions.EnumKind(["automatic", "manual"]), false, "Preferred controller for the next combat; omit to use the campaign or host default."),
         new("tags", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.TextKind()), false, "General-purpose string tags carried on this character (for example \"scout\", \"android\", \"keyholder\"), readable in expressions via self.tag.<tag> and TypeScript scripts via party() / slice(\"party\") and persisted across saves."),
+        new("id", new RustyTales.Kernel.Definitions.TextKind(), false, "Stable deterministic character identifier persisted across saves, party reorders, tavern swaps, and area transitions."),
+        new("maps", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.NumberKind())), false, "Persistent character-scoped keyed numeric maps (signed numbers keyed by string or integer key)."),
+        new("bitsets", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.IntegerKind())), false, "Persistent character-scoped integer-indexed bitsets (sorted non-negative set bit indices)."),
     ];
 
     private static readonly string[] Fields = ["format", "modules", "npc", .. DataFields.Select(field => field.Name)];
@@ -162,6 +165,10 @@ public static class CharacterFile
         {
             writer.WriteStartObject();
             writer.WriteNumber("format", CurrentFormat);
+            if (!string.IsNullOrWhiteSpace(character.Id))
+            {
+                writer.WriteString("id", character.Id);
+            }
             writer.WriteString("name", character.Name);
             if (character.Npc is Definition npc)
             {
@@ -190,6 +197,50 @@ public static class CharacterFile
             if (character.Tags.Count > 0)
             {
                 WriteStrings(writer, "tags", character.Tags.Order(StringComparer.Ordinal));
+            }
+
+            if (character.Maps.Count > 0)
+            {
+                writer.WriteStartObject("maps");
+                foreach ((string mapName, SortedDictionary<string, decimal> map) in character.Maps.OrderBy(e => e.Key, StringComparer.Ordinal))
+                {
+                    if (map.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    writer.WriteStartObject(mapName);
+                    foreach ((string k, decimal v) in map)
+                    {
+                        writer.WriteNumber(k, v);
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndObject();
+            }
+
+            if (character.Bitsets.Count > 0)
+            {
+                writer.WriteStartObject("bitsets");
+                foreach ((string bitsetName, SortedSet<int> bits) in character.Bitsets.OrderBy(e => e.Key, StringComparer.Ordinal))
+                {
+                    if (bits.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    writer.WriteStartArray(bitsetName);
+                    foreach (int bit in bits)
+                    {
+                        writer.WriteNumberValue(bit);
+                    }
+
+                    writer.WriteEndArray();
+                }
+
+                writer.WriteEndObject();
             }
             if (character.Lifepath is Definition lifepath)
             {
@@ -852,7 +903,82 @@ public static class CharacterFile
                 return null;
             }
 
-            Character character = new() { Name = name, Modules = modules, Race = race, Creation = creation, Lifepath = lifepath };
+            Character character = new() { Id = root.TryGetProperty("id", out _) ? (Text(root, "id") ?? "") : "", Name = name, Modules = modules, Race = race, Creation = creation, Lifepath = lifepath };
+            if (root.TryGetProperty("maps", out JsonElement mapsEl))
+            {
+                if (mapsEl.ValueKind != JsonValueKind.Object)
+                {
+                    Error("$.maps", "\"maps\" must be an object mapping map names to key-number dictionaries.");
+                }
+                else
+                {
+                    foreach (JsonProperty mapProp in mapsEl.EnumerateObject())
+                    {
+                        if (mapProp.Value.ValueKind != JsonValueKind.Object)
+                        {
+                            Error($"$.maps.{mapProp.Name}", "Each keyed map must be an object of numeric values.");
+                            continue;
+                        }
+
+                        SortedDictionary<string, decimal> map = new(StringComparer.Ordinal);
+                        foreach (JsonProperty kv in mapProp.Value.EnumerateObject())
+                        {
+                            if (kv.Value.ValueKind != JsonValueKind.Number || !kv.Value.TryGetDecimal(out decimal num))
+                            {
+                                Error($"$.maps.{mapProp.Name}.{kv.Name}", "Keyed map values must be numbers.");
+                                continue;
+                            }
+
+                            map[kv.Name] = num;
+                        }
+
+                        if (map.Count > 0)
+                        {
+                            character.Maps[mapProp.Name] = map;
+                        }
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("bitsets", out JsonElement bitsetsEl))
+            {
+                if (bitsetsEl.ValueKind != JsonValueKind.Object)
+                {
+                    Error("$.bitsets", "\"bitsets\" must be an object mapping bitset names to arrays of non-negative bit indices.");
+                }
+                else
+                {
+                    foreach (JsonProperty bitProp in bitsetsEl.EnumerateObject())
+                    {
+                        if (bitProp.Value.ValueKind != JsonValueKind.Array)
+                        {
+                            Error($"$.bitsets.{bitProp.Name}", "Each bitset must be an array of non-negative integers.");
+                            continue;
+                        }
+
+                        SortedSet<int> bits = [];
+                        int bi = 0;
+                        foreach (JsonElement bitEl in bitProp.Value.EnumerateArray())
+                        {
+                            if (bitEl.ValueKind != JsonValueKind.Number || !bitEl.TryGetInt32(out int bitIdx) || bitIdx < 0)
+                            {
+                                Error($"$.bitsets.{bitProp.Name}[{bi}]", "Bitset entries must be non-negative integers.");
+                            }
+                            else
+                            {
+                                bits.Add(bitIdx);
+                            }
+
+                            bi++;
+                        }
+
+                        if (bits.Count > 0)
+                        {
+                            character.Bitsets[bitProp.Name] = bits;
+                        }
+                    }
+                }
+            }
             if (root.TryGetProperty("tags", out JsonElement tagsEl))
             {
                 if (tagsEl.ValueKind != JsonValueKind.Array)

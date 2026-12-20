@@ -35,6 +35,9 @@ public sealed class Creature
     /// <summary>How the creature is named in messages: "self" or "target".</summary>
     public string Label { get; }
 
+    /// <summary>Stable character identity when this creature represents a <see cref="Characters.Character"/> (readable as <c>self.id</c>).</summary>
+    public string? CharacterId { get; set; }
+
     /// <summary>What expressions read as class: a character's first class, or a monster's.</summary>
     public Definition? Class { get; set; }
 

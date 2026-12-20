@@ -73,6 +73,12 @@ public sealed record RankedSkill(int Level, int Tier);
 /// <summary>A player character: its choices, scores and progress under a rule set.</summary>
 public sealed class Character
 {
+    /// <summary>Stable deterministic character identity persisted across saves, party reorders, tavern swaps, and area transitions.</summary>
+    public string Id { get; set; } = "";
+
+    /// <summary>Effective stable identifier: explicit <see cref="Id"/> if assigned, else NPC qualified ID, else <see cref="Name"/>.</summary>
+    public string EffectiveId => !string.IsNullOrWhiteSpace(Id) ? Id : (Npc?.QualifiedId ?? Name);
+
     public required string Name { get; set; }
 
     public required IReadOnlyList<ModuleStamp> Modules { get; set; }
@@ -102,6 +108,12 @@ public sealed class Character
 
     /// <summary>General-purpose string tags carried directly on this character (persisted across saves and readable in expressions and scripts).</summary>
     public HashSet<string> Tags { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Persistent character-scoped keyed numeric maps (e.g. per-NPC affinity, custom counters) carried across reorders, roster swaps, and saves.</summary>
+    public Dictionary<string, SortedDictionary<string, decimal>> Maps { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Persistent character-scoped integer-indexed bitsets (e.g. action/knowledge flags) carried across reorders, roster swaps, and saves.</summary>
+    public Dictionary<string, SortedSet<int>> Bitsets { get; } = new(StringComparer.Ordinal);
 
     /// <summary>The character's total level over all its classes.</summary>
     public int Level => Levels.Count;
@@ -245,7 +257,7 @@ public sealed class Character
     {
         Character copy = new()
         {
-            Name = Name, Modules = Modules, Race = Race, Creation = Creation,
+            Id = Id, Name = Name, Modules = Modules, Race = Race, Creation = Creation,
             Lifepath = Lifepath, Age = Age, LifepathEnded = LifepathEnded,
             Experience = Experience, Portrait = Portrait, Look = Look, Npc = Npc,
             Perception = Perception,
@@ -315,6 +327,16 @@ public sealed class Character
             copy.Tags.Add(tag);
         }
 
+        foreach ((string mapName, SortedDictionary<string, decimal> map) in Maps)
+        {
+            copy.Maps[mapName] = new SortedDictionary<string, decimal>(map, StringComparer.Ordinal);
+        }
+
+        foreach ((string bitsetName, SortedSet<int> bits) in Bitsets)
+        {
+            copy.Bitsets[bitsetName] = [.. bits];
+        }
+
         return copy;
     }
 
@@ -336,7 +358,7 @@ public sealed class Character
 
     private Creature ToCreature(string label, bool live)
     {
-        Creature creature = new(label, live ? Durable : Durable.Copy()) { Class = Class, Race = Race, Level = Level, Age = Age };
+        Creature creature = new(label, live ? Durable : Durable.Copy()) { CharacterId = EffectiveId, Class = Class, Race = Race, Level = Level, Age = Age };
         Dictionary<Definition, int> reached = [];
         foreach (LevelTaken taken in Levels.Where(taken => taken.Class is not null))
         {

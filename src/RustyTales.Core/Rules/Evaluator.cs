@@ -84,7 +84,13 @@ public sealed record Scope(
     Func<string, int, string?, int>? BoardGroupCount = null,
     Func<string, string?, int>? BoardLargestGroup = null,
     Func<string, string?, string>? ActorBehaviorState = null,
-    Func<string, string, Value?>? ScriptState = null);
+    Func<string, string, Value?>? ScriptState = null,
+    Func<string, string, string, decimal, string?, decimal>? KeyedMapGet = null,
+    Func<string, string, string, string?, bool>? KeyedMapHas = null,
+    Func<string, string, string?, int>? KeyedMapCount = null,
+    Func<string, string, int, string?, bool>? KeyedBitTest = null,
+    Func<string, string, string?, int>? KeyedBitCount = null,
+    Func<string, string, string?, int>? KeyedBitFirst = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -625,6 +631,8 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
     {
         switch (name)
         {
+            case "id":
+                return Value.Of(creature.CharacterId ?? "");
             case "level":
                 return creature.Level is int level
                     ? Value.Of(level)
@@ -1192,6 +1200,44 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                             _ => v.Number.ToString(System.Globalization.CultureInfo.InvariantCulture),
                         }
                         : ""),
+                };
+            }
+
+            if (call.Function is "map_get" or "map_has" or "map_count" or "bit_test" or "bit_count" or "bit_first")
+            {
+                string targetScope = Evaluate(call.Arguments[0]).Text;
+                string stateName = Evaluate(call.Arguments[1]).Text;
+                string? selfId = scope.Self?.CharacterId;
+                return call.Function switch
+                {
+                    "map_get" => Value.Of((scope.KeyedMapGet ?? throw new ExpressionException("map_get() needs a running campaign.", call.Column))(
+                        targetScope,
+                        stateName,
+                        Domains.KeyedState.NormalizeKey(Evaluate(call.Arguments[2])),
+                        call.Arguments.Count == 4 ? Evaluate(call.Arguments[3]).Number : 0m,
+                        selfId)),
+                    "map_has" => Value.Of((scope.KeyedMapHas ?? throw new ExpressionException("map_has() needs a running campaign.", call.Column))(
+                        targetScope,
+                        stateName,
+                        Domains.KeyedState.NormalizeKey(Evaluate(call.Arguments[2])),
+                        selfId)),
+                    "map_count" => Value.Of((scope.KeyedMapCount ?? throw new ExpressionException("map_count() needs a running campaign.", call.Column))(
+                        targetScope,
+                        stateName,
+                        selfId)),
+                    "bit_test" => Value.Of((scope.KeyedBitTest ?? throw new ExpressionException("bit_test() needs a running campaign.", call.Column))(
+                        targetScope,
+                        stateName,
+                        (int)decimal.Truncate(Evaluate(call.Arguments[2]).Number),
+                        selfId)),
+                    "bit_count" => Value.Of((scope.KeyedBitCount ?? throw new ExpressionException("bit_count() needs a running campaign.", call.Column))(
+                        targetScope,
+                        stateName,
+                        selfId)),
+                    _ => Value.Of((scope.KeyedBitFirst ?? throw new ExpressionException("bit_first() needs a running campaign.", call.Column))(
+                        targetScope,
+                        stateName,
+                        selfId)),
                 };
             }
 
