@@ -612,9 +612,9 @@ internal static class ItemPlaceResolver
                             FloorItem current = state.Features.FloorItems[cur];
                             if (current.Count > 1)
                             {
-                                // Split one addressed copy out of the stack so untouched siblings retain their original state.
-                                current.Count--;
-                                state.Features.FloorItems.Insert(cur, new FloorItem
+                                // Keep the addressed index in place for the mutated copy and append the untouched
+                                // sibling so pre-existing cell indices on the same tile remain valid.
+                                state.Features.FloorItems[cur] = new FloorItem
                                 {
                                     Area = current.Area,
                                     X = current.X,
@@ -624,6 +624,17 @@ internal static class ItemPlaceResolver
                                     WorldZ = current.WorldZ,
                                     Copy = updated,
                                     Count = 1,
+                                };
+                                state.Features.FloorItems.Add(new FloorItem
+                                {
+                                    Area = current.Area,
+                                    X = current.X,
+                                    Y = current.Y,
+                                    WorldX = current.WorldX,
+                                    WorldY = current.WorldY,
+                                    WorldZ = current.WorldZ,
+                                    Copy = current.Copy,
+                                    Count = current.Count - 1,
                                 });
                             }
                             else

@@ -658,6 +658,91 @@ public sealed class AreaAwareStimulusAndPlaceTests
         Assert.True(fatalOut.Contains("stim=party:0|area=cont-camp:arena|pos=3.25,4.5,0.5", StringComparison.Ordinal), fatalOut);
     }
 
+    [Fact]
+    public void FloorStackSplit_DuringPulse_DoesNotSkipSubsequentFloorRecipients_AndClockJumpStillDrainsLaterExpiries()
+    {
+        using TempModules scratch = new();
+        WriteTwoFloorUnderworldsStyleFixture(scratch, includeVaultAndExtras: true);
+        string campDir = Path.Combine(scratch.Root, "uw-camp");
+        string rulesDir = Path.Combine(scratch.Root, "uw-rules");
+
+        using (StringWriter valRules = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", rulesDir, "--json"], valRules, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valRules.ToString());
+        }
+
+        using (StringWriter valCamp = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], valCamp, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valCamp.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Place a stack of 2 pitch torches (index 0) followed by a separate dry_tinder (index 1) on cell (4,3), adjacent to crate (3,3).
+        Definition torchDef = rules.Find(DefinitionTypes.Item, "uw-rules:pitch_torch", out _)!;
+        Definition tinderDef = rules.Find(DefinitionTypes.Item, "uw-rules:dry_tinder", out _)!;
+        runner.State.Features.FloorItems.Add(new FloorItem
+        {
+            Area = runner.State.Area,
+            X = 4,
+            Y = 3,
+            Copy = ItemCopy.Default(torchDef),
+            Count = 2,
+        });
+        runner.State.Features.FloorItems.Add(new FloorItem
+        {
+            Area = runner.State.Area,
+            X = 4,
+            Y = 3,
+            Copy = ItemCopy.Default(tinderDef),
+            Count = 1,
+        });
+
+        // Also apply an independent timed condition (after_ms: 6000) to the worn torch so it must expire inside the same 10s jump.
+        runner.Execute("apply-short-spark", DeterministicRandom.Shared);
+        Assert.Contains("uw-rules:short_spark", string.Join("\n", runner.Execute("probe-torches", DeterministicRandom.Shared).Select(f => f.Describe())), StringComparison.Ordinal);
+
+        // Light the crate (pulses fire to adjacent cell (4,3) every 3s) and advance 10s in one jump.
+        runner.Execute("light crate", DeterministicRandom.Shared);
+        runner.Execute("wait 10s", DeterministicRandom.Shared);
+
+        // R11994-7: the pulse at +3s split index 0 (torch stack) AND still delivered fire to index 1 (dry_tinder -> ash_pile) in the same pulse!
+        List<FloorItem> at43 = runner.State.Features.FloorItems.Where(f => f.X == 4 && f.Y == 3).ToList();
+        Assert.Equal(3, at43.Count);
+        Assert.Equal("pitch_torch", at43[0].Copy.Item.Id);
+        Assert.Equal(1, at43[0].Count);
+        Assert.Contains(at43[0].Copy.Conditions, c => c.Condition.Id == "lit");
+        Assert.Equal("ash_pile", at43[1].Copy.Item.Id);
+        Assert.Equal(1, at43[1].Count);
+        Assert.Equal("pitch_torch", at43[2].Copy.Item.Id);
+        Assert.Equal(1, at43[2].Count);
+        Assert.Contains(at43[2].Copy.Conditions, c => c.Condition.Id == "lit"); // caught on a later pulse (+6s/+9s)
+
+        // R11994-6: even though the +3s split invalidated ClockIndex, the same 10s jump rebuilt the index and expired short_spark (+6s)!
+        string afterJump = string.Join("\n", runner.Execute("probe-torches", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.DoesNotContain("uw-rules:short_spark", afterJump, StringComparison.Ordinal);
+
+        // Now verify single-pulse behavior directly (wait 3s only): index 0 lit, index 1 charred to ash_pile, index 2 untouched unlit sibling!
+        CampaignRunner singlePulse = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+        singlePulse.Begin(DeterministicRandom.Shared);
+        singlePulse.State.Features.FloorItems.Add(new FloorItem { Area = singlePulse.State.Area, X = 4, Y = 3, Copy = ItemCopy.Default(torchDef), Count = 2 });
+        singlePulse.State.Features.FloorItems.Add(new FloorItem { Area = singlePulse.State.Area, X = 4, Y = 3, Copy = ItemCopy.Default(tinderDef), Count = 1 });
+        singlePulse.Execute("light crate", DeterministicRandom.Shared);
+        singlePulse.Execute("wait 3s", DeterministicRandom.Shared);
+        List<FloorItem> afterOne = singlePulse.State.Features.FloorItems.Where(f => f.X == 4 && f.Y == 3).ToList();
+        Assert.Equal(3, afterOne.Count);
+        Assert.Equal("pitch_torch", afterOne[0].Copy.Item.Id);
+        Assert.Contains(afterOne[0].Copy.Conditions, c => c.Condition.Id == "lit");
+        Assert.Equal("ash_pile", afterOne[1].Copy.Item.Id);
+        Assert.Equal("pitch_torch", afterOne[2].Copy.Item.Id);
+        Assert.Empty(afterOne[2].Copy.Conditions);
+    }
+
     private static void WriteTwoFloorUnderworldsStyleFixture(TempModules scratch, bool includeVaultAndExtras = false)
     {
         scratch.Manifest("tiny-art", """
@@ -732,6 +817,12 @@ public sealed class AreaAwareStimulusAndPlaceTests
                 "after_ms": 30000,
                 "every_ms": 2000,
                 "emit": [{ "stimulus": "fire", "amount": 2, "to": "container" }]
+              },
+              {
+                "type": "condition",
+                "id": "short_spark",
+                "name": "Short Spark",
+                "after_ms": 6000
               },
               {
                 "type": "material",
@@ -1018,6 +1109,14 @@ public sealed class AreaAwareStimulusAndPlaceTests
               const worn = p.equipment.find(i => i.local_id === "pitch_torch");
               if (!worn) return;
               op({ op: "deliver_stimulus", stimulus: "uw-rules:fire", target: worn.place, amount: 1 });
+            });
+
+            command("apply-short-spark", () => {
+              const p = slice("party")[0];
+              if (!p) return;
+              const worn = p.equipment.find(i => i.local_id === "pitch_torch");
+              if (!worn) return;
+              op({ op: "apply_systemic_condition", condition: "uw-rules:short_spark", target: worn.place });
             });
 
             command("ignite-pack-torch", () => {

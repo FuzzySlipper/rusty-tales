@@ -1193,14 +1193,18 @@ public static class StimulusEngine
     /// <summary>Drains all cross-area expiries and periodic emissions due at or before <paramref name="nowMs"/> in strict <c>(DueGameMs, EntityPlace)</c> order.</summary>
     public static void AdvanceClock(CampaignRunner runner, long nowMs, DiceRoller dice, ConditionClockIndex index, List<PlayFact> facts)
     {
-        if (!index.IsBuilt)
-        {
-            RebuildIndex(runner, index);
-        }
-
         RuleSet rules = runner.Rules;
-        while (index.TryPopDue(nowMs, out long dueMs, out EntityPlace? place))
+        while (true)
         {
+            if (!index.IsBuilt)
+            {
+                RebuildIndex(runner, index);
+            }
+
+            if (!index.TryPopDue(nowMs, out long dueMs, out EntityPlace? place))
+            {
+                break;
+            }
             ResolvedEntity? holder = Resolve(runner, place!);
             if (holder is null)
             {
@@ -2053,9 +2057,9 @@ public static class StimulusEngine
         ItemCopy replaced = ReplaceAtContainerPath(cur.Copy, place.ContainerPath, updateLeaf);
         if (cur.Count > 1)
         {
-            // Split one addressed copy out of the stack so untouched siblings keep their original state.
-            cur.Count--;
-            state.Features.FloorItems.Insert(globalIndex, new FloorItem
+            // Keep the addressed index in place for the mutated copy and append the untouched
+            // remaining sibling so pre-existing cell indices on the same tile remain valid.
+            state.Features.FloorItems[globalIndex] = new FloorItem
             {
                 Area = cur.Area,
                 X = cur.X,
@@ -2065,6 +2069,17 @@ public static class StimulusEngine
                 WorldZ = cur.WorldZ,
                 Copy = replaced,
                 Count = 1,
+            };
+            state.Features.FloorItems.Add(new FloorItem
+            {
+                Area = cur.Area,
+                X = cur.X,
+                Y = cur.Y,
+                WorldX = cur.WorldX,
+                WorldY = cur.WorldY,
+                WorldZ = cur.WorldZ,
+                Copy = cur.Copy,
+                Count = cur.Count - 1,
             });
             state.Domains.Find(SystemicDomain.Section)?.ClockIndex.MarkDirty();
         }
