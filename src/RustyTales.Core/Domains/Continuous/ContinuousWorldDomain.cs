@@ -330,8 +330,11 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         {
             WorldPoint groundTales = ContinuousWorld.FromEnginePoint(area.QualifiedId, gp);
             resolvedSurface = config.ClassifySurface(groundTales.X, groundTales.Y, groundTales.Z, result.SurfaceId);
-            pose.SurfaceId = resolvedSurface?.Id ?? result.SurfaceId;
         }
+
+        string? endpointSurfaceId = result.GroundPoint is not null
+            ? (resolvedSurface?.Id ?? result.SurfaceId)
+            : previousSurface;
 
         int prevCellX = state.X;
         int prevCellY = state.Y;
@@ -344,7 +347,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             || Math.Abs(pitchDeltaDegrees) > 1e-5;
         if (emitMovedFact && changed)
         {
-            facts.Add(new ContinuousMovedFact(area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
+            facts.Add(new ContinuousMovedFact(area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, endpointSurfaceId));
         }
 
         // Capture clamped solved endpoint before fall/surface/pipeline events so relocation detection compares against clamped pose.
@@ -376,6 +379,11 @@ public sealed class ContinuousWorldDomain : ITalesDomain
 
         if (!movedHorizontally)
         {
+            if (result.GroundPoint is not null)
+            {
+                pose.SurfaceId = endpointSurfaceId;
+            }
+
             if (!interrupted)
             {
                 interrupted = ApplySurfaceEvents(runner, area, pose, previousSurface, resolvedSurface, stepMsLong, solvedEnd.X, solvedEnd.Y, solvedEnd.Z, dice, facts);
@@ -425,6 +433,14 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             if (!interrupted)
             {
                 List<SegmentEvent> events = [];
+                if (result.GroundPoint is not null)
+                {
+                    foreach (double surfT in FindSurfaceEntryParameters(config, before, solvedEnd))
+                    {
+                        events.Add(new SegmentEvent(surfT, SegmentEventKind.SurfaceEntry, 0, 0));
+                    }
+                }
+
                 foreach ((double cellT, int cx, int cy) in GridExploration.TraceCrossedCellsWithT(x0, y0, x1, y1))
                 {
                     events.Add(new SegmentEvent(cellT, SegmentEventKind.CellCross, cx, cy));
@@ -455,12 +471,14 @@ public sealed class ContinuousWorldDomain : ITalesDomain
 
                 int currentCellX = (int)Math.Floor(x0);
                 int currentCellY = (int)Math.Floor(y0);
+                string? activeSurfaceId = previousSurface;
                 double prevT = 0.0;
                 WorldPoint prevPoint = before;
                 int idx = 0;
                 while (idx < events.Count)
                 {
                     double stopT = events[idx].T;
+                    bool hasSurfaceEntry = false;
                     bool hasCellCross = false;
                     int crossX = currentCellX;
                     int crossY = currentCellY;
@@ -471,7 +489,11 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                     while (idx < events.Count && Math.Abs(events[idx].T - stopT) <= 1e-9)
                     {
                         SegmentEvent ev = events[idx];
-                        if (ev.Kind == SegmentEventKind.CellCross)
+                        if (ev.Kind == SegmentEventKind.SurfaceEntry)
+                        {
+                            hasSurfaceEntry = true;
+                        }
+                        else if (ev.Kind == SegmentEventKind.CellCross)
                         {
                             if (hasCellCross)
                             {
@@ -502,13 +524,14 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                     double segX = isSegmentEnd ? x1 : x0 + (stopT * dx);
                     double segY = isSegmentEnd ? y1 : y0 + (stopT * dy);
                     double segZ = isSegmentEnd ? z1 : z0 + (stopT * dz);
-                    pose.X = segX;
-                    pose.Y = segY;
-                    pose.Z = segZ;
 
                     IReadOnlyList<(int X, int Y)> passCrossed;
                     if (hasCellCross)
                     {
+                        // Keep the continuous pose inside the entered cell on both double and 32-bit float grid floors
+                        // so interrupting on a negative-direction boundary never replays the same cell entry on resume.
+                        segX = ClampCoordinateIntoCell(segX, x1, dx, crossX);
+                        segY = ClampCoordinateIntoCell(segY, y1, dy, crossY);
                         currentCellX = crossX;
                         currentCellY = crossY;
                         visitedCells.Add((crossX, crossY));
@@ -519,10 +542,79 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                         passCrossed = [];
                     }
 
+                    pose.X = segX;
+                    pose.Y = segY;
+                    pose.Z = segZ;
                     state.X = currentCellX;
                     state.Y = currentCellY;
-                    ContinuousSurfaceRule? stopSurface = config.ClassifySurface(segX, segY, segZ, result.SurfaceId);
-                    pose.SurfaceId = stopSurface?.Id ?? result.SurfaceId;
+
+                    WorldPoint stopPoint = new(area.QualifiedId, segX, segY, segZ);
+
+                    // Apply surface entry transitions when the surface is reached, before later movement phases
+                    // (including wandering/periodic steps) so surface hazards execute in travel order and can interrupt.
+                    if (result.GroundPoint is not null)
+                    {
+                        ContinuousSurfaceRule? stopSurface;
+                        string? nextSurfaceId;
+                        if (isSegmentEnd)
+                        {
+                            stopSurface = resolvedSurface;
+                            nextSurfaceId = resolvedSurface?.Id ?? result.SurfaceId;
+                        }
+                        else
+                        {
+                            string? geomSurf = FindGeometrySurfaceId(config, segX, segY, segZ);
+                            stopSurface = config.ClassifySurface(segX, segY, segZ, geomSurf);
+                            if (hasSurfaceEntry && (stopSurface is null || string.Equals(stopSurface.Id, activeSurfaceId, StringComparison.Ordinal)))
+                            {
+                                double probeT = Math.Min(1.0, stopT + 1e-6);
+                                double px = x0 + (probeT * dx);
+                                double py = y0 + (probeT * dy);
+                                double pz = z0 + (probeT * dz);
+                                string? probeGeom = FindGeometrySurfaceId(config, px, py, pz);
+                                ContinuousSurfaceRule? probed = config.ClassifySurface(px, py, pz, probeGeom);
+                                if (probed is not null)
+                                {
+                                    stopSurface = probed;
+                                    geomSurf = probeGeom;
+                                }
+                            }
+
+                            nextSurfaceId = stopSurface?.Id ?? geomSurf ?? activeSurfaceId;
+                        }
+
+                        if (!string.Equals(activeSurfaceId, nextSurfaceId, StringComparison.Ordinal))
+                        {
+                            if (activeSurfaceId is not null)
+                            {
+                                pose.SurfaceStayElapsedMs.Remove(activeSurfaceId);
+                            }
+
+                            pose.SurfaceId = nextSurfaceId;
+                            activeSurfaceId = nextSurfaceId;
+
+                            if (stopSurface?.OnEnterEventPath is not null
+                                && runner.Rules.References.TryGetValue((area, stopSurface.OnEnterEventPath), out Definition? enterEvent))
+                            {
+                                runner.Chain.Run(enterEvent, dice, facts);
+                                if (RelocatedFrom(runner, area, pose, segX, segY, segZ)
+                                    || runner.State.Ended
+                                    || runner.IsAwaitingInput())
+                                {
+                                    if (distanceMode)
+                                    {
+                                        double prefixProgress = (initialProgress + (stopT * horizDist)) - (executedSteps * stepDist);
+                                        pose.StepDistanceProgress = prefixProgress < 1e-12 ? 0.0 : prefixProgress;
+                                    }
+
+                                    reachedT = stopT;
+                                    reachedPoint = stopPoint;
+                                    interrupted = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
 
                     bool hasTravelStep = hasDistanceStep || (cellMode && hasCellCross);
                     if (hasTravelStep)
@@ -537,7 +629,6 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                         pose.StepDistanceProgress = prefixProgress < 1e-12 ? 0.0 : prefixProgress;
                     }
 
-                    WorldPoint stopPoint = new(area.QualifiedId, segX, segY, segZ);
                     double deltaDist = Math.Max(0.0, (stopT - prevT) * horizDist);
                     CommittedMovement stopMove = new()
                     {
@@ -573,8 +664,12 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                     pose.Y = y1;
                     pose.Z = z1;
                     SyncGridPosition(state, area, pose);
-                    pose.SurfaceId = resolvedSurface?.Id;
-                    interrupted = ApplySurfaceEvents(runner, area, pose, previousSurface, resolvedSurface, stepMsLong, x1, y1, z1, dice, facts);
+                    if (result.GroundPoint is not null)
+                    {
+                        pose.SurfaceId = endpointSurfaceId;
+                    }
+
+                    interrupted = ApplySurfaceEvents(runner, area, pose, activeSurfaceId, resolvedSurface, stepMsLong, x1, y1, z1, dice, facts);
                 }
             }
 
@@ -594,6 +689,13 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 Interrupted = interrupted,
             };
             GridExploration.RaiseMovementCommitted(runner, summaryMove, executedSteps, dice, facts);
+            if (!interrupted
+                && (RelocatedFrom(runner, area, pose, reachedPoint.X, reachedPoint.Y, reachedPoint.Z)
+                    || runner.State.Ended
+                    || runner.IsAwaitingInput()))
+            {
+                interrupted = true;
+            }
         }
 
         if (wantsSpatialMove && runner.State.Area == area && !interrupted)
@@ -606,13 +708,154 @@ public sealed class ContinuousWorldDomain : ITalesDomain
 
     private enum SegmentEventKind
     {
-        CellCross = 0,
-        TriggerEntry = 1,
-        DistanceStep = 2,
-        SegmentEnd = 3,
+        SurfaceEntry = 0,
+        CellCross = 1,
+        TriggerEntry = 2,
+        DistanceStep = 3,
+        SegmentEnd = 4,
     }
 
     private readonly record struct SegmentEvent(double T, SegmentEventKind Kind, int CellX, int CellY);
+
+    private static double ClampCoordinateIntoCell(double coord, double endCoord, double delta, int cell)
+    {
+        if (delta < 0.0 && ((int)Math.Floor(coord) > cell || (int)Math.Floor((float)coord) > cell))
+        {
+            return Math.Max(endCoord, (double)MathF.BitDecrement((float)(cell + 1.0)));
+        }
+
+        if (delta > 0.0 && ((int)Math.Floor(coord) < cell || (int)Math.Floor((float)coord) < cell))
+        {
+            return Math.Min(endCoord, (double)cell);
+        }
+
+        return coord;
+    }
+
+    private static List<double> FindSurfaceEntryParameters(ContinuousAreaConfig config, WorldPoint start, WorldPoint end)
+    {
+        List<double> entries = [];
+        foreach (ContinuousSurfaceRule rule in config.Surfaces)
+        {
+            if (rule.Min is SpatialVec3 min && rule.Max is SpatialVec3 max
+                && TrySegmentAabbEntryT(start, end, min.X, min.Y, min.Z, max.X, max.Y, max.Z, out double tEnter)
+                && tEnter > 1e-9 && tEnter < 1.0 - 1e-9)
+            {
+                entries.Add(tEnter);
+            }
+        }
+
+        if (config.Geometry is ContinuousGeometry geo)
+        {
+            double zTol = Math.Max(0.25, config.StepHeight + 0.15);
+            foreach (ContinuousBox box in geo.Boxes)
+            {
+                if (!string.IsNullOrEmpty(box.SurfaceId)
+                    && TrySegmentAabbEntryT(start, end, box.Min.X, box.Min.Y, box.Max.Z - zTol, box.Max.X, box.Max.Y, box.Max.Z + zTol, out double tEnter)
+                    && tEnter > 1e-9 && tEnter < 1.0 - 1e-9)
+                {
+                    entries.Add(tEnter);
+                }
+            }
+
+            foreach (ContinuousRamp ramp in geo.Ramps)
+            {
+                if (!string.IsNullOrEmpty(ramp.SurfaceId)
+                    && TrySegmentAabbEntryT(start, end, ramp.Min.X, ramp.Min.Y, ramp.Min.Z - zTol, ramp.Max.X, ramp.Max.Y, ramp.Max.Z + zTol, out double tEnter)
+                    && tEnter > 1e-9 && tEnter < 1.0 - 1e-9)
+                {
+                    entries.Add(tEnter);
+                }
+            }
+        }
+
+        return entries;
+    }
+
+    private static string? FindGeometrySurfaceId(ContinuousAreaConfig config, double x, double y, double z)
+    {
+        if (config.Geometry is not ContinuousGeometry geo)
+        {
+            return null;
+        }
+
+        double zTol = Math.Max(0.25, config.StepHeight + 0.15);
+        for (int i = 0; i < geo.Boxes.Count; i++)
+        {
+            ContinuousBox box = geo.Boxes[i];
+            if (!string.IsNullOrEmpty(box.SurfaceId)
+                && x >= box.Min.X && x <= box.Max.X
+                && y >= box.Min.Y && y <= box.Max.Y
+                && Math.Abs(z - box.Max.Z) <= zTol)
+            {
+                return box.SurfaceId;
+            }
+        }
+
+        for (int i = 0; i < geo.Ramps.Count; i++)
+        {
+            ContinuousRamp ramp = geo.Ramps[i];
+            if (!string.IsNullOrEmpty(ramp.SurfaceId)
+                && x >= ramp.Min.X && x <= ramp.Max.X
+                && y >= ramp.Min.Y && y <= ramp.Max.Y
+                && z >= ramp.Min.Z - zTol && z <= ramp.Max.Z + zTol)
+            {
+                return ramp.SurfaceId;
+            }
+        }
+
+        if (geo.FloorZ is double fz && !string.IsNullOrEmpty(geo.FloorSurfaceId) && Math.Abs(z - fz) <= zTol)
+        {
+            return geo.FloorSurfaceId;
+        }
+
+        return null;
+    }
+
+    private static bool TrySegmentAabbEntryT(
+        WorldPoint start,
+        WorldPoint end,
+        double minX,
+        double minY,
+        double minZ,
+        double maxX,
+        double maxY,
+        double maxZ,
+        out double tEnter)
+    {
+        double tMin = 0.0;
+        double tMax = 1.0;
+        if (!ClipSlab(start.X, end.X - start.X, minX, maxX, ref tMin, ref tMax)
+            || !ClipSlab(start.Y, end.Y - start.Y, minY, maxY, ref tMin, ref tMax)
+            || !ClipSlab(start.Z, end.Z - start.Z, minZ, maxZ, ref tMin, ref tMax))
+        {
+            tEnter = 0.0;
+            return false;
+        }
+
+        tEnter = tMin;
+        return tMin <= tMax;
+    }
+
+    private static bool ClipSlab(double p0, double dp, double min, double max, ref double tMin, ref double tMax)
+    {
+        if (Math.Abs(dp) < 1e-12)
+        {
+            return p0 >= min && p0 <= max;
+        }
+
+        double inv = 1.0 / dp;
+        double t0 = (min - p0) * inv;
+        double t1 = (max - p0) * inv;
+        if (t0 > t1)
+        {
+            (t0, t1) = (t1, t0);
+        }
+
+        tMin = Math.Max(tMin, t0);
+        tMax = Math.Min(tMax, t1);
+        return tMin <= tMax;
+    }
 
     private static bool RelocatedFrom(CampaignRunner runner, Definition area, ContinuousPoseState pose, double x, double y, double z)
     {

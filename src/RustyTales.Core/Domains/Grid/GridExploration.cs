@@ -330,7 +330,19 @@ public sealed class GridExploration(CampaignRunner runner)
             StepMs = 0,
         };
         bool ok = RunMovementPipeline(runner, move, dice, facts);
+        Definition areaAfterPipeline = State.Area;
+        int xAfterPipeline = State.X;
+        int yAfterPipeline = State.Y;
         RaiseMovementCommitted(runner, move, completedSteps: 1, dice, facts);
+        if (ok && (State.Area != areaAfterPipeline
+            || State.X != xAfterPipeline
+            || State.Y != yAfterPipeline
+            || State.Ended
+            || runner.IsAwaitingInput()))
+        {
+            ok = false;
+        }
+
         return ok;
     }
 
@@ -474,7 +486,15 @@ public sealed class GridExploration(CampaignRunner runner)
         for (int i = 0; i < maxIter && (cx != ex || cy != ey); i++)
         {
             double entryT;
-            if (tMaxX <= tMaxY && cx != ex)
+            if (cx != ex && cy != ey && Math.Abs(tMaxX - tMaxY) <= 1e-9)
+            {
+                entryT = 0.5 * (tMaxX + tMaxY);
+                cx += stepX;
+                cy += stepY;
+                tMaxX += tDeltaX;
+                tMaxY += tDeltaY;
+            }
+            else if (tMaxX < tMaxY && cx != ex)
             {
                 entryT = tMaxX;
                 cx += stepX;

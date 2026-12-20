@@ -1231,4 +1231,420 @@ public sealed class SharedMovementPipelineTests
             });
             """);
     }
+
+    [Fact]
+    public void MovementPipeline_Round2Regressions_HookTeleport_BoundaryResume_DiagonalCorner_And_SurfaceBeforeWandering()
+    {
+        using TempModules scratch = new();
+        WriteRound2RegressionsFixture(scratch);
+        Validate(scratch.Root, Path.Combine(scratch.Root, "r2-rules"), Path.Combine(scratch.Root, "r2-camp"));
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "r2-camp"), [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            // R11999-6 (continuous): movement.committed TS handler teleports once on entering cell (3,2) to same-facing entry [8.5, 5.5, 0.0] in same area.
+            // A long timed move with time remaining MUST halt at the scripted arrival and not keep moving from [8.5, 5.5].
+            CampaignRunner contHookRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 21))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            contHookRun.Begin(DeterministicRandom.Shared);
+            ContinuousPoseState contPose = ContinuousWorldDomain.StateOf(contHookRun.State.Domains);
+            Assert.Equal("r2-camp:hook_hall", contHookRun.State.Area.QualifiedId);
+            contHookRun.Execute("move east 1000ms", DeterministicRandom.Shared);
+            Assert.Equal("r2-camp:hook_hall", contHookRun.State.Area.QualifiedId);
+            Assert.Equal(1m, contHookRun.State.Variables["hook_tp_fired"].Number);
+            Assert.Equal(8.5, contPose.X, 3);
+            Assert.Equal(5.5, contPose.Y, 3);
+
+            // R11999-6 (grid transport): movement.committed TS handler teleports once on entering (2,1) to same-facing (6,1) while speed-3 transport still has steps left.
+            CampaignRunner gridHookRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 22))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            gridHookRun.Begin(DeterministicRandom.Shared);
+            gridHookRun.Execute("go-grid-hook", DeterministicRandom.Shared);
+            Assert.Equal("r2-camp:grid_hook", gridHookRun.State.Area.QualifiedId);
+            Assert.Equal(1, gridHookRun.State.X);
+            gridHookRun.Execute("east", DeterministicRandom.Shared);
+            Assert.Equal(1m, gridHookRun.State.Variables["grid_tp_fired"].Number);
+            Assert.Equal(6, gridHookRun.State.X);
+            Assert.Equal(1, gridHookRun.State.Y);
+
+            // R11999-7 (negative boundary interrupt + resume): repeatable menu in cell (5,2) in cell step mode.
+            // Moving west from (6.25, 2.5) opens the menu once, leaves pose cleanly inside cell 5, and resuming west after dismissing
+            // neither reopens the menu nor charges an extra cell step.
+            CampaignRunner boundaryRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 23))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            boundaryRun.Begin(DeterministicRandom.Shared);
+            boundaryRun.Execute("go-cell-hall", DeterministicRandom.Shared);
+            ContinuousPoseState bPose = ContinuousWorldDomain.StateOf(boundaryRun.State.Domains);
+            bPose.X = 6.25;
+            bPose.Y = 2.5;
+            bPose.Z = 0.0;
+            bPose.Yaw = 270.0;
+            boundaryRun.State.X = 6;
+            boundaryRun.State.Y = 2;
+            boundaryRun.State.ElapsedSteps = 0;
+
+            boundaryRun.Execute("move west 150ms", DeterministicRandom.Shared);
+            Assert.NotNull(boundaryRun.State.PendingMenu);
+            Assert.Equal(5, boundaryRun.State.X);
+            Assert.Equal(5, (int)Math.Floor(bPose.X));
+            Assert.Equal(5, (int)Math.Floor((float)bPose.X));
+            Assert.Equal(1, boundaryRun.State.ElapsedSteps);
+
+            // Dismiss menu and continue moving west through cell (5,2): must advance west without reopening menu or adding a step.
+            boundaryRun.Execute("choose 1", DeterministicRandom.Shared);
+            Assert.Null(boundaryRun.State.PendingMenu);
+            double resumeStartX = bPose.X;
+            boundaryRun.Execute("move west 100ms", DeterministicRandom.Shared);
+            Assert.Null(boundaryRun.State.PendingMenu);
+            Assert.True(bPose.X < resumeStartX - 0.1, $"Expected westward movement inside cell 5 after menu dismissal, got {bPose.X} from {resumeStartX}.");
+            Assert.Equal(5, boundaryRun.State.X);
+            Assert.Equal(1, boundaryRun.State.ElapsedSteps);
+
+            // R11999-7 (live diagonal corner crossing): (5.5, 2.5) -> (6.5, 3.5) with a pit in corner-adjacent cell (6,2) and cell step mode.
+            CampaignRunner diagRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 24))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            diagRun.Begin(DeterministicRandom.Shared);
+            diagRun.Execute("go-diag-hall", DeterministicRandom.Shared);
+            ContinuousPoseState dPose = ContinuousWorldDomain.StateOf(diagRun.State.Domains);
+            dPose.X = 5.5;
+            dPose.Y = 2.5;
+            dPose.Z = 0.0;
+            dPose.Yaw = 135.0; // exact southeast (+X, +Y)
+            diagRun.State.X = 5;
+            diagRun.State.Y = 2;
+            diagRun.State.ElapsedSteps = 0;
+
+            // At walk_speed 5.0, 280ms moves ~1.40m along (+1/sqrt2, +1/sqrt2) = (+0.99, +0.99) -> ~(6.49, 3.49) across exact corner (6,3).
+            diagRun.Execute("move forward 300ms", DeterministicRandom.Shared);
+            Assert.Equal("r2-camp:diag_hall", diagRun.State.Area.QualifiedId);
+            Assert.Equal(6, diagRun.State.X);
+            Assert.Equal(3, diagRun.State.Y);
+            Assert.Equal(1, diagRun.State.ElapsedSteps);
+
+            // R11999-8 (Case A): Named surface on_enter hazard runs BEFORE guaranteed wandering encounter on the same distance step,
+            // is never skipped permanently when wandering opens combat, and does not double-fire afterward.
+            CampaignRunner surfRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 25))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+                DefaultCombatControl = Core.Combat.CombatControlMode.Manual,
+            };
+            surfRun.Begin(DeterministicRandom.Shared);
+            surfRun.Execute("go-surface-hall", DeterministicRandom.Shared);
+            ContinuousPoseState sPose = ContinuousWorldDomain.StateOf(surfRun.State.Domains);
+            Assert.Equal("r2-camp:surface_hall", surfRun.State.Area.QualifiedId);
+            Assert.Null(sPose.SurfaceId);
+
+            // Move 1.0m east from x=1.5 into mire [2.2, 6.0], finishing step 1 on mire with guaranteed wandering
+            // whose guard ("campaign.var.mire_entered == 1") can ONLY succeed if on_enter ran BEFORE wandering.
+            List<PlayFact> surfFacts = surfRun.Execute("move east 250ms", DeterministicRandom.Shared).ToList();
+            Assert.Equal("mire", sPose.SurfaceId);
+            Assert.Equal(1m, surfRun.State.Variables["mire_entered"].Number);
+            Assert.Contains(surfFacts.OfType<TextFact>(), tf => tf.Text.Contains("Mire burns!", StringComparison.Ordinal));
+            Assert.NotNull(surfRun.State.PendingCombat);
+
+            // After finishing combat and stepping further inside mire, mire_entered stays 1 (neither skipped nor double-fired).
+            for (int guard = 0; guard < 20 && surfRun.State.PendingCombat is not null; guard++)
+            {
+                string? actorId = surfRun.Fights.ObserveCombat(DeterministicRandom.Shared)?.PendingDecision?.ActorId;
+                Assert.NotNull(actorId);
+                surfRun.Fights.StepCombatAutomatically(actorId, DeterministicRandom.Shared);
+            }
+            Assert.Null(surfRun.State.PendingCombat);
+            surfRun.Execute("move east 100ms", DeterministicRandom.Shared);
+            Assert.Equal(1m, surfRun.State.Variables["mire_entered"].Number);
+
+            // R11999-8 (Case B): An interrupting surface on_enter (menu) prevents later wandering on the same step.
+            CampaignRunner surfStopRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 26))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            surfStopRun.Begin(DeterministicRandom.Shared);
+            surfStopRun.Execute("go-surface-stop-hall", DeterministicRandom.Shared);
+            surfStopRun.Execute("move east 250ms", DeterministicRandom.Shared);
+            Assert.NotNull(surfStopRun.State.PendingMenu);
+            Assert.Null(surfStopRun.State.PendingCombat);
+            Assert.Equal("snare", ContinuousWorldDomain.StateOf(surfStopRun.State.Domains).SurfaceId);
+        });
+    }
+
+    private static void WriteRound2RegressionsFixture(TempModules scratch)
+    {
+        scratch.Manifest("r2-art", """
+            { "format": 1, "id": "r2-art", "kind": "assets", "version": "0.1.0", "title": "R2 Art", "requires": [], "provenance": "Test." }
+            """);
+        scratch.Manifest("r2-rules", """
+            { "format": 1, "id": "r2-rules", "kind": "ruleset", "version": "0.1.0", "title": "R2 Rules", "requires": [], "provenance": "Test." }
+            """);
+        scratch.Write(Path.Combine("r2-rules", "rules.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "action", "id": "strike", "name": "Strike", "cost": { "action": 1 }, "target": "enemy", "parameters": ["damage"], "always": [{ "op": "damage", "to": "target", "amount": "use.damage" }] },
+              { "type": "class", "id": "runner", "name": "Runner", "levels": [{ "xp": 0, "hp": "20" }], "actions": [{ "action": "strike", "damage": "3" }] },
+              { "type": "monster", "id": "bog_imp", "name": "Bog Imp", "xp": 10, "tracks": { "hp": "6" }, "stats": { "str": 8 }, "actions": [{ "action": "strike", "damage": "1" }] },
+              { "type": "combat", "id": "skirmish", "name": "Skirmish", "track": "hp", "defeated": "self.hp <= 0", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] },
+              { "type": "transport", "id": "skiff", "name": "Skiff", "speed": 3, "terrain": "all", "allow_indoor": true }
+            ]
+            """);
+        scratch.Manifest("r2-camp", """
+            {
+              "format": 1,
+              "id": "r2-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "R2 Campaign",
+              "requires": [
+                { "id": "r2-rules", "version": "^0.1.0" },
+                { "id": "r2-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test.",
+              "scripts": { "files": ["scripts/r2.ts"] }
+            }
+            """);
+        string map10x6 = OpenGridMap(10, 6);
+        string map10x3 = OpenGridMap(10, 3);
+        scratch.Write(Path.Combine("r2-camp", "world.json"), $$"""
+            [
+              { "type": "variable", "id": "hook_tp_fired", "value_type": "number", "initial": 0 },
+              { "type": "variable", "id": "grid_tp_fired", "value_type": "number", "initial": 0 },
+              { "type": "variable", "id": "mire_entered", "value_type": "number", "initial": 0 },
+              { "type": "event", "id": "hook_tp_dest", "kind": "teleport", "area": "hook_hall", "entry": "arrival" },
+              { "type": "event", "id": "grid_tp_dest", "kind": "teleport", "area": "grid_hook", "entry": "arrival" },
+              { "type": "event", "id": "to_grid_hook", "kind": "teleport", "area": "grid_hook", "entry": "start", "next": "board_skiff" },
+              { "type": "event", "id": "board_skiff", "kind": "transport", "transport": "r2-rules:skiff" },
+              { "type": "event", "id": "to_cell_hall", "kind": "teleport", "area": "cell_hall", "entry": "start" },
+              { "type": "event", "id": "to_diag_hall", "kind": "teleport", "area": "diag_hall", "entry": "start" },
+              { "type": "event", "id": "to_surface_hall", "kind": "teleport", "area": "surface_hall", "entry": "start" },
+              { "type": "event", "id": "to_surface_stop_hall", "kind": "teleport", "area": "surface_stop_hall", "entry": "start" },
+              { "type": "event", "id": "noop_evt", "kind": "text", "text": "Continue." },
+              {
+                "type": "event",
+                "id": "cell_menu",
+                "kind": "menu",
+                "text": "Signpost at cell 5",
+                "options": [{ "label": "Leave", "next": "noop_evt" }]
+              },
+              {
+                "type": "event",
+                "id": "mire_hazard",
+                "kind": "text",
+                "text": "Mire burns!",
+                "next": "mire_count"
+              },
+              { "type": "event", "id": "mire_count", "kind": "set", "variable": "mire_entered", "value": "campaign.var.mire_entered + 1" },
+              {
+                "type": "event",
+                "id": "snare_menu",
+                "kind": "menu",
+                "text": "Snared by roots!",
+                "options": [{ "label": "Pull free", "next": "noop_evt" }]
+              },
+              {
+                "type": "encounter",
+                "id": "bog_enc",
+                "name": "Bog Imps",
+                "monsters": [{ "monster": "r2-rules:bog_imp", "count": "1" }]
+              },
+              {
+                "type": "area",
+                "id": "hook_hall",
+                "name": "Hook Hall",
+                "renderer": "place_mesh",
+                "clock": { "mode": "real_time" },
+                "continuous": {
+                  "bounds": { "min": [0, 0, 0], "max": [12, 8, 4] },
+                  "walk_speed": 5.0,
+                  "step_distance": 1.0,
+                  "step_mode": "distance"
+                },
+                "place_mesh": {
+                  "materials": [{ "id": "stone", "color": "#888888" }],
+                  "parts": [{ "id": "floor", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [12, 8, 0] }] }]
+                },
+                "entries": {
+                  "start": { "at": [1, 2], "pos": [1.5, 2.5, 0.0], "facing": "east", "yaw": 90 },
+                  "arrival": { "at": [8, 5], "pos": [8.5, 5.5, 0.0], "facing": "east", "yaw": 90 }
+                }
+              },
+              {
+                "type": "area",
+                "id": "grid_hook",
+                "name": "Grid Hook",
+                "view": "overhead",
+                "map": {{map10x3}},
+                "clock": { "mode": "turn" },
+                "entries": {
+                  "start": { "at": [1, 1], "facing": "east" },
+                  "arrival": { "at": [6, 1], "facing": "east" }
+                }
+              },
+              {
+                "type": "area",
+                "id": "cell_hall",
+                "name": "Cell Hall",
+                "renderer": "place_mesh",
+                "clock": { "mode": "real_time" },
+                "map": {{map10x6}},
+                "continuous": {
+                  "bounds": { "min": [0, 0, 0], "max": [10, 6, 4] },
+                  "walk_speed": 5.0,
+                  "step_mode": "cell"
+                },
+                "place_mesh": {
+                  "materials": [{ "id": "stone", "color": "#888888" }],
+                  "parts": [{ "id": "floor", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [10, 6, 0] }] }]
+                },
+                "cells": [
+                  { "at": [5, 2], "event": "cell_menu" }
+                ],
+                "entries": {
+                  "start": { "at": [6, 2], "pos": [6.25, 2.5, 0.0], "facing": "west", "yaw": 270 }
+                }
+              },
+              {
+                "type": "area",
+                "id": "diag_hall",
+                "name": "Diag Hall",
+                "renderer": "place_mesh",
+                "clock": { "mode": "real_time" },
+                "map": {{map10x6}},
+                "continuous": {
+                  "bounds": { "min": [0, 0, 0], "max": [10, 6, 4] },
+                  "walk_speed": 5.0,
+                  "step_mode": "cell"
+                },
+                "place_mesh": {
+                  "materials": [{ "id": "stone", "color": "#888888" }],
+                  "parts": [{ "id": "floor", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [10, 6, 0] }] }]
+                },
+                "cells": [
+                  { "at": [6, 2], "pit": { "to_area": "pit_bottom", "to_at": [1, 1], "text": "Corner pit!" } }
+                ],
+                "entries": {
+                  "start": { "at": [5, 2], "pos": [5.5, 2.5, 0.0], "facing": "east", "yaw": 135 }
+                }
+              },
+              {
+                "type": "area",
+                "id": "pit_bottom",
+                "name": "Pit Bottom",
+                "map": {{map10x3}},
+                "clock": { "mode": "turn" },
+                "entries": { "start": { "at": [1, 1], "facing": "north" } }
+              },
+              {
+                "type": "area",
+                "id": "surface_hall",
+                "name": "Surface Hall",
+                "renderer": "place_mesh",
+                "clock": { "mode": "real_time" },
+                "continuous": {
+                  "bounds": { "min": [0, 0, 0], "max": [10, 6, 4] },
+                  "walk_speed": 5.0,
+                  "step_distance": 1.0,
+                  "step_mode": "distance",
+                  "surfaces": [
+                    { "id": "mire", "kind": "hazard", "min": [2.2, 0.0, -1.0], "max": [6.0, 6.0, 2.0], "on_enter": "mire_hazard" }
+                  ]
+                },
+                "place_mesh": {
+                  "materials": [{ "id": "stone", "color": "#888888" }],
+                  "parts": [{ "id": "floor", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [10, 6, 0] }] }]
+                },
+                "wandering": {
+                  "chance": 1.0,
+                  "every": 1,
+                  "combat": "r2-rules:skirmish",
+                  "encounters": [{ "encounter": "bog_enc", "weight": 1, "when": "campaign.var.mire_entered == 1" }]
+                },
+                "entries": {
+                  "start": { "at": [1, 2], "pos": [1.5, 2.5, 0.0], "facing": "east", "yaw": 90 }
+                }
+              },
+              {
+                "type": "area",
+                "id": "surface_stop_hall",
+                "name": "Surface Stop Hall",
+                "renderer": "place_mesh",
+                "clock": { "mode": "real_time" },
+                "continuous": {
+                  "bounds": { "min": [0, 0, 0], "max": [10, 6, 4] },
+                  "walk_speed": 5.0,
+                  "step_distance": 1.0,
+                  "step_mode": "distance",
+                  "surfaces": [
+                    { "id": "snare", "kind": "hazard", "min": [2.2, 0.0, -1.0], "max": [6.0, 6.0, 2.0], "on_enter": "snare_menu" }
+                  ]
+                },
+                "place_mesh": {
+                  "materials": [{ "id": "stone", "color": "#888888" }],
+                  "parts": [{ "id": "floor", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [10, 6, 0] }] }]
+                },
+                "wandering": {
+                  "chance": 1.0,
+                  "every": 1,
+                  "combat": "r2-rules:skirmish",
+                  "encounters": [{ "encounter": "bog_enc", "weight": 1 }]
+                },
+                "entries": {
+                  "start": { "at": [1, 2], "pos": [1.5, 2.5, 0.0], "facing": "east", "yaw": 90 }
+                }
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Runner",
+                  "levels": [{ "class": "r2-rules:runner", "gain": 20 }],
+                  "attributes": { "str": 12 },
+                  "tracks": { "hp": { "current": 20, "max": 20 } }
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "r2",
+                "name": "R2 Camp",
+                "start": { "area": "hook_hall", "entry": "start" },
+                "party": { "min": 1, "max": 1 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+        scratch.Write(Path.Combine("r2-camp", "scripts", "r2.ts"), """
+            command("go-grid-hook", () => { op({ op: "run_event", event: "r2-camp:to_grid_hook" }); });
+            command("go-cell-hall", () => { op({ op: "run_event", event: "r2-camp:to_cell_hall" }); });
+            command("go-diag-hall", () => { op({ op: "run_event", event: "r2-camp:to_diag_hall" }); });
+            command("go-surface-hall", () => { op({ op: "run_event", event: "r2-camp:to_surface_hall" }); });
+            command("go-surface-stop-hall", () => { op({ op: "run_event", event: "r2-camp:to_surface_stop_hall" }); });
+
+            on("movement.committed", (e) => {
+              if (e.area === "r2-camp:hook_hall" && Number(read("vars.hook_tp_fired") ?? 0) === 0) {
+                for (const c of e.crossed_cells) {
+                  if (c.x === 3 && c.y === 2) {
+                    op({ op: "set_variable", variable: "r2-camp:hook_tp_fired", value: 1 });
+                    op({ op: "run_event", event: "r2-camp:hook_tp_dest" });
+                    break;
+                  }
+                }
+              }
+              if (e.area === "r2-camp:grid_hook" && Number(read("vars.grid_tp_fired") ?? 0) === 0 && e.to.x === 2 && e.to.y === 1) {
+                op({ op: "set_variable", variable: "r2-camp:grid_tp_fired", value: 1 });
+                op({ op: "run_event", event: "r2-camp:grid_tp_dest" });
+              }
+            });
+            """);
+    }
 }
