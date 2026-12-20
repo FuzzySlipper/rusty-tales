@@ -49,7 +49,16 @@ public sealed class Equipment(CampaignRunner runner)
         Pack pack = runner.Packs.PackOf(State, character);
         CellPlace source;
         ItemCopy copy;
-        if (Rules.Find(DefinitionTypes.Item, itemOrPlace, out _) is Definition item && pack.IndexOf(item) is int foundCell && foundCell >= 0)
+        if (Conditions.EntityPlace.TryParse(itemOrPlace, out Conditions.EntityPlace? parsedPlace)
+            && parsedPlace is { Kind: Conditions.EntityPlaceKind.PackItem, ContainerPath.Count: 0 }
+            && ((runner.Packs.Shared && parsedPlace.MemberIndex == -1) || (!runner.Packs.Shared && parsedPlace.MemberIndex == member - 1))
+            && parsedPlace.Index >= 0 && parsedPlace.Index < pack.CopyCells.Count
+            && pack.CopyAt(parsedPlace.Index) is ItemCopy placedCopy)
+        {
+            copy = placedCopy;
+            source = new CellPlace(pack, parsedPlace.Index, PackLabel(character));
+        }
+        else if (Rules.Find(DefinitionTypes.Item, itemOrPlace, out _) is Definition item && pack.IndexOf(item) is int foundCell && foundCell >= 0)
         {
             copy = pack.CopyAt(foundCell)!;
             source = new CellPlace(pack, foundCell, PackLabel(character));
@@ -100,7 +109,20 @@ public sealed class Equipment(CampaignRunner runner)
 
         WornPlace from;
         ItemCopy copy;
-        if (Rules.Find(DefinitionTypes.Item, itemOrSlot, out _) is Definition item)
+        if (Conditions.EntityPlace.TryParse(itemOrSlot, out Conditions.EntityPlace? parsedWorn)
+            && parsedWorn is { Kind: Conditions.EntityPlaceKind.WornItem, ContainerPath.Count: 0 }
+            && parsedWorn.MemberIndex == member - 1
+            && !string.IsNullOrEmpty(parsedWorn.Slot)
+            && Conditions.ItemPlaceResolver.FindEquipmentIndex(Rules, character, parsedWorn.Slot, parsedWorn.SlotPosition) is int wornIdx
+            && wornIdx >= 0 && wornIdx < character.Equipment.Count)
+        {
+            copy = character.Equipment.CopyAt(wornIdx);
+            SlotPlacement? placed = EquipmentSlots.Place(Rules, character.Equipment)[wornIdx];
+            from = placed is null
+                ? new WornPlace(member, character, null, Unslotted(character).IndexOf(wornIdx), character.Name)
+                : new WornPlace(member, character, placed.Slot, placed.Position, $"{character.Name}'s {placed.Slot.Name}");
+        }
+        else if (Rules.Find(DefinitionTypes.Item, itemOrSlot, out _) is Definition item)
         {
             int index = character.Equipment.IndexOf(item);
             if (index < 0)

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
+using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
@@ -72,21 +73,24 @@ public sealed class VaultDomain : ITalesDomain
         }
 
         CampaignState state = context.Campaign;
-        List<(int Number, string Name, bool Identified, bool Cursed)> stored = [];
+        List<(int Number, string Name, bool Identified, bool Cursed, string ItemPlace)> stored = [];
         int slot = 1;
-        foreach (ItemCopy copy in vaultState.Stored.Copies)
+        for (int cell = 0; cell < vaultState.Stored.CopyCells.Count; cell++)
         {
-            stored.Add((slot++, copy.DisplayName, copy.Identified, copy.Cursed));
+            if (vaultState.Stored.CopyCells[cell] is ItemCopy copy)
+            {
+                stored.Add((slot++, copy.DisplayName, copy.Identified, copy.Cursed, EntityPlace.VaultItem(cell).Key));
+            }
         }
 
-        List<(int Member, string Who, int Place, string Name, bool Identified, bool Cursed)> carried = [];
+        List<(int Member, string Who, int Place, string Name, bool Identified, bool Cursed, string ItemPlace)> carried = [];
         if (context.Runner.Packs.Shared)
         {
             for (int cell = 0; cell < state.Inventory.CopyCells.Count; cell++)
             {
                 if (state.Inventory.CopyCells[cell] is ItemCopy copy)
                 {
-                    carried.Add((0, "Party", cell + 1, copy.DisplayName, copy.Identified, copy.Cursed));
+                    carried.Add((0, "Party", cell + 1, copy.DisplayName, copy.Identified, copy.Cursed, EntityPlace.PackItem(-1, cell).Key));
                 }
             }
         }
@@ -99,7 +103,7 @@ public sealed class VaultDomain : ITalesDomain
                 {
                     if (character.Pack.CopyCells[cell] is ItemCopy copy)
                     {
-                        carried.Add((memberIndex + 1, character.Name, cell + 1, copy.DisplayName, copy.Identified, copy.Cursed));
+                        carried.Add((memberIndex + 1, character.Name, cell + 1, copy.DisplayName, copy.Identified, copy.Cursed, EntityPlace.PackItem(memberIndex, cell).Key));
                     }
                 }
             }
@@ -600,8 +604,8 @@ public sealed class VaultSection : StateSection<VaultState>
 /// <summary>Current view of an open town vault: stored items, carried items, and balances.</summary>
 public sealed record VaultFact(
     string Text,
-    IReadOnlyList<(int Number, string Name, bool Identified, bool Cursed)> StoredItems,
-    IReadOnlyList<(int Member, string Who, int Place, string Name, bool Identified, bool Cursed)> CarriedItems,
+    IReadOnlyList<(int Number, string Name, bool Identified, bool Cursed, string ItemPlace)> StoredItems,
+    IReadOnlyList<(int Member, string Who, int Place, string Name, bool Identified, bool Cursed, string ItemPlace)> CarriedItems,
     IReadOnlyDictionary<Definition, decimal> VaultBalances,
     IReadOnlyDictionary<Definition, decimal> PartyBalances) : PlayFact
 {
@@ -610,8 +614,8 @@ public sealed record VaultFact(
     public override (string Key, object Value)? Details => ("vault", new
     {
         text = Text,
-        stored = StoredItems.Select(item => new { number = item.Number, name = item.Name, identified = item.Identified, cursed = item.Cursed }),
-        carried = CarriedItems.Select(item => new { member = item.Member, who = item.Who, place = item.Place, name = item.Name, identified = item.Identified, cursed = item.Cursed }),
+        stored = StoredItems.Select(item => new { number = item.Number, name = item.Name, identified = item.Identified, cursed = item.Cursed, itemPlace = item.ItemPlace }),
+        carried = CarriedItems.Select(item => new { member = item.Member, who = item.Who, place = item.Place, name = item.Name, identified = item.Identified, cursed = item.Cursed, itemPlace = item.ItemPlace }),
         vaultBalances = VaultBalances.ToDictionary(entry => entry.Key.Id, entry => entry.Value),
         partyBalances = PartyBalances.ToDictionary(entry => entry.Key.Id, entry => entry.Value),
     });
@@ -640,12 +644,14 @@ public sealed record VaultFact(
             ["name"] = item.Name,
             ["identified"] = item.Identified,
             ["cursed"] = item.Cursed,
+            ["item_place"] = item.ItemPlace,
         }).ToArray()),
         ["carried"] = new JsonArray(CarriedItems.Select(item => (JsonNode)new JsonObject
         {
             ["member"] = item.Member,
             ["who"] = item.Who,
             ["place"] = item.Place,
+            ["item_place"] = item.ItemPlace,
             ["name"] = item.Name,
             ["identified"] = item.Identified,
             ["cursed"] = item.Cursed,

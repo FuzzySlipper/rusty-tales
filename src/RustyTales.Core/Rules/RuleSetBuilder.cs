@@ -690,6 +690,12 @@ public sealed partial class RuleSetBuilder
                 Error(definition, "operation.reduce-damage", path, "reduce_damage needs an \"amount\" or \"fraction\" to change pending damage.");
             }
 
+            if (element.TryGetProperty("op", out op) && op.ValueKind == JsonValueKind.String && op.GetString() == "take_item"
+                && !element.TryGetProperty("item", out _) && !element.TryGetProperty("place", out _))
+            {
+                Error(definition, "operation.take-item", path, "take_item needs either \"place\" (opaque EntityPlace handle) or \"item\" (item definition ID).");
+            }
+
             if (element.TryGetProperty("op", out op) && op.ValueKind == JsonValueKind.String && op.GetString() == "grant_budget"
                 && _rules.References.TryGetValue((definition, $"{path}.track"), out Definition? resource)
                 && resource.Type != DefinitionTypes.Track)

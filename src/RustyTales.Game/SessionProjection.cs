@@ -1584,6 +1584,8 @@ internal static partial class SessionProjection
             ["identified"] = offer.Identified,
             ["cursed"] = offer.Cursed,
             ["charges"] = offer.Charges,
+            ["offer"] = offer.OfferKey,
+            ["place"] = offer.Place,
         }).ToArray());
     }
 

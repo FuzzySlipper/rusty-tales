@@ -1,0 +1,563 @@
+using System.Text;
+using RustyTales.Cli;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Conditions;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
+
+namespace RustyTales.Tests;
+
+/// <summary>
+/// Verification for #11983 (Campaign #11982):
+/// canonical opaque <see cref="EntityPlace"/> handles + 1-based display fields + full per-copy
+/// <c>item_state</c> across pack, equipment, object containers, floor items, actor inventories,
+/// and vault storage; <c>place</c>-targeted <c>take_item</c>, <c>transfer_item</c>,
+/// <c>set_item_state</c>, <c>sell_item</c>, and <c>equip</c>/<c>unequip</c>; and fixed-offer
+/// shop purchases (<c>buy</c> and <c>buy_offer</c>) under <c>when</c>-guarded finite stock.
+/// </summary>
+public sealed class ItemPlaceAndShopOfferTests
+{
+    private static readonly DomainRegistry BuiltIn = TalesDomains.Default;
+
+    private static (int Code, string Output) RunCli(TempModules scratch, params string[] args)
+    {
+        using StringWriter output = new();
+        int code = TalesCli.Run(args, output, scratch.Root, BuiltIn);
+        return (code, output.ToString());
+    }
+
+    private static decimal GoldTotal(CampaignRunner runner) =>
+        runner.State.Party.Sum(m => m.Balances.GetValueOrDefault("gold"));
+
+    private static List<PlayFact> Exec(CampaignRunner runner, string command) =>
+        runner.Execute(command, DeterministicRandom.Shared);
+
+    private static (string RulesDir, string CampDir) WriteWandAndShopFixture(TempModules scratch, string scriptTs)
+    {
+        scratch.Manifest("place-art", """
+            {
+              "format": 1,
+              "id": "place-art",
+              "kind": "assets",
+              "version": "0.1.0",
+              "title": "Place Art",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+        string spritePath = Path.Combine(scratch.Root, "place-art", "sprites", "smith.png");
+        Directory.CreateDirectory(Path.GetDirectoryName(spritePath)!);
+        File.WriteAllBytes(spritePath, Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+        scratch.Write("place-art/assets.json", """
+            [
+              {
+                "type": "asset",
+                "id": "smith_sprite",
+                "media": "sheet",
+                "file": "sprites/smith.png",
+                "frame_size": [1, 1],
+                "frame_count": 1,
+                "faces": "right",
+                "height": 1
+              }
+            ]
+            """);
+
+        string rulesDir = scratch.Manifest("place-rules", """
+            {
+              "format": 1,
+              "id": "place-rules",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "Place Rules",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+
+        scratch.Write("place-rules/rules.json", """
+            [
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "economy", "id": "econ", "sell_fraction": 0.5 },
+              { "type": "slot", "id": "hand", "name": "Hand", "kinds": ["wand", "tool"] },
+              { "type": "slot", "id": "feet", "name": "Feet", "kinds": ["boots"] },
+              { "type": "attribute", "id": "might", "name": "Might", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "delver", "name": "Delver", "levels": [{ "xp": 0, "hp": "10" }] },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["might"], "method": "roll", "attribute_roll": "10" },
+              { "type": "item_state", "id": "attuned", "value_type": "boolean", "initial": "false", "description": "Whether this wand is attuned." },
+              { "type": "item_state", "id": "engraving", "value_type": "text", "initial": "''", "description": "Custom inscription." },
+              {
+                "type": "item",
+                "id": "wand_of_sparks",
+                "name": "Wand of Sparks",
+                "kind": "wand",
+                "weight": 1,
+                "cost": 20,
+                "currency": "gold",
+                "charges": 10,
+                "use": { "operations": [{ "op": "heal", "track": "hp", "amount": "1" }] },
+                "state": { "attuned": "false", "engraving": "''" }
+              },
+              {
+                "type": "item",
+                "id": "wrench",
+                "name": "Monkey Wrench",
+                "kind": "tool",
+                "weight": 1,
+                "cost": 2,
+                "currency": "gold"
+              },
+              {
+                "type": "item",
+                "id": "boots",
+                "name": "Iron Boots",
+                "kind": "boots",
+                "weight": 2,
+                "cost": 10,
+                "currency": "gold"
+              },
+              {
+                "type": "item",
+                "id": "filler_stone",
+                "name": "Pebble",
+                "kind": "tool",
+                "weight": 1,
+                "cost": 1,
+                "currency": "gold"
+              }
+            ]
+            """);
+
+        string campDir = scratch.Manifest("place-camp", """
+            {
+              "format": 1,
+              "id": "place-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Place Camp",
+              "requires": [
+                { "id": "place-rules", "version": "^0.1.0" },
+                { "id": "place-art", "version": "^0.1.0" }
+              ],
+              "scripts": {
+                "files": ["scripts/ops.ts"],
+                "state": {
+                  "last_place": ""
+                }
+              },
+              "provenance": "Test."
+            }
+            """);
+
+        scratch.Write("place-camp/campaign.json", """
+            [
+              { "type": "variable", "id": "tools", "value_type": "number", "initial": "1" },
+              {
+                "type": "npc",
+                "id": "ada",
+                "character": {
+                  "name": "Ada",
+                  "creation": "place-rules:standard",
+                  "race": "place-rules:human",
+                  "levels": [{ "class": "place-rules:delver", "gain": 10 }],
+                  "experience": 0,
+                  "attributes": { "might": 10 },
+                  "tracks": { "hp": { "current": 10, "max": 10 } },
+                  "balances": { "gold": 40 },
+                  "equipment": [],
+                  "pack": [],
+                  "spells": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "event",
+                "id": "guarded_shop",
+                "kind": "shop",
+                "text": "Gear Shop.",
+                "items": [
+                  { "item": "place-rules:wrench", "stock": "tools", "when": "campaign.var.tools > 0" },
+                  { "item": "place-rules:boots" }
+                ]
+              },
+              {
+                "type": "event",
+                "id": "town_vault",
+                "kind": "vault",
+                "text": "Strongbox."
+              },
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Test Hall",
+                "map": [
+                  "+--+--+--+",
+                  "|        |",
+                  "+  +  +  +",
+                  "|        |",
+                  "+  +  +  +",
+                  "|        |",
+                  "+--+--+--+"
+                ],
+                "entries": { "start": { "at": [1, 1], "facing": "north" } },
+                "objects": [
+                  { "id": "puzzle_box", "name": "Puzzle Box", "at": [1, 0], "container": { "spaces": 4 } }
+                ],
+                "actors": [
+                  { "id": "smith", "name": "Smith", "at": [2, 1], "sprite": "place-art:smith_sprite", "event": "guarded_shop", "items": ["place-rules:wrench"] }
+                ]
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Place Proof",
+                "party": { "min": 1, "max": 4 },
+                "inventory": { "shared": true, "spaces": 12 },
+                "starting_party": ["ada"],
+                "start": { "area": "hall", "entry": "start" }
+              }
+            ]
+            """);
+
+        scratch.Write("place-camp/scripts/ops.ts", scriptTs);
+        return (rulesDir, campDir);
+    }
+
+    private static (ModuleSet Set, CampaignRunner Runner) LoadValidatedRunner(TempModules scratch, string campDir)
+    {
+        (int valCode, string valOut) = RunCli(scratch, "module", "validate", campDir);
+        Assert.True(valCode == 0, $"validate failed:\n{valOut}");
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.Empty(set.Diagnostics);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        List<Character> party = CampaignRunner.StartingParty(rules, campaign)!;
+        CampaignState state = CampaignRunner.NewState(rules, campaign, party, seed: 42);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        return (set, runner);
+    }
+
+    private static CampaignRunner SaveAndReload(ModuleSet set, CampaignRunner runner)
+    {
+        string json = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(json), "proof.save.json", set, problems);
+        Assert.Empty(problems);
+        Assert.NotNull(reloadedState);
+        return new CampaignRunner(set.Rules!, reloadedState!);
+    }
+
+    private static void SeedTwoWandsWithPackHole(CampaignRunner runner)
+    {
+        Definition pebble = runner.Rules.Find(DefinitionTypes.Item, "place-rules:filler_stone", out _)!;
+        Definition wand = runner.Rules.Find(DefinitionTypes.Item, "place-rules:wand_of_sparks", out _)!;
+
+        // Cell 0 = pebble (becomes a hole), cell 1 = 3-charge attuned wand, cell 2 = 27-charge unattuned wand.
+        runner.State.Inventory.Put(0, ItemCopy.Default(pebble));
+        runner.State.Inventory.Put(1, new ItemCopy(wand, new Dictionary<string, Value>
+        {
+            ["charges"] = Value.Of(3m),
+            ["attuned"] = Value.Of(true),
+            ["engraving"] = Value.Of("spark-A"),
+        }));
+        runner.State.Inventory.Put(2, new ItemCopy(wand, new Dictionary<string, Value>
+        {
+            ["charges"] = Value.Of(27m),
+            ["attuned"] = Value.Of(false),
+            ["engraving"] = Value.Of("spark-B"),
+        }));
+
+        // Create a real gap at cell 0 (before display cells 2 and 3).
+        runner.State.Inventory.RemoveAt(0);
+    }
+
+    [Fact]
+    public void EntityPlace_TryParse_round_trips_all_kinds_and_nested_paths()
+    {
+        EntityPlace[] samples =
+        [
+            EntityPlace.PartyMember(0),
+            EntityPlace.PackItem(-1, 2),
+            EntityPlace.PackItem(1, 3, [0, 2]),
+            EntityPlace.WornItem(0, "hand", 1),
+            EntityPlace.WornItem(2, "pack_slot", 0, [1]),
+            EntityPlace.VaultItem(4),
+            EntityPlace.VaultItem(0, [2, 1]),
+            EntityPlace.AreaObject("camp:hall", "puzzle_box"),
+            EntityPlace.ObjectItem("camp:hall", "puzzle_box", 1),
+            EntityPlace.ObjectItem("camp:hall", "puzzle_box", 0, [3]),
+            EntityPlace.ActorItem("camp:hall", "smith", 0),
+            EntityPlace.ActorItem("camp:hall", "smith", 2, [0, 1]),
+            EntityPlace.FloorItem("camp:hall", 3, 5, 1),
+            EntityPlace.FloorItem("camp:hall", 0, 0, 0, [2]),
+            EntityPlace.AreaActor("camp:hall", "smith"),
+            EntityPlace.Tile("camp:hall", 2, 4),
+        ];
+
+        foreach (EntityPlace expected in samples)
+        {
+            Assert.True(EntityPlace.TryParse(expected.Key, out EntityPlace? parsed), $"Failed to parse '{expected.Key}'");
+            Assert.Equal(expected, parsed);
+            Assert.Equal(expected.Kind, parsed!.Kind);
+            Assert.Equal(expected.ContainerPath, parsed.ContainerPath);
+        }
+
+        Assert.False(EntityPlace.TryParse("", out _));
+        Assert.False(EntityPlace.TryParse("unknown:0", out _));
+        Assert.False(EntityPlace.TryParse("pack:-2:0", out _));
+        Assert.False(EntityPlace.TryParse("vault:-1", out _));
+    }
+
+    [Fact]
+    public void Proof1_MultiCopySaleWithPackHole_removes_exact_copy_and_preserves_other_across_reload()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteWandAndShopFixture(scratch, """
+            command("inspect-pack", () => {
+              const p = slice("pack");
+              const lines = p.items.map(i => `${i.cell}|${i.place}|${i.charges}|${i.state.attuned}|${i.state.engraving}`);
+              say(lines.join(";"));
+            });
+
+            command("camp-sell", (words) => {
+              const targetCell = Number(words[1]);
+              const p = slice("pack");
+              const found = p.items.find(i => i.cell === targetCell);
+              if (!found) return "no item in cell " + targetCell;
+              op({ op: "apply", do: { op: "take_item", place: found.place } });
+              say(`sold ${found.cell}:${found.charges}:${found.state.engraving}`);
+              return undefined;
+            });
+            """);
+
+        (ModuleSet set, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+        SeedTwoWandsWithPackHole(runner);
+
+        string inspected = string.Join("\n", Exec(runner, "inspect-pack").Select(f => f.Describe()));
+        Assert.Contains("2|pack:-1:1|3|true|spark-A", inspected);
+        Assert.Contains("3|pack:-1:2|27|false|spark-B", inspected);
+
+        // Sell cell 2 (the 3-charge wand) — must remove the 3-charge wand, NOT the 27-charge wand!
+        string sold = string.Join("\n", Exec(runner, "camp-sell 2").Select(f => f.Describe()));
+        Assert.Contains("sold 2:3:spark-A", sold);
+
+        CampaignRunner reloaded = SaveAndReload(set, runner);
+
+        Assert.Null(reloaded.State.Inventory.CopyAt(0));
+        Assert.Null(reloaded.State.Inventory.CopyAt(1));
+        ItemCopy? survivor = reloaded.State.Inventory.CopyAt(2);
+        Assert.NotNull(survivor);
+        Assert.Equal(27, survivor!.Charges);
+        Assert.False(survivor.State["attuned"].Boolean);
+        Assert.Equal("spark-B", survivor.State["engraving"].Text);
+    }
+
+    [Fact]
+    public void Proof2_PuzzleContainerRoundTrip_with_pack_hole_preserves_state_across_reload()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteWandAndShopFixture(scratch, """
+            command("stash-cell", (words) => {
+              const targetCell = Number(words[1]);
+              const found = items_in("pack").find(i => i.cell === targetCell);
+              if (!found) return "missing cell " + targetCell;
+              op({ op: "apply", do: { op: "transfer_item", place: found.place, to: "object:puzzle_box" } });
+              return undefined;
+            });
+
+            command("inspect-box", () => {
+              const box = items_in("object:puzzle_box");
+              say(box.map(i => `${i.cell}|${i.place}|${i.charges}|${i.state.attuned}|${i.state.engraving}`).join(";"));
+            });
+
+            command("attune-in-box", () => {
+              const target = items_in("object:puzzle_box")[0];
+              if (!target) return "box empty";
+              op({ op: "apply", do: { op: "set_item_state", place: target.place, state: "engraving", value: expr_text("recharged-in-box") } });
+              op({ op: "apply", do: { op: "set_item_state", place: target.place, state: "charges", value: "item.state.charges + 5" } });
+              return undefined;
+            });
+
+            command("retrieve-box", () => {
+              const first = items_in("object:puzzle_box")[0];
+              if (!first) return "box empty";
+              op({ op: "apply", do: { op: "transfer_item", place: first.place, to: "pack" } });
+              return undefined;
+            });
+            """);
+
+        (ModuleSet set, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+        SeedTwoWandsWithPackHole(runner);
+
+        // Move the 3-charge wand (display cell 2, after hole at cell 1) into puzzle_box.
+        Exec(runner, "stash-cell 2");
+        Assert.Null(runner.State.Inventory.CopyAt(1));
+        Assert.Equal(27, runner.State.Inventory.CopyAt(2)!.Charges);
+
+        CampaignRunner reloaded = SaveAndReload(set, runner);
+
+        string inBox = string.Join("\n", Exec(reloaded, "inspect-box").Select(f => f.Describe()));
+        Assert.Contains("1|objitem:place-camp:hall@puzzle_box:0|3|true|spark-A", inBox);
+
+        // Mutate per-copy item_state directly inside the container by place, then move it back to pack.
+        Exec(reloaded, "attune-in-box");
+        Exec(reloaded, "retrieve-box");
+
+        string boxAfter = string.Join("\n", Exec(reloaded, "inspect-box").Select(f => f.Describe()));
+        Assert.DoesNotContain("objitem:", boxAfter);
+
+        ItemCopy? retrieved = reloaded.State.Inventory.Copies.FirstOrDefault(c => c.State["engraving"].Text == "recharged-in-box");
+        Assert.NotNull(retrieved);
+        Assert.Equal(8, retrieved!.Charges);
+        Assert.True(retrieved.State["attuned"].Boolean);
+        Assert.Equal(27, reloaded.State.Inventory.CopyAt(2)!.Charges);
+    }
+
+    [Fact]
+    public void Proof3_ShopBuy_and_BuyOffer_keep_selected_offer_fixed_when_when_guard_drops_after_stock_depletes()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteWandAndShopFixture(scratch, """
+            project("open_shop_offers", () => shop_offers());
+
+            command("open-shop", () => {
+              op({ op: "run_event", event: "place-camp:guarded_shop" });
+            });
+
+            command("open-and-buy-offer", (words) => {
+              const handle = words[1] ?? "";
+              op({ op: "run_event", event: "place-camp:guarded_shop" });
+              op({ op: "buy_offer", offer: handle, quantity: 2 });
+            });
+            """);
+
+        // 3a: Stock CLI `buy 1 2` must buy 1 wrench, report sold out, leave 38 gold, and NOT buy boots.
+        string wrenchOfferHandle;
+        {
+            (_, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+            Exec(runner, "open-shop");
+            ScriptViewFact view = Assert.Single(Exec(runner, "view open_shop_offers").OfType<ScriptViewFact>());
+            wrenchOfferHandle = view.Data.GetProperty("stock")[0].GetProperty("offer").GetString()!;
+            Assert.Equal("shop:place-camp:guarded_shop:0", wrenchOfferHandle);
+
+            List<PlayFact> buyFacts = Exec(runner, "buy 1 2");
+            string text = string.Join("\n", buyFacts.Select(f => f.Describe()));
+
+            Assert.Contains("sold out", text, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(38m, GoldTotal(runner));
+            Assert.Single(runner.State.Inventory.Copies, c => c.Item.Id == "wrench");
+            Assert.DoesNotContain(runner.State.Inventory.Copies, c => c.Item.Id == "boots");
+        }
+
+        // 3b: Script `buy_offer` with quantity: 2 using the handle read from `shop_offers()` must behave identically and never shift to boots.
+        {
+            (_, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+            List<PlayFact> opFacts = Exec(runner, $"open-and-buy-offer {wrenchOfferHandle}");
+            string text = string.Join("\n", opFacts.Select(f => f.Describe()));
+
+            Assert.Contains("sold out", text, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(38m, GoldTotal(runner));
+            Assert.Single(runner.State.Inventory.Copies, c => c.Item.Id == "wrench");
+            Assert.DoesNotContain(runner.State.Inventory.Copies, c => c.Item.Id == "boots");
+        }
+    }
+
+    [Fact]
+    public void Proof4_ShopOffers_Vault_and_ActorInventory_address_copies_by_place_and_offer_handle()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteWandAndShopFixture(scratch, """
+            project("open_shop_offers", () => {
+              const offers = shop_offers();
+              if (!offers) return null;
+              return {
+                shop: offers.shop,
+                stock: offers.stock,
+                carried: offers.carried.map(c => {
+                  const copy = item_at(c.place);
+                  return {
+                    place: c.place,
+                    engraving: copy ? copy.state.engraving : null,
+                  };
+                }),
+              };
+            });
+
+            command("open-shop", () => {
+              op({ op: "run_event", event: "place-camp:guarded_shop" });
+            });
+
+            command("open-and-sell-place", (words) => {
+              const place = words[1] ?? "";
+              op({ op: "run_event", event: "place-camp:guarded_shop" });
+              op({ op: "sell_item", place });
+            });
+
+            command("vault-roundtrip", () => {
+              const wand = items_in("pack").find(i => i.state.engraving === "spark-B");
+              if (!wand) return "no spark-B";
+              op({ op: "apply", do: { op: "transfer_item", place: wand.place, to: "vault" } });
+              return undefined;
+            });
+
+            command("vault-back", () => {
+              const first = items_in("vault")[0];
+              if (!first) return "vault empty";
+              say(`vault:${first.cell}|${first.place}|${first.charges}|${first.state.engraving}`);
+              op({ op: "apply", do: { op: "transfer_item", place: first.place, to: "pack" } });
+              return undefined;
+            });
+
+            command("actor-roundtrip", () => {
+              const first = items_in("actor:smith")[0];
+              if (!first) return "smith empty";
+              say(`smith:${first.cell}|${first.place}|${first.id}`);
+              op({ op: "apply", do: { op: "transfer_item", place: first.place, to: "pack", policy: "ignore_owner" } });
+              return undefined;
+            });
+            """);
+
+        (_, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+        SeedTwoWandsWithPackHole(runner);
+
+        // Open shop, read `shop_offers()` + `item_at(c.place)` from TS view, then sell exact wand copy (`spark-A`, 3 charges) via `sell_item` by `place`.
+        Exec(runner, "open-shop");
+        ScriptViewFact shopView = Assert.Single(Exec(runner, "view open_shop_offers").OfType<ScriptViewFact>());
+        string sparkAPlace = shopView.Data.GetProperty("carried").EnumerateArray()
+            .Single(c => c.GetProperty("engraving").GetString() == "spark-A")
+            .GetProperty("place").GetString()!;
+        Assert.Equal("pack:-1:1", sparkAPlace);
+        Exec(runner, "leave");
+
+        Exec(runner, $"open-and-sell-place {sparkAPlace}");
+        Exec(runner, "leave");
+        Assert.Single(runner.State.Inventory.Copies, c => c.Item.Id == "wand_of_sparks");
+        Assert.Equal("spark-B", runner.State.Inventory.Copies.Single(c => c.Item.Id == "wand_of_sparks").State["engraving"].Text);
+        Assert.Equal(50m, GoldTotal(runner)); // 40 + 0.5 * 20
+
+        // Vault round-trip by place (`pack:-1:2` -> `vault:0` -> back to pack).
+        Exec(runner, "vault-roundtrip");
+        Assert.Empty(runner.State.Inventory.Copies);
+        string vaultOut = string.Join("\n", Exec(runner, "vault-back").Select(f => f.Describe()));
+        Assert.Contains("vault:1|vault:0|27|spark-B", vaultOut);
+        Assert.Single(runner.State.Inventory.Copies, c => c.Charges == 27 && c.State["engraving"].Text == "spark-B");
+
+        // Actor inventory inspect & transfer by `actoritem:...` place.
+        string actorOut = string.Join("\n", Exec(runner, "actor-roundtrip").Select(f => f.Describe()));
+        Assert.Contains("smith:1|actoritem:place-camp:hall@smith:0|place-rules:wrench", actorOut);
+        Assert.Contains(runner.State.Inventory.Copies, c => c.Item.Id == "wrench");
+    }
+}

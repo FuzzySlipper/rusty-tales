@@ -61,6 +61,65 @@ public sealed class ShopDomain : ITalesDomain
         ],
         """{ "type": "event", "id": "outfitter", "kind": "shop", "text": "Supplies for the road.", "items": [ { "item": "classic:dagger", "stock": "preparations" }, { "item": "classic:long_sword", "when": "campaign.var.gate_open" } ], "buying": { "fraction": 0.9, "currency": "classic:gold", "balance": "merchant_cash", "max_value": 50 }, "next": "farewell" }""");
 
+    /// <summary><c>{ "op": "buy_offer", "offer": "shop:town:armory:0", "quantity": 1 }</c>.</summary>
+    public static DefinitionType BuyOfferOp { get; } = new(
+        "buy_offer",
+        "Purchases one or more copies of a specific open-shop stock offer addressed by its opaque offer handle (resolved once to the authored offer entry so guarded/finite stock never silently shifts to another product).",
+        [
+            new("offer", new TextKind(), true, "Opaque stock offer handle returned by shop_offers() or the shop slice (for example \"shop:town:armory:0\")."),
+            new("quantity", new IntegerKind(), false, "Number of copies to purchase (>= 1; default 1)."),
+        ],
+        """{ "op": "buy_offer", "offer": "shop:town:armory:0", "quantity": 1 }""");
+
+    /// <summary><c>{ "op": "sell_item", "place": "pack:-1:2" }</c>.</summary>
+    public static DefinitionType SellItemOp { get; } = new(
+        "sell_item",
+        "Sells a specific carried item copy addressed by its opaque place string to the currently open shop.",
+        [
+            new("place", new TextKind(), true, "Opaque EntityPlace key returned by pack/party/shop reads (for example \"pack:-1:2\")."),
+        ],
+        """{ "op": "sell_item", "place": "pack:-1:2" }""");
+
+    public static ScriptRecord ShopStockOfferInfo { get; } = new(
+        "ShopStockOfferInfo",
+        "One stock offer currently available in the open shop, with its stable opaque offer handle.",
+        [
+            new("number", ExprType.Number, "1-based display number in the current shop listing."),
+            new("offer", ExprType.Text, "Opaque offer handle passed to op({ op: \"buy_offer\", offer }) so the selected authored offer stays fixed across multi-copy purchases."),
+            new("item", ExprType.Text, "Qualified ID of the offered item definition."),
+            new("name", ExprType.Text, "Display name of the offered item."),
+            new("price", ExprType.Number, "Current unit buy price."),
+            new("currency", ExprType.Text, "Qualified ID of the currency."),
+            new("remaining", ExprType.Number, "Remaining stock count, or null when unlimited.", Nullable: true),
+        ]);
+
+    public static ScriptRecord ShopCarriedOfferInfo { get; } = new(
+        "ShopCarriedOfferInfo",
+        "One carried item copy priced by the open shop, with its opaque EntityPlace handle.",
+        [
+            new("number", ExprType.Number, "1-based display number in the current sell listing."),
+            new("place", ExprType.Text, "Opaque EntityPlace key of this carried copy (pass to sell_item, take_item, transfer_item, set_item_state)."),
+            new("item", ExprType.Text, "Qualified ID of the item definition."),
+            new("name", ExprType.Text, "Display name of this copy."),
+            new("holder", ExprType.Text, "Member name holding the copy, or null for the shared pack.", Nullable: true),
+            new("price", ExprType.Number, "Current unit sell price."),
+            new("currency", ExprType.Text, "Qualified ID of the currency."),
+            new("sellable", ExprType.Boolean, "True when the shop accepts this copy."),
+            new("refusal_reason", ExprType.Text, "Why the shop refuses to buy this copy, or null.", Nullable: true),
+            new("identified", ExprType.Boolean, "Whether this copy is identified."),
+            new("cursed", ExprType.Boolean, "Whether this copy is known to be cursed."),
+            new("charges", ExprType.Number, "Remaining charges when identified and charged, or null.", Nullable: true),
+        ]);
+
+    public static ScriptRecord ShopOffersInfo { get; } = new(
+        "ShopOffersInfo",
+        "Current open shop stock offers (with offer handles) and carried items (with EntityPlace handles).",
+        [
+            new("shop", ExprType.Text, "Qualified ID of the open shop event."),
+            ScriptField.RecordOf("stock", ShopStockOfferInfo, "Currently offered shop stock.", list: true),
+            ScriptField.RecordOf("carried", ShopCarriedOfferInfo, "Carried item copies priced for sale.", list: true),
+        ]);
+
     public string Id => "shop";
 
     public string Description => "Shops: the shop event kind, buy, sell, identify and uncurse while one is open, and the open shop in saves.";
@@ -92,6 +151,89 @@ public sealed class ShopDomain : ITalesDomain
         domain.Fact("item_repaired", "An open shop repaired a damaged or broken carried/equipped item.");
         domain.Fact("shop_theft", "A party member attempted to steal stock from an open shop.");
         domain.ClockJump(new ClockJumpHandler("shop.restock", RestockShops));
+        domain.ScriptOperation(new ScriptOperation(BuyOfferOp, ApplyBuyOffer));
+        domain.ScriptOperation(new ScriptOperation(SellItemOp, ApplySellItem));
+        domain.ScriptQuery(new ScriptQuery(
+            "shop_offers",
+            "Returns the currently open shop's stock offers (each with a stable opaque offer handle for buy_offer) and carried items (each with an opaque place handle for sell_item/take_item/transfer_item), or null when no shop is open.",
+            [],
+            ScriptField.RecordOf("offers", ShopOffersInfo, "Open shop offers and carried items, or null.", nullable: true),
+            (context, _) => QueryShopOffers(CampaignContext.Of(context))));
+    }
+
+    private static void ApplyBuyOffer(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (!json.TryGetProperty("offer", out JsonElement offerEl) || offerEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(offerEl.GetString()))
+        {
+            throw new Kernel.Scripts.ScriptValueException("buy_offer requires a non-empty string 'offer' handle.");
+        }
+
+        int quantity = 1;
+        if (json.TryGetProperty("quantity", out JsonElement qtyEl) && qtyEl.ValueKind != JsonValueKind.Null)
+        {
+            if (qtyEl.ValueKind != JsonValueKind.Number || !qtyEl.TryGetInt32(out quantity) || quantity < 1)
+            {
+                throw new Kernel.Scripts.ScriptValueException("buy_offer 'quantity' must be a whole number >= 1.");
+            }
+        }
+
+        campaign.Runner.Shop.BuyOffer(offerEl.GetString()!, campaign.FactSink, quantity);
+    }
+
+    private static void ApplySellItem(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (!json.TryGetProperty("place", out JsonElement placeEl) || placeEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(placeEl.GetString()))
+        {
+            throw new Kernel.Scripts.ScriptValueException("sell_item requires a non-empty string 'place' handle.");
+        }
+
+        campaign.Runner.Shop.SellPlace(placeEl.GetString()!, campaign.FactSink);
+    }
+
+    private static ScriptArg QueryShopOffers(CampaignContext campaign)
+    {
+        if (StateOf(campaign.State).Open is not Definition openShop || campaign.Runner.Shop.Snapshot() is not ShopFact snap)
+        {
+            return ScriptArg.Null;
+        }
+
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> stock = snap.Stock
+            .Select(o => (IReadOnlyList<(string Name, ScriptArg Value)>)
+            [
+                ("number", ScriptArg.Of(o.Number)),
+                ("offer", ScriptArg.Of(o.OfferKey ?? "")),
+                ("item", ScriptArg.Of(o.Item.QualifiedId)),
+                ("name", ScriptArg.Of(o.DisplayName ?? o.Item.Name)),
+                ("price", ScriptArg.Of(o.Price)),
+                ("currency", ScriptArg.Of(o.Currency.QualifiedId)),
+                ("remaining", o.Remaining is decimal rem ? ScriptArg.Of(rem) : ScriptArg.Null),
+            ])
+            .ToList();
+
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> carried = snap.Carried
+            .Select(o => (IReadOnlyList<(string Name, ScriptArg Value)>)
+            [
+                ("number", ScriptArg.Of(o.Number)),
+                ("place", ScriptArg.Of(o.Place ?? "")),
+                ("item", ScriptArg.Of(o.Item.QualifiedId)),
+                ("name", ScriptArg.Of(o.DisplayName ?? o.Item.Name)),
+                ("holder", o.Holder is not null ? ScriptArg.Of(o.Holder) : ScriptArg.Null),
+                ("price", ScriptArg.Of(o.Price)),
+                ("currency", ScriptArg.Of(o.Currency.QualifiedId)),
+                ("sellable", ScriptArg.Of(o.Sellable)),
+                ("refusal_reason", o.RefusalReason is not null ? ScriptArg.Of(o.RefusalReason) : ScriptArg.Null),
+                ("identified", ScriptArg.Of(o.Identified)),
+                ("cursed", ScriptArg.Of(o.Cursed)),
+                ("charges", o.Charges is int ch ? ScriptArg.Of(ch) : ScriptArg.Null),
+            ])
+            .ToList();
+
+        return ScriptArg.Record(
+            ("shop", ScriptArg.Of(openShop.QualifiedId)),
+            ("stock", ScriptArg.Records(stock)),
+            ("carried", ScriptArg.Records(carried)));
     }
 
     private static void RestockShops(DomainContext context, ClockJump jump)
@@ -452,7 +594,9 @@ public sealed record ShopOffer(
     bool Identified = true,
     bool Cursed = false,
     int? Charges = null,
-    bool NeedsRepair = false);
+    bool NeedsRepair = false,
+    string? OfferKey = null,
+    string? Place = null);
 
 public sealed record ShopFact(
     string Text,

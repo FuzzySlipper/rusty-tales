@@ -152,10 +152,11 @@ public static class OperationTypes
 
     public static DefinitionType SetItemState { get; } = new(
         "set_item_state",
-        "Sets one state value of an item copy: the implicit copy used/worn in an item's use/each_step/each_turn/commit operations, or an explicit copy addressed by slot, pack_index, or item in campaign/script operations. A copy whose item doesn't carry the key is left as it is; a copy the use consumed has none to set.",
+        "Sets one state value of an item copy: the implicit copy used/worn in an item's use/each_step/each_turn/commit operations, or an explicit copy addressed by opaque place (EntityPlace key from pack/party/items_in/shop_offers), slot, pack_index, or item in campaign/script operations. A copy whose item doesn't carry the key is left as it is; a copy the use consumed has none to set.",
         [
             new("state", new TextKind(), true, "The key: identified, cursed, charges or a declared item_state (`tales schema item_state`)."),
             new("value", new ExpressionKind(null, Roots.Item), true, "Its new value, of the key's type; may read item.state.<key> for the copy as it stands, for example \"item.state.fuel - 1\"."),
+            new("place", new TextKind(), false, "Optional opaque EntityPlace key (returned by pack/party/items_in/shop_offers; re-read after moving) targeting one exact item copy in any holder (pack, worn, object container, actor inventory, floor, or vault)."),
             new("slot", new TextKind(), false, "Optional equipped slot ID or item kind (for example \"weapon\" or \"armor\") to target when not running inside an item's own operations."),
             new("pack_index", new IntegerKind(), false, "Optional 0-based index into the party's shared pack or recipient's pack to target."),
             new("item", new ReferenceKind("item"), false, "Optional item definition ID to locate the first equipped or carried copy of."),
@@ -486,12 +487,13 @@ public static class OperationTypes
 
     public static DefinitionType TransferItem { get; } = new(
         "transfer_item",
-        "Two-way item transfer between party pack, map container objects (\"object:<id>\"), and map actors (\"actor:<id>\" or targeted spell creature), preserving per-copy state and enforcing ownership/container rules.",
+        "Two-way item transfer between party pack, member packs (\"pack:<member>\"), map container objects (\"object:<id>\"), map actors (\"actor:<id>\" or targeted spell creature), floor cells (\"floor:<x>,<y>\"), and the town vault (\"vault\"), preserving per-copy state and enforcing ownership/container rules. Pass opaque \"place\" to move one exact copy from any holder.",
         [
-            new("from", new TextKind(), false, "Source container: \"pack\", \"object:<id>\", \"actor:<id>\", or \"target\" (default when targeted by a spell)."),
-            new("to", new TextKind(), false, "Destination container: \"pack\" (default), \"object:<id>\", \"actor:<id>\", or \"target\"."),
-            new("item", new ReferenceKind("item"), false, "Optional specific item ID to transfer; without it, takes the first available item."),
-            new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional number of copies to transfer (default 1)."),
+            new("place", new TextKind(), false, "Optional opaque EntityPlace key (returned by pack/party/items_in/shop_offers; re-read after moving) naming the exact item copy to move. Overrides \"from\" and \"item\"."),
+            new("from", new TextKind(), false, "Source container: \"pack\", \"pack:<member>\", \"object:<id>\", \"actor:<id>\", \"floor:<x>,<y>\", \"vault\", or \"target\" (default when targeted by a spell and \"place\" is omitted)."),
+            new("to", new TextKind(), false, "Destination container: \"pack\" (default), \"pack:<member>\", \"object:<id>\", \"actor:<id>\", \"floor:<x>,<y>\", \"vault\", or \"target\"."),
+            new("item", new ReferenceKind("item"), false, "Optional specific item ID to transfer; without it (and without \"place\"), takes the first available item."),
+            new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional number of copies to transfer (default 1; ignored when \"place\" targets a single copy)."),
             new("policy", new EnumKind(["default", "allow", "refuse", "ignore_owner"]), false, "Ownership check policy when taking from an owned source: \"default\" (source object's theft_policy), \"allow\", \"refuse\", or \"ignore_owner\"."),
             new("set_owner", new TextKind(), false, "Optional owner value stamped onto each transferred copy (for example \"party\" or \"none\")."),
             new("check", new ReferenceKind("check"), false, "Optional check required to succeed."),
@@ -514,6 +516,7 @@ public static class OperationTypes
             new("value", new ExpressionKind(null, ActionRoots | Roots.Item), false, "Value to assign when state is specified."),
             new("charges_delta", new ExpressionKind(ExprType.Number, ActionRoots | Roots.Item), false, "Optional whole-number delta added to the item's charges."),
             new("to_item", new ReferenceKind("item"), false, "Optional replacement item definition to upgrade the carried copy into."),
+            new("place", new TextKind(), false, "Optional opaque EntityPlace key (returned by pack/party/items_in/shop_offers) targeting one exact item copy in any holder."),
             new("slot", new TextKind(), false, "Optional equipped slot ID or item kind (for example \"weapon\" or \"armor\") to target."),
             new("pack_index", new IntegerKind(), false, "Optional 0-based index into the party's shared pack or recipient's pack to target."),
             new("item", new ReferenceKind("item"), false, "Optional item definition ID to locate the first equipped or carried copy of."),
@@ -563,10 +566,11 @@ public static class OperationTypes
 
     public static DefinitionType TakeItem { get; } = new(
         "take_item",
-        "Removes one or more unequipped copies of an item from the recipient's pack, shared party inventory, or allies' packs.",
+        "Removes one exact item copy addressed by opaque \"place\" (from any holder: pack, worn, object container, actor inventory, floor, or vault), or removes one or more unequipped copies of \"item\" from the recipient's pack, shared party inventory, or allies' packs.",
         [
-            new("item", new ReferenceKind("item"), true, "The item definition to consume."),
-            new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Number of copies to remove (whole number >= 1; default 1)."),
+            new("place", new TextKind(), false, "Optional opaque EntityPlace key (returned by pack/party/items_in/shop_offers; re-read after moving) targeting one exact item copy to remove."),
+            new("item", new ReferenceKind("item"), false, "Item definition to consume (required unless \"place\" is given; if both are given, verifies the copy at \"place\" has this item ID)."),
+            new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Number of copies to remove when targeting by \"item\" (whole number >= 1; default 1)."),
             To,
         ],
         """{ "op": "take_item", "item": "rules:pure_might", "count": "1" }""");

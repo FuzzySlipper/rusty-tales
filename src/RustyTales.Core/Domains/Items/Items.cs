@@ -1,6 +1,7 @@
 using RustyTales.Core.Rules;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
+using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Facts;
 
@@ -51,8 +52,8 @@ public sealed class Items(CampaignRunner runner)
         return runner.Chain.Next(evt, "$.next");
     }
 
-    /// <summary>One carried copy, where it is, and how to take or replace it.</summary>
-    internal sealed record Held(ItemCopy Copy, string? Holder, bool IsEquipped, Action Take, Action<ItemCopy> Replace)
+    /// <summary>One carried copy, where it is (including its canonical <see cref="EntityPlace"/>), and how to take or replace it.</summary>
+    internal sealed record Held(ItemCopy Copy, string? Holder, bool IsEquipped, Action Take, Action<ItemCopy> Replace, EntityPlace? Place = null)
     {
         public Definition Item => Copy.Item;
     }
@@ -74,15 +75,18 @@ public sealed class Items(CampaignRunner runner)
                     null,
                     false,
                     () => State.Inventory.RemoveAt(taken),
-                    updated => State.Inventory.Put(taken, updated)))
+                    updated => State.Inventory.Put(taken, updated),
+                    path => EntityPlace.PackItem(-1, taken, path)))
                 {
                     yield return held;
                 }
             }
         }
 
-        foreach (Character character in State.Party)
+        for (int memberIndex = 0; memberIndex < State.Party.Count; memberIndex++)
         {
+            Character character = State.Party[memberIndex];
+            int mIdx = memberIndex;
             for (int cell = 0; cell < character.Pack.CopyCells.Count; cell++)
             {
                 if (character.Pack.CopyAt(cell) is ItemCopy copy)
@@ -93,22 +97,29 @@ public sealed class Items(CampaignRunner runner)
                         character.Name,
                         false,
                         () => character.Pack.RemoveAt(taken),
-                        updated => character.Pack.Put(taken, updated)))
+                        updated => character.Pack.Put(taken, updated),
+                        path => EntityPlace.PackItem(mIdx, taken, path)))
                     {
                         yield return held;
                     }
                 }
             }
 
+            Dictionary<string, int> slotCounts = new(StringComparer.Ordinal);
             for (int index = 0; index < character.Equipment.Count; index++)
             {
                 int taken = index;
+                ItemCopy eqCopy = character.Equipment.CopyAt(index);
+                string slot = ItemPlaceResolver.SlotOfItem(Rules, eqCopy.Item);
+                int slotPos = slotCounts.GetValueOrDefault(slot);
+                slotCounts[slot] = slotPos + 1;
                 foreach (Held held in YieldRecursive(
-                    character.Equipment.CopyAt(index),
+                    eqCopy,
                     character.Name,
                     true,
                     () => character.Equipment.RemoveAt(taken),
-                    updated => character.Equipment.SetCopy(taken, updated)))
+                    updated => character.Equipment.SetCopy(taken, updated),
+                    path => EntityPlace.WornItem(mIdx, slot, slotPos, path)))
                 {
                     yield return held;
                 }
@@ -121,21 +132,26 @@ public sealed class Items(CampaignRunner runner)
         string? holder,
         bool isEquipped,
         Action take,
-        Action<ItemCopy> replace)
+        Action<ItemCopy> replace,
+        Func<IReadOnlyList<int>?, EntityPlace> makePlace,
+        List<int>? path = null)
     {
-        yield return new Held(copy, holder, isEquipped, take, replace);
+        yield return new Held(copy, holder, isEquipped, take, replace, makePlace(path));
         for (int i = 0; i < copy.Contents.Count; i++)
         {
             if (copy.Contents[i] is ItemCopy child)
             {
                 int slot = i;
                 ItemCopy parent = copy;
+                List<int> childPath = path is null ? [slot] : [.. path, slot];
                 foreach (Held nested in YieldRecursive(
                     child,
                     holder,
                     isEquipped,
                     () => replace(parent.PutInContainer(slot, null)),
-                    updatedChild => replace(parent.PutInContainer(slot, updatedChild))))
+                    updatedChild => replace(parent.PutInContainer(slot, updatedChild)),
+                    makePlace,
+                    childPath))
                 {
                     yield return nested;
                 }

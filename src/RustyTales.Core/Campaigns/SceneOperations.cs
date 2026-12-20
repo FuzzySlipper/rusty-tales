@@ -561,6 +561,32 @@ public sealed class SceneOperations(CampaignRunner runner)
                 }
                 case "take_item":
                 {
+                    if (operation.TryGetProperty("place", out JsonElement placeEl) && placeEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(placeEl.GetString()))
+                    {
+                        string placeKey = placeEl.GetString()!;
+                        Conditions.ResolvedItemPlace? resolved = Conditions.ItemPlaceResolver.TryResolve(runner, placeKey);
+                        if (resolved is null)
+                        {
+                            facts.Add(new RefusedFact($"No item copy was found at place '{placeKey}'."));
+                            break;
+                        }
+
+                        if (operation.TryGetProperty("item", out _))
+                        {
+                            Definition expectedItem = Rules.Reference(owner, $"{path}.item");
+                            if (resolved.Copy.Item != expectedItem)
+                            {
+                                facts.Add(new RefusedFact($"Item at place '{placeKey}' is {resolved.Copy.DisplayName}, not {expectedItem.Name}."));
+                                break;
+                            }
+                        }
+
+                        string takenName = resolved.Copy.DisplayName;
+                        resolved.Take();
+                        facts.Add(new TextFact($"Consumed 1x {takenName}."));
+                        break;
+                    }
+
                     Definition itemDef = Rules.Reference(owner, $"{path}.item");
                     int count = operation.TryGetProperty("count", out _)
                         ? Math.Max(0, (int)Math.Floor(CampaignRunner.Located(owner, $"{path}.count", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.count"), CurrentScope()).Number)))
@@ -1590,6 +1616,17 @@ public sealed class SceneOperations(CampaignRunner runner)
     {
         RuleSet rules = runner.Rules;
         Character? who = recipient ?? runner.State.Party.FirstOrDefault();
+
+        if (operation.TryGetProperty("place", out JsonElement placeEl) && placeEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(placeEl.GetString()))
+        {
+            Conditions.ResolvedItemPlace? resolved = Conditions.ItemPlaceResolver.TryResolve(runner, placeEl.GetString()!);
+            if (resolved is null)
+            {
+                return null;
+            }
+
+            return new HeldItem(resolved.Read, resolved.Replace, resolved.Copy);
+        }
 
         if (operation.TryGetProperty("slot", out JsonElement slotEl) && slotEl.ValueKind == JsonValueKind.String && who is not null)
         {

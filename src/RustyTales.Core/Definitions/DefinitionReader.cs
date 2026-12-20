@@ -717,12 +717,13 @@ public static partial class DefinitionReader
                 return;
             }
 
-            bool hasExplicitItemTarget = value.TryGetProperty("slot", out _)
+            bool hasExplicitItemTarget = value.TryGetProperty("place", out _)
+                || value.TryGetProperty("slot", out _)
                 || value.TryGetProperty("pack_index", out _)
                 || value.TryGetProperty("item", out _);
             if (operation == OperationTypes.SetItemState && !roots.HasFlag(Roots.Item) && !hasExplicitItemTarget)
             {
-                Error("definition.operation", $"{path}.op", "set_item_state changes an item copy, and there is none here. Use it in an item's use/each_step/each_turn/commit operations, or specify slot, pack_index, or item.");
+                Error("definition.operation", $"{path}.op", "set_item_state changes an item copy, and there is none here. Use it in an item's use/each_step/each_turn/commit operations, or specify place, slot, pack_index, or item.");
                 return;
             }
 

@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
+using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Rules;
@@ -41,14 +43,37 @@ internal static class RpgScriptReads
 
     public static ScriptRecord EquippedItem { get; } = new(
         "EquippedItem",
-        "One item equipped by a party member, with its slot ID, tags, and per-copy item_state values.",
+        "One item equipped by a party member, with its opaque place handle, slot ID, tags, and per-copy item_state values.",
         [
+            new("place", ExprType.Text, "Opaque EntityPlace handle naming this copy's current location (pass unchanged to item operations; re-read after moving)."),
             new("id", ExprType.Text, "Item qualified ID (module:id)."),
             new("name", ExprType.Text, "Item display name."),
             new("slot", ExprType.Text, "Equipment slot ID holding this item (for example \"weapon\", \"armor\"), or null when unslotted.", Nullable: true),
             new("tags", ExprType.Text, "Tags declared on the item.", List: true),
             ScriptField.ScalarMap("state", "Flat key-value map of per-copy item_state values carried by this copy (boolean, number, or string)."),
             ScriptField.RecordOf("states", ItemStateEntry, "Per-copy item_state entries carried by this copy.", list: true),
+        ]);
+
+    public static ScriptRecord ItemCopyInfo { get; } = new(
+        "ItemCopyInfo",
+        "One existing item copy in any holder (pack, equipment, object container, actor inventory, floor, or vault), with its opaque place handle, display location fields, and full per-copy item_state.",
+        [
+            new("place", ExprType.Text, "Opaque EntityPlace handle naming this copy's current location (pass unchanged to take_item, transfer_item, set_item_state, sell_item; re-read after moving)."),
+            new("cell", ExprType.Number, "1-based display cell or slot position (matching pack/N), or null for equipped items.", Nullable: true),
+            new("member", ExprType.Text, "Holding party member's name, or null for shared pack, world containers, floor, actors, and vault.", Nullable: true),
+            new("slot", ExprType.Text, "Equipment slot ID for worn items, or null otherwise.", Nullable: true),
+            new("id", ExprType.Text, "Item qualified ID (module:id)."),
+            new("local_id", ExprType.Text, "Item local ID."),
+            new("name", ExprType.Text, "Copy display name (respects identified state)."),
+            new("identified", ExprType.Boolean, "Whether this copy is identified."),
+            new("cursed", ExprType.Boolean, "Whether this copy is cursed."),
+            new("charges", ExprType.Number, "Remaining charges when the item carries charges, or null.", Nullable: true),
+            new("owner", ExprType.Text, "Owner stamp on this copy (for example \"party\", \"actor:smith\"), or null.", Nullable: true),
+            new("tags", ExprType.Text, "Tags declared on the item.", List: true),
+            new("conditions", ExprType.Text, "Active condition qualified IDs on this copy.", List: true),
+            new("inscribed_spells", ExprType.Text, "Spell qualified IDs inscribed on this copy.", List: true),
+            ScriptField.ScalarMap("state", "Full per-copy item_state map (built-in and declared item_state keys)."),
+            ScriptField.RecordOf("states", ItemStateEntry, "Per-copy item_state entries with explicit value types.", list: true),
         ]);
 
     public static ScriptRecord PartyMember { get; } = new(
@@ -207,7 +232,22 @@ internal static class RpgScriptReads
             ExprType.Text,
             args => Value.Of(QuoteExpressionText(args[0].Text))));
 
-        const string itemCopyType = "{ id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }";
+        domain.ScriptQuery(new ScriptQuery(
+            "items_in",
+            "Returns every existing item copy in a holder with its opaque place handle (re-read after moving), 1-based display cell/member/slot, and full per-copy item_state. holder: \"pack\" (shared or active party packs), \"shared\", \"member:<name|1-based>\", \"equipment:<name|1-based>\", \"object:<id>\", \"actor:<id>\", \"floor:<x>,<y>\", or \"vault\". area defaults to the current area.",
+            [("holder", ExprType.Text), ("area", ExprType.Text)],
+            ScriptField.RecordOf("items", ItemCopyInfo, "Existing item copies in the requested holder.", list: true),
+            (context, args) => QueryItemsIn(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "item_at",
+            "Inspects one existing item copy by its opaque place handle (returned by pack/party/items_in/shop_offers), or returns null if nothing is currently at that place.",
+            [("place", ExprType.Text)],
+            ScriptField.RecordOf("item", ItemCopyInfo, "The item copy at that place, or null.", nullable: true),
+            (context, args) => QueryItemAt(CampaignContext.Of(context), args)));
+
+        const string itemCopyType = "{ place: string; cell: number | null; member: string | null; slot: string | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }";
         string partyType = "{ index: number; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; spells: string[]; equipment: " + itemCopyType + "[]; pack: " + itemCopyType + "[] }[]";
         string packType = "{ shared: boolean; spaces: number; items: " + itemCopyType + "[]; by_member: Record<string, " + itemCopyType + "[]> }";
         const string balancesType = "{ totals: Record<string, number>; by_member: Record<string, Record<string, number>> }";
@@ -518,8 +558,10 @@ internal static class RpgScriptReads
                 ["balances"] = bals,
                 ["conditions"] = new JsonArray(m.Conditions.Select(c => (JsonNode)c.QualifiedId).ToArray()),
                 ["spells"] = new JsonArray(m.Spells.Select(s => (JsonNode)s.QualifiedId).ToArray()),
-                ["equipment"] = new JsonArray(m.Equipment.Copies.Select(c => (JsonNode)ProjectItemCopy(campaign.Rules, c)).ToArray()),
-                ["pack"] = new JsonArray(m.Pack.Copies.Select(c => (JsonNode)ProjectItemCopy(campaign.Rules, c)).ToArray()),
+                ["equipment"] = new JsonArray(ItemPlaceResolver.EnumerateEquipment(campaign.Rules, m, index)
+                    .Select(e => (JsonNode)ProjectItemCopy(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot)).ToArray()),
+                ["pack"] = new JsonArray(ItemPlaceResolver.EnumeratePack(m.Pack, index, m.Name)
+                    .Select(e => (JsonNode)ProjectItemCopy(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot)).ToArray()),
             });
         }
 
@@ -528,11 +570,14 @@ internal static class RpgScriptReads
 
     private static JsonNode ProjectPack(CampaignContext campaign)
     {
-        JsonArray shared = new(campaign.Campaign.Inventory.Copies.Select(c => (JsonNode)ProjectItemCopy(campaign.Rules, c)).ToArray());
+        JsonArray shared = new(ItemPlaceResolver.EnumeratePack(campaign.Campaign.Inventory, -1, null)
+            .Select(e => (JsonNode)ProjectItemCopy(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot)).ToArray());
         JsonObject byMember = [];
-        foreach (Character m in campaign.Campaign.Party)
+        for (int index = 0; index < campaign.Campaign.Party.Count; index++)
         {
-            byMember[m.Name] = new JsonArray(m.Pack.Copies.Select(c => (JsonNode)ProjectItemCopy(campaign.Rules, c)).ToArray());
+            Character m = campaign.Campaign.Party[index];
+            byMember[m.Name] = new JsonArray(ItemPlaceResolver.EnumeratePack(m.Pack, index, m.Name)
+                .Select(e => (JsonNode)ProjectItemCopy(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot)).ToArray());
         }
 
         return new JsonObject
@@ -544,13 +589,38 @@ internal static class RpgScriptReads
         };
     }
 
-    private static JsonObject ProjectItemCopy(RuleSet rules, ItemCopy copy)
+    private static JsonObject ProjectItemCopy(
+        RuleSet rules,
+        ItemCopy copy,
+        string place,
+        int? displayCell,
+        string? displayMember,
+        string? displaySlot)
     {
         JsonArray tags = rules.Tags.TryGetValue(copy.Item, out HashSet<string>? tagSet)
             ? new JsonArray(tagSet.Order(StringComparer.Ordinal).Select(t => (JsonNode)t).ToArray())
             : [];
+        JsonArray conditions = new(copy.Conditions.Select(c => (JsonNode)c.Condition.QualifiedId).ToArray());
+        JsonArray inscribed = copy.InscribedSpells is null
+            ? []
+            : new JsonArray(copy.InscribedSpells.Select(s => (JsonNode)s).ToArray());
+        JsonObject stateObj = [];
+        foreach ((string key, Value val) in copy.State)
+        {
+            stateObj[key] = val.Type switch
+            {
+                ExprType.Boolean => JsonValue.Create(val.Boolean),
+                ExprType.Number => JsonValue.Create(val.Number),
+                _ => JsonValue.Create(val.Text),
+            };
+        }
+
         return new JsonObject
         {
+            ["place"] = place,
+            ["cell"] = displayCell,
+            ["member"] = displayMember,
+            ["slot"] = displaySlot,
             ["id"] = copy.Item.QualifiedId,
             ["local_id"] = copy.Item.Id,
             ["name"] = copy.DisplayName,
@@ -559,7 +629,165 @@ internal static class RpgScriptReads
             ["charges"] = copy.Charges,
             ["owner"] = copy.Owner,
             ["tags"] = tags,
+            ["conditions"] = conditions,
+            ["inscribed_spells"] = inscribed,
+            ["state"] = stateObj,
         };
+    }
+
+    private static ScriptArg QueryItemAt(CampaignContext campaign, IReadOnlyList<Value> args)
+    {
+        string placeKey = args[0].Text;
+        ResolvedItemPlace? resolved = ItemPlaceResolver.TryResolve(campaign.Runner, placeKey);
+        if (resolved is null)
+        {
+            return ScriptArg.Null;
+        }
+
+        return ScriptArg.Record(BuildItemCopyRecord(
+            campaign.Rules,
+            resolved.Copy,
+            resolved.Place.Key,
+            resolved.DisplayCell,
+            resolved.DisplayMember,
+            resolved.DisplaySlot).ToArray());
+    }
+
+    private static ScriptArg QueryItemsIn(CampaignContext campaign, IReadOnlyList<Value> args)
+    {
+        string holder = args[0].Text.Trim();
+        Definition area = campaign.Campaign.Area;
+        if (args.Count > 1 && !string.IsNullOrWhiteSpace(args[1].Text))
+        {
+            string areaArg = args[1].Text.Trim();
+            area = campaign.Rules.Find(DefinitionTypes.Area, areaArg, out _)
+                ?? campaign.Rules.OfType(DefinitionTypes.Area).FirstOrDefault(a => string.Equals(a.Id, areaArg, StringComparison.OrdinalIgnoreCase))
+                ?? throw new Kernel.Scripts.ScriptValueException($"items_in(\"{holder}\", \"{areaArg}\"): unknown area '{areaArg}'.");
+        }
+
+        IEnumerable<EnumeratedItemCopy> copies;
+        if (string.Equals(holder, "pack", StringComparison.OrdinalIgnoreCase))
+        {
+            if (campaign.Runner.Packs.Shared)
+            {
+                copies = ItemPlaceResolver.EnumeratePack(campaign.Campaign.Inventory, -1, null);
+            }
+            else
+            {
+                List<EnumeratedItemCopy> all = [.. ItemPlaceResolver.EnumeratePack(campaign.Campaign.Inventory, -1, null)];
+                for (int i = 0; i < campaign.Campaign.Party.Count; i++)
+                {
+                    Character m = campaign.Campaign.Party[i];
+                    all.AddRange(ItemPlaceResolver.EnumeratePack(m.Pack, i, m.Name));
+                }
+
+                copies = all;
+            }
+        }
+        else if (string.Equals(holder, "shared", StringComparison.OrdinalIgnoreCase))
+        {
+            copies = ItemPlaceResolver.EnumeratePack(campaign.Campaign.Inventory, -1, null);
+        }
+        else if (string.Equals(holder, "vault", StringComparison.OrdinalIgnoreCase))
+        {
+            copies = ItemPlaceResolver.EnumerateVault(campaign.Runner);
+        }
+        else if (holder.StartsWith("member:", StringComparison.OrdinalIgnoreCase))
+        {
+            string token = holder[7..].Trim();
+            if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, token, out int memberOneBased))
+            {
+                return ScriptArg.Records([]);
+            }
+
+            Character m = campaign.Campaign.Party[memberOneBased - 1];
+            copies = ItemPlaceResolver.EnumeratePack(m.Pack, memberOneBased - 1, m.Name);
+        }
+        else if (holder.StartsWith("equipment:", StringComparison.OrdinalIgnoreCase))
+        {
+            string token = holder[10..].Trim();
+            if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, token, out int memberOneBased))
+            {
+                return ScriptArg.Records([]);
+            }
+
+            Character m = campaign.Campaign.Party[memberOneBased - 1];
+            copies = ItemPlaceResolver.EnumerateEquipment(campaign.Rules, m, memberOneBased - 1);
+        }
+        else if (holder.StartsWith("object:", StringComparison.OrdinalIgnoreCase))
+        {
+            copies = ItemPlaceResolver.EnumerateObject(campaign.Runner, area, holder[7..].Trim());
+        }
+        else if (holder.StartsWith("actor:", StringComparison.OrdinalIgnoreCase))
+        {
+            copies = ItemPlaceResolver.EnumerateActor(campaign.Runner, area, holder[6..].Trim());
+        }
+        else if (holder.StartsWith("floor:", StringComparison.OrdinalIgnoreCase))
+        {
+            string[] parts = holder[6..].Split(',', StringSplitOptions.TrimEntries);
+            if (parts.Length != 2
+                || !int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int fx)
+                || !int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int fy))
+            {
+                throw new Kernel.Scripts.ScriptValueException($"items_in(\"{holder}\"): floor coordinates must be 'floor:<x>,<y>'.");
+            }
+
+            copies = ItemPlaceResolver.EnumerateFloor(campaign.Runner, area, fx, fy);
+        }
+        else
+        {
+            throw new Kernel.Scripts.ScriptValueException($"items_in(\"{holder}\"): unknown holder. Expected pack, shared, vault, member:<name|n>, equipment:<name|n>, object:<id>, actor:<id>, or floor:<x>,<y>.");
+        }
+
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = copies
+            .Select(e => BuildItemCopyRecord(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot))
+            .ToList();
+        return ScriptArg.Records(records);
+    }
+
+    private static IReadOnlyList<(string Name, ScriptArg Value)> BuildItemCopyRecord(
+        RuleSet rules,
+        ItemCopy copy,
+        string place,
+        int? displayCell,
+        string? displayMember,
+        string? displaySlot)
+    {
+        IReadOnlyList<string> tags = rules.Tags.TryGetValue(copy.Item, out HashSet<string>? tagSet)
+            ? tagSet.Order(StringComparer.Ordinal).ToList()
+            : [];
+        IReadOnlyList<string> conditions = copy.Conditions.Select(c => c.Condition.QualifiedId).ToList();
+        IReadOnlyList<string> inscribed = copy.InscribedSpells ?? [];
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> states = copy.State
+            .Select(entry => (IReadOnlyList<(string Name, ScriptArg Value)>)
+            [
+                ("key", ScriptArg.Of(entry.Key)),
+                ("type", ScriptArg.Of(ExprTypes.Name(entry.Value.Type))),
+                ("flag", ScriptArg.Of(entry.Value.Type == ExprType.Boolean && entry.Value.Boolean)),
+                ("number", ScriptArg.Of(entry.Value.Type == ExprType.Number ? entry.Value.Number : 0m)),
+                ("text", ScriptArg.Of(entry.Value.Type == ExprType.Text ? entry.Value.Text : entry.Value.ToString())),
+            ])
+            .ToList();
+
+        return
+        [
+            ("place", ScriptArg.Of(place)),
+            ("cell", displayCell is int c ? ScriptArg.Of(c) : ScriptArg.Null),
+            ("member", displayMember is not null ? ScriptArg.Of(displayMember) : ScriptArg.Null),
+            ("slot", displaySlot is not null ? ScriptArg.Of(displaySlot) : ScriptArg.Null),
+            ("id", ScriptArg.Of(copy.Item.QualifiedId)),
+            ("local_id", ScriptArg.Of(copy.Item.Id)),
+            ("name", ScriptArg.Of(copy.DisplayName)),
+            ("identified", ScriptArg.Of(copy.Identified)),
+            ("cursed", ScriptArg.Of(copy.Cursed)),
+            ("charges", copy.Charges is int ch ? ScriptArg.Of(ch) : ScriptArg.Null),
+            ("owner", copy.Owner is not null ? ScriptArg.Of(copy.Owner) : ScriptArg.Null),
+            ("tags", ScriptArg.List(tags)),
+            ("conditions", ScriptArg.List(conditions)),
+            ("inscribed_spells", ScriptArg.List(inscribed)),
+            ("state", ScriptArg.Map(copy.State)),
+            ("states", ScriptArg.Records(states)),
+        ];
     }
 
     private static JsonNode ProjectBalances(CampaignContext campaign)
@@ -691,8 +919,9 @@ internal static class RpgScriptReads
         TacticalBody? partyBody = FindPartyBody(campaign);
 
         List<IReadOnlyList<(string Name, ScriptArg Value)>> members = [];
-        foreach (Character member in campaign.Campaign.Party)
+        for (int memberIndex = 0; memberIndex < campaign.Campaign.Party.Count; memberIndex++)
         {
+            Character member = campaign.Campaign.Party[memberIndex];
             bool down = IsMemberDown(campaign, member);
             RunningAction? running = partyBody is not null && partyBody.Actors.TryGetValue(member.Name, out ActorState? actorState)
                 ? actorState.Action
@@ -713,10 +942,15 @@ internal static class RpgScriptReads
 
             List<IReadOnlyList<(string Name, ScriptArg Value)>> items = [];
             SlotPlacement?[] placements = EquipmentSlots.Place(campaign.Rules, member.Equipment);
+            Dictionary<string, int> slotCounts = new(StringComparer.Ordinal);
             for (int copyIndex = 0; copyIndex < member.Equipment.Copies.Count; copyIndex++)
             {
                 ItemCopy copy = member.Equipment.Copies[copyIndex];
                 SlotPlacement? placed = copyIndex < placements.Length ? placements[copyIndex] : null;
+                string canonicalSlot = ItemPlaceResolver.SlotOfItem(campaign.Rules, copy.Item);
+                int slotPos = slotCounts.GetValueOrDefault(canonicalSlot);
+                slotCounts[canonicalSlot] = slotPos + 1;
+                string itemPlace = EntityPlace.WornItem(memberIndex, canonicalSlot, slotPos).Key;
                 IReadOnlyList<string> tags = campaign.Rules.Tags.TryGetValue(copy.Item, out HashSet<string>? tagSet)
                     ? tagSet.Order(StringComparer.Ordinal).ToList()
                     : [];
@@ -733,6 +967,7 @@ internal static class RpgScriptReads
 
                 items.Add(
                 [
+                    ("place", ScriptArg.Of(itemPlace)),
                     ("id", ScriptArg.Of(copy.Item.QualifiedId)),
                     ("name", ScriptArg.Of(copy.Item.Name)),
                     ("slot", placed is not null ? ScriptArg.Of(placed.Slot.Id) : ScriptArg.Null),

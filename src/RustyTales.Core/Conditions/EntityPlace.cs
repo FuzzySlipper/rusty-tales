@@ -13,6 +13,8 @@ public enum EntityPlaceKind
     FloorItem = 5,
     AreaActor = 6,
     Tile = 7,
+    VaultItem = 8,
+    ActorItem = 9,
 }
 
 /// <summary>
@@ -106,6 +108,236 @@ public sealed record EntityPlace : IComparable<EntityPlace>
 
     public static EntityPlace Tile(string areaId, int x, int y) =>
         new(EntityPlaceKind.Tile, $"tile:{areaId}@{x},{y}", areaId: areaId, x: x, y: y);
+
+    public static EntityPlace VaultItem(int cell, IReadOnlyList<int>? containerPath = null) =>
+        new(EntityPlaceKind.VaultItem, $"vault:{cell}{FormatPath(containerPath)}",
+            index: cell, containerPath: containerPath);
+
+    public static EntityPlace ActorItem(string areaId, string actorId, int itemIndex, IReadOnlyList<int>? containerPath = null) =>
+        new(EntityPlaceKind.ActorItem, $"actoritem:{areaId}@{actorId}:{itemIndex}{FormatPath(containerPath)}",
+            areaId: areaId, targetId: actorId, index: itemIndex, containerPath: containerPath);
+
+    /// <summary>
+    /// Parses a canonical <see cref="Key"/> back into an <see cref="EntityPlace"/>, returning
+    /// <see langword="false"/> if the string is not a well-formed place key.
+    /// </summary>
+    public static bool TryParse(string? key, out EntityPlace? place)
+    {
+        place = null;
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return false;
+        }
+
+        string trimmed = key.Trim();
+        int slash = trimmed.IndexOf('/', StringComparison.Ordinal);
+        string head = slash >= 0 ? trimmed[..slash] : trimmed;
+        int[]? containerPath = null;
+        if (slash >= 0)
+        {
+            string[] segs = trimmed[(slash + 1)..].Split('/');
+            containerPath = new int[segs.Length];
+            for (int i = 0; i < segs.Length; i++)
+            {
+                if (!int.TryParse(segs[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out int slot) || slot < 0)
+                {
+                    return false;
+                }
+
+                containerPath[i] = slot;
+            }
+        }
+
+        int firstColon = head.IndexOf(':', StringComparison.Ordinal);
+        if (firstColon <= 0 || firstColon == head.Length - 1)
+        {
+            return false;
+        }
+
+        string prefix = head[..firstColon];
+        string body = head[(firstColon + 1)..];
+
+        switch (prefix)
+        {
+            case "party":
+                if (containerPath is not null)
+                {
+                    return false;
+                }
+
+                if (int.TryParse(body, NumberStyles.Integer, CultureInfo.InvariantCulture, out int pm) && pm >= 0)
+                {
+                    place = PartyMember(pm);
+                    return true;
+                }
+
+                return false;
+
+            case "pack":
+            {
+                int sep = body.IndexOf(':', StringComparison.Ordinal);
+                if (sep <= 0 || sep == body.Length - 1)
+                {
+                    return false;
+                }
+
+                if (int.TryParse(body[..sep], NumberStyles.Integer, CultureInfo.InvariantCulture, out int memberIdx)
+                    && memberIdx >= -1
+                    && int.TryParse(body[(sep + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int cell)
+                    && cell >= 0)
+                {
+                    place = PackItem(memberIdx, cell, containerPath);
+                    return true;
+                }
+
+                return false;
+            }
+
+            case "worn":
+            {
+                int sep1 = body.IndexOf(':', StringComparison.Ordinal);
+                int sep2 = body.LastIndexOf(':');
+                if (sep1 <= 0 || sep2 <= sep1 + 1 || sep2 == body.Length - 1)
+                {
+                    return false;
+                }
+
+                string slot = body[(sep1 + 1)..sep2];
+                if (int.TryParse(body[..sep1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int memberIdx)
+                    && memberIdx >= 0
+                    && int.TryParse(body[(sep2 + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int slotPos)
+                    && slotPos >= 0)
+                {
+                    place = WornItem(memberIdx, slot, slotPos, containerPath);
+                    return true;
+                }
+
+                return false;
+            }
+
+            case "vault":
+                if (int.TryParse(body, NumberStyles.Integer, CultureInfo.InvariantCulture, out int vaultCell) && vaultCell >= 0)
+                {
+                    place = VaultItem(vaultCell, containerPath);
+                    return true;
+                }
+
+                return false;
+
+            case "object":
+            {
+                if (containerPath is not null)
+                {
+                    return false;
+                }
+
+                int at = body.IndexOf('@', StringComparison.Ordinal);
+                if (at > 0 && at < body.Length - 1)
+                {
+                    place = AreaObject(body[..at], body[(at + 1)..]);
+                    return true;
+                }
+
+                return false;
+            }
+
+            case "objitem":
+            {
+                int at = body.IndexOf('@', StringComparison.Ordinal);
+                int lastColon = body.LastIndexOf(':');
+                if (at > 0 && lastColon > at + 1 && lastColon < body.Length - 1
+                    && int.TryParse(body[(lastColon + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx)
+                    && idx >= 0)
+                {
+                    place = ObjectItem(body[..at], body[(at + 1)..lastColon], idx, containerPath);
+                    return true;
+                }
+
+                return false;
+            }
+
+            case "actoritem":
+            {
+                int at = body.IndexOf('@', StringComparison.Ordinal);
+                int lastColon = body.LastIndexOf(':');
+                if (at > 0 && lastColon > at + 1 && lastColon < body.Length - 1
+                    && int.TryParse(body[(lastColon + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx)
+                    && idx >= 0)
+                {
+                    place = ActorItem(body[..at], body[(at + 1)..lastColon], idx, containerPath);
+                    return true;
+                }
+
+                return false;
+            }
+
+            case "floor":
+            {
+                int at = body.IndexOf('@', StringComparison.Ordinal);
+                int lastColon = body.LastIndexOf(':');
+                if (at > 0 && lastColon > at + 1 && lastColon < body.Length - 1
+                    && int.TryParse(body[(lastColon + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx)
+                    && idx >= 0)
+                {
+                    string coords = body[(at + 1)..lastColon];
+                    int comma = coords.IndexOf(',', StringComparison.Ordinal);
+                    if (comma > 0 && comma < coords.Length - 1
+                        && int.TryParse(coords[..comma], NumberStyles.Integer, CultureInfo.InvariantCulture, out int x)
+                        && int.TryParse(coords[(comma + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int y))
+                    {
+                        place = FloorItem(body[..at], x, y, idx, containerPath);
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            case "actor":
+            {
+                if (containerPath is not null)
+                {
+                    return false;
+                }
+
+                int at = body.IndexOf('@', StringComparison.Ordinal);
+                if (at > 0 && at < body.Length - 1)
+                {
+                    place = AreaActor(body[..at], body[(at + 1)..]);
+                    return true;
+                }
+
+                return false;
+            }
+
+            case "tile":
+            {
+                if (containerPath is not null)
+                {
+                    return false;
+                }
+
+                int at = body.IndexOf('@', StringComparison.Ordinal);
+                if (at > 0 && at < body.Length - 1)
+                {
+                    string coords = body[(at + 1)..];
+                    int comma = coords.IndexOf(',', StringComparison.Ordinal);
+                    if (comma > 0 && comma < coords.Length - 1
+                        && int.TryParse(coords[..comma], NumberStyles.Integer, CultureInfo.InvariantCulture, out int x)
+                        && int.TryParse(coords[(comma + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int y))
+                    {
+                        place = Tile(body[..at], x, y);
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            default:
+                return false;
+        }
+    }
 
     public int CompareTo(EntityPlace? other) =>
         other is null ? 1 : string.CompareOrdinal(Key, other.Key);

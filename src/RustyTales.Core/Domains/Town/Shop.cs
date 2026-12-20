@@ -71,27 +71,87 @@ public sealed class Shop(CampaignRunner runner)
         return StockEntries(shop).Select(entry => entry.Offer).ToList();
     }
 
-    private List<(ShopOffer Offer, Definition? StockVariable)> StockEntries(Definition shop)
+    internal static string OfferHandleOf(Definition shop, int authoredIndex) =>
+        $"shop:{shop.QualifiedId}:{authoredIndex}";
+
+    internal static bool TryParseOfferHandle(string? handle, out string shopId, out int authoredIndex)
     {
-        List<(ShopOffer Offer, Definition? StockVariable)> offered = [];
+        shopId = "";
+        authoredIndex = -1;
+        if (string.IsNullOrWhiteSpace(handle))
+        {
+            return false;
+        }
+
+        string trimmed = handle.Trim();
+        if (!trimmed.StartsWith("shop:", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string rest = trimmed[5..];
+        int lastColon = rest.LastIndexOf(':');
+        if (lastColon <= 0 || lastColon == rest.Length - 1)
+        {
+            return false;
+        }
+
+        if (!int.TryParse(rest[(lastColon + 1)..], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int idx)
+            || idx < 0)
+        {
+            return false;
+        }
+
+        shopId = rest[..lastColon];
+        authoredIndex = idx;
+        return true;
+    }
+
+    private List<(ShopOffer Offer, int AuthoredIndex, Definition? StockVariable)> StockEntries(Definition shop)
+    {
+        List<(ShopOffer Offer, int AuthoredIndex, Definition? StockVariable)> offered = [];
         JsonElement items = shop.Json.GetProperty("items");
         for (int index = 0; index < items.GetArrayLength(); index++)
         {
-            if (items[index].TryGetProperty("when", out _) && !runner.Evaluate(shop, $"$.items[{index}].when", null).Boolean)
+            if (TryBuildStockEntry(shop, index, offered.Count + 1, out ShopOffer? offer, out Definition? stockVariable, out _))
             {
-                continue;
+                offered.Add((offer!, index, stockVariable));
             }
-
-            Definition item = Rules.Reference(shop, $"$.items[{index}].item");
-            Definition currency = Rules.Reference(item, "$.currency");
-            string stockPath = $"$.items[{index}].stock";
-            Definition? stockVariable = Rules.References.GetValueOrDefault((shop, stockPath));
-            decimal? remaining = StockRemaining(shop, stockPath, stockVariable);
-            decimal price = ApplyPriceMultiplier(shop, "buy", item, ItemCost(item), currency);
-            offered.Add((new ShopOffer(offered.Count + 1, item, price, currency, Remaining: remaining), stockVariable));
         }
 
         return offered;
+    }
+
+    private bool TryBuildStockEntry(
+        Definition shop,
+        int index,
+        int displayNumber,
+        out ShopOffer? offer,
+        out Definition? stockVariable,
+        out Definition item)
+    {
+        offer = null;
+        stockVariable = null;
+        JsonElement items = shop.Json.GetProperty("items");
+        item = Rules.Reference(shop, $"$.items[{index}].item");
+        string stockPath = $"$.items[{index}].stock";
+        stockVariable = Rules.References.GetValueOrDefault((shop, stockPath));
+        decimal? remaining = StockRemaining(shop, stockPath, stockVariable);
+        if (items[index].TryGetProperty("when", out _) && !runner.Evaluate(shop, $"$.items[{index}].when", null).Boolean)
+        {
+            return false;
+        }
+
+        Definition currency = Rules.Reference(item, "$.currency");
+        decimal price = ApplyPriceMultiplier(shop, "buy", item, ItemCost(item), currency);
+        offer = new ShopOffer(
+            displayNumber,
+            item,
+            price,
+            currency,
+            Remaining: remaining,
+            OfferKey: OfferHandleOf(shop, index));
+        return true;
     }
 
     private decimal? StockRemaining(Definition shop, string path, Definition? variable)
@@ -197,7 +257,8 @@ public sealed class Shop(CampaignRunner runner)
                 Identified: copy.Identified,
                 Cursed: held.IsEquipped ? copy.Cursed : (copy.Identified && copy.Cursed),
                 Charges: copy.Identified ? copy.Charges : null,
-                NeedsRepair: TryRepairTarget(copy, repairKey, out _));
+                NeedsRepair: TryRepairTarget(copy, repairKey, out _),
+                Place: held.Place?.Key);
             string? refusal = SellRefusal(offer, held, buyingCurrency, buyingBalance, maximum);
             carried.Add((offer with { Sellable = refusal is null, RefusalReason = refusal }, held));
         }
@@ -213,17 +274,56 @@ public sealed class Shop(CampaignRunner runner)
             return;
         }
 
+        List<(ShopOffer Offer, int AuthoredIndex, Definition? StockVariable)> stock = StockEntries(shop);
+        if (number < 1 || number > stock.Count)
+        {
+            facts.Add(new RefusedFact($"{number} is not stock offered by this shop; use status to see buy numbers."));
+            return;
+        }
+
+        BuyAuthoredOffer(shop, stock[number - 1].AuthoredIndex, number, facts, quantity);
+    }
+
+    internal void BuyOffer(string offerHandle, List<PlayFact> facts, int quantity = 1)
+    {
+        if (Opened.Open is not Definition shop)
+        {
+            facts.Add(new RefusedFact("there is no shop open."));
+            return;
+        }
+
+        if (!TryParseOfferHandle(offerHandle, out string shopId, out int authoredIndex)
+            || !string.Equals(shop.QualifiedId, shopId, StringComparison.Ordinal))
+        {
+            facts.Add(new RefusedFact($"'{offerHandle}' is not an offer of the open shop."));
+            return;
+        }
+
+        JsonElement items = shop.Json.GetProperty("items");
+        if (authoredIndex < 0 || authoredIndex >= items.GetArrayLength())
+        {
+            facts.Add(new RefusedFact($"'{offerHandle}' is not an offer of the open shop."));
+            return;
+        }
+
+        BuyAuthoredOffer(shop, authoredIndex, authoredIndex + 1, facts, quantity);
+    }
+
+    private void BuyAuthoredOffer(Definition shop, int authoredIndex, int displayNumber, List<PlayFact> facts, int quantity)
+    {
         int bought = 0;
         for (int i = 0; i < quantity; i++)
         {
-            List<(ShopOffer Offer, Definition? StockVariable)> stock = StockEntries(shop);
-            if (number < 1 || number > stock.Count)
+            if (!TryBuildStockEntry(shop, authoredIndex, displayNumber, out ShopOffer? builtOffer, out Definition? stockVariable, out Definition item))
             {
-                facts.Add(new RefusedFact($"{number} is not stock offered by this shop; use status to see buy numbers."));
-                return;
+                decimal? remainingNow = StockRemaining(shop, $"$.items[{authoredIndex}].stock", stockVariable);
+                facts.Add(new RefusedFact(remainingNow is 0
+                    ? $"{item.Name} is sold out."
+                    : $"{item.Name} is no longer offered by this shop."));
+                break;
             }
 
-            (ShopOffer offer, Definition? stockVariable) = stock[number - 1];
+            ShopOffer offer = builtOffer!;
             if (offer.Remaining is 0)
             {
                 facts.Add(new RefusedFact($"{offer.Item.Name} is sold out."));
@@ -277,6 +377,37 @@ public sealed class Shop(CampaignRunner runner)
         }
 
         (ShopOffer offer, Held held) = carried[number - 1];
+        SellResolved(shop, offer, held, facts);
+    }
+
+    internal void SellPlace(string placeKey, List<PlayFact> facts)
+    {
+        if (Opened.Open is not Definition shop)
+        {
+            facts.Add(new RefusedFact("there is no shop open."));
+            return;
+        }
+
+        if (State.Party.Count == 0)
+        {
+            facts.Add(new RefusedFact("there is no carried item to sell."));
+            return;
+        }
+
+        List<(ShopOffer Offer, Held Held)> carried = Carried();
+        int idx = carried.FindIndex(entry => string.Equals(entry.Held.Place?.Key, placeKey, StringComparison.Ordinal));
+        if (idx < 0)
+        {
+            facts.Add(new RefusedFact($"'{placeKey}' is not a carried item that can be sold here."));
+            return;
+        }
+
+        (ShopOffer offer, Held held) = carried[idx];
+        SellResolved(shop, offer, held, facts);
+    }
+
+    private void SellResolved(Definition shop, ShopOffer offer, Held held, List<PlayFact> facts)
+    {
         if (!offer.Sellable)
         {
             facts.Add(new RefusedFact(offer.RefusalReason ?? "this shop cannot buy that item."));
@@ -470,14 +601,14 @@ public sealed class Shop(CampaignRunner runner)
             return;
         }
 
-        List<(ShopOffer Offer, Definition? StockVariable)> stock = StockEntries(shop);
+        List<(ShopOffer Offer, int AuthoredIndex, Definition? StockVariable)> stock = StockEntries(shop);
         if (number < 1 || number > stock.Count)
         {
             facts.Add(new RefusedFact($"{number} is not stock offered by this shop; use status to see stock numbers."));
             return;
         }
 
-        (ShopOffer offer, Definition? stockVariable) = stock[number - 1];
+        (ShopOffer offer, _, Definition? stockVariable) = stock[number - 1];
         if (offer.Remaining is 0)
         {
             facts.Add(new RefusedFact($"{offer.Item.Name} is out of stock."));

@@ -295,6 +295,62 @@ interface SystemicVerbInfo {
     readonly label: string;
 }
 
+/** Current open shop stock offers (with offer handles) and carried items (with EntityPlace handles). */
+interface ShopOffersInfo {
+    /** Qualified ID of the open shop event. */
+    readonly shop: string;
+    /** Currently offered shop stock. */
+    readonly stock: readonly (ShopStockOfferInfo)[];
+    /** Carried item copies priced for sale. */
+    readonly carried: readonly (ShopCarriedOfferInfo)[];
+}
+
+/** One stock offer currently available in the open shop, with its stable opaque offer handle. */
+interface ShopStockOfferInfo {
+    /** 1-based display number in the current shop listing. */
+    readonly number: number;
+    /** Opaque offer handle passed to op({ op: "buy_offer", offer }) so the selected authored offer stays fixed across multi-copy purchases. */
+    readonly offer: string;
+    /** Qualified ID of the offered item definition. */
+    readonly item: string;
+    /** Display name of the offered item. */
+    readonly name: string;
+    /** Current unit buy price. */
+    readonly price: number;
+    /** Qualified ID of the currency. */
+    readonly currency: string;
+    /** Remaining stock count, or null when unlimited. */
+    readonly remaining: number | null;
+}
+
+/** One carried item copy priced by the open shop, with its opaque EntityPlace handle. */
+interface ShopCarriedOfferInfo {
+    /** 1-based display number in the current sell listing. */
+    readonly number: number;
+    /** Opaque EntityPlace key of this carried copy (pass to sell_item, take_item, transfer_item, set_item_state). */
+    readonly place: string;
+    /** Qualified ID of the item definition. */
+    readonly item: string;
+    /** Display name of this copy. */
+    readonly name: string;
+    /** Member name holding the copy, or null for the shared pack. */
+    readonly holder: string | null;
+    /** Current unit sell price. */
+    readonly price: number;
+    /** Qualified ID of the currency. */
+    readonly currency: string;
+    /** True when the shop accepts this copy. */
+    readonly sellable: boolean;
+    /** Why the shop refuses to buy this copy, or null. */
+    readonly refusal_reason: string | null;
+    /** Whether this copy is identified. */
+    readonly identified: boolean;
+    /** Whether this copy is known to be cursed. */
+    readonly cursed: boolean;
+    /** Remaining charges when identified and charged, or null. */
+    readonly charges: number | null;
+}
+
 /** The party's committed formation board and whether a re-form is currently in progress. */
 interface FormationInfo {
     /** Formation definition qualified ID (module:id). */
@@ -471,8 +527,10 @@ interface MemberTrack {
     readonly max: number;
 }
 
-/** One item equipped by a party member, with its slot ID, tags, and per-copy item_state values. */
+/** One item equipped by a party member, with its opaque place handle, slot ID, tags, and per-copy item_state values. */
 interface EquippedItem {
+    /** Opaque EntityPlace handle naming this copy's current location (pass unchanged to item operations; re-read after moving). */
+    readonly place: string;
     /** Item qualified ID (module:id). */
     readonly id: string;
     /** Item display name. */
@@ -593,6 +651,42 @@ interface AreaLightInfo {
     readonly on: boolean;
     /** True when spawned dynamically at runtime via set_light. */
     readonly dynamic: boolean;
+}
+
+/** One existing item copy in any holder (pack, equipment, object container, actor inventory, floor, or vault), with its opaque place handle, display location fields, and full per-copy item_state. */
+interface ItemCopyInfo {
+    /** Opaque EntityPlace handle naming this copy's current location (pass unchanged to take_item, transfer_item, set_item_state, sell_item; re-read after moving). */
+    readonly place: string;
+    /** 1-based display cell or slot position (matching pack/N), or null for equipped items. */
+    readonly cell: number | null;
+    /** Holding party member's name, or null for shared pack, world containers, floor, actors, and vault. */
+    readonly member: string | null;
+    /** Equipment slot ID for worn items, or null otherwise. */
+    readonly slot: string | null;
+    /** Item qualified ID (module:id). */
+    readonly id: string;
+    /** Item local ID. */
+    readonly local_id: string;
+    /** Copy display name (respects identified state). */
+    readonly name: string;
+    /** Whether this copy is identified. */
+    readonly identified: boolean;
+    /** Whether this copy is cursed. */
+    readonly cursed: boolean;
+    /** Remaining charges when the item carries charges, or null. */
+    readonly charges: number | null;
+    /** Owner stamp on this copy (for example "party", "actor:smith"), or null. */
+    readonly owner: string | null;
+    /** Tags declared on the item. */
+    readonly tags: readonly (string)[];
+    /** Active condition qualified IDs on this copy. */
+    readonly conditions: readonly (string)[];
+    /** Spell qualified IDs inscribed on this copy. */
+    readonly inscribed_spells: readonly (string)[];
+    /** Full per-copy item_state map (built-in and declared item_state keys). */
+    readonly state: Readonly<Record<string, number | boolean | string>>;
+    /** Per-copy item_state entries with explicit value types. */
+    readonly states: readonly (ItemStateEntry)[];
 }
 
 /** The decisions domains let a script make: hook(name, (query, state) => answer). */
@@ -725,7 +819,7 @@ type InlineOp = { op: "damage"; amount: string; damage_type?: string; track?: ne
     | { op: "clear_conditions"; keep_tags?: Array<string>; only_tags?: Array<string>; to?: "target" | "self"; }
     | { op: "identify"; to?: "target" | "self"; }
     | { op: "uncurse"; to?: "target" | "self"; }
-    | { op: "set_item_state"; state: string; value: string; slot?: string; pack_index?: number; item?: Ids["item"]; to?: "target" | "self"; }
+    | { op: "set_item_state"; state: string; value: string; place?: string; slot?: string; pack_index?: number; item?: Ids["item"]; to?: "target" | "self"; }
     | { op: "alter_stat"; stat: string; amount: string; to?: "target" | "self"; }
     | { op: "set_stat"; stat: string; value: string; to?: "target" | "self"; }
     | { op: "alter_level"; amount: string; to?: "target" | "self"; }
@@ -748,13 +842,13 @@ type InlineOp = { op: "damage"; amount: string; damage_type?: string; track?: ne
     | { op: "set_modifier"; source: string; scope: "stat" | "check" | "price" | "xp" | "loot"; target?: string; member?: string; on?: string; mode?: "multiply" | "add"; value: number; }
     | { op: "clear_modifier"; source: string; scope?: "stat" | "check" | "price" | "xp" | "loot"; }
     | { op: "set_object_visibility"; action: "remove" | "hide" | "reveal"; }
-    | { op: "transfer_item"; from?: string; to?: string; item?: Ids["item"]; count?: string; policy?: "default" | "allow" | "refuse" | "ignore_owner"; set_owner?: string; check?: never; }
+    | { op: "transfer_item"; place?: string; from?: string; to?: string; item?: Ids["item"]; count?: string; policy?: "default" | "allow" | "refuse" | "ignore_owner"; set_owner?: string; check?: never; }
     | { op: "copy_item"; count?: string; }
-    | { op: "enchant_item"; state?: string; value?: string; charges_delta?: string; to_item?: Ids["item"]; slot?: string; pack_index?: number; item?: Ids["item"]; to?: "target" | "self"; }
+    | { op: "enchant_item"; state?: string; value?: string; charges_delta?: string; to_item?: Ids["item"]; place?: string; slot?: string; pack_index?: number; item?: Ids["item"]; to?: "target" | "self"; }
     | { op: "grant_vision"; kind: "infravision" | "xray" | "reveal_hidden" | "remote_view"; radius?: string; duration_steps?: string; duration_ms?: string; moves?: string; range?: string; area?: Ids["area"]; x?: string; y?: string; clear?: boolean; }
     | { op: "reveal_area"; radius?: string; reveal_cells?: boolean; reveal_secrets?: boolean; reveal_traps?: boolean; }
     | { op: "give_item"; item: Ids["item"]; count?: string; owner?: string; state?: Record<string, string>; to?: "target" | "self"; }
-    | { op: "take_item"; item: Ids["item"]; count?: string; to?: "target" | "self"; }
+    | { op: "take_item"; place?: string; item?: Ids["item"]; count?: string; to?: "target" | "self"; }
     | { op: "clear_inventory"; scope?: "pack" | "equipment" | "all"; keep_tags?: Array<string>; keep_items?: Array<Ids["item"]>; to?: "target" | "self"; }
     | { op: "give_currency"; currency: Ids["currency"]; amount: string; to?: "target" | "self"; }
     | { op: "take_currency"; currency: Ids["currency"]; amount: string; }
@@ -838,6 +932,8 @@ type Operation = { op: "set_modifier"; source: string; scope: "stat" | "check" |
     | { op: "deliver_stimulus"; stimulus: Ids["stimulus"]; amount: number; target: string; }
     | { op: "apply_systemic_condition"; condition: Ids["condition"]; target: string; duration_ms?: number; }
     | { op: "remove_systemic_condition"; condition: Ids["condition"]; target: string; }
+    | { op: "buy_offer"; offer: string; quantity?: number; }
+    | { op: "sell_item"; place: string; }
     | { op: "raise_skill"; member: number; skill: string; ranks?: number; }
     | { op: "teach_skill"; member: number; skill: string; tier: number | boolean | string; }
     | { op: "promote_class"; member: number; to: string; }
@@ -901,8 +997,8 @@ type SystemicSlice = { area: string; tiles: Array<{ x: number; y: number; condit
 type DialogueSlice = { speaker_id: string | null; speaker_name: string | null; faction: string | null; roaming_party_id: string | null; attitude: number; known_topics: string[]; asked_topics: string[]; speakers: Record<string, { attitude: number; meetings: number; last_area: string | null; last_step: number; asked_topics: string[]; once_topics: string[] }> };
 type HotbarSlice = { active_member: number; slot_count: number; has_bindings: boolean; shared: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }>; members: Array<{ member: number; name: string; quick_spell: { id: string; name: string } | null; slots: Array<{ slot: number; kind: string; id: string; label: string; count: number | null; charges: number | null; cost: number | null; available: boolean; equipped: boolean; reason: string | null }> }> };
 type WorldCameraSlice = { preset: string; projection: string; yaw: number; pitch: number; ortho_size: number | null; zoom: number; distance: number; clamp_bounds: boolean; input_mapping: string; follow: string; safe_area_bottom: number | null; active_room: { x: number; y: number; width: number; height: number } | null; pan: [number, number]; target: [number, number, number] | null; selected_cell: [number, number] | null };
-type PartySlice = { index: number; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; spells: string[]; equipment: { id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }[]; pack: { id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }[] }[];
-type PackSlice = { shared: boolean; spaces: number; items: { id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }[]; by_member: Record<string, { id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[] }[]> };
+type PartySlice = { index: number; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; spells: string[]; equipment: { place: string; cell: number | null; member: string | null; slot: string | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }[]; pack: { place: string; cell: number | null; member: string | null; slot: string | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }[] }[];
+type PackSlice = { shared: boolean; spaces: number; items: { place: string; cell: number | null; member: string | null; slot: string | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }[]; by_member: Record<string, { place: string; cell: number | null; member: string | null; slot: string | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }[]> };
 type BalancesSlice = { totals: Record<string, number>; by_member: Record<string, Record<string, number>> };
 
 /** Registered domain projection slices declarable in project(name, { reads: [...] }, ...). Excludes panels, views, and Game-only projection fields. */
@@ -1052,6 +1148,8 @@ declare function expr_text(a1: string): string;
 declare function systemic_conditions(target: string): readonly (SystemicConditionInfo)[];
 /** Returns authored interaction verbs currently applicable to a target entity (optionally paired with a subject). */
 declare function systemic_verbs(target: string, subject?: string): readonly (SystemicVerbInfo)[];
+/** Returns the currently open shop's stock offers (each with a stable opaque offer handle for buy_offer) and carried items (each with an opaque place handle for sell_item/take_item/transfer_item), or null when no shop is open. */
+declare function shop_offers(): ShopOffersInfo | null;
 /** Returns the party's formation board (positions, roles, occupants, busy/reforming state), or null when the campaign has no formation. */
 declare function formation(): FormationInfo | null;
 /** Returns the current tactical area's party pose and active bodies (faction, cell/pos/yaw, distance, LOS visibility, light_level, standing counts, member tracks/conditions, active actions), or null outside a tactical area. */
@@ -1072,6 +1170,10 @@ declare function area_objects(filter?: string): readonly (AreaObjectInfo)[];
 declare function doors(area?: string): readonly (DoorInfo)[];
 /** Returns authored and runtime-spawned point lights in the current (or named) area with position, color, intensity, range, animation mode, and on/off state. */
 declare function lights(area?: string): readonly (AreaLightInfo)[];
+/** Returns every existing item copy in a holder with its opaque place handle (re-read after moving), 1-based display cell/member/slot, and full per-copy item_state. holder: "pack" (shared or active party packs), "shared", "member:<name|1-based>", "equipment:<name|1-based>", "object:<id>", "actor:<id>", "floor:<x>,<y>", or "vault". area defaults to the current area. */
+declare function items_in(holder: string, area?: string): readonly (ItemCopyInfo)[];
+/** Inspects one existing item copy by its opaque place handle (returned by pack/party/items_in/shop_offers), or returns null if nothing is currently at that place. */
+declare function item_at(place: string): ItemCopyInfo | null;
 /** Read-only world queries: they read live state and change nothing, so they are safe in read-only hooks and decide phases. */
 declare namespace world {
     /** Returns one grid cell as it is now (passability, sight, tile label, the four edges with locks, ground height, light, and who stands on it), or null outside the area's map. area defaults to the party's area. Example: `const c = world.cell(3, 4); if (c && c.edges.north.crossable) say("the way north is open");` */
