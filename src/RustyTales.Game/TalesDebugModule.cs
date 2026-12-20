@@ -774,6 +774,12 @@ public sealed class TalesDebugModule : IDebugCommandModule
         }
 
         _session.Open(choice.Bundle, parsedSeed, skipTitleScreen: true);
+        if (_session.Screen is Screen.Play or Screen.Combat && _session.Campaign is Definition alreadyOpen)
+        {
+            PublishAndSyncTurn();
+            return DebugCommandResult.Success($"Started {alreadyOpen.Name} (seed {parsedSeed}) at {_session.Runner!.State.Area.Id} [{_session.Runner.State.X}, {_session.Runner.State.Y}] facing {Facings.Name(_session.Runner.State.Facing)}.");
+        }
+
         if (_session.Screen != Screen.Party || _session.Rules is not RuleSet rules || _session.Campaign is not Definition openCampaign)
         {
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, string.Join(" ", _session.Notes));
@@ -782,35 +788,39 @@ public sealed class TalesDebugModule : IDebugCommandModule
         if (!_session.HasFixedStartingParty)
         {
             (int partyMin, int partyMax) = RustyTales.Core.Domains.PartyDomain.SizeOf(openCampaign);
-            int min = Math.Max(1, partyMin);
-            int max = Math.Max(min, partyMax);
-            int needed = Math.Clamp(4, min, max);
-            List<Definition> races = rules.OfType(DefinitionTypes.Race).ToList();
-            List<Definition> classes = rules.OfType(DefinitionTypes.Class).ToList();
-            List<Definition> portraits = rules.OfType(DefinitionTypes.Asset)
-                .Where(asset => asset.Json.TryGetProperty("tags", out JsonElement tags)
-                    && tags.EnumerateArray().Any(tag => string.Equals(tag.GetString(), "portrait", StringComparison.OrdinalIgnoreCase)))
-                .ToList();
-            string[] names = ["Ada", "Brom", "Cora", "Dain", "Elin", "Finn"];
-
-            for (int member = 0; member < needed; member++)
+            bool canSkipRoll = partyMax == 0 || (partyMin == 0 && !rules.OfType(DefinitionTypes.CharacterCreation).Any());
+            if (!canSkipRoll)
             {
-                string name = member < names.Length ? names[member] : $"Hero {member + 1}";
-                Definition? pickedClass = classes.Count > 0 ? classes[member % classes.Count] : null;
-                Definition? pickedRace = PickCompatibleRace(races, pickedClass);
-                string? portrait = pickedClass is not null
-                    ? portraits.FirstOrDefault(asset => string.Equals(asset.Id, $"{pickedClass.Id}_portrait", StringComparison.OrdinalIgnoreCase))?.QualifiedId
-                        ?? (portraits.Count > 0 ? portraits[member % portraits.Count].QualifiedId : null)
-                    : portraits.Count > 0 ? portraits[member % portraits.Count].QualifiedId : null;
-                int before = _session.Party.Count;
-                for (int attempt = 0; attempt < 64 && _session.Party.Count == before; attempt++)
-                {
-                    _session.Roll(_engine, name, pickedRace?.QualifiedId, pickedClass?.QualifiedId, portrait);
-                }
+                int min = Math.Max(1, partyMin);
+                int max = Math.Max(min, partyMax);
+                int needed = Math.Clamp(4, min, max);
+                List<Definition> races = rules.OfType(DefinitionTypes.Race).ToList();
+                List<Definition> classes = rules.OfType(DefinitionTypes.Class).ToList();
+                List<Definition> portraits = rules.OfType(DefinitionTypes.Asset)
+                    .Where(asset => asset.Json.TryGetProperty("tags", out JsonElement tags)
+                        && tags.EnumerateArray().Any(tag => string.Equals(tag.GetString(), "portrait", StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+                string[] names = ["Ada", "Brom", "Cora", "Dain", "Elin", "Finn"];
 
-                if (_session.Party.Count == before)
+                for (int member = 0; member < needed; member++)
                 {
-                    return DebugCommandResult.Failure(DebugCommandStatus.Failed, $"Could not auto-roll party member {name}: {string.Join(" ", _session.Notes)}");
+                    string name = member < names.Length ? names[member] : $"Hero {member + 1}";
+                    Definition? pickedClass = classes.Count > 0 ? classes[member % classes.Count] : null;
+                    Definition? pickedRace = PickCompatibleRace(races, pickedClass);
+                    string? portrait = pickedClass is not null
+                        ? portraits.FirstOrDefault(asset => string.Equals(asset.Id, $"{pickedClass.Id}_portrait", StringComparison.OrdinalIgnoreCase))?.QualifiedId
+                            ?? (portraits.Count > 0 ? portraits[member % portraits.Count].QualifiedId : null)
+                        : portraits.Count > 0 ? portraits[member % portraits.Count].QualifiedId : null;
+                    int before = _session.Party.Count;
+                    for (int attempt = 0; attempt < 64 && _session.Party.Count == before; attempt++)
+                    {
+                        _session.Roll(_engine, name, pickedRace?.QualifiedId, pickedClass?.QualifiedId, portrait);
+                    }
+
+                    if (_session.Party.Count == before)
+                    {
+                        return DebugCommandResult.Failure(DebugCommandStatus.Failed, $"Could not auto-roll party member {name}: {string.Join(" ", _session.Notes)}");
+                    }
                 }
             }
         }

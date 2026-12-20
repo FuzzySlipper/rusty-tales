@@ -457,30 +457,54 @@ public static class StimulusEngine
             case EntityPlaceKind.AreaActor:
             {
                 if (place.AreaId is null || place.TargetId is null
-                    || rules.Find(DefinitionTypes.Area, place.AreaId, out _) is not Definition area
-                    || !TryFindAreaActor(area, place.TargetId, out JsonElement actorJson))
+                    || rules.Find(DefinitionTypes.Area, place.AreaId, out _) is not Definition area)
                 {
                     return null;
                 }
 
-                string key = ObjectKey(area.QualifiedId, place.TargetId);
+                ActiveActor? liveActor = runner.Actors.InArea(area)
+                    .FirstOrDefault(a => string.Equals(a.Id, place.TargetId, StringComparison.OrdinalIgnoreCase));
+                string resolvedId;
+                string name;
+                int ax;
+                int ay;
+                HashSet<string> tags;
+                if (liveActor is not null)
+                {
+                    resolvedId = liveActor.Id;
+                    name = liveActor.Name;
+                    ax = liveActor.X;
+                    ay = liveActor.Y;
+                    tags = new HashSet<string>(liveActor.Tags ?? [], StringComparer.OrdinalIgnoreCase);
+                }
+                else if (TryFindAreaActor(area, place.TargetId, out JsonElement actorJson))
+                {
+                    resolvedId = actorJson.TryGetProperty("id", out JsonElement idEl) ? idEl.GetString()! : place.TargetId;
+                    name = actorJson.TryGetProperty("name", out JsonElement nEl) ? nEl.GetString()! : resolvedId;
+                    ax = actorJson.TryGetProperty("at", out JsonElement atEl) && atEl.GetArrayLength() >= 2 ? atEl[0].GetInt32() : 0;
+                    ay = actorJson.TryGetProperty("at", out JsonElement atEl2) && atEl2.GetArrayLength() >= 2 ? atEl2[1].GetInt32() : 0;
+                    tags = new HashSet<string>(runner.Actors.TagsOf(area, resolvedId), StringComparer.OrdinalIgnoreCase);
+                }
+                else
+                {
+                    return null;
+                }
+
+                string key = ObjectKey(area.QualifiedId, resolvedId);
                 if (!state.Features.ActorConditions.TryGetValue(key, out ConditionSet? conds))
                 {
                     conds = new ConditionSet();
                     state.Features.ActorConditions[key] = conds;
                 }
 
-                int ax = actorJson.TryGetProperty("at", out JsonElement atEl) && atEl.GetArrayLength() >= 2 ? atEl[0].GetInt32() : 0;
-                int ay = actorJson.TryGetProperty("at", out JsonElement atEl2) && atEl2.GetArrayLength() >= 2 ? atEl2[1].GetInt32() : 0;
-                string name = actorJson.TryGetProperty("name", out JsonElement nEl) ? nEl.GetString()! : place.TargetId;
                 return new ResolvedEntity
                 {
                     Place = place,
                     Name = name,
                     Kind = "actor",
                     DefinitionId = key,
-                    LocalId = place.TargetId,
-                    Tags = new HashSet<string>(runner.Actors.TagsOf(area, place.TargetId), StringComparer.OrdinalIgnoreCase),
+                    LocalId = resolvedId,
+                    Tags = tags,
                     Conditions = conds,
                     AreaId = area.QualifiedId,
                     X = ax,

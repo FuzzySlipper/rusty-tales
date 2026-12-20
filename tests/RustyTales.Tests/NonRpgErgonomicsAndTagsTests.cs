@@ -5,8 +5,16 @@ using System.Text.Json.Nodes;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Cli;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Conditions;
+using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Systemic;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
 using RustyTales.Game;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
 
 namespace RustyTales.Tests;
@@ -178,11 +186,19 @@ public sealed class NonRpgErgonomicsAndTagsTests
                 ],
                 "entries": { "start": { "at": [0, 0], "facing": "east" } },
                 "objects": [
-                  { "id": "crate", "name": "Crate", "kind": "block", "at": [2, 0], "blocking": true, "movable": true, "tags": ["heavy"] }
+                  { "id": "crate", "name": "Crate", "kind": "block", "at": [1, 0], "blocking": true, "movable": true, "tags": ["heavy"] }
                 ],
                 "actors": [
                   { "id": "beacon", "name": "Beacon", "at": [3, 0], "sprite": "tiny-art:token", "movement": "script", "tags": ["dormant"] }
                 ]
+              },
+              {
+                "type": "interaction",
+                "id": "rotate_crate",
+                "verb": "rotate",
+                "label": "Rotate Crate",
+                "target": { "kind": "object", "tags": ["heavy"], "reach": 1 },
+                "text": "The heavy crate rotates a quarter turn."
               },
               {
                 "type": "campaign",
@@ -198,10 +214,15 @@ public sealed class NonRpgErgonomicsAndTagsTests
               const next = Number(read("vars.pulses") ?? 0) + 1;
               op({
                 op: "apply",
-                operations: [
-                  { op: "set_variable", variable: "puzzle-rules:pulses", value: String(next) },
-                  { op: "set_actor_state", actor: "beacon", state: "lit", add_tag: "awake", remove_tag: "dormant" }
-                ]
+                do: { op: "set_variable", variable: "puzzle-rules:pulses", value: String(next) }
+              });
+              // Direct public TS set_actor_state op (R11987-5) must forward add_tag/remove_tag.
+              op({
+                op: "set_actor_state",
+                actor: "beacon",
+                state: "lit",
+                add_tag: "awake",
+                remove_tag: "dormant"
               });
               say("pulsed:" + next);
             }, {
@@ -225,7 +246,7 @@ public sealed class NonRpgErgonomicsAndTagsTests
         Assert.True(valCode == 0, $"validate failed:\n{valOut}");
 
         string savePath = Path.Combine(scratch.Root, "puzzle-save.json");
-        scratch.Write("puzzle-run1.txt", "peek\npulse\npeek\nsouth\n");
+        scratch.Write("puzzle-run1.txt", "look\nrotate crate\npeek\npulse\npeek\nsouth\n");
         string script1 = Path.Combine(scratch.Root, "puzzle-run1.txt");
         (int playCode, string playOut) = RunCli(
             scratch,
@@ -236,6 +257,8 @@ public sealed class NonRpgErgonomicsAndTagsTests
             "--script", script1,
             "--save", savePath);
         Assert.True(playCode == 0, $"tales play failed:\n{playOut}");
+        Assert.True(playOut.Contains("rotate crate", StringComparison.OrdinalIgnoreCase), playOut);
+        Assert.True(playOut.Contains("The heavy crate rotates a quarter turn."), playOut);
         Assert.True(playOut.Contains("peek:party=0:awake=false:dormant=true:tags=dormant|dormant"), playOut);
         Assert.True(playOut.Contains("pulsed:1"), playOut);
         Assert.True(playOut.Contains("peek:party=0:awake=true:dormant=false:tags=awake|awake"), playOut);
@@ -279,6 +302,30 @@ public sealed class NonRpgErgonomicsAndTagsTests
                 .Select(n => n!.AsObject())
                 .Single(a => a["id"]!.GetValue<string>() == "beacon");
             Assert.Equal(["dormant"], beaconActor["tags"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+
+            // R11987-2: Subjectless systemic object verb (`rotate crate`) is projected in Game even with 0 party members.
+            JsonObject crateObj = proj["objects"]!.AsArray()
+                .Select(n => n!.AsObject())
+                .Single(o => o["id"]!.GetValue<string>() == "crate");
+            Assert.Contains(crateObj["verbs"]!.AsArray().Select(n => n!.AsObject()), v =>
+                v["verb"]!.GetValue<string>() == "rotate"
+                && v["command"]!.GetValue<string>() == "rotate crate"
+                && v["available"]!.GetValue<bool>());
+
+            // R11987-4: `tales.start` quickstart succeeds on a 0..0 campaign without rolling characters.
+            GameSession quickSession = new(new ModuleLibrary(
+                _ =>
+                [
+                    ProductContentBundle.OpenContainer(engine.Content, rulesPak),
+                    ProductContentBundle.OpenContainer(engine.Content, artPak),
+                    ProductContentBundle.OpenContainer(engine.Content, campPak),
+                ],
+                domains: BuiltIn));
+            TalesDebugModule debug = new(quickSession, engine, () => { });
+            var quickResult = debug.Start("puzzle-camp", "42");
+            Assert.True(quickResult.Succeeded, quickResult.Message);
+            Assert.Equal(Screen.Play, quickSession.Screen);
+            Assert.Empty(quickSession.Party);
         });
     }
 
@@ -350,7 +397,28 @@ public sealed class NonRpgErgonomicsAndTagsTests
                   "|        |",
                   "+--+--+--+"
                 ],
-                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "actors": [
+                  { "id": "drone", "name": "Maintenance Drone", "at": [2, 0], "sprite": "tiny-art:token", "movement": "script", "tags": ["maintenance"] }
+                ]
+              },
+              {
+                "type": "event",
+                "id": "drone_synced",
+                "kind": "effect",
+                "operations": [
+                  { "op": "set_actor_state", "actor": "drone", "add_tag": "synced", "remove_tag": "maintenance" }
+                ]
+              },
+              {
+                "type": "interaction",
+                "id": "sync_drone",
+                "verb": "sync",
+                "target": { "kind": "actor", "tags": ["maintenance"], "reach": 1 },
+                "operations": [
+                  { "op": "event", "event": "drone_synced" }
+                ],
+                "text": "The maintenance drone chimes and syncs to your suit."
               },
               {
                 "type": "campaign",
@@ -381,9 +449,13 @@ public sealed class NonRpgErgonomicsAndTagsTests
               const hasKey = !!expr("self.tag.keyholder");
               const hasCrew = !!expr("self.tag.crew");
               const keyCount = Number(expr("party_count(self.tag.keyholder)"));
-              say("tags:" + p.tags.join(",") + "|" + sp.tags.join(",") + "|eva=" + hasEva + "|key=" + hasKey + "|crew=" + hasCrew + "|count=" + keyCount);
+              const droneSynced = !!expr("actor_has_tag('drone', 'synced')");
+              const droneMaint = !!expr("actor_has_tag('drone', 'maintenance')");
+              const drone = area_actors().find(a => a.id === "drone")!;
+              const x = Number(read("campaign.x") ?? -1);
+              say("tags:" + p.tags.join(",") + "|" + sp.tags.join(",") + "|eva=" + hasEva + "|key=" + hasKey + "|crew=" + hasCrew + "|count=" + keyCount + "|x=" + x + "|drone=" + drone.tags.join(",") + "|synced=" + droneSynced + "|maint=" + droneMaint);
             }, {
-              description: "Inspect avatar tags.",
+              description: "Inspect avatar and actor tags.",
               costs_time: false,
             });
             """);
@@ -392,7 +464,7 @@ public sealed class NonRpgErgonomicsAndTagsTests
         Assert.True(valCode == 0, $"validate failed:\n{valOut}");
 
         string savePath = Path.Combine(scratch.Root, "solo-save.json");
-        scratch.Write("solo-run1.txt", "status-tags\neast\nbadge\nstatus-tags\n");
+        scratch.Write("solo-run1.txt", "status-tags\neast\nsync drone\nbadge\nstatus-tags\n");
         string script1 = Path.Combine(scratch.Root, "solo-run1.txt");
         (int playCode, string playOut) = RunCli(
             scratch,
@@ -403,8 +475,10 @@ public sealed class NonRpgErgonomicsAndTagsTests
             "--script", script1,
             "--save", savePath);
         Assert.True(playCode == 0, $"tales play failed:\n{playOut}");
-        Assert.True(playOut.Contains("tags:crew,eva_suit|crew,eva_suit|eva=true|key=false|crew=true|count=0"), playOut);
-        Assert.True(playOut.Contains("tags:eva_suit,keyholder|eva_suit,keyholder|eva=true|key=true|crew=false|count=1"), playOut);
+        Assert.True(playOut.Contains("tags:crew,eva_suit|crew,eva_suit|eva=true|key=false|crew=true|count=0|x=0|drone=maintenance|synced=false|maint=true"), playOut);
+        Assert.True(playOut.Contains("The party moves to [1, 0], facing east."), playOut);
+        Assert.True(playOut.Contains("The maintenance drone chimes and syncs to your suit."), playOut);
+        Assert.True(playOut.Contains("tags:eva_suit,keyholder|eva_suit,keyholder|eva=true|key=true|crew=false|count=1|x=1|drone=synced|synced=true|maint=false"), playOut);
 
         scratch.Write("solo-run2.txt", "status-tags\n");
         string script2 = Path.Combine(scratch.Root, "solo-run2.txt");
@@ -416,7 +490,7 @@ public sealed class NonRpgErgonomicsAndTagsTests
             "--load", savePath,
             "--script", script2);
         Assert.True(loadCode == 0, $"tales play --load failed:\n{loadOut}");
-        Assert.True(loadOut.Contains("tags:eva_suit,keyholder|eva_suit,keyholder|eva=true|key=true|crew=false|count=1"), loadOut);
+        Assert.True(loadOut.Contains("tags:eva_suit,keyholder|eva_suit,keyholder|eva=true|key=true|crew=false|count=1|x=1|drone=synced|synced=true|maint=false"), loadOut);
 
         string rulesPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "solo-rules"), scratch);
         string artPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "tiny-art"), scratch);
@@ -621,5 +695,225 @@ public sealed class NonRpgErgonomicsAndTagsTests
             "--script", script2);
         Assert.True(loadCode == 0, $"tales play --load failed:\n{loadOut}");
         Assert.True(loadOut.Contains("rpg:1:2:true:signaled,watchful:Aria=vanguard;Bram=marked,scout_ally"), loadOut);
+    }
+
+    [Fact]
+    public void Review_R11987_1_VisitingActor_ResolvedByEntityPlace_And_SystemicInteraction()
+    {
+        using TempModules scratch = new();
+        WriteMinimalArt(scratch);
+
+        scratch.Manifest("vis-rules", """
+            {
+              "format": 1,
+              "id": "vis-rules",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "Visitor Rules",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+        scratch.Write(Path.Combine("vis-rules", "core.json"), """
+            [
+              { "type": "variable", "id": "hailed", "value_type": "number", "initial": "0" }
+            ]
+            """);
+
+        scratch.Manifest("vis-camp", """
+            {
+              "format": 1,
+              "id": "vis-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Visitor Camp",
+              "requires": [
+                { "id": "vis-rules", "version": ">=0.1.0" },
+                { "id": "tiny-art", "version": ">=0.1.0" }
+              ],
+              "provenance": "Test."
+            }
+            """);
+        scratch.Write(Path.Combine("vis-camp", "world.json"), """
+            [
+              {
+                "type": "area",
+                "id": "area_a",
+                "name": "Home Hall",
+                "map": [
+                  "+--+--+",
+                  "|     |",
+                  "+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "actors": [
+                  {
+                    "id": "courier",
+                    "name": "Herald",
+                    "at": [0, 0],
+                    "sprite": "tiny-art:token",
+                    "movement": "script",
+                    "tags": ["messenger"],
+                    "schedule": [
+                      { "when": "true", "area": "area_b", "at": [1, 0], "movement": "still" }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "area",
+                "id": "area_b",
+                "name": "Visiting Courtyard",
+                "map": [
+                  "+--+--+",
+                  "|     |",
+                  "+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "interaction",
+                "id": "hail_messenger",
+                "verb": "hail",
+                "target": { "kind": "actor", "tags": ["messenger"], "reach": 1 },
+                "operations": [
+                  { "op": "set_var", "key": "vis-rules:hailed", "value": "1" }
+                ],
+                "text": "The visiting herald salutes you."
+              },
+              {
+                "type": "campaign",
+                "id": "vis",
+                "name": "Visiting Actor Proof",
+                "start": { "area": "area_b", "entry": "start" }
+              }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "vis-camp");
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, [], seed: 1));
+        runner.Begin(DeterministicRandom.Shared);
+
+        ResolvedEntity? resolved = StimulusEngine.Resolve(runner, EntityPlace.AreaActor("vis-camp:area_b", "courier"));
+        Assert.NotNull(resolved);
+        Assert.Equal("Herald", resolved!.Name);
+        Assert.Equal(1, resolved.X);
+        Assert.Equal(0, resolved.Y);
+        Assert.Contains("messenger", resolved.Tags);
+
+        IReadOnlyList<PlayFact> hailById = runner.Execute("hail courier", DeterministicRandom.Shared);
+        Assert.Contains(hailById, f => f.Describe().Contains("The visiting herald salutes you.", StringComparison.Ordinal));
+
+        IReadOnlyList<PlayFact> hailByName = runner.Execute("hail Herald", DeterministicRandom.Shared);
+        Assert.Contains(hailByName, f => f.Describe().Contains("The visiting herald salutes you.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Review_R11987_3_PartyFree_ContinuousArea_Search_Pick_Disarm_DoNotCrash()
+    {
+        using TempModules scratch = new();
+        WriteMinimalArt(scratch);
+
+        scratch.Manifest("cont-rules", """
+            {
+              "format": 1,
+              "id": "cont-rules",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "Continuous Rules",
+              "requires": [],
+              "provenance": "Test."
+            }
+            """);
+        scratch.Write(Path.Combine("cont-rules", "core.json"), """
+            [
+              { "type": "check", "id": "always_pass", "name": "Skill Check", "roll": "1d20", "target": "1", "succeeds": "at-least" }
+            ]
+            """);
+
+        scratch.Manifest("cont-camp", """
+            {
+              "format": 1,
+              "id": "cont-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Continuous Camp",
+              "requires": [
+                { "id": "cont-rules", "version": ">=0.1.0" },
+                { "id": "tiny-art", "version": ">=0.1.0" }
+              ],
+              "provenance": "Test."
+            }
+            """);
+        scratch.Write(Path.Combine("cont-camp", "world.json"), """
+            [
+              {
+                "type": "area",
+                "id": "chamber",
+                "name": "Zero-Party Chamber",
+                "continuous": {
+                  "bounds": { "min": [0, 0, -1], "max": [10, 10, 4] }
+                },
+                "entries": {
+                  "start": { "at": [2, 2], "facing": "north", "pos": [2.0, 2.0, 0.0], "yaw": 0.0 }
+                },
+                "interactables": [
+                  {
+                    "id": "hidden_panel",
+                    "name": "Hidden Panel",
+                    "kind": "secret",
+                    "pos": [2.0, 1.0, 0.5],
+                    "radius": 0.5,
+                    "perception": {
+                      "check": "cont-rules:always_pass",
+                      "discover_text": "You spot a hidden panel."
+                    }
+                  },
+                  {
+                    "id": "locked_box",
+                    "name": "Locked Box",
+                    "kind": "chest",
+                    "pos": [2.5, 2.0, 0.5],
+                    "radius": 0.5,
+                    "locked": true,
+                    "lock_check": "cont-rules:always_pass",
+                    "trap": {
+                      "disarm_check": "cont-rules:always_pass",
+                      "text": "A spring snaps!"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "campaign",
+                "id": "cont",
+                "name": "Zero-Party Continuous",
+                "start": { "area": "chamber", "entry": "start" }
+              }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "cont-camp");
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, [], seed: 1));
+        runner.Begin(DeterministicRandom.Shared);
+
+        IReadOnlyList<PlayFact> searchFacts = runner.Execute("search", DeterministicRandom.Shared);
+        Assert.Contains(searchFacts, f => f is TextFact);
+
+        IReadOnlyList<PlayFact> pickFacts = runner.Execute("pick locked_box", DeterministicRandom.Shared);
+        Assert.Contains(pickFacts, f => f is RefusedFact r && r.Reason.Contains("needs a party member", StringComparison.OrdinalIgnoreCase));
+
+        IReadOnlyList<PlayFact> disarmFacts = runner.Execute("disarm locked_box", DeterministicRandom.Shared);
+        Assert.Contains(disarmFacts, f => f is RefusedFact r && r.Reason.Contains("needs a party member", StringComparison.OrdinalIgnoreCase));
     }
 }

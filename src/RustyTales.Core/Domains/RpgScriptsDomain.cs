@@ -995,6 +995,12 @@ public sealed class RpgScriptsDomain : ITalesDomain
         int? actsEvery = json.TryGetProperty("acts_every_turns", out JsonElement aetEl) && aetEl.ValueKind == JsonValueKind.Number
             ? aetEl.GetInt32()
             : null;
-        Refused(campaign.Runner.Actors.SetActorBehaviorState(area, actorId, behaviorState, spriteId, actsEvery, campaign.FactSink));
+        string? addTag = json.TryGetProperty("add_tag", out JsonElement addTagEl) && addTagEl.ValueKind == JsonValueKind.String
+            ? addTagEl.GetString()
+            : null;
+        string? removeTag = json.TryGetProperty("remove_tag", out JsonElement remTagEl) && remTagEl.ValueKind == JsonValueKind.String
+            ? remTagEl.GetString()
+            : null;
+        Refused(campaign.Runner.Actors.SetActorBehaviorState(area, actorId, behaviorState, spriteId, actsEvery, campaign.FactSink, addTag, removeTag));
     }
 }

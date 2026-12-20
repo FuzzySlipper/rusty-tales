@@ -621,11 +621,6 @@ public static class InteractionEngine
     /// </summary>
     public static List<ActiveObjectVerb> VisibleVerbsForObject(CampaignRunner runner, string objectId, IReadOnlySet<string>? existingVerbs = null)
     {
-        if (runner.State.Party.Count == 0)
-        {
-            return [];
-        }
-
         ResolvedEntity? target = StimulusEngine.Resolve(runner, EntityPlace.AreaObject(runner.State.Area.QualifiedId, objectId));
         if (target is null)
         {
@@ -1859,7 +1854,48 @@ public static class InteractionEngine
             }
         }
 
-        // Area actors (exact ID wins immediately; shared names break ties by nearest distance to the party).
+        // Live area actors (including scheduled visitors from other areas; exact ID wins immediately, shared names break ties by nearest distance to the party).
+        {
+            ResolvedEntity? bestActor = null;
+            double bestDistSq = double.MaxValue;
+            foreach (ActiveActor liveActor in runner.Actors.InArea(area))
+            {
+                bool exactId = string.Equals(liveActor.Id, token, StringComparison.OrdinalIgnoreCase);
+                bool exactName = !exactId && string.Equals(liveActor.Name, token, StringComparison.OrdinalIgnoreCase);
+                if (!exactId && !exactName)
+                {
+                    continue;
+                }
+
+                if (StimulusEngine.Resolve(runner, EntityPlace.AreaActor(area.QualifiedId, liveActor.Id)) is not ResolvedEntity actorEntity)
+                {
+                    continue;
+                }
+
+                if (exactId)
+                {
+                    return actorEntity;
+                }
+
+                double ax = (actorEntity.X ?? liveActor.X) + 0.5;
+                double ay = (actorEntity.Y ?? liveActor.Y) + 0.5;
+                double dx = ax - partyX;
+                double dy = ay - partyY;
+                double distSq = (dx * dx) + (dy * dy);
+                if (bestActor is null || distSq < bestDistSq - 1e-6)
+                {
+                    bestActor = actorEntity;
+                    bestDistSq = distSq;
+                }
+            }
+
+            if (bestActor is not null)
+            {
+                return bestActor;
+            }
+        }
+
+        // Fallback to authored actors declared on this area (e.g., off-schedule local actors).
         if (area.Json.TryGetProperty("actors", out JsonElement actors) && actors.ValueKind == JsonValueKind.Array)
         {
             ResolvedEntity? bestActor = null;

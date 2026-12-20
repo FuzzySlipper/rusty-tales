@@ -604,7 +604,7 @@ public static class WorldInteraction
                 continue;
             }
 
-            if (percEl.TryGetProperty("check", out _))
+            if (percEl.TryGetProperty("check", out _) && runner.State.Party.Count > 0)
             {
                 Definition check = runner.Rules.Reference(area, $"{path}.perception.check");
                 (int memberNum, Character actor, CheckResult result) = RollPartyCheck(runner, check, memberIdx: null, dice, facts);
@@ -1049,6 +1049,12 @@ public static class WorldInteraction
             }
 
             Definition disarmCheck = runner.Rules.Reference(area, $"{trapPath}.disarm_check");
+            if (runner.State.Party.Count == 0)
+            {
+                facts.Add(new RefusedFact($"Disarming {target.Name} ({target.Id}) needs a party member to attempt the {disarmCheck.Name} check."));
+                return;
+            }
+
             (_, _, CheckResult disarmResult) = RollPartyCheck(runner, disarmCheck, memberIdx, dice, facts);
             if (disarmResult.Success)
             {
@@ -1080,6 +1086,12 @@ public static class WorldInteraction
             }
 
             Definition lockCheck = runner.Rules.Reference(area, $"$.interactables[{target.AuthoredIndex.Value}].lock_check");
+            if (runner.State.Party.Count == 0)
+            {
+                facts.Add(new RefusedFact($"Picking the lock on {target.Name} ({target.Id}) needs a party member to attempt the {lockCheck.Name} check."));
+                return;
+            }
+
             (_, _, CheckResult pickResult) = RollPartyCheck(runner, lockCheck, memberIdx, dice, facts);
             if (pickResult.Success)
             {

@@ -335,7 +335,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             ? ownerEl.GetString()![8..]
             : null;
 
-        IReadOnlyList<string> effectiveTags = ResolveActorTags(effectiveArea, actor, id);
+        IReadOnlyList<string> effectiveTags = ResolveActorTags(effectiveArea, homeArea, actor, id);
 
         return new ActiveActor(
             id,
@@ -363,11 +363,16 @@ public sealed partial class AreaActors(CampaignRunner runner)
             Tags: effectiveTags);
     }
 
-    private IReadOnlyList<string> ResolveActorTags(Definition area, JsonElement actorJson, string actorId)
+    private IReadOnlyList<string> ResolveActorTags(Definition area, Definition? homeArea, JsonElement actorJson, string actorId)
     {
         if (Places.TagsOf(area, actorId) is HashSet<string> runtimeTags)
         {
             return runtimeTags.Order(StringComparer.Ordinal).ToList();
+        }
+
+        if (homeArea is not null && homeArea != area && Places.TagsOf(homeArea, actorId) is HashSet<string> homeRuntimeTags)
+        {
+            return homeRuntimeTags.Order(StringComparer.Ordinal).ToList();
         }
 
         if (actorJson.TryGetProperty("tags", out JsonElement tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
@@ -396,7 +401,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             {
                 if (string.Equals(actor.GetProperty("id").GetString(), actorId, StringComparison.Ordinal))
                 {
-                    return ResolveActorTags(area, actor, actorId);
+                    return ResolveActorTags(area, area, actor, actorId);
                 }
             }
         }
