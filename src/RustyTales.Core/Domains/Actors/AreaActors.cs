@@ -363,7 +363,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             Tags: effectiveTags);
     }
 
-    private Definition CanonicalTagArea(Definition area, string actorId)
+    private Definition? CanonicalTagArea(Definition area, string actorId)
     {
         if (area.Json.TryGetProperty("actors", out JsonElement localActors) && localActors.ValueKind == JsonValueKind.Array)
         {
@@ -388,21 +388,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             }
         }
 
-        foreach (Definition candidate in runner.Rules.OfType(DefinitionTypes.Area))
-        {
-            if (candidate.Json.TryGetProperty("actors", out JsonElement actors) && actors.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement actor in actors.EnumerateArray())
-                {
-                    if (string.Equals(actor.GetProperty("id").GetString(), actorId, StringComparison.Ordinal))
-                    {
-                        return candidate;
-                    }
-                }
-            }
-        }
-
-        return area;
+        return null;
     }
 
     private IReadOnlyList<string> ResolveActorTags(Definition homeArea, JsonElement actorJson, string actorId)
@@ -427,7 +413,13 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
     internal IReadOnlyList<string> TagsOf(Definition area, string actorId)
     {
-        Definition canonical = CanonicalTagArea(area, actorId);
+        Definition? canonical = CanonicalTagArea(area, actorId);
+        if (canonical is null)
+        {
+            ActiveActor? active = InArea(area).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
+            return active?.Tags ?? [];
+        }
+
         if (Places.TagsOf(canonical, actorId) is HashSet<string> runtimeTags)
         {
             return runtimeTags.Order(StringComparer.Ordinal).ToList();
@@ -444,8 +436,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             }
         }
 
-        ActiveActor? active = InArea(area).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
-        return active?.Tags ?? [];
+        return [];
     }
 
     internal bool HasTag(Definition area, string actorId, string tag) =>
@@ -1624,7 +1615,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
         if (!string.IsNullOrWhiteSpace(addTag) || !string.IsNullOrWhiteSpace(removeTag))
         {
-            Definition tagArea = CanonicalTagArea(area, actorId);
+            Definition tagArea = CanonicalTagArea(area, actorId) ?? area;
             HashSet<string> nextTags = new(TagsOf(tagArea, actorId), StringComparer.Ordinal);
             if (!string.IsNullOrWhiteSpace(addTag))
             {

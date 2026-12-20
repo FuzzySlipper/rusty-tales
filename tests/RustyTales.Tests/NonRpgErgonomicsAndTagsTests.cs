@@ -798,6 +798,13 @@ public sealed class NonRpgErgonomicsAndTagsTests
               op({ op: "apply", do: { op: "set_variable", variable: "vis-rules:visiting", value: "true" } });
               say("sent-back-to-b");
             });
+
+            command("probe-unrelated", () => {
+              const inC = !!expr("actor_has_tag('courier', 'delivered', 'vis-camp:area_c')");
+              const inB = !!expr("actor_has_tag('courier', 'delivered', 'vis-camp:area_b')");
+              const inA = !!expr("actor_has_tag('courier', 'delivered', 'vis-camp:area_a')");
+              say("probe:a=" + inA + ":b=" + inB + ":c=" + inC);
+            }, { costs_time: false });
             """);
         scratch.Write(Path.Combine("vis-camp", "world.json"), """
             [
@@ -829,6 +836,17 @@ public sealed class NonRpgErgonomicsAndTagsTests
                 "type": "area",
                 "id": "area_b",
                 "name": "Visiting Courtyard",
+                "map": [
+                  "+--+--+",
+                  "|     |",
+                  "+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "area",
+                "id": "area_c",
+                "name": "Unrelated Dungeon",
                 "map": [
                   "+--+--+",
                   "|     |",
@@ -911,6 +929,10 @@ public sealed class NonRpgErgonomicsAndTagsTests
         Assert.NotNull(resolvedBackInB);
         Assert.Contains("delivered", resolvedBackInB!.Tags);
         Assert.DoesNotContain("messenger", resolvedBackInB.Tags);
+
+        // R11987-9: Unrelated area_c (where courier is neither declared nor scheduled) MUST return false for actor_has_tag.
+        string probeText = string.Join("\n", reloadedRunner.Execute("probe-unrelated", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("probe:a=true:b=true:c=false", probeText, StringComparison.Ordinal);
     }
 
     [Fact]
