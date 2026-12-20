@@ -55,6 +55,8 @@ internal static class RpgScriptReads
             new("identified", ExprType.Boolean, "Whether this copy is identified."),
             new("cursed", ExprType.Boolean, "Whether this copy is cursed."),
             new("charges", ExprType.Number, "Remaining charges when the item carries charges, or null.", Nullable: true),
+            new("count", ExprType.Number, "Stack count of this copy (1 for non-stackable items)."),
+            new("level", ExprType.Number, "Per-copy numeric level state, or null when not declared.", Nullable: true),
             new("owner", ExprType.Text, "Owner stamp on this copy, or null.", Nullable: true),
             new("is_container", ExprType.Boolean, "True when this copy is an item container whose nested copies can be queried with items_in(\"inside:\" + place)."),
             new("contents_count", ExprType.Number, "Number of nested item copies currently inside this container copy (0 for non-containers)."),
@@ -80,6 +82,8 @@ internal static class RpgScriptReads
             new("identified", ExprType.Boolean, "Whether this copy is identified."),
             new("cursed", ExprType.Boolean, "Whether this copy is cursed."),
             new("charges", ExprType.Number, "Remaining charges when the item carries charges, or null.", Nullable: true),
+            new("count", ExprType.Number, "Stack count of this copy (1 for non-stackable items)."),
+            new("level", ExprType.Number, "Per-copy numeric level state, or null when not declared.", Nullable: true),
             new("owner", ExprType.Text, "Owner stamp on this copy (for example \"party\", \"actor:smith\"), or null.", Nullable: true),
             new("is_container", ExprType.Boolean, "True when this copy is an item container whose nested copies can be queried with items_in(\"inside:\" + place) or items_in(place)."),
             new("contents_count", ExprType.Number, "Number of nested item copies currently inside this container copy (0 for non-containers)."),
@@ -289,7 +293,7 @@ internal static class RpgScriptReads
             ScriptField.RecordOf("item", ItemCopyInfo, "The item copy at that place, or null.", nullable: true),
             (context, args) => QueryItemAt(CampaignContext.Of(context), args)));
 
-        const string itemCopyType = "{ place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }";
+        const string itemCopyType = "{ place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; count: number; level: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }";
         const string fieldSpellType = "{ id: string; name: string; target: string; can_cast: boolean; reason: string | null }";
         string partyType = "{ index: number; id: string; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; pools: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; tags: string[]; spells: string[]; memorised: string[]; memorised_chosen: boolean; prepared: string[]; field_spells: " + fieldSpellType + "[]; equipment: " + itemCopyType + "[]; pack: " + itemCopyType + "[] }[]";
         string packType = "{ shared: boolean; spaces: number; items: " + itemCopyType + "[]; by_member: Record<string, " + itemCopyType + "[]> }";
@@ -723,6 +727,8 @@ internal static class RpgScriptReads
             ["identified"] = copy.Identified,
             ["cursed"] = copy.Cursed,
             ["charges"] = copy.Charges,
+            ["count"] = copy.Count,
+            ["level"] = copy.Level,
             ["owner"] = copy.Owner,
             ["is_container"] = copy.IsContainer,
             ["contents_count"] = copy.Contents.Count(c => c is not null),
@@ -890,6 +896,8 @@ internal static class RpgScriptReads
             ("identified", ScriptArg.Of(copy.Identified)),
             ("cursed", ScriptArg.Of(copy.Cursed)),
             ("charges", copy.Charges is int ch ? ScriptArg.Of(ch) : ScriptArg.Null),
+            ("count", ScriptArg.Of(copy.Count)),
+            ("level", copy.Level is int lvl ? ScriptArg.Of(lvl) : ScriptArg.Null),
             ("owner", copy.Owner is not null ? ScriptArg.Of(copy.Owner) : ScriptArg.Null),
             ("is_container", ScriptArg.Of(copy.IsContainer)),
             ("contents_count", ScriptArg.Of(copy.Contents.Count(c => c is not null))),
@@ -1091,6 +1099,8 @@ internal static class RpgScriptReads
                     ("identified", ScriptArg.Of(copy.Identified)),
                     ("cursed", ScriptArg.Of(copy.Cursed)),
                     ("charges", copy.Charges is int ch ? ScriptArg.Of(ch) : ScriptArg.Null),
+                    ("count", ScriptArg.Of(copy.Count)),
+                    ("level", copy.Level is int lvl ? ScriptArg.Of(lvl) : ScriptArg.Null),
                     ("owner", copy.Owner is not null ? ScriptArg.Of(copy.Owner) : ScriptArg.Null),
                     ("is_container", ScriptArg.Of(copy.IsContainer)),
                     ("contents_count", ScriptArg.Of(copy.Contents.Count(c => c is not null))),

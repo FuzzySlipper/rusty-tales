@@ -467,7 +467,7 @@ public sealed class Shop(CampaignRunner runner)
         facts.Add(Snapshot()!);
     }
 
-    internal void ShopIdentify(int number, List<PlayFact> facts)
+    internal void ShopIdentify(int number, DiceRoller dice, List<PlayFact> facts)
     {
         if (Opened.Open is not Definition shop)
         {
@@ -496,6 +496,28 @@ public sealed class Shop(CampaignRunner runner)
         }
 
         decimal price = CampaignRunner.Located(shop, "$.identify_fraction", () => checked(ItemCost(held.Item) * fractionValue.GetDecimal()));
+        Sdk.ItemIdentifyAnswer? hookAnswer = Rules.Domains.Ask(
+            Sdk.RpgHooks.ItemIdentify,
+            runner.Context(dice, facts),
+            new Sdk.ItemIdentifyQuery(
+                "shop",
+                State.Party[0].Name,
+                State.Party[0].EffectiveId,
+                held.Copy.Item.QualifiedId,
+                held.Place?.Key ?? string.Empty,
+                held.Copy.Identified,
+                held.Copy.Cursed,
+                held.Copy.Charges ?? -1,
+                held.Copy.Count,
+                held.Copy.Level ?? 0,
+                price,
+                held.Copy.State));
+        if (hookAnswer?.Handled == true)
+        {
+            facts.Add(Snapshot()!);
+            return;
+        }
+
         Definition currency = Rules.Reference(held.Item, "$.currency");
         if (!runner.Temple.CanPay(shop, $"Identifying {held.Copy.DisplayName}", currency, price, facts))
         {

@@ -577,9 +577,14 @@ public sealed partial class CombatRunner
             return Refused($"{actor.Name} cannot afford {use.Name}.");
         }
 
-        if (use.Spell is Definition spell && (_setup?.AntiMagic == true || !actor.CanCast(spell)))
+        if ((use.Spell is not null || use.DeviceSpell is not null) && _setup?.AntiMagic == true)
         {
-            return Refused(_setup?.AntiMagic == true ? "Magic fails in an anti-magic zone." : $"{actor.Name} cannot cast {use.Name}.");
+            return Refused("Magic fails in an anti-magic zone.");
+        }
+
+        if (use.Spell is Definition spell && !actor.CanCast(spell))
+        {
+            return Refused($"{actor.Name} cannot cast {use.Name}.");
         }
 
         if (!actor.CanUseItem(use))
@@ -601,6 +606,35 @@ public sealed partial class CombatRunner
             _activeSpell = castSpell;
             _activeSpellPower = chosenPower;
             _activeSpellMaxPower = powerBounds.Max;
+        }
+        else if (use.DeviceSpell is Definition devSpell && use.Item is Definition devItem && devItem.Json.TryGetProperty("device_spell", out JsonElement devEl))
+        {
+            if (_setup?.AntiMagic == true)
+            {
+                return Refused("Magic fails in an anti-magic zone.");
+            }
+
+            CombatItemCopy? combatCopy = use.ItemKey is string itemKey
+                ? actor.Items.FirstOrDefault(i => i.Key == itemKey)
+                : null;
+            int minPower = devEl.TryGetProperty("min_power", out JsonElement minEl) && minEl.ValueKind == JsonValueKind.Number
+                ? Math.Max(1, minEl.GetInt32())
+                : 1;
+            int defaultPower = devEl.TryGetProperty("power", out JsonElement powEl) && powEl.ValueKind == JsonValueKind.Number
+                ? Math.Max(1, powEl.GetInt32())
+                : (combatCopy?.Copy.Level is int lvl && lvl >= 1 ? lvl : minPower);
+            int maxPower = devEl.TryGetProperty("max_power", out JsonElement maxEl) && maxEl.ValueKind == JsonValueKind.Number
+                ? Math.Max(minPower, maxEl.GetInt32())
+                : Math.Max(defaultPower, minPower);
+            int chosenPower = command.Power ?? defaultPower;
+            if (chosenPower < minPower || chosenPower > maxPower)
+            {
+                return Refused($"{use.Name} can only invoke {devSpell.Name} at power {minPower}–{maxPower} (requested {chosenPower}).");
+            }
+
+            _activeSpell = devSpell;
+            _activeSpellPower = chosenPower;
+            _activeSpellMaxPower = maxPower;
         }
 
         try
@@ -669,9 +703,14 @@ public sealed partial class CombatRunner
             return Refused($"{actor.Name} cannot afford {use.Name}.");
         }
 
-        if (use.Spell is Definition spell && (_setup?.AntiMagic == true || !actor.CanCast(spell)))
+        if ((use.Spell is not null || use.DeviceSpell is not null) && _setup?.AntiMagic == true)
         {
-            return Refused(_setup?.AntiMagic == true ? "Magic fails in an anti-magic zone." : $"{actor.Name} cannot cast {use.Name}.");
+            return Refused("Magic fails in an anti-magic zone.");
+        }
+
+        if (use.Spell is Definition spell && !actor.CanCast(spell))
+        {
+            return Refused($"{actor.Name} cannot cast {use.Name}.");
         }
 
         if (!actor.CanUseItem(use))

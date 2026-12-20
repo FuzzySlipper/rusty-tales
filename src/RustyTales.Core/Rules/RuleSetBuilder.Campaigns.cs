@@ -2385,22 +2385,47 @@ public sealed partial class RuleSetBuilder
         }
         bool hasUse = definition.Json.TryGetProperty("use", out JsonElement use);
         bool hasCombatUse = definition.Json.TryGetProperty("combat_use", out JsonElement combatUse);
+        bool hasDeviceSpell = definition.Json.TryGetProperty("device_spell", out _);
+        bool isRechargeable = Characters.ItemProperties.IsRechargeable(definition);
 
-        if (!hasUse && !hasCombatUse)
+        if (!hasUse && !hasCombatUse && !hasDeviceSpell)
         {
-            if (definition.Json.TryGetProperty("charges", out _) && !HasMatchingSpendChargeInteraction(definition))
+            if (definition.Json.TryGetProperty("charges", out _) && !isRechargeable && !HasMatchingSpendChargeInteraction(definition))
             {
-                Error(definition, "item.charges", "$.charges", "charges only applies to items with \"use\", \"combat_use\", or a matching \"spend_charge\" interaction.");
+                Error(definition, "item.charges", "$.charges", "charges only applies to items with \"use\", \"combat_use\", \"device_spell\", \"rechargeable\", or a matching \"spend_charge\" interaction.");
             }
 
             if (definition.Json.TryGetProperty("decay_chance", out _))
             {
-                Error(definition, "item.decay-chance", "$.decay_chance", "decay_chance only applies to items with \"use\" or \"combat_use\".");
+                Error(definition, "item.decay-chance", "$.decay_chance", "decay_chance only applies to items with \"use\", \"combat_use\", or \"device_spell\".");
             }
 
             if (definition.Json.TryGetProperty("decay_to", out _))
             {
-                Error(definition, "item.decay-to", "$.decay_to", "decay_to only applies to items with \"use\" or \"combat_use\".");
+                Error(definition, "item.decay-to", "$.decay_to", "decay_to only applies to items with \"use\", \"combat_use\", or \"device_spell\".");
+            }
+        }
+
+        if (definition.Json.TryGetProperty("max_charges", out JsonElement maxChargesEl) && maxChargesEl.ValueKind == JsonValueKind.Number && maxChargesEl.GetInt32() < 1)
+        {
+            Error(definition, "item.max-charges", "$.max_charges", "max_charges must be at least 1.");
+        }
+
+        if (definition.Json.TryGetProperty("max_stack", out JsonElement maxStackEl) && maxStackEl.ValueKind == JsonValueKind.Number && maxStackEl.GetInt32() < 1)
+        {
+            Error(definition, "item.max-stack", "$.max_stack", "max_stack must be at least 1.");
+        }
+
+        if (definition.Json.TryGetProperty("initial_count", out JsonElement initCountEl) && initCountEl.ValueKind == JsonValueKind.Number)
+        {
+            int initCount = initCountEl.GetInt32();
+            if (initCount < 1)
+            {
+                Error(definition, "item.initial-count", "$.initial_count", "initial_count must be at least 1.");
+            }
+            else if (Characters.ItemProperties.MaxStack(definition) is int maxStack && initCount > maxStack)
+            {
+                Error(definition, "item.initial-count", "$.initial_count", $"initial_count ({initCount}) cannot exceed max_stack ({maxStack}).");
             }
         }
 

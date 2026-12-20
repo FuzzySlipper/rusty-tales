@@ -184,8 +184,8 @@ public sealed record ItemCopy
     /// <summary>Raw combined weight of every item stored inside this container (recursively).</summary>
     public decimal ContentsWeight => Contents.OfType<ItemCopy>().Sum(child => child.TotalWeight);
 
-    /// <summary>Total carried weight of this copy: its own item weight plus <see cref="ContainerWeightMultiplier"/> × <see cref="ContentsWeight"/>.</summary>
-    public decimal TotalWeight => Creature.WeightOf(Item) + (Contents.Count == 0 ? 0m : ContainerWeightMultiplier * ContentsWeight);
+    /// <summary>Total carried weight of this copy: unit weight × <see cref="Count"/> plus <see cref="ContainerWeightMultiplier"/> × <see cref="ContentsWeight"/>.</summary>
+    public decimal TotalWeight => Creature.WeightOf(Item) * Count + (Contents.Count == 0 ? 0m : ContainerWeightMultiplier * ContentsWeight);
 
     /// <summary>Enumerates this copy followed recursively by every item copy stored inside its container slots.</summary>
     public IEnumerable<ItemCopy> AllCopiesRecursive()
@@ -283,6 +283,12 @@ public sealed record ItemCopy
     /// <summary>Charges left, or null when the item doesn't count charges.</summary>
     public int? Charges => _state.TryGetValue(ItemStates.Charges, out Value value) ? (int)decimal.Truncate(value.Number) : null;
 
+    /// <summary>Stack/ammo count for stackable copies (1 when not stackable).</summary>
+    public int Count => _state.TryGetValue(ItemStates.Count, out Value value) ? Math.Max(1, (int)decimal.Truncate(value.Number)) : 1;
+
+    /// <summary>Optional per-copy level/tier/overloaded numeric parameter carried by this copy, or null when not declared.</summary>
+    public int? Level => _state.TryGetValue(ItemStates.Level, out Value value) ? (int)decimal.Truncate(value.Number) : null;
+
     /// <summary>The copy with <paramref name="key"/> set to <paramref name="value"/>; unchanged when the item doesn't carry the key.</summary>
     public ItemCopy With(string key, Value value)
     {
@@ -300,6 +306,10 @@ public sealed record ItemCopy
     public ItemCopy WithCursed(bool cursed) => With(ItemStates.Cursed, Value.Of(cursed));
 
     public ItemCopy WithCharges(int charges) => With(ItemStates.Charges, Value.Of(charges));
+
+    public ItemCopy WithCount(int count) => With(ItemStates.Count, Value.Of(Math.Max(1, count)));
+
+    public ItemCopy WithLevel(int level) => With(ItemStates.Level, Value.Of(level));
 
     /// <summary>A copy in its item's start state, unidentified when <paramref name="identified"/> is false and the item has an unknown_name.</summary>
     public static ItemCopy Default(Definition item, bool identified = true)
@@ -434,12 +444,20 @@ public static class ItemStates
     /// <summary>Number, carried by an item with charges; starts at them.</summary>
     public const string Charges = "charges";
 
+    /// <summary>Number, carried by a stackable item (stackable: true or max_stack > 1); starts at initial_count or 1.</summary>
+    public const string Count = "count";
+
+    /// <summary>Number, carried by an item declaring level (overloaded per-copy level/power/tier/ammo semantics); starts at level.</summary>
+    public const string Level = "level";
+
     /// <summary>The built-in keys and their types.</summary>
     public static IReadOnlyDictionary<string, ExprType> BuiltIn { get; } = new Dictionary<string, ExprType>(StringComparer.Ordinal)
     {
         [Identified] = ExprType.Boolean,
         [Cursed] = ExprType.Boolean,
         [Charges] = ExprType.Number,
+        [Count] = ExprType.Number,
+        [Level] = ExprType.Number,
     };
 
     /// <summary>The keys copies of <paramref name="item"/> carry and their start values: the built-ins it has, then its declared state.</summary>
@@ -465,6 +483,20 @@ public static class ItemStates
         if (ItemProperties.InitialCharges(item) is int charges)
         {
             start[Charges] = Value.Of(charges);
+        }
+        else if (ItemProperties.IsRechargeable(item))
+        {
+            start[Charges] = Value.Of(ItemProperties.MaxCharges(item) ?? 0);
+        }
+
+        if (ItemProperties.IsStackable(item))
+        {
+            start[Count] = Value.Of(ItemProperties.InitialCount(item));
+        }
+
+        if (ItemProperties.InitialLevel(item) is int level)
+        {
+            start[Level] = Value.Of(level);
         }
 
         return start;
@@ -678,6 +710,8 @@ public static class ItemProperties
             "owner" => Value.Of(copy.Owner ?? "none"),
             "weight" => Value.Of(copy.Item.Json.GetProperty("weight").GetDecimal()),
             "cost" => Value.Of(copy.Item.Json.GetProperty("cost").GetDecimal()),
+            "count" => Value.Of(copy.Count),
+            "level" => Value.Of(copy.Level ?? 0),
             _ => Value.Of(""),
         };
     }
@@ -711,6 +745,98 @@ public static class ItemProperties
             ? value.GetInt32()
             : null;
 
+    public static bool IsStackable(Definition item) =>
+        (item.Json.TryGetProperty("stackable", out JsonElement st) && st.ValueKind == JsonValueKind.True)
+        || (item.Json.TryGetProperty("max_stack", out JsonElement ms) && ms.ValueKind == JsonValueKind.Number && ms.GetInt32() > 1)
+        || (item.Json.TryGetProperty("initial_count", out JsonElement ic) && ic.ValueKind == JsonValueKind.Number && ic.GetInt32() > 1);
+
+    public static int? MaxStack(Definition item) =>
+        item.Json.TryGetProperty("max_stack", out JsonElement ms) && ms.ValueKind == JsonValueKind.Number && ms.GetInt32() >= 1
+            ? ms.GetInt32()
+            : null;
+
+    public static int InitialCount(Definition item) =>
+        item.Json.TryGetProperty("initial_count", out JsonElement ic) && ic.ValueKind == JsonValueKind.Number && ic.GetInt32() >= 1
+            ? ic.GetInt32()
+            : 1;
+
+    public static int? InitialLevel(Definition item) =>
+        item.Json.TryGetProperty("level", out JsonElement lvl) && lvl.ValueKind == JsonValueKind.Number
+            ? lvl.GetInt32()
+            : null;
+
+    public static bool IsRechargeable(Definition item) =>
+        item.Json.TryGetProperty("rechargeable", out JsonElement r) && r.ValueKind == JsonValueKind.True;
+
+    public static int? MaxCharges(Definition item) =>
+        item.Json.TryGetProperty("max_charges", out JsonElement mc) && mc.ValueKind == JsonValueKind.Number && mc.GetInt32() >= 1
+            ? mc.GetInt32()
+            : InitialCharges(item);
+
+    /// <summary>True when two stackable copies are compatible to merge into one stack.</summary>
+    public static bool CanMerge(ItemCopy target, ItemCopy source)
+    {
+        if (target.Item != source.Item
+            || !target.Carries(ItemStates.Count)
+            || !source.Carries(ItemStates.Count)
+            || target.Contents.Count > 0
+            || source.Contents.Count > 0
+            || !string.Equals(target.Owner, source.Owner, StringComparison.Ordinal)
+            || target.Conditions.Count != source.Conditions.Count
+            || (target.InscribedSpells is null) != (source.InscribedSpells is null))
+        {
+            return false;
+        }
+
+        foreach ((string key, Value val) in target.State)
+        {
+            if (key == ItemStates.Count)
+            {
+                continue;
+            }
+
+            if (!source.State.TryGetValue(key, out Value otherVal) || otherVal != val)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Merges <paramref name="source"/> into <paramref name="target"/> respecting <c>max_stack</c>; returns merged target and optional unmerged remainder.</summary>
+    public static (ItemCopy MergedTarget, ItemCopy? Remainder) Merge(ItemCopy target, ItemCopy source)
+    {
+        int total = checked(target.Count + source.Count);
+        int? cap = MaxStack(target.Item);
+        if (cap is int max && total > max)
+        {
+            int overflow = total - max;
+            return (target.WithCount(max), source.WithCount(overflow));
+        }
+
+        return (target.WithCount(total), null);
+    }
+
+    /// <summary>Splits <paramref name="takeCount"/> units off a stackable copy into a new copy with identical state/owner/conditions.</summary>
+    public static (ItemCopy Kept, ItemCopy SplitOff) Split(ItemCopy source, int takeCount)
+    {
+        if (!source.Carries(ItemStates.Count))
+        {
+            throw new InvalidOperationException($"{source.Item.Name} is not stackable.");
+        }
+
+        if (takeCount < 1 || takeCount >= source.Count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(takeCount), $"Split count must be between 1 and {source.Count - 1}.");
+        }
+
+        ItemCopy kept = source.WithCount(source.Count - takeCount);
+        Dictionary<string, Value> splitState = new(source.State, StringComparer.Ordinal) { [ItemStates.Count] = Value.Of(takeCount) };
+        ItemCopy splitOff = new(source.Item, splitState, source.Contents, source.Owner, source.Conditions, source.InscribedSpells);
+        return (kept, splitOff);
+    }
+
     public static decimal? DecayChance(Definition item) =>
         item.Json.TryGetProperty("decay_chance", out JsonElement value) && value.ValueKind == JsonValueKind.Number
             ? value.GetDecimal()
@@ -719,8 +845,47 @@ public static class ItemProperties
     public static Definition? DecayTo(RuleSet rules, Definition item) =>
         rules.TryReference(item, "$.decay_to");
 
+    /// <summary>Spell cast by an item's <c>device_spell</c> declaration, or null.</summary>
+    public static Definition? DeviceSpell(RuleSet rules, Definition item) =>
+        rules.TryReference(item, "$.device_spell.spell");
+
+    /// <summary>Number of item charges consumed per device spell cast (defaults to 1).</summary>
+    public static int DeviceSpellChargesPerCast(Definition item) =>
+        item.Json.TryGetProperty("device_spell", out JsonElement dev)
+        && dev.TryGetProperty("charges_per_cast", out JsonElement cpc)
+        && cpc.ValueKind == JsonValueKind.Number
+        && cpc.GetInt32() >= 0
+            ? cpc.GetInt32()
+            : 1;
+
+    /// <summary>True when <paramref name="item"/>'s <c>device_spell</c> permits casting in <paramref name="context"/>.</summary>
+    public static bool DeviceSpellAllowsContext(Definition item, string context)
+    {
+        if (!item.Json.TryGetProperty("device_spell", out JsonElement dev) || dev.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        if (!dev.TryGetProperty("contexts", out JsonElement contexts) || contexts.ValueKind != JsonValueKind.Array || contexts.GetArrayLength() == 0)
+        {
+            return true;
+        }
+
+        foreach (JsonElement entry in contexts.EnumerateArray())
+        {
+            if (entry.ValueKind == JsonValueKind.String
+                && string.Equals(entry.GetString(), context, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static bool HasCombatUse(Definition item) =>
-        item.Json.TryGetProperty("combat_use", out JsonElement value) && value.ValueKind == JsonValueKind.Object;
+        (item.Json.TryGetProperty("combat_use", out JsonElement value) && value.ValueKind == JsonValueKind.Object)
+        || DeviceSpellAllowsContext(item, "combat");
 
     /// <summary>
     /// Whether <paramref name="copy"/> matches the plain default state for its
@@ -736,14 +901,29 @@ public static class ItemProperties
     public static (ItemCopy? Remaining, Definition? DecayedTo) ConsumeOneUse(
         RuleSet rules,
         ItemCopy copy,
-        DiceRoller dice)
+        DiceRoller dice,
+        int chargesToSpend = 1)
     {
         int? charges = copy.Charges;
         bool depleted = false;
         if (charges is int current)
         {
-            charges = current - 1;
-            depleted = charges <= 0;
+            int spend = Math.Max(0, chargesToSpend);
+            charges = Math.Max(0, current - spend);
+            if (charges <= 0)
+            {
+                if (IsRechargeable(copy.Item) && DecayChance(copy.Item) is null && DecayTo(rules, copy.Item) is null)
+                {
+                    return (copy.WithCharges(0), null);
+                }
+
+                depleted = true;
+            }
+        }
+
+        if (charges is null && copy.Carries(ItemStates.Count) && copy.Count > 1 && DecayChance(copy.Item) is null)
+        {
+            return (copy.WithCount(copy.Count - 1), null);
         }
 
         decimal? decayChance = DecayChance(copy.Item);

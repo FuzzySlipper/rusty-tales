@@ -94,7 +94,7 @@ public sealed class ItemStateTests
             """);
         ModuleSet brokenSet = Load(modules, expectClean: false);
         ModuleDiagnostic undeclared = Assert.Single(brokenSet.Diagnostics, problem => problem.Message.Contains("'ammo' is not item state", StringComparison.Ordinal));
-        Assert.Contains("identified, cursed, charges, fuel, lit", undeclared.Message, StringComparison.Ordinal);
+        Assert.Contains("identified, cursed, charges, count, level, fuel, lit", undeclared.Message, StringComparison.Ordinal);
 
         // A declared key read as the wrong type is a type error.
         modules.Write("rules/broken.json", """

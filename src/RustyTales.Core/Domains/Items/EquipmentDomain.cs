@@ -1,18 +1,83 @@
+using System.Text.Json;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Domains;
 
 /// <summary>
-/// The party's items in hand: equip, unequip, move between places, discard
-/// and identify, over <see cref="Equipment"/>, and use, over
+/// The party's items in hand: equip, unequip, move between places, split/merge stacks,
+/// discard, identify, recharge, over <see cref="Equipment"/>, and use, over
 /// <see cref="ItemUse"/>. What a character wears is saved with the character.
 /// </summary>
 public sealed class EquipmentDomain : ITalesDomain
 {
     public string Id => "equipment";
 
-    public string Description => "Equipping, moving, discarding, identifying and using the party's items.";
+    public string Description => "Equipping, moving, splitting, merging, discarding, identifying, recharging, and using the party's items.";
+
+    /// <summary><c>{ "op": "use_item", "member": "Ada", "item": "rules:wand", "power": 3, "context": "field" }</c>.</summary>
+    public static DefinitionType UseItemOp { get; } = new(
+        "use_item",
+        "Uses a carried or equipped item copy in a given context (invoking item.use, device_spell, or declarative use).",
+        [
+            new("member", new TextKind(), true, "Acting party member token (1-based index, display name, or stable character ID)."),
+            new("item", new TextKind(), true, "Item ID, pack cell, or canonical EntityPlace handle."),
+            new("target", new TextKind(), false, "Optional target member token or target argument."),
+            new("power", new NumberKind(), false, "Optional positive cast power level (for device_spell or item.use hooks)."),
+            new("context", new TextKind(), false, "Optional context name (default \"field\"; e.g. \"field\", \"menu\", \"npc\", \"combat\", or custom)."),
+            new("allow_equipped", new BooleanKind(), false, "When true, allows targeting an equipped item by ID."),
+        ],
+        """{ "op": "use_item", "member": "Ada", "item": "rules:wand_fire", "target": "2", "power": 3, "context": "field" }""");
+
+    /// <summary><c>{ "op": "split_item", "place": "pack:0:0", "count": 5 }</c>.</summary>
+    public static DefinitionType SplitItemOp { get; } = new(
+        "split_item",
+        "Splits a count off a stackable item copy in a pack into a free cell in the same pack.",
+        [
+            new("place", new TextKind(), true, "Pack cell or canonical EntityPlace handle of the stackable copy."),
+            new("count", new NumberKind(), true, "Number of units to split off (1 .. copy.count - 1)."),
+        ],
+        """{ "op": "split_item", "place": "pack:-1:0", "count": 5 }""");
+
+    /// <summary><c>{ "op": "merge_items", "from": "pack:-1:1", "to": "pack:-1:0" }</c>.</summary>
+    public static DefinitionType MergeItemsOp { get; } = new(
+        "merge_items",
+        "Merges a stackable item copy into a compatible copy in another pack cell, respecting max_stack.",
+        [
+            new("from", new TextKind(), true, "Source pack cell or EntityPlace handle."),
+            new("to", new TextKind(), true, "Destination pack cell or EntityPlace handle."),
+        ],
+        """{ "op": "merge_items", "from": "pack:-1:1", "to": "pack:-1:0" }""");
+
+    /// <summary><c>{ "op": "identify_item", "member": "Ada", "place": "pack:-1:0", "context": "field" }</c>.</summary>
+    public static DefinitionType IdentifyItemOp { get; } = new(
+        "identify_item",
+        "Attempts to identify an item copy (asking item.identify unless force is true, then running the default identify check or marking identified when forced).",
+        [
+            new("member", new TextKind(), true, "Acting party member token (1-based index, name, or stable character ID)."),
+            new("place", new TextKind(), false, "Optional pack cell, slot, or EntityPlace handle (defaults to first unidentified carried item)."),
+            new("context", new TextKind(), false, "Optional identify context (default \"script\")."),
+            new("force", new BooleanKind(), false, "When true, bypasses item.identify and class checks and marks the copy identified directly."),
+        ],
+        """{ "op": "identify_item", "member": "Ada", "place": "pack:-1:0", "force": true }""");
+
+    /// <summary><c>{ "op": "recharge_item", "member": "Ada", "place": "pack:-1:0", "add": 3 }</c>.</summary>
+    public static DefinitionType RechargeItemOp { get; } = new(
+        "recharge_item",
+        "Recharges (or destroys when destroy is true) a charged item copy, asking item.recharge unless force is true.",
+        [
+            new("member", new TextKind(), true, "Acting party member token (1-based index, name, or stable character ID)."),
+            new("place", new TextKind(), true, "Pack cell, slot, or EntityPlace handle of the item copy."),
+            new("add", new NumberKind(), false, "Optional charges to add (omitted fills to max_charges)."),
+            new("context", new TextKind(), false, "Optional recharge context (default \"script\")."),
+            new("destroy", new BooleanKind(), false, "When true (and not intercepted by item.recharge), destroys the item copy."),
+            new("force", new BooleanKind(), false, "When true, bypasses item.recharge and applies the recharge or destruction directly."),
+        ],
+        """{ "op": "recharge_item", "member": "Ada", "place": "pack:-1:0", "add": 4, "force": true }""");
 
     public void Register(DomainRegistration domain)
     {
@@ -20,12 +85,20 @@ public sealed class EquipmentDomain : ITalesDomain
         domain.Command(new EquipCommand(equip: true));
         domain.Command(new EquipCommand(equip: false));
         domain.Command(new MoveCommand());
+        domain.Command(new SplitCommand());
+        domain.Command(new MergeCommand());
         domain.Command(new StowCommand());
         domain.Command(new UnpackCommand());
         domain.Command(new ContentsCommand());
         domain.Command(new DiscardCommand());
         domain.Command(new IdentifyCommand());
+        domain.Command(new RechargeCommand());
         domain.Command(new UseCommand());
+        domain.ScriptOperation(new ScriptOperation(UseItemOp, ApplyUseItemOp));
+        domain.ScriptOperation(new ScriptOperation(SplitItemOp, ApplySplitItemOp));
+        domain.ScriptOperation(new ScriptOperation(MergeItemsOp, ApplyMergeItemsOp));
+        domain.ScriptOperation(new ScriptOperation(IdentifyItemOp, ApplyIdentifyItemOp));
+        domain.ScriptOperation(new ScriptOperation(RechargeItemOp, ApplyRechargeItemOp));
         domain.Fact("equipped", "A member puts on an item copy.");
         domain.Fact("unequipped", "A member takes off an item copy.");
         domain.Fact("stowed", "An item moved to another pack cell or slot.");
@@ -57,6 +130,200 @@ public sealed class EquipmentDomain : ITalesDomain
             campaign.Runner.Upkeep.AdvanceStep(context.Dice, campaign.FactSink);
             return campaign.Campaign.Ended ? MovementOutcome.Stop : MovementOutcome.Continue;
         }));
+    }
+
+    private static int ResolveRequiredMember(CampaignContext campaign, JsonElement json, string opName)
+    {
+        if (!json.TryGetProperty("member", out JsonElement memberEl) || memberEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(memberEl.GetString()))
+        {
+            throw new ScriptValueException($"{opName} needs member, as text");
+        }
+
+        string token = memberEl.GetString()!.Trim();
+        if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, token, out int member))
+        {
+            throw new ScriptRefusedException($"{opName}: unknown party member '{token}'");
+        }
+
+        return member;
+    }
+
+    private static string RequireText(JsonElement json, string field, string opName) =>
+        json.TryGetProperty(field, out JsonElement value) && value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString())
+            ? value.GetString()!.Trim()
+            : throw new ScriptValueException($"{opName} needs {field}, as non-empty text");
+
+    private static void ApplyUseItemOp(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        int member = ResolveRequiredMember(campaign, json, "use_item");
+        string item = RequireText(json, "item", "use_item");
+        string? rawTarget = json.TryGetProperty("target", out JsonElement targetEl) && targetEl.ValueKind == JsonValueKind.String
+            ? targetEl.GetString()
+            : null;
+        int? targetMember = !string.IsNullOrWhiteSpace(rawTarget) && CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, rawTarget.Trim(), out int tm)
+            ? tm
+            : null;
+        int? power = json.TryGetProperty("power", out JsonElement powEl) && powEl.ValueKind == JsonValueKind.Number
+            ? powEl.GetInt32()
+            : null;
+        string useContext = json.TryGetProperty("context", out JsonElement ctxEl) && ctxEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(ctxEl.GetString())
+            ? ctxEl.GetString()!.Trim()
+            : "field";
+        bool allowEquipped = json.TryGetProperty("allow_equipped", out JsonElement aeEl) && aeEl.ValueKind == JsonValueKind.True;
+        campaign.Runner.ItemUse.Use(member, item, targetMember, campaign.Dice, campaign.FactSink, allowEquipped, power, useContext, rawTarget);
+    }
+
+    private static void ApplySplitItemOp(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string place = RequireText(json, "place", "split_item");
+        if (!json.TryGetProperty("count", out JsonElement countEl) || countEl.ValueKind != JsonValueKind.Number)
+        {
+            throw new ScriptValueException("split_item needs count, as a number");
+        }
+
+        campaign.Runner.Equipment.Split(place, countEl.GetInt32(), campaign.FactSink);
+    }
+
+    private static void ApplyMergeItemsOp(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string from = RequireText(json, "from", "merge_items");
+        string to = RequireText(json, "to", "merge_items");
+        campaign.Runner.Equipment.Merge(from, to, campaign.FactSink);
+    }
+
+    private static void ApplyIdentifyItemOp(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        int member = ResolveRequiredMember(campaign, json, "identify_item");
+        string? place = json.TryGetProperty("place", out JsonElement placeEl) && placeEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(placeEl.GetString())
+            ? placeEl.GetString()!.Trim()
+            : null;
+        string idContext = json.TryGetProperty("context", out JsonElement ctxEl) && ctxEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(ctxEl.GetString())
+            ? ctxEl.GetString()!.Trim()
+            : "script";
+        bool force = json.TryGetProperty("force", out JsonElement forceEl) && forceEl.ValueKind == JsonValueKind.True;
+        campaign.Runner.Equipment.Identify(member, place, campaign.Dice, campaign.FactSink, idContext, force);
+    }
+
+    private static void ApplyRechargeItemOp(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        int member = ResolveRequiredMember(campaign, json, "recharge_item");
+        string place = RequireText(json, "place", "recharge_item");
+        int? add = json.TryGetProperty("add", out JsonElement addEl) && addEl.ValueKind == JsonValueKind.Number
+            ? addEl.GetInt32()
+            : null;
+        string rcContext = json.TryGetProperty("context", out JsonElement ctxEl) && ctxEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(ctxEl.GetString())
+            ? ctxEl.GetString()!.Trim()
+            : "script";
+        bool destroy = json.TryGetProperty("destroy", out JsonElement destroyEl) && destroyEl.ValueKind == JsonValueKind.True;
+        bool force = json.TryGetProperty("force", out JsonElement forceEl) && forceEl.ValueKind == JsonValueKind.True;
+        campaign.Runner.Equipment.Recharge(member, place, add, rcContext, destroy, force, campaign.Dice, campaign.FactSink);
+    }
+
+    private sealed class SplitCommand : Command<(string Place, int Count)>
+    {
+        public override string Verb => "split";
+
+        public override IReadOnlyList<string> Syntax => ["split <place> <count>"];
+
+        public override string Description => "Splits a count off a stackable item copy in a pack into a free cell.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string Place, int Count) payload)
+        {
+            payload = default;
+            if (words.Count != 3 || !int.TryParse(words[2], out int count))
+            {
+                return false;
+            }
+
+            payload = (words[1], count);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (string Place, int Count) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Equipment.Split(payload.Place, payload.Count, campaign.FactSink);
+        }
+    }
+
+    private sealed class MergeCommand : Command<(string From, string To)>
+    {
+        public override string Verb => "merge";
+
+        public override IReadOnlyList<string> Syntax => ["merge <from> <to>"];
+
+        public override string Description => "Merges a stackable item copy into a compatible copy in another pack cell.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string From, string To) payload)
+        {
+            payload = default;
+            if (words.Count != 3)
+            {
+                return false;
+            }
+
+            payload = (words[1], words[2]);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (string From, string To) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Equipment.Merge(payload.From, payload.To, campaign.FactSink);
+        }
+    }
+
+    private sealed class RechargeCommand : Command<(int Member, string Place, int? Add, string Context)>
+    {
+        public override string Verb => "recharge";
+
+        public override bool Extensible => true;
+
+        public override IReadOnlyList<string> Syntax => ["recharge <member> <place> [add] [--context <ctx>]"];
+
+        public override string Description => "Recharges a charged item copy (invoking item.recharge hooks when registered).";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Place, int? Add, string Context) payload)
+        {
+            payload = default;
+            if (words.Count < 3 || !CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int member))
+            {
+                return false;
+            }
+
+            string place = words[2];
+            int? add = null;
+            string ctx = "field";
+            for (int i = 3; i < words.Count; i++)
+            {
+                if (words[i].Equals("--context", StringComparison.OrdinalIgnoreCase) && i + 1 < words.Count)
+                {
+                    ctx = words[++i];
+                }
+                else if (add is null && int.TryParse(words[i], out int parsedAdd))
+                {
+                    add = parsedAdd;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+
+            payload = (member, place, add, ctx);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (int Member, string Place, int? Add, string Context) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Equipment.Recharge(payload.Member, payload.Place, payload.Add, payload.Context, destroy: false, force: false, context.Dice, campaign.FactSink);
+        }
     }
 
     private sealed class EquipCommand(bool equip) : Command<(int Member, string Item)>
@@ -254,39 +521,57 @@ public sealed class EquipmentDomain : ITalesDomain
         }
     }
 
-    private sealed class IdentifyCommand : Command<(int Member, string? Place)>
+    private sealed class IdentifyCommand : Command<(int Member, string? Place, string Context)>
     {
         public override string Verb => "identify";
 
         public override bool Extensible => true;
 
-        public override IReadOnlyList<string> Syntax => ["identify <member>", "identify <member> <place>"];
+        public override IReadOnlyList<string> Syntax => ["identify <member> [--context <ctx>]", "identify <member> <place> [--context <ctx>]"];
 
         public override string Description => "The member tries to identify an unidentified item they carry, or the one at a place. In an open shop, identify <n> pays the shop instead.";
 
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string? Place) payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string? Place, string Context) payload)
         {
             payload = default;
             CampaignContext campaign = CampaignContext.Of(context);
             if ((campaign.Rules.Domains.OpenGate(context.State) is ({ } gate, _) && gate.Verbs.Contains(Verb))
-                || words.Count is not (2 or 3)
+                || words.Count < 2
                 || !CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, words[1], out int member))
             {
                 return false;
             }
 
-            payload = (member, words.Count == 3 ? words[2] : null);
+            string? place = null;
+            string ctx = "field";
+            for (int i = 2; i < words.Count; i++)
+            {
+                if (words[i].Equals("--context", StringComparison.OrdinalIgnoreCase) && i + 1 < words.Count)
+                {
+                    ctx = words[++i];
+                }
+                else if (place is null)
+                {
+                    place = words[i];
+                }
+                else
+                {
+                    return false;
+                }
+            }
+
+            payload = (member, place, ctx);
             return true;
         }
 
-        public override void Run(DomainContext context, (int Member, string? Place) payload)
+        public override void Run(DomainContext context, (int Member, string? Place, string Context) payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            campaign.Runner.Equipment.Identify(payload.Member, payload.Place, context.Dice, campaign.FactSink);
+            campaign.Runner.Equipment.Identify(payload.Member, payload.Place, context.Dice, campaign.FactSink, payload.Context);
         }
     }
 
-    private sealed class UseCommand : Command<(int Member, string Item, int? Target)>
+    private sealed class UseCommand : Command<(int Member, string Item, int? Target, string? TargetToken, int? Power, string Context)>
     {
         private static readonly string[] Aims = ["on", "with", "at"];
 
@@ -294,40 +579,63 @@ public sealed class EquipmentDomain : ITalesDomain
 
         public override bool Extensible => true;
 
-        public override IReadOnlyList<string> Syntax => ["use <member> <item>", "use <member> <item> <member>"];
+        public override IReadOnlyList<string> Syntax => ["use <member> <item> [--power <n>] [--context <ctx>]", "use <member> <item> <member> [--power <n>] [--context <ctx>]"];
 
-        public override string Description => "The member uses a carried item, on themselves or on another member. use <item> on <target> uses it on something in the world instead.";
+        public override string Description => "The member uses a carried or device item, on themselves or on another member. use <item> on <target> uses it on something in the world instead.";
 
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Item, int? Target) payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Item, int? Target, string? TargetToken, int? Power, string Context) payload)
         {
             payload = default;
             IReadOnlyList<Characters.Character> party = CampaignContext.Of(context).Campaign.Party;
             if (words.Skip(1).Any(word => Aims.Contains(word, StringComparer.OrdinalIgnoreCase))
-                || words.Count is not (3 or 4)
+                || words.Count < 3
                 || !CampaignRunner.TryResolveMemberToken(party, words[1], out int member))
             {
                 return false;
             }
 
-            if (words.Count == 3)
+            string item = words[2];
+            int? target = null;
+            string? targetToken = null;
+            int? power = null;
+            string ctx = "field";
+            for (int i = 3; i < words.Count; i++)
             {
-                payload = (member, words[2], null);
-                return true;
+                if (words[i].Equals("--power", StringComparison.OrdinalIgnoreCase) && i + 1 < words.Count && int.TryParse(words[i + 1], out int parsedPower))
+                {
+                    power = parsedPower;
+                    i++;
+                }
+                else if (words[i].Equals("--context", StringComparison.OrdinalIgnoreCase) && i + 1 < words.Count)
+                {
+                    ctx = words[++i];
+                }
+                else if (target is null && targetToken is null)
+                {
+                    if (CampaignRunner.TryResolveMemberToken(party, words[i], out int resolvedTarget))
+                    {
+                        target = resolvedTarget;
+                        targetToken = words[i];
+                    }
+                    else
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    return false;
+                }
             }
 
-            if (!CampaignRunner.TryResolveMemberToken(party, words[3], out int target))
-            {
-                return false;
-            }
-
-            payload = (member, words[2], target);
+            payload = (member, item, target, targetToken, power, ctx);
             return true;
         }
 
-        public override void Run(DomainContext context, (int Member, string Item, int? Target) payload)
+        public override void Run(DomainContext context, (int Member, string Item, int? Target, string? TargetToken, int? Power, string Context) payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            campaign.Runner.ItemUse.Use(payload.Member, payload.Item, payload.Target, context.Dice, campaign.FactSink);
+            campaign.Runner.ItemUse.Use(payload.Member, payload.Item, payload.Target, context.Dice, campaign.FactSink, requestedPower: payload.Power, context: payload.Context, targetToken: payload.TargetToken);
         }
     }
 }

@@ -933,6 +933,8 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                     "kind" => Value.Of(item.Json.GetProperty("kind").GetString()!),
                     "owner" => Value.Of(copy.Owner ?? "none"),
                     "weight" => Value.Of(item.Json.GetProperty("weight").GetDecimal()),
+                    "count" => Value.Of(copy.Count),
+                    "level" => Value.Of(copy.Level ?? 0),
                     _ => Value.Of(item.Json.GetProperty("cost").GetDecimal()),
                 };
             }

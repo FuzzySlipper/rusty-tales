@@ -746,6 +746,121 @@ public static class RpgHooks
         answer => new RecipesListAnswer(answer?.Text),
         answerMayBeNull: true);
 
+    /// <summary>Asked when an item copy is used in any context (field, combat, menu, npc, or custom).</summary>
+    public static HookPoint<ItemUseQuery, ItemUseAnswer> ItemUse { get; } = new(
+        "item.use",
+        "Asked when a character uses a carried or equipped item copy in any context (\"field\", \"combat\", \"menu\", \"npc\", or custom). Return true to handle the item use in TypeScript (skipping default device_spell / use / combat_use), or false/null/undefined to fall through.",
+        [
+            new("context", ExprType.Text, "Use context name (\"field\", \"combat\", \"menu\", \"npc\", or custom)."),
+            new("actor", ExprType.Text, "Display name of the character using the item."),
+            new("actor_id", ExprType.Text, "Stable character or combatant ID of the user."),
+            new("target", ExprType.Text, "Target member name/ID/token, or \"\" when untargeted."),
+            new("item", ExprType.Text, "Qualified item definition ID (module:id).", "item"),
+            new("place", ExprType.Text, "Canonical item copy place handle (or combat item key)."),
+            new("charges", ExprType.Number, "Remaining charges on this copy (-1 when untracked)."),
+            new("count", ExprType.Number, "Stack count on this copy (1 when not stackable)."),
+            new("level", ExprType.Number, "Per-copy item level (0 when not declared)."),
+            new("identified", ExprType.Boolean, "True when this copy is identified."),
+            new("cursed", ExprType.Boolean, "True when this copy is cursed."),
+            new("power", ExprType.Number, "Requested power level (0 when unspecified)."),
+            ScriptField.ScalarMap("state", "All per-copy state values on this item copy."),
+        ],
+        query =>
+        [
+            ("context", ScriptArg.Of(query.Context)),
+            ("actor", ScriptArg.Of(query.Actor)),
+            ("actor_id", ScriptArg.Of(query.ActorId)),
+            ("target", ScriptArg.Of(query.Target)),
+            ("item", ScriptArg.Of(query.Item)),
+            ("place", ScriptArg.Of(query.Place)),
+            ("charges", ScriptArg.Of(query.Charges)),
+            ("count", ScriptArg.Of(query.Count)),
+            ("level", ScriptArg.Of(query.Level)),
+            ("identified", ScriptArg.Of(query.Identified)),
+            ("cursed", ScriptArg.Of(query.Cursed)),
+            ("power", ScriptArg.Of(query.Power)),
+            ("state", ScriptArg.Map(query.State)),
+        ],
+        ExprType.Boolean,
+        answer => new ItemUseAnswer(answer?.Boolean),
+        answerMayBeNull: true,
+        nullPasses: true,
+        falsePasses: true);
+
+    /// <summary>Asked when an item copy is identified via command, shop, or script op.</summary>
+    public static HookPoint<ItemIdentifyQuery, ItemIdentifyAnswer> ItemIdentify { get; } = new(
+        "item.identify",
+        "Asked when identifying an item copy in any context (\"field\", \"shop\", \"spell\", \"script\", or custom). Return true if the script handled the attempt (succeeded, failed, or triggered side effects), or false/null/undefined to run the default identify flow.",
+        [
+            new("context", ExprType.Text, "Identify context (\"field\", \"shop\", \"spell\", \"script\", or custom)."),
+            new("actor", ExprType.Text, "Display name of the acting party member (or \"\" when none)."),
+            new("actor_id", ExprType.Text, "Stable character ID of the acting party member (or \"\" when none)."),
+            new("item", ExprType.Text, "Qualified item definition ID (module:id).", "item"),
+            new("place", ExprType.Text, "Canonical item copy place handle."),
+            new("identified", ExprType.Boolean, "Whether the copy is currently identified."),
+            new("cursed", ExprType.Boolean, "Whether the copy is cursed."),
+            new("charges", ExprType.Number, "Remaining charges (-1 when untracked)."),
+            new("count", ExprType.Number, "Stack count."),
+            new("level", ExprType.Number, "Per-copy item level (0 when not declared)."),
+            new("cost", ExprType.Number, "Listed service cost (0 for non-shop identify)."),
+            ScriptField.ScalarMap("state", "All per-copy state values on this item copy."),
+        ],
+        query =>
+        [
+            ("context", ScriptArg.Of(query.Context)),
+            ("actor", ScriptArg.Of(query.Actor)),
+            ("actor_id", ScriptArg.Of(query.ActorId)),
+            ("item", ScriptArg.Of(query.Item)),
+            ("place", ScriptArg.Of(query.Place)),
+            ("identified", ScriptArg.Of(query.Identified)),
+            ("cursed", ScriptArg.Of(query.Cursed)),
+            ("charges", ScriptArg.Of(query.Charges)),
+            ("count", ScriptArg.Of(query.Count)),
+            ("level", ScriptArg.Of(query.Level)),
+            ("cost", ScriptArg.Of(query.Cost)),
+            ("state", ScriptArg.Map(query.State)),
+        ],
+        ExprType.Boolean,
+        answer => new ItemIdentifyAnswer(answer?.Boolean),
+        answerMayBeNull: true,
+        nullPasses: true,
+        falsePasses: true);
+
+    /// <summary>Asked when recharging an item copy via command or script op.</summary>
+    public static HookPoint<ItemRechargeQuery, ItemRechargeAnswer> ItemRecharge { get; } = new(
+        "item.recharge",
+        "Asked when recharging a charged item copy in any context (\"field\", \"shop\", \"spell\", \"script\", or custom). Return true if the script handled the recharge attempt (including failure or destroying the item), or false/null/undefined to run the default recharge.",
+        [
+            new("context", ExprType.Text, "Recharge context (\"field\", \"shop\", \"spell\", \"script\", or custom)."),
+            new("actor", ExprType.Text, "Display name of the acting party member."),
+            new("actor_id", ExprType.Text, "Stable character ID of the acting party member."),
+            new("item", ExprType.Text, "Qualified item definition ID (module:id).", "item"),
+            new("place", ExprType.Text, "Canonical item copy place handle."),
+            new("charges", ExprType.Number, "Current charges (-1 when untracked)."),
+            new("max_charges", ExprType.Number, "Maximum charges from max_charges or initial charges (-1 when untracked)."),
+            new("level", ExprType.Number, "Per-copy item level (0 when not declared)."),
+            new("add", ExprType.Number, "Requested charges to add (0 when unspecified / fill to max)."),
+            ScriptField.ScalarMap("state", "All per-copy state values on this item copy."),
+        ],
+        query =>
+        [
+            ("context", ScriptArg.Of(query.Context)),
+            ("actor", ScriptArg.Of(query.Actor)),
+            ("actor_id", ScriptArg.Of(query.ActorId)),
+            ("item", ScriptArg.Of(query.Item)),
+            ("place", ScriptArg.Of(query.Place)),
+            ("charges", ScriptArg.Of(query.Charges)),
+            ("max_charges", ScriptArg.Of(query.MaxCharges)),
+            ("level", ScriptArg.Of(query.Level)),
+            ("add", ScriptArg.Of(query.Add)),
+            ("state", ScriptArg.Map(query.State)),
+        ],
+        ExprType.Boolean,
+        answer => new ItemRechargeAnswer(answer?.Boolean),
+        answerMayBeNull: true,
+        nullPasses: true,
+        falsePasses: true);
+
     private static IReadOnlyList<ScriptField> RuleQuery(ScriptField own) =>
     [
         new("behavior", ExprType.Text, "The combat behavior (module:id).", "combat-behavior"),
@@ -1048,3 +1163,56 @@ public sealed record RecipesListQuery(string Area);
 
 /// <summary>Answer from <see cref="RpgHooks.RecipesList"/> (<c>null</c> falls back to default empty text).</summary>
 public sealed record RecipesListAnswer(string? Text);
+
+/// <summary>Asked when a character uses an item copy in any context.</summary>
+public sealed record ItemUseQuery(
+    string Context,
+    string Actor,
+    string ActorId,
+    string Target,
+    string Item,
+    string Place,
+    int Charges,
+    int Count,
+    int Level,
+    bool Identified,
+    bool Cursed,
+    int Power,
+    IReadOnlyDictionary<string, Value> State);
+
+/// <summary>True when a script handled the item use; false/null falls through.</summary>
+public sealed record ItemUseAnswer(bool? Handled);
+
+/// <summary>Asked when identifying an item copy.</summary>
+public sealed record ItemIdentifyQuery(
+    string Context,
+    string Actor,
+    string ActorId,
+    string Item,
+    string Place,
+    bool Identified,
+    bool Cursed,
+    int Charges,
+    int Count,
+    int Level,
+    decimal Cost,
+    IReadOnlyDictionary<string, Value> State);
+
+/// <summary>True when a script handled the identify attempt; false/null falls through.</summary>
+public sealed record ItemIdentifyAnswer(bool? Handled);
+
+/// <summary>Asked when recharging an item copy.</summary>
+public sealed record ItemRechargeQuery(
+    string Context,
+    string Actor,
+    string ActorId,
+    string Item,
+    string Place,
+    int Charges,
+    int MaxCharges,
+    int Level,
+    int Add,
+    IReadOnlyDictionary<string, Value> State);
+
+/// <summary>True when a script handled the recharge attempt; false/null falls through.</summary>
+public sealed record ItemRechargeAnswer(bool? Handled);

@@ -275,6 +275,9 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.EventPoint(RpgHooks.DialogueTopicAsked);
         domain.EventPoint(RpgHooks.VoxelSupportLost);
         domain.HookPoint(RpgHooks.RecipesList);
+        domain.HookPoint(RpgHooks.ItemUse);
+        domain.HookPoint(RpgHooks.ItemIdentify);
+        domain.HookPoint(RpgHooks.ItemRecharge);
         domain.DefinitionType(Operations);
         domain.ScriptOperation(new ScriptOperation(SetVariable, ApplySetVariable));
         domain.ScriptOperation(new ScriptOperation(RunOperationsOp, (context, json) =>

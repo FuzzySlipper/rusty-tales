@@ -757,6 +757,11 @@ public sealed partial class CombatRunner
 
             IReadOnlyDictionary<string, decimal>? spellCosts = null;
             bool spellUnavailable = !actor.CanUseItem(use);
+            if (!spellUnavailable && use.DeviceSpell is not null && _setup?.AntiMagic == true)
+            {
+                spellUnavailable = true;
+            }
+
             if (!spellUnavailable && use.Spell is Definition spell)
             {
                 spellUnavailable = (_setup?.AntiMagic == true) || !actor.CanCast(spell);
@@ -942,7 +947,39 @@ public sealed partial class CombatRunner
             PayUse(actor, use, committedSpellCosts);
         }
 
-        if (use.Spell is Definition castSpell)
+        if (use.Item is Definition usedItem && _hookContext is not null)
+        {
+            CombatItemCopy? combatCopy = use.ItemKey is string itemKey
+                ? actor.Items.FirstOrDefault(i => i.Key == itemKey)
+                : null;
+            ItemCopy? itemStateCopy = combatCopy?.Copy ?? use.ItemCopy;
+            List<RustyTales.Kernel.Facts.PlayFact> hookFacts = [];
+            Sdk.DomainContext hookCtx = _hookContext(hookFacts);
+            Sdk.ItemUseAnswer? itemUseAnswer = _rules.Domains.Ask(
+                Sdk.RpgHooks.ItemUse,
+                hookCtx,
+                new Sdk.ItemUseQuery(
+                    "combat",
+                    actor.DisplayName,
+                    actor.Character?.EffectiveId ?? actor.Id,
+                    targets.FirstOrDefault()?.Id ?? string.Empty,
+                    usedItem.QualifiedId,
+                    use.ItemKey ?? string.Empty,
+                    itemStateCopy?.Charges ?? -1,
+                    itemStateCopy?.Count ?? 1,
+                    itemStateCopy?.Level ?? 0,
+                    itemStateCopy?.Identified ?? true,
+                    itemStateCopy?.Cursed ?? false,
+                    _activeSpellPower,
+                    itemStateCopy?.State ?? new Dictionary<string, Value>(StringComparer.Ordinal)));
+            if (itemUseAnswer?.Handled == true)
+            {
+                return;
+            }
+        }
+
+        Definition? effectiveSpell = use.Spell ?? use.DeviceSpell;
+        if (effectiveSpell is Definition castSpell)
         {
             int castPower = _activeSpell == castSpell ? _activeSpellPower : 1;
             int castMaxPower = _activeSpell == castSpell ? _activeSpellMaxPower : 1;
@@ -1016,7 +1053,10 @@ public sealed partial class CombatRunner
     {
         if (use.ItemKey is string key)
         {
-            ConsumeCombatItem(actor, key);
+            int chargesToSpend = use.Item is not null && use.DeviceSpell is not null
+                ? ItemProperties.DeviceSpellChargesPerCast(use.Item)
+                : 1;
+            ConsumeCombatItem(actor, key, chargesToSpend);
         }
 
         if (use.Spell is not Definition cast)
@@ -1037,7 +1077,7 @@ public sealed partial class CombatRunner
         }
     }
 
-    private void ConsumeCombatItem(Combatant actor, string key)
+    private void ConsumeCombatItem(Combatant actor, string key, int chargesToSpend = 1)
     {
         CombatItemCopy? copy = actor.Items.FirstOrDefault(item => item.Key == key);
         if (copy is null || copy.Consumed)
@@ -1048,7 +1088,7 @@ public sealed partial class CombatRunner
         Definition original = copy.Item;
         bool trackedUses = copy.Charges is not null || ItemProperties.DecayChance(original) is not null;
         int before = _dice.Rolls.Count;
-        (ItemCopy? remaining, Definition? decayedTo) = ItemProperties.ConsumeOneUse(_rules, copy.ToItemCopy(), _dice);
+        (ItemCopy? remaining, Definition? decayedTo) = ItemProperties.ConsumeOneUse(_rules, copy.ToItemCopy(), _dice, chargesToSpend);
         if (remaining is null)
         {
             copy.Copy = copy.Copy.WithCharges(0);

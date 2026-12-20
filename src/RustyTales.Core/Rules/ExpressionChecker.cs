@@ -272,10 +272,10 @@ internal sealed class ExpressionChecker(
             return path.Name switch
             {
                 "id" or "name" or "kind" or "owner" => ExprType.Text,
-                "weight" or "cost" => ExprType.Number,
+                "weight" or "cost" or "count" or "level" => ExprType.Number,
                 "tag" => throw new ExpressionException("Read an item's tags as item.tag.<tag>.", path.Column),
                 "state" => throw new ExpressionException("Read a copy's state as item.state.<key>.", path.Column),
-                _ => throw new ExpressionException($"'item.{path.Name}' is not something an item gives. Read item.id, item.name, item.kind, item.owner, item.weight, item.cost, item.tag.<tag> or item.state.<key>.", path.Column),
+                _ => throw new ExpressionException($"'item.{path.Name}' is not something an item gives. Read item.id, item.name, item.kind, item.owner, item.weight, item.cost, item.count, item.level, item.tag.<tag> or item.state.<key>.", path.Column),
             };
         }
 

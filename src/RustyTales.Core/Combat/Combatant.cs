@@ -23,7 +23,8 @@ public sealed record UseOption(
     string? ItemKey = null,
     Definition? Item = null,
     IReadOnlyDictionary<string, ParameterSource>? ParameterSources = null,
-    ItemCopy? ItemCopy = null);
+    ItemCopy? ItemCopy = null,
+    Definition? DeviceSpell = null);
 
 /// <summary>One carried or equipped item copy tracked through a combat for charges, consumption and decay.</summary>
 public sealed class CombatItemCopy
@@ -216,10 +217,13 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         }
 
         CombatItemCopy? copy = Items.FirstOrDefault(item => item.Key == use.ItemKey);
+        int needed = use.Item is not null && use.DeviceSpell is not null
+            ? ItemProperties.DeviceSpellChargesPerCast(use.Item)
+            : 1;
         return copy is not null
             && !copy.Consumed
             && copy.Item == use.Item
-            && (copy.Charges is null || copy.Charges > 0);
+            && (copy.Charges is null || copy.Charges >= needed);
     }
 
     /// <summary>Remaining charges for an item-backed use, or null when not charge-tracked.</summary>
@@ -487,25 +491,47 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
 
     internal static List<UseOption> ReadItemCombatUse(RuleSet rules, Definition item, string? itemKey, string displayName)
     {
-        JsonElement combatUse = item.Json.GetProperty("combat_use");
-        if (combatUse.TryGetProperty("spell", out _))
+        if (item.Json.TryGetProperty("combat_use", out JsonElement combatUse) && combatUse.ValueKind == JsonValueKind.Object)
         {
-            Definition spell = rules.Reference(item, "$.combat_use.spell");
-            return ReadUse(rules, spell, spell.Json.GetProperty("effect"), "$.effect", [])
-                .Select(use => use with { Name = displayName, Spell = null, ItemKey = itemKey, Item = item })
+            if (combatUse.TryGetProperty("spell", out _))
+            {
+                Definition spell = rules.Reference(item, "$.combat_use.spell");
+                return ReadUse(rules, spell, spell.Json.GetProperty("effect"), "$.effect", [])
+                    .Select(use => use with { Name = displayName, Spell = null, ItemKey = itemKey, Item = item })
+                    .ToList();
+            }
+
+            JsonElement action = combatUse.GetProperty("action");
+            bool hasName = action.TryGetProperty("name", out _);
+            return ReadUse(rules, item, action, "$.combat_use.action", [])
+                .Select(use => use with
+                {
+                    Name = hasName ? use.Name : displayName,
+                    ItemKey = itemKey,
+                    Item = item,
+                })
                 .ToList();
         }
 
-        JsonElement action = combatUse.GetProperty("action");
-        bool hasName = action.TryGetProperty("name", out _);
-        return ReadUse(rules, item, action, "$.combat_use.action", [])
-            .Select(use => use with
-            {
-                Name = hasName ? use.Name : displayName,
-                ItemKey = itemKey,
-                Item = item,
-            })
-            .ToList();
+        if (ItemProperties.DeviceSpellAllowsContext(item, "combat")
+            && ItemProperties.DeviceSpell(rules, item) is Definition devSpell
+            && devSpell.Json.TryGetProperty("effect", out JsonElement devEffect))
+        {
+            bool ignoreCosts = !item.Json.GetProperty("device_spell").TryGetProperty("ignore_costs", out JsonElement icEl)
+                || icEl.ValueKind != JsonValueKind.False;
+            return ReadUse(rules, devSpell, devEffect, "$.effect", [])
+                .Select(use => use with
+                {
+                    Name = displayName,
+                    Spell = ignoreCosts ? null : devSpell,
+                    DeviceSpell = devSpell,
+                    ItemKey = itemKey,
+                    Item = item,
+                })
+                .ToList();
+        }
+
+        return [];
     }
 
     /// <summary>A monster as a combatant: its track maxima rolled, every track at its start, and its spells before its actions.</summary>

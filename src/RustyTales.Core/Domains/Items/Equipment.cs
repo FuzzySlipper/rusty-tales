@@ -464,12 +464,116 @@ public sealed class Equipment(CampaignRunner runner)
     private void MarkSystemicClockDirty() =>
         State.Domains.Find(Domains.Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
 
-    /// <summary>Uses a class's authored <c>identify</c> check to identify an unidentified carried or worn item.</summary>
-    internal void Identify(int member, string? placeText, DiceRoller dice, List<PlayFact> facts)
+    /// <summary>Uses <see cref="Sdk.RpgHooks.ItemIdentify"/> or a class's authored <c>identify</c> check to identify an unidentified carried or worn item.</summary>
+    internal bool Identify(
+        int member,
+        string? placeText,
+        DiceRoller dice,
+        List<PlayFact> facts,
+        string context = "field",
+        bool force = false)
     {
         if (!TryPartyMember(member, "identify", out Character character, facts))
         {
-            return;
+            return false;
+        }
+
+        string normalizedContext = string.IsNullOrWhiteSpace(context) ? "field" : context.Trim().ToLowerInvariant();
+        ItemCopy? copy = null;
+        Action<ItemCopy>? replace = null;
+        string canonicalPlace = string.Empty;
+        if (placeText is not null)
+        {
+            if (Conditions.EntityPlace.TryParse(placeText, out Conditions.EntityPlace? parsedEntity)
+                && parsedEntity is not null
+                && Conditions.ItemPlaceResolver.TryResolve(runner, parsedEntity) is Conditions.ResolvedItemPlace resolvedEntity)
+            {
+                copy = resolvedEntity.Copy;
+                replace = resolvedEntity.Replace;
+                canonicalPlace = resolvedEntity.Place.Key;
+            }
+            else
+            {
+                if (ParsePlace(placeText, facts) is not ItemPlace place)
+                {
+                    return false;
+                }
+
+                if (place is CellPlace { Cell: null } || place is WornPlace { Slot: null, Position: < 0 } || CopyAt(place) is not ItemCopy foundCopy)
+                {
+                    facts.Add(new RefusedFact($"There is nothing at {placeText} to identify; name a cell (pack/3, 2/pack/3), a slot (2/armour) or a worn item (2/worn/1)."));
+                    return false;
+                }
+
+                copy = foundCopy;
+                if (place is CellPlace cellPlace)
+                {
+                    int cellIndex = cellPlace.Cell!.Value;
+                    replace = updated => cellPlace.Pack.Put(cellIndex, updated);
+                    int packOwner = ReferenceEquals(cellPlace.Pack, State.Inventory)
+                        ? -1
+                        : State.Party.FindIndex(m => ReferenceEquals(m.Pack, cellPlace.Pack));
+                    canonicalPlace = Conditions.EntityPlace.PackItem(packOwner, cellIndex).Key;
+                }
+                else
+                {
+                    WornPlace wornPlace = (WornPlace)place;
+                    int equipIndex = EquipmentIndex(wornPlace);
+                    replace = updated => wornPlace.Character.Equipment.SetCopy(equipIndex, updated);
+                    canonicalPlace = Conditions.ItemPlaceResolver.EnumerateEquipment(Rules, wornPlace.Character, wornPlace.Member - 1)
+                        .FirstOrDefault(e => e.EquipmentIndex == equipIndex)?.Place.Key ?? placeText;
+                }
+            }
+
+            if (copy.Identified)
+            {
+                facts.Add(new RefusedFact($"{copy.DisplayName} is already identified."));
+                return false;
+            }
+        }
+        else
+        {
+            Held? held = runner.Items.Holdings().FirstOrDefault(entry => !entry.Copy.Identified);
+            if (held is null)
+            {
+                facts.Add(new RefusedFact("there are no unidentified items to identify."));
+                return false;
+            }
+
+            copy = held.Copy;
+            replace = held.Replace;
+            canonicalPlace = held.Place?.Key ?? string.Empty;
+        }
+
+        if (!force)
+        {
+            Sdk.ItemIdentifyAnswer? hookAnswer = Rules.Domains.Ask(
+                Sdk.RpgHooks.ItemIdentify,
+                runner.Context(dice, facts),
+                new Sdk.ItemIdentifyQuery(
+                    normalizedContext,
+                    character.Name,
+                    character.EffectiveId,
+                    copy.Item.QualifiedId,
+                    canonicalPlace,
+                    copy.Identified,
+                    copy.Cursed,
+                    copy.Charges ?? -1,
+                    copy.Count,
+                    copy.Level ?? 0,
+                    0m,
+                    copy.State));
+            if (hookAnswer?.Handled == true)
+            {
+                return true;
+            }
+        }
+
+        if (force)
+        {
+            replace(copy.WithIdentified(true));
+            facts.Add(new ItemIdentifiedFact(character.Name, copy.Item, ItemProperties.UnknownName(copy.Item)));
+            return true;
         }
 
         Creature creature = character.ToCreature();
@@ -486,54 +590,7 @@ public sealed class Equipment(CampaignRunner runner)
         if (check is null)
         {
             facts.Add(new RefusedFact($"{character.Name} has no class with an identify check."));
-            return;
-        }
-
-        ItemCopy? copy = null;
-        Action<ItemCopy>? replace = null;
-        if (placeText is not null)
-        {
-            if (ParsePlace(placeText, facts) is not ItemPlace place)
-            {
-                return;
-            }
-
-            if (place is CellPlace { Cell: null } || place is WornPlace { Slot: null, Position: < 0 } || CopyAt(place) is not ItemCopy foundCopy)
-            {
-                facts.Add(new RefusedFact($"There is nothing at {placeText} to identify; name a cell (pack/3, 2/pack/3), a slot (2/armour) or a worn item (2/worn/1)."));
-                return;
-            }
-
-            if (foundCopy.Identified)
-            {
-                facts.Add(new RefusedFact($"{foundCopy.DisplayName} is already identified."));
-                return;
-            }
-
-            copy = foundCopy;
-            if (place is CellPlace cellPlace)
-            {
-                int cellIndex = cellPlace.Cell!.Value;
-                replace = updated => cellPlace.Pack.Put(cellIndex, updated);
-            }
-            else
-            {
-                WornPlace wornPlace = (WornPlace)place;
-                int equipIndex = EquipmentIndex(wornPlace);
-                replace = updated => wornPlace.Character.Equipment.SetCopy(equipIndex, updated);
-            }
-        }
-        else
-        {
-            Held? held = runner.Items.Holdings().FirstOrDefault(entry => !entry.Copy.Identified);
-            if (held is null)
-            {
-                facts.Add(new RefusedFact("there are no unidentified items to identify."));
-                return;
-            }
-
-            copy = held.Copy;
-            replace = held.Replace;
+            return false;
         }
 
         Evaluator evaluator = new(Rules, dice);
@@ -547,11 +604,284 @@ public sealed class Equipment(CampaignRunner runner)
         {
             runner.PartyStatus.RecordSkillPractice(character, skill.GetString()!, result.Success, dice, facts);
         }
+
         if (result.Success)
         {
             replace(copy.WithIdentified(true));
             facts.Add(new ItemIdentifiedFact(character.Name, copy.Item, ItemProperties.UnknownName(copy.Item)));
         }
+
+        return true;
+    }
+
+    /// <summary>Splits <paramref name="takeCount"/> units from a stackable item copy into a free cell in the same pack.</summary>
+    internal bool Split(string placeText, int takeCount, List<PlayFact> facts)
+    {
+        Pack? pack;
+        int cellIndex;
+        string label;
+        ItemCopy copy;
+        if (Conditions.EntityPlace.TryParse(placeText, out Conditions.EntityPlace? parsedEntity)
+            && parsedEntity is { Kind: Conditions.EntityPlaceKind.PackItem, ContainerPath.Count: 0 }
+            && Conditions.ItemPlaceResolver.TryResolve(runner, parsedEntity) is Conditions.ResolvedItemPlace resolved)
+        {
+            pack = parsedEntity.MemberIndex == -1
+                ? State.Inventory
+                : (parsedEntity.MemberIndex >= 0 && parsedEntity.MemberIndex < State.Party.Count ? State.Party[parsedEntity.MemberIndex].Pack : null);
+            if (pack is null)
+            {
+                facts.Add(new RefusedFact($"There is nothing at '{placeText}'."));
+                return false;
+            }
+
+            cellIndex = parsedEntity.Index;
+            label = resolved.HolderLabel;
+            copy = resolved.Copy;
+        }
+        else
+        {
+            if (ParsePlace(placeText, facts) is not ItemPlace place)
+            {
+                return false;
+            }
+
+            if (place is not CellPlace cellPlace || cellPlace.Cell is not int cell || cellPlace.Pack.CopyAt(cell) is not ItemCopy found)
+            {
+                facts.Add(new RefusedFact($"'{placeText}' must name an occupied pack cell to split."));
+                return false;
+            }
+
+            pack = cellPlace.Pack;
+            cellIndex = cell;
+            label = cellPlace.Label;
+            copy = found;
+        }
+
+        if (!copy.Carries(ItemStates.Count))
+        {
+            facts.Add(new RefusedFact($"{copy.DisplayName} is not stackable."));
+            return false;
+        }
+
+        if (takeCount < 1 || takeCount >= copy.Count)
+        {
+            facts.Add(new RefusedFact($"Cannot split {takeCount} from {copy.DisplayName} (count {copy.Count}); choose 1 to {Math.Max(1, copy.Count - 1)}."));
+            return false;
+        }
+
+        int freeCell = pack.FreeCell(runner.Packs.Spaces);
+        if (freeCell < 0)
+        {
+            facts.Add(new RefusedFact($"{Capital(label)} is full ({runner.Packs.Spaces} spaces); free a space before splitting."));
+            return false;
+        }
+
+        (ItemCopy kept, ItemCopy splitOff) = ItemProperties.Split(copy, takeCount);
+        pack.Put(cellIndex, kept);
+        pack.Put(freeCell, splitOff);
+        MarkSystemicClockDirty();
+        facts.Add(new StowedFact(splitOff.Item, label, splitOff.DisplayName));
+        return true;
+    }
+
+    /// <summary>Merges a stackable item copy at <paramref name="fromText"/> into a compatible copy at <paramref name="toText"/>.</summary>
+    internal bool Merge(string fromText, string toText, List<PlayFact> facts)
+    {
+        if (!TryResolvePackCell(fromText, facts, out Pack? fromPack, out int fromCell, out ItemCopy? srcCopy, out _)
+            || !TryResolvePackCell(toText, facts, out Pack? toPack, out int toCell, out ItemCopy? dstCopy, out string dstLabel))
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(fromPack, toPack) && fromCell == toCell)
+        {
+            facts.Add(new RefusedFact("Source and destination must be different pack cells to merge."));
+            return false;
+        }
+
+        if (!ItemProperties.CanMerge(dstCopy!, srcCopy!))
+        {
+            facts.Add(new RefusedFact($"Cannot merge {srcCopy!.DisplayName} into {dstCopy!.DisplayName}: copies must be the same stackable item with matching state."));
+            return false;
+        }
+
+        (ItemCopy merged, ItemCopy? remainder) = ItemProperties.Merge(dstCopy!, srcCopy!);
+        if (!ReferenceEquals(fromPack, toPack))
+        {
+            int transferredCount = merged.Count - dstCopy!.Count;
+            decimal addedWeight = Creature.WeightOf(merged.Item) * transferredCount;
+            Character? dstOwner = OwnerOfPack(toPack!);
+            if (addedWeight > 0m && runner.Packs.WeightRefusal(runner, dstOwner, addedWeight) is string overweight)
+            {
+                facts.Add(new RefusedFact(overweight));
+                return false;
+            }
+        }
+
+        toPack!.Put(toCell, merged);
+        fromPack!.Put(fromCell, remainder);
+        MarkSystemicClockDirty();
+        facts.Add(new StowedFact(merged.Item, dstLabel, merged.DisplayName));
+        return true;
+    }
+
+    private bool TryResolvePackCell(string placeText, List<PlayFact> facts, out Pack? pack, out int cellIndex, out ItemCopy? copy, out string label)
+    {
+        pack = null;
+        cellIndex = -1;
+        copy = null;
+        label = string.Empty;
+        if (Conditions.EntityPlace.TryParse(placeText, out Conditions.EntityPlace? parsedEntity)
+            && parsedEntity is { Kind: Conditions.EntityPlaceKind.PackItem, ContainerPath.Count: 0 }
+            && Conditions.ItemPlaceResolver.TryResolve(runner, parsedEntity) is Conditions.ResolvedItemPlace resolved)
+        {
+            pack = parsedEntity.MemberIndex == -1
+                ? State.Inventory
+                : (parsedEntity.MemberIndex >= 0 && parsedEntity.MemberIndex < State.Party.Count ? State.Party[parsedEntity.MemberIndex].Pack : null);
+            if (pack is null)
+            {
+                facts.Add(new RefusedFact($"There is nothing at '{placeText}'."));
+                return false;
+            }
+
+            cellIndex = parsedEntity.Index;
+            copy = resolved.Copy;
+            label = resolved.HolderLabel;
+            return true;
+        }
+
+        if (ParsePlace(placeText, facts) is not ItemPlace place)
+        {
+            return false;
+        }
+
+        if (place is not CellPlace cellPlace || cellPlace.Cell is not int cell || cellPlace.Pack.CopyAt(cell) is not ItemCopy found)
+        {
+            facts.Add(new RefusedFact($"'{placeText}' must name an occupied pack cell."));
+            return false;
+        }
+
+        pack = cellPlace.Pack;
+        cellIndex = cell;
+        copy = found;
+        label = cellPlace.Label;
+        return true;
+    }
+
+    /// <summary>Recharges (or destroys on script/forced failure) a charged item copy, asking <see cref="Sdk.RpgHooks.ItemRecharge"/> first.</summary>
+    internal bool Recharge(
+        int member,
+        string placeText,
+        int? addCharges,
+        string context,
+        bool destroy,
+        bool force,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        if (!TryPartyMember(member, "recharge", out Character character, facts))
+        {
+            return false;
+        }
+
+        string normalizedContext = string.IsNullOrWhiteSpace(context) ? "field" : context.Trim().ToLowerInvariant();
+        ItemCopy copy;
+        Action<ItemCopy> replace;
+        Action remove;
+        string canonicalPlace;
+        if (Conditions.EntityPlace.TryParse(placeText, out Conditions.EntityPlace? parsedEntity)
+            && parsedEntity is not null
+            && Conditions.ItemPlaceResolver.TryResolve(runner, parsedEntity) is Conditions.ResolvedItemPlace resolved)
+        {
+            copy = resolved.Copy;
+            replace = resolved.Replace;
+            remove = resolved.Take;
+            canonicalPlace = resolved.Place.Key;
+        }
+        else
+        {
+            if (ParsePlace(placeText, facts) is not ItemPlace place)
+            {
+                return false;
+            }
+
+            if (place is CellPlace { Cell: null } || place is WornPlace { Slot: null, Position: < 0 } || CopyAt(place) is not ItemCopy foundCopy)
+            {
+                facts.Add(new RefusedFact($"There is nothing at {placeText} to recharge; name a cell (pack/3, 2/pack/3), a slot (2/armour) or a worn item (2/worn/1)."));
+                return false;
+            }
+
+            copy = foundCopy;
+            if (place is CellPlace cellPlace)
+            {
+                int cellIndex = cellPlace.Cell!.Value;
+                replace = updated => cellPlace.Pack.Put(cellIndex, updated);
+                remove = () => cellPlace.Pack.RemoveAt(cellIndex);
+                int packOwner = ReferenceEquals(cellPlace.Pack, State.Inventory)
+                    ? -1
+                    : State.Party.FindIndex(m => ReferenceEquals(m.Pack, cellPlace.Pack));
+                canonicalPlace = Conditions.EntityPlace.PackItem(packOwner, cellIndex).Key;
+            }
+            else
+            {
+                WornPlace wornPlace = (WornPlace)place;
+                int equipIndex = EquipmentIndex(wornPlace);
+                replace = updated => wornPlace.Character.Equipment.SetCopy(equipIndex, updated);
+                remove = () => wornPlace.Character.Equipment.RemoveAt(equipIndex);
+                canonicalPlace = Conditions.ItemPlaceResolver.EnumerateEquipment(Rules, wornPlace.Character, wornPlace.Member - 1)
+                    .FirstOrDefault(e => e.EquipmentIndex == equipIndex)?.Place.Key ?? placeText;
+            }
+        }
+
+        int? maxCharges = ItemProperties.MaxCharges(copy.Item);
+        if (!force)
+        {
+            Sdk.ItemRechargeAnswer? hookAnswer = Rules.Domains.Ask(
+                Sdk.RpgHooks.ItemRecharge,
+                runner.Context(dice, facts),
+                new Sdk.ItemRechargeQuery(
+                    normalizedContext,
+                    character.Name,
+                    character.EffectiveId,
+                    copy.Item.QualifiedId,
+                    canonicalPlace,
+                    copy.Charges ?? -1,
+                    maxCharges ?? -1,
+                    copy.Level ?? 0,
+                    addCharges ?? 0,
+                    copy.State));
+            if (hookAnswer?.Handled == true)
+            {
+                return true;
+            }
+        }
+
+        if (destroy)
+        {
+            remove();
+            MarkSystemicClockDirty();
+            facts.Add(new ItemDecayFact(character.Name, copy.Item, null));
+            return true;
+        }
+
+        if (!copy.Carries(ItemStates.Charges))
+        {
+            facts.Add(new RefusedFact($"{copy.DisplayName} does not track charges and cannot be recharged."));
+            return false;
+        }
+
+        int current = copy.Charges ?? 0;
+        int target = addCharges is int delta ? current + Math.Max(0, delta) : (maxCharges ?? current);
+        if (maxCharges is int cap)
+        {
+            target = Math.Min(target, cap);
+        }
+
+        ItemCopy recharged = copy.WithCharges(target);
+        replace(recharged);
+        MarkSystemicClockDirty();
+        facts.Add(new ItemStateFact(character.Name, recharged.DisplayName, ItemStates.Charges, Kernel.Expressions.Value.Of(target)));
+        return true;
     }
 
     private static bool RefuseCursed(Character wearer, ItemCopy copy, List<PlayFact> facts)
