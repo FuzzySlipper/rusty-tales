@@ -371,6 +371,14 @@ public sealed class Fights(CampaignRunner runner)
         return _combat.Phase == CombatPhase.Ended ? CompleteCombat(combatDice, facts) : null;
     }
 
+    internal void SyncPendingCombatIfActive()
+    {
+        if (_combat is not null && State.PendingCombat is PendingCombatState pending)
+        {
+            SyncPendingCombat(pending);
+        }
+    }
+
     private void SyncPendingCombat(PendingCombatState pending)
     {
         pending.Continuation = _combat!.Capture();

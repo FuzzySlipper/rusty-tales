@@ -979,6 +979,30 @@ public sealed class VariableSpellPowerAndPoolsTests
             "description": "Rolled pool cost > balance tests per-power quote retention."
           },
           {
+            "type": "action",
+            "id": "blink_move",
+            "name": "Blink",
+            "cost": { "act_a": 1 },
+            "target": "self",
+            "always": [ { "op": "move", "distance": "spell.power" } ]
+          },
+          {
+            "type": "spell",
+            "id": "blink_spell",
+            "name": "Blink",
+            "school": "fire",
+            "tier": 1,
+            "lists": { "mage": 1 },
+            "range": "Self",
+            "duration": "Instant",
+            "area": "Self",
+            "casting_time": "1 action",
+            "power": { "min": 1, "max": "3", "default": 1 },
+            "pool_costs": { "fire": "spell.power" },
+            "effect": { "action": "blink_move" },
+            "description": "Power-scaled self movement spell."
+          },
+          {
             "type": "monster",
             "id": "dummy",
             "name": "Dummy",
@@ -997,6 +1021,7 @@ public sealed class VariableSpellPowerAndPoolsTests
             "initiative_order": "highest-first",
             "initiative_each": "combat",
             "round_seconds": 6,
+            "field": { "width": 6, "height": 6 },
             "budget": [ { "id": "move", "per_turn": 1 }, { "id": "act_a", "per_turn": 1 } ]
           },
           {
@@ -1067,7 +1092,7 @@ public sealed class VariableSpellPowerAndPoolsTests
               "attributes": { "int": 18 },
               "tracks": { "hp": { "current": 20, "max": 30 } },
               "pools": { "fire": { "current": 10, "max": 20 } },
-              "spells": ["mag3-rules:low_power_field", "mag3-rules:rebate_hex", "mag3-rules:dice_price_bolt"],
+              "spells": ["mag3-rules:low_power_field", "mag3-rules:rebate_hex", "mag3-rules:dice_price_bolt", "mag3-rules:blink_spell"],
               "balances": { "gold": 10 },
               "equipment": [],
               "conditions": []
@@ -1152,6 +1177,9 @@ public sealed class VariableSpellPowerAndPoolsTests
         command("cast-ada-combat", () => {
           op({ op: "cast_spell", member: "ada", spell: "mag3-rules:rebate_hex", power: 2 });
         });
+        command("boost-ada-pool", () => {
+          op({ op: "set_pool", member: "ada", pool: "fire", delta_current: 3 });
+        });
         """);
 
         foreach (string dir in new[] { rulesDir, campDir })
@@ -1228,9 +1256,44 @@ public sealed class VariableSpellPowerAndPoolsTests
         CombatActionChoice hexA = Assert.Single(obsA.PendingDecision!.Actions, a => a.SpellId == "mag3-rules:rebate_hex");
         Assert.True(hexA.Cost.ContainsKey("act_a"), $"Expected combat_a budget 'act_a', got: {string.Join(",", hexA.Cost.Keys)}");
 
+        // R12003-14: Mutating live combat pool via custom script command while combat stays pending
+        // persists immediately into PendingCombat.Continuation and survives SaveFile save/reload!
+        runner.Execute("boost-ada-pool", DeterministicRandom.Shared); // 8 + 3 = 11 fire in live combat
+        string midPoolSave = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> midPoolProblems = [];
+        CampaignState? midPoolReloaded = SaveFile.Read(Encoding.UTF8.GetBytes(midPoolSave), "r9103-pool.json", set, midPoolProblems);
+        Assert.True(midPoolReloaded is not null, string.Join(Environment.NewLine, midPoolProblems));
+        Assert.Equal(11m, midPoolReloaded!.PendingCombat!.Continuation.Combatants.Single(c => c.Id == obsA.ActiveActorId).Pools!["fire"].Current);
+
+        // R12003-15: Power-scaled pure-movement spell (`blink_spell`, distance = spell.power, max 3):
+        // 1) FreeMoves exposes 3-cell destinations.
+        // 2) Submitting a 3-cell path at power 1 refuses; submitting at power 3 succeeds, moves 3 cells, and spends 3 fire!
+        CombatActionChoice blinkChoice = Assert.Single(obsA.PendingDecision.Actions, a => a.SpellId == "mag3-rules:blink_spell");
+        Assert.NotNull(blinkChoice.FreeMoves);
+        CombatMoveChoice threeCellMove = Assert.Single(blinkChoice.FreeMoves!.Where(m => m.Cost == 3).Take(1));
+        CampaignCombatCommandResult blinkTooFarAtP1 = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(obsA.ActiveActorId!, blinkChoice.Id, [], threeCellMove.Path, Power: 1),
+            DeterministicRandom.Shared);
+        Assert.False(blinkTooFarAtP1.Accepted);
+        CampaignCombatCommandResult blinkOkAtP3 = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(obsA.ActiveActorId!, blinkChoice.Id, [], threeCellMove.Path, Power: 3),
+            DeterministicRandom.Shared);
+        Assert.True(blinkOkAtP3.Accepted, blinkOkAtP3.Reason ?? "blink power 3 refused");
+        Assert.Equal(threeCellMove.Destination, blinkOkAtP3.Observation.Combatants.Single(c => c.Id == obsA.ActiveActorId).Position);
+        // Pool was 11 -> spent 3 fire -> 8 fire left!
+        Assert.Equal(8m, runner.State.PendingCombat!.Continuation.Combatants.Single(c => c.Id == obsA.ActiveActorId).Pools!["fire"].Current);
+
+        // Advance past Ben's turn back to Ada for R12003-11 & R12003-4:
+        obsA = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        if (obsA.ActiveActorId != blinkOkAtP3.Observation.Combatants.First(c => c.Name == "Ada").Id)
+        {
+            runner.Fights.SubmitCombat(new CombatCommand.EndTurn(obsA.ActiveActorId!), DeterministicRandom.Shared);
+            obsA = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        }
+
         // R12003-11: dice_price_bolt costs `5 + 1d4 + spell.power` (with 8 fire, power 3 costs 9..12 > 8, power 2 costs 8..11):
         // Try power 3 (commits quote for 3), then power 2 (commits quote for 2), then retry power 2 -> MUST NOT consume randomness!
-        CombatActionChoice diceChoice = Assert.Single(obsA.PendingDecision.Actions, a => a.SpellId == "mag3-rules:dice_price_bolt");
+        CombatActionChoice diceChoice = Assert.Single(obsA.PendingDecision!.Actions, a => a.SpellId == "mag3-rules:dice_price_bolt");
         string dummyId = diceChoice.Targets.Single().Id;
         runner.Fights.SubmitCombat(new CombatCommand.UseAction(obsA.ActiveActorId!, diceChoice.Id, [dummyId], null, Power: 3), DeterministicRandom.Shared);
         runner.Fights.SubmitCombat(new CombatCommand.UseAction(obsA.ActiveActorId!, diceChoice.Id, [dummyId], null, Power: 2), DeterministicRandom.Shared);

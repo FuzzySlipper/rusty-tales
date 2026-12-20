@@ -852,6 +852,7 @@ public sealed partial class CampaignRunner
             if (_rules.Scripts is RustyTales.Sdk.Scripts.ScriptSet combatScripts
                 && combatScripts.TryRunCommand(words, Context(dice, facts), out _))
             {
+                Fights.SyncPendingCombatIfActive();
                 return facts;
             }
 

@@ -491,12 +491,11 @@ public sealed partial class CombatRunner
 
         // Contemporary free tactical movement: a pure movement action with an explicit
         // path to any reachable cell does not need an enemy target.
-        bool freeMove = choice.IsMoveAction
+        bool freeMoveCandidate = choice.IsMoveAction
             && command.Path is not null
             && command.Path.Count > 0
-            && (command.TargetIds.Count == 0 || (command.TargetIds.Count == 1 && command.TargetIds[0] == actor.Id))
-            && HasFreeMovementPath(choice, command.Path);
-        if (freeMove)
+            && (command.TargetIds.Count == 0 || (command.TargetIds.Count == 1 && command.TargetIds[0] == actor.Id));
+        if (freeMoveCandidate)
         {
             if (!Affordable(actor, use.Action))
             {
@@ -545,6 +544,18 @@ public sealed partial class CombatRunner
 
             try
             {
+                // Validate path reachability at the chosen power (not power 1) so power-scaled
+                // movement spells like Blink accept legal higher-power destinations and reject
+                // destinations beyond the selected power (R12003-15).
+                bool validPath = use.Spell is not null
+                    ? FreeMoveChoices(actor, use, preview: false, powerOverride: moveChosenPower, maxPowerOverride: moveChosenMaxPower)
+                        .Any(move => move.Path.SequenceEqual(command.Path!))
+                    : HasFreeMovementPath(choice, command.Path!);
+                if (!validPath)
+                {
+                    return Refused("The requested movement path is obstructed, out of range or unaffordable for the selected power.");
+                }
+
                 CombatActionChoice moveCommittedChoice = choice;
                 IReadOnlyDictionary<string, decimal>? moveSpellCosts = choice.SpellCosts;
                 IReadOnlyDictionary<string, decimal>? moveSpellPoolCosts = choice.SpellPoolCosts;
@@ -1516,7 +1527,12 @@ public sealed partial class CombatRunner
         return true;
     }
 
-    private List<CombatMoveChoice> FreeMoveChoices(Combatant actor, UseOption use, bool preview = false)
+    private List<CombatMoveChoice> FreeMoveChoices(
+        Combatant actor,
+        UseOption use,
+        bool preview = false,
+        int? powerOverride = null,
+        int? maxPowerOverride = null)
     {
         if (_field is null || actor.Creature.Position is not Cell start)
         {
@@ -1533,7 +1549,27 @@ public sealed partial class CombatRunner
         decimal? distance;
         try
         {
-            Scope scope = new(actor.Creature, null, use.Parameters, Item: use.ItemCopy);
+            Definition? scopeSpell = use.Spell ?? use.DeviceSpell;
+            int scopePower = powerOverride ?? 1;
+            int scopeMaxPower = maxPowerOverride ?? scopePower;
+            if (powerOverride is null && use.Spell is Definition moveSpell)
+            {
+                RustyTales.Core.Domains.SpellPowerBounds bounds = RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, actor.Creature, moveSpell, null);
+                // When previewing selectable destinations on a decision, expose every cell
+                // reachable up to max power; SubmitAction re-checks exact reachability at
+                // the cast's selected power (R12003-15).
+                scopePower = preview ? bounds.Max : (_activeSpell == moveSpell ? _activeSpellPower : bounds.Default);
+                scopeMaxPower = bounds.Max;
+            }
+
+            Scope scope = new(
+                actor.Creature,
+                null,
+                use.Parameters,
+                Item: use.ItemCopy,
+                Spell: scopeSpell,
+                SpellPower: scopePower,
+                SpellMaxPower: scopeMaxPower);
             distance = preview ? PreviewNumber(use.Action, $"{movePath}.distance", scope) : Number(use.Action, $"{movePath}.distance", scope);
         }
         catch (RuleFailure)

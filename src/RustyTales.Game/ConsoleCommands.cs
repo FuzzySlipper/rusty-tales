@@ -1019,7 +1019,7 @@ internal static class ConsoleCommands
             CombatMoveChoice? step = choice.FreeMoves.FirstOrDefault(move => move.Destination.X == destX && move.Destination.Y == destY);
             if (step is not null)
             {
-                payload = BuildCombatActionPayload(decision.ActorId, choice.Id, [], step.Path);
+                payload = BuildCombatActionPayload(decision.ActorId, choice.Id, [], step.Path, power);
                 return true;
             }
 

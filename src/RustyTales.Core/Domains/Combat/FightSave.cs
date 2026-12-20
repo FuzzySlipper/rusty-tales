@@ -556,7 +556,10 @@ internal sealed class FightSave(StateReadContext context)
 
         if (continuation.CommittedUse is CombatUseState committedUse)
         {
-            ResolveReference(committedUse.ActionId, $"{root}.CommittedUse.ActionId", DefinitionTypes.Action);
+            if (!IsSyntheticContextSpellAction(committedUse.ActionId, committedUse.SpellId))
+            {
+                ResolveReference(committedUse.ActionId, $"{root}.CommittedUse.ActionId", DefinitionTypes.Action);
+            }
             if (string.IsNullOrWhiteSpace(committedUse.Name))
             {
                 Error($"{root}.CommittedUse.Name", "CommittedUse.Name must be nonempty.");
@@ -1109,10 +1112,13 @@ internal sealed class FightSave(StateReadContext context)
                     Error($"{actionAt}.Id", "Action choice IDs must be nonempty.");
                 }
 
-                ResolveReference(action.ActionId, $"{actionAt}.ActionId", DefinitionTypes.Action);
                 Definition? spell = action.SpellId is string spellId
                     ? ResolveReference(spellId, $"{actionAt}.SpellId", DefinitionTypes.Spell)
                     : null;
+                if (!IsSyntheticContextSpellAction(action.ActionId, action.SpellId))
+                {
+                    ResolveReference(action.ActionId, $"{actionAt}.ActionId", DefinitionTypes.Action);
+                }
 
                 if (action.Cost is null)
                 {
@@ -1463,7 +1469,7 @@ internal sealed class FightSave(StateReadContext context)
         RequiredParticipant(operation.ActorId, $"{at}.ActorId", participantIds);
         KnownParticipant(operation.TargetId, $"{at}.TargetId", participantIds);
         KnownParticipant(operation.SourceId, $"{at}.SourceId", participantIds);
-        if (operation.ActionId is string actionId)
+        if (operation.ActionId is string actionId && !IsSyntheticContextSpellAction(actionId, operation.SpellId))
         {
             ResolveReference(actionId, $"{at}.ActionId", DefinitionTypes.Action);
         }
@@ -1490,6 +1496,20 @@ internal sealed class FightSave(StateReadContext context)
     private void ValidateKnownAction(string id, string at)
     {
         ResolveReference(id, at, DefinitionTypes.Action);
+    }
+
+    private bool IsSyntheticContextSpellAction(string? actionId, string? spellId)
+    {
+        if (string.IsNullOrWhiteSpace(actionId)
+            || !actionId.StartsWith("__inline:", StringComparison.Ordinal)
+            || !actionId.EndsWith("__combat", StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(spellId))
+        {
+            return false;
+        }
+
+        return _rules.Find(DefinitionTypes.Spell, spellId, out _) is Definition spell
+            && Domains.SpellPower.SupportsContext(spell, "combat");
     }
 
     private Definition? ResolveReference(string? id, string at, DefinitionType type)
