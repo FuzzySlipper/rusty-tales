@@ -83,12 +83,12 @@ public static class SystemicDefinitions
     private static readonly ObjectKind EntityMatcherFieldKind = new(
     [
         new("id", new TextKind(), false, "Exact definition ID or local object/actor ID."),
-        new("kind", new EnumKind(["item", "object", "actor", "tile", "party"]), false, "Entity holder kind."),
+        new("kind", new TextKind(), false, "Entity holder kind (built-in: item, object, actor, tile, party, body, bodymember; or any SDK-registered WorldTarget kind such as beacon)."),
         new("tags", new ListKind(new TextKind()), false, "All listed static tags must be present on the matched entity."),
         new("condition", new ReferenceKind("condition"), false, "Matched entity must currently hold this active condition."),
         new("not_condition", new ReferenceKind("condition"), false, "Matched entity must NOT currently hold this active condition."),
         new("state", new MapKind(new TextKind(), new ScalarKind()), false, "Matched item_state or object state values (compared as text/boolean/number)."),
-        new("reach", new IntegerKind(), false, "Optional maximum Manhattan grid distance from the party to this target (0 = same cell, 1 = adjacent)."),
+        new("reach", new NumberKind(), false, "Optional maximum reach from the party to this target (Manhattan cells on grid areas, 3D units on continuous areas; 0 = same cell, 1 = adjacent)."),
         new("facing", new BooleanKind(), false, "If true, the party must be facing toward this target's cell (no-op when on the same cell)."),
         new("los", new BooleanKind(), false, "If true, line of sight from the party's cell to this target's cell must be unobstructed by walls, closed doors, or sight-blocking tiles."),
     ]);

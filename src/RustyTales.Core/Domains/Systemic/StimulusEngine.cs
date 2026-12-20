@@ -2061,4 +2061,508 @@ public static class StimulusEngine
 
         return int.TryParse(coords[..comma], out x) && int.TryParse(coords[(comma + 1)..], out y);
     }
+
+    /// <summary>Dry-run transmission decision for a container or worn boundary evaluated during <c>tales interact explain</c>.</summary>
+    public sealed record ExplainTransmissionDecision(
+        string Direction,
+        string BoundaryPlace,
+        string TargetPlace,
+        bool Allowed,
+        string Status,
+        string Reason);
+
+    /// <summary>Dry-run material &amp; condition reaction preview returned by <c>tales interact explain</c> (zero state mutation, zero RNG draws).</summary>
+    public sealed record ExplainMaterialOutcome(
+        string StimulusId,
+        decimal RawAmount,
+        decimal EffectiveAmount,
+        IReadOnlyList<string> Materials,
+        IReadOnlyList<string> AppliedConditions,
+        IReadOnlyList<string> RemovedConditions,
+        string? TransformTo,
+        IReadOnlyList<string> Effects,
+        IReadOnlyList<ExplainTransmissionDecision> Transmissions);
+
+    /// <summary>
+    /// Evaluates the enclosing container transmission chain (if any) for <paramref name="targetPlace"/>
+    /// without mutating game state or drawing RNG. Returns the overall status (<c>"direct"</c>,
+    /// <c>"transmitted"</c>, <c>"sealed"</c>, <c>"blocked"</c>, or <c>"hook_denied"</c>) and detailed boundary hops.
+    /// </summary>
+    internal static (string Status, string? Detail, List<ExplainTransmissionDecision> Decisions) InspectEnclosingTransmission(
+        CampaignRunner runner,
+        EntityPlace targetPlace,
+        Definition? stimulus,
+        decimal rawAmount)
+    {
+        List<ExplainTransmissionDecision> decisions = [];
+        RuleSet rules = runner.Rules;
+        CampaignContext readCtx = new(runner, null, []);
+        long nowMs = CurrentGameMs(runner);
+
+        string cur = targetPlace.Key;
+        string overallStatus = "direct";
+        string? detail = null;
+
+        for (int depth = 0; depth < 8; depth++)
+        {
+            string? parentKey = rules.Domains.ParentOfTarget(readCtx, cur);
+            if (string.IsNullOrWhiteSpace(parentKey) || string.Equals(parentKey, cur, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            ResolvedEntity? parentHolder = Resolve(runner, parentKey);
+            if (parentHolder is not null && TryGetContainerJson(rules, parentHolder, out JsonElement containerJson, out string? ownerModule))
+            {
+                bool sealedFlag = IsContainerSealed(parentHolder, containerJson);
+                bool exposedContents = containerJson.TryGetProperty("exposed_contents", out JsonElement expEl) && expEl.ValueKind == JsonValueKind.True;
+                bool blocksStim = stimulus is not null && MatchesStimulusRefList(rules, containerJson, "blocks_stimuli", ownerModule, stimulus);
+                bool hasTransmits = containerJson.TryGetProperty("transmits", out JsonElement trEl) && trEl.ValueKind == JsonValueKind.Array && trEl.GetArrayLength() > 0;
+                bool matchesTransmits = stimulus is not null && hasTransmits && MatchesStimulusRefList(rules, containerJson, "transmits", ownerModule, stimulus);
+
+                bool defaultAllow = stimulus is not null
+                    ? ContainerAllowsExternalContents(rules, parentHolder, stimulus)
+                    : !sealedFlag && exposedContents;
+
+                bool allowed = defaultAllow;
+                if (stimulus is not null && rules.Domains.HookPoints.Contains(SystemicHooks.SystemicTransmit))
+                {
+                    SystemicTransmitAnswer? answer = rules.Domains.Ask(
+                        SystemicHooks.SystemicTransmit,
+                        readCtx,
+                        new SystemicTransmitQuery(
+                            stimulus.QualifiedId,
+                            rawAmount,
+                            "contents",
+                            parentKey,
+                            parentHolder.Kind,
+                            null,
+                            cur,
+                            defaultAllow,
+                            nowMs));
+                    if (answer?.Allow is bool decided)
+                    {
+                        allowed = decided;
+                    }
+                }
+
+                string hopStatus;
+                string hopReason;
+                if (allowed)
+                {
+                    hopStatus = "transmitted";
+                    hopReason = !defaultAllow
+                        ? $"allowed by systemic.transmit hook through {parentHolder.Name}"
+                        : matchesTransmits
+                            ? $"container {parentHolder.Name} transmits {stimulus!.Id} to exposed contents"
+                            : $"container {parentHolder.Name} exposes contents";
+                }
+                else if (defaultAllow)
+                {
+                    hopStatus = "hook_denied";
+                    hopReason = $"blocked by systemic.transmit hook on {parentHolder.Name}";
+                }
+                else if (blocksStim)
+                {
+                    hopStatus = "blocked";
+                    hopReason = $"container {parentHolder.Name} declares blocks_stimuli for {stimulus!.Id}";
+                }
+                else if (sealedFlag)
+                {
+                    hopStatus = "sealed";
+                    hopReason = $"container {parentHolder.Name} is sealed";
+                }
+                else if (hasTransmits && !matchesTransmits)
+                {
+                    hopStatus = "blocked";
+                    hopReason = $"container {parentHolder.Name} transmits only listed stimuli (excludes {stimulus?.Id ?? "stimulus"})";
+                }
+                else
+                {
+                    hopStatus = "sealed";
+                    hopReason = $"container {parentHolder.Name} shields contents (exposed_contents is false)";
+                }
+
+                decisions.Add(new ExplainTransmissionDecision("contents", parentKey, cur, allowed, hopStatus, hopReason));
+                if (!allowed)
+                {
+                    overallStatus = hopStatus;
+                    detail = hopReason;
+                    break;
+                }
+
+                overallStatus = "transmitted";
+            }
+
+            cur = parentKey;
+        }
+
+        return (overallStatus, detail, decisions);
+    }
+
+    /// <summary>Pure dry-run preview of delivering <paramref name="stimulus"/> to live <paramref name="targetPlace"/> (zero state mutation, zero RNG draws).</summary>
+    internal static ExplainMaterialOutcome PreviewDelivery(
+        CampaignRunner runner,
+        Definition stimulus,
+        decimal rawAmount,
+        EntityPlace targetPlace)
+    {
+        RuleSet rules = runner.Rules;
+        ResolvedEntity? holder = Resolve(runner, targetPlace.Key);
+        if (holder is null)
+        {
+            return new ExplainMaterialOutcome(stimulus.QualifiedId, rawAmount, 0m, [], [], [], null, ["target_not_found"], []);
+        }
+
+        List<Definition> materials = BoundMaterialsOf(rules, holder.Tags);
+        List<(Definition Source, ItemCopy? Item)> modifierEntries = [];
+        if (holder.Creature is Creature creature)
+        {
+            modifierEntries.AddRange(creature.ModifierEntries());
+        }
+        else
+        {
+            if (holder.ItemCopy is ItemCopy targetItemCopy)
+            {
+                modifierEntries.Add((targetItemCopy.Item, targetItemCopy));
+            }
+
+            foreach (ActiveCondition active in holder.Conditions.Entries)
+            {
+                modifierEntries.Add((active.Condition, null));
+            }
+        }
+
+        foreach (Definition mat in materials)
+        {
+            modifierEntries.Add((mat, null));
+        }
+
+        Evaluator evaluator = new(rules, dice: null);
+        decimal effective = evaluator.AdjustStimulus(
+            stimulus.Id,
+            rawAmount,
+            modifierEntries,
+            holder.Creature,
+            null,
+            src => holder.Conditions.TryGetValues(src, out IReadOnlyDictionary<string, decimal> vals) ? vals : null);
+
+        List<string> applied = [];
+        List<string> removed = [];
+        List<string> effects = [];
+        string? transformTo = null;
+        HashSet<string> slotsTransitioned = new(StringComparer.Ordinal);
+
+        if (effective <= 0m)
+        {
+            effects.Add("immune");
+        }
+        else
+        {
+            foreach (ActiveCondition active in holder.Conditions.Entries)
+            {
+                ConditionEndSpec? bestEnd = SelectBestEnd(rules, active.Condition, stimulus, effective);
+                if (bestEnd is null)
+                {
+                    continue;
+                }
+
+                if (active.Slot is string slot)
+                {
+                    slotsTransitioned.Add(slot);
+                }
+
+                removed.Add(active.Condition.QualifiedId);
+                if (bestEnd.TransformTo is string trId)
+                {
+                    transformTo = trId;
+                    effects.Add($"transform:{trId}");
+                    break;
+                }
+
+                if (bestEnd.BecomesRef is string becomesRef
+                    && rules.Find(DefinitionTypes.Condition, becomesRef, out _, active.Condition.Module) is Definition replacement)
+                {
+                    applied.Add(replacement.QualifiedId);
+                    effects.Add($"end:{active.Condition.Id}->apply:{replacement.Id}");
+                }
+                else
+                {
+                    effects.Add($"end:{active.Condition.Id}");
+                }
+            }
+
+            if (transformTo is null && holder.CanStoreConditions && materials.Count > 0)
+            {
+                foreach ((Definition mat, MaterialCatchSpec caught) in SelectBestMaterialCatches(runner, materials, stimulus, effective))
+                {
+                    if (caught.AccumulateConditionRef is string accRef
+                        && rules.Find(DefinitionTypes.Condition, accRef, out _, mat.Module) is Definition accCond)
+                    {
+                        string? accSlot = ActiveCondition.ConditionSlotOf(accCond);
+                        if (accSlot is not null && slotsTransitioned.Contains(accSlot))
+                        {
+                            continue;
+                        }
+
+                        ActiveCondition? entry = holder.Conditions.Find(accCond);
+                        decimal curVal = entry is not null && entry.Values.TryGetValue(caught.AccumulateValueKey, out decimal cur) ? cur : 0m;
+                        decimal nextVal = curVal + (caught.AccumulateBy ?? effective);
+                        decimal threshold = caught.AccumulateAt ?? 1m;
+                        if (nextVal >= threshold)
+                        {
+                            removed.Add(accCond.QualifiedId);
+                            if (caught.TransformTo is string accTr)
+                            {
+                                transformTo = accTr;
+                                effects.Add($"transform:{accTr}");
+                            }
+                            else if (caught.AccumulateBecomesRef is string bRef
+                                && rules.Find(DefinitionTypes.Condition, bRef, out _, mat.Module) is Definition bCond)
+                            {
+                                applied.Add(bCond.QualifiedId);
+                                effects.Add($"accumulate:{accCond.Id}->apply:{bCond.Id}");
+                            }
+                        }
+                        else
+                        {
+                            applied.Add(accCond.QualifiedId);
+                            effects.Add($"accumulate:{accCond.Id}({nextVal:0.##}/{threshold:0.##})");
+                        }
+                    }
+                    else if (caught.BecomesRef is string applyRef
+                        && rules.Find(DefinitionTypes.Condition, applyRef, out _, mat.Module) is Definition applyCond)
+                    {
+                        string? applySlot = ActiveCondition.ConditionSlotOf(applyCond);
+                        if (applySlot is not null && slotsTransitioned.Contains(applySlot))
+                        {
+                            continue;
+                        }
+
+                        applied.Add(applyCond.QualifiedId);
+                        effects.Add($"apply:{applyCond.Id}");
+                    }
+                }
+            }
+
+            if (holder.Creature is not null
+                && stimulus.Json.TryGetProperty("default_track", out JsonElement trackEl)
+                && trackEl.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(trackEl.GetString()))
+            {
+                effects.Add($"damage:{trackEl.GetString()}({effective:0.##})");
+            }
+
+            if (effects.Count == 0)
+            {
+                effects.Add("no_response");
+            }
+        }
+
+        // Preview boundary transmission for worn items (on party member) and container children (on container).
+        List<ExplainTransmissionDecision> transmissions = [];
+        CampaignContext readCtx = new(runner, null, []);
+        long nowMs = CurrentGameMs(runner);
+
+        if (holder.Place.Kind == EntityPlaceKind.PartyMember && holder.Character is Character wearer)
+        {
+            SlotPlacement?[] placements = EquipmentSlots.Place(rules, wearer.Equipment);
+            foreach (EnumeratedItemCopy worn in ItemPlaceResolver.EnumerateEquipment(rules, wearer, holder.Place.MemberIndex))
+            {
+                Definition? actualSlot = worn.EquipmentIndex is int eqIdx && eqIdx >= 0 && eqIdx < placements.Length
+                    ? placements[eqIdx]?.Slot
+                    : null;
+                bool defaultAllow = IsWornItemExposed(rules, worn.Copy.Item, actualSlot);
+                bool allowed = AskTransmitReadOnly(runner, readCtx, stimulus, rawAmount, "worn", holder.Place.Key, holder.Kind, null, worn.Place.Key, defaultAllow, nowMs);
+                string st = allowed ? "transmitted" : (defaultAllow ? "hook_denied" : "shielded");
+                string rsn = allowed
+                    ? (defaultAllow ? $"worn {worn.Copy.DisplayName} is exposed" : $"allowed by systemic.transmit hook")
+                    : (defaultAllow ? $"denied by systemic.transmit hook" : $"worn {worn.Copy.DisplayName} is not exposed");
+                transmissions.Add(new ExplainTransmissionDecision("worn", holder.Place.Key, worn.Place.Key, allowed, st, rsn));
+            }
+        }
+
+        if (HasContainerChildren(holder))
+        {
+            bool defaultAllow = ContainerAllowsExternalContents(rules, holder, stimulus);
+            foreach (string childKey in rules.Domains.EnumerateTargetChildren(readCtx, holder.Place.Key))
+            {
+                bool allowed = AskTransmitReadOnly(runner, readCtx, stimulus, rawAmount, "contents", holder.Place.Key, holder.Kind, null, childKey, defaultAllow, nowMs);
+                string st = allowed ? "transmitted" : (defaultAllow ? "hook_denied" : "sealed");
+                string rsn = allowed
+                    ? (defaultAllow ? $"{holder.Name} transmits {stimulus.Id} to {childKey}" : "allowed by systemic.transmit hook")
+                    : (defaultAllow ? "denied by systemic.transmit hook" : $"{holder.Name} blocks/shields {stimulus.Id} from {childKey}");
+                transmissions.Add(new ExplainTransmissionDecision("contents", holder.Place.Key, childKey, allowed, st, rsn));
+            }
+        }
+
+        return new ExplainMaterialOutcome(
+            stimulus.QualifiedId,
+            rawAmount,
+            effective,
+            materials.Select(m => m.QualifiedId).ToList(),
+            applied.Distinct(StringComparer.Ordinal).ToList(),
+            removed.Distinct(StringComparer.Ordinal).ToList(),
+            transformTo,
+            effects,
+            transmissions);
+    }
+
+    /// <summary>Static dry-run material preview when no live campaign runner is attached.</summary>
+    internal static ExplainMaterialOutcome PreviewStatic(
+        RuleSet rules,
+        Definition stimulus,
+        decimal rawAmount,
+        IReadOnlySet<string> targetTags,
+        IReadOnlySet<string>? activeConditionIds)
+    {
+        List<Definition> materials = BoundMaterialsOf(rules, targetTags);
+        List<(Definition Source, ItemCopy? Item)> modifierEntries = materials.Select(m => (m, (ItemCopy?)null)).ToList();
+        List<Definition> activeConds = [];
+        if (activeConditionIds is not null)
+        {
+            foreach (string cid in activeConditionIds)
+            {
+                if (rules.Find(DefinitionTypes.Condition, cid, out _) is Definition c)
+                {
+                    activeConds.Add(c);
+                    modifierEntries.Add((c, null));
+                }
+            }
+        }
+
+        Evaluator evaluator = new(rules, dice: null);
+        decimal effective = evaluator.AdjustStimulus(stimulus.Id, rawAmount, modifierEntries, null, null, null);
+        List<string> applied = [];
+        List<string> removed = [];
+        List<string> effects = [];
+        string? transformTo = null;
+
+        if (effective <= 0m)
+        {
+            effects.Add("immune");
+        }
+        else
+        {
+            foreach (Definition cond in activeConds)
+            {
+                ConditionEndSpec? bestEnd = SelectBestEnd(rules, cond, stimulus, effective);
+                if (bestEnd is null)
+                {
+                    continue;
+                }
+
+                removed.Add(cond.QualifiedId);
+                if (bestEnd.TransformTo is string trId)
+                {
+                    transformTo = trId;
+                    effects.Add($"transform:{trId}");
+                    break;
+                }
+
+                if (bestEnd.BecomesRef is string becomesRef
+                    && rules.Find(DefinitionTypes.Condition, becomesRef, out _, cond.Module) is Definition replacement)
+                {
+                    applied.Add(replacement.QualifiedId);
+                    effects.Add($"end:{cond.Id}->apply:{replacement.Id}");
+                }
+                else
+                {
+                    effects.Add($"end:{cond.Id}");
+                }
+            }
+
+            if (transformTo is null && materials.Count > 0)
+            {
+                Dictionary<string, (Definition Material, MaterialCatchSpec Catch)> bestByBucket = new(StringComparer.Ordinal);
+                foreach (Definition mat in materials)
+                {
+                    foreach (MaterialCatchSpec caught in SystemicDefinitions.CatchesOf(mat))
+                    {
+                        if (rules.Find(SystemicDefinitions.Stimulus, caught.StimulusRef, out _, mat.Module) != stimulus)
+                        {
+                            continue;
+                        }
+
+                        if (effective < caught.AtLeast)
+                        {
+                            continue;
+                        }
+
+                        string bucket = CatchBucketKey(rules, mat, caught);
+                        if (!bestByBucket.TryGetValue(bucket, out (Definition Material, MaterialCatchSpec Catch) existing) || caught.AtLeast > existing.Catch.AtLeast)
+                        {
+                            bestByBucket[bucket] = (mat, caught);
+                        }
+                    }
+                }
+
+                foreach ((Definition mat, MaterialCatchSpec caught) in bestByBucket.Values)
+                {
+                    if (caught.BecomesRef is string applyRef
+                        && rules.Find(DefinitionTypes.Condition, applyRef, out _, mat.Module) is Definition applyCond)
+                    {
+                        applied.Add(applyCond.QualifiedId);
+                        effects.Add($"apply:{applyCond.Id}");
+                    }
+                    else if (caught.AccumulateConditionRef is string accRef
+                        && rules.Find(DefinitionTypes.Condition, accRef, out _, mat.Module) is Definition accCond)
+                    {
+                        applied.Add(accCond.QualifiedId);
+                        effects.Add($"accumulate:{accCond.Id}");
+                    }
+                }
+            }
+
+            if (effects.Count == 0)
+            {
+                effects.Add("no_response");
+            }
+        }
+
+        return new ExplainMaterialOutcome(
+            stimulus.QualifiedId,
+            rawAmount,
+            effective,
+            materials.Select(m => m.QualifiedId).ToList(),
+            applied.Distinct(StringComparer.Ordinal).ToList(),
+            removed.Distinct(StringComparer.Ordinal).ToList(),
+            transformTo,
+            effects,
+            []);
+    }
+
+    private static bool AskTransmitReadOnly(
+        CampaignRunner runner,
+        CampaignContext readCtx,
+        Definition stimulus,
+        decimal rawAmount,
+        string direction,
+        string boundaryPlace,
+        string boundaryKind,
+        string? sourcePlace,
+        string targetPlace,
+        bool defaultAllow,
+        long nowMs)
+    {
+        if (!runner.Rules.Domains.HookPoints.Contains(SystemicHooks.SystemicTransmit))
+        {
+            return defaultAllow;
+        }
+
+        SystemicTransmitAnswer? answer = runner.Rules.Domains.Ask(
+            SystemicHooks.SystemicTransmit,
+            readCtx,
+            new SystemicTransmitQuery(
+                stimulus.QualifiedId,
+                rawAmount,
+                direction,
+                boundaryPlace,
+                boundaryKind,
+                sourcePlace,
+                targetPlace,
+                defaultAllow,
+                nowMs));
+        return answer?.Allow is bool decided ? decided : defaultAllow;
+    }
 }

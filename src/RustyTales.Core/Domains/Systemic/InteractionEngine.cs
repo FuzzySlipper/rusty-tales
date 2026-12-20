@@ -21,7 +21,7 @@ public sealed record EntityPattern(
     string? ConditionId,
     string? NotConditionId,
     IReadOnlyDictionary<string, string> State,
-    int? Reach = null,
+    double? Reach = null,
     bool Facing = false,
     bool Los = false);
 
@@ -52,14 +52,23 @@ public sealed record ExplainCandidate(
     IReadOnlyList<string> Overrides,
     bool OverriddenByWinner);
 
-/// <summary>Full dry-run result returned by <c>tales interact explain</c>.</summary>
+/// <summary>Full dry-run result returned by <c>tales interact explain</c> (static authoring or live world snapshot; zero state mutation, zero RNG draws).</summary>
 public sealed record ExplainResult(
     string Verb,
     string? SubjectSummary,
     string TargetSummary,
     string? WinnerRuleId,
     IReadOnlyList<string> AmbiguousRuleIds,
-    IReadOnlyList<ExplainCandidate> Candidates);
+    IReadOnlyList<ExplainCandidate> Candidates,
+    string? SelectedPlace = null,
+    string? SelectedArea = null,
+    string? TargetKind = null,
+    string? ExclusionReason = null,
+    string? ExclusionDetail = null,
+    double? Distance = null,
+    bool? Obstructed = null,
+    string? Transmission = null,
+    IReadOnlyList<StimulusEngine.ExplainMaterialOutcome>? MaterialOutcomes = null);
 
 /// <summary>One row in the <c>tales interact matrix</c> coverage table (one material or condition across all declared stimuli).</summary>
 public sealed record MatrixRow(
@@ -1017,7 +1026,9 @@ public static class InteractionEngine
         IReadOnlySet<string>? subjectTags,
         string targetIdOrKind,
         IReadOnlySet<string>? targetTags,
-        IReadOnlySet<string>? targetConditions = null)
+        IReadOnlySet<string>? targetConditions = null,
+        string? stimulusOverride = null,
+        decimal? amountOverride = null)
     {
         string normVerb = verb.Trim().ToLowerInvariant();
         HashSet<string> sTags = new(subjectTags ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
@@ -1026,8 +1037,10 @@ public static class InteractionEngine
         string? tKind = null;
         string? sResolvedId = null;
         string? tResolvedId = null;
+        string? tSelectedPlace = null;
+        string? tSelectedArea = null;
 
-        // Enrich tags/kind automatically if the caller passed a known definition ID or display name (item or area object).
+        // Enrich tags/kind automatically if the caller passed a known definition ID or display name (item, area object, or SDK definition).
         if (!string.IsNullOrWhiteSpace(subjectIdOrKind))
         {
             Definition? sItem = rules.Find(DefinitionTypes.Item, subjectIdOrKind, out _)
@@ -1074,6 +1087,8 @@ public static class InteractionEngine
                         {
                             tKind = "object";
                             tResolvedId = qualifiedObjKey;
+                            tSelectedPlace = EntityPlace.AreaObject(area.QualifiedId, oid).Key;
+                            tSelectedArea = area.QualifiedId;
                             foreach (string t in SystemicDefinitions.ReadTags(obj))
                             {
                                 tTags.Add(t);
@@ -1085,6 +1100,51 @@ public static class InteractionEngine
 
                     if (tResolvedId is not null)
                     {
+                        break;
+                    }
+                }
+            }
+
+            // Fall back to any registered SDK/domain definition type (for example SDK-only Beacons).
+            if (tResolvedId is null)
+            {
+                string lookupToken = targetIdOrKind;
+                string? explicitPrefix = null;
+                if (rules.Domains.HasTargetPrefix(targetIdOrKind))
+                {
+                    int colon = targetIdOrKind.IndexOf(':');
+                    if (colon > 0 && colon < targetIdOrKind.Length - 1)
+                    {
+                        explicitPrefix = targetIdOrKind[..colon];
+                        lookupToken = targetIdOrKind[(colon + 1)..];
+                    }
+                }
+
+                foreach (Definition def in rules.Definitions)
+                {
+                    if (explicitPrefix is not null && !string.Equals(def.Type.Name, explicitPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    if (string.Equals(def.Id, lookupToken, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(def.QualifiedId, lookupToken, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(def.Name, lookupToken, StringComparison.OrdinalIgnoreCase))
+                    {
+                        tKind = def.Type.Name;
+                        tResolvedId = def.QualifiedId;
+                        tSelectedPlace = $"{def.Type.Name}:{def.QualifiedId}";
+                        if (def.Json.TryGetProperty("area", out _) && rules.TryReference(def, "$.area") is Definition defArea)
+                        {
+                            tSelectedArea = defArea.QualifiedId;
+                        }
+
+                        tTags.Add(def.Type.Name);
+                        foreach (string t in SystemicDefinitions.ReadTags(def.Json))
+                        {
+                            tTags.Add(t);
+                        }
+
                         break;
                     }
                 }
@@ -1132,7 +1192,7 @@ public static class InteractionEngine
                 notes.Add(whenExpr is not null ? $"when: {whenExpr}" : "runtime when guard present");
             }
 
-            if (rule.Target.Reach is int r)
+            if (rule.Target.Reach is double r)
             {
                 notes.Add($"reach<={r}");
             }
@@ -1170,13 +1230,429 @@ public static class InteractionEngine
                 overriddenByWinner);
         }).ToList();
 
+        List<StimulusEngine.ExplainMaterialOutcome> materialOutcomes = [];
+        if (winners.Count == 1)
+        {
+            foreach ((Definition stim, decimal amount) in CollectRuleStimuli(rules, winners[0]))
+            {
+                materialOutcomes.Add(StimulusEngine.PreviewStatic(rules, stim, amount, tTags, targetConditions));
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(stimulusOverride)
+            && rules.Find(SystemicDefinitions.Stimulus, stimulusOverride, out _) is Definition explicitStim)
+        {
+            materialOutcomes.Add(StimulusEngine.PreviewStatic(rules, explicitStim, amountOverride ?? 1m, tTags, targetConditions));
+        }
+
         return new ExplainResult(
             normVerb,
             subjectIdOrKind,
             targetIdOrKind,
             winnerId,
             ambiguous,
-            candidates);
+            candidates,
+            SelectedPlace: tSelectedPlace,
+            SelectedArea: tSelectedArea,
+            TargetKind: tKind,
+            ExclusionReason: winnerId is null && ambiguous.Count == 0 && materialOutcomes.Count == 0 ? "no_matching_rule" : null,
+            MaterialOutcomes: materialOutcomes);
+    }
+
+    /// <summary>
+    /// Live dry-run explanation against a running or loaded <see cref="CampaignRunner"/> with ZERO
+    /// state mutation and ZERO random draws. Reports the selected canonical place &amp; area, matched/overridden
+    /// rules, reach/obstruction/facing/guard/transmission exclusions, and material reaction outcomes.
+    /// </summary>
+    public static ExplainResult ExplainLive(
+        CampaignRunner runner,
+        string verb,
+        string? subjectToken,
+        string targetToken,
+        string? stimulusOverride = null,
+        decimal? amountOverride = null)
+    {
+        RuleSet rules = runner.Rules;
+        string normVerb = verb.Trim().ToLowerInvariant();
+        ResolvedEntity? subject = string.IsNullOrWhiteSpace(subjectToken)
+            ? null
+            : ResolveEntityToken(runner, subjectToken, preferInventory: true, allowDice: false);
+        ResolvedEntity? target = ResolveEntityToken(runner, targetToken, preferInventory: false, allowDice: false);
+
+        if (target is null)
+        {
+            return new ExplainResult(
+                normVerb,
+                subjectToken,
+                targetToken,
+                WinnerRuleId: null,
+                AmbiguousRuleIds: [],
+                Candidates: [],
+                SelectedPlace: null,
+                SelectedArea: runner.State.Area.QualifiedId,
+                TargetKind: null,
+                ExclusionReason: "not_found",
+                ExclusionDetail: $"No target matching '{targetToken}' was found in {runner.State.Area.Name}.",
+                MaterialOutcomes: []);
+        }
+
+        string selectedPlace = target.Place.Key;
+        string selectedArea = target.AreaId ?? runner.State.Area.QualifiedId;
+        string targetKind = target.Kind;
+
+        // Measure distance and obstruction up front so both matched and excluded results carry accurate spatial diagnostics.
+        (double? distance, bool? obstructed) = MeasureLiveSpatial(runner, target);
+
+        List<CompiledInteractionRule> all = CompileRules(rules);
+        Dictionary<string, CompiledInteractionRule> byId = all.ToDictionary(r => r.Id, r => r, StringComparer.Ordinal);
+        Dictionary<string, HashSet<string>> overrides = BuildOverrideGraph(rules, all, byId);
+
+        List<CompiledInteractionRule> matchedRules = [];
+        List<(CompiledInteractionRule Rule, bool Matched, string Reason, string? ExclusionCode)> rawEval = [];
+
+        foreach (CompiledInteractionRule rule in all)
+        {
+            if (!MatchesVerb(rule, normVerb))
+            {
+                continue;
+            }
+
+            if ((rule.Subject is null) != string.IsNullOrWhiteSpace(subjectToken))
+            {
+                rawEval.Add((rule, false, rule.Subject is null ? "rule takes no subject" : "rule requires a subject", "subject_arity"));
+                continue;
+            }
+
+            if (rule.Subject is not null)
+            {
+                if (subject is null)
+                {
+                    rawEval.Add((rule, false, $"subject '{subjectToken}' not found", "subject_not_found"));
+                    continue;
+                }
+
+                if (!MatchesPattern(rules, rule.Subject, subject))
+                {
+                    rawEval.Add((rule, false, $"subject '{subject.Name}' did not match rule subject pattern", "subject_mismatch"));
+                    continue;
+                }
+            }
+
+            if (!MatchesPattern(rules, rule.Target, target))
+            {
+                rawEval.Add((rule, false, $"target '{target.Name}' did not match rule target pattern", "target_mismatch"));
+                continue;
+            }
+
+            if (!CheckSpatialConstraintsDryRun(runner, rule.Target, target, out string spatialCode, out string spatialReason))
+            {
+                rawEval.Add((rule, false, spatialReason, spatialCode));
+                continue;
+            }
+
+            if (rule.HasWhen && !EvaluateWhenDryRun(runner, rule))
+            {
+                rawEval.Add((rule, false, "when guard evaluated false", "when_guard"));
+                continue;
+            }
+
+            matchedRules.Add(rule);
+            rawEval.Add((rule, true, "matched", null));
+        }
+
+        List<CompiledInteractionRule> winners = matchedRules
+            .Where(c => !matchedRules.Any(o => o.Id != c.Id && OverridesTransitively(overrides, o.Id, c.Id)))
+            .ToList();
+
+        string? winnerId = winners.Count == 1 ? winners[0].Id : null;
+        List<string> ambiguous = winners.Count > 1 ? winners.Select(w => w.Id).ToList() : [];
+
+        List<ExplainCandidate> candidates = rawEval.Select(item =>
+        {
+            bool overriddenByWinner = item.Matched && winners.Any(w => w.Id != item.Rule.Id && OverridesTransitively(overrides, w.Id, item.Rule.Id));
+            return new ExplainCandidate(
+                item.Rule.Id,
+                item.Rule.IsLoweredInline,
+                item.Matched,
+                overriddenByWinner ? $"overridden by {winnerId ?? string.Join(", ", ambiguous)}" : item.Reason,
+                item.Rule.Overrides,
+                overriddenByWinner);
+        }).ToList();
+
+        // Determine primary exclusion reason when no rule won.
+        string? exclusionReason = null;
+        string? exclusionDetail = null;
+        if (winnerId is null && ambiguous.Count == 0)
+        {
+            (CompiledInteractionRule Rule, bool Matched, string Reason, string? ExclusionCode) spatialOrGuard =
+                rawEval.FirstOrDefault(e => e.ExclusionCode is "obstruction" or "reach" or "facing" or "when_guard" or "area");
+            if (spatialOrGuard.Rule is not null)
+            {
+                exclusionReason = spatialOrGuard.ExclusionCode;
+                exclusionDetail = spatialOrGuard.Reason;
+            }
+            else if (string.IsNullOrWhiteSpace(stimulusOverride))
+            {
+                exclusionReason = "no_matching_rule";
+                exclusionDetail = $"No '{normVerb}' rule matched {target.Name} ({selectedPlace}).";
+            }
+        }
+
+        // Evaluate enclosing container transmission + material outcomes for winning rule stimuli & any explicit --stimulus override.
+        List<(Definition Stimulus, decimal Amount)> stimuliToPreview = [];
+        if (winners.Count == 1)
+        {
+            stimuliToPreview.AddRange(CollectRuleStimuli(rules, winners[0]));
+        }
+
+        if (!string.IsNullOrWhiteSpace(stimulusOverride)
+            && rules.Find(SystemicDefinitions.Stimulus, stimulusOverride, out _) is Definition explicitStim)
+        {
+            stimuliToPreview.Add((explicitStim, amountOverride ?? 1m));
+        }
+
+        Definition? primaryStim = stimuliToPreview.Count > 0 ? stimuliToPreview[0].Stimulus : null;
+        decimal primaryAmount = stimuliToPreview.Count > 0 ? stimuliToPreview[0].Amount : (amountOverride ?? 1m);
+        (string transmissionStatus, string? transmissionDetail, List<StimulusEngine.ExplainTransmissionDecision> enclosingDecisions) =
+            StimulusEngine.InspectEnclosingTransmission(runner, target.Place, primaryStim, primaryAmount);
+
+        if (exclusionReason is null && transmissionStatus is "sealed" or "blocked" or "hook_denied")
+        {
+            exclusionReason = transmissionStatus;
+            exclusionDetail = transmissionDetail;
+        }
+
+        List<StimulusEngine.ExplainMaterialOutcome> materialOutcomes = [];
+        foreach ((Definition stim, decimal amount) in stimuliToPreview)
+        {
+            StimulusEngine.ExplainMaterialOutcome preview = StimulusEngine.PreviewDelivery(runner, stim, amount, target.Place);
+            if (enclosingDecisions.Count > 0)
+            {
+                List<StimulusEngine.ExplainTransmissionDecision> combined = [.. enclosingDecisions, .. preview.Transmissions];
+                preview = preview with { Transmissions = combined };
+            }
+
+            materialOutcomes.Add(preview);
+        }
+
+        return new ExplainResult(
+            normVerb,
+            subject is not null ? $"{subject.Name} ({subject.Place.Key})" : subjectToken,
+            $"{target.Name} ({selectedPlace})",
+            winnerId,
+            ambiguous,
+            candidates,
+            SelectedPlace: selectedPlace,
+            SelectedArea: selectedArea,
+            TargetKind: targetKind,
+            ExclusionReason: exclusionReason,
+            ExclusionDetail: exclusionDetail,
+            Distance: distance,
+            Obstructed: obstructed,
+            Transmission: transmissionStatus,
+            MaterialOutcomes: materialOutcomes);
+    }
+
+    private static List<(Definition Stimulus, decimal Amount)> CollectRuleStimuli(RuleSet rules, CompiledInteractionRule rule)
+    {
+        List<(Definition Stimulus, decimal Amount)> list = [];
+        if (rule.IsLoweredInline || !rule.Owner.Json.TryGetProperty("operations", out JsonElement ops) || ops.ValueKind != JsonValueKind.Array)
+        {
+            return list;
+        }
+
+        foreach (JsonElement op in ops.EnumerateArray())
+        {
+            if (op.TryGetProperty("op", out JsonElement opEl)
+                && opEl.ValueKind == JsonValueKind.String
+                && string.Equals(opEl.GetString(), "deliver_stimulus", StringComparison.Ordinal)
+                && op.TryGetProperty("stimulus", out JsonElement sEl)
+                && sEl.ValueKind == JsonValueKind.String
+                && rules.Find(SystemicDefinitions.Stimulus, sEl.GetString()!, out _, rule.Owner.Module) is Definition stim)
+            {
+                decimal amt = op.TryGetProperty("amount", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.Number
+                    ? aEl.GetDecimal()
+                    : 1m;
+                list.Add((stim, amt));
+            }
+        }
+
+        return list;
+    }
+
+    private static bool EvaluateWhenDryRun(CampaignRunner runner, CompiledInteractionRule rule)
+    {
+        if (rule.IsLoweredInline || !rule.Owner.Json.TryGetProperty("when", out _))
+        {
+            return true;
+        }
+
+        try
+        {
+            return runner.IsTrue(rule.Owner, "$.when");
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static (double? Distance, bool? Obstructed) MeasureLiveSpatial(CampaignRunner runner, ResolvedEntity target)
+    {
+        if (target.AreaId is null || !string.Equals(target.AreaId, runner.State.Area.QualifiedId, StringComparison.Ordinal))
+        {
+            return (null, null);
+        }
+
+        if (ContinuousAreaConfig.IsContinuous(runner.State.Area)
+            && ContinuousWorldDomain.Find(runner.State.Domains) is ContinuousPoseState pose)
+        {
+            Definition area = runner.State.Area;
+            ContinuousAreaConfig config = ContinuousAreaConfig.Read(area);
+            SpatialVec3 eye = new(pose.X, pose.Y, pose.Z + config.EyeHeight);
+            CampaignContext ctx = new(runner, null, []);
+            WorldTarget wt = runner.Rules.Domains.ResolveTarget(ctx, target.Place.Key)
+                ?? CoreTargetHelpers.WrapResolved(target);
+            if (wt.Position is null)
+            {
+                return (null, null);
+            }
+
+            double dist3d = Math.Round(ContinuousSpatialTargeting.DistanceToTarget(eye, wt), 4);
+            bool hasSight = ContinuousSpatialTargeting.HasSight(runner, area, eye, wt);
+            return (dist3d, !hasSight);
+        }
+
+        if (target.X is int tx && target.Y is int ty)
+        {
+            int dist = Math.Abs(tx - runner.State.X) + Math.Abs(ty - runner.State.Y);
+            bool hasSight = dist == 0 || HasLineOfSight(runner, runner.State.Area, runner.State.X, runner.State.Y, tx, ty);
+            return (dist, !hasSight);
+        }
+
+        return (null, null);
+    }
+
+    private static bool CheckSpatialConstraintsDryRun(
+        CampaignRunner runner,
+        EntityPattern pattern,
+        ResolvedEntity target,
+        out string code,
+        out string reason)
+    {
+        code = "";
+        reason = "";
+        if (pattern.Reach is null && !pattern.Facing && !pattern.Los)
+        {
+            return true;
+        }
+
+        if (target.AreaId is null
+            || !string.Equals(target.AreaId, runner.State.Area.QualifiedId, StringComparison.Ordinal))
+        {
+            code = "area";
+            reason = $"{target.Name} is not in {runner.State.Area.Name}.";
+            return false;
+        }
+
+        if (ContinuousAreaConfig.IsContinuous(runner.State.Area)
+            && ContinuousWorldDomain.Find(runner.State.Domains) is ContinuousPoseState pose)
+        {
+            Definition area = runner.State.Area;
+            ContinuousAreaConfig config = ContinuousAreaConfig.Read(area);
+            SpatialVec3 eye = new(pose.X, pose.Y, pose.Z + config.EyeHeight);
+            CampaignContext ctx = new(runner, null, []);
+            WorldTarget wt = runner.Rules.Domains.ResolveTarget(ctx, target.Place.Key)
+                ?? CoreTargetHelpers.WrapResolved(target);
+            if (wt.Position is null)
+            {
+                code = "area";
+                reason = $"{target.Name} has no spatial position in {area.Name}.";
+                return false;
+            }
+
+            double dist3d = ContinuousSpatialTargeting.DistanceToTarget(eye, wt);
+            if (pattern.Reach is double contReach && dist3d > contReach + 1e-6)
+            {
+                code = "reach";
+                reason = string.Create(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    $"{target.Name} is out of reach (distance {dist3d:F2}u, reach {contReach:0.##}).");
+                return false;
+            }
+
+            if (pattern.Facing && dist3d > 0.15)
+            {
+                ContinuousSpatialTargeting.TargetBounds bounds = ContinuousSpatialTargeting.BoundsOf(wt);
+                double fdx = bounds.Center.X - eye.X;
+                double fdy = bounds.Center.Y - eye.Y;
+                double hDist = Math.Sqrt((fdx * fdx) + (fdy * fdy));
+                if (hDist > 1e-4)
+                {
+                    double targetYaw = Math.Atan2(fdx, -fdy) * (180.0 / Math.PI);
+                    double delta = (targetYaw - pose.Yaw) % 360.0;
+                    if (delta > 180.0) delta -= 360.0;
+                    if (delta < -180.0) delta += 360.0;
+                    if (Math.Abs(delta) > 65.0)
+                    {
+                        code = "facing";
+                        reason = $"Not facing toward {target.Name}.";
+                        return false;
+                    }
+                }
+            }
+
+            if (pattern.Los && !ContinuousSpatialTargeting.HasSight(runner, area, eye, wt))
+            {
+                code = "obstruction";
+                reason = $"Line of sight to {target.Name} is obstructed.";
+                return false;
+            }
+
+            return true;
+        }
+
+        if (target.X is not int tx || target.Y is not int ty)
+        {
+            code = "area";
+            reason = $"{target.Name} is not in {runner.State.Area.Name}.";
+            return false;
+        }
+
+        int px = runner.State.X;
+        int py = runner.State.Y;
+        int dx = tx - px;
+        int dy = ty - py;
+        int dist = Math.Abs(dx) + Math.Abs(dy);
+
+        if (pattern.Reach is double reach && dist > reach + 1e-6)
+        {
+            code = "reach";
+            reason = $"{target.Name} is out of reach (distance {dist}, reach {reach:0.##}).";
+            return false;
+        }
+
+        if (pattern.Facing && dist > 0)
+        {
+            (int fx, int fy) = Facings.Step(runner.State.Facing);
+            int forward = dx * fx + dy * fy;
+            int lateral = Math.Abs(dx * fy - dy * fx);
+            if (forward <= 0 || forward < lateral)
+            {
+                code = "facing";
+                reason = $"Not facing toward {target.Name}.";
+                return false;
+            }
+        }
+
+        if (pattern.Los && dist > 0 && !HasLineOfSight(runner, runner.State.Area, px, py, tx, ty))
+        {
+            code = "obstruction";
+            reason = $"Line of sight to {target.Name} is obstructed.";
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>Builds the Stimuli × (Materials + Conditions) matrix with every blank cell explicitly visible.</summary>
@@ -1778,7 +2254,7 @@ public static class InteractionEngine
         }
     }
 
-    internal static ResolvedEntity? ResolveEntityToken(CampaignRunner runner, string rawToken, bool preferInventory)
+    internal static ResolvedEntity? ResolveEntityToken(CampaignRunner runner, string rawToken, bool preferInventory, bool allowDice = true)
     {
         string token = rawToken.Trim();
         if (token.Length == 0)
@@ -1830,7 +2306,7 @@ public static class InteractionEngine
         Definition area = runner.State.Area;
         bool continuous = ContinuousWorldDomain.IsActive(runner.State);
         (double partyX, double partyY, double partyZ) = PartyPosition(runner);
-        CampaignContext ctx = new(runner, new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.token"), []);
+        CampaignContext ctx = new(runner, allowDice ? new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.token") : null, []);
         IReadOnlyList<WorldTarget> spatial = runner.Rules.Domains.EnumerateSpatialTargets(ctx, area.QualifiedId);
 
         static int MatchRank(WorldTarget t, string tok)
@@ -1979,7 +2455,7 @@ public static class InteractionEngine
             }
         }
 
-        // Member packs and worn equipment
+        // Member packs and worn equipment (top-level first, then nested inside carried containers).
         for (int m = 0; m < runner.State.Party.Count; m++)
         {
             Character member = runner.State.Party[m];
@@ -2003,6 +2479,59 @@ public static class InteractionEngine
                 {
                     return StimulusEngine.Resolve(runner, EntityPlace.WornItem(m, slot, pos));
                 }
+            }
+        }
+
+        // Nested items inside shared inventory containers
+        for (int c = 0; c < shared.Count; c++)
+        {
+            if (shared[c] is ItemCopy container
+                && FindNestedInContainer(container, token, []) is List<int> path)
+            {
+                return StimulusEngine.Resolve(runner, EntityPlace.PackItem(-1, c, path));
+            }
+        }
+
+        // Nested items inside member pack containers
+        for (int m = 0; m < runner.State.Party.Count; m++)
+        {
+            IReadOnlyList<ItemCopy?> pack = runner.State.Party[m].Pack.CopyCells;
+            for (int c = 0; c < pack.Count; c++)
+            {
+                if (pack[c] is ItemCopy container
+                    && FindNestedInContainer(container, token, []) is List<int> path)
+                {
+                    return StimulusEngine.Resolve(runner, EntityPlace.PackItem(m, c, path));
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static List<int>? FindNestedInContainer(ItemCopy container, string token, List<int> prefix)
+    {
+        if (container.Contents is null || container.Contents.Count == 0)
+        {
+            return null;
+        }
+
+        for (int i = 0; i < container.Contents.Count; i++)
+        {
+            if (container.Contents[i] is not ItemCopy child)
+            {
+                continue;
+            }
+
+            List<int> childPath = [.. prefix, i];
+            if (ItemMatchesToken(child, token))
+            {
+                return childPath;
+            }
+
+            if (FindNestedInContainer(child, token, childPath) is List<int> deeper)
+            {
+                return deeper;
             }
         }
 
@@ -2049,7 +2578,7 @@ public static class InteractionEngine
             }
         }
 
-        int? reach = el.TryGetProperty("reach", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.Number ? rEl.GetInt32() : null;
+        double? reach = el.TryGetProperty("reach", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.Number ? rEl.GetDouble() : null;
         bool facing = el.TryGetProperty("facing", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.True;
         bool los = el.TryGetProperty("los", out JsonElement lEl) && lEl.ValueKind == JsonValueKind.True;
 
@@ -2170,11 +2699,11 @@ public static class InteractionEngine
             }
 
             double dist3d = ContinuousSpatialTargeting.DistanceToTarget(eye, wt);
-            if (pattern.Reach is int contReach && dist3d > contReach + 1e-6)
+            if (pattern.Reach is double contReach && dist3d > contReach + 1e-6)
             {
                 reason = string.Create(
                     System.Globalization.CultureInfo.InvariantCulture,
-                    $"{target.Name} is too far away (distance {dist3d:F2}u, reach {contReach}).");
+                    $"{target.Name} is too far away (distance {dist3d:F2}u, reach {contReach:0.##}).");
                 return false;
             }
 
@@ -2219,9 +2748,9 @@ public static class InteractionEngine
         int dy = ty - py;
         int dist = Math.Abs(dx) + Math.Abs(dy);
 
-        if (pattern.Reach is int reach && dist > reach)
+        if (pattern.Reach is double reach && dist > reach + 1e-6)
         {
-            reason = $"{target.Name} is too far away (distance {dist}, reach {reach}).";
+            reason = $"{target.Name} is too far away (distance {dist}, reach {reach:0.##}).";
             return false;
         }
 

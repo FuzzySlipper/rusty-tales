@@ -2015,6 +2015,67 @@ public static class WorldInteraction
                 Height: 0.36));
         }
 
+        // 7. Remaining spatial WorldTargets registered by SDK/domain IWorldTargetProviders (for example SDK-only Beacons).
+        HashSet<string> emittedPlaces = new(
+            result.Where(c => c.Target is not null).Select(c => c.Target!.Place),
+            StringComparer.OrdinalIgnoreCase);
+        foreach (WorldTarget wt in spatialByPlace.Values)
+        {
+            string localId = string.IsNullOrWhiteSpace(wt.LocalId) ? wt.Place : wt.LocalId;
+            if (wt.Position is not WorldPoint pos || emittedPlaces.Contains(wt.Place) || existingIds.Contains(localId))
+            {
+                continue;
+            }
+
+            // Steps 1-6 already filter built-in places (including hidden secrets, auto-collect pickups, hostile bodies, and doors);
+            // step 7 surfaces remaining domain/SDK-registered spatial targets (for example SDK-only Beacons).
+            if (string.Equals(wt.Kind, "party", StringComparison.OrdinalIgnoreCase)
+                || wt.Place.StartsWith("interactable:", StringComparison.OrdinalIgnoreCase)
+                || wt.Place.StartsWith("door:", StringComparison.OrdinalIgnoreCase)
+                || wt.Place.StartsWith("place_door:", StringComparison.OrdinalIgnoreCase)
+                || wt.Place.StartsWith("place_switch:", StringComparison.OrdinalIgnoreCase)
+                || wt.Place.StartsWith("actor:", StringComparison.OrdinalIgnoreCase)
+                || wt.Place.StartsWith("tactics:", StringComparison.OrdinalIgnoreCase)
+                || wt.Place.StartsWith("body:", StringComparison.OrdinalIgnoreCase)
+                || wt.Place.StartsWith("bodymember:", StringComparison.OrdinalIgnoreCase)
+                || wt.Place.StartsWith("object:", StringComparison.OrdinalIgnoreCase)
+                || wt.Place.StartsWith("floor:", StringComparison.OrdinalIgnoreCase)
+                || wt.Place.StartsWith("pickup:", StringComparison.OrdinalIgnoreCase)
+                || wt.Place.StartsWith("corpseitem:", StringComparison.OrdinalIgnoreCase)
+                || wt.Place.StartsWith("party:", StringComparison.OrdinalIgnoreCase)
+                || wt.Place.StartsWith("tile:", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            double rad = 0.4;
+            double height = 1.0;
+            result.Add(new Candidate(
+                localId,
+                wt.Name,
+                wt.Kind,
+                pos.X, pos.Y, pos.Z + (height * 0.5),
+                Radius: rad,
+                Reach: reticle.Reach,
+                RequiresSight: true,
+                Label: DefaultLabel(wt.Kind, wt.Name),
+                Description: null,
+                DoorId: null,
+                SwitchId: null,
+                Locked: false,
+                Trapped: false,
+                Opened: false,
+                Once: false,
+                AuthoredIndex: null,
+                Json: default,
+                IsCorpse: false,
+                IsAutoDoor: false,
+                Target: wt,
+                Height: height));
+            emittedPlaces.Add(wt.Place);
+            existingIds.Add(localId);
+        }
+
         return result;
     }
 

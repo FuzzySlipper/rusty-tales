@@ -104,6 +104,11 @@ internal static class SchemaCommand
             return Operations(output);
         }
 
+        if (topic == "interact")
+        {
+            return InteractTopic(output);
+        }
+
         if (topic == "events")
         {
             return Events(output, domains);
@@ -191,7 +196,7 @@ internal static class SchemaCommand
         if (type is null)
         {
             string types = string.Join(", ", DefinitionReader.AllTypes(domains).Select(definition => definition.Name));
-            return output.UsageError($"'{topic}' is not a schema topic. Topics: {types}, kits, workspace, module, expressions, operations, events, gen-steps, noise, media, renderers, puppets, live-combat, import, domains, native.");
+            return output.UsageError($"'{topic}' is not a schema topic. Topics: {types}, kits, workspace, module, expressions, operations, interact, events, gen-steps, noise, media, renderers, puppets, live-combat, import, domains, native.");
         }
 
         return Type(output, type, domains);
@@ -1575,6 +1580,63 @@ internal static class SchemaCommand
             output.Line($"{shape.Name}: {shape.Description}");
             WriteFields(output, shape.Fields, "  ");
             output.Line($"  Example: {shape.Example}");
+        }
+
+        return TalesCli.Ok;
+    }
+
+    private static int InteractTopic(Output output)
+    {
+        string[] examples =
+        [
+            "tales interact explain modules/camp --verb light --subject flint_tinder --target dry_crate --area hall --at 2,3 --json",
+            "tales interact explain modules/camp --verb light --subject flint_tinder --target beacon:camp:hill --pos 2,3,0 --json",
+            "tales interact explain modules/camp --verb pour --subject water_flask --target pack:0:0/0 --load save.json --json",
+            "tales interact explain modules/camp --verb inspect --target pack:0:0/0 --stimulus fire --amount 3 --load save.json --json",
+            "tales interact matrix modules/camp --json",
+        ];
+
+        if (output.Json)
+        {
+            output.Line(JsonSerializer.Serialize(new
+            {
+                topic = "interact",
+                summary = "Dry-run interaction, targeting, transmission, and material-reaction introspection (zero state mutation, zero RNG draws).",
+                commands = new[]
+                {
+                    new
+                    {
+                        command = "tales interact explain",
+                        syntax = "tales interact explain <module-path> --verb <v> --target <id-or-place> [--subject <id-or-place>] [--load <save.json>] [--area <id>] [--at <x,y>] [--pos <x,y,z>] [--stimulus <id>] [--amount <n>] [--target-tags <csv>] [--subject-tags <csv>] [--target-conditions <csv>] [--seed <n>] [--modules <dir>]... [--extension <id>]... [--json]",
+                        fields = new[]
+                        {
+                            "selected_place", "selected_area", "target_kind", "winner", "ambiguous_winners",
+                            "exclusion_reason", "exclusion_detail", "distance", "obstructed", "transmission",
+                            "material_outcomes", "candidates",
+                        },
+                        script_query = (string?)"explain_interaction(verb, target, subject?)",
+                    },
+                    new
+                    {
+                        command = "tales interact matrix",
+                        syntax = "tales interact matrix <module-path> [--modules <dir>]... [--extension <id>]... [--json]",
+                        fields = new[] { "stimuli", "blank_cells", "total_cells", "rows" },
+                        script_query = (string?)null,
+                    },
+                },
+                examples,
+            }, new JsonSerializerOptions { WriteIndented = true }));
+            return TalesCli.Ok;
+        }
+
+        output.Line("tales interact explain & matrix (dry-run; zero state mutation, zero RNG draws)");
+        output.Line("  Static mode:  tales interact explain <module-path> --verb <v> --target <id> [--subject <id>] [--target-tags a,b] [--target-conditions c1] [--stimulus <id>] [--amount <n>] [--json]");
+        output.Line("  Live mode:    pass --load <save.json>, --area <id>, --at <x,y>, or --pos <x,y,z> to inspect real world target selection, reach, 3D/grid obstruction, container transmission/sealed status, and material outcomes.");
+        output.Line("  Script query: explain_interaction(verb, target, subject?) exposes the same dry-run record to bounded TypeScript.");
+        output.Line("  Examples:");
+        foreach (string ex in examples)
+        {
+            output.Line($"    {ex}");
         }
 
         return TalesCli.Ok;

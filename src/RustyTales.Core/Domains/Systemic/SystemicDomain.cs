@@ -103,6 +103,32 @@ public sealed class SystemicDomain : ITalesDomain
             new("label", ExprType.Text, "Human-readable label."),
         ]);
 
+    public static ScriptRecord ExplainMaterialInfo { get; } = new(
+        "ExplainMaterialInfo",
+        "Dry-run preview of one stimulus delivery's material resistance and condition outcome (no state mutation).",
+        [
+            new("stimulus", ExprType.Text, "Stimulus qualified ID (module:id)."),
+            new("raw_amount", ExprType.Number, "Incoming raw stimulus amount."),
+            new("effective_amount", ExprType.Number, "Effective amount after material/condition/equipment modifiers."),
+            new("effects", ExprType.Text, "Comma-separated summary of predicted effects (e.g. apply:burning, end:burning, immune, damage:hp(2))."),
+        ]);
+
+    public static ScriptRecord ExplainInteractionInfo { get; } = new(
+        "ExplainInteractionInfo",
+        "Dry-run explanation of target selection, rule resolution, reach/obstruction/transmission exclusions, and material outcomes (zero state mutation, zero RNG draws).",
+        [
+            new("selected_place", ExprType.Text, "Resolved canonical opaque EntityPlace handle, or null if not found.", Nullable: true),
+            new("selected_area", ExprType.Text, "Area ID where the selected target resides, or null.", Nullable: true),
+            new("target_kind", ExprType.Text, "Resolved target kind (object, body, item, actor, beacon, pickup, corpseitem, ...), or null.", Nullable: true),
+            new("winner", ExprType.Text, "Winning interaction rule ID, or null if excluded/unmatched.", Nullable: true),
+            new("exclusion_reason", ExprType.Text, "Machine-readable exclusion code when excluded (not_found, reach, obstruction, facing, when_guard, sealed, blocked, hook_denied, no_matching_rule), or null.", Nullable: true),
+            new("exclusion_detail", ExprType.Text, "Human-readable explanation of why the target or rule was excluded, or null.", Nullable: true),
+            new("distance", ExprType.Number, "Measured 3D bounds or grid distance to the target, or -1 if non-spatial."),
+            new("obstructed", ExprType.Boolean, "True when 3D or grid line of sight to the target is blocked."),
+            new("transmission", ExprType.Text, "Container transmission decision: direct, transmitted, sealed, blocked, or hook_denied.", Nullable: true),
+            ScriptField.RecordOf("material_outcomes", ExplainMaterialInfo, "Dry-run material outcomes for stimuli delivered by the winning rule.", list: true),
+        ]);
+
     public string Id => "systemic";
 
     public string Description => "Structured systemic interactions: declared stimuli, materials with threshold bands and accumulation, cross-holder conditions with exclusive slots and clock emissions, and Catala-checked verb rules.";
@@ -143,6 +169,13 @@ public sealed class SystemicDomain : ITalesDomain
             [("target", ExprType.Text), ("subject", ExprType.Text)],
             ScriptField.RecordOf("verbs", SystemicVerbInfo, "Applicable interaction verbs.", list: true),
             (context, args) => QuerySystemicVerbs(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+        domain.ScriptQuery(new ScriptQuery(
+            "explain_interaction",
+            "Dry-run explanation of targeting, rule resolution, reach/obstruction/transmission exclusions, and material outcomes without mutating state or drawing RNG.",
+            [("verb", ExprType.Text), ("target", ExprType.Text), ("subject", ExprType.Text)],
+            ScriptField.RecordOf("explanation", ExplainInteractionInfo, "Dry-run interaction explanation."),
+            (context, args) => QueryExplainInteraction(CampaignContext.Of(context), args),
             OptionalCount: 1));
 
         const string systemicSliceType = "{ area: string; tiles: Array<{ x: number; y: number; conditions: Array<{ id: string; slot: string | null; values: Record<string, number> }> }>; objects: Array<{ id: string; x: number; y: number; lit: boolean | null; transformed_to: string | null; conditions: Array<{ id: string; slot: string | null; values: Record<string, number> }> }>; party: Array<{ member: number; name: string; conditions: Array<{ id: string; slot: string | null; values: Record<string, number> }> }> }";
@@ -262,6 +295,43 @@ public sealed class SystemicDomain : ITalesDomain
         }
 
         return ScriptArg.Records(rows);
+    }
+
+    private static ScriptArg QueryExplainInteraction(CampaignContext campaign, IReadOnlyList<Value> args)
+    {
+        string verb = args.Count > 0 ? args[0].Text : "";
+        string target = args.Count > 1 ? args[1].Text : "";
+        string? subject = args.Count > 2 && !string.IsNullOrWhiteSpace(args[2].Text) ? args[2].Text : null;
+
+        ExplainResult explained = InteractionEngine.ExplainLive(campaign.Runner, verb, subject, target);
+        List<IReadOnlyList<(string, ScriptArg)>> outcomeRows = [];
+        if (explained.MaterialOutcomes is not null)
+        {
+            foreach (StimulusEngine.ExplainMaterialOutcome m in explained.MaterialOutcomes)
+            {
+                outcomeRows.Add([
+                    ("stimulus", ScriptArg.Of(m.StimulusId)),
+                    ("raw_amount", ScriptArg.Of(m.RawAmount)),
+                    ("effective_amount", ScriptArg.Of(m.EffectiveAmount)),
+                    ("effects", ScriptArg.Of(string.Join(", ", m.Effects))),
+                ]);
+            }
+        }
+
+        static ScriptArg OptText(string? value) => value is not null ? ScriptArg.Of(value) : ScriptArg.Null;
+
+        return ScriptArg.Record([
+            ("selected_place", OptText(explained.SelectedPlace)),
+            ("selected_area", OptText(explained.SelectedArea)),
+            ("target_kind", OptText(explained.TargetKind)),
+            ("winner", OptText(explained.WinnerRuleId)),
+            ("exclusion_reason", OptText(explained.ExclusionReason)),
+            ("exclusion_detail", OptText(explained.ExclusionDetail)),
+            ("distance", ScriptArg.Of(explained.Distance is double d ? (decimal)Math.Round(d, 4) : -1m)),
+            ("obstructed", ScriptArg.Of(explained.Obstructed == true)),
+            ("transmission", OptText(explained.Transmission)),
+            ("material_outcomes", ScriptArg.Records(outcomeRows)),
+        ]);
     }
 
     private static void RunClockStep(DomainContext context, ClockTick tick)

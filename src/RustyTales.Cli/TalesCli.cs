@@ -41,11 +41,11 @@ internal static class TalesCli
           tales tilemap pack <module-path> [--area <id>] [--out-dir <rel>] [--uncompressed | --text] [--write] [--modules <dir>]... [--json]
               Packs inline tilemap.layers into compact RTMAP01 binary (.rtmap) or plain UTF-8 text
               files for tilemap.layers_file and prints byte savings.
-          tales interact explain <path> --verb <v> --target <id> [--subject <id>] [--target-tags a,b] [--target-conditions c1] [--json]
+          tales interact explain <path> --verb <v> --target <id-or-place> [--subject <id-or-place>] [--load <save.json>] [--area <id>] [--at <x,y>] [--pos <x,y,z>] [--stimulus <id>] [--amount <n>] [--target-tags a,b] [--target-conditions c1] [--json]
           tales interact matrix <path> [--modules <dir>]... [--extension <id>]... [--json]
-              Explains authored interaction rule dispatch (including Catala overrides and lowered
-              inline area-object verb groups) or prints the Stimuli x Materials/Conditions matrix
-              with blank cells visible.
+              Dry-run explanation of target selection (place & area), rule dispatch & Catala overrides,
+              reach/obstruction/transmission exclusions, and material outcomes with zero state mutation
+              or random draws, or prints the Stimuli x Materials/Conditions matrix with blank cells visible.
           tales workbench [<path>] [--port <n>] [--host <addr>] [--reviews <file>] [--modules <dir>]... [--extension <id>]...
               Serves the local diagnostic & review Workbench web UI directly from Core
               (default http://127.0.0.1:4173/). One server holds every module beside <path> and in each
