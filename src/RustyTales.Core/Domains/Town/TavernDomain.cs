@@ -72,6 +72,23 @@ public sealed class TavernDomain : ITalesDomain
             context => ProjectStrandedHere(CampaignContext.Of(context)),
             ScriptType: "readonly ({ readonly number: number; readonly name: string; })[]"));
         domain.SetCheck("event.tavern", Check);
+        domain.MovementStep(new MovementStep(MovementPhase.Presence, "tavern.stranded", static (context, move) =>
+        {
+            if (!move.IsParty || (move.Continuous && !move.EnteredNewCell))
+            {
+                return MovementOutcome.Continue;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            IReadOnlyList<StrandedCharacter> strandedHere = campaign.Runner.Tavern.StrandedHere();
+            if (strandedHere.Count > 0)
+            {
+                CampaignState state = campaign.Campaign;
+                campaign.FactSink.Add(new StrandedFact(state.Area.Name, state.X, state.Y, strandedHere.Select(entry => entry.Character.Name).ToList()));
+            }
+
+            return MovementOutcome.Continue;
+        }));
     }
 
     private static JsonNode? ProjectTavern(CampaignContext campaign)

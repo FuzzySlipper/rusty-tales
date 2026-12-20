@@ -480,7 +480,7 @@ public sealed class Interactions(CampaignRunner runner)
         facts.Add(new ArrivedFact(targetArea.Name, destX, destY, State.Facing));
         runner.SyncTactics(dice, facts);
         runner.RaiseAreaEntered(area.QualifiedId, targetEntryName, dice, facts);
-        runner.Grid.CompleteMovementStep(dice, facts);
+        runner.Grid.CompleteMovementStep(dice, facts, destX, destY, cause: "sector_exit");
         return true;
     }
 }

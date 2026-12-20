@@ -41,6 +41,8 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<ClockHoldCheck> ClockHoldChecks => _clockHoldChecks;
 
+    public IReadOnlyList<MovementStep> MovementSteps => _movementSteps;
+
     public IReadOnlyList<ScriptRoot> ScriptRoots => _scriptRoots;
 
     public IReadOnlyList<ScriptFunction> ScriptFunctions => _scriptFunctions;
@@ -114,6 +116,8 @@ public sealed class DomainRegistration
 
     private readonly List<ClockHoldCheck> _clockHoldChecks = [];
 
+    private readonly List<MovementStep> _movementSteps = [];
+
     private readonly List<ScriptRoot> _scriptRoots = [];
 
     private readonly List<ScriptFunction> _scriptFunctions = [];
@@ -179,6 +183,9 @@ public sealed class DomainRegistration
 
     /// <summary>A simulation clock hold probe indicating when this domain holds time (e.g. turn-based tactical pacing).</summary>
     public void ClockHold(ClockHoldCheck check) => _clockHoldChecks.Add(check);
+
+    /// <summary>A phase-ordered movement consequence run when a move commits across grid, tactics, or continuous worlds.</summary>
+    public void MovementStep(MovementStep step) => _movementSteps.Add(step);
 
     public void ScriptRoot(ScriptRoot root) => _scriptRoots.Add(root);
 

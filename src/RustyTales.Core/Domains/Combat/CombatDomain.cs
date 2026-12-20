@@ -73,6 +73,22 @@ public sealed class CombatDomain : ITalesDomain
         domain.StateSection(Section);
         domain.Kind(new DefinitionKind("event", Kind, Run));
         domain.SetCheck("event.combat", Check);
+        domain.MovementStep(new MovementStep(MovementPhase.Encounters, "combat.wandering", static (context, move) =>
+        {
+            if (!move.IsParty || !move.HasTravelStep || move.SuppressEncounters)
+            {
+                return MovementOutcome.Continue;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (campaign.Campaign.Ended || campaign.Runner.IsAwaitingInput())
+            {
+                return MovementOutcome.Stop;
+            }
+
+            campaign.Runner.Wandering.RollWandering(context.Dice, campaign.FactSink);
+            return MovementOutcome.Continue;
+        }));
     }
 
     private static IDefinition? Run(DomainContext context, IDefinition evt)

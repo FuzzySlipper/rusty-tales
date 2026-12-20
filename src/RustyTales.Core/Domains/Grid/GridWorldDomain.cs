@@ -75,6 +75,52 @@ public sealed class GridWorldDomain : ITalesDomain
         domain.Fact("moved", "The party stepped to a cell: where it stands and which way it faces.");
         domain.Fact("turned", "The party turned on the spot to a new facing.");
         domain.Fact("look", "What the party sees where it stands: the area, its cell and facing, the four sides and the zone, or darkness.");
+        domain.EventPoint(MovementHooks.Committed);
+        domain.MovementStep(new MovementStep(MovementPhase.Visibility, "grid.explored_cells", static (context, move) =>
+        {
+            if (move.Continuous || !move.IsParty)
+            {
+                return MovementOutcome.Continue;
+            }
+
+            CampaignContext.Of(context).Runner.Lighting.RecordExploredCells();
+            return MovementOutcome.Continue;
+        }));
+        domain.MovementStep(new MovementStep(MovementPhase.Tile, "grid.tile_step_effects", static (context, move) =>
+        {
+            if (!move.IsParty || (move.Continuous && !move.EnteredNewCell))
+            {
+                return MovementOutcome.Continue;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (campaign.Runner.Grid.TriggerTileStepEffects(context.Dice, campaign.FactSink))
+            {
+                move.SuppressEncounters = true;
+            }
+
+            return MovementOutcome.Continue;
+        }));
+        domain.MovementStep(new MovementStep(MovementPhase.Cell, "grid.cell_triggers", static (context, move) =>
+        {
+            if (!move.IsParty || (move.Continuous && !move.EnteredNewCell))
+            {
+                return MovementOutcome.Continue;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (campaign.Campaign.Ended || campaign.Runner.IsAwaitingInput())
+            {
+                return MovementOutcome.Stop;
+            }
+
+            if (campaign.Runner.Grid.Trigger(context.Dice, campaign.FactSink))
+            {
+                move.SuppressEncounters = true;
+            }
+
+            return MovementOutcome.Continue;
+        }));
     }
 
     /// <summary>A one-word move or turn of the party.</summary>

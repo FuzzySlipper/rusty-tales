@@ -57,6 +57,9 @@ public sealed class DomainRegistry
         ClockSteps = Enum.GetValues<ClockPhase>()
             .SelectMany(phase => registrations.SelectMany(registration => registration.ClockSteps.Where(step => step.Phase == phase)))
             .ToList();
+        MovementSteps = Enum.GetValues<MovementPhase>()
+            .SelectMany(phase => registrations.SelectMany(registration => registration.MovementSteps.Where(step => step.Phase == phase)))
+            .ToList();
         ClockJumpHandlers = registrations.SelectMany(registration => registration.ClockJumpHandlers).ToList();
         ClockActivityChecks = registrations.SelectMany(registration => registration.ClockActivityChecks).ToList();
         ClockHoldChecks = registrations.SelectMany(registration => registration.ClockHoldChecks).ToList();
@@ -207,6 +210,9 @@ public sealed class DomainRegistry
     /// <summary>Every clock step, ordered by phase and then by registration.</summary>
     public IReadOnlyList<ClockStep> ClockSteps { get; }
 
+    /// <summary>Every movement consequence step, ordered by phase and then by registration.</summary>
+    public IReadOnlyList<MovementStep> MovementSteps { get; }
+
     /// <summary>Every discrete clock-jump observer, in registration order.</summary>
     public IReadOnlyList<ClockJumpHandler> ClockJumpHandlers { get; }
 
@@ -316,6 +322,7 @@ public sealed class DomainRegistry
         }
 
         Unique(registrations, registration => registration.RendererKinds.Select(kind => $"{kind.Subject.ToString().ToLowerInvariant()} renderer {kind.Name}"), "renderer kind");
+        Unique(registrations, registration => registration.MovementSteps.Select(step => step.Name), "movement step");
         Unique(registrations, registration => registration.TargetProviders.Select(provider => provider.Id), "target provider");
         Unique(registrations, registration => registration.TargetProviders.SelectMany(provider => provider.Prefixes), "target place prefix");
 
@@ -491,6 +498,29 @@ public sealed class DomainRegistry
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Runs every registered <see cref="MovementStep"/> in phase and registration order for
+    /// <paramref name="move"/>. Stops immediately when a step returns <see cref="MovementOutcome.Stop"/>
+    /// or <paramref name="isInterrupted"/> reports that relocation, blocking input/combat, or end occurred.
+    /// </summary>
+    public bool RunMovementSteps(
+        DomainContext context,
+        CommittedMovement move,
+        Func<MovementPhase, CommittedMovement, bool>? isInterrupted = null)
+    {
+        foreach (MovementStep step in MovementSteps)
+        {
+            MovementOutcome outcome = step.Run(context, move);
+            if (outcome == MovementOutcome.Stop || (isInterrupted is not null && isInterrupted(step.Phase, move)))
+            {
+                move.Interrupted = true;
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static void Unique(List<DomainRegistration> registrations, Func<DomainRegistration, IEnumerable<string>> names, string what)

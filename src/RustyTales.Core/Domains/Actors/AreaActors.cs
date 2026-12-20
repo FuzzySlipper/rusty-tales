@@ -7,6 +7,7 @@ using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Grids;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
@@ -1539,6 +1540,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
         int startX = State.X;
         int startY = State.Y;
         int moved = 0;
+        List<(int X, int Y)> pushedCells = [];
 
         for (int i = 0; i < maxSteps; i++)
         {
@@ -1581,6 +1583,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 runner.Board.MoveAttachmentsWithParty(area, nx, ny);
             }
 
+            pushedCells.Add((nx, ny));
             moved++;
         }
 
@@ -1598,6 +1601,25 @@ public sealed partial class AreaActors(CampaignRunner runner)
         facts.Add(new PartyPushedFact(Facings.Name(direction), startX, startY, State.X, State.Y, moved));
         runner.Lighting.RecordExploredCells();
         runner.Puzzles.SyncWeightedTriggers(area, dice, facts);
+        GridExploration.RaiseMovementCommitted(
+            runner,
+            new CommittedMovement
+            {
+                Mover = "party",
+                Cause = "forced",
+                AreaId = area.QualifiedId,
+                Start = new WorldPoint(area.QualifiedId, startX, startY, 0.0),
+                End = new WorldPoint(area.QualifiedId, State.X, State.Y, 0.0),
+                CrossedCells = pushedCells,
+                Distance = moved,
+                Continuous = false,
+                HasTravelStep = false,
+                EnteredNewCell = pushedCells.Count > 0,
+                StepMs = 0,
+            },
+            completedSteps: 0,
+            dice,
+            facts);
         return null;
     }
 

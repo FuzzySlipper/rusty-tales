@@ -30,6 +30,33 @@ public sealed class EquipmentDomain : ITalesDomain
         domain.Fact("unequipped", "A member takes off an item copy.");
         domain.Fact("stowed", "An item moved to another pack cell or slot.");
         domain.Fact("discarded", "An item taken out of the game to free its space.");
+        domain.MovementStep(new MovementStep(MovementPhase.Presence, "equipment.antimagic", static (context, move) =>
+        {
+            if (!move.IsParty || (move.Continuous && !move.EnteredNewCell))
+            {
+                return MovementOutcome.Continue;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignState state = campaign.Campaign;
+            if (campaign.Runner.Grid.CellFlag(state.Area, state.X, state.Y, "antimagic"))
+            {
+                campaign.Runner.Upkeep.DispelAntiMagicConditions(campaign.FactSink);
+            }
+
+            return MovementOutcome.Continue;
+        }));
+        domain.MovementStep(new MovementStep(MovementPhase.Upkeep, "equipment.upkeep", static (context, move) =>
+        {
+            if (!move.IsParty || !move.HasTravelStep)
+            {
+                return MovementOutcome.Continue;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Upkeep.AdvanceStep(context.Dice, campaign.FactSink);
+            return campaign.Campaign.Ended ? MovementOutcome.Stop : MovementOutcome.Continue;
+        }));
     }
 
     private sealed class EquipCommand(bool equip) : Command<(int Member, string Item)>

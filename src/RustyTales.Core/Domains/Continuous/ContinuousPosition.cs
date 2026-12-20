@@ -34,6 +34,9 @@ public sealed class ContinuousPoseState
     /// <summary>Accumulated elapsed ms spent on periodic <c>on_stay</c> surfaces, keyed by surface ID (persisted).</summary>
     public Dictionary<string, long> SurfaceStayElapsedMs { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Persisted fractional post-collision horizontal travel progress toward the next continuous travel step.</summary>
+    public double StepDistanceProgress { get; set; }
+
     /// <summary>Transient runtime solver continuation carried across fixed steps (not saved).</summary>
     public SpatialContinuation Continuation { get; set; }
 
@@ -71,6 +74,7 @@ public sealed class ContinuousPoseState
         Flying = false;
         SurfaceId = null;
         SurfaceStayElapsedMs.Clear();
+        StepDistanceProgress = 0.0;
         Continuation = default;
         PendingLeapScale = null;
         Leaping = false;
@@ -85,6 +89,7 @@ public sealed class ContinuousPoseState
         Flying = false;
         SurfaceId = null;
         SurfaceStayElapsedMs.Clear();
+        StepDistanceProgress = 0.0;
         Continuation = default;
         PendingLeapScale = null;
         Leaping = false;
@@ -99,7 +104,7 @@ public sealed class ContinuousPoseState
 /// </summary>
 public sealed class ContinuousPositionSection : StateSection<ContinuousPoseState>
 {
-    private static readonly string[] Fields = ["area", "x", "y", "z", "yaw", "pitch", "flying", "surface", "surface_stay_ms"];
+    private static readonly string[] Fields = ["area", "x", "y", "z", "yaw", "pitch", "flying", "surface", "surface_stay_ms", "step_progress"];
 
     public override string Id => "continuous_position";
 
@@ -142,6 +147,11 @@ public sealed class ContinuousPositionSection : StateSection<ContinuousPoseState
             }
 
             writer.WriteEndObject();
+        }
+
+        if (state.StepDistanceProgress > 1e-9 && double.IsFinite(state.StepDistanceProgress))
+        {
+            writer.WriteNumber("step_progress", Math.Round(state.StepDistanceProgress, 6));
         }
     }
 
@@ -206,6 +216,18 @@ public sealed class ContinuousPositionSection : StateSection<ContinuousPoseState
                 {
                     state.SurfaceStayElapsedMs[prop.Name] = ms;
                 }
+            }
+        }
+
+        if (json.TryGetProperty("step_progress", out JsonElement stepProgEl))
+        {
+            if (stepProgEl.ValueKind == JsonValueKind.Number && stepProgEl.TryGetDouble(out double sp) && double.IsFinite(sp) && sp >= 0.0)
+            {
+                state.StepDistanceProgress = sp;
+            }
+            else
+            {
+                context.Error("$.step_progress", "step_progress must be a non-negative finite number.");
             }
         }
 

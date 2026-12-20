@@ -84,7 +84,7 @@ public sealed class GridExploration(CampaignRunner runner)
             && value.ValueKind == JsonValueKind.True;
     }
 
-    internal void Move(Facing direction, DiceRoller dice, List<PlayFact> facts)
+    internal void Move(Facing direction, DiceRoller dice, List<PlayFact> facts, string cause = "walk")
     {
         int maxSteps = AutoTiler.IsTopDownView(State.Area) ? ActiveTransportSpeed() : 1;
         for (int step = 0; step < maxSteps; step++)
@@ -92,7 +92,7 @@ public sealed class GridExploration(CampaignRunner runner)
             Definition areaBefore = State.Area;
             Definition? transportBefore = State.Transport;
             Facing facingBefore = State.Facing;
-            if (!MoveOneCell(direction, dice, facts, silentBlock: step > 0))
+            if (!MoveOneCell(direction, dice, facts, silentBlock: step > 0, cause: cause))
             {
                 break;
             }
@@ -108,7 +108,7 @@ public sealed class GridExploration(CampaignRunner runner)
         }
     }
 
-    private bool MoveOneCell(Facing direction, DiceRoller dice, List<PlayFact> facts, bool silentBlock)
+    private bool MoveOneCell(Facing direction, DiceRoller dice, List<PlayFact> facts, bool silentBlock, string cause = "walk")
     {
         Definition area = State.Area;
         int startX = State.X;
@@ -295,70 +295,196 @@ public sealed class GridExploration(CampaignRunner runner)
         }
 
         facts.Add(new MovedFact(x, y, State.Facing));
-        CompleteMovementStep(dice, facts);
+        CompleteMovementStep(dice, facts, startX, startY, cause);
         return true;
     }
 
-    internal void CompleteMovementStep(DiceRoller dice, List<PlayFact> facts)
+    internal void CompleteMovementStep(DiceRoller dice, List<PlayFact> facts, int? fromX = null, int? fromY = null, string cause = "walk")
     {
-        runner.Lighting.RecordExploredCells();
-        IReadOnlyList<StrandedCharacter> strandedHere = runner.Tavern.StrandedHere();
-        if (strandedHere.Count > 0)
+        Definition area = State.Area;
+        int sx = fromX ?? State.X;
+        int sy = fromY ?? State.Y;
+        IReadOnlyList<(int X, int Y)> crossed = sx != State.X || sy != State.Y || string.Equals(cause, "sector_exit", StringComparison.Ordinal)
+            ? [(State.X, State.Y)]
+            : [];
+        double dist = crossed.Count > 0 ? 1.0 : 0.0;
+        CommittedMovement move = new()
         {
-            facts.Add(new StrandedFact(State.Area.Name, State.X, State.Y, strandedHere.Select(entry => entry.Character.Name).ToList()));
+            Mover = "party",
+            Cause = cause,
+            AreaId = area.QualifiedId,
+            Start = new WorldPoint(area.QualifiedId, sx, sy, 0.0),
+            End = new WorldPoint(area.QualifiedId, State.X, State.Y, 0.0),
+            CrossedCells = crossed,
+            Distance = dist,
+            Continuous = false,
+            HasTravelStep = true,
+            EnteredNewCell = true,
+            StepMs = 0,
+        };
+        RunMovementPipeline(runner, move, dice, facts);
+        RaiseMovementCommitted(runner, move, completedSteps: 1, dice, facts);
+    }
+
+    /// <summary>
+    /// Runs all registered phase-ordered <see cref="MovementStep"/>s for <paramref name="move"/>,
+    /// halting immediately if any phase returns <see cref="MovementOutcome.Stop"/> or triggers relocation,
+    /// blocking choice/dialogue/combat, or campaign end.
+    /// </summary>
+    internal static bool RunMovementPipeline(CampaignRunner runner, CommittedMovement move, DiceRoller dice, List<PlayFact> facts)
+    {
+        CampaignState state = runner.State;
+        Definition expectedArea = state.Area;
+        int expectedX = state.X;
+        int expectedY = state.Y;
+        ContinuousPoseState? contPose = move.Continuous ? ContinuousWorldDomain.Find(state.Domains) : null;
+        double expectedWx = contPose?.X ?? 0.0;
+        double expectedWy = contPose?.Y ?? 0.0;
+        double expectedWz = contPose?.Z ?? 0.0;
+
+        CampaignContext ctx = new(runner, dice, facts);
+        return runner.Rules.Domains.RunMovementSteps(ctx, move, (phase, current) =>
+        {
+            if (state.Ended)
+            {
+                return true;
+            }
+
+            if (phase < MovementPhase.Plates)
+            {
+                return state.Area != expectedArea;
+            }
+
+            if (runner.IsAwaitingInput())
+            {
+                return true;
+            }
+
+            if (state.Area != expectedArea)
+            {
+                return true;
+            }
+
+            if (state.X != expectedX || state.Y != expectedY)
+            {
+                return true;
+            }
+
+            if (!current.Continuous)
+            {
+                return false;
+            }
+
+            return contPose is not null
+                && (Math.Abs(contPose.X - expectedWx) > 1e-4
+                    || Math.Abs(contPose.Y - expectedWy) > 1e-4
+                    || Math.Abs(contPose.Z - expectedWz) > 1e-4);
+        });
+    }
+
+    /// <summary>Raises <see cref="MovementHooks.Committed"/> once after ordered movement consequences complete or halt.</summary>
+    internal static void RaiseMovementCommitted(
+        CampaignRunner runner,
+        CommittedMovement move,
+        int completedSteps,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        CampaignContext ctx = new(runner, dice, facts);
+        runner.Rules.Domains.Raise(MovementHooks.Committed, ctx, new MovementCommittedRaised(
+            move.Mover,
+            move.Cause,
+            move.AreaId,
+            move.Start.X,
+            move.Start.Y,
+            move.Start.Z,
+            move.End.X,
+            move.End.Y,
+            move.End.Z,
+            move.Distance,
+            completedSteps,
+            move.CrossedCells,
+            move.Interrupted));
+    }
+
+    /// <summary>Runs the shared movement pipeline for a non-party NPC or tactical body move (plates + <c>movement.committed</c>; never ticks party upkeep, periodic steps, or wandering).</summary>
+    internal static void CommitNpcMovement(
+        CampaignRunner runner,
+        string mover,
+        Definition area,
+        WorldPoint start,
+        WorldPoint end,
+        IReadOnlyList<(int X, int Y)> crossedCells,
+        double distance,
+        bool continuous,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        CommittedMovement move = new()
+        {
+            Mover = mover,
+            Cause = "npc",
+            AreaId = area.QualifiedId,
+            Start = start,
+            End = end,
+            CrossedCells = crossedCells,
+            Distance = distance,
+            Continuous = continuous,
+            HasTravelStep = false,
+            EnteredNewCell = crossedCells.Count > 0,
+            StepMs = 0,
+        };
+        RunMovementPipeline(runner, move, dice, facts);
+        RaiseMovementCommitted(runner, move, completedSteps: 0, dice, facts);
+    }
+
+    /// <summary>Traces integer cells entered along a continuous 2D segment in exact traversal order (excluding the starting cell).</summary>
+    internal static List<(int X, int Y)> TraceCrossedCells(double x0, double y0, double x1, double y1)
+    {
+        int cx = (int)Math.Floor(x0);
+        int cy = (int)Math.Floor(y0);
+        int ex = (int)Math.Floor(x1);
+        int ey = (int)Math.Floor(y1);
+        if (cx == ex && cy == ey)
+        {
+            return [];
         }
 
-        if (CellFlag(State.Area, State.X, State.Y, "antimagic"))
+        int stepX = ex > cx ? 1 : (ex < cx ? -1 : 0);
+        int stepY = ey > cy ? 1 : (ey < cy ? -1 : 0);
+        double dx = x1 - x0;
+        double dy = y1 - y0;
+        double tDeltaX = stepX != 0 && Math.Abs(dx) > 1e-12 ? Math.Abs(1.0 / dx) : double.PositiveInfinity;
+        double tDeltaY = stepY != 0 && Math.Abs(dy) > 1e-12 ? Math.Abs(1.0 / dy) : double.PositiveInfinity;
+        double nextBoundaryX = stepX > 0 ? cx + 1.0 : cx;
+        double nextBoundaryY = stepY > 0 ? cy + 1.0 : cy;
+        double tMaxX = stepX != 0 && Math.Abs(dx) > 1e-12 ? (nextBoundaryX - x0) / dx : double.PositiveInfinity;
+        double tMaxY = stepY != 0 && Math.Abs(dy) > 1e-12 ? (nextBoundaryY - y0) / dy : double.PositiveInfinity;
+
+        List<(int X, int Y)> cells = [];
+        int maxIter = Math.Abs(ex - cx) + Math.Abs(ey - cy) + 2;
+        for (int i = 0; i < maxIter && (cx != ex || cy != ey); i++)
         {
-            runner.Upkeep.DispelAntiMagicConditions(facts);
+            if (tMaxX <= tMaxY && cx != ex)
+            {
+                cx += stepX;
+                tMaxX += tDeltaX;
+            }
+            else if (cy != ey)
+            {
+                cy += stepY;
+                tMaxY += tDeltaY;
+            }
+            else
+            {
+                cx += stepX;
+                tMaxX += tDeltaX;
+            }
+
+            cells.Add((cx, cy));
         }
 
-
-        runner.Upkeep.AdvanceStep(dice, facts);
-        Definition beforeStepArea = State.Area;
-        int beforeStepX = State.X;
-        int beforeStepY = State.Y;
-        runner.Puzzles.SyncWeightedTriggers(beforeStepArea, dice, facts);
-        bool steppedAway = State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
-        bool fellInPit = !steppedAway && !State.Ended && !runner.IsAwaitingInput() && runner.Puzzles.TryTriggerCellPit(dice, facts);
-        steppedAway = steppedAway || fellInPit || State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
-        if (!steppedAway)
-        {
-            runner.StepEvents.RunPeriodicStepEvents(dice, facts);
-        }
-
-        steppedAway = steppedAway || State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
-        bool stepEventRan = !steppedAway && TriggerTileStepEffects(dice, facts);
-        steppedAway = steppedAway || State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
-        bool floorTriggerEventRan = !steppedAway && runner.StepEvents.TriggerAreaFloorTriggers(dice, facts);
-        steppedAway = steppedAway || State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
-        bool triggered = !steppedAway
-            && !State.Ended
-            && !runner.IsAwaitingInput()
-            && Trigger(dice, facts);
-        steppedAway = State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
-        bool contactEventRan = false;
-        if (!steppedAway
-            && !State.Ended
-            && !runner.IsAwaitingInput()
-            && State.Area == beforeStepArea
-            && !runner.EvaluateClock(State.Area).RunsClock
-            && !runner.IsPerActionTurnMode())
-        {
-            contactEventRan = runner.Actors.Step(dice, facts);
-        }
-
-        steppedAway = State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
-        if (!stepEventRan
-            && !floorTriggerEventRan
-            && !contactEventRan
-            && !steppedAway
-            && !triggered
-            && !State.Ended
-            && !runner.IsAwaitingInput())
-        {
-            runner.Wandering.RollWandering(dice, facts);
-        }
+        return cells;
     }
 
     internal bool IsTilemapCellConditional(Definition area, int x, int y)
@@ -526,7 +652,7 @@ public sealed class GridExploration(CampaignRunner runner)
         return true;
     }
 
-    private bool TriggerTileStepEffects(DiceRoller dice, List<PlayFact> facts)
+    internal bool TriggerTileStepEffects(DiceRoller dice, List<PlayFact> facts)
     {
         if (State.Ended
             || runner.IsAwaitingInput()
@@ -711,7 +837,7 @@ public sealed class GridExploration(CampaignRunner runner)
     }
 
     /// <summary>Runs the event of the cell the party just entered, if its facing, guard and once-only rules allow.</summary>
-    private bool Trigger(DiceRoller dice, List<PlayFact> facts)
+    internal bool Trigger(DiceRoller dice, List<PlayFact> facts)
     {
         if (CellOf(State.Area, State.X, State.Y) is not (JsonElement cell, int index) || !cell.TryGetProperty("event", out _))
         {

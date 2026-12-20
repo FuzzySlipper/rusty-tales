@@ -489,7 +489,17 @@ internal sealed partial class TacticalWorld
 
         (body.X, body.Y, body.Facing, body.Slots) = (motion.X, motion.Y, motion.Facing, motion.Slots.ToList());
         _context.Emit(new BodyArrivedFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, NowMs));
-        _context.PressPlates(Area);
+        GridExploration.CommitNpcMovement(
+            _context.Runner,
+            $"body:{body.Id}",
+            Area,
+            new WorldPoint(Area.QualifiedId, fromX, fromY, 0.0),
+            new WorldPoint(Area.QualifiedId, body.X, body.Y, 0.0),
+            fromX != body.X || fromY != body.Y ? [(body.X, body.Y)] : [],
+            fromX != body.X || fromY != body.Y ? 1.0 : 0.0,
+            continuous: false,
+            _context.Dice,
+            _context.FactSink);
         if (!Over && _bodies.ContainsKey(body.Id))
         {
             RaiseBodyMoved(body, placement, fromX, fromY, blocked: false, aheadCell: _context.Runner.Grid.Map(Area).StepFrom(body.X, body.Y, direction));

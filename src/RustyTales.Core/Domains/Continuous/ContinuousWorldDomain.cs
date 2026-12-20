@@ -141,6 +141,20 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         }
 
         domain.Fact("continuous_moved", "The party's continuous 3D pose after a movement, turn, pitch, jump, or flight step.");
+        domain.MovementStep(new MovementStep(MovementPhase.Visibility, "continuous.visibility", static (context, move) =>
+        {
+            if (!move.Continuous || !move.IsParty)
+            {
+                return MovementOutcome.Continue;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            AutomapDomain.SweepExplored(runner);
+            WorldInteraction.ScanPassiveSecrets(runner, context.Dice, campaign.FactSink);
+            WorldInteraction.ScanAutoPickups(runner, context.Dice, campaign.FactSink);
+            return MovementOutcome.Continue;
+        }));
     }
 
     internal static void SyncGridPosition(CampaignState state, Definition area, ContinuousPoseState pose)
@@ -380,29 +394,257 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             pose.SurfaceStayElapsedMs[resolvedSurface.Id] = elapsed;
         }
 
-        // Trigger 3D world trigger volumes (portals, pressure plates, horizontal region borders, periodic on_stay).
-        if (runner.State.Area == area)
-        {
-            PlaceMeshDomain.EvaluateTriggers(runner, area, pose.Pose, dice, facts, stepMsLong);
-        }
+        // Feed committed horizontal continuous movement through the shared ordered movement pipeline.
+        // Idle waiting, turning/pitching in place, jumping in place, and pushing against walls
+        // produce zero horizontal post-collision displacement and never accrue travel steps.
+        double horizDx = pose.X - before.X;
+        double horizDy = pose.Y - before.Y;
+        double horizDist = Math.Sqrt((horizDx * horizDx) + (horizDy * horizDy));
+        bool movedHorizontally = horizDist > 1e-6;
+        bool interrupted = runner.State.Area != area || runner.State.Ended || runner.IsAwaitingInput();
 
-        if (runner.State.Area == area)
+        if (!movedHorizontally)
         {
-            AutomapDomain.SweepExplored(runner);
-            WorldInteraction.ScanPassiveSecrets(runner, dice, facts);
-            WorldInteraction.ScanAutoPickups(runner, dice, facts);
-            if ((state.X != prevCellX || state.Y != prevCellY)
-                && !state.Ended
-                && !runner.IsAwaitingInput()
-                && !runner.EvaluateClock(area).RunsClock
-                && !runner.IsPerActionTurnMode()
-                && runner.Actors.InArea(area).Count > 0)
+            if (!interrupted)
             {
-                runner.Actors.Step(dice, facts);
+                PlaceMeshDomain.EvaluateTriggers(runner, area, pose.Pose, dice, facts, stepMsLong);
+            }
+
+            if (runner.State.Area == area && !runner.State.Ended && !runner.IsAwaitingInput())
+            {
+                AutomapDomain.SweepExplored(runner);
+                WorldInteraction.ScanPassiveSecrets(runner, dice, facts);
+                WorldInteraction.ScanAutoPickups(runner, dice, facts);
             }
         }
+        else
+        {
+            List<(int X, int Y)> crossedCells = GridExploration.TraceCrossedCells(before.X, before.Y, pose.X, pose.Y);
+            List<(int X, int Y)> visitedCells = [];
+            WorldPoint reachedPoint = new(area.QualifiedId, pose.X, pose.Y, pose.Z);
+            int endCellX = state.X;
+            int endCellY = state.Y;
+            int executedSteps = 0;
 
-        if (wantsSpatialMove && runner.State.Area == area)
+            if (!interrupted)
+            {
+                double stepDist = Math.Max(0.05, config.StepDistance);
+                bool distanceMode = string.Equals(config.StepMode, "distance", StringComparison.Ordinal);
+                double totalProgress = distanceMode ? pose.StepDistanceProgress + horizDist : 0.0;
+                int stepsToRun = config.StepMode switch
+                {
+                    "none" => 0,
+                    "cell" => crossedCells.Count,
+                    _ => (int)Math.Floor((totalProgress + 1e-9) / stepDist),
+                };
+
+                if (stepsToRun == 0)
+                {
+                    if (distanceMode)
+                    {
+                        pose.StepDistanceProgress = totalProgress;
+                    }
+
+                    if (crossedCells.Count <= 1)
+                    {
+                        if (crossedCells.Count == 1)
+                        {
+                            visitedCells.Add(crossedCells[0]);
+                        }
+
+                        CommittedMovement partial = new()
+                        {
+                            Mover = "party",
+                            Cause = "continuous",
+                            AreaId = area.QualifiedId,
+                            Start = before,
+                            End = reachedPoint,
+                            CrossedCells = crossedCells,
+                            Distance = horizDist,
+                            Continuous = true,
+                            HasTravelStep = false,
+                            EnteredNewCell = crossedCells.Count > 0,
+                            StepMs = stepMsLong,
+                        };
+                        if (!GridExploration.RunMovementPipeline(runner, partial, dice, facts))
+                        {
+                            interrupted = true;
+                        }
+                    }
+                    else
+                    {
+                        for (int ci = 0; ci < crossedCells.Count; ci++)
+                        {
+                            (int cx, int cy) = crossedCells[ci];
+                            state.X = cx;
+                            state.Y = cy;
+                            visitedCells.Add((cx, cy));
+                            CommittedMovement cellPass = new()
+                            {
+                                Mover = "party",
+                                Cause = "continuous",
+                                AreaId = area.QualifiedId,
+                                Start = before,
+                                End = reachedPoint,
+                                CrossedCells = [(cx, cy)],
+                                Distance = ci == 0 ? horizDist : 0.0,
+                                Continuous = true,
+                                HasTravelStep = false,
+                                EnteredNewCell = true,
+                                StepMs = ci == 0 ? stepMsLong : 0,
+                            };
+                            if (!GridExploration.RunMovementPipeline(runner, cellPass, dice, facts))
+                            {
+                                interrupted = true;
+                                if (state.Area == area && state.X == cx && state.Y == cy && (cx != endCellX || cy != endCellY))
+                                {
+                                    pose.X = cx + 0.5;
+                                    pose.Y = cy + 0.5;
+                                    reachedPoint = new(area.QualifiedId, pose.X, pose.Y, pose.Z);
+                                }
+
+                                break;
+                            }
+                        }
+
+                        if (!interrupted && state.Area == area)
+                        {
+                            state.X = endCellX;
+                            state.Y = endCellY;
+                        }
+                    }
+                }
+                else
+                {
+                    for (int s = 0; s < stepsToRun; s++)
+                    {
+                        bool enteredCellOnStep;
+                        IReadOnlyList<(int X, int Y)> stepCrossed;
+                        int stepCellX = endCellX;
+                        int stepCellY = endCellY;
+                        if (s < crossedCells.Count)
+                        {
+                            (stepCellX, stepCellY) = crossedCells[s];
+                            state.X = stepCellX;
+                            state.Y = stepCellY;
+                            enteredCellOnStep = true;
+                            stepCrossed = [(stepCellX, stepCellY)];
+                            visitedCells.Add((stepCellX, stepCellY));
+                        }
+                        else
+                        {
+                            state.X = endCellX;
+                            state.Y = endCellY;
+                            enteredCellOnStep = false;
+                            stepCrossed = [];
+                        }
+
+                        state.ElapsedSteps++;
+                        executedSteps++;
+                        CommittedMovement stepMove = new()
+                        {
+                            Mover = "party",
+                            Cause = "continuous",
+                            AreaId = area.QualifiedId,
+                            Start = before,
+                            End = reachedPoint,
+                            CrossedCells = stepCrossed,
+                            Distance = distanceMode ? stepDist : horizDist / stepsToRun,
+                            Continuous = true,
+                            HasTravelStep = true,
+                            EnteredNewCell = enteredCellOnStep,
+                            StepMs = s == 0 ? stepMsLong : 0,
+                        };
+                        if (!GridExploration.RunMovementPipeline(runner, stepMove, dice, facts))
+                        {
+                            interrupted = true;
+                            if (distanceMode && state.Area == area)
+                            {
+                                pose.StepDistanceProgress = 0.0;
+                            }
+
+                            if (state.Area == area && state.X == stepCellX && state.Y == stepCellY && (stepCellX != endCellX || stepCellY != endCellY))
+                            {
+                                pose.X = stepCellX + 0.5;
+                                pose.Y = stepCellY + 0.5;
+                                reachedPoint = new(area.QualifiedId, pose.X, pose.Y, pose.Z);
+                            }
+
+                            break;
+                        }
+                    }
+
+                    if (!interrupted && distanceMode && state.Area == area)
+                    {
+                        double remainder = totalProgress - (stepsToRun * stepDist);
+                        pose.StepDistanceProgress = remainder < 1e-9 ? 0.0 : remainder;
+                    }
+
+                    // If more integer cells were crossed than discrete travel steps, process remaining crossed cells in order without extra travel steps.
+                    if (!interrupted && crossedCells.Count > stepsToRun && state.Area == area)
+                    {
+                        for (int ci = stepsToRun; ci < crossedCells.Count; ci++)
+                        {
+                            (int cx, int cy) = crossedCells[ci];
+                            state.X = cx;
+                            state.Y = cy;
+                            visitedCells.Add((cx, cy));
+                            CommittedMovement extraCell = new()
+                            {
+                                Mover = "party",
+                                Cause = "continuous",
+                                AreaId = area.QualifiedId,
+                                Start = before,
+                                End = reachedPoint,
+                                CrossedCells = [(cx, cy)],
+                                Distance = 0.0,
+                                Continuous = true,
+                                HasTravelStep = false,
+                                EnteredNewCell = true,
+                                StepMs = 0,
+                            };
+                            if (!GridExploration.RunMovementPipeline(runner, extraCell, dice, facts))
+                            {
+                                interrupted = true;
+                                if (state.Area == area && state.X == cx && state.Y == cy && (cx != endCellX || cy != endCellY))
+                                {
+                                    pose.X = cx + 0.5;
+                                    pose.Y = cy + 0.5;
+                                    reachedPoint = new(area.QualifiedId, pose.X, pose.Y, pose.Z);
+                                }
+
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!interrupted && state.Area == area)
+                    {
+                        state.X = endCellX;
+                        state.Y = endCellY;
+                    }
+                }
+            }
+
+            CommittedMovement summaryMove = new()
+            {
+                Mover = "party",
+                Cause = "continuous",
+                AreaId = area.QualifiedId,
+                Start = before,
+                End = reachedPoint,
+                CrossedCells = visitedCells,
+                Distance = horizDist,
+                Continuous = true,
+                HasTravelStep = executedSteps > 0,
+                EnteredNewCell = visitedCells.Count > 0,
+                StepMs = stepMsLong,
+                Interrupted = interrupted,
+            };
+            GridExploration.RaiseMovementCommitted(runner, summaryMove, executedSteps, dice, facts);
+        }
+
+        if (wantsSpatialMove && runner.State.Area == area && !interrupted)
         {
             Tactics.TacticsPacing.SpendMovement(runner, (long)Math.Round(stepSeconds * 1000.0), dice, facts);
         }
@@ -633,6 +875,11 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                     Problem("$.continuous.fall.height_var", $"Variable '{varId}' is not declared.");
                 }
             }
+
+            if (cont.TryGetProperty("step_distance", out JsonElement stepDistEl) && stepDistEl.GetDouble() <= 0)
+            {
+                Problem("$.continuous.step_distance", "continuous.step_distance must be > 0.");
+            }
         }
     }
 
@@ -783,7 +1030,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 }
 
                 StepOnce(runner, forward, strafe, 0, 0, vertical, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: i == steps - 1);
-                if (runner.State.Area != startArea)
+                if (runner.State.Area != startArea || runner.State.Ended || runner.IsAwaitingInput())
                 {
                     break;
                 }
@@ -1070,7 +1317,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             for (int i = 0; i < steps; i++)
             {
                 StepOnce(runner, 0, 0, 0, 0, vertical, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: i == steps - 1);
-                if (runner.State.Area != startArea)
+                if (runner.State.Area != startArea || runner.State.Ended || runner.IsAwaitingInput())
                 {
                     break;
                 }
@@ -1158,7 +1405,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
 
                 pose.Yaw = targetYaw;
                 StepOnce(runner, 1.0, 0.0, 0, 0, vertical, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: false);
-                if (runner.State.Area != area)
+                if (runner.State.Area != area || runner.State.Ended || runner.IsAwaitingInput())
                 {
                     return;
                 }
@@ -1385,7 +1632,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 ? Math.Max(0.01, totalSeconds - (i * stepSeconds))
                 : stepSeconds;
             StepOnce(runner, forward, strafe, 0, 0, 0, false, false, dt, dice, facts, emitMovedFact: false);
-            if (runner.State.Area != startArea)
+            if (runner.State.Area != startArea || runner.State.Ended || runner.IsAwaitingInput())
             {
                 return;
             }

@@ -188,6 +188,31 @@ public sealed class ActorsDomain : ITalesDomain
         domain.Fact("party_pushed", "The party was pushed across grid cells by an actor, hazard, or script operation.");
         domain.SetCheck("event.move-actor", CheckMoveActor);
         domain.SetCheck("campaign.roaming-parties", CheckRoamingParties);
+        domain.MovementStep(new MovementStep(MovementPhase.Actors, "actors.step", static (context, move) =>
+        {
+            if (!move.IsParty || (move.Continuous && !move.EnteredNewCell))
+            {
+                return MovementOutcome.Continue;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            CampaignState state = campaign.Campaign;
+            if (state.Ended
+                || runner.IsAwaitingInput()
+                || runner.EvaluateClock(state.Area).RunsClock
+                || runner.IsPerActionTurnMode())
+            {
+                return MovementOutcome.Continue;
+            }
+
+            if (runner.Actors.Step(context.Dice, campaign.FactSink))
+            {
+                move.SuppressEncounters = true;
+            }
+
+            return MovementOutcome.Continue;
+        }));
     }
 
     private sealed class GridTalkCommand : Command<string?>

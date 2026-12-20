@@ -35,7 +35,9 @@ public sealed class Wandering(CampaignRunner runner)
             && cell.TryGetProperty("zone", out JsonElement zoneEl)
             && zoneEl.ValueKind == JsonValueKind.String
             ? zoneEl.GetString()
-            : null;
+            : ContinuousWorldDomain.Find(State.Domains) is { Active: true } pose && pose.Area == area
+                ? pose.SurfaceId
+                : null;
         JsonElement? zonePolicy = zone is not null
             && basePolicy.TryGetProperty("zones", out JsonElement zonesEl)
             && zonesEl.TryGetProperty(zone, out JsonElement matchedZone)

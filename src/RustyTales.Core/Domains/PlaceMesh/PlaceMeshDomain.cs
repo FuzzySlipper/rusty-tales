@@ -404,6 +404,27 @@ public sealed class PlaceMeshDomain : ITalesDomain
         domain.Fact("place_switch", "A place_mesh switchable face group changed visibility, passability, or material.");
         domain.Fact("place_light", "A place_mesh stationary point light turned on or off.");
         domain.Fact("travel", "The party completed a costed area transition.");
+        domain.MovementStep(new MovementStep(MovementPhase.Triggers, "place_mesh.triggers", static (context, move) =>
+        {
+            if (!move.Continuous || !move.IsParty || move.StepMs <= 0)
+            {
+                return MovementOutcome.Continue;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignRunner runner = campaign.Runner;
+            if (ContinuousWorldDomain.Find(runner.State.Domains) is not { Active: true } pose)
+            {
+                return MovementOutcome.Continue;
+            }
+
+            if (EvaluateTriggers(runner, runner.State.Area, pose.Pose, context.Dice, campaign.FactSink, move.StepMs))
+            {
+                move.SuppressEncounters = true;
+            }
+
+            return MovementOutcome.Continue;
+        }));
     }
 
     /// <summary>
@@ -818,8 +839,8 @@ public sealed class PlaceMeshDomain : ITalesDomain
         }
     }
 
-    /// <summary>Evaluates 3D world trigger volumes (portals, pressure plates, horizontal region borders) on entry.</summary>
-    internal static void EvaluateTriggers(
+    /// <summary>Evaluates 3D world trigger volumes (portals, pressure plates, horizontal region borders) on entry. Returns true when any trigger fired an event or travel.</summary>
+    internal static bool EvaluateTriggers(
         CampaignRunner runner,
         Definition area,
         WorldPose pose,
@@ -829,13 +850,13 @@ public sealed class PlaceMeshDomain : ITalesDomain
     {
         if (!HasPlaceMesh(area))
         {
-            return;
+            return false;
         }
 
         CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
         if (mesh.Triggers.Count == 0)
         {
-            return;
+            return false;
         }
 
         ContinuousAreaConfig? contConfig = ContinuousAreaConfig.IsContinuous(area)
@@ -846,6 +867,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         SpatialVec3 bMax = contConfig?.BoundsMax ?? mesh.BoundsMax;
 
         PlaceMeshAreaState areaState = StateOf(runner.State.Domains).Area(area.QualifiedId);
+        bool firedAny = false;
 
         foreach (PlaceTriggerDef trigger in mesh.Triggers)
         {
@@ -872,10 +894,11 @@ public sealed class PlaceMeshDomain : ITalesDomain
                     && runner.Rules.References.TryGetValue((area, trigger.OnStayEventPath), out Definition? stayEvt))
                 {
                     long elapsed = areaState.TriggerStayElapsedMs.GetValueOrDefault(trigger.Id) + stepMs;
-                    while (elapsed >= trigger.StayIntervalMs && runner.State.Area == area && !runner.State.Ended)
+                    while (elapsed >= trigger.StayIntervalMs && runner.State.Area == area && !runner.State.Ended && !runner.IsAwaitingInput())
                     {
                         elapsed -= trigger.StayIntervalMs;
                         runner.Chain.Run(stayEvt, dice, facts);
+                        firedAny = true;
                     }
 
                     areaState.TriggerStayElapsedMs[trigger.Id] = elapsed;
@@ -902,20 +925,27 @@ public sealed class PlaceMeshDomain : ITalesDomain
                 {
                     // Party transitioned to a new area; clear transient inside flags for the old area and stop.
                     areaState.InsideTriggers.Clear();
-                    return;
+                    return true;
                 }
             }
 
             if (trigger.EventPath is not null && runner.Rules.References.TryGetValue((area, trigger.EventPath), out Definition? evt))
             {
+                firedAny = true;
                 runner.Chain.Run(evt, dice, facts);
-                if (runner.State.Area != area)
+                if (runner.State.Area != area || runner.State.Ended || runner.IsAwaitingInput())
                 {
-                    areaState.InsideTriggers.Clear();
-                    return;
+                    if (runner.State.Area != area)
+                    {
+                        areaState.InsideTriggers.Clear();
+                    }
+
+                    return true;
                 }
             }
         }
+
+        return firedAny;
     }
 
     internal static bool ExecuteTravel(

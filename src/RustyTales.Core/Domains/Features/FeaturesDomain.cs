@@ -131,6 +131,60 @@ public sealed class FeaturesDomain : ITalesDomain
             CampaignContext campaign = CampaignContext.Of(context);
             return campaign.Runner.Board.ProjectBoardSlice(campaign.Campaign.Area);
         }, boardSliceType));
+        domain.MovementStep(new MovementStep(MovementPhase.Plates, "features.weighted_triggers", static (context, move) =>
+        {
+            if (move.IsParty && move.Continuous && !move.EnteredNewCell && !move.HasTravelStep)
+            {
+                return MovementOutcome.Continue;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Puzzles.SyncWeightedTriggers(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+            return MovementOutcome.Continue;
+        }));
+        domain.MovementStep(new MovementStep(MovementPhase.Hazards, "features.pits", static (context, move) =>
+        {
+            if (!move.IsParty || (move.Continuous && !move.EnteredNewCell))
+            {
+                return MovementOutcome.Continue;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (campaign.Campaign.Ended || campaign.Runner.IsAwaitingInput())
+            {
+                return MovementOutcome.Stop;
+            }
+
+            return campaign.Runner.Puzzles.TryTriggerCellPit(context.Dice, campaign.FactSink)
+                ? MovementOutcome.Stop
+                : MovementOutcome.Continue;
+        }));
+        domain.MovementStep(new MovementStep(MovementPhase.Periodic, "features.step_events", static (context, move) =>
+        {
+            if (!move.IsParty || !move.HasTravelStep)
+            {
+                return MovementOutcome.Continue;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.StepEvents.RunPeriodicStepEvents(context.Dice, campaign.FactSink);
+            return MovementOutcome.Continue;
+        }));
+        domain.MovementStep(new MovementStep(MovementPhase.Triggers, "features.floor_triggers", static (context, move) =>
+        {
+            if (!move.IsParty || (move.Continuous && !move.EnteredNewCell))
+            {
+                return MovementOutcome.Continue;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (campaign.Runner.StepEvents.TriggerAreaFloorTriggers(context.Dice, campaign.FactSink))
+            {
+                move.SuppressEncounters = true;
+            }
+
+            return MovementOutcome.Continue;
+        }));
     }
 
     private static IDefinition? RunSetTiles(DomainContext context, IDefinition evt)

@@ -54,7 +54,7 @@ public sealed partial class CampaignRunner
         int fromX = _state.X;
         int fromY = _state.Y;
         Definition area = _state.Area;
-        Grid.Move(direction, dice, facts);
+        Grid.Move(direction, dice, facts, cause: "tactics");
         return _state.Area == area && (_state.X != fromX || _state.Y != fromY);
     }
 

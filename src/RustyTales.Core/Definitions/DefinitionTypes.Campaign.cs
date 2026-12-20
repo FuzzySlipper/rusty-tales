@@ -857,6 +857,8 @@ public static partial class DefinitionTypes
         new("controls", new EnumKind(["standard", "fps"]), false, "Continuous input profile: \"standard\" (default: Q/E turn, PgUp/PgDn pitch) or \"fps\" (pointer-lock mouse-look, WASD move/strafe, Shift sprint, Space jump, E interact, Click/Ctrl primary fire, 1-9 hotbar, T pass-time, P superhot toggle)."),
         new("movement_mode", new EnumKind(["free", "step"]), false, "Optional continuous 3D movement style: \"free\" (smooth velocity, the default) or \"step\" (discrete glided strides and turn increments). Overrides campaign.camera.movement_mode."),
         new("step_stride", new NumberKind(), false, "Horizontal stride distance in world units for step-based movement (default 2.0)."),
+        new("step_distance", new NumberKind(), false, "Horizontal post-collision travel distance in world units required to accrue one travel step for ElapsedSteps, periodic step_events, and wandering (default 1.0)."),
+        new("step_mode", new EnumKind(["distance", "cell", "none"]), false, "How continuous travel accrues travel steps: \"distance\" (default, accumulates post-collision horizontal distance in increments of step_distance), \"cell\" (one step per crossed integer cell), or \"none\" (disable automatic travel step accounting)."),
         new("turn_step_degrees", new NumberKind(), false, "Yaw turn increment in degrees for step-based movement (default 22.5)."),
         new("fov", new NumberKind(), false, "Optional vertical camera field of view in degrees (30 to 130; defaults to campaign.camera.fov, 90 in fps mode, or 70 otherwise)."),
         new("sprint_scale", new NumberKind(), false, "Horizontal movement speed multiplier when holding sprint (default 1.6)."),
