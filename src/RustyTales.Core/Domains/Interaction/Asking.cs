@@ -27,11 +27,12 @@ public sealed partial class Asking(CampaignRunner runner)
 
     private int _speakerInteractionDepth;
 
-    /// <summary>True while an active NPC/roaming speaker interaction is running or waiting on a speaker-bound prompt/menu/ask (R12009-3).</summary>
+    /// <summary>True while an active NPC/roaming speaker interaction is running or waiting on a speaker-bound prompt/menu/ask (R12009-3, R12009-8).</summary>
     internal bool IsInSpeakerInteraction =>
         _speakerInteractionDepth > 0
         || State.PendingAsk is not null
-        || (InteractionDomain.Find(State.Domains)?.SpeakerBoundWait == true && runner.IsAwaitingInput());
+        || (InteractionDomain.Find(State.Domains)?.SpeakerBoundWait == true
+            && (State.PendingMenu is not null || State.PendingPrompt is not null));
 
     internal void RunInSpeakerInteraction(Action body)
     {

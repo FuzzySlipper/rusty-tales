@@ -143,9 +143,10 @@ public sealed partial class Shop
     /// <summary>Opens <paramref name="shop"/>, binds speaker context only when opened from an active speaker interaction, builds its session via <c>shop.stock</c>, and emits the initial snapshot.</summary>
     internal void OpenShop(Definition shop, DiceRoller? dice, List<PlayFact> facts)
     {
+        bool inSpeakerInteraction = runner.Asking.IsInSpeakerInteraction;
         Opened.Open = shop;
         ShopSession session = new() { ShopId = shop.QualifiedId };
-        if (runner.Asking.IsInSpeakerInteraction && InteractionDomain.Find(State.Domains) is AskWait ask)
+        if (inSpeakerInteraction && InteractionDomain.Find(State.Domains) is AskWait ask)
         {
             session.SpeakerId = ask.ActiveSpeakerId ?? "";
             session.SpeakerName = ask.ActiveSpeakerName ?? "";

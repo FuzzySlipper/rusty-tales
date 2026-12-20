@@ -519,8 +519,10 @@ public sealed partial class Shop(CampaignRunner runner)
             : initialOffer.Currency;
 
         int bought = 0;
-        if (decision?.TotalPrice is decimal batchTotal)
+        if (RequiresFullOrderFulfillment(decision))
         {
+            decimal unitPrice = decision!.UnitPrice ?? initialOffer.Price;
+            decimal orderTotal = decision.TotalPrice ?? checked(unitPrice * quantity);
             if (row.Remaining is decimal avail && avail < quantity)
             {
                 facts.Add(new RefusedFact(avail == 0m
@@ -535,12 +537,12 @@ public sealed partial class Shop(CampaignRunner runner)
                 return;
             }
 
-            if (!CanPayersAfford(shop, payers, payerLabel, row.Item.Name, currency, batchTotal, facts))
+            if (!CanPayersAfford(shop, payers, payerLabel, row.Item.Name, currency, orderTotal, facts))
             {
                 return;
             }
 
-            CurrencyLedger.Pay(payers, currency.Id, batchTotal, Rules.CurrencyExchange);
+            CurrencyLedger.Pay(payers, currency.Id, orderTotal, Rules.CurrencyExchange);
             string? defaultOwner = shop.Json.TryGetProperty("owner", out _) ? "party" : null;
             for (int i = 0; i < quantity; i++)
             {
@@ -552,7 +554,10 @@ public sealed partial class Shop(CampaignRunner runner)
                 }
 
                 bought++;
-                facts.Add(new TradeFact(true, row.DisplayName ?? row.Item.Name, currency, i == 0 ? batchTotal : 0m));
+                decimal factPrice = decision.TotalPrice is decimal tp
+                    ? (i == 0 ? tp : 0m)
+                    : unitPrice;
+                facts.Add(new TradeFact(true, row.DisplayName ?? row.Item.Name, currency, factPrice));
             }
         }
         else
@@ -699,7 +704,7 @@ public sealed partial class Shop(CampaignRunner runner)
         Character? recipient = ResolveRecipient(decision?.Recipient ?? recipientOverride, actingMember ?? (payers.Count == 1 ? payers[0] : null), individualPayer);
 
         int bought = 0;
-        if (decision?.TotalPrice is decimal batchTotal)
+        if (RequiresFullOrderFulfillment(decision))
         {
             if (!TryBuildStockEntry(shop, session, authoredIndex, displayNumber, out ShopOffer? builtOffer, out Definition? stockVariable, out Definition item))
             {
@@ -711,9 +716,11 @@ public sealed partial class Shop(CampaignRunner runner)
             }
 
             ShopOffer offer = builtOffer!;
-            Definition currency = !string.IsNullOrWhiteSpace(decision.Currency) && ResolveCurrency(decision.Currency!) is Definition curOverride
+            Definition currency = !string.IsNullOrWhiteSpace(decision!.Currency) && ResolveCurrency(decision.Currency!) is Definition curOverride
                 ? curOverride
                 : offer.Currency;
+            decimal unitPrice = decision.UnitPrice ?? offer.Price;
+            decimal orderTotal = decision.TotalPrice ?? checked(unitPrice * quantity);
 
             if (offer.Remaining is decimal avail && avail < quantity)
             {
@@ -729,12 +736,12 @@ public sealed partial class Shop(CampaignRunner runner)
                 return;
             }
 
-            if (!CanPayersAfford(shop, payers, payerLabel, offer.Item.Name, currency, batchTotal, facts))
+            if (!CanPayersAfford(shop, payers, payerLabel, offer.Item.Name, currency, orderTotal, facts))
             {
                 return;
             }
 
-            CurrencyLedger.Pay(payers, currency.Id, batchTotal, Rules.CurrencyExchange);
+            CurrencyLedger.Pay(payers, currency.Id, orderTotal, Rules.CurrencyExchange);
             for (int i = 0; i < quantity; i++)
             {
                 ItemCopy purchased = shop.Json.TryGetProperty("owner", out _)
@@ -742,7 +749,10 @@ public sealed partial class Shop(CampaignRunner runner)
                     : ItemCopy.Default(offer.Item);
                 runner.Packs.Stow(State, purchased, recipient);
                 bought++;
-                facts.Add(new TradeFact(true, offer.Item.Name, currency, i == 0 ? batchTotal : 0m));
+                decimal factPrice = decision.TotalPrice is decimal tp
+                    ? (i == 0 ? tp : 0m)
+                    : unitPrice;
+                facts.Add(new TradeFact(true, offer.Item.Name, currency, factPrice));
             }
 
             if (stockVariable is Definition variable && offer.Remaining is decimal startRemaining)
@@ -1465,6 +1475,15 @@ public sealed partial class Shop(CampaignRunner runner)
             facts.Add(Snapshot()!);
         }
     }
+
+    private static bool RequiresFullOrderFulfillment(ShopTransactionDecision? decision) =>
+        decision is not null
+        && (decision.TotalPrice is not null
+            || decision.HasMerchantCash
+            || decision.HasMarkup
+            || decision.HasSellRate
+            || decision.HasGreeting
+            || decision.DataUpdates is not null);
 
     private static string RepairStateKey(Definition shop) =>
         shop.Json.TryGetProperty("repair_state", out JsonElement keyEl) && !string.IsNullOrWhiteSpace(keyEl.GetString())

@@ -1042,4 +1042,250 @@ public sealed class ShopDynamicCommerceTests
         Assert.Contains("tag=call_1_roll_", diag, StringComparison.Ordinal);
         Assert.Contains("markup=0.75", diag, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void PartialUnitPricedOrderWithMerchantUpdates_RequiresFullFulfillment()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("pu-art", """
+            { "format": 1, "id": "pu-art", "kind": "assets", "version": "1.0.0", "title": "PU Art", "requires": [], "provenance": "Test fixture" }
+            """);
+        string rulesDir = Path.Combine(scratch.Root, "pu-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "pu-rules", "kind": "ruleset", "version": "1.0.0", "title": "PU Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "economy", "id": "std", "sell_fraction": 0.5 },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "20" } ] },
+              { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "100" } } }
+            ]
+            """);
+        string campDir = Path.Combine(scratch.Root, "pu-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1, "id": "pu-camp", "kind": "campaign", "version": "1.0.0", "title": "PU Camp", "provenance": "Test fixture",
+              "requires": [ { "id": "pu-rules", "version": ">=1.0.0" }, { "id": "pu-art", "version": ">=1.0.0" } ],
+              "scripts": { "files": ["scripts/pu.ts"], "state": {} }
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              { "type": "variable", "id": "gem_stock", "value_type": "number", "initial": "1" },
+              { "type": "event", "id": "dyn_shop", "kind": "shop", "text": "Dyn.", "items": [] },
+              { "type": "event", "id": "auth_shop", "kind": "shop", "text": "Auth.", "items": [ { "item": "pu-rules:gem", "stock": "gem_stock" } ] },
+              { "type": "area", "id": "town", "name": "Town", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
+              {
+                "type": "npc", "id": "aria",
+                "character": {
+                  "id": "aria", "name": "Aria", "race": "pu-rules:human", "creation": "pu-rules:standard",
+                  "levels": [ { "class": "pu-rules:fighter", "gain": 20 } ], "experience": 0,
+                  "attributes": { "str": 10 }, "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "balances": { "gp": 100 }, "equipment": [], "pack": [], "conditions": []
+                }
+              },
+              {
+                "type": "campaign", "id": "main", "name": "PU",
+                "start": { "area": "town", "entry": "start" },
+                "inventory": { "shared": false, "spaces": 12 },
+                "party": { "min": 1, "max": 4 }, "starting_party": ["aria"]
+              }
+            ]
+            """);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "pu.ts"), """
+            command("open-dyn", () => { op({ op: "run_event", event: "pu-camp:dyn_shop" }); });
+            command("open-auth", () => { op({ op: "run_event", event: "pu-camp:auth_shop" }); });
+            hook("shop.stock", (q) => {
+                if (q.shop === "pu-camp:dyn_shop") {
+                    return JSON.stringify({ cash: 40, stock: [ { item: "pu-rules:gem", remaining: 1, offer: "pu:gem" } ] });
+                }
+                return JSON.stringify({ cash: 40 });
+            });
+            hook("shop.transaction", {
+                when: (q) => q.action === "buy",
+                run: (q) => JSON.stringify({ unit_price: 10, merchant_cash: q.merchant_cash + 10 * q.quantity }),
+            });
+            """);
+        using (StringWriter sw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Dynamic shop: 1 remaining, request 2 with unit_price + order-level merchant_cash -> refused atomically!
+        runner.Execute("open-dyn", DeterministicRandom.Shared);
+        Assert.Contains(runner.Execute("buy 1 2 Aria", DeterministicRandom.Shared), f => f is RefusedFact);
+        Assert.Equal(100m, state.Party[0].Balances["gp"]);
+        Assert.Empty(state.Party[0].Pack.Copies);
+        Assert.Equal(1m, runner.Shop.Snapshot()!.Stock[0].Remaining);
+        Assert.Equal(40m, runner.Shop.Snapshot()!.MerchantCash);
+
+        // Request 1 succeeds and raises merchant_cash 40 -> 50:
+        Assert.DoesNotContain(runner.Execute("buy 1 1 Aria", DeterministicRandom.Shared), f => f is RefusedFact);
+        Assert.Equal(90m, state.Party[0].Balances["gp"]);
+        Assert.Single(state.Party[0].Pack.Copies);
+        Assert.Equal(50m, runner.Shop.Snapshot()!.MerchantCash);
+        runner.Execute("leave", DeterministicRandom.Shared);
+
+        // Authored shop: gem_stock = 1, request 2 -> refused atomically, cash unchanged at 40!
+        runner.Execute("open-auth", DeterministicRandom.Shared);
+        Assert.Contains(runner.Execute("buy 1 2 Aria", DeterministicRandom.Shared), f => f is RefusedFact);
+        Assert.Equal(90m, state.Party[0].Balances["gp"]);
+        Assert.Equal(1m, state.Variables["gem_stock"].Number);
+        Assert.Equal(40m, runner.Shop.Snapshot()!.MerchantCash);
+    }
+
+    [Fact]
+    public void CanceledNpcPrompt_DoesNotLeakSpeaker_AndSavedMerchantMenu_PreservesSpeaker()
+    {
+        using TempModules scratch = new();
+        string artDir = Path.Combine(scratch.Root, "pm-art");
+        Directory.CreateDirectory(artDir);
+        File.WriteAllText(Path.Combine(artDir, "module.json"), """
+            { "format": 1, "id": "pm-art", "kind": "assets", "version": "1.0.0", "title": "PM Art", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllBytes(Path.Combine(artDir, "npc.png"), Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+        File.WriteAllText(Path.Combine(artDir, "assets.json"), """
+            [
+              { "type": "asset", "id": "npc_fig", "media": "sheet", "file": "npc.png", "frame_size": [1, 1], "faces": "right", "height": 0.9 }
+            ]
+            """);
+        string rulesDir = Path.Combine(scratch.Root, "pm-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "pm-rules", "kind": "ruleset", "version": "1.0.0", "title": "PM Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "economy", "id": "std", "sell_fraction": 0.5 },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "20" } ] },
+              { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "50" } } }
+            ]
+            """);
+        string campDir = Path.Combine(scratch.Root, "pm-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1, "id": "pm-camp", "kind": "campaign", "version": "1.0.0", "title": "PM Camp", "provenance": "Test fixture",
+              "requires": [ { "id": "pm-rules", "version": ">=1.0.0" }, { "id": "pm-art", "version": ">=1.0.0" } ],
+              "scripts": { "files": ["scripts/pm.ts"], "state": {} }
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              { "type": "event", "id": "bazaar", "kind": "shop", "text": "Bazaar.", "items": [ { "item": "pm-rules:gem" } ] },
+              {
+                "type": "event", "id": "riddle_prompt", "kind": "prompt",
+                "text": "Speak the password (or cancel).",
+                "answers": ["open"],
+                "allow_cancel": true,
+                "on_success": "bazaar"
+              },
+              {
+                "type": "event", "id": "trade_menu", "kind": "menu",
+                "text": "How may I help?",
+                "options": [
+                  { "label": "Trade", "next": "bazaar" },
+                  { "label": "Leave" }
+                ]
+              },
+              {
+                "type": "area", "id": "town", "name": "Town",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "npc", "id": "aria",
+                "character": {
+                  "id": "aria", "name": "Aria", "race": "pm-rules:human", "creation": "pm-rules:standard",
+                  "levels": [ { "class": "pm-rules:fighter", "gain": 20 } ], "experience": 0,
+                  "attributes": { "str": 10 }, "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "balances": { "gp": 50 }, "equipment": [], "pack": [], "conditions": []
+                }
+              },
+              {
+                "type": "campaign", "id": "main", "name": "PM",
+                "start": { "area": "town", "entry": "start" },
+                "inventory": { "shared": false, "spaces": 12 },
+                "party": { "min": 1, "max": 4 }, "starting_party": ["aria"],
+                "roaming_parties": [
+                  {
+                    "id": "riddler", "name": "Riddler", "sprite": "pm-art:npc_fig",
+                    "faction": "guild", "attitude": 4, "hostile": false,
+                    "event": "riddle_prompt",
+                    "route": [ { "area": "town", "at": [1, 0], "wait": 99 } ]
+                  },
+                  {
+                    "id": "peddler", "name": "Peddler", "sprite": "pm-art:npc_fig",
+                    "faction": "merchants", "attitude": 3, "hostile": false,
+                    "event": "trade_menu",
+                    "route": [ { "area": "town", "at": [1, 0], "wait": 99 } ]
+                  }
+                ]
+              }
+            ]
+            """);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "pm.ts"), """
+            command("open-standalone", () => { op({ op: "run_event", event: "pm-camp:bazaar" }); });
+            project("who", () => {
+                const s = shop_session();
+                return s ? `speaker=${s.speaker_id}|faction=${s.speaker_faction}|att=${s.attitude}` : "none";
+            });
+            """);
+        using (StringWriter sw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+
+        // 1. Talk to Riddler -> opens cancelable prompt -> cancel -> open standalone shop -> MUST have empty speaker/faction/attitude!
+        runner.Execute("talk riddler", DeterministicRandom.Shared);
+        Assert.NotNull(state.PendingPrompt);
+        runner.Execute("cancel", DeterministicRandom.Shared);
+        Assert.Null(state.PendingPrompt);
+        runner.Execute("open-standalone", DeterministicRandom.Shared);
+        string afterCancel = string.Join(" ", runner.Execute("view pm-camp:who", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("speaker=|faction=|att=0", afterCancel, StringComparison.Ordinal);
+        runner.Execute("leave", DeterministicRandom.Shared);
+
+        // 2. Talk to Peddler -> opens Trade menu -> save mid-menu & reload -> choose 1 -> MUST preserve peddler / merchants / att 3!
+        runner.Execute("talk peddler", DeterministicRandom.Shared);
+        Assert.NotNull(state.PendingMenu);
+        string saved = SaveFile.ToJson(state, set);
+        List<RustyTales.Kernel.Modules.ModuleDiagnostic> problems = [];
+        CampaignState loaded = SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(saved), "menu.json", set, problems)!;
+        Assert.Empty(problems);
+        CampaignRunner reloadedRunner = new(rules, loaded);
+        reloadedRunner.Execute("choose 1", DeterministicRandom.Shared);
+        string afterReloadMenu = string.Join(" ", reloadedRunner.Execute("view pm-camp:who", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("speaker=peddler|faction=merchants|att=3", afterReloadMenu, StringComparison.Ordinal);
+    }
 }

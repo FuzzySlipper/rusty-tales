@@ -94,6 +94,12 @@ public sealed class Choices(CampaignRunner runner)
         }
 
         string displayAnswer = rawAnswer.Trim();
+        bool speakerBound = InteractionDomain.Find(State.Domains)?.SpeakerBoundWait == true;
+        if (InteractionDomain.Find(State.Domains) is AskWait promptWait)
+        {
+            promptWait.SpeakerBoundWait = false;
+        }
+
         if (matched)
         {
             State.PendingPrompt = null;
@@ -103,7 +109,19 @@ public sealed class Choices(CampaignRunner runner)
                 : (prompt.Json.TryGetProperty("next", out _) ? Rules.Reference(prompt, "$.next") : null);
             if (successNext is not null)
             {
-                runner.Chain.Run(successNext, dice, facts);
+                if (speakerBound)
+                {
+                    runner.Asking.RunInSpeakerInteraction(() => runner.Chain.Run(successNext, dice, facts));
+                }
+                else
+                {
+                    runner.Chain.Run(successNext, dice, facts);
+                }
+            }
+
+            if (speakerBound && InteractionDomain.Find(State.Domains) is AskWait afterMatch && State.PendingAsk is null && !afterMatch.SpeakerBoundWait)
+            {
+                afterMatch.Session = null;
             }
 
             return;
@@ -119,7 +137,15 @@ public sealed class Choices(CampaignRunner runner)
 
         if (prompt.Json.TryGetProperty("on_failure", out _))
         {
-            runner.Chain.Run(Rules.Reference(prompt, "$.on_failure"), dice, facts);
+            Definition failNext = Rules.Reference(prompt, "$.on_failure");
+            if (speakerBound)
+            {
+                runner.Asking.RunInSpeakerInteraction(() => runner.Chain.Run(failNext, dice, facts));
+            }
+            else
+            {
+                runner.Chain.Run(failNext, dice, facts);
+            }
         }
         else if (retry && !prompt.Json.TryGetProperty("failure_text", out _))
         {
@@ -129,6 +155,14 @@ public sealed class Choices(CampaignRunner runner)
         if (retry && !State.Ended && !runner.IsAwaitingInput())
         {
             State.PendingPrompt = prompt;
+            if (speakerBound && InteractionDomain.Find(State.Domains) is AskWait retryWait)
+            {
+                retryWait.SpeakerBoundWait = true;
+            }
+        }
+        else if (speakerBound && InteractionDomain.Find(State.Domains) is AskWait afterFail && State.PendingAsk is null && !afterFail.SpeakerBoundWait)
+        {
+            afterFail.Session = null;
         }
     }
 
@@ -146,6 +180,12 @@ public sealed class Choices(CampaignRunner runner)
             return;
         }
 
+        bool speakerBound = InteractionDomain.Find(State.Domains)?.SpeakerBoundWait == true;
+        if (InteractionDomain.Find(State.Domains) is AskWait cancelWait)
+        {
+            cancelWait.SpeakerBoundWait = false;
+        }
+
         State.PendingPrompt = null;
         facts.Add(new AnsweredFact("", Matched: false, Cancelled: true));
         if (prompt.Json.TryGetProperty("cancel_text", out JsonElement cancelTextEl) && !string.IsNullOrEmpty(cancelTextEl.GetString()))
@@ -155,7 +195,20 @@ public sealed class Choices(CampaignRunner runner)
 
         if (prompt.Json.TryGetProperty("on_cancel", out _))
         {
-            runner.Chain.Run(Rules.Reference(prompt, "$.on_cancel"), dice, facts);
+            Definition cancelNext = Rules.Reference(prompt, "$.on_cancel");
+            if (speakerBound)
+            {
+                runner.Asking.RunInSpeakerInteraction(() => runner.Chain.Run(cancelNext, dice, facts));
+            }
+            else
+            {
+                runner.Chain.Run(cancelNext, dice, facts);
+            }
+        }
+
+        if (speakerBound && InteractionDomain.Find(State.Domains) is AskWait afterCancel && State.PendingAsk is null && !afterCancel.SpeakerBoundWait)
+        {
+            afterCancel.Session = null;
         }
     }
 
