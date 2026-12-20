@@ -402,6 +402,25 @@ public sealed class SharedWorldCompositionProofTests
             Assert.False(runner.State.Features.ObjectStates.ContainsKey("edge-camp:cold_vault@cold_brazier"));
             Assert.Equal(postProbeSave, SaveFile.ToJson(runner.State, set));
 
+            // 2b) R12000-15: Querying an untouched NPC's inventory (`actoritem:` exact place via TS `explain_interaction`,
+            //     and a `to: "contents"` rule against the NPC actor) MUST NOT create persistent ObjectStates!
+            string preMerchantSave = SaveFile.ToJson(runner.State, set);
+            Assert.False(runner.State.Features.ObjectStates.ContainsKey("actor:edge-camp:cold_vault@merchant"));
+            IReadOnlyList<PlayFact> probeMerchantFacts = runner.Execute("probe-merchant", DeterministicRandom.Shared);
+            Assert.Contains("merchant_item=actoritem:edge-camp:cold_vault@merchant:0|edge-camp:cold_vault", string.Join("\n", probeMerchantFacts.Select(f => f.Describe())), StringComparison.Ordinal);
+            Assert.False(runner.State.Features.ObjectStates.ContainsKey("actor:edge-camp:cold_vault@merchant"));
+            string postMerchantProbeSave = SaveFile.ToJson(runner.State, set);
+            Assert.Equal(
+                preMerchantSave.Replace($"\"commands\": {runner.State.Commands - 1}", $"\"commands\": {runner.State.Commands}", StringComparison.Ordinal),
+                postMerchantProbeSave);
+
+            ExplainResult merchantContentsExplain = InteractionEngine.ExplainLive(runner, "scorch", "flint_tinder", "actor:edge-camp:cold_vault@merchant");
+            Assert.Equal("edge-rules:scorch_actor_contents", merchantContentsExplain.WinnerRuleId);
+            Assert.Equal("transmitted", merchantContentsExplain.Transmission);
+            Assert.Contains(merchantContentsExplain.MaterialOutcomes!, o => o.AppliedConditions.Contains("edge-rules:burning"));
+            Assert.False(runner.State.Features.ObjectStates.ContainsKey("actor:edge-camp:cold_vault@merchant"));
+            Assert.Equal(postMerchantProbeSave, SaveFile.ToJson(runner.State, set));
+
             // 3) R12000-13 & R12000-5: Two-level nested ordinary open bag (outer_bag -> inner_bag without `exposed_contents` -> dry_scroll):
             //    `to: "contents"` explain MUST allow both hops cleanly with ZERO contradictory external-exposure denials, matching execution!
             StowItemInContainer(runner, "dry_scroll", "inner_bag");
@@ -1364,7 +1383,8 @@ public sealed class SharedWorldCompositionProofTests
         File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), RuntimeTileMutationTests.SolidPng(32, 32, 90, 110, 120));
         scratch.Write(Path.Combine("tiny-art", "art.json"), """
             [
-              { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] }
+              { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] },
+              { "type": "asset", "id": "npc_sprite", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32], "faces": "right", "height": 1 }
             ]
             """);
         scratch.Manifest("edge-rules", """
@@ -1442,6 +1462,15 @@ public sealed class SharedWorldCompositionProofTests
                 "subject": { "kind": "item", "tags": ["igniter"] },
                 "target": { "kind": "corpse" },
                 "operations": [{ "op": "deliver_stimulus", "stimulus": "fire", "amount": 3, "to": "contents" }]
+              },
+              {
+                "type": "interaction",
+                "id": "scorch_actor_contents",
+                "label": "Scorch Actor Gear",
+                "verbs": ["scorch"],
+                "subject": { "kind": "item", "tags": ["igniter"] },
+                "target": { "kind": "actor" },
+                "operations": [{ "op": "deliver_stimulus", "stimulus": "fire", "amount": 3, "to": "contents" }]
               }
             ]
             """);
@@ -1474,6 +1503,7 @@ public sealed class SharedWorldCompositionProofTests
                 }
               },
               { "type": "event", "id": "to_cold_vault", "kind": "teleport", "area": "cold_vault", "entry": "start" },
+              { "type": "event", "id": "merchant_greet", "kind": "text", "text": "The merchant nods." },
               {
                 "type": "area",
                 "id": "hall",
@@ -1531,6 +1561,16 @@ public sealed class SharedWorldCompositionProofTests
                   ]]
                 },
                 "clock": { "mode": "turn" },
+                "actors": [
+                  {
+                    "id": "merchant",
+                    "name": "Camp Merchant",
+                    "sprite": "tiny-art:npc_sprite",
+                    "at": [3, 1],
+                    "event": "merchant_greet",
+                    "items": ["edge-rules:dry_scroll"]
+                  }
+                ],
                 "objects": [
                   {
                     "id": "cold_brazier",
@@ -1590,6 +1630,11 @@ public sealed class SharedWorldCompositionProofTests
               say(`cold=${r.selected_place}|${r.selected_area}`);
             });
 
+            command("probe-merchant", () => {
+              const r = explain_interaction("light", "actoritem:edge-camp:cold_vault@merchant:0", "flint_tinder");
+              say(`merchant_item=${r.selected_place}|${r.selected_area}`);
+            });
+
             hook("systemic.transmit", (q) => {
               if (read("vars.veto_corpse_heat") === true && q.direction === "contents" && q.boundary_kind === "corpse") {
                 return false;
@@ -1607,7 +1652,8 @@ public sealed class SharedWorldCompositionProofTests
         File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), RuntimeTileMutationTests.SolidPng(32, 32, 90, 110, 120));
         scratch.Write(Path.Combine("tiny-art", "art.json"), """
             [
-              { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] }
+              { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] },
+              { "type": "asset", "id": "npc_sprite", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32], "faces": "right", "height": 1 }
             ]
             """);
         scratch.Manifest("comp-rules", """
@@ -1844,7 +1890,8 @@ public sealed class SharedWorldCompositionProofTests
         File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), RuntimeTileMutationTests.SolidPng(32, 32, 90, 110, 120));
         scratch.Write(Path.Combine("tiny-art", "art.json"), """
             [
-              { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] }
+              { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] },
+              { "type": "asset", "id": "npc_sprite", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32], "faces": "right", "height": 1 }
             ]
             """);
         scratch.Manifest("dp-rules", """
@@ -2085,7 +2132,8 @@ public sealed class SharedWorldCompositionProofTests
         File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), RuntimeTileMutationTests.SolidPng(32, 32, 90, 110, 120));
         scratch.Write(Path.Combine("tiny-art", "art.json"), """
             [
-              { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] }
+              { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] },
+              { "type": "asset", "id": "npc_sprite", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32], "faces": "right", "height": 1 }
             ]
             """);
         scratch.Manifest("tm-rules", """
@@ -2192,7 +2240,8 @@ public sealed class SharedWorldCompositionProofTests
         File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), RuntimeTileMutationTests.SolidPng(32, 32, 90, 110, 120));
         scratch.Write(Path.Combine("tiny-art", "art.json"), """
             [
-              { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] }
+              { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] },
+              { "type": "asset", "id": "npc_sprite", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32], "faces": "right", "height": 1 }
             ]
             """);
         scratch.Manifest("cmp-rules", """

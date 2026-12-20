@@ -1378,7 +1378,10 @@ internal sealed class AreaActorTargetProvider : IWorldTargetProvider
             string effectiveOwner = string.Equals(actorOwner, "none", StringComparison.OrdinalIgnoreCase)
                 ? $"actor:{parsed.TargetId}"
                 : actorOwner;
-            List<ItemCopy>? contents = WorldSpellOperations.GetOrInitActorContainer(runner, area, parsed.TargetId, effectiveOwner);
+            bool readOnly = context.DiceOrNull is null;
+            List<ItemCopy>? contents = readOnly
+                ? WorldSpellOperations.PeekActorContainer(runner, area, parsed.TargetId, effectiveOwner)
+                : WorldSpellOperations.GetOrInitActorContainer(runner, area, parsed.TargetId, effectiveOwner);
             if (contents is null || parsed.Index < 0 || parsed.Index >= contents.Count)
             {
                 return null;
@@ -1506,7 +1509,10 @@ internal sealed class AreaActorTargetProvider : IWorldTargetProvider
                 string effectiveOwner = string.Equals(actorOwner, "none", StringComparison.OrdinalIgnoreCase)
                     ? $"actor:{actorId}"
                     : actorOwner;
-                List<ItemCopy>? items = WorldSpellOperations.GetOrInitActorContainer(runner, area, actorId, effectiveOwner);
+                bool readOnly = context.DiceOrNull is null;
+                List<ItemCopy>? items = readOnly
+                    ? WorldSpellOperations.PeekActorContainer(runner, area, actorId, effectiveOwner)
+                    : WorldSpellOperations.GetOrInitActorContainer(runner, area, actorId, effectiveOwner);
                 if (items is not null)
                 {
                     for (int i = 0; i < items.Count; i++)

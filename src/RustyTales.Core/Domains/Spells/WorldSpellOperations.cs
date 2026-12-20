@@ -1687,62 +1687,94 @@ internal static class WorldSpellOperations
         }
     }
 
-    internal static List<ItemCopy>? GetOrInitActorContainer(CampaignRunner runner, Definition area, string actorId, string defaultOwner)
+    /// <summary>
+    /// Reads an area actor's inventory without mutating <c>runner.State.Features.ObjectStates</c>.
+    /// Used by read-only/dry-run target lookups and child enumeration (such as <c>tales interact explain</c>).
+    /// </summary>
+    internal static List<ItemCopy>? PeekActorContainer(CampaignRunner runner, Definition area, string actorId, string defaultOwner)
     {
-        if (!area.Json.TryGetProperty("actors", out JsonElement actors))
+        if (!TryFindActorDefinition(area, actorId, out int index, out JsonElement actorEl))
         {
             return null;
         }
 
-        int index = 0;
-        JsonElement? foundActor = null;
-        foreach (JsonElement actor in actors.EnumerateArray())
+        string key = $"actor:{area.QualifiedId}@{actorId}";
+        if (runner.State.Features.ObjectStates.TryGetValue(key, out WorldObjectState? existing) && existing.Contents is not null)
         {
-            if (string.Equals(actor.GetProperty("id").GetString(), actorId, StringComparison.Ordinal))
-            {
-                foundActor = actor;
-                break;
-            }
-
-            index++;
+            return existing.Contents;
         }
 
-        if (foundActor is not JsonElement actorEl)
+        return BuildInitialActorItems(runner, area, actorId, index, actorEl, defaultOwner);
+    }
+
+    internal static List<ItemCopy>? GetOrInitActorContainer(CampaignRunner runner, Definition area, string actorId, string defaultOwner)
+    {
+        if (!TryFindActorDefinition(area, actorId, out int index, out JsonElement actorEl))
         {
             return null;
         }
 
         string key = $"actor:{area.QualifiedId}@{actorId}";
         WorldObjectState objState = GetOrCreateObjectState(runner.State.Features, key);
-        if (objState.Contents is null)
+        objState.Contents ??= BuildInitialActorItems(runner, area, actorId, index, actorEl, defaultOwner);
+        return objState.Contents;
+    }
+
+    private static bool TryFindActorDefinition(Definition area, string actorId, out int index, out JsonElement foundActor)
+    {
+        index = 0;
+        foundActor = default;
+        if (!area.Json.TryGetProperty("actors", out JsonElement actors))
         {
-            List<ItemCopy> initial = [];
-            if (actorEl.TryGetProperty("items", out JsonElement itemsEl) && itemsEl.ValueKind == JsonValueKind.Array)
-            {
-                string legacyPrefix = $"{area.QualifiedId}@{actorId}";
-                int itemIdx = 0;
-                foreach (JsonElement _ in itemsEl.EnumerateArray())
-                {
-                    if (!runner.State.Features.ActorTakenItems.Contains($"{legacyPrefix}:{itemIdx.ToString(CultureInfo.InvariantCulture)}"))
-                    {
-                        Definition itemDef = runner.Rules.Reference(area, $"$.actors[{index}].items[{itemIdx}]");
-                        ItemCopy copy = ItemCopy.Default(itemDef);
-                        if (AreaObjects.IsOwnedByOther(defaultOwner))
-                        {
-                            copy = copy.WithOwner(defaultOwner);
-                        }
-
-                        initial.Add(copy);
-                    }
-
-                    itemIdx++;
-                }
-            }
-
-            objState.Contents = initial;
+            return false;
         }
 
-        return objState.Contents;
+        foreach (JsonElement actor in actors.EnumerateArray())
+        {
+            if (string.Equals(actor.GetProperty("id").GetString(), actorId, StringComparison.Ordinal))
+            {
+                foundActor = actor;
+                return true;
+            }
+
+            index++;
+        }
+
+        return false;
+    }
+
+    private static List<ItemCopy> BuildInitialActorItems(
+        CampaignRunner runner,
+        Definition area,
+        string actorId,
+        int actorIndex,
+        JsonElement actorEl,
+        string defaultOwner)
+    {
+        List<ItemCopy> initial = [];
+        if (actorEl.TryGetProperty("items", out JsonElement itemsEl) && itemsEl.ValueKind == JsonValueKind.Array)
+        {
+            string legacyPrefix = $"{area.QualifiedId}@{actorId}";
+            int itemIdx = 0;
+            foreach (JsonElement _ in itemsEl.EnumerateArray())
+            {
+                if (!runner.State.Features.ActorTakenItems.Contains($"{legacyPrefix}:{itemIdx.ToString(CultureInfo.InvariantCulture)}"))
+                {
+                    Definition itemDef = runner.Rules.Reference(area, $"$.actors[{actorIndex}].items[{itemIdx}]");
+                    ItemCopy copy = ItemCopy.Default(itemDef);
+                    if (AreaObjects.IsOwnedByOther(defaultOwner))
+                    {
+                        copy = copy.WithOwner(defaultOwner);
+                    }
+
+                    initial.Add(copy);
+                }
+
+                itemIdx++;
+            }
+        }
+
+        return initial;
     }
 
     private static ItemCopy? PeekPackItem(CampaignRunner runner, Definition? requestedItem)
