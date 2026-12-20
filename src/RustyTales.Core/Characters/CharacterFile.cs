@@ -40,7 +40,7 @@ public static class CharacterFile
     [
         new("name", new RustyTales.Kernel.Definitions.TextKind(), true, "Character name."),
         new("race", new RustyTales.Kernel.Definitions.ReferenceKind("race"), false, "Race; omit in a ruleset without races."),
-        new("creation", new RustyTales.Kernel.Definitions.ReferenceKind("character-creation"), true, "The creation rules that granted its first level choices."),
+        new("creation", new RustyTales.Kernel.Definitions.ReferenceKind("character-creation"), false, "The creation rules that granted its first level choices; omit in a ruleset without character-creation or for fixed avatars."),
         new("lifepath", new RustyTales.Kernel.Definitions.ReferenceKind("lifepath"), false, "The term-by-term career rules used during creation."),
         new("age", new RustyTales.Kernel.Definitions.IntegerKind(), false, "Age after the recorded career terms."),
         new("career_terms", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ObjectKind(
@@ -67,7 +67,7 @@ public static class CharacterFile
             new("gain", new RustyTales.Kernel.Definitions.NumberKind(), true, "Recorded level track gain, before hp_bonus."),
             new("features", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("feature")), false, "Choices granted at this level."),
             new("boosts", new RustyTales.Kernel.Definitions.ListKind(new Definitions.StatKind(true)), false, "Attributes boosted at this level."),
-        ])), true, "Levels in order, as exported from a character."),
+        ])), false, "Levels in order, as exported from a character; optional (or empty) in a classless ruleset."),
         new("class_experience", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("class"), new RustyTales.Kernel.Definitions.NumberKind()), false, "Experience per class for split advancement."),
         new("left_classes", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("class")), false, "Classes left by a class change."),
         new("experience", new RustyTales.Kernel.Definitions.NumberKind(), true, "Total experience."),
@@ -140,6 +140,7 @@ public static class CharacterFile
         new("uses_former_classes", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Calling on dormant classes."),
         new("forfeits_experience", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Experience forfeited this adventure."),
         new("combat_control", new RustyTales.Kernel.Definitions.EnumKind(["automatic", "manual"]), false, "Preferred controller for the next combat; omit to use the campaign or host default."),
+        new("tags", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.TextKind()), false, "General-purpose string tags carried on this character (for example \"scout\", \"android\", \"keyholder\"), readable in expressions via self.tag.<tag> and TypeScript scripts via party() / slice(\"party\") and persisted across saves."),
     ];
 
     private static readonly string[] Fields = ["format", "modules", "npc", .. DataFields.Select(field => field.Name)];
@@ -181,7 +182,15 @@ public static class CharacterFile
                 writer.WriteString("race", race.QualifiedId);
             }
 
-            writer.WriteString("creation", character.Creation.QualifiedId);
+            if (character.Creation is Definition creation)
+            {
+                writer.WriteString("creation", creation.QualifiedId);
+            }
+
+            if (character.Tags.Count > 0)
+            {
+                WriteStrings(writer, "tags", character.Tags.Order(StringComparer.Ordinal));
+            }
             if (character.Lifepath is Definition lifepath)
             {
                 writer.WriteString("lifepath", lifepath.QualifiedId);
@@ -834,16 +843,40 @@ public static class CharacterFile
             // A ruleset without races or classes leaves them out of its characters.
             bool raceless = !_rules.OfType(DefinitionTypes.Race).Any();
             Definition? race = raceless ? null : Reference(root, "race", DefinitionTypes.Race);
-            Definition? creation = Reference(root, "creation", DefinitionTypes.CharacterCreation);
+            Definition? creation = root.TryGetProperty("creation", out _) ? Reference(root, "creation", DefinitionTypes.CharacterCreation) : null;
             Definition? lifepath = root.TryGetProperty("lifepath", out _) ? Reference(root, "lifepath", DefinitionTypes.Lifepath) : null;
             decimal? experience = Number(root, "experience");
             Dictionary<string, decimal> balances = ReadBalances(root);
-            if (_errors > 0 || name is null || (race is null && !raceless) || creation is null)
+            if (_errors > 0 || name is null || (race is null && !raceless))
             {
                 return null;
             }
 
             Character character = new() { Name = name, Modules = modules, Race = race, Creation = creation, Lifepath = lifepath };
+            if (root.TryGetProperty("tags", out JsonElement tagsEl))
+            {
+                if (tagsEl.ValueKind != JsonValueKind.Array)
+                {
+                    Error("$.tags", "\"tags\" must be an array of non-empty strings.");
+                }
+                else
+                {
+                    int ti = 0;
+                    foreach (JsonElement tagItem in tagsEl.EnumerateArray())
+                    {
+                        if (tagItem.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(tagItem.GetString()))
+                        {
+                            Error($"$.tags[{ti}]", "Each character tag must be a non-empty string.");
+                        }
+                        else
+                        {
+                            character.Tags.Add(tagItem.GetString()!.Trim());
+                        }
+
+                        ti++;
+                    }
+                }
+            }
             character.CombatControlPreference = ReadCombatControl(root);
             if (!ReadLevels(root, character))
             {
@@ -1020,10 +1053,22 @@ public static class CharacterFile
             }
         }
 
-        /// <summary>Reads "levels": one { "class", "gain", "features"? } per character level, none past its class's last level.</summary>
+        /// <summary>Reads "levels": one { "class", "gain", "features"? } per character level, none past its class's last level. Classless rulesets may omit or leave empty.</summary>
         private bool ReadLevels(JsonElement root, Character character)
         {
-            if (!root.TryGetProperty("levels", out JsonElement levels) || levels.ValueKind != JsonValueKind.Array || levels.GetArrayLength() == 0)
+            bool classless = !_rules.OfType(DefinitionTypes.Class).Any();
+            if (!root.TryGetProperty("levels", out JsonElement levels))
+            {
+                if (classless)
+                {
+                    return true;
+                }
+
+                Error("$.levels", "\"levels\" must be an array with one { \"class\", \"gain\", \"features\"?, \"boosts\"? } per character level, first to last, and at least one.");
+                return false;
+            }
+
+            if (levels.ValueKind != JsonValueKind.Array || (levels.GetArrayLength() == 0 && !classless))
             {
                 Error("$.levels", "\"levels\" must be an array with one { \"class\", \"gain\", \"features\"?, \"boosts\"? } per character level, first to last, and at least one.");
                 return false;
@@ -1041,7 +1086,6 @@ public static class CharacterFile
                     continue;
                 }
 
-                bool classless = !_rules.OfType(DefinitionTypes.Class).Any();
                 Definition? characterClass = classless ? null : Reference(level, "class", DefinitionTypes.Class, at);
                 List<Definition> features = [];
                 ReadList(level, "features", DefinitionTypes.Feature, features, at, droppable: true);

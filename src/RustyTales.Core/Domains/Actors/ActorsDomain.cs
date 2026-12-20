@@ -397,6 +397,9 @@ public sealed class ActorPlaces
     /// <summary>Persisted remaining turns until this actor acts again, per area and actor ID.</summary>
     public Dictionary<string, Dictionary<string, int>> TurnCountdowns { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Persisted runtime tag overrides per area and actor ID (null entry means inherit authored tags).</summary>
+    public Dictionary<string, Dictionary<string, HashSet<string>>> Tags { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Persistent per-actor or per-faction memory values (actorId or "faction:&lt;id&gt;" -&gt; key -&gt; Value).</summary>
     public Dictionary<string, Dictionary<string, Value>> Memory { get; } = new(StringComparer.Ordinal);
 
@@ -508,6 +511,14 @@ public sealed class ActorPlaces
 
     public void SetTurnCountdown(Definition area, string actorId, int remaining) => For(TurnCountdowns, area.QualifiedId)[actorId] = Math.Max(1, remaining);
 
+    public HashSet<string>? TagsOf(Definition area, string actorId) =>
+        Tags.TryGetValue(area.QualifiedId, out Dictionary<string, HashSet<string>>? actors) && actors.TryGetValue(actorId, out HashSet<string>? tags)
+            ? tags
+            : null;
+
+    public void SetTags(Definition area, string actorId, IEnumerable<string> tags) =>
+        For(Tags, area.QualifiedId)[actorId] = new HashSet<string>(tags.Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t.Trim()), StringComparer.Ordinal);
+
     private static Dictionary<string, T> For<T>(Dictionary<string, Dictionary<string, T>> map, string area)
     {
         if (!map.TryGetValue(area, out Dictionary<string, T>? actors))
@@ -529,7 +540,7 @@ public sealed class ActorPlaces
 /// </summary>
 public sealed class ActorsSection : StateSection<ActorPlaces>
 {
-    private static readonly string[] Fields = ["at", "waypoint", "station", "state", "sprite", "acts_every_turns", "turns_until_act"];
+    private static readonly string[] Fields = ["at", "waypoint", "station", "state", "sprite", "acts_every_turns", "turns_until_act", "tags"];
 
     public override string Id => "actors";
 
@@ -546,6 +557,7 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
             .Concat(state.SpriteOverrides.Keys)
             .Concat(state.ActsEveryOverrides.Keys)
             .Concat(state.TurnCountdowns.Keys)
+            .Concat(state.Tags.Keys)
             .Distinct()
             .Order(StringComparer.Ordinal);
         foreach (string area in areas)
@@ -557,6 +569,7 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
             Dictionary<string, string>? spriteOverrides = state.SpriteOverrides.GetValueOrDefault(area);
             Dictionary<string, int>? actsEvery = state.ActsEveryOverrides.GetValueOrDefault(area);
             Dictionary<string, int>? countdowns = state.TurnCountdowns.GetValueOrDefault(area);
+            Dictionary<string, HashSet<string>>? actorTags = state.Tags.GetValueOrDefault(area);
             List<string> actors =
             [
                 .. Keys(positions)
@@ -566,6 +579,7 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
                     .Concat(Keys(spriteOverrides))
                     .Concat(Keys(actsEvery))
                     .Concat(Keys(countdowns))
+                    .Concat(Keys(actorTags))
                     .Distinct()
                     .Order(StringComparer.Ordinal),
             ];
@@ -611,6 +625,17 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
                 if (countdowns?.TryGetValue(actor, out int countdown) == true)
                 {
                     writer.WriteNumber("turns_until_act", countdown);
+                }
+
+                if (actorTags?.TryGetValue(actor, out HashSet<string>? tags) == true)
+                {
+                    writer.WriteStartArray("tags");
+                    foreach (string tag in tags.Order(StringComparer.Ordinal))
+                    {
+                        writer.WriteStringValue(tag);
+                    }
+
+                    writer.WriteEndArray();
                 }
 
                 writer.WriteEndObject();
@@ -897,6 +922,27 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
             else
             {
                 context.Dropped($"{path}.turns_until_act", "turns_until_act must be a whole number >= 1.");
+            }
+        }
+
+        if (entry.Value.TryGetProperty("tags", out JsonElement tagsEl))
+        {
+            if (tagsEl.ValueKind == JsonValueKind.Array)
+            {
+                List<string> loadedTags = [];
+                foreach (JsonElement t in tagsEl.EnumerateArray())
+                {
+                    if (t.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(t.GetString()))
+                    {
+                        loadedTags.Add(t.GetString()!.Trim());
+                    }
+                }
+
+                state.SetTags(area, actor, loadedTags);
+            }
+            else
+            {
+                context.Dropped($"{path}.tags", "tags must be an array of strings.");
             }
         }
     }

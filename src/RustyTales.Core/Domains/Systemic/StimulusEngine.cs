@@ -480,7 +480,7 @@ public static class StimulusEngine
                     Kind = "actor",
                     DefinitionId = key,
                     LocalId = place.TargetId,
-                    Tags = SystemicDefinitions.ReadTags(actorJson),
+                    Tags = new HashSet<string>(runner.Actors.TagsOf(area, place.TargetId), StringComparer.OrdinalIgnoreCase),
                     Conditions = conds,
                     AreaId = area.QualifiedId,
                     X = ax,
@@ -1660,7 +1660,7 @@ public static class StimulusEngine
 
     private static HashSet<string> CollectCreatureTags(Creature creature)
     {
-        HashSet<string> tags = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> tags = new(creature.Tags, StringComparer.OrdinalIgnoreCase);
         foreach (Definition source in creature.ModifierSources())
         {
             foreach (string tag in SystemicDefinitions.ReadTags(source.Json))

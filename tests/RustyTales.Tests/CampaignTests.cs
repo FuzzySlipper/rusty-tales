@@ -122,17 +122,17 @@ public sealed class CampaignTests
         Assert.Empty(problems);
         Assert.Equal(saved, SaveFile.ToJson(resumed, set));
 
-        // The default registry has the party domain, so it asks this campaign for a party size, and nothing else.
-        Assert.Equal([("campaign.party", "$")], ModuleLoader.Load(campaign, [modules.Root]).Diagnostics.Select(problem => (problem.Rule, problem.JsonPath)));
+        // The default registry allows omitting "party" (implying a party-free 0..0 campaign).
+        Assert.Empty(ModuleLoader.Load(campaign, [modules.Root]).Diagnostics);
 
         // A turn fight, a tavern and a starting party all need a party, so a set without the domain refuses them.
         modules.Write("tale/guards.json", """{ "type": "event", "id": "guards", "kind": "combat", "encounter": "rules:statues" }""");
         Assert.Contains(ModuleLoader.Load(campaign, [modules.Root], domains: noParty).Diagnostics, problem => problem.Rule == "event.combat" && problem.JsonPath == "$.kind");
-        Assert.Equal(["campaign.party"], ModuleLoader.Load(campaign, [modules.Root]).Diagnostics.Select(problem => problem.Rule));
+        Assert.Empty(ModuleLoader.Load(campaign, [modules.Root]).Diagnostics);
         File.Delete(Path.Combine(modules.Root, "tale", "guards.json"));
         modules.Write("tale/inn.json", """{ "type": "event", "id": "inn", "kind": "tavern", "text": "An inn." }""");
         Assert.Contains(ModuleLoader.Load(campaign, [modules.Root], domains: noParty).Diagnostics, problem => problem.Rule == "event.tavern" && problem.JsonPath == "$.kind");
-        Assert.Equal(["campaign.party"], ModuleLoader.Load(campaign, [modules.Root]).Diagnostics.Select(problem => problem.Rule));
+        Assert.Empty(ModuleLoader.Load(campaign, [modules.Root]).Diagnostics);
         File.Delete(Path.Combine(modules.Root, "tale", "inn.json"));
         modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "starting_roster": [] }""");
         Assert.Contains(ModuleLoader.Load(campaign, [modules.Root], domains: noParty).Diagnostics, problem => problem.Rule == "campaign.starting-roster" && problem.JsonPath == "$.starting_roster");

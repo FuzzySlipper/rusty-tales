@@ -185,9 +185,17 @@ public sealed class Creature
         }
     }
 
-    /// <summary>Whether this creature carries <paramref name="tag"/> through its monster, race, classes, features, conditions or equipped items.</summary>
+    /// <summary>General-purpose string tags carried directly on this creature (for example from <see cref="Characters.Character.Tags"/>).</summary>
+    public HashSet<string> Tags { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Whether this creature carries <paramref name="tag"/> directly or through its monster, race, classes, features, conditions or equipped items.</summary>
     public bool HasTag(RuleSet rules, string tag)
     {
+        if (Tags.Contains(tag))
+        {
+            return true;
+        }
+
         foreach (Definition source in ModifierSources())
         {
             if (rules.HasTag(source, tag))

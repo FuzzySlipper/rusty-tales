@@ -77,6 +77,7 @@ public sealed record Scope(
     Func<string, int, (char Glyph, string Name)?>? TileAtDir = null,
     Func<int, int, string?, (string Id, string Kind)?>? ObjectAt = null,
     Func<string, string, string?, bool>? ObjectHasTag = null,
+    Func<string, string, string?, bool>? ActorHasTag = null,
     Func<string, string, string?, string>? ObjectStateValue = null,
     Func<int>? AttachedCount = null,
     Func<string, bool>? IsAttached = null,
@@ -1259,6 +1260,16 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             {
                 Func<string, string, string?, bool> lookup = scope.ObjectHasTag
                     ?? throw new ExpressionException("object_has_tag() needs a running campaign, but no board object lookup was given.", call.Column);
+                string id = Evaluate(call.Arguments[0]).Text;
+                string tag = Evaluate(call.Arguments[1]).Text;
+                string? areaId = call.Arguments.Count == 3 ? Evaluate(call.Arguments[2]).Text : null;
+                return Value.Of(lookup(id, tag, areaId));
+            }
+
+            if (call.Function == "actor_has_tag")
+            {
+                Func<string, string, string?, bool> lookup = scope.ActorHasTag
+                    ?? throw new ExpressionException("actor_has_tag() needs a running campaign, but no actor lookup was given.", call.Column);
                 string id = Evaluate(call.Arguments[0]).Text;
                 string tag = Evaluate(call.Arguments[1]).Text;
                 string? areaId = call.Arguments.Count == 3 ? Evaluate(call.Arguments[2]).Text : null;

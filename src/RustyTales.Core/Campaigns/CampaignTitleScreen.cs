@@ -88,12 +88,13 @@ public static class CampaignTitleScreen
         }
 
         bool hasStartingParty = campaign.Json.TryGetProperty("starting_party", out _);
+        bool isPartyFree = Domains.PartyDomain.SizeOf(campaign).Max == 0;
         string title = OptionalText(ts, "title") ?? campaign.Name;
         string? subtitle = OptionalText(ts, "subtitle");
         string? tagline = OptionalText(ts, "tagline");
         string? credits = OptionalText(ts, "credits");
         string layout = OptionalText(ts, "layout") ?? "center";
-        string partyMode = OptionalText(ts, "party_mode") ?? (hasStartingParty ? "skip" : "standard");
+        string partyMode = OptionalText(ts, "party_mode") ?? ((hasStartingParty || isPartyFree) ? "skip" : "standard");
 
         Definition? backdrop = ts.TryGetProperty("backdrop", out _) ? rules.Reference(campaign, "$.title_screen.backdrop") : null;
         Definition? logo = ts.TryGetProperty("logo", out _) ? rules.Reference(campaign, "$.title_screen.logo") : null;

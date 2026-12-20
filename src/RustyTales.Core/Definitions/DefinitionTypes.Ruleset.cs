@@ -170,7 +170,8 @@ public static partial class DefinitionTypes
         [
             new("character", new ObjectKind(Characters.CharacterFile.DataFields), true, "Complete character data, checked by the character reader. References must name this module or its requires. No rolling or creation happens when the NPC joins."),
             new("behavior", new ReferenceKind("combat-behavior"), false, "The authored combat behavior used when this NPC is under autonomous control; an explicit controller override wins."),
-            new("control", new EnumKind(["manual", "automatic"]), false, "The NPC's default combat controller when it joins a party; a player's explicit controller choice wins and is saved with a live combat.")
+            new("control", new EnumKind(["manual", "automatic"]), false, "The NPC's default combat controller when it joins a party; a player's explicit controller choice wins and is saved with a live combat."),
+            Shared.Tags,
         ],
         """{ "type": "npc", "id": "guide", "behavior": "protective", "control": "automatic", "character": { "name": "Guide", "race": "rules:folk", "creation": "rules:standard", "levels": [{ "class": "rules:scout", "gain": 4 }], "experience": 0, "attributes": { "agility": 10 }, "tracks": { "health": { "current": 4, "max": 4 } }, "balances": { "gold": 0 }, "equipment": [], "conditions": [] } }""");
 

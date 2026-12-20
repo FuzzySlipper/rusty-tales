@@ -166,14 +166,10 @@ public sealed partial class RuleSetBuilder
                     {
                         Error(definition, "campaign.party", "$.party", "party sizes a party, and this module set has no party domain; remove it or add the domain.");
                     }
-                    else if (min < 1 || max < min)
+                    else if (min < 0 || max < min)
                     {
-                        Error(definition, "campaign.party", "$.party", $"Party size needs 1 <= min <= max, but min is {min} and max is {max}.");
+                        Error(definition, "campaign.party", "$.party", $"Party size needs 0 <= min <= max, but min is {min} and max is {max}.");
                     }
-                }
-                else if (hasParty)
-                {
-                    Error(definition, "campaign.party", "$", "A campaign needs a party size (\"party\": { \"min\": 1, \"max\": 6 }) when the module set has the party domain.");
                 }
 
                 foreach (string field in new[] { "starting_party", "starting_roster" }.Where(field => !hasParty && definition.Json.TryGetProperty(field, out _)))

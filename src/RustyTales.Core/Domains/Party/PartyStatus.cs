@@ -200,6 +200,7 @@ public sealed class PartyStatus(CampaignRunner runner)
 
     internal bool NeedsEmptyPartyWipeFallback() =>
         PartyDomain.IsIn(Rules.Domains)
+        && PartyDomain.SizeOf(State.Campaign).Min > 0
         && State.Party.Count == 0
         && !State.Ended
         && State.PendingMenu is null

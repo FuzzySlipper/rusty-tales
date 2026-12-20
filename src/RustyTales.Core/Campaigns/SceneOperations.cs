@@ -1298,9 +1298,38 @@ public sealed class SceneOperations(CampaignRunner runner)
                     int? actsEvery = operation.TryGetProperty("acts_every_turns", out JsonElement aetEl) && aetEl.ValueKind == JsonValueKind.Number
                         ? aetEl.GetInt32()
                         : null;
-                    if (runner.Actors.SetActorBehaviorState(targetArea, actorId, behaviorState, spriteId, actsEvery, facts) is string actorStateErr)
+                    string? addTag = operation.TryGetProperty("add_tag", out JsonElement addTagEl) && addTagEl.ValueKind == JsonValueKind.String
+                        ? addTagEl.GetString()
+                        : null;
+                    string? removeTag = operation.TryGetProperty("remove_tag", out JsonElement remTagEl) && remTagEl.ValueKind == JsonValueKind.String
+                        ? remTagEl.GetString()
+                        : null;
+                    if (runner.Actors.SetActorBehaviorState(targetArea, actorId, behaviorState, spriteId, actsEvery, facts, addTag, removeTag) is string actorStateErr)
                     {
                         facts.Add(new RefusedFact(actorStateErr));
+                    }
+
+                    break;
+                }
+                case "set_character_tag":
+                {
+                    (Character? taggedChar, _, Creature taggedCreature) = ResolveRecipient(operation);
+                    string? addTag = operation.TryGetProperty("add_tag", out JsonElement addTagEl) && addTagEl.ValueKind == JsonValueKind.String
+                        ? addTagEl.GetString()?.Trim()
+                        : null;
+                    string? removeTag = operation.TryGetProperty("remove_tag", out JsonElement remTagEl) && remTagEl.ValueKind == JsonValueKind.String
+                        ? remTagEl.GetString()?.Trim()
+                        : null;
+                    if (!string.IsNullOrEmpty(addTag))
+                    {
+                        taggedChar?.Tags.Add(addTag);
+                        taggedCreature.Tags.Add(addTag);
+                    }
+
+                    if (!string.IsNullOrEmpty(removeTag))
+                    {
+                        taggedChar?.Tags.Remove(removeTag);
+                        taggedCreature.Tags.Remove(removeTag);
                     }
 
                     break;
@@ -1864,6 +1893,7 @@ public sealed class SceneOperations(CampaignRunner runner)
             TileAtDir: (dir, dist) => ResolveTileInfoDir(activeArea, dir, dist),
             ObjectAt: (x, y, areaFilter) => ResolveBoardObjectAt(activeArea, x, y, areaFilter),
             ObjectHasTag: (id, tag, areaFilter) => ResolveBoardObjectHasTag(activeArea, id, tag, areaFilter),
+            ActorHasTag: (id, tag, areaFilter) => runner.Actors.HasTag(ResolveBoardArea(activeArea, areaFilter), id, tag),
             ObjectStateValue: (id, key, areaFilter) => ResolveBoardObjectState(activeArea, id, key, areaFilter),
             AttachedCount: () => runner.Board.AttachedIdsIn(activeArea).Count,
             IsAttached: id => runner.Board.AttachedIdsIn(activeArea).Contains(id),

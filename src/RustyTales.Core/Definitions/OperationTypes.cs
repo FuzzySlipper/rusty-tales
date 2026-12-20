@@ -725,8 +725,20 @@ public static class OperationTypes
             new("state", new TextKind(), false, "Optional new behavior state name (readable via actor_behavior_state(...) and resolved against area.actors[].state_sprites)."),
             new("sprite", new TextKind(), false, "Optional asset qualified ID (module:id) overriding the actor's sprite directly, or \"\" to clear an existing override."),
             new("acts_every_turns", new IntegerKind(), false, "Optional new turn cadence (>= 1) resetting the actor's turn countdown."),
+            new("add_tag", new TextKind(), false, "Optional general-purpose tag to add to this actor (persisted across saves)."),
+            new("remove_tag", new TextKind(), false, "Optional general-purpose tag to remove from this actor (persisted across saves)."),
         ],
-        """{ "op": "set_actor_state", "actor": "cocoon", "state": "adult" }""");
+        """{ "op": "set_actor_state", "actor": "cocoon", "state": "adult", "add_tag": "awakened" }""");
+
+    public static DefinitionType SetCharacterTag { get; } = new(
+        "set_character_tag",
+        "Adds or removes a general-purpose persisted tag on a character/party member (readable via self.tag.<tag>, party_count(self.tag.<tag>), party(), and slice(\"party\")).",
+        [
+            new("add_tag", new TextKind(), false, "Optional tag to add to the recipient character."),
+            new("remove_tag", new TextKind(), false, "Optional tag to remove from the recipient character."),
+            To,
+        ],
+        """{ "op": "set_character_tag", "add_tag": "keyholder" }""");
 
     public static DefinitionType ClearConditions { get; } = new(
         "clear_conditions",
@@ -789,10 +801,10 @@ public static class OperationTypes
         SetObjectVisibility, TransferItem, CopyItem, EnchantItem,
         GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport,
         MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty,
-        MoveActor, PushParty, SetActorState, InscribeSpell, SetPalette,
+        MoveActor, PushParty, SetActorState, SetCharacterTag, InscribeSpell, SetPalette,
     ];
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetModifier, ClearModifier, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState, InscribeSpell, SetPalette];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetModifier, ClearModifier, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState, SetCharacterTag, InscribeSpell, SetPalette];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

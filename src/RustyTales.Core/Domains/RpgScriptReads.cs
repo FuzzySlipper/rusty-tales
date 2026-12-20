@@ -106,7 +106,26 @@ internal static class RpgScriptReads
             new("fixed", ExprType.Boolean, "True when the member's formation position is fixed."),
             ScriptField.RecordOf("tracks", MemberTrack, "The member's tracks in ID order.", list: true),
             new("conditions", ExprType.Text, "Active condition qualified IDs on the member.", List: true),
+            new("tags", ExprType.Text, "General-purpose persisted tags carried by this character.", List: true),
             ScriptField.RecordOf("items", EquippedItem, "Equipped item copies in slot order, with tags and item_state.", list: true),
+        ]);
+
+    public static ScriptRecord AreaActorInfo { get; } = new(
+        "AreaActorInfo",
+        "One active area actor in the requested (or current) area, with its position, behavior state, cadence, faction, and general-purpose tags.",
+        [
+            new("id", ExprType.Text, "The actor's ID."),
+            new("name", ExprType.Text, "Display name."),
+            new("x", ExprType.Number, "Cell X coordinate."),
+            new("y", ExprType.Number, "Cell Y coordinate."),
+            new("movement", ExprType.Text, "Movement mode (stand, wander, patrol, pursue)."),
+            new("behavior_state", ExprType.Text, "Current persisted behavior state name (default \"default\")."),
+            new("acts_every_turns", ExprType.Number, "Turn cadence (>= 1)."),
+            new("turns_until_act", ExprType.Number, "Turns remaining before the actor next acts."),
+            new("passable", ExprType.Boolean, "True when the party can walk through this actor."),
+            new("faction", ExprType.Text, "Actor faction ID, or null when unset.", Nullable: true),
+            new("hostile", ExprType.Boolean, "True when this actor is currently hostile."),
+            new("tags", ExprType.Text, "General-purpose persisted tags carried by this actor.", List: true),
         ]);
 
     public static ScriptRecord BoardGroupInfo { get; } = new(
@@ -224,6 +243,14 @@ internal static class RpgScriptReads
             OptionalCount: 1));
 
         domain.ScriptQuery(new ScriptQuery(
+            "area_actors",
+            "Returns active area actors in the current (or named) area with their position, behavior_state, cadence, faction, and persisted tags.",
+            [("area", ExprType.Text)],
+            ScriptField.RecordOf("actors", AreaActorInfo, "Active area actors in the area.", list: true),
+            (context, args) => QueryAreaActors(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
+        domain.ScriptQuery(new ScriptQuery(
             "doors",
             "Returns authored map doors in the current (or named) area with their open/locked state, key item, and effective voxel leaf/jamb surfaces.",
             [("area", ExprType.Text)],
@@ -262,7 +289,7 @@ internal static class RpgScriptReads
             (context, args) => QueryItemAt(CampaignContext.Of(context), args)));
 
         const string itemCopyType = "{ place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }";
-        string partyType = "{ index: number; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; spells: string[]; equipment: " + itemCopyType + "[]; pack: " + itemCopyType + "[] }[]";
+        string partyType = "{ index: number; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; tags: string[]; spells: string[]; equipment: " + itemCopyType + "[]; pack: " + itemCopyType + "[] }[]";
         string packType = "{ shared: boolean; spaces: number; items: " + itemCopyType + "[]; by_member: Record<string, " + itemCopyType + "[]> }";
         const string balancesType = "{ totals: Record<string, number>; by_member: Record<string, Record<string, number>> }";
 
@@ -385,6 +412,32 @@ internal static class RpgScriptReads
         }
 
         return campaign.Campaign.Area;
+    }
+
+    private static ScriptArg QueryAreaActors(CampaignContext campaign, IReadOnlyList<Value> args)
+    {
+        Definition area = ResolveQueryArea(campaign, args);
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = [];
+        foreach (ActiveActor actor in campaign.Runner.Actors.InArea(area))
+        {
+            records.Add(
+            [
+                ("id", ScriptArg.Of(actor.Id)),
+                ("name", ScriptArg.Of(actor.Name)),
+                ("x", ScriptArg.Of((decimal)actor.X)),
+                ("y", ScriptArg.Of((decimal)actor.Y)),
+                ("movement", ScriptArg.Of(actor.Movement)),
+                ("behavior_state", ScriptArg.Of(actor.BehaviorState)),
+                ("acts_every_turns", ScriptArg.Of((decimal)actor.ActsEveryTurns)),
+                ("turns_until_act", ScriptArg.Of((decimal)actor.TurnsUntilAct)),
+                ("passable", ScriptArg.Of(actor.Passable)),
+                ("faction", actor.Faction is not null ? ScriptArg.Of(actor.Faction) : ScriptArg.Null),
+                ("hostile", ScriptArg.Of(actor.IsHostile)),
+                ("tags", ScriptArg.List(actor.Tags ?? [])),
+            ]);
+        }
+
+        return ScriptArg.Records(records);
     }
 
     private static ScriptArg QueryDoors(CampaignContext campaign, IReadOnlyList<Value> args)
@@ -571,6 +624,7 @@ internal static class RpgScriptReads
                 ["skills"] = skills,
                 ["balances"] = bals,
                 ["conditions"] = new JsonArray(m.Conditions.Select(c => (JsonNode)c.QualifiedId).ToArray()),
+                ["tags"] = new JsonArray(m.Tags.Order(StringComparer.Ordinal).Select(t => (JsonNode)t).ToArray()),
                 ["spells"] = new JsonArray(m.Spells.Select(s => (JsonNode)s.QualifiedId).ToArray()),
                 ["equipment"] = new JsonArray(ItemPlaceResolver.EnumerateEquipment(campaign.Rules, m, index)
                     .Select(e => (JsonNode)ProjectItemCopy(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot, e.DisplaySlotPosition)).ToArray()),
@@ -1036,6 +1090,7 @@ internal static class RpgScriptReads
                 ("fixed", ScriptArg.Of(pos?.Fixed ?? false)),
                 ("tracks", ScriptArg.Records(tracks)),
                 ("conditions", ScriptArg.List(member.Conditions.Select(condition => condition.QualifiedId))),
+                ("tags", ScriptArg.List(member.Tags.Order(StringComparer.Ordinal).ToList())),
                 ("items", ScriptArg.Records(items)),
             ]);
         }

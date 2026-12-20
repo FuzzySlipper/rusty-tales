@@ -496,6 +496,7 @@ internal static partial class SessionProjection
                         ["talkable"] = actor.Event is not null,
                         ["passable"] = actor.Passable,
                         ["disposition"] = disposition,
+                        ["tags"] = Strings(actor.Tags ?? []),
                         ["iconPicture"] = Picture(playRules, actor.Sprite, imageUrl),
                     };
                 }).ToList();
@@ -2759,6 +2760,7 @@ internal static partial class SessionProjection
             ["attributes"] = Strings(character.Attributes.Select(attribute => $"{attribute.Key} {Number(attribute.Value)}")),
             ["derived"] = SheetValues(rules, character),
             ["conditions"] = Strings(character.Conditions.Select(condition => condition.Name)),
+            ["tags"] = Strings(character.Tags.Order(StringComparer.Ordinal)),
             ["conditionIcons"] = ConditionIconsFor(rules, character.Conditions.Select(c => c.QualifiedId).ToList(), imageUrl),
             ["skillPoints"] = skillPoints is null ? null : new JsonObject
             {

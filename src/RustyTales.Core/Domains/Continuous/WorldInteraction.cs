@@ -444,22 +444,29 @@ public static class WorldInteraction
                     runner.Loot.RollLootTables([table], dice, facts);
                 }
 
-                if (item.TryGetProperty("operations", out JsonElement opsEl) && runner.State.Party.Count > 0)
+                if (item.TryGetProperty("operations", out JsonElement opsEl))
                 {
-                    string memberMode = item.TryGetProperty("member", out JsonElement mEl) && mEl.ValueKind == JsonValueKind.String ? mEl.GetString()! : "leader";
-                    if (memberMode == "party")
+                    if (runner.State.Party.Count == 0)
                     {
-                        for (int m = 0; m < runner.State.Party.Count; m++)
-                        {
-                            runner.Operations.Apply(area, $"{path}.operations", opsEl, runner.State.Party[m], m + 1, dice, facts, null);
-                        }
+                        runner.Operations.ApplyToCreature(area, $"{path}.operations", opsEl, new Creature("campaign"), dice, facts);
                     }
                     else
                     {
-                        int mIdx = memberMode == "random"
-                            ? (int)(dice.Roll(1, runner.State.Party.Count) - 1)
-                            : TacticsDomain.ActiveLeaderIndex(runner.State);
-                        runner.Operations.Apply(area, $"{path}.operations", opsEl, runner.State.Party[mIdx], mIdx + 1, dice, facts, null);
+                        string memberMode = item.TryGetProperty("member", out JsonElement mEl) && mEl.ValueKind == JsonValueKind.String ? mEl.GetString()! : "leader";
+                        if (memberMode == "party")
+                        {
+                            for (int m = 0; m < runner.State.Party.Count; m++)
+                            {
+                                runner.Operations.Apply(area, $"{path}.operations", opsEl, runner.State.Party[m], m + 1, dice, facts, null);
+                            }
+                        }
+                        else
+                        {
+                            int mIdx = memberMode == "random"
+                                ? (int)(dice.Roll(1, runner.State.Party.Count) - 1)
+                                : TacticsDomain.ActiveLeaderIndex(runner.State);
+                            runner.Operations.Apply(area, $"{path}.operations", opsEl, runner.State.Party[mIdx], mIdx + 1, dice, facts, null);
+                        }
                     }
                 }
 

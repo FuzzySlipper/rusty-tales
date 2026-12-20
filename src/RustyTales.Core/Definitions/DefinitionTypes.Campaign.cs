@@ -1040,6 +1040,7 @@ public static partial class DefinitionTypes
                 new("owner", new TextKind(), false, "Optional owner or allegiance of this actor: \"party\", \"none\", \"actor:<id>\", or \"faction:<id>\"."),
                 new("awareness_radius", new IntegerKind(), false, "Optional witness perception radius in Manhattan cells (default 8; 0 means unaware/cannot witness acts)."),
                 new("on_witness", new ReferenceKind("event"), false, "Optional event run when this actor personally witnesses a fault (observe event, theft, or owned-door breach)."),
+                new("tags", new ListKind(new TextKind()), false, "Optional general-purpose string tags on this actor (for example \"merchant\", \"guard\", \"keyholder\"), readable in expressions via actor_has_tag(...) and in TypeScript scripts via area_actors() / slice(\"board\").actors; runtime changes persist across saves."),
             ])), false, "Interactive named NPCs standing, wandering, patrolling, chasing or following schedules in this area, talked to with `talk [direction|name]`. They don't fight: creatures that fight are the bodies of the area's tactics definition. Turn-based areas only: a real-time or stepped area's creatures are all tactics bodies."),
             new("search", new ReferenceKind("check"), false, "The ruleset check used by the search command to discover secret doors around the party; when omitted, a check named search is used if the ruleset provides one."),
             new("doors", new ListKind(new ObjectKind(
@@ -1152,9 +1153,9 @@ public static partial class DefinitionTypes
             ]), true, "Where the party begins."),
             new("party", new ObjectKind(
             [
-                new("min", new IntegerKind(), true, "Fewest characters."),
-                new("max", new IntegerKind(), true, "Most characters."),
-            ]), false, "Party size. Required when the module set has the party domain; left out when it doesn't."),
+                new("min", new IntegerKind(), true, "Fewest characters (0 for party-free campaigns)."),
+                new("max", new IntegerKind(), true, "Most characters (0 for party-free campaigns)."),
+            ]), false, "Optional party size (0 <= min <= max). Omit (or set min: 0, max: 0) for a party-free campaign."),
             new("inventory", new ObjectKind(
             [
                 new("shared", new BooleanKind(), false, "If true (the default), the party carries one pack between them; if false, each character carries their own, and what the party finds or buys goes to the first member with room."),

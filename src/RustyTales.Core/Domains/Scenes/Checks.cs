@@ -245,9 +245,16 @@ public sealed class SceneEvents(CampaignRunner runner)
         }
 
         JsonElement operations = evt.Json.GetProperty("operations");
-        foreach ((Character character, int member) in targets)
+        if (State.Party.Count == 0 && !evt.Json.TryGetProperty("member", out _))
         {
-            runner.Operations.Apply(evt, "$.operations", operations, character, member, dice, facts, null);
+            runner.Operations.ApplyToCreature(evt, "$.operations", operations, new Creature("campaign"), dice, facts);
+        }
+        else
+        {
+            foreach ((Character character, int member) in targets)
+            {
+                runner.Operations.Apply(evt, "$.operations", operations, character, member, dice, facts, null);
+            }
         }
 
         return runner.Chain.Next(evt, "$.next");

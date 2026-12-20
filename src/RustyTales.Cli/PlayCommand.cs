@@ -563,6 +563,10 @@ internal static class PlayCommand
         {
             party.AddRange(fixedParty);
         }
+        else if (PartyDomain.SizeOf(campaigns[0]).Min == 0)
+        {
+            // Party-free (or min: 0) campaign starts cleanly with an empty party.
+        }
         else
         {
             problems.Add(new ModuleDiagnostic("play.party", $"{campaigns[0].Name} has no starting_party; pass --party <file>,... or declare starting_party on the campaign.", campaigns[0].Module, campaigns[0].File, "$.party"));

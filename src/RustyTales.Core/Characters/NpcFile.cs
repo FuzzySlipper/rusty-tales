@@ -35,6 +35,17 @@ public static class NpcFile
             if (character is not null)
             {
                 character.Npc = npc;
+                if (npc.Json.TryGetProperty("tags", out JsonElement npcTags) && npcTags.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement tagEl in npcTags.EnumerateArray())
+                    {
+                        if (tagEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tagEl.GetString()))
+                        {
+                            character.Tags.Add(tagEl.GetString()!.Trim());
+                        }
+                    }
+                }
+
                 set.Rules.Npcs.Add(npc, character);
             }
         }

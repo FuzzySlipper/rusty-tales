@@ -568,20 +568,27 @@ public sealed class GridExploration(CampaignRunner runner)
                 return true;
             }
 
-            if (onStep.TryGetProperty("operations", out JsonElement operations) && State.Party.Count > 0)
+            if (onStep.TryGetProperty("operations", out JsonElement operations))
             {
-                string memberMode = onStep.TryGetProperty("member", out JsonElement memberEl)
-                    ? memberEl.GetString()!
-                    : "party";
-                List<(Character Character, int Member)> recipients = memberMode switch
+                if (State.Party.Count == 0)
                 {
-                    "leader" => [(State.Party[0], 1)],
-                    "random" => [(State.Party[(int)(dice.Roll(1, State.Party.Count) - 1)], 1)],
-                    _ => State.Party.Select((c, idx) => (c, idx + 1)).ToList(),
-                };
-                foreach ((Character character, int memberNum) in recipients)
+                    runner.Operations.ApplyToCreature(tilesetDef, $"{overrideStepPath}.operations", operations, new Creature("campaign"), dice, facts);
+                }
+                else
                 {
-                    runner.Operations.Apply(tilesetDef, $"{overrideStepPath}.operations", operations, character, memberNum, dice, facts, null);
+                    string memberMode = onStep.TryGetProperty("member", out JsonElement memberEl)
+                        ? memberEl.GetString()!
+                        : "party";
+                    List<(Character Character, int Member)> recipients = memberMode switch
+                    {
+                        "leader" => [(State.Party[0], 1)],
+                        "random" => [(State.Party[(int)(dice.Roll(1, State.Party.Count) - 1)], 1)],
+                        _ => State.Party.Select((c, idx) => (c, idx + 1)).ToList(),
+                    };
+                    foreach ((Character character, int memberNum) in recipients)
+                    {
+                        runner.Operations.Apply(tilesetDef, $"{overrideStepPath}.operations", operations, character, memberNum, dice, facts, null);
+                    }
                 }
             }
 
@@ -629,8 +636,14 @@ public sealed class GridExploration(CampaignRunner runner)
                 continue;
             }
 
-            if (!onStep.TryGetProperty("operations", out JsonElement operations) || State.Party.Count == 0)
+            if (!onStep.TryGetProperty("operations", out JsonElement operations))
             {
+                continue;
+            }
+
+            if (State.Party.Count == 0)
+            {
+                runner.Operations.ApplyToCreature(tilesetDef, $"{onStepPath}.operations", operations, new Creature("campaign"), dice, facts);
                 continue;
             }
 

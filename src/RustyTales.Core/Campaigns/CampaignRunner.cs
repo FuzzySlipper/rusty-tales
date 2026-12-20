@@ -242,8 +242,8 @@ public sealed partial class CampaignRunner
                 throw new RuleFailure(new ModuleDiagnostic(
                     "play.skill-points",
                     $"{character.Name} still has staged skill choices; commit them before starting the campaign with character skills.",
-                    character.Creation.Module,
-                    character.Creation.File));
+                    character.Creation?.Module ?? campaign.Module,
+                    character.Creation?.File ?? campaign.File));
             }
 
             // A new adventure: only a character already calling on a former class forfeits its experience.
@@ -887,7 +887,7 @@ public sealed partial class CampaignRunner
             && (OpenGate() is not null
                 || _state.PendingAsk is not null
                 || _state.PendingPrompt is not null);
-        if (PartyDomain.IsIn(_rules.Domains) && _state.Party.Count == 0 && _state.Domains.Find(TavernDomain.Section)?.Open is null && !leavingPendingService && !plainLook && verb is not ("status" or "choose" or "answer" or "journal" or "codex" or "inspect" or "help"))
+        if (NeedsPartyToAct() && !leavingPendingService && !plainLook && verb is not ("status" or "choose" or "answer" or "journal" or "codex" or "inspect" or "help"))
         {
             facts.Add(new RefusedFact("the active party is empty; form a party at the tavern first."));
             return facts;
@@ -1109,12 +1109,18 @@ public sealed partial class CampaignRunner
         return facts;
     }
 
+    private bool NeedsPartyToAct() =>
+        PartyDomain.IsIn(_rules.Domains)
+        && PartyDomain.SizeOf(_state.Campaign).Min > 0
+        && _state.Party.Count == 0
+        && _state.Domains.Find(TavernDomain.Section)?.Open is null;
+
     private List<PlayFact>? TryRunZeroCostScriptCommand(string command)
     {
         if (_state.Ended
             || _state.PendingCombat is not null
             || IsAwaitingInput()
-            || (PartyDomain.IsIn(_rules.Domains) && _state.Party.Count == 0 && _state.Domains.Find(TavernDomain.Section)?.Open is null))
+            || NeedsPartyToAct())
         {
             return null;
         }

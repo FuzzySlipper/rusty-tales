@@ -36,7 +36,8 @@ public sealed record ActiveActor(
     bool Passable = false,
     string BehaviorState = "default",
     int ActsEveryTurns = 1,
-    int TurnsUntilAct = 1);
+    int TurnsUntilAct = 1,
+    IReadOnlyList<string>? Tags = null);
 
 /// <summary>
 /// An area's NPC actors (<see cref="ActorsDomain"/>) over the runner: who is
@@ -334,6 +335,8 @@ public sealed partial class AreaActors(CampaignRunner runner)
             ? ownerEl.GetString()![8..]
             : null;
 
+        IReadOnlyList<string> effectiveTags = ResolveActorTags(effectiveArea, actor, id);
+
         return new ActiveActor(
             id,
             actor.GetProperty("name").GetString()!,
@@ -356,8 +359,54 @@ public sealed partial class AreaActors(CampaignRunner runner)
             Faction: actorFaction,
             BehaviorState: behaviorState,
             ActsEveryTurns: actsEveryTurns,
-            TurnsUntilAct: turnsUntilAct);
+            TurnsUntilAct: turnsUntilAct,
+            Tags: effectiveTags);
     }
+
+    private IReadOnlyList<string> ResolveActorTags(Definition area, JsonElement actorJson, string actorId)
+    {
+        if (Places.TagsOf(area, actorId) is HashSet<string> runtimeTags)
+        {
+            return runtimeTags.Order(StringComparer.Ordinal).ToList();
+        }
+
+        if (actorJson.TryGetProperty("tags", out JsonElement tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
+        {
+            return tagsEl.EnumerateArray()
+                .Where(e => e.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(e.GetString()))
+                .Select(e => e.GetString()!.Trim())
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)
+                .ToList();
+        }
+
+        return [];
+    }
+
+    internal IReadOnlyList<string> TagsOf(Definition area, string actorId)
+    {
+        if (Places.TagsOf(area, actorId) is HashSet<string> runtimeTags)
+        {
+            return runtimeTags.Order(StringComparer.Ordinal).ToList();
+        }
+
+        if (area.Json.TryGetProperty("actors", out JsonElement actors) && actors.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement actor in actors.EnumerateArray())
+            {
+                if (string.Equals(actor.GetProperty("id").GetString(), actorId, StringComparison.Ordinal))
+                {
+                    return ResolveActorTags(area, actor, actorId);
+                }
+            }
+        }
+
+        ActiveActor? active = InArea(area).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
+        return active?.Tags ?? [];
+    }
+
+    internal bool HasTag(Definition area, string actorId, string tag) =>
+        TagsOf(area, actorId).Contains(tag, StringComparer.OrdinalIgnoreCase);
 
     private static IReadOnlyList<(int X, int Y)> ReadWaypoints(JsonElement waypointsEl)
     {
@@ -1514,18 +1563,36 @@ public sealed partial class AreaActors(CampaignRunner runner)
         return null;
     }
 
-    /// <summary>Updates an area actor's persisted behavior state, optional live sprite override, and/or turn cadence.</summary>
+    /// <summary>Updates an area actor's persisted behavior state, optional live sprite override, turn cadence, and/or tags.</summary>
     internal string? SetActorBehaviorState(
         Definition area,
         string actorId,
         string? behaviorState,
         string? spriteId,
         int? actsEveryTurns,
-        List<PlayFact> facts)
+        List<PlayFact> facts,
+        string? addTag = null,
+        string? removeTag = null)
     {
         if (!CanAppearIn(runner.Rules, area, actorId))
         {
             return $"actor '{actorId}' is not declared in area '{area.QualifiedId}'.";
+        }
+
+        if (!string.IsNullOrWhiteSpace(addTag) || !string.IsNullOrWhiteSpace(removeTag))
+        {
+            HashSet<string> nextTags = new(TagsOf(area, actorId), StringComparer.Ordinal);
+            if (!string.IsNullOrWhiteSpace(addTag))
+            {
+                nextTags.Add(addTag.Trim());
+            }
+
+            if (!string.IsNullOrWhiteSpace(removeTag))
+            {
+                nextTags.Remove(removeTag.Trim());
+            }
+
+            Places.SetTags(area, actorId, nextTags);
         }
 
         if (behaviorState is not null)

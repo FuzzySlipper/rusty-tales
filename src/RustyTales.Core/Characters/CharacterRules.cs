@@ -255,22 +255,28 @@ public static partial class CharacterRules
 
         if (character.SkillPointData is null)
         {
-            if (character.Creation.Json.TryGetProperty("skill_points", out _))
+            if (character.Creation is Definition creation && creation.Json.TryGetProperty("skill_points", out _))
             {
                 problems.Add(new ModuleDiagnostic("character.skill-points", $"{character.Name} has no saved staged skill roll; make the character with the staged creation step before spending points."));
             }
             else
             {
-                problems.Add(new ModuleDiagnostic("character.skill-points", $"{character.Creation.QualifiedId} has no staged skill-points step, so leave skill choices out."));
+                problems.Add(new ModuleDiagnostic("character.skill-points", $"{character.Creation?.QualifiedId ?? character.Name} has no staged skill-points step, so leave skill choices out."));
             }
 
+            return false;
+        }
+
+        if (character.Creation is not Definition commitCreation)
+        {
+            problems.Add(new ModuleDiagnostic("character.skill-points", $"{character.Name} has no character-creation definition, so it has no staged skill-points step."));
             return false;
         }
 
         int before = problems.Count;
         try
         {
-            SpendSkillPoints(rules, character.Creation, character, allocations, null, problems);
+            SpendSkillPoints(rules, commitCreation, character, allocations, null, problems);
         }
         catch (RuleFailure failure)
         {
@@ -292,7 +298,7 @@ public static partial class CharacterRules
     /// </summary>
     public static SkillPointOptions? GetSkillPointOptions(RuleSet rules, Character character, List<ModuleDiagnostic> problems)
     {
-        if (!character.Creation.Json.TryGetProperty("skill_points", out _))
+        if (character.Creation is null || !character.Creation.Json.TryGetProperty("skill_points", out _))
         {
             return null;
         }
@@ -312,8 +318,7 @@ public static partial class CharacterRules
     /// </summary>
     public static void ValidateSkillPointState(RuleSet rules, Character character, List<ModuleDiagnostic> problems)
     {
-        bool hasStep = character.Creation.Json.TryGetProperty("skill_points", out JsonElement config);
-        if (!hasStep)
+        if (character.Creation is not Definition creation || !creation.Json.TryGetProperty("skill_points", out JsonElement config))
         {
             if (character.SkillPointData is not null)
             {
@@ -330,18 +335,18 @@ public static partial class CharacterRules
 
         if (character.SkillPointData is not SkillPointOptions options)
         {
-            problems.Add(new ModuleDiagnostic("character.skill-points", $"{character.Name} is made with {character.Creation.QualifiedId}, so its saved staged skill roll must include budgets, base values and profession eligibility.", character.Creation.Module, character.Creation.File, "$.skill_point_options"));
+            problems.Add(new ModuleDiagnostic("character.skill-points", $"{character.Name} is made with {creation.QualifiedId}, so its saved staged skill roll must include budgets, base values and profession eligibility.", creation.Module, creation.File, "$.skill_point_options"));
             return;
         }
 
         if (options.Profession < 0)
         {
-            problems.Add(new ModuleDiagnostic("character.skill-points", "The saved profession skill budget must be nonnegative.", character.Creation.Module, character.Creation.File, "$.skill_point_options.profession"));
+            problems.Add(new ModuleDiagnostic("character.skill-points", "The saved profession skill budget must be nonnegative.", creation.Module, creation.File, "$.skill_point_options.profession"));
         }
 
         if (options.Personal < 0)
         {
-            problems.Add(new ModuleDiagnostic("character.skill-points", "The saved personal skill budget must be nonnegative.", character.Creation.Module, character.Creation.File, "$.skill_point_options.personal"));
+            problems.Add(new ModuleDiagnostic("character.skill-points", "The saved personal skill budget must be nonnegative.", creation.Module, creation.File, "$.skill_point_options.personal"));
         }
 
         HashSet<string> professionSkills = character.Features
@@ -357,23 +362,23 @@ public static partial class CharacterRules
             string at = $"$.skill_point_options.skills.{option.Skill}";
             if (!offered.TryAdd(option.Skill, option))
             {
-                problems.Add(new ModuleDiagnostic("character.skill-points", $"The saved staged skill options list '{option.Skill}' more than once.", character.Creation.Module, character.Creation.File, at));
+                problems.Add(new ModuleDiagnostic("character.skill-points", $"The saved staged skill options list '{option.Skill}' more than once.", creation.Module, creation.File, at));
                 continue;
             }
 
             if (!configuredSkills.Contains(option.Skill))
             {
-                problems.Add(new ModuleDiagnostic("character.skill-points", $"'{option.Skill}' is not declared in {character.Creation.QualifiedId}'s skill_points.skills.", character.Creation.Module, character.Creation.File, at));
+                problems.Add(new ModuleDiagnostic("character.skill-points", $"'{option.Skill}' is not declared in {creation.QualifiedId}'s skill_points.skills.", creation.Module, creation.File, at));
             }
 
             if (!rules.Stats.TryGetValue(option.Skill, out Stat? stat) || stat.IsAttribute)
             {
-                problems.Add(new ModuleDiagnostic("character.skill-points", $"'{option.Skill}' is not a derived skill in {character.Creation.QualifiedId}.", character.Creation.Module, character.Creation.File, at));
+                problems.Add(new ModuleDiagnostic("character.skill-points", $"'{option.Skill}' is not a derived skill in {creation.QualifiedId}.", creation.Module, creation.File, at));
             }
 
             if (option.ProfessionAllowed != professionSkills.Contains(option.Skill))
             {
-                problems.Add(new ModuleDiagnostic("character.skill-points", $"The saved profession eligibility for '{option.Skill}' doesn't match the chosen profession.", character.Creation.Module, character.Creation.File, at));
+                problems.Add(new ModuleDiagnostic("character.skill-points", $"The saved profession eligibility for '{option.Skill}' doesn't match the chosen profession.", creation.Module, creation.File, at));
             }
         }
 
@@ -381,7 +386,7 @@ public static partial class CharacterRules
         {
             if (!offered.ContainsKey(entry.Name))
             {
-                problems.Add(new ModuleDiagnostic("character.skill-points", $"The saved staged skill options omit '{entry.Name}'.", character.Creation.Module, character.Creation.File, "$.skill_point_options.skills"));
+                problems.Add(new ModuleDiagnostic("character.skill-points", $"The saved staged skill options omit '{entry.Name}'.", creation.Module, creation.File, "$.skill_point_options.skills"));
             }
         }
 
@@ -391,24 +396,24 @@ public static partial class CharacterRules
             string at = $"$.skill_allocations.{skill}";
             if (!offered.TryGetValue(skill, out SkillPointOption? option))
             {
-                problems.Add(new ModuleDiagnostic("character.skill-points", $"'{skill}' is not one of the staged skills listed by {character.Creation.QualifiedId}.", character.Creation.Module, character.Creation.File, at));
+                problems.Add(new ModuleDiagnostic("character.skill-points", $"'{skill}' is not one of the staged skills listed by {creation.QualifiedId}.", creation.Module, creation.File, at));
                 continue;
             }
 
             if (allocation.Profession < 0 || allocation.Personal < 0)
             {
-                problems.Add(new ModuleDiagnostic("character.skill-points", $"Skill '{skill}' has a negative saved allocation.", character.Creation.Module, character.Creation.File, at));
+                problems.Add(new ModuleDiagnostic("character.skill-points", $"Skill '{skill}' has a negative saved allocation.", creation.Module, creation.File, at));
             }
 
             if (allocation.Profession > 0 && !option.ProfessionAllowed)
             {
-                problems.Add(new ModuleDiagnostic("character.skill-points", $"Profession points cannot be saved on '{skill}': the chosen profession does not list it.", character.Creation.Module, character.Creation.File, at));
+                problems.Add(new ModuleDiagnostic("character.skill-points", $"Profession points cannot be saved on '{skill}': the chosen profession does not list it.", creation.Module, creation.File, at));
             }
         }
 
         if (!character.SkillPointsCommitted && allocations.Count > 0)
         {
-            problems.Add(new ModuleDiagnostic("character.skill-points", "A pending staged character can't save skill allocations before committing them.", character.Creation.Module, character.Creation.File, "$.skill_allocations"));
+            problems.Add(new ModuleDiagnostic("character.skill-points", "A pending staged character can't save skill allocations before committing them.", creation.Module, creation.File, "$.skill_allocations"));
         }
 
         decimal usedProfession = 0;
@@ -423,19 +428,19 @@ public static partial class CharacterRules
         }
         catch (OverflowException)
         {
-            problems.Add(new ModuleDiagnostic("character.skill-points", "The saved staged allocations are too large to add safely.", character.Creation.Module, character.Creation.File, "$.skill_allocations"));
+            problems.Add(new ModuleDiagnostic("character.skill-points", "The saved staged allocations are too large to add safely.", creation.Module, creation.File, "$.skill_allocations"));
         }
 
         if (character.SkillPointsCommitted)
         {
             if (usedProfession != options.Profession)
             {
-                problems.Add(new ModuleDiagnostic("character.skill-points", $"Saved profession allocations total {usedProfession}, but the staged budget is {options.Profession}.", character.Creation.Module, character.Creation.File, "$.skill_allocations"));
+                problems.Add(new ModuleDiagnostic("character.skill-points", $"Saved profession allocations total {usedProfession}, but the staged budget is {options.Profession}.", creation.Module, creation.File, "$.skill_allocations"));
             }
 
             if (usedPersonal != options.Personal)
             {
-                problems.Add(new ModuleDiagnostic("character.skill-points", $"Saved personal allocations total {usedPersonal}, but the staged budget is {options.Personal}.", character.Creation.Module, character.Creation.File, "$.skill_allocations"));
+                problems.Add(new ModuleDiagnostic("character.skill-points", $"Saved personal allocations total {usedPersonal}, but the staged budget is {options.Personal}.", creation.Module, creation.File, "$.skill_allocations"));
             }
         }
 
@@ -446,7 +451,7 @@ public static partial class CharacterRules
                 decimal actual = character.StatBonuses.GetValueOrDefault(option.Skill);
                 if (actual != 0)
                 {
-                    problems.Add(new ModuleDiagnostic("character.skill-points", $"Pending staged skill '{option.Skill}' has a saved stat bonus {actual}; commit its choices before adding bonuses.", character.Creation.Module, character.Creation.File, $"$.stat_bonuses.{option.Skill}"));
+                    problems.Add(new ModuleDiagnostic("character.skill-points", $"Pending staged skill '{option.Skill}' has a saved stat bonus {actual}; commit its choices before adding bonuses.", creation.Module, creation.File, $"$.stat_bonuses.{option.Skill}"));
                 }
             }
         }
@@ -457,12 +462,13 @@ public static partial class CharacterRules
         // character at a save boundary.
         if (!character.SkillPointsCommitted)
         {
-            ValidatePendingSkillCurrentValues(rules, character, options, configuredSkills, problems);
+            ValidatePendingSkillCurrentValues(rules, creation, character, options, configuredSkills, problems);
         }
     }
 
     private static void ValidatePendingSkillCurrentValues(
         RuleSet rules,
+        Definition creation,
         Character character,
         SkillPointOptions options,
         IReadOnlySet<string> configuredSkills,
@@ -491,14 +497,14 @@ public static partial class CharacterRules
                 string path = $"$.skill_points.skills.{option.Skill}";
                 try
                 {
-                    decimal baseValue = evaluator.Evaluate(rules.Expression(character.Creation, path), baseline, null).Number;
+                    decimal baseValue = evaluator.Evaluate(rules.Expression(creation, path), baseline, null).Number;
                     if (baseValue != option.Base)
                     {
                         problems.Add(new ModuleDiagnostic(
                             "character.skill-points",
                             $"Saved base value for '{option.Skill}' is {option.Base}, but the persisted character state evaluates it as {baseValue}.",
-                            character.Creation.Module,
-                            character.Creation.File,
+                            creation.Module,
+                            creation.File,
                             $"$.skill_point_options.skills.{option.Skill}.base"));
                     }
                 }
@@ -517,8 +523,8 @@ public static partial class CharacterRules
                         problems.Add(new ModuleDiagnostic(
                             "character.skill-points",
                             $"Saved current value for '{option.Skill}' is {option.Current}, but the persisted character state evaluates it as {current} before staged points.",
-                            character.Creation.Module,
-                            character.Creation.File,
+                            creation.Module,
+                            creation.File,
                             $"$.skill_point_options.skills.{option.Skill}.current"));
                     }
                 }
@@ -532,7 +538,7 @@ public static partial class CharacterRules
         }
         catch (OverflowException)
         {
-            problems.Add(new ModuleDiagnostic("character.skill-points", "The saved staged skill values are too large to calculate safely.", character.Creation.Module, character.Creation.File, "$.skill_point_options"));
+            problems.Add(new ModuleDiagnostic("character.skill-points", "The saved staged skill values are too large to calculate safely.", creation.Module, creation.File, "$.skill_point_options"));
         }
     }
 
@@ -1831,8 +1837,13 @@ public static partial class CharacterRules
     }
 
     /// <summary>The choices every new character makes, from the character-creation definition.</summary>
-    internal static List<Grant> CreationGrants(Definition creation, bool includeCareer = true)
+    internal static List<Grant> CreationGrants(Definition? creation, bool includeCareer = true)
     {
+        if (creation is null)
+        {
+            return [];
+        }
+
         return Grants(creation.Json, "features", $"creation ({creation.QualifiedId})")
             .Where(grant => includeCareer || !grant.Kinds.Contains("career"))
             .ToList();

@@ -336,7 +336,14 @@ public sealed class RpgScriptsDomain : ITalesDomain
             : campaign.Campaign.Party.FirstOrDefault()?.Name;
         if (creature is null)
         {
-            throw new ScriptRefusedException("there is no active party member to apply inline operations to.");
+            campaign.Runner.Operations.ApplyToCreature(
+                synthetic,
+                "$.operations",
+                synthetic.Json.GetProperty("operations"),
+                new Rules.Creature("campaign"),
+                campaign.Dice,
+                campaign.FactSink);
+            return;
         }
 
         Characters.Character? member = campaign.Campaign.Party.FirstOrDefault(m => string.Equals(m.Name, creature, StringComparison.OrdinalIgnoreCase));

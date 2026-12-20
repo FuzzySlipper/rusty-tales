@@ -187,6 +187,8 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <summary>True when the open campaign declares a pre-authored <c>starting_party</c>.</summary>
     public bool HasFixedStartingParty => Campaign is Definition campaign && campaign.Json.TryGetProperty("starting_party", out _);
 
+    public bool IsPartyFree => Campaign is Definition campaign && PartyDomain.SizeOf(campaign).Max == 0;
+
     /// <summary>True when the open campaign declares a module-owned <c>title_screen</c>.</summary>
     public bool HasTitleScreen => CampaignTitleScreen.HasTitleScreen(Campaign);
 
@@ -1504,14 +1506,14 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         CampaignTitleScreenConfig? config = CampaignTitleScreen.Read(rules, campaign);
-        string declaredMode = config?.PartyMode ?? (HasFixedStartingParty ? "skip" : "standard");
+        string declaredMode = config?.PartyMode ?? ((HasFixedStartingParty || IsPartyFree) ? "skip" : "standard");
         bool usePartyForge = declaredMode switch
         {
             "standard" => true,
             "skip" => false,
             "choice" => string.Equals(partyChoice, "custom", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(partyChoice, "standard", StringComparison.OrdinalIgnoreCase),
-            _ => !HasFixedStartingParty,
+            _ => !HasFixedStartingParty && !IsPartyFree,
         };
 
         Party.Clear();

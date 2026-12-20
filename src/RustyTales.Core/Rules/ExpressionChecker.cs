@@ -766,6 +766,28 @@ internal sealed class ExpressionChecker(
             return function.Name == "object_has_tag" ? ExprType.Boolean : ExprType.Text;
         }
 
+        if (function.Name == "actor_has_tag")
+        {
+            if (!roots.HasFlag(Roots.Campaign))
+            {
+                throw new ExpressionException("actor_has_tag() reads area actors, but this field isn't a campaign expression.", call.Column);
+            }
+
+            if (call.Arguments.Count is not (2 or 3))
+            {
+                throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+            }
+
+            Expect(Check(call.Arguments[0]), ExprType.Text, call.Arguments[0].Column, "actor_has_tag()");
+            Expect(Check(call.Arguments[1]), ExprType.Text, call.Arguments[1].Column, "actor_has_tag()");
+            if (call.Arguments.Count == 3)
+            {
+                Expect(Check(call.Arguments[2]), ExprType.Text, call.Arguments[2].Column, "actor_has_tag()");
+            }
+
+            return ExprType.Boolean;
+        }
+
         if (function.Name == "attached_count")
         {
             if (!roots.HasFlag(Roots.Campaign))

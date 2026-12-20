@@ -79,8 +79,8 @@ public sealed class Character
 
     public required Definition? Race { get; set; }
 
-    /// <summary>The character-creation definition the character was made with; its grants are the first level's choices.</summary>
-    public required Definition Creation { get; set; }
+    /// <summary>The character-creation definition the character was made with, or null for fixed avatars / creationless rulesets.</summary>
+    public Definition? Creation { get; set; }
 
     /// <summary>The optional ruleset-owned term-by-term career procedure used to make this character.</summary>
     public Definition? Lifepath { get; set; }
@@ -97,8 +97,11 @@ public sealed class Character
     /// <summary>Every level the character has, first to last; a new character has one.</summary>
     public List<LevelTaken> Levels { get; } = [];
 
-    /// <summary>The class of the character's first level.</summary>
-    public Definition? Class => Levels[0].Class;
+    /// <summary>The class of the character's first level, or null in classless characters.</summary>
+    public Definition? Class => Levels.Count > 0 ? Levels[0].Class : null;
+
+    /// <summary>General-purpose string tags carried directly on this character (persisted across saves and readable in expressions and scripts).</summary>
+    public HashSet<string> Tags { get; } = new(StringComparer.Ordinal);
 
     /// <summary>The character's total level over all its classes.</summary>
     public int Level => Levels.Count;
@@ -307,6 +310,10 @@ public sealed class Character
         }
 
         copy.PromotionHistory.AddRange(PromotionHistory);
+        foreach (string tag in Tags)
+        {
+            copy.Tags.Add(tag);
+        }
 
         return copy;
     }
@@ -371,6 +378,11 @@ public sealed class Character
 
         creature.Equipment.AddCopies(Equipment.Copies);
         creature.PackWeight = Pack.Copies.Sum(copy => copy.TotalWeight);
+        foreach (string tag in Tags)
+        {
+            creature.Tags.Add(tag);
+        }
+
         return creature;
     }
 

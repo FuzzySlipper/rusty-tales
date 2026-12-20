@@ -521,8 +521,8 @@ internal static class GameCommands
                     IReadOnlyList<string>? extensions = payload.TryGetProperty("extensions", out _) ? Texts(payload, "extensions") : null;
                     bool skipTitle = payload.TryGetProperty("skipTitle", out JsonElement skipTitleEl) && skipTitleEl.ValueKind == JsonValueKind.True;
                     session.Open(Text(payload, "campaign"), seed, extensions, skipTitle);
-                    // Campaigns with a fixed starting_party skip party creation in single-player play (unless presenting a module title_screen).
-                    if (session.Screen == Screen.Party && session.HasFixedStartingParty && session.Table is null)
+                    // Campaigns with a fixed starting_party or party-free (max: 0) skip party creation in single-player play (unless presenting a module title_screen).
+                    if (session.Screen == Screen.Party && (session.HasFixedStartingParty || session.IsPartyFree) && session.Table is null)
                     {
                         session.Begin(engine);
                     }

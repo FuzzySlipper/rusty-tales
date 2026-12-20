@@ -1735,6 +1735,7 @@ public sealed class BoardObjects(CampaignRunner runner)
                 ["acts_every_turns"] = actor.ActsEveryTurns,
                 ["turns_until_act"] = actor.TurnsUntilAct,
                 ["passable"] = actor.Passable,
+                ["tags"] = new JsonArray((actor.Tags ?? []).Select(t => (JsonNode)t).ToArray()),
             });
         }
 
