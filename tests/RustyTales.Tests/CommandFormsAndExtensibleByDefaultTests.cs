@@ -541,6 +541,66 @@ public sealed class CommandFormsAndExtensibleByDefaultTests
         Assert.Contains(forged.Diagnostics, d => d.Rule == "script.command-extend-owner-required" && d.Message.Contains("clock", StringComparison.Ordinal) && d.Message.Contains("tactics", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Review_R11984_5_AddedTalkForm_preserves_grid_conversation_precedence_and_takes_unmatched_shortcut()
+    {
+        using TempModules scratch = new();
+        WriteBase(scratch, "talk-prec", """
+            addCommandForm("talk", {
+              syntax: "talk <shortcut>",
+              description: "Handles custom module talk shortcuts when no grid actor matches.",
+              decide: (words) => words.length === 2 ? "take" : "pass",
+              run: (words) => { say(`module-talk:${words[1]}`); },
+            });
+            """);
+
+        // Add a grid actor `maren` adjacent to start (1, 1) with a greeting event.
+        string campPath = Path.Combine(scratch.Root, "talk-prec", "campaign.json");
+        var campArr = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(campPath))!.AsArray();
+        campArr.Add(System.Text.Json.Nodes.JsonNode.Parse("""
+            { "type": "event", "id": "maren_chat", "kind": "text", "text": "Healer Maren greets you warmly." }
+            """)!);
+        var hallObj = campArr.Select(n => n!.AsObject()).Single(o => o["id"]?.GetValue<string>() == "hall");
+        hallObj["actors"] = System.Text.Json.Nodes.JsonNode.Parse("""
+            [
+              { "id": "maren", "name": "Healer Maren", "at": [1, 0], "sprite": "cf-art:hero_fig", "event": "maren_chat" }
+            ]
+            """)!;
+        File.WriteAllText(campPath, campArr.ToJsonString());
+
+        (_, CampaignRunner runner) = StartValidated(scratch, "talk-prec");
+
+        // Built-in grid conversation `talk maren` runs Healer Maren's dialogue instead of being hijacked by addCommandForm("talk", ...)!
+        List<PlayFact> marenFacts = runner.Execute("talk maren", DeterministicRandom.Shared);
+        Assert.Contains(marenFacts.OfType<TextFact>(), f => f.Text.Contains("Healer Maren greets you warmly.", StringComparison.Ordinal));
+        Assert.DoesNotContain(marenFacts.OfType<ScriptSaidFact>(), f => f.Text == "module-talk:maren");
+
+        // Unmatched shortcut `talk radio` DOES route to addCommandForm("talk", ...).
+        List<PlayFact> radioFacts = runner.Execute("talk radio", DeterministicRandom.Shared);
+        Assert.Contains(radioFacts.OfType<ScriptSaidFact>(), f => f.Text == "module-talk:radio");
+    }
+
+    [Fact]
+    public void Review_R11984_6_Skills_and_Spells_preserve_original_turn_cost()
+    {
+        using TempModules scratch = new();
+        WriteBase(scratch, "turn-cost", """
+            on("turn.after", () => { say("turn-after-fired"); });
+            """);
+
+        (_, CampaignRunner runner) = StartValidated(scratch, "turn-cost");
+
+        long beforeSkills = runner.State.ElapsedTurns;
+        List<PlayFact> skillsFacts = runner.Execute("skills", DeterministicRandom.Shared);
+        Assert.Equal(beforeSkills + 1, runner.State.ElapsedTurns);
+        Assert.Contains(skillsFacts.OfType<ScriptSaidFact>(), f => f.Text == "turn-after-fired");
+
+        long beforeSpells = runner.State.ElapsedTurns;
+        List<PlayFact> spellsFacts = runner.Execute("spells", DeterministicRandom.Shared);
+        Assert.Equal(beforeSpells + 1, runner.State.ElapsedTurns);
+        Assert.Contains(spellsFacts.OfType<ScriptSaidFact>(), f => f.Text == "turn-after-fired");
+    }
+
     private sealed class CountingRandom(ITalesRandom inner) : ITalesRandom
     {
         public int ScopedCalls { get; private set; }

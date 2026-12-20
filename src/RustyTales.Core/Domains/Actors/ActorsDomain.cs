@@ -162,6 +162,7 @@ public sealed class ActorsDomain : ITalesDomain
     public void Register(DomainRegistration domain)
     {
         domain.StateSection(Section);
+        domain.Command(new GridTalkCommand());
         domain.Kind(new DefinitionKind("event", MoveActor, RunMoveActor));
         domain.Kind(new DefinitionKind("event", Observe, RunObserve));
         domain.Kind(new DefinitionKind("event", SetActorState, RunSetActorState));
@@ -186,6 +187,46 @@ public sealed class ActorsDomain : ITalesDomain
         domain.Fact("party_pushed", "The party was pushed across grid cells by an actor, hazard, or script operation.");
         domain.SetCheck("event.move-actor", CheckMoveActor);
         domain.SetCheck("campaign.roaming-parties", CheckRoamingParties);
+    }
+
+    private sealed class GridTalkCommand : Command<string?>
+    {
+        public override string Verb => "talk";
+
+        public override IReadOnlyList<string> Syntax => ["talk [direction|name]"];
+
+        public override string Description => "Starts a conversation with a nearby grid-area actor by facing, direction, or name.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
+        {
+            payload = null;
+            if (words.Count == 0 || !words[0].Equals(Verb, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (ContinuousWorldDomain.IsActive(campaign.Campaign))
+            {
+                return false;
+            }
+
+            string? target = words.Count > 1 ? string.Join(" ", words.Skip(1)) : null;
+            if (!campaign.Runner.Actors.HasTalkTarget(target))
+            {
+                return false;
+            }
+
+            payload = target;
+            return true;
+        }
+
+        public override void Run(DomainContext context, string? target)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Actors.Talk(target, campaign.Dice, campaign.FactSink);
+            campaign.EnsureEmptyPartyWipeFallback();
+        }
     }
 
     private static IDefinition? RunMoveActor(DomainContext context, IDefinition evt) =>

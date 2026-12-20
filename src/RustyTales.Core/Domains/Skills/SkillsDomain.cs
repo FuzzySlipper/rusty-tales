@@ -988,7 +988,6 @@ public sealed class SkillsDomain : ITalesDomain
         public override string Verb => "skills";
         public override IReadOnlyList<string> Syntax => ["skills", "skills <member>"];
         public override string Description => "Shows each party member's spendable skill points, learned ranked skills (level & mastery tier), and class promotion history.";
-        public override bool CostsTime(IReadOnlyList<string> words) => false;
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out int? payload)
         {

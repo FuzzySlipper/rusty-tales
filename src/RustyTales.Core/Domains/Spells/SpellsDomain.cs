@@ -193,7 +193,6 @@ public sealed class SpellsDomain : ITalesDomain
         public override string Verb => "spells";
         public override IReadOnlyList<string> Syntax => ["spells", "spells <member>"];
         public override string Description => "Lists each party member's known spells with their costs (and memorised copies, when the class prepares spells).";
-        public override bool CostsTime(IReadOnlyList<string> words) => false;
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out int? payload)
         {

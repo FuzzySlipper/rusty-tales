@@ -1032,6 +1032,40 @@ public sealed partial class AreaActors(CampaignRunner runner)
     }
 
     /// <summary><c>talk [direction|name]</c>: runs the event of an actor beside or sharing the party's cell.</summary>
+    internal bool HasTalkTarget(string? target)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            return true;
+        }
+
+        string trimmed = target.Trim();
+        if (trimmed.StartsWith("to ", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed[3..].TrimStart();
+        }
+
+        trimmed = AreaObjects.StripLeadingArticles(trimmed);
+        if (Facings.TryParse(trimmed.ToLowerInvariant(), out _))
+        {
+            return true;
+        }
+
+        IReadOnlyList<(ActiveActor Actor, Facing Direction)> adjacent = Adjacent();
+        List<(ActiveActor Actor, Facing Direction)> reachable = [.. adjacent];
+        foreach (ActiveActor here in At(State.Area, State.X, State.Y))
+        {
+            reachable.Add((here, State.Facing));
+        }
+
+        if (AreaObjects.FindMatchingAdjacentActor(reachable, trimmed) is not null)
+        {
+            return true;
+        }
+
+        return InArea().Any(actor => AreaObjects.MatchesActorName(trimmed, actor.Id, actor.Name));
+    }
+
     internal void Talk(string? target, DiceRoller dice, List<PlayFact> facts)
     {
         IReadOnlyList<(ActiveActor Actor, Facing Direction)> adjacent = Adjacent();
