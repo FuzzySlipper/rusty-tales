@@ -5,6 +5,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
 
@@ -196,6 +197,7 @@ public sealed class InteractionDomain : ITalesDomain
         domain.DefinitionType(ActionTable);
         domain.Kind(new DefinitionKind("event", Ask, RunAsk));
         domain.Kind(new DefinitionKind("event", ActionTableEvent, RunActionTableEvent));
+        domain.SetCheck("action_table", CheckActionTables);
         domain.Command(new AskCommand("ask"));
         domain.Command(new AskCommand("tell"));
         domain.Command(new TopicsCommand());
@@ -363,12 +365,254 @@ public sealed class InteractionDomain : ITalesDomain
         public override void Run(DomainContext context, string payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            if (!campaign.Runner.AreaObjects.TryAskNpcAbout(payload, context.Dice, campaign.FactSink))
+            string rawPayload = ExtractRawAskPayload(campaign.Runner.CurrentRawCommand, verb, payload);
+            if (!campaign.Runner.AreaObjects.TryAskNpcAbout(payload, context.Dice, campaign.FactSink, rawPayload))
             {
-                campaign.Runner.Asking.AskTopic(payload, context.Dice, campaign.FactSink);
+                campaign.Runner.Asking.AskTopic(rawPayload, context.Dice, campaign.FactSink, parsedKeyword: payload);
             }
 
             campaign.Runner.PartyStatus.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+        }
+
+        private static string ExtractRawAskPayload(string? rawCommand, string verb, string fallbackPayload)
+        {
+            if (rawCommand is null)
+            {
+                return fallbackPayload;
+            }
+
+            string trimmedStart = rawCommand.TrimStart();
+            if (!trimmedStart.StartsWith(verb, StringComparison.OrdinalIgnoreCase))
+            {
+                return fallbackPayload;
+            }
+
+            if (trimmedStart.Length == verb.Length)
+            {
+                return "";
+            }
+
+            if (!char.IsWhiteSpace(trimmedStart[verb.Length]))
+            {
+                return fallbackPayload;
+            }
+
+            return trimmedStart[verb.Length..].TrimStart();
+        }
+    }
+
+    private static void CheckActionTables(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        RuleSet rules = CampaignContext.RulesOf(definitions);
+
+        static void ReportError(Definition def, string rule, string path, string message, Action<ModuleDiagnostic> report)
+        {
+            (string module, string file, string jsonPath) = def.DiagnosticLocation(path);
+            report(new ModuleDiagnostic(rule, message, module, file, jsonPath));
+        }
+
+        static bool TryGetEntryList(Definition table, string? subtable, out JsonElement entries, out Dictionary<string, int> labels)
+        {
+            labels = new Dictionary<string, int>(StringComparer.Ordinal);
+            string normalizedSub = string.IsNullOrWhiteSpace(subtable) ? "" : subtable.Trim();
+            if (normalizedSub.Length > 0)
+            {
+                if (!table.Json.TryGetProperty("tables", out JsonElement tablesEl)
+                    || tablesEl.ValueKind != JsonValueKind.Object
+                    || !tablesEl.TryGetProperty(normalizedSub, out entries)
+                    || entries.ValueKind != JsonValueKind.Array)
+                {
+                    entries = default;
+                    return false;
+                }
+            }
+            else
+            {
+                if (!table.Json.TryGetProperty("entries", out entries) || entries.ValueKind != JsonValueKind.Array)
+                {
+                    entries = default;
+                    return false;
+                }
+            }
+
+            int count = entries.GetArrayLength();
+            for (int i = 0; i < count; i++)
+            {
+                JsonElement item = entries[i];
+                if (item.TryGetProperty("id", out JsonElement idEl)
+                    && idEl.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(idEl.GetString()))
+                {
+                    labels.TryAdd(idEl.GetString()!.Trim(), i);
+                }
+            }
+
+            return true;
+        }
+
+        void ValidateEntryList(Definition table, string? currentSubtable, JsonElement entries, string basePath)
+        {
+            Dictionary<string, int> labels = new(StringComparer.Ordinal);
+            int count = entries.GetArrayLength();
+            for (int i = 0; i < count; i++)
+            {
+                JsonElement item = entries[i];
+                if (item.TryGetProperty("id", out JsonElement idEl)
+                    && idEl.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(idEl.GetString()))
+                {
+                    string lbl = idEl.GetString()!.Trim();
+                    if (!labels.TryAdd(lbl, i))
+                    {
+                        ReportError(table, "action_table.label", $"{basePath}[{i}].id", $"Duplicate action_table label '{lbl}'.", report);
+                    }
+                }
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                JsonElement entry = entries[i];
+                string entryPath = $"{basePath}[{i}]";
+                if (entry.TryGetProperty("chance", out JsonElement chanceEl) && chanceEl.TryGetDecimal(out decimal chance))
+                {
+                    if (chance < 0m || chance > 100m)
+                    {
+                        ReportError(table, "action_table.chance", $"{entryPath}.chance", $"action_table chance {chance} must be between 0 and 100.", report);
+                    }
+                }
+
+                foreach (string jumpField in new[] { "next", "else_next" })
+                {
+                    if (!entry.TryGetProperty(jumpField, out JsonElement targetEl))
+                    {
+                        continue;
+                    }
+
+                    if (targetEl.ValueKind == JsonValueKind.Number && targetEl.TryGetInt32(out int idx))
+                    {
+                        if (idx < 0 || idx >= count)
+                        {
+                            ReportError(table, "action_table.target", $"{entryPath}.{jumpField}", $"action_table '{table.QualifiedId}' {jumpField} index {idx} is out of range (0..{Math.Max(0, count - 1)}).", report);
+                        }
+                    }
+                    else if (targetEl.ValueKind == JsonValueKind.String)
+                    {
+                        string lbl = targetEl.GetString()?.Trim() ?? "";
+                        if (lbl.Length == 0 || !labels.ContainsKey(lbl))
+                        {
+                            ReportError(table, "action_table.target", $"{entryPath}.{jumpField}", $"action_table '{table.QualifiedId}' has no label '{lbl}' for '{jumpField}'.", report);
+                        }
+                    }
+                    else
+                    {
+                        ReportError(table, "action_table.target", $"{entryPath}.{jumpField}", $"action_table '{jumpField}' must be a 0-based integer index or an entry id label.", report);
+                    }
+                }
+
+                if (entry.TryGetProperty("call", out JsonElement callEl) && callEl.ValueKind == JsonValueKind.Object)
+                {
+                    Definition targetTable = table;
+                    bool explicitTable = callEl.TryGetProperty("table", out _);
+                    if (explicitTable)
+                    {
+                        if (!rules.References.TryGetValue((table, $"{entryPath}.call.table"), out Definition? refTable))
+                        {
+                            continue;
+                        }
+
+                        targetTable = refTable;
+                    }
+
+                    string? targetSubtable = callEl.TryGetProperty("subtable", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.String
+                        ? stEl.GetString()
+                        : (!explicitTable ? currentSubtable : null);
+                    if (!TryGetEntryList(targetTable, targetSubtable, out JsonElement targetEntries, out Dictionary<string, int> targetLabels))
+                    {
+                        string desc = string.IsNullOrWhiteSpace(targetSubtable) ? "root 'entries'" : $"subtable '{targetSubtable}'";
+                        ReportError(table, "action_table.target", $"{entryPath}.call", $"action_table '{targetTable.QualifiedId}' has no {desc}.", report);
+                        continue;
+                    }
+
+                    int targetCount = targetEntries.GetArrayLength();
+                    if (callEl.TryGetProperty("label", out JsonElement lblEl) && lblEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(lblEl.GetString()))
+                    {
+                        string lbl = lblEl.GetString()!.Trim();
+                        if (!targetLabels.ContainsKey(lbl))
+                        {
+                            ReportError(table, "action_table.target", $"{entryPath}.call.label", $"action_table '{targetTable.QualifiedId}' has no label '{lbl}'.", report);
+                        }
+                    }
+                    else if (callEl.TryGetProperty("index", out JsonElement idxEl) && idxEl.TryGetInt32(out int callIdx))
+                    {
+                        if (callIdx < 0 || (targetCount > 0 && callIdx >= targetCount) || (targetCount == 0 && callIdx != 0))
+                        {
+                            ReportError(table, "action_table.target", $"{entryPath}.call.index", $"action_table '{targetTable.QualifiedId}' call index {callIdx} is out of range.", report);
+                        }
+                    }
+                }
+            }
+        }
+
+        foreach (Definition table in rules.OfType(ActionTable))
+        {
+            bool hasEntries = table.Json.TryGetProperty("entries", out JsonElement entriesEl) && entriesEl.ValueKind == JsonValueKind.Array;
+            bool hasTables = table.Json.TryGetProperty("tables", out JsonElement tablesEl) && tablesEl.ValueKind == JsonValueKind.Object;
+            if (!hasEntries && !hasTables)
+            {
+                ReportError(table, "action_table.entries", "$", $"action_table '{table.QualifiedId}' must define 'entries', 'tables', or both.", report);
+                continue;
+            }
+
+            if (hasEntries)
+            {
+                ValidateEntryList(table, null, entriesEl, "$.entries");
+            }
+
+            if (hasTables)
+            {
+                foreach (JsonProperty sub in tablesEl.EnumerateObject())
+                {
+                    if (sub.Value.ValueKind == JsonValueKind.Array)
+                    {
+                        ValidateEntryList(table, sub.Name, sub.Value, $"$.tables.{sub.Name}");
+                    }
+                }
+            }
+        }
+
+        foreach (Definition evt in rules.OfType(DefinitionTypes.Event).Where(e => e.Json.GetProperty("kind").GetString() == ActionTableEvent.Name))
+        {
+            if (!rules.References.TryGetValue((evt, "$.table"), out Definition? targetTable))
+            {
+                continue;
+            }
+
+            string? subtable = evt.Json.TryGetProperty("subtable", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.String
+                ? stEl.GetString()
+                : null;
+            if (!TryGetEntryList(targetTable, subtable, out JsonElement targetEntries, out Dictionary<string, int> targetLabels))
+            {
+                string desc = string.IsNullOrWhiteSpace(subtable) ? "root 'entries'" : $"subtable '{subtable}'";
+                ReportError(evt, "action_table.target", string.IsNullOrWhiteSpace(subtable) ? "$.table" : "$.subtable", $"action_table '{targetTable.QualifiedId}' has no {desc}.", report);
+                continue;
+            }
+
+            int targetCount = targetEntries.GetArrayLength();
+            if (evt.Json.TryGetProperty("start_label", out JsonElement slEl) && slEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(slEl.GetString()))
+            {
+                string lbl = slEl.GetString()!.Trim();
+                if (!targetLabels.ContainsKey(lbl))
+                {
+                    ReportError(evt, "action_table.target", "$.start_label", $"action_table '{targetTable.QualifiedId}' has no label '{lbl}'.", report);
+                }
+            }
+            else if (evt.Json.TryGetProperty("start_index", out JsonElement siEl) && siEl.TryGetInt32(out int startIdx))
+            {
+                if (startIdx < 0 || (targetCount > 0 && startIdx >= targetCount) || (targetCount == 0 && startIdx != 0))
+                {
+                    ReportError(evt, "action_table.target", "$.start_index", $"action_table '{targetTable.QualifiedId}' start_index {startIdx} is out of range.", report);
+                }
+            }
         }
     }
 

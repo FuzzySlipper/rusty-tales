@@ -783,19 +783,33 @@ public sealed class AreaObjects(CampaignRunner runner)
     /// Handles natural one-shot or in-conversation <c>ask &lt;npc&gt; about &lt;topic&gt;</c>
     /// and <c>tell &lt;npc&gt; about &lt;topic&gt;</c> phrases.
     /// </summary>
-    internal bool TryAskNpcAbout(string rawRest, DiceRoller dice, List<PlayFact> facts)
+    internal bool TryAskNpcAbout(string parsedRest, DiceRoller dice, List<PlayFact> facts, string? rawRest = null)
     {
-        int aboutIdx = rawRest.IndexOf(" about ", StringComparison.OrdinalIgnoreCase);
+        int aboutIdx = parsedRest.IndexOf(" about ", StringComparison.OrdinalIgnoreCase);
         if (aboutIdx <= 0)
         {
             return false;
         }
 
-        string npcToken = StripLeadingArticles(rawRest[..aboutIdx].Trim());
-        string topicToken = rawRest[(aboutIdx + " about ".Length)..].Trim();
+        string npcToken = StripLeadingArticles(parsedRest[..aboutIdx].Trim());
+        string topicToken = parsedRest[(aboutIdx + " about ".Length)..].Trim();
         if (npcToken.Length == 0 || topicToken.Length == 0)
         {
             return false;
+        }
+
+        string rawTopicToken = topicToken;
+        if (rawRest is not null)
+        {
+            int rawAboutIdx = rawRest.IndexOf(" about ", StringComparison.OrdinalIgnoreCase);
+            if (rawAboutIdx > 0)
+            {
+                string candidate = rawRest[(rawAboutIdx + " about ".Length)..].TrimStart();
+                if (candidate.Length > 0)
+                {
+                    rawTopicToken = candidate;
+                }
+            }
         }
 
         bool wasInAsk = State.PendingAsk is not null;
@@ -804,7 +818,7 @@ public sealed class AreaObjects(CampaignRunner runner)
             string? speaker = currentAsk.Json.TryGetProperty("speaker", out JsonElement spk) ? spk.GetString() : null;
             if (speaker is not null && MatchesActorName(npcToken, speaker, speaker))
             {
-                runner.Asking.AskTopic(topicToken, dice, facts);
+                runner.Asking.AskTopic(rawTopicToken, dice, facts, parsedKeyword: topicToken);
                 return true;
             }
         }
@@ -890,7 +904,7 @@ public sealed class AreaObjects(CampaignRunner runner)
         }
 
         Definition openedAsk = State.PendingAsk;
-        runner.Asking.AskTopic(topicToken, dice, facts);
+        runner.Asking.AskTopic(rawTopicToken, dice, facts, parsedKeyword: topicToken);
 
         // One-shot `ask <npc> about <topic>` from exploration should not trap the player in a modal ask prompt,
         // unless the topic itself handed off to a menu, shop, combat, or a different ask prompt.

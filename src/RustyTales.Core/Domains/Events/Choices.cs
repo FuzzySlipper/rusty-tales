@@ -222,11 +222,32 @@ public sealed class Choices(CampaignRunner runner)
                 return;
             }
 
+            bool checkSpeakerBound = InteractionDomain.Find(State.Domains)?.SpeakerBoundWait == true;
+            if (InteractionDomain.Find(State.Domains) is AskWait checkWait)
+            {
+                checkWait.SpeakerBoundWait = false;
+            }
+
             State.PendingCheck = null;
             facts.Add(new ChoseFact(number, State.Party[number - 1].Name));
-            if (runner.SceneEvents.ResolveSceneCheck(pendingCheck, number, dice, facts) is Definition checkNext)
+            if (checkSpeakerBound)
+            {
+                runner.Asking.RunInSpeakerInteraction(() =>
+                {
+                    if (runner.SceneEvents.ResolveSceneCheck(pendingCheck, number, dice, facts) is Definition checkNext)
+                    {
+                        runner.Chain.Run(checkNext, dice, facts);
+                    }
+                });
+            }
+            else if (runner.SceneEvents.ResolveSceneCheck(pendingCheck, number, dice, facts) is Definition checkNext)
             {
                 runner.Chain.Run(checkNext, dice, facts);
+            }
+
+            if (checkSpeakerBound && InteractionDomain.Find(State.Domains) is AskWait afterCheck && State.PendingAsk is null && !afterCheck.SpeakerBoundWait)
+            {
+                afterCheck.Session = null;
             }
 
             return;
@@ -240,11 +261,32 @@ public sealed class Choices(CampaignRunner runner)
                 return;
             }
 
+            bool paySpeakerBound = InteractionDomain.Find(State.Domains)?.SpeakerBoundWait == true;
+            if (InteractionDomain.Find(State.Domains) is AskWait payWait)
+            {
+                payWait.SpeakerBoundWait = false;
+            }
+
             State.PendingPay = null;
             facts.Add(new ChoseFact(number, State.Party[number - 1].Name));
-            if (runner.Payments.ResolvePay(pendingPay, number, dice, facts) is Definition payNext)
+            if (paySpeakerBound)
+            {
+                runner.Asking.RunInSpeakerInteraction(() =>
+                {
+                    if (runner.Payments.ResolvePay(pendingPay, number, dice, facts) is Definition payNext)
+                    {
+                        runner.Chain.Run(payNext, dice, facts);
+                    }
+                });
+            }
+            else if (runner.Payments.ResolvePay(pendingPay, number, dice, facts) is Definition payNext)
             {
                 runner.Chain.Run(payNext, dice, facts);
+            }
+
+            if (paySpeakerBound && InteractionDomain.Find(State.Domains) is AskWait afterPay && State.PendingAsk is null && !afterPay.SpeakerBoundWait)
+            {
+                afterPay.Session = null;
             }
 
             return;

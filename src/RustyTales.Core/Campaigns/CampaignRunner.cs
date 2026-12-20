@@ -483,6 +483,9 @@ public sealed partial class CampaignRunner
     /// <summary>The area cell currently triggering a cell event, or -1 when outside one; published to campaign.event handlers.</summary>
     internal int TriggerCellY { get; set; } = -1;
 
+    /// <summary>Raw unparsed command text currently executing, preserved for typed dialogue input hooks (R12008-1).</summary>
+    internal string? CurrentRawCommand { get; private set; }
+
     /// <summary>Whether the active area (or campaign default) opts into per-action exploration turns (ticking area actors on every world-mutating action rather than only on movement steps).</summary>
     internal bool IsPerActionTurnMode()
     {
@@ -1005,7 +1008,7 @@ public sealed partial class CampaignRunner
         {
             if (Asking.AcceptsFreeTextInput(_state.PendingAsk) || Asking.MatchesActiveTopic(command))
             {
-                Asking.AskTopic(command, dice, facts);
+                Asking.AskTopic(command, dice, facts, parsedKeyword: string.Join(" ", words));
                 PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                 return facts;
             }
@@ -1042,6 +1045,8 @@ public sealed partial class CampaignRunner
             _pendingExplorationTurnUpkeep = CommandLikelyConsumesTurn(words, verb, Context(dice, facts));
         }
 
+        string? previousRawCommand = CurrentRawCommand;
+        CurrentRawCommand = command;
         try
         {
         if (!_rules.Domains.TryRun(words, Context(dice, facts), out bool domainCostsTime))
@@ -1195,6 +1200,7 @@ public sealed partial class CampaignRunner
         }
         finally
         {
+            CurrentRawCommand = previousRawCommand;
             if (outerExplorationCommand)
             {
                 _pendingExplorationTurnUpkeep = false;

@@ -27,12 +27,17 @@ public sealed partial class Asking(CampaignRunner runner)
 
     private int _speakerInteractionDepth;
 
-    /// <summary>True while an active NPC/roaming speaker interaction is running or waiting on a speaker-bound prompt/menu/ask (R12009-3, R12009-8).</summary>
+    private bool HasSpeakerBoundWait =>
+        State.PendingMenu is not null
+        || State.PendingPrompt is not null
+        || State.PendingCheck is not null
+        || State.PendingPay is not null;
+
+    /// <summary>True while an active NPC/roaming speaker interaction is running or waiting on a speaker-bound prompt/menu/check/pay/ask (R12009-3, R12009-8, R12008-5).</summary>
     internal bool IsInSpeakerInteraction =>
         _speakerInteractionDepth > 0
         || State.PendingAsk is not null
-        || (InteractionDomain.Find(State.Domains)?.SpeakerBoundWait == true
-            && (State.PendingMenu is not null || State.PendingPrompt is not null));
+        || (InteractionDomain.Find(State.Domains)?.SpeakerBoundWait == true && HasSpeakerBoundWait);
 
     internal void RunInSpeakerInteraction(Action body)
     {
@@ -42,7 +47,7 @@ public sealed partial class Asking(CampaignRunner runner)
             body();
             if (InteractionDomain.Find(State.Domains) is AskWait wait)
             {
-                wait.SpeakerBoundWait = State.PendingMenu is not null || State.PendingPrompt is not null;
+                wait.SpeakerBoundWait = HasSpeakerBoundWait;
             }
         }
         finally
@@ -423,7 +428,7 @@ public sealed partial class Asking(CampaignRunner runner)
         facts.Add(AskPrompt()!);
     }
 
-    internal void AskTopic(string rawKeyword, DiceRoller dice, List<PlayFact> facts)
+    internal void AskTopic(string rawKeyword, DiceRoller dice, List<PlayFact> facts, string? parsedKeyword = null)
     {
         if (State.PendingAsk is not Definition ask)
         {
@@ -449,11 +454,18 @@ public sealed partial class Asking(CampaignRunner runner)
             return;
         }
 
+        string legacyRaw = parsedKeyword ?? rawKeyword;
+        string legacyQuery = NormalizeKeyword(legacyRaw);
+        if (legacyQuery.Length > 0)
+        {
+            query = legacyQuery;
+        }
+
         string? speakerId = ResolveSpeakerId(ask);
         SpeakerMemory? speakerMem = speakerId is not null ? Ask.GetOrCreateSpeaker(speakerId) : null;
         List<ResolvedTopic> allTopics = AllTopicsOf(ask);
         ResolvedTopic? matchedTopic = MatchTopic(allTopics, speakerMem, query);
-        if (matchedTopic is null && TryStripActiveSpeakerPrefix(ask, rawKeyword) is string strippedQuery)
+        if (matchedTopic is null && TryStripActiveSpeakerPrefix(ask, legacyRaw) is string strippedQuery)
         {
             string strippedNorm = NormalizeKeyword(strippedQuery);
             if (strippedNorm.Length > 0)
@@ -703,7 +715,9 @@ public sealed partial class Asking(CampaignRunner runner)
     {
         if (State.PendingAsk is Definition ask)
         {
-            List<string> available = AvailableAskTopics(ask);
+            List<string> available = Ask.Session?.TopicsOverride is not null
+                ? [.. Ask.Session.TopicsOverride]
+                : AvailableAskTopics(ask);
             string? speakerId = ResolveSpeakerId(ask);
             SpeakerMemory? mem = speakerId is not null ? Ask.Speakers.GetValueOrDefault(speakerId) : null;
             if (available.Count == 0)

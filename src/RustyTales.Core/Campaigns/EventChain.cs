@@ -21,6 +21,9 @@ public sealed class EventChain(CampaignRunner runner)
 {
     private const int MaxChainLength = 10_000;
 
+    private int _activeRunDepth;
+    private int _activeRunSteps;
+
     private CampaignState State => runner.State;
 
     private RuleSet Rules => runner.Rules;
@@ -39,16 +42,32 @@ public sealed class EventChain(CampaignRunner runner)
     /// <summary>Runs events from <paramref name="start"/> until one waits for a choice, the chain ends, or the adventure does.</summary>
     internal void Run(Definition start, DiceRoller dice, List<PlayFact> facts)
     {
-        Definition? current = start;
-        int steps = 0;
-        while (current is not null && !State.Ended)
+        if (_activeRunDepth == 0)
         {
-            if (++steps > MaxChainLength)
-            {
-                throw new RuleFailure(new ModuleDiagnostic("event.loop", $"The event chain ran {MaxChainLength} events without stopping; events loop back on each other without a menu or an end.", current.Module, current.File, "$"));
-            }
+            _activeRunSteps = 0;
+        }
 
-            current = Step(current, dice, facts);
+        _activeRunDepth++;
+        try
+        {
+            Definition? current = start;
+            while (current is not null && !State.Ended)
+            {
+                if (++_activeRunSteps > MaxChainLength)
+                {
+                    throw new RuleFailure(new ModuleDiagnostic("event.loop", $"The event chain ran {MaxChainLength} events without stopping; events loop back on each other without a menu or an end.", current.Module, current.File, "$"));
+                }
+
+                current = Step(current, dice, facts);
+            }
+        }
+        finally
+        {
+            _activeRunDepth--;
+            if (_activeRunDepth == 0)
+            {
+                _activeRunSteps = 0;
+            }
         }
     }
 

@@ -18,6 +18,13 @@ public sealed partial class Asking
     private const int ActionTableDefaultMaxSteps = 256;
     private const int ActionTableHardMaxSteps = 4096;
 
+    // Shared bounds across re-entrant action_table -> event -> action_table calls (R12008-4).
+    private int _actionTableEntryDepth;
+    private int _actionTableFrameDepth;
+    private int _actionTableRemainingSteps;
+    private int _actionTableTotalSteps;
+    private bool _actionTableAborted;
+
     /// <summary>True when <paramref name="ask"/> accepts bare typed player text without an <c>ask</c> prefix.</summary>
     internal bool AcceptsFreeTextInput(Definition ask)
     {
@@ -223,7 +230,7 @@ public sealed partial class Asking
                 return true;
             }
 
-            if (nextEvent is not null)
+            if (nextEvent is not null && !State.Ended && !HasNonAskWaitOrGate() && ReferenceEquals(State.PendingAsk, ask))
             {
                 Definition areaBefore = State.Area;
                 int factStart = facts.Count;
@@ -465,9 +472,9 @@ public sealed partial class Asking
             ApplyScalarPatch(stateEl, initialState);
         }
 
-        RunActionTableCore(table, subtable, startIndex, startLabel, speakerId, initialState, maxSteps, dice, facts);
+        bool completedCleanly = RunActionTableCore(table, subtable, startIndex, startLabel, speakerId, initialState, maxSteps, dice, facts);
 
-        if (!State.Ended && !runner.IsAwaitingInput() && evt.Json.TryGetProperty("next", out _))
+        if (completedCleanly && !State.Ended && !runner.IsAwaitingInput() && evt.Json.TryGetProperty("next", out _))
         {
             return Rules.Reference(evt, "$.next");
         }
@@ -526,7 +533,7 @@ public sealed partial class Asking
             facts);
     }
 
-    private void RunActionTableCore(
+    private bool RunActionTableCore(
         Definition initialTable,
         string? initialSubtable,
         int initialStartIndex,
@@ -540,37 +547,66 @@ public sealed partial class Asking
         if (!TryBuildFrame(initialTable, initialSubtable, initialStartIndex, initialStartLabel, out ActionFrame? firstFrame, out string? frameError))
         {
             facts.Add(new RefusedFact(frameError!));
-            return;
+            _actionTableAborted = true;
+            return false;
         }
 
         int maxSteps = Math.Clamp(requestedMaxSteps, 1, ActionTableHardMaxSteps);
+        if (_actionTableFrameDepth >= ActionTableMaxDepth)
+        {
+            facts.Add(new RefusedFact($"action_table call stack exceeded max depth ({ActionTableMaxDepth})."));
+            _actionTableAborted = true;
+            return false;
+        }
+
         string effectiveSpeaker = !string.IsNullOrWhiteSpace(speakerId)
             ? speakerId!.Trim()
             : (ResolveSpeakerId(State.PendingAsk) ?? Ask.ActiveSpeakerId ?? "");
         bool speakerBound = IsInSpeakerInteraction;
         Definition? initialPendingAsk = State.PendingAsk;
+        Definition areaBefore = State.Area;
+
+        bool outerEntry = _actionTableEntryDepth == 0;
+        if (outerEntry)
+        {
+            _actionTableRemainingSteps = maxSteps;
+            _actionTableTotalSteps = 0;
+            _actionTableAborted = false;
+        }
+        else
+        {
+            _actionTableRemainingSteps = Math.Min(_actionTableRemainingSteps, maxSteps);
+        }
 
         List<ActionFrame> stack = [firstFrame!];
-        int steps = 0;
+        _actionTableEntryDepth++;
+        _actionTableFrameDepth++;
+        int localPushedFrames = 1;
 
+        try
+        {
         while (stack.Count > 0)
         {
             ActionFrame frame = stack[^1];
             if (frame.NextIndex < 0 || frame.NextIndex >= frame.Entries.GetArrayLength())
             {
                 stack.RemoveAt(stack.Count - 1);
+                _actionTableFrameDepth--;
+                localPushedFrames--;
                 continue;
             }
 
-            if (steps >= maxSteps)
+            if (_actionTableRemainingSteps <= 0)
             {
                 facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' exceeded step limit ({maxSteps})."));
-                return;
+                _actionTableAborted = true;
+                return false;
             }
 
             int currentIndex = frame.NextIndex;
             frame.NextIndex = currentIndex + 1;
-            steps++;
+            _actionTableRemainingSteps--;
+            _actionTableTotalSteps++;
 
             JsonElement entry = frame.Entries[currentIndex];
             string entryPath = $"{frame.EntriesBasePath}[{currentIndex}]";
@@ -581,7 +617,12 @@ public sealed partial class Asking
                 bool holds = runner.Evaluate(frame.Table, $"{entryPath}.when", null).Boolean;
                 if (!holds)
                 {
-                    ApplyStaticJump(frame, entry, "else_next", facts);
+                    if (!ApplyStaticJump(frame, entry, "else_next", facts))
+                    {
+                        _actionTableAborted = true;
+                        return false;
+                    }
+
                     continue;
                 }
             }
@@ -593,7 +634,12 @@ public sealed partial class Asking
                     || (chance > 0m && dice.Roll(1, 100) <= chance);
                 if (!passed)
                 {
-                    ApplyStaticJump(frame, entry, "else_next", facts);
+                    if (!ApplyStaticJump(frame, entry, "else_next", facts))
+                    {
+                        _actionTableAborted = true;
+                        return false;
+                    }
+
                     continue;
                 }
             }
@@ -614,17 +660,45 @@ public sealed partial class Asking
                 opcodeText,
                 opcodeNum,
                 argsJson,
-                stack.Count - 1,
-                steps,
+                _actionTableFrameDepth - 1,
+                _actionTableTotalSteps,
                 effectiveSpeaker,
                 ScalarMapToJsonObject(runtimeState).ToJsonString());
 
             CampaignContext context = new(runner, dice, facts);
             bool claimed = Rules.Domains.TryAsk(RpgHooks.ActionTableOpcode, context, query, out ActionTableOpcodeAnswer? answer);
+            if (_actionTableAborted)
+            {
+                return false;
+            }
+
             if (claimed && answer is null)
             {
                 // Two-phase opcode hook failed (ScriptFailedFact already emitted); abort cleanly.
-                return;
+                _actionTableAborted = true;
+                return false;
+            }
+
+            // If the opcode hook itself ran an operation (e.g. run_event) that opened a new wait while
+            // PendingAsk was active, hand off cleanly so PendingAsk and another wait are never co-active (R12008-2).
+            if (HasNonAskWaitOrGate())
+            {
+                if (initialPendingAsk is not null && ReferenceEquals(State.PendingAsk, initialPendingAsk))
+                {
+                    State.PendingAsk = null;
+                    State.DiscoveredAskKeywords.Clear();
+                    if (speakerBound)
+                    {
+                        Ask.SpeakerBoundWait = HasSpeakerBoundWait;
+                    }
+
+                    if (!Ask.SpeakerBoundWait)
+                    {
+                        Ask.Session = null;
+                    }
+                }
+
+                return true;
             }
 
             bool hookDirectedFlow = false;
@@ -641,7 +715,8 @@ public sealed partial class Asking
                     if (root.ValueKind != JsonValueKind.Object)
                     {
                         facts.Add(new RefusedFact("action_table.opcode returned an invalid JSON payload; expected an object."));
-                        return;
+                        _actionTableAborted = true;
+                        return false;
                     }
 
                     if (root.TryGetProperty("state", out JsonElement statePatch) && statePatch.ValueKind == JsonValueKind.Object)
@@ -671,12 +746,20 @@ public sealed partial class Asking
                         if (pendingEvent is null)
                         {
                             facts.Add(new RefusedFact($"action_table.opcode referenced unknown event '{evtEl.GetString()}'."));
-                            return;
+                            _actionTableAborted = true;
+                            return false;
                         }
                     }
 
                     if (root.TryGetProperty("next_index", out JsonElement niEl) && niEl.TryGetInt32(out int nextIdx))
                     {
+                        if (nextIdx < 0 || nextIdx >= frame.Entries.GetArrayLength())
+                        {
+                            facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' next_index {nextIdx} is out of range (0..{Math.Max(0, frame.Entries.GetArrayLength() - 1)})."));
+                            _actionTableAborted = true;
+                            return false;
+                        }
+
                         frame.NextIndex = nextIdx;
                         hookDirectedFlow = true;
                     }
@@ -685,7 +768,8 @@ public sealed partial class Asking
                         if (!frame.Labels.TryGetValue(nlEl.GetString()!.Trim(), out int targetIdx))
                         {
                             facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' has no label '{nlEl.GetString()}'."));
-                            return;
+                            _actionTableAborted = true;
+                            return false;
                         }
 
                         frame.NextIndex = targetIdx;
@@ -702,10 +786,11 @@ public sealed partial class Asking
 
                     if (!hookStop && !hookReturn && hasHookCall)
                     {
-                        if (stack.Count >= ActionTableMaxDepth)
+                        if (_actionTableFrameDepth >= ActionTableMaxDepth)
                         {
                             facts.Add(new RefusedFact($"action_table call stack exceeded max depth ({ActionTableMaxDepth})."));
-                            return;
+                            _actionTableAborted = true;
+                            return false;
                         }
 
                         Definition targetTable = frame.Table;
@@ -715,7 +800,8 @@ public sealed partial class Asking
                             if (resolved is null)
                             {
                                 facts.Add(new RefusedFact($"action_table.opcode referenced unknown action_table '{ctEl.GetString()}'."));
-                                return;
+                                _actionTableAborted = true;
+                                return false;
                             }
 
                             targetTable = resolved;
@@ -732,22 +818,32 @@ public sealed partial class Asking
                         if (!TryBuildFrame(targetTable, targetSubtable, targetIndex, targetLabel, out ActionFrame? callee, out string? callErr))
                         {
                             facts.Add(new RefusedFact(callErr!));
-                            return;
+                            _actionTableAborted = true;
+                            return false;
                         }
 
                         stack.Add(callee!);
+                        _actionTableFrameDepth++;
+                        localPushedFrames++;
                         hookDirectedFlow = true;
                     }
                 }
                 catch (JsonException ex)
                 {
                     facts.Add(new RefusedFact($"action_table.opcode returned invalid JSON: {ex.Message}"));
-                    return;
+                    _actionTableAborted = true;
+                    return false;
                 }
             }
 
             if (pendingEvent is not null)
             {
+                bool detachedAsk = initialPendingAsk is not null && ReferenceEquals(State.PendingAsk, initialPendingAsk);
+                if (detachedAsk)
+                {
+                    State.PendingAsk = null;
+                }
+
                 if (speakerBound)
                 {
                     RunInSpeakerInteraction(() => runner.Chain.Run(pendingEvent, dice, facts));
@@ -756,28 +852,51 @@ public sealed partial class Asking
                 {
                     runner.Chain.Run(pendingEvent, dice, facts);
                 }
+
+                if (_actionTableAborted)
+                {
+                    if (detachedAsk && State.PendingAsk is null && !State.Ended && !runner.IsAwaitingInput() && State.Area == areaBefore)
+                    {
+                        State.PendingAsk = initialPendingAsk;
+                    }
+
+                    return false;
+                }
+
+                if (detachedAsk)
+                {
+                    if (!State.Ended && !runner.IsAwaitingInput() && State.Area == areaBefore)
+                    {
+                        State.PendingAsk = initialPendingAsk;
+                    }
+                    else if (State.PendingAsk is null)
+                    {
+                        State.DiscoveredAskKeywords.Clear();
+                        if (!Ask.SpeakerBoundWait)
+                        {
+                            Ask.Session = null;
+                        }
+                    }
+                }
             }
 
-            bool openedNewWait = State.PendingCombat is not null
-                || State.PendingMenu is not null
-                || State.PendingPrompt is not null
-                || State.PendingCheck is not null
-                || State.PendingPay is not null
-                || runner.OpenGate() is not null
+            bool openedNewWait = HasNonAskWaitOrGate()
                 || !ReferenceEquals(State.PendingAsk, initialPendingAsk);
             if (State.Ended || openedNewWait)
             {
-                return;
+                return true;
             }
 
             if (hookStop)
             {
-                return;
+                return true;
             }
 
             if (hookReturn)
             {
                 stack.RemoveAt(stack.Count - 1);
+                _actionTableFrameDepth--;
+                localPushedFrames--;
                 continue;
             }
 
@@ -785,12 +904,14 @@ public sealed partial class Asking
             {
                 if (entry.TryGetProperty("stop", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.True)
                 {
-                    return;
+                    return true;
                 }
 
                 if (entry.TryGetProperty("return", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.True)
                 {
                     stack.RemoveAt(stack.Count - 1);
+                    _actionTableFrameDepth--;
+                    localPushedFrames--;
                     continue;
                 }
 
@@ -798,16 +919,18 @@ public sealed partial class Asking
                 {
                     if (!ApplyStaticJump(frame, entry, "next", facts))
                     {
-                        return;
+                        _actionTableAborted = true;
+                        return false;
                     }
                 }
 
                 if (entry.TryGetProperty("call", out JsonElement callEl) && callEl.ValueKind == JsonValueKind.Object)
                 {
-                    if (stack.Count >= ActionTableMaxDepth)
+                    if (_actionTableFrameDepth >= ActionTableMaxDepth)
                     {
                         facts.Add(new RefusedFact($"action_table call stack exceeded max depth ({ActionTableMaxDepth})."));
-                        return;
+                        _actionTableAborted = true;
+                        return false;
                     }
 
                     Definition targetTable = Rules.References.TryGetValue((frame.Table, $"{entryPath}.call.table"), out Definition? refTable)
@@ -824,13 +947,40 @@ public sealed partial class Asking
                     if (!TryBuildFrame(targetTable, targetSubtable, targetIndex, targetLabel, out ActionFrame? callee, out string? callErr))
                     {
                         facts.Add(new RefusedFact(callErr!));
-                        return;
+                        _actionTableAborted = true;
+                        return false;
                     }
 
                     stack.Add(callee!);
+                    _actionTableFrameDepth++;
+                    localPushedFrames++;
                 }
             }
         }
+
+        return true;
+        }
+        finally
+        {
+            _actionTableFrameDepth -= localPushedFrames;
+            _actionTableEntryDepth--;
+            if (_actionTableEntryDepth == 0)
+            {
+                _actionTableRemainingSteps = 0;
+                _actionTableTotalSteps = 0;
+                _actionTableAborted = false;
+            }
+        }
+    }
+
+    private bool HasNonAskWaitOrGate()
+    {
+        return State.PendingCombat is not null
+            || State.PendingMenu is not null
+            || State.PendingPrompt is not null
+            || State.PendingCheck is not null
+            || State.PendingPay is not null
+            || runner.OpenGate() is not null;
     }
 
     private static bool TryBuildFrame(
@@ -893,6 +1043,11 @@ public sealed partial class Asking
                 return false;
             }
         }
+        else if ((count > 0 && (resolvedStart < 0 || resolvedStart >= count)) || (count == 0 && resolvedStart != 0))
+        {
+            error = $"action_table '{table.QualifiedId}'{(normalizedSub.Length > 0 ? $"/{normalizedSub}" : "")} start index {resolvedStart} is out of range (0..{Math.Max(0, count - 1)}).";
+            return false;
+        }
 
         frame = new ActionFrame
         {
@@ -915,14 +1070,20 @@ public sealed partial class Asking
 
         if (targetEl.ValueKind == JsonValueKind.Number && targetEl.TryGetInt32(out int idx))
         {
+            if (idx < 0 || idx >= frame.Entries.GetArrayLength())
+            {
+                facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' target index {idx} for '{fieldName}' is out of range (0..{Math.Max(0, frame.Entries.GetArrayLength() - 1)})."));
+                return false;
+            }
+
             frame.NextIndex = idx;
             return true;
         }
 
-        if (targetEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(targetEl.GetString()))
+        if (targetEl.ValueKind == JsonValueKind.String)
         {
-            string lbl = targetEl.GetString()!.Trim();
-            if (!frame.Labels.TryGetValue(lbl, out int targetIdx))
+            string lbl = targetEl.GetString()?.Trim() ?? "";
+            if (lbl.Length == 0 || !frame.Labels.TryGetValue(lbl, out int targetIdx))
             {
                 facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' has no label '{lbl}' for '{fieldName}'."));
                 return false;
@@ -932,7 +1093,8 @@ public sealed partial class Asking
             return true;
         }
 
-        return true;
+        facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' has invalid target for '{fieldName}'."));
+        return false;
     }
 
     private static (string Text, int Number) ReadOpcode(JsonElement opcodeEl)

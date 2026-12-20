@@ -48,6 +48,7 @@ public sealed class TypedDialogueAndActionTableTests
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "20" } ] },
+              { "type": "check", "id": "str_test", "name": "Strength Test", "roll": "1d20 + self.str", "target": "10", "succeeds": "at-least" },
               { "type": "item", "id": "token", "name": "Guild Token", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "50" } } }
             ]
@@ -81,7 +82,9 @@ public sealed class TypedDialogueAndActionTableTests
                       "scripted": true,
                       "suggested": ["relic", "services"],
                       "keywords": {
-                        "services": { "goto": "service_menu" }
+                        "services": { "goto": "service_menu" },
+                        "riddle": { "goto": "riddle_prompt" },
+                        "trial": { "goto": "strength_check" }
                       }
                     }
                   },
@@ -92,6 +95,24 @@ public sealed class TypedDialogueAndActionTableTests
                       { "label": "End meeting", "say": "Vex nods farewell." }
                     ]
                   },
+                  "riddle_prompt": {
+                    "say": "Vex: Whisper the passphrase.",
+                    "answer": {
+                      "answers": ["astral"],
+                      "on_success": "talk_followup",
+                      "on_failure": "talk_followup"
+                    }
+                  },
+                  "strength_check": {
+                    "say": "Vex: Prove thy might.",
+                    "check": {
+                      "check": "td-rules:str_test",
+                      "member": "choose",
+                      "prompt": "Who steps forward to prove their strength?",
+                      "on_success": "talk_followup",
+                      "on_failure": "talk_followup"
+                    }
+                  },
                   "talk_followup": {
                     "say": "Vex: Anything else on thy mind?",
                     "ask": {
@@ -100,6 +121,18 @@ public sealed class TypedDialogueAndActionTableTests
                     }
                   }
                 }
+              },
+              {
+                "type": "event",
+                "id": "toll_pay",
+                "kind": "pay",
+                "member": "choose",
+                "currency": "td-rules:gp",
+                "amount": "5",
+                "prompt": "Who pays the 5 gp broker fee?",
+                "text": "Vex asks for a 5 gp broker fee.",
+                "on_success": "broker_scene__talk_followup",
+                "on_failure": "broker_scene__talk_followup"
               },
               {
                 "type": "area",
@@ -127,13 +160,31 @@ public sealed class TypedDialogueAndActionTableTests
                 }
               },
               {
+                "type": "npc",
+                "id": "bran",
+                "character": {
+                  "id": "bran",
+                  "name": "Bran",
+                  "race": "td-rules:human",
+                  "creation": "td-rules:standard",
+                  "levels": [ { "class": "td-rules:fighter", "gain": 20 } ],
+                  "experience": 0,
+                  "attributes": { "str": 12 },
+                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "balances": { "gp": 50 },
+                  "equipment": [],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              {
                 "type": "campaign",
                 "id": "main",
                 "name": "TD",
                 "start": { "area": "square", "entry": "start" },
                 "inventory": { "shared": false, "spaces": 12 },
                 "party": { "min": 1, "max": 4 },
-                "starting_party": ["aria"],
+                "starting_party": ["aria", "bran"],
                 "roaming_parties": [
                   {
                     "id": "vex_broker",
@@ -195,9 +246,37 @@ public sealed class TypedDialogueAndActionTableTests
                     });
                 }
 
+                if (input === "riddle") {
+                    return JSON.stringify({
+                        text: "Vex leans in.",
+                        next: "td-camp:broker_scene__riddle_prompt",
+                    });
+                }
+
+                if (input === "trial") {
+                    return JSON.stringify({
+                        text: "Vex tests the party.",
+                        next: "td-camp:broker_scene__strength_check",
+                    });
+                }
+
+                if (input === "toll") {
+                    return JSON.stringify({
+                        text: "Vex holds out a palm.",
+                        next: "td-camp:toll_pay",
+                    });
+                }
+
+                if (input === "cleartopics") {
+                    return JSON.stringify({
+                        text: "Vex hides all hints.",
+                        topics: [],
+                    });
+                }
+
                 if (input === "summary") {
                     return JSON.stringify({
-                        text: `Vex: Still thinking of ${String(sess.data["pronoun_it"] ?? "nothing")} (visited_menu=${String(sess.data["visited_menu"] ?? false)}, fac=${q.speaker_faction}).`,
+                        text: `Vex: Still thinking of ${String(sess.data["pronoun_it"] ?? "nothing")} (visited_menu=${String(sess.data["visited_menu"] ?? false)}, fac=${q.speaker_faction}, turn=${q.turn}).`,
                     });
                 }
 
@@ -246,6 +325,24 @@ public sealed class TypedDialogueAndActionTableTests
         Assert.Equal("Vex watches closely. Ask another question:", runner.Asking.AskPrompt()!.Text);
         Assert.Equal(["it", "services"], runner.Asking.AskPrompt()!.Topics);
 
+        // R12008-6: `topics` command reports the exact effective topic override (not stale static suggestions):
+        List<PlayFact> topicsNow = runner.Execute("topics", DeterministicRandom.Shared);
+        Assert.Contains(topicsNow.OfType<TextFact>(), t => t.Text == "Topics: it, services.");
+
+        // R12008-1: browser form (`ask <text>`), `tell <text>`, and bare CLI all deliver identical unparsed quotes & spacing:
+        List<PlayFact> rawViaAsk = runner.Execute("ask show \"the key\"  now", DeterministicRandom.Shared);
+        List<PlayFact> rawViaTell = runner.Execute("tell show \"the key\"  now", DeterministicRandom.Shared);
+        List<PlayFact> rawViaBare = runner.Execute("show \"the key\"  now", DeterministicRandom.Shared);
+        Assert.Contains(rawViaAsk.OfType<TextFact>(), t => t.Text == "Vex shrugs at 'show \"the key\"  now'.");
+        Assert.Contains(rawViaTell.OfType<TextFact>(), t => t.Text == "Vex shrugs at 'show \"the key\"  now'.");
+        Assert.Contains(rawViaBare.OfType<TextFact>(), t => t.Text == "Vex shrugs at 'show \"the key\"  now'.");
+
+        // R12008-6: explicitly empty topics override (`topics: []`) is respected by both AskPrompt and `topics`:
+        runner.Execute("cleartopics", DeterministicRandom.Shared);
+        Assert.Empty(runner.Asking.AskPrompt()!.Topics);
+        List<PlayFact> emptyTopics = runner.Execute("topics", DeterministicRandom.Shared);
+        Assert.Contains(emptyTopics.OfType<TextFact>(), t => t.Text == "No suggested topics available right now.");
+
         // Save mid-dialogue and reload into a fresh runner -> session pronoun, turn, speaker identity, and persistent data round-trip!
         string savedMidAsk = SaveFile.ToJson(state, set);
         List<ModuleDiagnostic> loadProblems = [];
@@ -254,7 +351,7 @@ public sealed class TypedDialogueAndActionTableTests
         CampaignRunner reloaded = new(rules, loadedState);
 
         string diagAfterLoad = string.Join(" ", reloaded.Execute("view td-camp:dlg", DeterministicRandom.Shared).Select(f => f.Describe()));
-        Assert.Contains("open:true|spk:vex_broker|fac:brokers|att:2|turn:1|it:relic|known:true", diagAfterLoad, StringComparison.Ordinal);
+        Assert.Contains("open:true|spk:vex_broker|fac:brokers|att:2|turn:5|it:relic|known:true", diagAfterLoad, StringComparison.Ordinal);
 
         // Pronoun input ("about it") on reloaded runner resolves via saved session.data.pronoun_it!
         List<PlayFact> turn2 = reloaded.Execute("about it", DeterministicRandom.Shared);
@@ -276,14 +373,56 @@ public sealed class TypedDialogueAndActionTableTests
 
         // Verify session state AND speaker identity survived ask -> menu -> save/load -> ask!
         List<PlayFact> statusReply = menuRunner.Execute("summary", DeterministicRandom.Shared);
-        Assert.Contains(statusReply.OfType<TextFact>(), t => t.Text.Contains("Still thinking of relic (visited_menu=true, fac=brokers)", StringComparison.Ordinal));
+        Assert.Contains(statusReply.OfType<TextFact>(), t => t.Text.Contains("Still thinking of relic (visited_menu=true, fac=brokers, turn=8)", StringComparison.Ordinal));
+
+        // R12008-5: ask -> answer prompt -> save/load -> answer -> ask preserves DialogueSession!
+        menuRunner.Execute("riddle", DeterministicRandom.Shared);
+        Assert.NotNull(loadedMenuState.PendingPrompt);
+        Assert.Null(loadedMenuState.PendingAsk);
+        string savedMidPrompt = SaveFile.ToJson(loadedMenuState, set);
+        List<ModuleDiagnostic> promptProblems = [];
+        CampaignState loadedPromptState = SaveFile.Read(Encoding.UTF8.GetBytes(savedMidPrompt), "mid_prompt.json", set, promptProblems)!;
+        Assert.Empty(promptProblems);
+        CampaignRunner promptRunner = new(rules, loadedPromptState);
+        promptRunner.Execute("answer astral", DeterministicRandom.Shared);
+        Assert.NotNull(loadedPromptState.PendingAsk);
+        List<PlayFact> afterPrompt = promptRunner.Execute("summary", DeterministicRandom.Shared);
+        Assert.Contains(afterPrompt.OfType<TextFact>(), t => t.Text.Contains("Still thinking of relic (visited_menu=true, fac=brokers, turn=10)", StringComparison.Ordinal));
+
+        // R12008-5: ask -> member check choice -> save/load -> choose 1 -> ask preserves DialogueSession!
+        promptRunner.Execute("trial", DeterministicRandom.Shared);
+        Assert.NotNull(loadedPromptState.PendingCheck);
+        Assert.Null(loadedPromptState.PendingAsk);
+        string savedMidCheck = SaveFile.ToJson(loadedPromptState, set);
+        List<ModuleDiagnostic> checkProblems = [];
+        CampaignState loadedCheckState = SaveFile.Read(Encoding.UTF8.GetBytes(savedMidCheck), "mid_check.json", set, checkProblems)!;
+        Assert.Empty(checkProblems);
+        CampaignRunner checkRunner = new(rules, loadedCheckState);
+        checkRunner.Execute("choose 1", DeterministicRandom.Shared);
+        Assert.NotNull(loadedCheckState.PendingAsk);
+        List<PlayFact> afterCheck = checkRunner.Execute("summary", DeterministicRandom.Shared);
+        Assert.Contains(afterCheck.OfType<TextFact>(), t => t.Text.Contains("Still thinking of relic (visited_menu=true, fac=brokers, turn=12)", StringComparison.Ordinal));
+
+        // R12008-5: ask -> member pay choice -> save/load -> choose 1 -> ask preserves DialogueSession!
+        checkRunner.Execute("toll", DeterministicRandom.Shared);
+        Assert.NotNull(loadedCheckState.PendingPay);
+        Assert.Null(loadedCheckState.PendingAsk);
+        string savedMidPay = SaveFile.ToJson(loadedCheckState, set);
+        List<ModuleDiagnostic> payProblems = [];
+        CampaignState loadedPayState = SaveFile.Read(Encoding.UTF8.GetBytes(savedMidPay), "mid_pay.json", set, payProblems)!;
+        Assert.Empty(payProblems);
+        CampaignRunner payRunner = new(rules, loadedPayState);
+        payRunner.Execute("choose 1", DeterministicRandom.Shared);
+        Assert.NotNull(loadedPayState.PendingAsk);
+        List<PlayFact> afterPay = payRunner.Execute("summary", DeterministicRandom.Shared);
+        Assert.Contains(afterPay.OfType<TextFact>(), t => t.Text.Contains("Still thinking of relic (visited_menu=true, fac=brokers, turn=14)", StringComparison.Ordinal));
 
         // Leave conversation -> session clears while persistent speaker data remains!
-        menuRunner.Execute("bye", DeterministicRandom.Shared);
-        Assert.Null(loadedMenuState.PendingAsk);
-        string afterBye = string.Join(" ", menuRunner.Execute("view td-camp:dlg", DeterministicRandom.Shared).Select(f => f.Describe()));
+        payRunner.Execute("bye", DeterministicRandom.Shared);
+        Assert.Null(loadedPayState.PendingAsk);
+        string afterBye = string.Join(" ", payRunner.Execute("view td-camp:dlg", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Contains("dlg=null", afterBye, StringComparison.Ordinal);
-        Assert.True(loadedMenuState.Ask.Speakers["vex_broker"].Data["asked_relic"].Boolean);
+        Assert.True(loadedPayState.Ask.Speakers["vex_broker"].Data["asked_relic"].Boolean);
 
         // 2. Verify full deterministic `tales play` CLI transcript end-to-end!
         string scriptPath = Path.Combine(scratch.Root, "play.txt");
@@ -294,7 +433,7 @@ public sealed class TypedDialogueAndActionTableTests
         string transcript = playOut.ToString();
         Assert.Contains("Astral Key! A rare artifact", transcript, StringComparison.Ordinal);
         Assert.Contains("As I said, the Astral Key lies beneath the vault", transcript, StringComparison.Ordinal);
-        Assert.Contains("Still thinking of relic (visited_menu=true, fac=brokers)", transcript, StringComparison.Ordinal);
+        Assert.Contains("Still thinking of relic (visited_menu=true, fac=brokers, turn=4)", transcript, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -363,8 +502,21 @@ public sealed class TypedDialogueAndActionTableTests
                   ],
                   "dynamic_sub": [
                     { "id": "dyn_start", "opcode": 10, "args": ["in_dynamic"], "return": true }
+                  ],
+                  "open_menu_sub": [
+                    { "id": "open_menu", "opcode": 50, "args": ["at-camp:table_menu"] }
                   ]
                 }
+              },
+              {
+                "type": "event",
+                "id": "table_menu",
+                "kind": "menu",
+                "text": "Oracle Menu",
+                "options": [
+                  { "label": "Back to oracle", "next": "scripted_chat" },
+                  { "label": "Leave" }
+                ]
               },
               {
                 "type": "event",
@@ -430,6 +582,14 @@ public sealed class TypedDialogueAndActionTableTests
                     op({ op: "run_action_table", table: "at-camp:npc_records", start_label: "entry", state_json: JSON.stringify({ temp_tag: "from_chat" }) });
                     return JSON.stringify({ text: "Table executed inside conversation." });
                 }
+                if (q.normalized_input === "invoke-menu") {
+                    op({ op: "run_action_table", table: "at-camp:npc_records", subtable: "open_menu_sub", start_label: "open_menu" });
+                    return JSON.stringify({ session: { opened_from_table: true } });
+                }
+                if (q.normalized_input === "check-session") {
+                    const sess = JSON.parse(q.session_json) as { data: Record<string, string | number | boolean> };
+                    return JSON.stringify({ text: `SESSION:${String(sess.data["opened_from_table"] ?? false)}:turn=${q.turn}` });
+                }
                 return null;
             });
 
@@ -480,6 +640,10 @@ public sealed class TypedDialogueAndActionTableTests
                     return JSON.stringify({ text: "Finished table." });
                 }
 
+                if (q.opcode_number === 50) {
+                    return JSON.stringify({ event: String(args[0] ?? "") });
+                }
+
                 return null;
             });
             """);
@@ -505,15 +669,38 @@ public sealed class TypedDialogueAndActionTableTests
             return string.Join(" ", r.Execute("view at-camp:trace", DeterministicRandom.Shared).Select(f => f.Describe()));
         }
 
-        string trace1 = RunOnce(123, out CampaignState state1);
-        string trace2 = RunOnce(123, out _);
-        Assert.Equal(trace1, trace2);
+        // R12008-7: prove the 50% `chance` random gate actually draws deterministically and covers BOTH outcomes:
+        ulong? luckySeed = null;
+        ulong? unluckySeed = null;
+        for (ulong s = 1; s <= 100 && (luckySeed is null || unluckySeed is null); s++)
+        {
+            string probe = RunOnce(s, out _);
+            if (luckySeed is null && probe.Contains(">lucky@d0>", StringComparison.Ordinal))
+            {
+                luckySeed = s;
+            }
+            else if (unluckySeed is null && probe.Contains(">unlucky@d0>", StringComparison.Ordinal))
+            {
+                unluckySeed = s;
+            }
+        }
 
-        // Verify exact nested call -> dynamic call -> return -> return -> chance gate -> finish ordering!
-        Assert.Contains("start@d0>flag>bit>loot>dyn_call>in_dynamic@d2>after_dynamic@d1>", trace1, StringComparison.Ordinal);
-        Assert.DoesNotContain("never_runs", trace1, StringComparison.Ordinal);
-        Assert.DoesNotContain("should_skip", trace1, StringComparison.Ordinal);
-        Assert.Contains("finish:ephemeral:true", trace1, StringComparison.Ordinal);
+        Assert.NotNull(luckySeed);
+        Assert.NotNull(unluckySeed);
+
+        string luckyTrace1 = RunOnce(luckySeed!.Value, out CampaignState state1);
+        string luckyTrace2 = RunOnce(luckySeed.Value, out _);
+        Assert.Equal(luckyTrace1, luckyTrace2);
+        Assert.Contains("start@d0>flag>bit>loot>dyn_call>in_dynamic@d2>after_dynamic@d1>lucky@d0>finish:ephemeral:true", luckyTrace1, StringComparison.Ordinal);
+        Assert.DoesNotContain(">unlucky@d0>", luckyTrace1, StringComparison.Ordinal);
+        Assert.DoesNotContain("never_runs", luckyTrace1, StringComparison.Ordinal);
+        Assert.DoesNotContain("should_skip", luckyTrace1, StringComparison.Ordinal);
+
+        string unluckyTrace1 = RunOnce(unluckySeed!.Value, out _);
+        string unluckyTrace2 = RunOnce(unluckySeed.Value, out _);
+        Assert.Equal(unluckyTrace1, unluckyTrace2);
+        Assert.Contains("start@d0>flag>bit>loot>dyn_call>in_dynamic@d2>after_dynamic@d1>unlucky@d0>finish:ephemeral:true", unluckyTrace1, StringComparison.Ordinal);
+        Assert.DoesNotContain(">lucky@d0>", unluckyTrace1, StringComparison.Ordinal);
 
         // Verify persisted mutations (flag, KeyedState bitset bit 3, Honor Medal item, +40 gp = 50 gp):
         Assert.True(state1.Variables["quest_done"].Boolean);
@@ -536,5 +723,215 @@ public sealed class TypedDialogueAndActionTableTests
         string chatTrace = string.Join(" ", chatRunner.Execute("view at-camp:trace", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Contains("finish:from_chat:true", chatTrace, StringComparison.Ordinal);
         Assert.NotNull(chatState.PendingAsk);
+
+        // R12008-2: opcode opening a menu event during typed dialogue detaches PendingAsk cleanly,
+        // produces a valid loadable save at the menu, and resumes the dialogue session on return!
+        chatRunner.Execute("invoke-menu", DeterministicRandom.Shared);
+        Assert.Null(chatState.PendingAsk);
+        Assert.NotNull(chatState.PendingMenu);
+        string savedAtMenu = SaveFile.ToJson(chatState, set);
+        List<ModuleDiagnostic> menuLoadProblems = [];
+        CampaignState reloadedAtMenu = SaveFile.Read(Encoding.UTF8.GetBytes(savedAtMenu), "table_menu.json", set, menuLoadProblems)!;
+        Assert.Empty(menuLoadProblems);
+        Assert.Null(reloadedAtMenu.PendingAsk);
+        Assert.NotNull(reloadedAtMenu.PendingMenu);
+        CampaignRunner resumedRunner = new(rules, reloadedAtMenu);
+        resumedRunner.Execute("choose 1", DeterministicRandom.Shared);
+        Assert.NotNull(reloadedAtMenu.PendingAsk);
+        List<PlayFact> sessionCheck = resumedRunner.Execute("check-session", DeterministicRandom.Shared);
+        Assert.Contains(sessionCheck.OfType<TextFact>(), t => t.Text == "SESSION:true:turn=3");
+    }
+
+    [Fact]
+    public void ActionTable_Validation_InvalidRuntimeJump_AndEventCycleBounds_AreEnforced()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("guard-art", """
+            { "format": 1, "id": "guard-art", "kind": "assets", "version": "1.0.0", "title": "Guard Art", "requires": [], "provenance": "Test fixture" }
+            """);
+        string rulesDir = Path.Combine(scratch.Root, "guard-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "guard-rules", "kind": "ruleset", "version": "1.0.0", "title": "Guard Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "economy", "id": "std", "sell_fraction": 0.5 },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "20" } ] },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "10" } } }
+            ]
+            """);
+
+        // 1. R12008-3: Module validation catches mistyped `else_next` label and out-of-range integer jump target!
+        string badCampDir = Path.Combine(scratch.Root, "bad-at-camp");
+        Directory.CreateDirectory(badCampDir);
+        File.WriteAllText(Path.Combine(badCampDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "bad-at-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "Bad AT",
+              "provenance": "Test fixture",
+              "requires": [ { "id": "guard-rules", "version": ">=1.0.0" }, { "id": "guard-art", "version": ">=1.0.0" } ]
+            }
+            """);
+        File.WriteAllText(Path.Combine(badCampDir, "campaign.json"), """
+            [
+              {
+                "type": "action_table",
+                "id": "broken_targets",
+                "entries": [
+                  { "id": "gate", "opcode": 10, "chance": 0, "else_next": "typo_label" },
+                  { "id": "reward", "opcode": 20, "next": 99 }
+                ]
+              },
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Hall",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Bad AT",
+                "start": { "area": "hall", "entry": "start" },
+                "inventory": { "shared": false, "spaces": 12 },
+                "party": { "min": 1, "max": 4 }
+              }
+            ]
+            """);
+
+        ModuleSet badSet = ModuleLoader.Load(badCampDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.False(badSet.IsValid);
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "action_table.target" && d.Message.Contains("typo_label", StringComparison.Ordinal));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "action_table.target" && d.Message.Contains("out of range", StringComparison.Ordinal));
+
+        // 2. R12008-3 (runtime invalid jump aborts without fallthrough or $.next) & R12008-4 (opcode->event->table cycle hits shared bound cleanly):
+        string goodCampDir = Path.Combine(scratch.Root, "guard-camp");
+        Directory.CreateDirectory(goodCampDir);
+        File.WriteAllText(Path.Combine(goodCampDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "guard-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "Guard Camp",
+              "provenance": "Test fixture",
+              "requires": [ { "id": "guard-rules", "version": ">=1.0.0" }, { "id": "guard-art", "version": ">=1.0.0" } ],
+              "scripts": { "files": ["scripts/guards.ts"], "state": { "rewarded": false, "completed": false } }
+            }
+            """);
+        File.WriteAllText(Path.Combine(goodCampDir, "campaign.json"), """
+            [
+              {
+                "type": "action_table",
+                "id": "runtime_guards",
+                "tables": {
+                  "bad_jump": [
+                    { "opcode": 100 },
+                    { "opcode": 101 }
+                  ],
+                  "cycle": [
+                    { "opcode": 200 }
+                  ]
+                }
+              },
+              { "type": "event", "id": "after_done", "kind": "text", "text": "COMPLETION_EVENT_RAN" },
+              { "type": "event", "id": "run_bad_jump", "kind": "action_table", "table": "runtime_guards", "subtable": "bad_jump", "next": "after_done" },
+              { "type": "event", "id": "run_cycle", "kind": "action_table", "table": "runtime_guards", "subtable": "cycle", "next": "after_done" },
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Hall",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "npc",
+                "id": "aria",
+                "character": {
+                  "id": "aria",
+                  "name": "Aria",
+                  "race": "guard-rules:human",
+                  "creation": "guard-rules:standard",
+                  "levels": [ { "class": "guard-rules:fighter", "gain": 20 } ],
+                  "experience": 0,
+                  "attributes": { "str": 10 },
+                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "balances": { "gp": 10 },
+                  "equipment": [],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Guard",
+                "start": { "area": "hall", "entry": "start" },
+                "inventory": { "shared": false, "spaces": 12 },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["aria"]
+              }
+            ]
+            """);
+
+        Directory.CreateDirectory(Path.Combine(goodCampDir, "scripts"));
+        File.WriteAllText(Path.Combine(goodCampDir, "scripts", "guards.ts"), """
+            command("go-bad-jump", () => { op({ op: "run_event", event: "guard-camp:run_bad_jump" }); });
+            command("go-cycle", () => { op({ op: "run_event", event: "guard-camp:run_cycle" }); });
+            project("flags", (state) => `rewarded=${String(state.rewarded)}`);
+
+            hook("action_table.opcode", (q) => {
+                if (q.opcode_number === 100) {
+                    return JSON.stringify({ next_index: 99 });
+                }
+                if (q.opcode_number === 101) {
+                    set("rewarded", true);
+                    return JSON.stringify({ text: "REWARD_SHOULD_NOT_RUN" });
+                }
+                if (q.opcode_number === 200) {
+                    return JSON.stringify({ event: "guard-camp:run_cycle" });
+                }
+                return null;
+            });
+            """);
+
+        using (StringWriter sw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", goodCampDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet goodSet = ModuleLoader.Load(goodCampDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(goodSet.IsValid, string.Join(Environment.NewLine, goodSet.Diagnostics));
+        RuleSet rules = goodSet.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        // Out-of-range runtime jump emits RefusedFact, does NOT fall through to opcode 101, and does NOT run $.next!
+        CampaignState badJumpState = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
+        CampaignRunner badJumpRunner = new(rules, badJumpState);
+        badJumpRunner.Begin(DeterministicRandom.Shared);
+        List<PlayFact> badJumpFacts = badJumpRunner.Execute("go-bad-jump", DeterministicRandom.Shared);
+        Assert.Contains(badJumpFacts.OfType<RefusedFact>(), r => r.Reason.Contains("out of range", StringComparison.Ordinal));
+        Assert.DoesNotContain(badJumpFacts.OfType<TextFact>(), t => t.Text.Contains("REWARD_SHOULD_NOT_RUN", StringComparison.Ordinal));
+        Assert.DoesNotContain(badJumpFacts.OfType<TextFact>(), t => t.Text.Contains("COMPLETION_EVENT_RAN", StringComparison.Ordinal));
+        string flags = string.Join(" ", badJumpRunner.Execute("view guard-camp:flags", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("rewarded=false", flags, StringComparison.Ordinal);
+
+        // Opcode -> event -> action_table cycle hits shared max depth cleanly without stack overflow and does NOT run $.next!
+        CampaignState cycleState = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
+        CampaignRunner cycleRunner = new(rules, cycleState);
+        cycleRunner.Begin(DeterministicRandom.Shared);
+        List<PlayFact> cycleFacts = cycleRunner.Execute("go-cycle", DeterministicRandom.Shared);
+        Assert.Contains(cycleFacts.OfType<RefusedFact>(), r => r.Reason.Contains("max depth", StringComparison.Ordinal));
+        Assert.DoesNotContain(cycleFacts.OfType<TextFact>(), t => t.Text.Contains("COMPLETION_EVENT_RAN", StringComparison.Ordinal));
     }
 }
