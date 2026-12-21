@@ -990,6 +990,40 @@ public sealed class ContinuousOverworldTravelTests
             Assert.Equal(ContinuousWorldDomain.StateOf(uninterrupted.State.Domains).Y, ContinuousWorldDomain.StateOf(reloaded.State.Domains).Y, 9);
             Assert.Equal(ContinuousWorldDomain.StateOf(uninterrupted.State.Domains).Z, ContinuousWorldDomain.StateOf(reloaded.State.Domains).Z, 9);
             Assert.Equal(ContinuousWorldDomain.StateOf(uninterrupted.State.Domains).StepDistanceProgress, ContinuousWorldDomain.StateOf(reloaded.State.Domains).StepDistanceProgress, 12);
+
+            // R12013-1: Immediate `leap 2.2` and `jump` right after a grounded `move south 0.2` MUST launch on that command
+            // identically on BOTH uninterrupted play and a freshly reloaded save (no lost leap multiplier / fall exemption)!
+            foreach (string launchCmd in new[] { "leap 2.2", "jump" })
+            {
+                CampaignRunner liveLaunch = NewRunner(rules, campaign, engine, seed: 7);
+                liveLaunch.Execute("move south 0.2", DeterministicRandom.Shared);
+                string launchSave = SaveFile.ToJson(liveLaunch.State, set);
+                List<ModuleDiagnostic> launchProbs = [];
+                CampaignRunner reloadLaunch = new(rules, SaveFile.Read(Encoding.UTF8.GetBytes(launchSave), "launch.json", set, launchProbs)!)
+                {
+                    SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+                };
+                Assert.Empty(launchProbs);
+
+                liveLaunch.Execute(launchCmd, DeterministicRandom.Shared);
+                reloadLaunch.Execute(launchCmd, DeterministicRandom.Shared);
+
+                ContinuousPoseState livePose = ContinuousWorldDomain.StateOf(liveLaunch.State.Domains);
+                ContinuousPoseState reloadPose = ContinuousWorldDomain.StateOf(reloadLaunch.State.Domains);
+                Assert.False(livePose.Grounded);
+                Assert.False(reloadPose.Grounded);
+                Assert.True(livePose.Z > 0.01, $"Expected immediate upward launch for '{launchCmd}', got Z={livePose.Z}");
+                Assert.True(livePose.Continuation.VelocityY > 0.1f, $"Expected positive VelocityY for '{launchCmd}', got {livePose.Continuation.VelocityY}");
+                Assert.Equal(livePose.Z, reloadPose.Z, 6);
+                Assert.Equal(livePose.Continuation.VelocityY, reloadPose.Continuation.VelocityY, 5);
+                if (launchCmd.StartsWith("leap", StringComparison.Ordinal))
+                {
+                    Assert.True(livePose.Leaping);
+                    Assert.True(reloadPose.Leaping);
+                    Assert.Null(livePose.PendingLeapScale);
+                    Assert.Null(reloadPose.PendingLeapScale);
+                }
+            }
         });
     }
 }

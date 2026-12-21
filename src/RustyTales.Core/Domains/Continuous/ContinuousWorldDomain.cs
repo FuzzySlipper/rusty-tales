@@ -1082,6 +1082,11 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         }
 
         double stepSeconds = tick.StepMs / 1000.0;
+        if (jump)
+        {
+            EnsureGroundedEngineMotion(runner, pose, stepSeconds, context.Dice, campaign.FactSink);
+        }
+
         StepOnce(
             runner,
             forward,
@@ -1522,12 +1527,13 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             CampaignContext campaign = CampaignContext.Of(context);
             CampaignRunner runner = campaign.Runner;
             ContinuousPoseState pose = StateOf(runner.State.Domains);
+            double stepSeconds = runner.State.Clock.StepMs / 1000.0;
+            EnsureGroundedEngineMotion(runner, pose, stepSeconds, context.Dice, campaign.FactSink);
             if (payload is double scale)
             {
                 pose.PendingLeapScale = scale;
             }
 
-            double stepSeconds = runner.State.Clock.StepMs / 1000.0;
             StepOnce(runner, 0, 0, 0, 0, 0, jumpPressed: true, jumpHeld: true, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: true);
         }
     }
@@ -1555,11 +1561,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             CampaignRunner runner = campaign.Runner;
             ContinuousPoseState pose = StateOf(runner.State.Domains);
             double stepSeconds = runner.State.Clock.StepMs / 1000.0;
-            if (pose.StepsAdmitted == 0)
-            {
-                // Settle onto the ground first so initial stance knows Grounded accurately.
-                StepOnce(runner, 0, 0, 0, 0, 0, false, false, stepSeconds, context.Dice, campaign.FactSink, emitMovedFact: false);
-            }
+            EnsureGroundedEngineMotion(runner, pose, stepSeconds, context.Dice, campaign.FactSink);
 
             if (!pose.Grounded)
             {
@@ -2029,6 +2031,24 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         if (pose.Grounded && !pose.Flying)
         {
             pose.Continuation = pose.Continuation with { VelocityX = 0f, VelocityZ = 0f, HostState = null };
+        }
+    }
+
+    /// <summary>
+    /// Reestablishes a live grounded Engine <c>CharacterMotion</c> before a ground-dependent launch
+    /// (<c>jump</c> / <c>leap</c>) when the mover has no active solver <c>HostState</c> (fresh reload,
+    /// idle braking settle, or completed discrete ground move — #12013).
+    /// </summary>
+    private static void EnsureGroundedEngineMotion(
+        CampaignRunner runner,
+        ContinuousPoseState pose,
+        double stepSeconds,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        if (!pose.Flying && (pose.StepsAdmitted == 0 || (pose.Grounded && pose.Continuation.HostState is null)))
+        {
+            StepOnce(runner, 0, 0, 0, 0, 0, false, false, stepSeconds, dice, facts, emitMovedFact: false);
         }
     }
 
