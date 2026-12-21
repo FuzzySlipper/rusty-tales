@@ -180,6 +180,11 @@ public sealed class EquipmentDomain : ITalesDomain
     private static void ApplyEquipItemOp(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
+        if (campaign.Campaign.PendingCombat is not null)
+        {
+            throw new ScriptRefusedException("equip_item cannot run while a turn-based combat is active.");
+        }
+
         int member = ResolveRequiredMember(campaign, json, "equip_item");
         string place = RequireText(json, "place", "equip_item");
         string? slot = json.TryGetProperty("slot", out JsonElement slotEl) && slotEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(slotEl.GetString())
@@ -198,6 +203,11 @@ public sealed class EquipmentDomain : ITalesDomain
     private static void ApplyUnequipItemOp(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
+        if (campaign.Campaign.PendingCombat is not null)
+        {
+            throw new ScriptRefusedException("unequip_item cannot run while a turn-based combat is active.");
+        }
+
         string place = RequireText(json, "place", "unequip_item");
         int member;
         if (json.TryGetProperty("member", out JsonElement memberEl) && memberEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(memberEl.GetString()))

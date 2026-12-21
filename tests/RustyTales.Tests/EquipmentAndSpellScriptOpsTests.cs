@@ -383,4 +383,226 @@ public sealed class EquipmentAndSpellScriptOpsTests
         Assert.Contains(memUnknown, f => f is ScriptRefusedFact);
         Assert.Equal(["mend", "ward"], ada.Memorised.Select(s => s.Id).ToArray());
     }
+
+    [Fact]
+    public void EquipItem_ValidatesExplicitSlotPosition_GridSwapFootprint_And_RefusesDuringLiveCombat()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+        string rulesDir = Path.Combine(scratch.Root, "eqedge-rules");
+        string campDir = Path.Combine(scratch.Root, "eqedge-camp");
+        Directory.CreateDirectory(rulesDir);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "eqedge-rules",
+          "kind": "ruleset",
+          "version": "1.0.0",
+          "title": "Equip Edge Rules",
+          "requires": [],
+          "provenance": "Test."
+        }
+        """);
+        File.WriteAllText(Path.Combine(rulesDir, "defs.json"), """
+        [
+          { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 20, "default": 10 },
+          { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true, "min": 0 },
+          { "type": "currency", "id": "gold", "name": "Gold" },
+          { "type": "race", "id": "human", "name": "Human" },
+          { "type": "slot", "id": "hand", "name": "Hand", "kinds": ["weapon"], "count": 1 },
+          { "type": "slot", "id": "ring", "name": "Ring", "kinds": ["ring"], "count": 2 },
+          { "type": "item", "id": "dagger", "name": "Dagger", "kind": "weapon", "size": [1, 1], "weight": 1, "cost": 5, "currency": "gold" },
+          { "type": "item", "id": "greatsword", "name": "Greatsword", "kind": "weapon", "size": [2, 1], "weight": 6, "cost": 25, "currency": "gold" },
+          { "type": "item", "id": "ring_a", "name": "Silver Ring", "kind": "ring", "size": [1, 1], "weight": 0.1, "cost": 10, "currency": "gold" },
+          { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
+          {
+            "type": "character-creation",
+            "id": "standard",
+            "name": "Standard",
+            "method": "array",
+            "attributes": ["str"],
+            "array": [10]
+          },
+          {
+            "type": "action",
+            "id": "slash",
+            "name": "Slash",
+            "cost": { "action": 1 },
+            "target": "enemy",
+            "range": "1",
+            "always": [
+              { "op": "damage", "track": "hp", "amount": "10" }
+            ]
+          },
+          {
+            "type": "monster",
+            "id": "slime",
+            "name": "Slime",
+            "xp": 10,
+            "tracks": { "hp": 5 },
+            "actions": [{ "action": "slash" }]
+          },
+          {
+            "type": "combat",
+            "id": "arena",
+            "name": "Arena",
+            "initiative": "10",
+            "initiative_by": "creature",
+            "initiative_each": "combat",
+            "initiative_order": "highest-first",
+            "round_seconds": 6,
+            "budget": [{ "id": "action", "per_turn": 1 }],
+            "track": "hp",
+            "defeated": "self.hp <= 0",
+            "actions": [{ "action": "slash" }]
+          },
+          {
+            "type": "advancement",
+            "id": "standard",
+            "name": "Standard",
+            "kind": "experience",
+            "experience": "class"
+          }
+        ]
+        """);
+
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "eqedge-camp",
+          "kind": "campaign",
+          "version": "1.0.0",
+          "title": "Equip Edge Campaign",
+          "provenance": "Test.",
+          "requires": [
+            { "id": "eqedge-rules", "version": ">=1.0.0" },
+            { "id": "tiny-art", "version": ">=0.1.0" }
+          ],
+          "scripts": {
+            "files": ["scripts/eqedge.ts"]
+          }
+        }
+        """);
+        File.WriteAllText(Path.Combine(campDir, "defs.json"), """
+        [
+          {
+            "type": "campaign",
+            "id": "main",
+            "name": "EqEdge Campaign",
+            "start": { "area": "hall", "entry": "start" },
+            "party": { "min": 1, "max": 4 },
+            "starting_party": ["hero"],
+            "inventory": { "shared": true, "spaces": 4, "columns": 2 }
+          },
+          {
+            "type": "npc",
+            "id": "hero",
+            "character": {
+              "id": "hero",
+              "name": "Hero",
+              "race": "eqedge-rules:human",
+              "creation": "eqedge-rules:standard",
+              "levels": [{ "class": "eqedge-rules:fighter", "gain": 10 }],
+              "experience": 0,
+              "attributes": { "str": 12 },
+              "tracks": { "hp": { "current": 10, "max": 10 } },
+              "balances": { "gold": 0 },
+              "equipment": ["eqedge-rules:greatsword"],
+              "conditions": []
+            }
+          },
+          {
+            "type": "encounter",
+            "id": "slime_fight",
+            "name": "Slime Fight",
+            "monsters": [{ "monster": "eqedge-rules:slime", "count": "1" }]
+          },
+          {
+            "type": "area",
+            "id": "hall",
+            "name": "Hall",
+            "map": ["+--+", "|  |", "+--+"],
+            "entries": { "start": { "at": [0, 0], "facing": "north" } }
+          }
+        ]
+        """);
+        File.WriteAllText(Path.Combine(campDir, "scripts", "eqedge.ts"), """
+        command("try-ring-2", () => {
+          const ring = items_in("pack").find(c => c.id === "eqedge-rules:ring_a");
+          if (!ring) { say("missing-ring"); return; }
+          op({ op: "equip_item", member: "hero", place: ring.place, slot: "ring/2" });
+        });
+
+        command("try-swap-dagger", () => {
+          const dagger = items_in("pack").find(c => c.id === "eqedge-rules:dagger");
+          if (!dagger) { say("missing-dagger"); return; }
+          op({ op: "equip_item", member: "hero", place: dagger.place });
+        });
+
+        command("try-unequip-gs", () => {
+          const gs = items_in("equipment:Hero").find(c => c.id === "eqedge-rules:greatsword");
+          if (!gs) { say("missing-gs"); return; }
+          op({ op: "unequip_item", place: gs.place });
+        });
+
+        command("begin-fight", () => {
+          op({ op: "start_combat", encounter: "eqedge-camp:slime_fight" });
+        });
+        """);
+
+        foreach (string dir in new[] { rulesDir, campDir })
+        {
+            using StringWriter sw = new();
+            Assert.True(TalesCli.Run(["module", "validate", dir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 3))
+        {
+            DefaultCombatControl = RustyTales.Core.Combat.CombatControlMode.Manual,
+        };
+        runner.Begin(DeterministicRandom.Shared);
+
+        Character hero = runner.State.Party[0];
+        Pack pack = runner.Packs.PackOf(runner.State, hero);
+        Definition ringDef = rules.Find(DefinitionTypes.Item, "eqedge-rules:ring_a", out _)!;
+        Definition daggerDef = rules.Find(DefinitionTypes.Item, "eqedge-rules:dagger", out _)!;
+        // Put ring at cell 0 (A1) and 1x1 dagger at cell 1 (B1, right-most column of 2-column grid!).
+        pack.Put(0, ItemCopy.Default(ringDef));
+        pack.Put(1, ItemCopy.Default(daggerDef));
+
+        // R11991-1: Equipping into ring/2 while ring/1 is empty refuses without moving the ring.
+        IReadOnlyList<PlayFact> ring2Facts = runner.Execute("try-ring-2", DeterministicRandom.Shared);
+        Assert.Contains(ring2Facts, f => f is ScriptRefusedFact);
+        Assert.DoesNotContain(hero.Equipment.Copies, c => c.Item.Id == "ring_a");
+        Assert.Equal("ring_a", pack.CopyAt(0)?.Item.Id);
+
+        // R11991-2: Swapping 1x1 dagger at cell B1 (last column) with worn 2x1 greatsword refuses without corrupting pack or equipment.
+        IReadOnlyList<PlayFact> badSwapFacts = runner.Execute("try-swap-dagger", DeterministicRandom.Shared);
+        Assert.Contains(badSwapFacts, f => f is ScriptRefusedFact);
+        Assert.Equal("greatsword", Assert.Single(hero.Equipment.Copies).Item.Id);
+        Assert.Equal("dagger", pack.CopyAt(1)?.Item.Id);
+
+        // R11991-3: During an active turn-based combat, equip_item and unequip_item refuse so items cannot be duplicated on fight end.
+        IReadOnlyList<PlayFact> startFight = runner.Execute("begin-fight", DeterministicRandom.Shared);
+        Assert.DoesNotContain(startFight, f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
+        Assert.NotNull(runner.State.PendingCombat);
+
+        // Move dagger to cell 2 (A2, where 2x1 greatsword WOULD fit) just to prove combat gate itself blocks equip_item and unequip_item.
+        pack.RemoveAt(1);
+        pack.Put(2, ItemCopy.Default(daggerDef));
+        IReadOnlyList<PlayFact> combatEquip = runner.Execute("try-swap-dagger", DeterministicRandom.Shared);
+        Assert.Contains(combatEquip, f => f is ScriptRefusedFact);
+        IReadOnlyList<PlayFact> combatUnequip = runner.Execute("try-unequip-gs", DeterministicRandom.Shared);
+        Assert.Contains(combatUnequip, f => f is ScriptRefusedFact);
+        Assert.Equal("greatsword", Assert.Single(hero.Equipment.Copies).Item.Id);
+        Assert.Single(pack.Copies, c => c.Item.Id == "dagger");
+    }
 }

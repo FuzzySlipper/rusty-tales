@@ -1235,9 +1235,16 @@ public sealed class Equipment(CampaignRunner runner)
         }
 
         List<Definition> wornDefs = worn.Select(entry => entry.Item).ToList();
-        if (slot is not null && EquipmentSlots.Place(Rules, wornDefs)[placedIndex]?.Slot != slot)
+        SlotPlacement? resultingPlacement = EquipmentSlots.Place(Rules, wornDefs)[placedIndex];
+        if (slot is not null && resultingPlacement?.Slot != slot)
         {
             facts.Add(new RefusedFact($"{copy.DisplayName} would sit in {FreeSlot(wearer, item)?.Name ?? "another slot"}, the first that takes it with room."));
+            return;
+        }
+
+        if (slot is not null && to.Position >= 0 && resultingPlacement?.Position != to.Position)
+        {
+            facts.Add(new RefusedFact($"{copy.DisplayName} cannot be placed in {slot.Name}/{to.Position + 1} while an earlier {slot.Name} position is empty."));
             return;
         }
 
@@ -1252,6 +1259,30 @@ public sealed class Equipment(CampaignRunner runner)
         {
             facts.Add(new RefusedFact($"{occupant.DisplayName} can't take {copy.DisplayName}'s place: {swap}"));
             return;
+        }
+
+        // Before mutating either holder, verify a displaced worn item's grid footprint fits at the source pack cell (R11991-2).
+        if (from is CellPlace packCheck && occupant is not null)
+        {
+            int srcCell = packCheck.Cell!.Value;
+            (int occW, int occH) = PackRules.ItemSize(occupant.Item);
+            if (!packCheck.Pack.CanPlaceRect(
+                    srcCell,
+                    occW,
+                    occH,
+                    runner.Packs.Columns,
+                    runner.Packs.Spaces,
+                    ignoreOrigin: srcCell,
+                    out List<int> overlapping,
+                    out string? boundsReason)
+                || overlapping.Count > 0)
+            {
+                string why = boundsReason is not null
+                    ? $"{occupant.DisplayName} ({occW}x{occH}) does not fit at {packCheck.Label} cell {runner.Packs.FormatCell(srcCell)} ({boundsReason})."
+                    : $"{occupant.DisplayName} ({occW}x{occH}) would overlap another carried item at {packCheck.Label} cell {runner.Packs.FormatCell(srcCell)}.";
+                facts.Add(new RefusedFact(why));
+                return;
+            }
         }
 
         // Apply: the source gives up the item (and takes the occupant, if any), then the wearer wears the new list.
