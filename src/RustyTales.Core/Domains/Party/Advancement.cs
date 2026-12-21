@@ -789,6 +789,9 @@ public sealed class Advancement(CampaignRunner runner)
         bool? keepSpells = evt.Json.TryGetProperty("keep_spells", out JsonElement ks) ? ks.GetBoolean() : null;
         bool resetXp = !evt.Json.TryGetProperty("reset_xp", out JsonElement rx) || rx.GetBoolean();
         bool forceUnequip = evt.Json.TryGetProperty("force_unequip_cursed", out JsonElement fu) && fu.GetBoolean();
+        bool? unequipAllNonCursed = evt.Json.TryGetProperty("unequip_all_non_cursed", out JsonElement uanc) && uanc.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? uanc.GetBoolean()
+            : null;
         bool bypass = evt.Json.TryGetProperty("bypass_requirements", out JsonElement br) && br.GetBoolean();
         List<string>? features = null;
         if (evt.Json.TryGetProperty("features", out JsonElement featsEl) && featsEl.ValueKind == JsonValueKind.Array && featsEl.GetArrayLength() > 0)
@@ -807,7 +810,8 @@ public sealed class Advancement(CampaignRunner runner)
             KeepSpells: keepSpells,
             ResetExperience: resetXp,
             ForceUnequipCursed: forceUnequip,
-            Features: features);
+            Features: features,
+            UnequipAllNonCursed: unequipAllNonCursed);
 
         foreach (int index in members)
         {

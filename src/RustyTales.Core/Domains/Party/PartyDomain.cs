@@ -117,6 +117,7 @@ public sealed class PartyDomain : ITalesDomain
             new("keep_spells", new BooleanKind(), false, "Whether to retain known spells (defaults to advancement.reclass.keep_spells or true)."),
             new("reset_xp", new BooleanKind(), false, "Whether to reset experience to 0 (default true)."),
             new("force_unequip_cursed", new BooleanKind(), false, "If true, unequips forbidden cursed items instead of refusing (default false)."),
+            new("unequip_all_non_cursed", new BooleanKind(), false, "If true, unequips all non-cursed equipped items into the pack while leaving cursed items equipped (defaults to advancement.reclass.unequip_all_non_cursed or false)."),
             new("bypass_requirements", new BooleanKind(), false, "If true, skips race/attribute/reclass.when checks (hooks still run)."),
             new("features", new ListKind(new ReferenceKind("feature")), false, "Optional level-1 feature choices required by the target class."),
             EventTypes.Next,

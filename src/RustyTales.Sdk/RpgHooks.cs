@@ -486,7 +486,7 @@ public static class RpgHooks
             new("to_class", ExprType.Text, "Qualified ID (module:id) of the new class.", "class"),
             new("previous_level", ExprType.Number, "Character level before changing class."),
             new("previous_experience", ExprType.Number, "Character experience before changing class."),
-            new("unequipped", ExprType.Text, "Qualified item IDs unequipped into pack because the new class cannot wear them.", "item", List: true),
+            new("unequipped", ExprType.Text, "Qualified item IDs unequipped into pack during the class change (ineligible gear, or all non-cursed gear when unequip_all_non_cursed is enabled).", "item", List: true),
         ],
         raised =>
         [

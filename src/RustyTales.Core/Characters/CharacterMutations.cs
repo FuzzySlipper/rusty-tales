@@ -26,7 +26,8 @@ public sealed record ChangeClassOptions(
     bool ResetExperience = true,
     bool ForceUnequipCursed = false,
     int? AgeYears = null,
-    IReadOnlyList<string>? Features = null);
+    IReadOnlyList<string>? Features = null,
+    bool? UnequipAllNonCursed = null);
 
 /// <summary>
 /// Edition-neutral permanent structural mutations on characters and live combat
@@ -505,15 +506,37 @@ public static class CharacterMutations
             }
         }
 
-        // Check if any equipped item would be forbidden by the new class.
+        JsonElement reclassConfig = default;
+        bool hasReclassObj = rules.Advancement is Definition advCfg && advCfg.Json.TryGetProperty("reclass", out reclassConfig);
+        bool defaultUnequipAllNonCursed = hasReclassObj
+            && reclassConfig.TryGetProperty("unequip_all_non_cursed", out JsonElement uancEl)
+            && uancEl.ValueKind == JsonValueKind.True;
+        bool unequipAllNonCursed = options.UnequipAllNonCursed ?? defaultUnequipAllNonCursed;
+
+        // Collect items to unequip into the pack: either all non-cursed equipped gear (retaining cursed items)
+        // when unequip_all_non_cursed is enabled, or only items the new class cannot wear (default).
         Character probe = character.Copy();
         probe.Levels.Clear();
         probe.Levels.Add(new LevelTaken(newClass, 1, []));
         probe.LeftClasses.Clear();
-        List<int> forbiddenIndices = [];
+        List<int> unequipIndices = [];
         for (int index = 0; index < character.Equipment.Count; index++)
         {
             ItemCopy copy = character.Equipment.CopyAt(index);
+            if (unequipAllNonCursed)
+            {
+                if (!copy.Cursed)
+                {
+                    unequipIndices.Add(index);
+                }
+                else if (options.ForceUnequipCursed && CharacterRules.EquipmentProblem(rules, probe, copy) is not null)
+                {
+                    unequipIndices.Add(index);
+                }
+
+                continue;
+            }
+
             if (CharacterRules.EquipmentProblem(rules, probe, copy) is not null)
             {
                 if (copy.Cursed && !options.ForceUnequipCursed)
@@ -523,12 +546,10 @@ public static class CharacterMutations
                     return null;
                 }
 
-                forbiddenIndices.Add(index);
+                unequipIndices.Add(index);
             }
         }
 
-        JsonElement reclassConfig = default;
-        bool hasReclassObj = rules.Advancement is Definition advCfg && advCfg.Json.TryGetProperty("reclass", out reclassConfig);
         bool defaultKeepHp = !hasReclassObj || !reclassConfig.TryGetProperty("keep_hp", out JsonElement keepHpEl) || keepHpEl.GetBoolean();
         bool defaultKeepSpells = !hasReclassObj || !reclassConfig.TryGetProperty("keep_spells", out JsonElement keepSpellsEl) || keepSpellsEl.GetBoolean();
         bool keepHp = options.KeepHp ?? defaultKeepHp;
@@ -656,10 +677,10 @@ public static class CharacterMutations
 
         character.Age += ageAdded;
 
-        // Unequip forbidden items into shared or personal pack (overflowing past last cell so items are never lost).
+        // Unequip selected items into shared or personal pack (overflowing past last cell so items are never lost).
         List<Definition> unequipped = [];
         Pack destination = sharedPack ?? character.Pack;
-        foreach (int index in forbiddenIndices.OrderByDescending(i => i))
+        foreach (int index in unequipIndices.OrderByDescending(i => i))
         {
             ItemCopy copy = character.Equipment.CopyAt(index);
             character.Equipment.RemoveAt(index);

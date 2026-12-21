@@ -207,6 +207,7 @@ public static partial class DefinitionTypes
                 new("free", new BooleanKind(), false, "If true, characters may change class outside a training event via `change_class <member> <class>` with no trainer required."),
                 new("keep_hp", new BooleanKind(), false, "If true (the default), the character retains its current level-track maximum after resetting to level 1 in the new class."),
                 new("keep_spells", new BooleanKind(), false, "If true (the default), the character retains its previously learned spells after changing class."),
+                new("unequip_all_non_cursed", new BooleanKind(), false, "If true, changing class unequips every non-cursed equipped item into the pack while leaving cursed items equipped (instead of unequipping only items the new class cannot wear; default false)."),
                 new("age_years", Shared.SelfNumber, false, "Optional age increase in years applied on class change (for example \"1d4 + 3\")."),
                 new("cost", Shared.SelfNumber, false, "Optional currency cost for changing class; requires currency."),
                 new("currency", new ReferenceKind("currency"), false, "Currency charged for changing class; required with cost."),

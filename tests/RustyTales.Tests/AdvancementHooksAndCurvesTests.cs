@@ -1339,4 +1339,238 @@ public sealed class AdvancementHooksAndCurvesTests
         Assert.Equal(18m, eval.KnownTrackMax(reloadedHero.ToCreature(), rules.Tracks["hp"]));
         Assert.Equal(13m, reloadedHero.Tracks["hp"].Current);
     }
+
+    [Fact]
+    public void ChangeClass_UnequipAllNonCursed_MovesAllNonCursedToPack_KeepsCursed_And_LoadsFromSave()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+        string rulesDir = Path.Combine(scratch.Root, "uanc-rules");
+        string campDir = Path.Combine(scratch.Root, "uanc-camp");
+        Directory.CreateDirectory(rulesDir);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "uanc-rules",
+          "kind": "ruleset",
+          "version": "1.0.0",
+          "title": "Unequip All Non-Cursed Rules",
+          "requires": [],
+          "provenance": "Test."
+        }
+        """);
+        File.WriteAllText(Path.Combine(rulesDir, "defs.json"), """
+        [
+          { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 20, "default": 10 },
+          { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true, "min": 0 },
+          { "type": "currency", "id": "gold", "name": "Gold" },
+          { "type": "race", "id": "human", "name": "Human" },
+          { "type": "slot", "id": "body", "name": "Body", "kinds": ["armour"], "count": 1 },
+          { "type": "slot", "id": "back", "name": "Back", "kinds": ["cloak"], "count": 1 },
+          { "type": "slot", "id": "head", "name": "Head", "kinds": ["helm"], "count": 1 },
+          { "type": "item", "id": "plate", "name": "Plate Mail", "kind": "armour", "weight": 20, "cost": 50, "currency": "gold" },
+          { "type": "item", "id": "cloak", "name": "Travel Cloak", "kind": "cloak", "level": 1, "weight": 2, "cost": 10, "currency": "gold" },
+          { "type": "item", "id": "cursed_helm", "name": "Cursed Helm", "kind": "helm", "cursed": true, "weight": 4, "cost": 30, "currency": "gold" },
+          {
+            "type": "class",
+            "id": "warrior",
+            "name": "Warrior",
+            "levels": [{ "xp": 0, "hp": "10" }, { "xp": 100, "hp": "8" }]
+          },
+          {
+            "type": "class",
+            "id": "mage",
+            "name": "Mage",
+            "equipment": "item.kind == 'cloak'",
+            "levels": [{ "xp": 0, "hp": "6" }, { "xp": 100, "hp": "4" }]
+          },
+          {
+            "type": "character-creation",
+            "id": "standard",
+            "name": "Standard",
+            "method": "array",
+            "attributes": ["str"],
+            "array": [10]
+          },
+          {
+            "type": "advancement",
+            "id": "standard",
+            "name": "Standard",
+            "kind": "experience",
+            "experience": "class",
+            "reclass": {
+              "free": true,
+              "keep_hp": true,
+              "keep_spells": true
+            }
+          }
+        ]
+        """);
+
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "uanc-camp",
+          "kind": "campaign",
+          "version": "1.0.0",
+          "title": "Unequip All Non-Cursed Campaign",
+          "provenance": "Test.",
+          "requires": [
+            { "id": "uanc-rules", "version": ">=1.0.0" },
+            { "id": "tiny-art", "version": ">=0.1.0" }
+          ],
+          "scripts": {
+            "files": ["scripts/uanc.ts"],
+            "state": {
+              "last_unequipped": ""
+            }
+          }
+        }
+        """);
+        File.WriteAllText(Path.Combine(campDir, "defs.json"), """
+        [
+          {
+            "type": "campaign",
+            "id": "main",
+            "name": "UANC Campaign",
+            "start": { "area": "hall", "entry": "start" },
+            "party": { "min": 1, "max": 4 },
+            "starting_party": ["default_hero", "w7_hero"]
+          },
+          {
+            "type": "npc",
+            "id": "default_hero",
+            "character": {
+              "id": "default_hero",
+              "name": "DefaultHero",
+              "race": "uanc-rules:human",
+              "creation": "uanc-rules:standard",
+              "levels": [{ "class": "uanc-rules:warrior", "gain": 10 }],
+              "experience": 50,
+              "attributes": { "str": 12 },
+              "tracks": { "hp": { "current": 10, "max": 10 } },
+              "balances": { "gold": 0 },
+              "equipment": [
+                "uanc-rules:plate",
+                { "item": "uanc-rules:cloak", "level": 3 }
+              ],
+              "conditions": []
+            }
+          },
+          {
+            "type": "npc",
+            "id": "w7_hero",
+            "character": {
+              "id": "w7_hero",
+              "name": "W7Hero",
+              "race": "uanc-rules:human",
+              "creation": "uanc-rules:standard",
+              "levels": [{ "class": "uanc-rules:warrior", "gain": 10 }],
+              "experience": 50,
+              "attributes": { "str": 12 },
+              "tracks": { "hp": { "current": 10, "max": 10 } },
+              "balances": { "gold": 0 },
+              "equipment": [
+                "uanc-rules:plate",
+                { "item": "uanc-rules:cloak", "level": 4 },
+                { "item": "uanc-rules:cursed_helm", "cursed": true }
+              ],
+              "conditions": []
+            }
+          },
+          {
+            "type": "area",
+            "id": "hall",
+            "name": "Hall",
+            "map": ["+--+", "|  |", "+--+"],
+            "entries": { "start": { "at": [0, 0], "facing": "north" } }
+          }
+        ]
+        """);
+        File.WriteAllText(Path.Combine(campDir, "scripts", "uanc.ts"), """
+        on("advancement.class_changed", (e) => {
+          set("last_unequipped", e.unequipped.join(","));
+        });
+
+        command("reclass-default", () => {
+          op({ op: "change_class", member: "default_hero", class: "uanc-rules:mage" });
+        });
+
+        command("reclass-w7-default-fail", () => {
+          op({ op: "change_class", member: "w7_hero", class: "uanc-rules:mage" });
+        });
+
+        command("reclass-w7-clean", () => {
+          op({ op: "change_class", member: "w7_hero", class: "uanc-rules:mage", unequip_all_non_cursed: true });
+        });
+
+        command("show-unequipped", (_args, s) => {
+          say(s.last_unequipped);
+        });
+        """);
+
+        foreach (string dir in new[] { rulesDir, campDir })
+        {
+            using StringWriter sw = new();
+            Assert.True(TalesCli.Run(["module", "validate", dir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        // Verify schema and generated typings document `unequip_all_non_cursed`.
+        string dts = File.ReadAllText(Path.Combine(campDir, "scripts", "out", "tales.d.ts"));
+        Assert.Contains("unequip_all_non_cursed", dts, StringComparison.Ordinal);
+
+        using (StringWriter advSchema = new())
+        {
+            Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "advancement"], advSchema, RepoRoot, TalesDomains.Default));
+            Assert.Contains("unequip_all_non_cursed", advSchema.ToString(), StringComparison.Ordinal);
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 9));
+        runner.Begin(DeterministicRandom.Shared);
+
+        Character defaultHero = runner.State.Party[0];
+        Character w7Hero = runner.State.Party[1];
+
+        // 1) Default behavior without `unequip_all_non_cursed`: forbidden plate is unequipped, allowed cloak stays equipped.
+        IReadOnlyList<PlayFact> defFacts = runner.Execute("reclass-default", DeterministicRandom.Shared);
+        Assert.DoesNotContain(defFacts, f => f is RefusedFact || f.Kind is "script_failed" or "script_refused");
+        Assert.Equal("mage", defaultHero.Class?.Id);
+        Assert.Equal(["cloak"], defaultHero.Equipment.Copies.Select(c => c.Item.Id).ToArray());
+        Assert.Contains(runner.Packs.PackOf(runner.State, defaultHero).Copies, c => c.Item.Id == "plate");
+        Assert.Equal("uanc-rules:plate", string.Join("", runner.Execute("show-unequipped", DeterministicRandom.Shared).Select(f => f.Describe())));
+
+        // 2) Default behavior on w7_hero refuses because cursed_helm is forbidden by mage.
+        IReadOnlyList<PlayFact> defFail = runner.Execute("reclass-w7-default-fail", DeterministicRandom.Shared);
+        Assert.Contains(defFail, f => f.Kind == "script_refused");
+        Assert.Equal("warrior", w7Hero.Class?.Id);
+
+        // 3) With `unequip_all_non_cursed: true`: BOTH plate (forbidden) and cloak (allowed, level 4) move to pack,
+        //    cursed_helm remains equipped, and the saved campaign reloads cleanly!
+        IReadOnlyList<PlayFact> cleanFacts = runner.Execute("reclass-w7-clean", DeterministicRandom.Shared);
+        Assert.DoesNotContain(cleanFacts, f => f is RefusedFact || f.Kind is "script_failed" or "script_refused");
+        Assert.Equal("mage", w7Hero.Class?.Id);
+        Assert.Equal(["cursed_helm"], w7Hero.Equipment.Copies.Select(c => c.Item.Id).ToArray());
+        Assert.True(w7Hero.Equipment.Copies.Single().Cursed);
+        Pack w7Pack = runner.Packs.PackOf(runner.State, w7Hero);
+        Assert.Contains(w7Pack.Copies, c => c.Item.Id == "cloak" && c.Level == 4);
+        Assert.Equal("uanc-rules:plate,uanc-rules:cloak", string.Join("", runner.Execute("show-unequipped", DeterministicRandom.Shared).Select(f => f.Describe())));
+
+        string savedJson = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> loadProblems = [];
+        CampaignState? reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "uanc-save.json", set, loadProblems);
+        Assert.NotNull(reloaded);
+        Assert.Empty(loadProblems);
+        Character reloadedW7 = reloaded!.Party[1];
+        Assert.Equal("mage", reloadedW7.Class?.Id);
+        Assert.Equal(["cursed_helm"], reloadedW7.Equipment.Copies.Select(c => c.Item.Id).ToArray());
+        Assert.True(reloadedW7.Equipment.Copies.Single().Cursed);
+    }
 }
