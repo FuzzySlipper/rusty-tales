@@ -122,15 +122,19 @@ public sealed class TacticalFigures : IDisposable
     /// </summary>
     public PartyMove? Party { get; private set; }
 
+    /// <summary>Last world-space origin where a timed-action phase FX beat started, for presentation tests (#12001).</summary>
+    internal Vector3? LastPhaseFxAnchor { get; private set; }
+
     /// <summary>
     /// Takes in the area's tactics bodies (every one but the party's, which the
     /// camera is) and <paramref name="news"/>, the facts play reported since the
     /// last call. <paramref name="groundAt"/> is the ground's height under a
     /// scene point; <paramref name="eye"/> and <paramref name="look"/> place the
-    /// party's own phase FX ahead of the camera. Then <see cref="Emit"/> draws
+    /// party's own phase FX ahead of the camera, or <paramref name="partySocketAnchor"/>
+    /// resolves an authored socket directly on the posed first-person rig (#12001). Then <see cref="Emit"/> draws
     /// them, and <see cref="StartTweens"/> runs after the scene is published.
     /// </summary>
-    public void Show(AreaScene scene, IReadOnlyList<PlayFact> news, Func<float, float, float> groundAt, Vector3 eye, Vector3 look)
+    public void Show(AreaScene scene, IReadOnlyList<PlayFact> news, Func<float, float, float> groundAt, Vector3 eye, Vector3 look, Func<string?, Vector3>? partySocketAnchor = null)
     {
         Party = null;
         GameAreaContext ctx = scene.Game();
@@ -413,7 +417,7 @@ public sealed class TacticalFigures : IDisposable
                     drawn.MotionKey = null;
                     break;
                 case ActionPhaseFact phase when phase.Area == areaId:
-                    StartPhase(scene, phase, nowMs, eye, look);
+                    StartPhase(scene, phase, nowMs, eye, look, partySocketAnchor);
                     break;
                 case ActionInterruptedFact interrupted when interrupted.Area == areaId:
                     CancelAction(interrupted.Body, interrupted.Actor);
@@ -1170,7 +1174,7 @@ public sealed class TacticalFigures : IDisposable
         || string.Equals(condition.Id, key, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>An action enters a phase: the actor's figure plays the phase's clip over it, and the action's cue beat for the phase plays.</summary>
-    private void StartPhase(AreaScene scene, ActionPhaseFact phase, long nowMs, Vector3 eye, Vector3 look)
+    private void StartPhase(AreaScene scene, ActionPhaseFact phase, long nowMs, Vector3 eye, Vector3 look, Func<string?, Vector3>? partySocketAnchor)
     {
         float seconds = phase.DurationMs / 1000f;
         float elapsed = Elapsed(nowMs, phase.StartMs);
@@ -1205,9 +1209,13 @@ public sealed class TacticalFigures : IDisposable
             string? socket = beat.TryGetProperty("socket", out JsonElement socketEl) ? socketEl.GetString() : null;
             Vector3 anchor = drawn is not null
                 ? drawn.Figure.Anchor(socket)
-                : eye + (look * 0.55f) - new Vector3(0f, 0.25f, 0f);
+                : partySocketAnchor is not null && !string.IsNullOrEmpty(socket)
+                    ? partySocketAnchor(socket)
+                    : eye + (look * 0.55f) - new Vector3(0f, 0.25f, 0f);
             float decal = beat.TryGetProperty("decal_duration", out JsonElement decalEl) ? (float)decalEl.GetDouble() : 6f;
-            CombatChoreography.PlayedFx played = _fx.Play(rules, ctx.Set, fx, anchor + (facing * forward), MathF.Max(seconds, PhaseFxSeconds), decal);
+            Vector3 fxOrigin = anchor + (facing * forward);
+            LastPhaseFxAnchor = fxOrigin;
+            CombatChoreography.PlayedFx played = _fx.Play(rules, ctx.Set, fx, fxOrigin, MathF.Max(seconds, PhaseFxSeconds), decal);
             (string, string) key = (phase.Body, phase.Actor);
             if (!_actorFx.TryGetValue(key, out List<CombatChoreography.PlayedFx>? list))
             {

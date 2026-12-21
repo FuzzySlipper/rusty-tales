@@ -7,7 +7,7 @@ namespace RustyTales.Presentation.Scene;
 /// object, and the joints of animated figures that held objects ride on.
 /// Renderers add to it; the scene publishes it once per step.
 /// </summary>
-public sealed class SceneFacts(List<AppearanceFact> appearances, List<MeshJointAttachment> jointAttachments)
+public sealed class SceneFacts(List<AppearanceFact> appearances, List<MeshJointAttachment> jointAttachments, RenderLayer layer = RenderLayer.Scene)
 {
     public SceneFacts()
         : this([], [])
@@ -17,4 +17,7 @@ public sealed class SceneFacts(List<AppearanceFact> appearances, List<MeshJointA
     public List<AppearanceFact> Appearances { get; } = appearances;
 
     public List<MeshJointAttachment> JointAttachments { get; } = jointAttachments;
+
+    /// <summary>Presentation layer for figures and attachments emitted into this view (<see cref="RenderLayer.Scene"/> or <see cref="RenderLayer.Viewmodel"/>).</summary>
+    public RenderLayer Layer { get; } = layer;
 }

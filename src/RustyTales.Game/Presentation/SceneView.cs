@@ -139,6 +139,18 @@ internal sealed class SceneView : IDisposable
     /// <summary>Exposes the current FPS body locomotion state ("idle", "walk", or null during timed actions) for tests (#12001).</summary>
     internal string? FpsBodyStanding => _fpsBodyStanding;
 
+    /// <summary>Exposes the party leader's socket attachments for presentation tests (#12001).</summary>
+    internal SocketAttachments PartyLeaderAttachments => _partyLeaderAttachments;
+
+    /// <summary>Exposes the last published appearance facts for presentation tests (#12001).</summary>
+    internal IReadOnlyList<AppearanceFact> PublishedAppearances => _published;
+
+    /// <summary>Exposes the last published joint attachments for presentation tests (#12001).</summary>
+    internal IReadOnlyList<MeshJointAttachment> PublishedJointAttachments => _publishedAttachments;
+
+    /// <summary>Exposes the last world-space phase FX origin played by tactical cues, for tests (#12001).</summary>
+    internal Vector3? LastTacticalPhaseFxAnchor => _tactical.LastPhaseFxAnchor;
+
     private float _realtimeShakeRemaining;
     private float _realtimeShakeDuration;
     // Peak shake in world units: a tactics hit's impulse is scaled to it, a script's camera_cue gives it directly.
@@ -217,6 +229,7 @@ internal sealed class SceneView : IDisposable
     private Vector3 _lastFpsBodyPos;
     private bool _hasLastFpsBodyPos;
     private float _fpsBodyWalkHold;
+    private float _fpsBodyActionRemaining;
     private float _fpsBodyEyeHeight;
     private Vector3 _fpsBodyOffset;
     private Vector3 _lastFpsCameraEye;
@@ -616,11 +629,58 @@ internal sealed class SceneView : IDisposable
                 ShowInteractables(rules, session.Set, runner, state.Area, scene, dark, isOverhead);
                 ShowActors(rules, session.Set, runner, state, scene, dark, lighting, focusX, focusY);
 
+                WorldPose? continuousPose = ContinuousWorldDomain.ActivePose(state);
+                _activeFieldOfView = session.FieldOfViewOverride is double fovOverride
+                    ? Math.Clamp(fovOverride, 30.0, 130.0)
+                    : ContinuousAreaConfig.ResolveFov(state.Area, state.Campaign);
+
+                // In continuous first-person areas, set up the live camera and FPS rigged body BEFORE TacticalFigures.Show
+                // so timed player action phase FX resolve authored sockets (e.g. hand_r) on the current pitched rig (#12001).
+                Vector3 tacticalEye;
+                Vector3 tacticalLook;
+                Func<string?, Vector3>? partySocketAnchor = null;
+                if (!isOverhead && continuousPose is WorldPose cPosePre)
+                {
+                    _eyeOverGround = null;
+                    float eyeHeight = (float)ContinuousAreaConfig.Read(state.Area).EyeHeight;
+                    Vector3 continuousEye = new((float)cPosePre.Point.X, (float)(cPosePre.Point.Z + eyeHeight), (float)cPosePre.Point.Y);
+                    double glideSeconds = string.Equals(session.EffectiveMovementMode, "step", StringComparison.OrdinalIgnoreCase)
+                        ? 0.16
+                        : 0.0;
+                    SetContinuousCamera(state.Area.QualifiedId, continuousEye, cPosePre.Yaw, cPosePre.Pitch, glideSeconds);
+                    if (ContinuousAreaConfig.UseRiggedFpsViewmodel(state.Area, state.Campaign)
+                        && ShowFpsBody(rules, session.Set, runner, state, news, cPosePre, eyeHeight))
+                    {
+                        _showingFpsBody = true;
+                        _formationView.Clear();
+                    }
+                    else
+                    {
+                        _showingFpsBody = false;
+                        RetirePartyLeader();
+                        (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
+                        _formationView.Sync(GameAreaScene.Create(rules, session.Set, runner, state.Area, AreaViewMode.FirstPerson, dark, lighting), news, eyeHeight, fpEye, fpYaw, Gliding);
+                    }
+
+                    (Vector3 liveEye, double liveYaw, double livePitch) = CurrentFirstPersonCamera();
+                    Quaternion camRot = CameraRotation(liveYaw, livePitch);
+                    tacticalEye = liveEye;
+                    tacticalLook = Vector3.Transform(-Vector3.UnitZ, camRot);
+                    if (_showingFpsBody && _partyLeader is IFigure fpsFig)
+                    {
+                        Transform camWorld = new(liveEye, camRot, Vector3.One);
+                        partySocketAnchor = socket => ResolveViewmodelSocketInWorld(fpsFig, socket, camWorld);
+                    }
+                }
+                else
+                {
+                    float facingRadians = (int)state.Facing * MathF.PI / 2f;
+                    tacticalLook = new Vector3(MathF.Sin(facingRadians), 0f, -MathF.Cos(facingRadians));
+                    tacticalEye = new Vector3(state.X + 0.5f, Floor(state.X, state.Y) + layout.EyeHeight, state.Y + 0.5f);
+                }
+
                 // The party's own timed move (a real-time area's step, turn or push) carries the camera over its length.
-                float facingRadians = (int)state.Facing * MathF.PI / 2f;
-                Vector3 ahead = new(MathF.Sin(facingRadians), 0f, -MathF.Cos(facingRadians));
-                Vector3 eye = new(state.X + 0.5f, Floor(state.X, state.Y) + layout.EyeHeight, state.Y + 0.5f);
-                _tactical.Show(areaScene, news, GroundUnder, eye, ahead);
+                _tactical.Show(areaScene, news, GroundUnder, tacticalEye, tacticalLook, partySocketAnchor);
                 if (_tactical.ConsumeCameraImpulse(out float rtShake, out float rtKick))
                 {
                     TriggerRealtimeCameraImpulse(rtShake, rtKick);
@@ -630,16 +690,13 @@ internal sealed class SceneView : IDisposable
                 {
                     ShakeCamera((float)cue.Strength, (float)cue.DurationSec);
                 }
+
                 TacticalFigures.PartyMove? party = _tactical.Party;
                 bool remoteInArea = state.Features.RemoteView is RemoteViewState remoteEye
                     && string.Equals(remoteEye.AreaId, state.Area.QualifiedId, StringComparison.Ordinal);
                 int partyX = remoteInArea ? state.Features.RemoteView!.X : (party?.X ?? state.X);
                 int partyY = remoteInArea ? state.Features.RemoteView!.Y : (party?.Y ?? state.Y);
                 Facing partyFacing = remoteInArea ? state.Features.RemoteView!.Facing : (party?.Facing ?? state.Facing);
-                WorldPose? continuousPose = ContinuousWorldDomain.ActivePose(state);
-                _activeFieldOfView = session.FieldOfViewOverride is double fovOverride
-                    ? Math.Clamp(fovOverride, 30.0, 130.0)
-                    : ContinuousAreaConfig.ResolveFov(state.Area, state.Campaign);
                 if (isOverhead)
                 {
                     _eyeOverGround = null;
@@ -662,30 +719,7 @@ internal sealed class SceneView : IDisposable
                     _showingFpsBody = false;
                     ShowPartyLeader(rules, session.Set, runner, state, facts, jointAttachments);
                 }
-                else if (continuousPose is WorldPose cPose)
-                {
-                    _eyeOverGround = null;
-                    float eyeHeight = (float)ContinuousAreaConfig.Read(state.Area).EyeHeight;
-                    Vector3 continuousEye = new((float)cPose.Point.X, (float)(cPose.Point.Z + eyeHeight), (float)cPose.Point.Y);
-                    double glideSeconds = string.Equals(session.EffectiveMovementMode, "step", StringComparison.OrdinalIgnoreCase)
-                        ? 0.16
-                        : 0.0;
-                    SetContinuousCamera(state.Area.QualifiedId, continuousEye, cPose.Yaw, cPose.Pitch, glideSeconds);
-                    if (ContinuousAreaConfig.UseRiggedFpsViewmodel(state.Area, state.Campaign)
-                        && ShowFpsBody(rules, session.Set, runner, state, news, cPose, eyeHeight))
-                    {
-                        _showingFpsBody = true;
-                        _formationView.Clear();
-                    }
-                    else
-                    {
-                        _showingFpsBody = false;
-                        RetirePartyLeader();
-                        (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
-                        _formationView.Sync(GameAreaScene.Create(rules, session.Set, runner, state.Area, AreaViewMode.FirstPerson, dark, lighting), news, eyeHeight, fpEye, fpYaw, Gliding);
-                    }
-                }
-                else
+                else if (continuousPose is null)
                 {
                     _showingFpsBody = false;
                     RetirePartyLeader();
@@ -760,8 +794,9 @@ internal sealed class SceneView : IDisposable
                     _formationView.Emit(scene);
                     if (_showingFpsBody && _partyLeader is IFigure fpsLeaderFig)
                     {
-                        fpsLeaderFig.Emit(true, scene);
-                        _partyLeaderAttachments.EmitFacts(fpsLeaderFig, true, true, scene);
+                        SceneFacts viewmodelScene = new(facts, jointAttachments, RenderLayer.Viewmodel);
+                        fpsLeaderFig.Emit(true, viewmodelScene);
+                        _partyLeaderAttachments.EmitFacts(fpsLeaderFig, true, true, viewmodelScene, CurrentFirstPersonCameraTransform());
                     }
                 }
             }
@@ -945,6 +980,11 @@ internal sealed class SceneView : IDisposable
             }
             else if (_showingFpsBody && _partyLeader is IFigure fpsLeader)
             {
+                if (_fpsBodyActionRemaining > 0f)
+                {
+                    _fpsBodyActionRemaining = MathF.Max(0f, _fpsBodyActionRemaining - (float)_admittedSeconds);
+                }
+
                 if (_fpsBodyWalkHold > 0f)
                 {
                     _fpsBodyWalkHold = MathF.Max(0f, _fpsBodyWalkHold - (float)_admittedSeconds);
@@ -965,7 +1005,6 @@ internal sealed class SceneView : IDisposable
                         || Math.Abs(livePitch - _lastFpsCameraPitch) > 1e-5;
                     if (cameraChanged)
                     {
-                        fpsLeader.Place(ComputeFpsBodyPose(liveEye, liveYaw, livePitch, _fpsBodyEyeHeight, _fpsBodyOffset));
                         _lastFpsCameraEye = liveEye;
                         _lastFpsCameraYaw = liveYaw;
                         _lastFpsCameraPitch = livePitch;
@@ -1029,7 +1068,8 @@ internal sealed class SceneView : IDisposable
                 changed |= _prefabs.Tick(_frames, _admittedSeconds);
                 if (_showingOverhead || _showingFpsBody)
                 {
-                    changed |= _partyLeaderAttachments.Tick(_frames, _admittedSeconds, _partyLeader, visible: true);
+                    Transform? worldFrame = _showingFpsBody ? CurrentFirstPersonCameraTransform() : null;
+                    changed |= _partyLeaderAttachments.Tick(_frames, _admittedSeconds, _partyLeader, visible: true, worldFrame: worldFrame);
                 }
             }
         }
@@ -1053,8 +1093,9 @@ internal sealed class SceneView : IDisposable
             _formationView.Emit(tail);
             if (_showingFpsBody && !_showingPaperdoll && _partyLeader is IFigure fpsLeaderFig)
             {
-                fpsLeaderFig.Emit(true, tail);
-                _partyLeaderAttachments.EmitFacts(fpsLeaderFig, true, true, tail);
+                SceneFacts viewmodelTail = new(facts, jointAttachments, RenderLayer.Viewmodel);
+                fpsLeaderFig.Emit(true, viewmodelTail);
+                _partyLeaderAttachments.EmitFacts(fpsLeaderFig, true, true, viewmodelTail, CurrentFirstPersonCameraTransform());
             }
 
             PublishScene(facts, jointAttachments);
@@ -1347,6 +1388,38 @@ internal sealed class SceneView : IDisposable
         return (finalEye, yaw, finalPitch);
     }
 
+    /// <summary>Camera-to-world rotation quaternion for compass <paramref name="yawDegrees"/> and upward-positive <paramref name="pitchDegrees"/> (#12001).</summary>
+    internal static Quaternion CameraRotation(double yawDegrees, double pitchDegrees)
+    {
+        float yawRad = (float)(yawDegrees * (Math.PI / 180.0));
+        float pitchRad = (float)(pitchDegrees * (Math.PI / 180.0));
+        return Quaternion.Normalize(
+            Quaternion.CreateFromAxisAngle(Vector3.UnitY, -yawRad)
+            * Quaternion.CreateFromAxisAngle(Vector3.UnitX, pitchRad));
+    }
+
+    /// <summary>Current live world-space camera transform for lifting viewmodel sockets/lights into world space (#12001).</summary>
+    private Transform CurrentFirstPersonCameraTransform()
+    {
+        (Vector3 liveEye, double liveYaw, double livePitch) = CurrentFirstPersonCamera();
+        return new Transform(liveEye, CameraRotation(liveYaw, livePitch), Vector3.One);
+    }
+
+    /// <summary>Resolves a socket on a camera-local viewmodel figure into world space using the live camera transform (#12001).</summary>
+    private static Vector3 ResolveViewmodelSocketInWorld(IFigure viewmodelFigure, string? socket, Transform cameraWorld)
+    {
+        Vector3 cameraLocal = viewmodelFigure.Anchor(socket);
+        return cameraWorld.Translation + Vector3.Transform(cameraLocal, cameraWorld.Rotation);
+    }
+
+    /// <summary>
+    /// Computes the camera-local <see cref="FigurePose"/> for a first-person rigged body drawn on
+    /// <see cref="RenderLayer.Viewmodel"/>, keeping the rig and held weapon locked to the presented
+    /// camera frame across every yaw, pitch, glide, and kick (#12001).
+    /// </summary>
+    internal static FigurePose ComputeFpsViewmodelPose(float eyeHeight, Vector3 fpsOffset) =>
+        ComputeFpsBodyPose(Vector3.Zero, 0.0, 0.0, eyeHeight, fpsOffset);
+
     /// <summary>
     /// Computes the camera-driven 3D <see cref="FigurePose"/> for a first-person rigged body,
     /// pivoting rigidly around <paramref name="eye"/> so the held weapon and arms stay locked to
@@ -1359,11 +1432,7 @@ internal sealed class SceneView : IDisposable
         float eyeHeight,
         Vector3 fpsOffset)
     {
-        float yawRad = (float)(yawDegrees * (Math.PI / 180.0));
-        float pitchRad = (float)(pitchDegrees * (Math.PI / 180.0));
-        Quaternion camRot = Quaternion.Normalize(
-            Quaternion.CreateFromAxisAngle(Vector3.UnitY, -yawRad)
-            * Quaternion.CreateFromAxisAngle(Vector3.UnitX, pitchRad));
+        Quaternion camRot = CameraRotation(yawDegrees, pitchDegrees);
         Quaternion figureOrient = Quaternion.Normalize(
             camRot * Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI));
         // Camera-local coordinates: +X right, +Y up, -Z forward; fpsOffset is authored as (right, up, forward).
@@ -1750,12 +1819,14 @@ internal sealed class SceneView : IDisposable
                     : phase.Phase;
                 float dur = MathF.Max(0.08f, phase.DurationMs / 1000f);
                 _partyLeader.PlayTimed(clip, dur, 0f);
+                _fpsBodyActionRemaining = dur;
                 _fpsBodyStanding = null;
                 startedActionClip = true;
             }
             else if ((fact is ActionDoneFact done && done.Area == state.Area.QualifiedId && done.Body == partyBodyId)
                 || (fact is ActionInterruptedFact interrupted && interrupted.Area == state.Area.QualifiedId && interrupted.Body == partyBodyId))
             {
+                _fpsBodyActionRemaining = 0f;
                 string idleClip = _partyLeader.HasAnimation("fps_idle") ? "fps_idle" : "idle";
                 _partyLeader.Play(idleClip, loop: true);
                 _fpsBodyStanding = "idle";
@@ -1764,34 +1835,66 @@ internal sealed class SceneView : IDisposable
 
         if (!startedActionClip)
         {
-            if (moved)
+            // Keep an in-progress timed action clip playing across look-only republishes until its phase/action ends (#12001).
+            bool actionActive = _fpsBodyActionRemaining > 0f || HasActivePartyAction(state, partyBodyId);
+            if (!actionActive)
             {
-                _fpsBodyWalkHold = 0.22f;
-                if (_fpsBodyStanding != "walk")
+                if (moved)
                 {
-                    string walkClip = _partyLeader.HasAnimation("fps_walk") ? "fps_walk"
-                        : _partyLeader.HasAnimation("walk") ? "walk"
-                        : "idle";
-                    _partyLeader.Play(walkClip, loop: true);
-                    _fpsBodyStanding = "walk";
+                    _fpsBodyWalkHold = 0.22f;
+                    if (_fpsBodyStanding != "walk")
+                    {
+                        string walkClip = _partyLeader.HasAnimation("fps_walk") ? "fps_walk"
+                            : _partyLeader.HasAnimation("walk") ? "walk"
+                            : "idle";
+                        _partyLeader.Play(walkClip, loop: true);
+                        _fpsBodyStanding = "walk";
+                    }
                 }
-            }
-            else if (_fpsBodyStanding is null && _fpsBodyWalkHold <= 0f)
-            {
-                string idleClip = _partyLeader.HasAnimation("fps_idle") ? "fps_idle" : "idle";
-                _partyLeader.Play(idleClip, loop: true);
-                _fpsBodyStanding = "idle";
+                else if (_fpsBodyStanding is null && _fpsBodyWalkHold <= 0f)
+                {
+                    string idleClip = _partyLeader.HasAnimation("fps_idle") ? "fps_idle" : "idle";
+                    _partyLeader.Play(idleClip, loop: true);
+                    _fpsBodyStanding = "idle";
+                }
             }
         }
 
         _partyLeaderAttachments.Sync(rules, set, dress.MountedAttachments);
+        // Place the headless FPS rig in camera-local viewmodel space (RenderLayer.Viewmodel) so the Engine
+        // always draws the rig and held weapon on the exact presented interpolated camera frame (#12001).
+        _partyLeader.Place(ComputeFpsViewmodelPose(eyeHeight, fpsOffset));
         (Vector3 liveEye, double liveYaw, double livePitch) = CurrentFirstPersonCamera();
-        _partyLeader.Place(ComputeFpsBodyPose(liveEye, liveYaw, livePitch, eyeHeight, fpsOffset));
         _lastFpsCameraEye = liveEye;
         _lastFpsCameraYaw = liveYaw;
         _lastFpsCameraPitch = livePitch;
         _hasLastFpsCamera = true;
         return true;
+    }
+
+    private static bool HasActivePartyAction(CampaignState state, string? partyBodyId)
+    {
+        if (partyBodyId is null)
+        {
+            return false;
+        }
+
+        TacticsState tactics = TacticsDomain.StateOf(state.Domains);
+        if (!tactics.Areas.TryGetValue(state.Area.QualifiedId, out SortedDictionary<string, TacticalBody>? bodies)
+            || !bodies.TryGetValue(partyBodyId, out TacticalBody? partyBody))
+        {
+            return false;
+        }
+
+        int leaderIdx = TacticsDomain.ActiveLeaderIndex(state);
+        if (leaderIdx >= 0 && leaderIdx < state.Party.Count
+            && partyBody.Actors.TryGetValue(state.Party[leaderIdx].Name, out ActorState? leaderActor)
+            && leaderActor.Action is not null)
+        {
+            return true;
+        }
+
+        return partyBody.Actors.Values.Any(a => a.Action is not null);
     }
 
     private void SyncAreaRagdolls(CampaignRunner runner)
@@ -1836,6 +1939,7 @@ internal sealed class SceneView : IDisposable
         _fpsBodyStanding = null;
         _hasLastFpsBodyPos = false;
         _fpsBodyWalkHold = 0f;
+        _fpsBodyActionRemaining = 0f;
         _hasLastFpsCamera = false;
     }
 

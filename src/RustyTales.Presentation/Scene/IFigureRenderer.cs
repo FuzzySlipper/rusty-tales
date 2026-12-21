@@ -73,6 +73,12 @@ public readonly record struct FigurePose(Vector3 Ground, float Yaw, bool FaceRig
         return new Transform(at, turn, new Vector3(scale));
     }
 
+    /// <summary>Composes a parent world/layer <see cref="Transform"/> with a child model-space <see cref="Transform"/> (#12001).</summary>
+    public static Transform Compose(Transform parent, Transform child) => new(
+        parent.Translation + Vector3.Transform(child.Translation * parent.Scale, parent.Rotation),
+        Quaternion.Normalize(parent.Rotation * child.Rotation),
+        parent.Scale * child.Scale);
+
     /// <summary>Fallback world anchor for a solid figure when live joint poses are not yet reported (#12001).</summary>
     internal static Vector3 ResolveSolidAnchor(Vector3 ground, float height, bool faceRight, Quaternion? customOrientation, string? socket)
     {

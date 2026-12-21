@@ -81,12 +81,19 @@ public sealed class SocketAttachments : IDisposable
         _lightIds.CheckUsedTo(lightId);
     }
 
+    /// <summary>Last world-space FX anchors updated per socket, for presentation tests (#12001).</summary>
+    internal IReadOnlyDictionary<string, Vector3> LastFxWorldAnchors => _lastFxWorldAnchors;
+    private readonly Dictionary<string, Vector3> _lastFxWorldAnchors = new(StringComparer.Ordinal);
+
     /// <summary>
     /// Emits appearance facts for every mounted attachment on <paramref name="host"/>:
     /// riding the joint of a socket the figure has (a VDTM bone, a rigged model's
     /// joint, offset by the socket's grip), else placed beside a flat figure.
+    /// When emitting on <see cref="RenderLayer.Viewmodel"/>, pass <paramref name="worldFrame"/>
+    /// (the live camera world transform) so world-space lights and particle emitters follow the
+    /// camera while held meshes and FX sprites stay locked in camera-local viewmodel space (#12001).
     /// </summary>
-    public void EmitFacts(IFigure host, bool faceRight, bool visible, SceneFacts facts)
+    public void EmitFacts(IFigure host, bool faceRight, bool visible, SceneFacts facts, Transform? worldFrame = null)
     {
         if (host is VdtmFigureView vdtm)
         {
@@ -99,53 +106,72 @@ public sealed class SocketAttachments : IDisposable
         }
 
         Transform hostPlacement = host.Placement;
+        Transform worldHostPlacement = worldFrame is Transform wf ? FigurePose.Compose(wf, hostPlacement) : hostPlacement;
         JointPoses poses = new(_host.Engine.Animation);
         foreach (Mounted m in _mounted)
         {
             m.Paint(_host.Engine.Graphics, host.Palette);
             Vector3 fxWorldAnchor;
+            Vector3 fxSpriteAnchor;
             if (host.Socket(m.Socket) is FigureSocket socket)
             {
                 Transform local = OnGrip(socket.Grip, new Transform(m.Offset, EulerDegreesToQuaternion(m.RotationDeg), new Vector3(m.Scale)));
                 if (m.Visual is Appearance visual)
                 {
-                    facts.Appearances.Add(new AppearanceFact(m.ObjectId, true, socket.ParentObjectId, local, visual, visible, RenderLayer.Scene));
+                    facts.Appearances.Add(new AppearanceFact(m.ObjectId, true, socket.ParentObjectId, local, visual, visible, facts.Layer));
                     facts.JointAttachments.Add(new MeshJointAttachment(m.ObjectId, socket.Joint));
                 }
 
-                fxWorldAnchor = FxAnchorOn(socket, poses, hostPlacement, local, m.FxOffset);
+                fxSpriteAnchor = FxAnchorOn(socket, poses, hostPlacement, local, m.FxOffset);
+                fxWorldAnchor = worldFrame is not null
+                    ? FxAnchorOn(socket, poses, worldHostPlacement, local, m.FxOffset)
+                    : fxSpriteAnchor;
             }
             else
             {
                 float dir = faceRight ? 1f : -1f;
                 Vector3 anchorLocal = SpriteSocketAnchor(m.Socket, host.Height, faceRight);
                 Vector3 offsetLocal = new(m.Offset.X * dir, m.Offset.Y, m.Offset.Z);
-                Vector3 worldPos = hostPlacement.Translation + Vector3.Transform(anchorLocal + offsetLocal, hostPlacement.Rotation);
+                Vector3 layerPos = hostPlacement.Translation + Vector3.Transform(anchorLocal + offsetLocal, hostPlacement.Rotation);
                 Vector3 rotDeg = faceRight ? m.RotationDeg : new Vector3(m.RotationDeg.X, -m.RotationDeg.Y, -m.RotationDeg.Z);
-                Quaternion worldRot = hostPlacement.Rotation * EulerDegreesToQuaternion(rotDeg);
+                Quaternion layerRot = hostPlacement.Rotation * EulerDegreesToQuaternion(rotDeg);
                 Vector3 worldScale = m.IsSprite
                     ? new Vector3(m.Scale * dir, m.Scale, m.Scale)
                     : new Vector3(m.Scale, m.Scale, m.Scale);
 
                 if (m.Visual is Appearance visual)
                 {
-                    facts.Appearances.Add(new AppearanceFact(m.ObjectId, false, 0, new Transform(worldPos, worldRot, worldScale), visual, visible, RenderLayer.Scene));
+                    facts.Appearances.Add(new AppearanceFact(m.ObjectId, false, 0, new Transform(layerPos, layerRot, worldScale), visual, visible, facts.Layer));
                 }
 
                 Vector3 fxDelta = new(m.FxOffset.X * dir, m.FxOffset.Y, m.FxOffset.Z);
-                fxWorldAnchor = worldPos + Vector3.Transform(fxDelta * m.Scale, worldRot);
+                fxSpriteAnchor = layerPos + Vector3.Transform(fxDelta * m.Scale, layerRot);
+                if (worldFrame is not null)
+                {
+                    Vector3 worldPos = worldHostPlacement.Translation + Vector3.Transform(anchorLocal + offsetLocal, worldHostPlacement.Rotation);
+                    Quaternion worldRot = worldHostPlacement.Rotation * EulerDegreesToQuaternion(rotDeg);
+                    fxWorldAnchor = worldPos + Vector3.Transform(fxDelta * m.Scale, worldRot);
+                }
+                else
+                {
+                    fxWorldAnchor = fxSpriteAnchor;
+                }
             }
 
-            m.UpdateFx(_host.Engine, fxWorldAnchor, visible, _elapsedSeconds, facts.Appearances);
+            _lastFxWorldAnchors[m.Socket] = fxWorldAnchor;
+            m.UpdateFx(_host.Engine, fxWorldAnchor, fxSpriteAnchor, visible, _elapsedSeconds, facts.Appearances, facts.Layer);
         }
     }
 
     /// <summary>Advances animated attachment sprites, flickering enchantment lights, and fx riding a figure's joints.</summary>
-    public bool Tick(PlaybackFrames frames, double deltaSeconds, IFigure? host = null, bool visible = true)
+    public bool Tick(PlaybackFrames frames, double deltaSeconds, IFigure? host = null, bool visible = true, Transform? worldFrame = null)
     {
         _elapsedSeconds += deltaSeconds;
         bool changed = false;
         JointPoses poses = new(_host.Engine.Animation);
+        Transform? worldHostPlacement = host is not null
+            ? (worldFrame is Transform wf ? FigurePose.Compose(wf, host.Placement) : host.Placement)
+            : null;
         foreach (Mounted m in _mounted)
         {
             if (m.Playback is SpritePlayback playback)
@@ -153,10 +179,12 @@ public sealed class SocketAttachments : IDisposable
                 changed |= frames.Advance(playback);
             }
 
-            if (host?.Socket(m.Socket) is FigureSocket socket)
+            if (host is not null && worldHostPlacement is Transform whp && host.Socket(m.Socket) is FigureSocket socket)
             {
                 Transform local = OnGrip(socket.Grip, new Transform(m.Offset, EulerDegreesToQuaternion(m.RotationDeg), new Vector3(m.Scale)));
-                m.UpdateFxAnchorOnly(_host.Engine, FxAnchorOn(socket, poses, host.Placement, local, m.FxOffset), visible);
+                Vector3 worldAnchor = FxAnchorOn(socket, poses, whp, local, m.FxOffset);
+                _lastFxWorldAnchors[m.Socket] = worldAnchor;
+                m.UpdateFxAnchorOnly(_host.Engine, worldAnchor, visible, _elapsedSeconds);
             }
 
             changed |= m.TickFx(_host.Engine, frames, _elapsedSeconds);
@@ -818,12 +846,12 @@ public sealed class SocketAttachments : IDisposable
         grip.Rotation * local.Rotation,
         grip.Scale * local.Scale);
 
-    /// <summary>Where an attachment's fx sits: its fx offset on the joint's live pose, or on the socket's rest position before the Engine has posed it.</summary>
+    /// <summary>Where an attachment's fx sits: its fx offset composed from the joint's model-space pose and the current host placement (never the previous frame's world pose, #12001), or on the socket's rest position before the Engine has posed it.</summary>
     private static Vector3 FxAnchorOn(FigureSocket socket, JointPoses poses, Transform hostPlacement, Transform local, Vector3 fxOffset)
     {
         AnimationJointPoseResult? pose = socket.Instance is AnimationInstance instance ? poses.Read(instance) : null;
         Transform jointWorld = pose is { Reported: true } reported && socket.JointIndex >= 0 && socket.JointIndex < reported.Joints.Length
-            ? reported.Joints.Span[socket.JointIndex].World
+            ? FigurePose.Compose(hostPlacement, reported.Joints.Span[socket.JointIndex].Model)
             : new Transform(
                 hostPlacement.Translation + Vector3.Transform(socket.RestPosition * hostPlacement.Scale, hostPlacement.Rotation),
                 hostPlacement.Rotation,
@@ -1027,7 +1055,32 @@ public sealed class SocketAttachments : IDisposable
 
         public string HandPose { get; } = handPose;
 
-        public void UpdateFx(IEngineContext engine, Vector3 anchor, bool visible, double elapsedSeconds, List<AppearanceFact> facts)
+        public void UpdateFx(IEngineContext engine, Vector3 worldAnchor, Vector3 spriteAnchor, bool visible, double elapsedSeconds, List<AppearanceFact> facts, RenderLayer spriteLayer)
+        {
+            foreach (FxEmitter emitter in fxEmitters)
+            {
+                emitter.Update(engine, worldAnchor, visible);
+            }
+
+            foreach (FxLight light in fxLights)
+            {
+                light.Update(engine, worldAnchor, visible, elapsedSeconds);
+            }
+
+            foreach (FxSprite sprite in fxSprites)
+            {
+                facts.Add(new AppearanceFact(
+                    sprite.ObjectId,
+                    false,
+                    0,
+                    new Transform(spriteAnchor + sprite.LocalOffset, Quaternion.Identity, Vector3.One),
+                    sprite.Appearance,
+                    visible,
+                    spriteLayer));
+            }
+        }
+
+        public void UpdateFxAnchorOnly(IEngineContext engine, Vector3 anchor, bool visible, double elapsedSeconds)
         {
             foreach (FxEmitter emitter in fxEmitters)
             {
@@ -1037,26 +1090,6 @@ public sealed class SocketAttachments : IDisposable
             foreach (FxLight light in fxLights)
             {
                 light.Update(engine, anchor, visible, elapsedSeconds);
-            }
-
-            foreach (FxSprite sprite in fxSprites)
-            {
-                facts.Add(new AppearanceFact(
-                    sprite.ObjectId,
-                    false,
-                    0,
-                    new Transform(anchor + sprite.LocalOffset, Quaternion.Identity, Vector3.One),
-                    sprite.Appearance,
-                    visible,
-                    RenderLayer.Scene));
-            }
-        }
-
-        public void UpdateFxAnchorOnly(IEngineContext engine, Vector3 anchor, bool visible)
-        {
-            foreach (FxEmitter emitter in fxEmitters)
-            {
-                emitter.Update(engine, anchor, visible);
             }
         }
 

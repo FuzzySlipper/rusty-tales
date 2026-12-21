@@ -1230,7 +1230,7 @@ internal sealed class ParahumanFigure : IFigure
 
     public void Emit(bool visible, SceneFacts facts)
     {
-        facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, Placement, _appearance, visible, RenderLayer.Scene));
+        facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, Placement, _appearance, visible, facts.Layer));
     }
 
     public bool Tick(PlaybackFrames frames) => false;
@@ -1266,7 +1266,8 @@ internal sealed class ParahumanFigure : IFigure
             && _engine.Animation.ReadJointPose(_instance) is { Reported: true } pose
             && held.JointIndex < pose.Joints.Length)
         {
-            Transform joint = pose.Joints.Span[held.JointIndex].World;
+            // Compose live model-space joint pose against current Placement so same-frame moves/pitches never lag (#12001).
+            Transform joint = FigurePose.Compose(Placement, pose.Joints.Span[held.JointIndex].Model);
             return joint.Translation + Vector3.Transform(held.Grip.Translation * joint.Scale, joint.Rotation);
         }
 
