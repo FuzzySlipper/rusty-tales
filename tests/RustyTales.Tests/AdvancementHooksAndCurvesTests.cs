@@ -1150,4 +1150,193 @@ public sealed class AdvancementHooksAndCurvesTests
         Assert.Equal(expectedFinalHp, reloadedHero.Tracks["hp"].Current);
         Assert.Equal(expectedFinalStamina, reloadedHero.Tracks["stamina"].Current);
     }
+
+    [Fact]
+    public void PreLevelHooks_HandleHealSeparation_RefusedChoices_DynamicHpBonus_And_ExprBounds()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+        string rulesDir = Path.Combine(scratch.Root, "edge-rules");
+        string campDir = Path.Combine(scratch.Root, "edge-camp");
+        Directory.CreateDirectory(rulesDir);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "edge-rules",
+          "kind": "ruleset",
+          "version": "1.0.0",
+          "title": "Pre-Level Edge Rules",
+          "requires": [],
+          "provenance": "Test."
+        }
+        """);
+        File.WriteAllText(Path.Combine(rulesDir, "defs.json"), """
+        [
+          { "type": "attribute", "id": "vit", "name": "Vitality", "min": 1, "max": 30, "default": 10 },
+          { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true, "min": 0 },
+          { "type": "currency", "id": "gold", "name": "Gold" },
+          { "type": "race", "id": "human", "name": "Human" },
+          { "type": "feature", "id": "grit", "name": "Grit", "kind": "feat" },
+          {
+            "type": "character-creation",
+            "id": "standard",
+            "name": "Standard",
+            "method": "array",
+            "attributes": ["vit"],
+            "array": [10]
+          },
+          {
+            "type": "advancement",
+            "id": "standard",
+            "name": "Standard",
+            "kind": "experience",
+            "experience": "class",
+            "defer_level_up": true
+          },
+          {
+            "type": "class",
+            "id": "knight",
+            "name": "Knight",
+            "levels": [
+              { "xp": 0, "hp": "10", "hp_bonus": "self.vit - 10" },
+              { "xp": 100, "hp": "4", "hp_bonus": "self.vit - 10", "grants": [{ "kind": "feat", "count": 1 }] }
+            ]
+          }
+        ]
+        """);
+
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "edge-camp",
+          "kind": "campaign",
+          "version": "1.0.0",
+          "title": "Pre-Level Edge Campaign",
+          "provenance": "Test.",
+          "requires": [
+            { "id": "edge-rules", "version": ">=1.0.0" },
+            { "id": "tiny-art", "version": ">=0.1.0" }
+          ],
+          "scripts": {
+            "files": ["scripts/edge.ts"],
+            "state": {
+              "before_runs": 0,
+              "last_hp_gain": 0
+            }
+          }
+        }
+        """);
+        File.WriteAllText(Path.Combine(campDir, "defs.json"), """
+        [
+          {
+            "type": "campaign",
+            "id": "main",
+            "name": "Pre-Level Edge Campaign",
+            "start": { "area": "hall", "entry": "start" },
+            "party": { "min": 1, "max": 4 },
+            "starting_party": ["hero"]
+          },
+          {
+            "type": "npc",
+            "id": "hero",
+            "character": {
+              "id": "hero",
+              "name": "Hero",
+              "race": "edge-rules:human",
+              "creation": "edge-rules:standard",
+              "levels": [{ "class": "edge-rules:knight", "gain": 10 }],
+              "experience": 150,
+              "attributes": { "vit": 12 },
+              "tracks": { "hp": { "current": 5, "max": 10 } },
+              "balances": { "gold": 0 },
+              "equipment": [],
+              "conditions": []
+            }
+          },
+          {
+            "type": "area",
+            "id": "hall",
+            "name": "Hall",
+            "map": ["+--+", "|  |", "+--+"],
+            "entries": { "start": { "at": [0, 0], "facing": "north" } }
+          }
+        ]
+        """);
+        File.WriteAllText(Path.Combine(campDir, "scripts", "edge.ts"), """
+        on("advancement.before_level_up", (e, s) => {
+          set("before_runs", s.before_runs + 1);
+          // Heal 2 HP without changing max HP (R12021-1):
+          op({ op: "apply", creature: e.character_id, do: { op: "heal", track: "edge-rules:hp", amount: "2" } });
+        });
+
+        hook("advancement.level_hp", {
+          when: () => true,
+          run: () => JSON.stringify({ kept: 4 }),
+        });
+
+        on("advancement.level_up", (e) => {
+          set("last_hp_gain", e.hp_gain);
+        });
+
+        command("show-state", (_args, s) => {
+          say(`runs=${s.before_runs},hp_gain=${s.last_hp_gain}`);
+        });
+
+        command("bad-expr-index", () => {
+          say(String(expr("self.level", "2")));
+        });
+        """);
+
+        foreach (string dir in new[] { rulesDir, campDir })
+        {
+            using StringWriter sw = new();
+            Assert.True(TalesCli.Run(["module", "validate", dir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 5));
+        runner.Begin(DeterministicRandom.Shared);
+
+        // R12021-2: Out-of-range numeric member index ("2" in a 1-member party) produces normal script_failed diagnostic, not IndexOutOfRangeException:
+        IReadOnlyList<PlayFact> badExpr = runner.Execute("bad-expr-index", DeterministicRandom.Shared);
+        Assert.Contains(badExpr, f => f.Kind == "script_failed" && f.Describe().Contains("names no active party member", StringComparison.Ordinal));
+
+        // R12021-3: Missing required --feature refuses BEFORE running pre-level hook (before_runs stays 0, HP stays 5):
+        IReadOnlyList<PlayFact> refusedLevel = runner.Execute("level 1", DeterministicRandom.Shared);
+        Assert.Contains(refusedLevel, f => f is RefusedFact);
+        Assert.Equal(1, runner.State.Party[0].Level);
+        Assert.Equal(5m, runner.State.Party[0].Tracks["hp"].Current);
+        Assert.Equal("runs=0,hp_gain=0", string.Join("", runner.Execute("show-state", DeterministicRandom.Shared).Select(f => f.Describe())));
+
+        // Retry with --feature grit: runs before_level_up ONCE, heals +2 (5 -> 7), adds kept=4 + dynamic hp_bonus=+2 (effective max 12 -> 18, +6 current -> 7 + 6 = 13/18):
+        // Note: L1 had stored max=10 + L1 hp_bonus (+2) = 12 effective max; L2 adds kept=4 (stored max 14) + L2 hp_bonus (+2) = 18 effective max (+6 delta!).
+        // With R12021-1 fixed, the +2 pre-level heal is NOT subtracted from the +6 max delta: 5 + 2 + 6 = 13 current HP!
+        // With R12021-4 fixed, kept=4 + class hp_bonus=2 => hp_gain=6, effective max=18, current=13, and save/load matches!
+        IReadOnlyList<PlayFact> okLevel = runner.Execute("level 1 --feature grit", DeterministicRandom.Shared);
+        Assert.DoesNotContain(okLevel, f => f is RefusedFact || f.Kind == "script_failed");
+        Character hero = runner.State.Party[0];
+        Evaluator eval = new(rules, null);
+        Assert.Equal(2, hero.Level);
+        Assert.Equal(14m, hero.Tracks["hp"].Max);
+        Assert.Equal(18m, eval.KnownTrackMax(hero.ToCreature(), rules.Tracks["hp"]));
+        Assert.Equal(13m, hero.Tracks["hp"].Current);
+        Assert.Equal("runs=1,hp_gain=6", string.Join("", runner.Execute("show-state", DeterministicRandom.Shared).Select(f => f.Describe())));
+
+        string savedJson = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> loadProblems = [];
+        CampaignState? reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "edge-save.json", set, loadProblems);
+        Assert.NotNull(reloaded);
+        Assert.Empty(loadProblems);
+        Character reloadedHero = reloaded!.Party[0];
+        Assert.Equal(14m, reloadedHero.Tracks["hp"].Max);
+        Assert.Equal(18m, eval.KnownTrackMax(reloadedHero.ToCreature(), rules.Tracks["hp"]));
+        Assert.Equal(13m, reloadedHero.Tracks["hp"].Current);
+    }
 }

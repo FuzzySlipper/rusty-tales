@@ -431,7 +431,7 @@ public sealed class Advancement(CampaignRunner runner)
                 trained));
     }
 
-    internal (decimal Kept, decimal Bonus)? ResolveLevelHp(Character character, int member, CharacterRules.LevelHpRequest request, bool trained, DiceRoller dice, List<PlayFact> facts)
+    internal decimal? ResolveLevelHp(Character character, int member, CharacterRules.LevelHpRequest request, bool trained, DiceRoller dice, List<PlayFact> facts)
     {
         if (!Rules.Domains.HasHookHandlers(RustyTales.Sdk.RpgHooks.AdvancementLevelHp, Rules.Scripts))
         {
@@ -457,7 +457,7 @@ public sealed class Advancement(CampaignRunner runner)
         string trimmed = raw.Trim();
         if (decimal.TryParse(trimmed, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out decimal plainKept))
         {
-            return (plainKept, 0m);
+            return plainKept;
         }
 
         try
@@ -465,12 +465,17 @@ public sealed class Advancement(CampaignRunner runner)
             using JsonDocument doc = JsonDocument.Parse(trimmed);
             if (doc.RootElement.ValueKind == JsonValueKind.Number && doc.RootElement.TryGetDecimal(out decimal numKept))
             {
-                return (numKept, 0m);
+                return numKept;
             }
 
             if (doc.RootElement.ValueKind == JsonValueKind.Object)
             {
-                decimal? kept = null;
+                if (doc.RootElement.TryGetProperty("bonus", out _) || doc.RootElement.TryGetProperty("hp_bonus", out _))
+                {
+                    facts.Add(new TextFact("Warning: advancement.level_hp does not accept 'bonus'/'hp_bonus' (dynamic class hp_bonus applies separately via Evaluator.LevelBonus); return only { kept } or { hp_gain }; falling back to default class HP expression."));
+                    return null;
+                }
+
                 if (doc.RootElement.TryGetProperty("kept", out JsonElement keptEl))
                 {
                     if (keptEl.ValueKind != JsonValueKind.Number || !keptEl.TryGetDecimal(out decimal k))
@@ -479,9 +484,10 @@ public sealed class Advancement(CampaignRunner runner)
                         return null;
                     }
 
-                    kept = k;
+                    return k;
                 }
-                else if (doc.RootElement.TryGetProperty("hp_gain", out JsonElement gainEl))
+
+                if (doc.RootElement.TryGetProperty("hp_gain", out JsonElement gainEl))
                 {
                     if (gainEl.ValueKind != JsonValueKind.Number || !gainEl.TryGetDecimal(out decimal g))
                     {
@@ -489,38 +495,11 @@ public sealed class Advancement(CampaignRunner runner)
                         return null;
                     }
 
-                    kept = g;
+                    return g;
                 }
 
-                if (kept is null)
-                {
-                    facts.Add(new TextFact("Warning: advancement.level_hp object must specify numeric 'kept' or 'hp_gain'; falling back to default class HP expression."));
-                    return null;
-                }
-
-                decimal bonus = 0m;
-                if (doc.RootElement.TryGetProperty("bonus", out JsonElement bonusEl))
-                {
-                    if (bonusEl.ValueKind != JsonValueKind.Number || !bonusEl.TryGetDecimal(out decimal b))
-                    {
-                        facts.Add(new TextFact("Warning: advancement.level_hp 'bonus' must be a finite number; falling back to default class HP expression."));
-                        return null;
-                    }
-
-                    bonus = b;
-                }
-                else if (doc.RootElement.TryGetProperty("hp_bonus", out JsonElement hpBonusEl))
-                {
-                    if (hpBonusEl.ValueKind != JsonValueKind.Number || !hpBonusEl.TryGetDecimal(out decimal b))
-                    {
-                        facts.Add(new TextFact("Warning: advancement.level_hp 'hp_bonus' must be a finite number; falling back to default class HP expression."));
-                        return null;
-                    }
-
-                    bonus = b;
-                }
-
-                return (kept.Value, bonus);
+                facts.Add(new TextFact("Warning: advancement.level_hp object must specify numeric 'kept' or 'hp_gain'; falling back to default class HP expression."));
+                return null;
             }
         }
         catch (JsonException)
@@ -528,7 +507,7 @@ public sealed class Advancement(CampaignRunner runner)
             // Fall through to warning below.
         }
 
-        facts.Add(new TextFact("Warning: advancement.level_hp returned invalid JSON; expected a number or { kept | hp_gain, bonus? }; falling back to default class HP expression."));
+        facts.Add(new TextFact("Warning: advancement.level_hp returned invalid JSON; expected a number or { kept | hp_gain }; falling back to default class HP expression."));
         return null;
     }
 

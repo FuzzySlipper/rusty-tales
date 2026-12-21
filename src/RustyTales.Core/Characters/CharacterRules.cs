@@ -1250,7 +1250,7 @@ public static partial class CharacterRules
         bool oneLevel = false,
         Action<LevelGain>? onLevelGained = null,
         Action<BeforeLevelUp>? onBeforeLevelUp = null,
-        Func<LevelHpRequest, (decimal Kept, decimal Bonus)?>? resolveLevelHp = null)
+        Func<LevelHpRequest, decimal?>? resolveLevelHp = null)
     {
         if (rules.AdvancementKind != "experience")
         {
@@ -1760,7 +1760,7 @@ public static partial class CharacterRules
         DiceRoller dice,
         Action<LevelGain>? onLevelGained = null,
         Action<BeforeLevelUp>? onBeforeLevelUp = null,
-        Func<LevelHpRequest, (decimal Kept, decimal Bonus)?>? resolveLevelHp = null)
+        Func<LevelHpRequest, decimal?>? resolveLevelHp = null)
     {
         if (character.ForfeitsExperience)
         {
@@ -1905,7 +1905,7 @@ public static partial class CharacterRules
         bool oneLevel,
         Action<LevelGain>? onLevelGained = null,
         Action<BeforeLevelUp>? onBeforeLevelUp = null,
-        Func<LevelHpRequest, (decimal Kept, decimal Bonus)?>? resolveLevelHp = null)
+        Func<LevelHpRequest, decimal?>? resolveLevelHp = null)
     {
         bool hasHooks = onLevelGained is not null || onBeforeLevelUp is not null || resolveLevelHp is not null;
         Queue<string> boostChoices = new(boosts ?? []);
@@ -2020,13 +2020,29 @@ public static partial class CharacterRules
         List<ModuleDiagnostic> problems,
         Action<LevelGain>? onLevelGained = null,
         Action<BeforeLevelUp>? onBeforeLevelUp = null,
-        Func<LevelHpRequest, (decimal Kept, decimal Bonus)?>? resolveLevelHp = null)
+        Func<LevelHpRequest, decimal?>? resolveLevelHp = null)
     {
+        // Pre-validate required level feature/boost choices on a probe copy BEFORE firing any
+        // pre-level event or HP hook so a refused level never commits script side effects or draws RNG (R12021-3).
+        if (onBeforeLevelUp is not null || resolveLevelHp is not null)
+        {
+            Character probe = character.Copy();
+            probe.Levels.Add(new LevelTaken(characterClass, 0, []));
+            List<Definition> probeChoices = [.. choices];
+            Queue<string> probeBoosts = new(boostChoices);
+            Evaluator probeEval = new(rules, null);
+            if (!Choose(rules, probe, LevelGrants(rules, probe, probeEval), probeChoices, probeEval, problems)
+                || !LevelBoosts(rules, probe, probeEval, probeBoosts, problems))
+            {
+                return false;
+            }
+        }
+
         LevelSnapshot levelBefore = LevelSnapshot.Of(character);
         List<Definition> choicesCopy = [.. choices];
         Queue<string> boostsCopy = new(boostChoices);
-        Dictionary<Definition, decimal?> before = Maxima(rules, character, evaluator);
-        Dictionary<Definition, decimal?> beforeCurrent = rules.Tracks.Values.ToDictionary(
+        Dictionary<Definition, decimal?> maxBeforeHook = Maxima(rules, character, evaluator);
+        Dictionary<Definition, decimal?> curBeforeHook = rules.Tracks.Values.ToDictionary(
             track => track,
             track => character.Tracks.TryGetValue(track.Id, out TrackValue? tv) ? tv.Current : null);
 
@@ -2036,6 +2052,15 @@ public static partial class CharacterRules
             int currentClassLevel = character.ClassLevels().GetValueOrDefault(characterClass);
             onBeforeLevelUp(new BeforeLevelUp(characterClass, currentLevel, currentLevel + 1, currentClassLevel, currentClassLevel + 1));
         }
+
+        Dictionary<Definition, decimal?> maxAfterHook = onBeforeLevelUp is not null
+            ? Maxima(rules, character, evaluator)
+            : maxBeforeHook;
+        Dictionary<Definition, decimal?> curAfterHook = onBeforeLevelUp is not null
+            ? rules.Tracks.Values.ToDictionary(
+                track => track,
+                track => character.Tracks.TryGetValue(track.Id, out TrackValue? tv) ? tv.Current : null)
+            : curBeforeHook;
 
         (decimal kept, decimal bonus) = TakeLevels(rules, character, [characterClass], evaluator, resolveLevelHp)[0];
         decimal gain = checked(kept + bonus);
@@ -2068,20 +2093,25 @@ public static partial class CharacterRules
             boostChoices.Enqueue(item);
         }
 
-        // Whatever the level raised a maximum by (its gain, a toughness feat, a boosted stat) raises the current value too,
-        // without double-counting current increases that a pre-level hook already applied directly.
+        // Raise current value by:
+        // (1) any maximum growth caused during the pre-level hook that was not already reflected in current during that hook, plus
+        // (2) any maximum growth caused by the level itself (kept gain, dynamic hp_bonus, feats, boosts).
+        // Keeping these two phases separate ensures an unrelated pre-level heal does not eat into the level's HP increase (R12021-1).
         foreach ((Definition track, decimal? after) in Maxima(rules, character, evaluator))
         {
-            if (before[track] is decimal was && after is decimal now && now > was)
+            decimal hookMaxGain = maxBeforeHook[track] is decimal mb && maxAfterHook[track] is decimal ma && ma > mb
+                ? ma - mb
+                : 0m;
+            decimal hookCurGain = Math.Max(0m, (curAfterHook[track] ?? 0m) - (curBeforeHook[track] ?? 0m));
+            decimal uncreditedHookMaxGain = Math.Max(0m, hookMaxGain - hookCurGain);
+            decimal levelMaxGain = maxAfterHook[track] is decimal mh && after is decimal now && now > mh
+                ? now - mh
+                : 0m;
+            decimal needed = checked(uncreditedHookMaxGain + levelMaxGain);
+            if (needed > 0m)
             {
                 TrackValue value = character.Tracks[track.Id];
-                decimal priorCurrent = beforeCurrent[track] ?? 0;
-                decimal alreadyAdded = Math.Max(0, (value.Current ?? 0) - priorCurrent);
-                decimal needed = (now - was) - alreadyAdded;
-                if (needed > 0)
-                {
-                    value.Current = checked((value.Current ?? 0) + needed);
-                }
+                value.Current = checked((value.Current ?? 0m) + needed);
             }
         }
 
@@ -2243,7 +2273,7 @@ public static partial class CharacterRules
         Character character,
         List<Definition> classes,
         Evaluator evaluator,
-        Func<LevelHpRequest, (decimal Kept, decimal Bonus)?>? resolveLevelHp = null)
+        Func<LevelHpRequest, decimal?>? resolveLevelHp = null)
     {
         int first = character.Levels.Count;
         foreach (Definition characterClass in classes)
@@ -2257,18 +2287,17 @@ public static partial class CharacterRules
         {
             Definition characterClass = classes[index];
             int classLevel = levels[characterClass];
+            int tableLen = characterClass.Json.GetProperty("levels").GetArrayLength();
+            decimal? customKept = resolveLevelHp?.Invoke(new LevelHpRequest(characterClass, character.Level, classLevel));
+            Creature creature = character.ToCreature();
+            Scope scope = new(creature, null, ClassLevel: classLevel, Class: characterClass);
             decimal kept;
-            decimal bonus;
-            if (resolveLevelHp?.Invoke(new LevelHpRequest(characterClass, character.Level, classLevel)) is (decimal customKept, decimal customBonus))
+            if (customKept is decimal scriptedKept)
             {
-                kept = customKept;
-                bonus = customBonus;
+                kept = scriptedKept;
             }
             else
             {
-                Creature creature = character.ToCreature();
-                int tableLen = characterClass.Json.GetProperty("levels").GetArrayLength();
-                Scope scope = new(creature, null, ClassLevel: classLevel, Class: characterClass);
                 string? keptPath = classLevel <= tableLen
                     ? $"$.levels[{classLevel - 1}].hp"
                     : rules.TryExpression(characterClass, "$.hp_formula", out _)
@@ -2279,17 +2308,19 @@ public static partial class CharacterRules
                 kept = keptPath is not null && rules.TryExpression(characterClass, keptPath, out _)
                     ? EvaluateValue(rules, evaluator, characterClass, keptPath, scope).Number
                     : 0;
-                string? bonusPath = classLevel <= tableLen
-                    ? $"$.levels[{classLevel - 1}].hp_bonus"
-                    : rules.TryExpression(characterClass, "$.hp_bonus_formula", out _)
-                        ? "$.hp_bonus_formula"
-                        : tableLen > 0
-                            ? $"$.levels[{tableLen - 1}].hp_bonus"
-                            : null;
-                bonus = bonusPath is not null && rules.TryExpression(characterClass, bonusPath, out _)
-                    ? EvaluateValue(rules, evaluator, characterClass, bonusPath, scope).Number
-                    : 0;
             }
+
+            // Dynamic class hp_bonus always stays owned by the class definition & Evaluator.LevelBonus (R12021-4).
+            string? bonusPath = classLevel <= tableLen
+                ? $"$.levels[{classLevel - 1}].hp_bonus"
+                : rules.TryExpression(characterClass, "$.hp_bonus_formula", out _)
+                    ? "$.hp_bonus_formula"
+                    : tableLen > 0
+                        ? $"$.levels[{tableLen - 1}].hp_bonus"
+                        : null;
+            decimal bonus = bonusPath is not null && rules.TryExpression(characterClass, bonusPath, out _)
+                ? EvaluateValue(rules, evaluator, characterClass, bonusPath, scope).Number
+                : 0;
 
             character.Levels[first + index] = character.Levels[first + index] with { Gain = kept };
             gains.Add((kept, bonus));

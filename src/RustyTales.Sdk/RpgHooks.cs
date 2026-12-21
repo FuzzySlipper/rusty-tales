@@ -394,7 +394,7 @@ public static class RpgHooks
     /// <summary>Asked once per earned level immediately after advancement.before_level_up and before evaluating the class level HP expression.</summary>
     public static HookPoint<AdvancementLevelHpQuery, AdvancementLevelHpAnswer> AdvancementLevelHp { get; } = new(
         "advancement.level_hp",
-        "Asked once per earned level after advancement.before_level_up and immediately before the engine evaluates the class's level HP expression ($.levels[n].hp / $.hp_formula / $.levels[n].hp_bonus). Return a numeric string (for example String(gain)) or JSON object ({ kept | hp_gain, bonus? }) to supply the per-level HP gain without consuming engine HP dice, or return null/undefined to evaluate the class HP expression normally. Example: `{ when: () => true, run: (q) => JSON.stringify({ kept: roll(8) }) }`.",
+        "Asked once per earned level after advancement.before_level_up and immediately before the engine evaluates the class's stored level HP roll ($.levels[n].hp / $.hp_formula). Return a numeric string (for example String(kept)) or JSON object ({ kept } or { hp_gain }) to supply the stored per-level HP gain (LevelTaken.Gain) without rolling the class HP expression, or return null/undefined to evaluate the class HP expression normally. Any dynamic class hp_bonus / hp_bonus_formula continues to apply separately via Evaluator.LevelBonus. Example: `{ when: () => true, run: () => JSON.stringify({ kept: roll(8) }) }`.",
         [
             new("member", ExprType.Number, "1-based party member index (0 if outside the active party)."),
             new("character_id", ExprType.Text, "Stable character ID."),
@@ -1716,7 +1716,7 @@ public sealed record AdvancementLevelHpQuery(
     int ClassLevel,
     bool Trained);
 
-/// <summary>Optional numeric string or JSON object ({ kept | hp_gain, bonus? }) returned by <see cref="RpgHooks.AdvancementLevelHp"/> (null falls back to the class HP expression).</summary>
+/// <summary>Optional numeric string or JSON object ({ kept } or { hp_gain }) returned by <see cref="RpgHooks.AdvancementLevelHp"/> (null falls back to the class HP expression).</summary>
 public sealed record AdvancementLevelHpAnswer(string? Payload);
 
 /// <summary>Raised once per earned level immediately after that level is applied.</summary>

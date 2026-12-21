@@ -453,7 +453,9 @@ internal static class RpgScriptReads
         Creature? self = null;
         if (memberName is not null)
         {
-            if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, memberName, out int memberNumber))
+            if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, memberName, out int memberNumber)
+                || memberNumber < 1
+                || memberNumber > campaign.Campaign.Party.Count)
             {
                 throw new Kernel.Scripts.ScriptValueException($"expr(\"{text}\", \"{memberName}\") names no active party member.");
             }
