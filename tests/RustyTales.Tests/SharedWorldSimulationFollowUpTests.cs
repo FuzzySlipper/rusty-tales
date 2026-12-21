@@ -1093,8 +1093,11 @@ public sealed class SharedWorldSimulationFollowUpTests
             Assert.Empty(probs);
             CampaignRunner r2 = new(rules, loaded);
 
-            // Preview from Floor B evaluates Floor A's alarm=true (predicting apply:glowing) and stays read-only!
+            // R12014-1: Preview from Floor B evaluates Floor A's alarm=true (predicting apply:glowing) and leaves persisted state bit-identical before waiting!
+            string snapBeforePreview1 = SaveFile.ToJson(r2.State, set);
             string beforeWait = Diag(r2);
+            string snapAfterPreview1 = SaveFile.ToJson(r2.State, set);
+            Assert.Equal(snapBeforePreview1, snapAfterPreview1);
             Assert.Contains("sound=|sconce=|preview=apply:glowing", beforeWait, StringComparison.Ordinal);
 
             // At 1s: Floor A crate emits sound to Floor A sconce AND Floor A sconce catches glowing from Floor A lamp!
@@ -1117,8 +1120,11 @@ public sealed class SharedWorldSimulationFollowUpTests
             Assert.Empty(probs);
             CampaignRunner r2 = new(rules, loaded);
 
-            // Preview from Floor B evaluates Floor A's alarm=false (does NOT predict apply:glowing) and stays read-only!
+            // R12014-1: Preview from Floor B evaluates Floor A's alarm=false (does NOT predict apply:glowing) and leaves persisted state bit-identical!
+            string snapBeforePreview2 = SaveFile.ToJson(r2.State, set);
             string beforeWait = Diag(r2);
+            string snapAfterPreview2 = SaveFile.ToJson(r2.State, set);
+            Assert.Equal(snapBeforePreview2, snapAfterPreview2);
             Assert.Contains("sound=|sconce=|preview=no_response", beforeWait, StringComparison.Ordinal);
             Assert.DoesNotContain("apply:glowing", beforeWait, StringComparison.Ordinal);
 

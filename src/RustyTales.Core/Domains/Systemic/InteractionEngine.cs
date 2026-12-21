@@ -586,7 +586,7 @@ public static class InteractionEngine
     /// <summary>Queries all authored rules currently applicable to <paramref name="targetToken"/> (and optional <paramref name="subjectToken"/>).</summary>
     public static List<(string RuleId, string Verb, string Label)> QueryVerbs(CampaignRunner runner, string targetToken, string? subjectToken = null)
     {
-        ResolvedEntity? target = ResolveEntityToken(runner, targetToken, preferInventory: false);
+        ResolvedEntity? target = ResolveEntityToken(runner, targetToken, preferInventory: false, allowDice: false);
         if (target is null)
         {
             return [];
@@ -594,7 +594,7 @@ public static class InteractionEngine
 
         ResolvedEntity? subject = string.IsNullOrWhiteSpace(subjectToken)
             ? null
-            : ResolveEntityToken(runner, subjectToken, preferInventory: true);
+            : ResolveEntityToken(runner, subjectToken, preferInventory: true, allowDice: false);
 
         List<CompiledInteractionRule> rules = CompileRules(runner.Rules);
         List<(string RuleId, string Verb, string Label)> results = [];

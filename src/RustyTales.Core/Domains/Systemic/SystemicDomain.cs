@@ -257,7 +257,7 @@ public sealed class SystemicDomain : ITalesDomain
     private static ScriptArg QuerySystemicConditions(CampaignContext campaign, IReadOnlyList<Value> args)
     {
         string targetToken = args[0].Text;
-        ResolvedEntity? target = InteractionEngine.ResolveEntityToken(campaign.Runner, targetToken, preferInventory: false);
+        ResolvedEntity? target = InteractionEngine.ResolveEntityToken(campaign.Runner, targetToken, preferInventory: false, allowDice: false);
         if (target is null)
         {
             return ScriptArg.Records([]);
