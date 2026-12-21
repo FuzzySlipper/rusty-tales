@@ -270,8 +270,8 @@ public sealed class SystemicDomain : ITalesDomain
             [
                 ("id", ScriptArg.Of(ac.Condition.QualifiedId)),
                 ("slot", ac.Slot is string s ? ScriptArg.Of(s) : ScriptArg.Null),
-                ("expiry_kind", ScriptArg.Of(ac.Expiry.Kind.ToString().ToLowerInvariant())),
-                ("expiry_ms", ScriptArg.Of(ac.Expiry.Kind == ConditionExpiryKind.GameMs ? ac.Expiry.LongValue : 0L)),
+                ("expiry_kind", ScriptArg.Of(ac.Expiry.Kind is ConditionExpiryKind.GameMs or ConditionExpiryKind.SystemicGameMs ? "game_ms" : ac.Expiry.Kind.ToString().ToLowerInvariant())),
+                ("expiry_ms", ScriptArg.Of(ac.Expiry.Kind is ConditionExpiryKind.GameMs or ConditionExpiryKind.SystemicGameMs ? ac.Expiry.LongValue : 0L)),
             ]);
         }
 
@@ -386,7 +386,11 @@ public sealed class SystemicDomain : ITalesDomain
     }
 
     /// <summary>Schedules any committed systemic timed conditions on <paramref name="member"/> under its canonical <c>bodymember:</c> place (#12015).</summary>
-    internal static void SyncBodyMemberClockIndex(CampaignState state, Tactics.BodyMember member)
+    internal static void SyncBodyMemberClockIndex(CampaignState state, Tactics.BodyMember member) =>
+        SyncDurableClockIndex(state, member.State);
+
+    /// <summary>Schedules any committed systemic timed conditions on a tactical monster's <see cref="Combat.DurableCombatantState"/> under its canonical <c>bodymember:</c> place (#12015).</summary>
+    internal static void SyncDurableClockIndex(CampaignState state, Combat.DurableCombatantState durable)
     {
         if (Find(state.Domains) is not SystemicRuntimeState runtime
             || Tactics.TacticsDomain.Find(state.Domains) is not Tactics.TacticsState tactics)
@@ -400,9 +404,9 @@ public sealed class SystemicDomain : ITalesDomain
             {
                 foreach ((string memberId, Tactics.BodyMember candidate) in body.Members)
                 {
-                    if (ReferenceEquals(candidate, member))
+                    if (ReferenceEquals(candidate.State, durable))
                     {
-                        runtime.ClockIndex.Update(Tactics.TacticsTargetProvider.MemberPlace(areaId, bodyId, memberId), member.State.ActiveConditions);
+                        runtime.ClockIndex.Update(Tactics.TacticsTargetProvider.MemberPlace(areaId, bodyId, memberId), candidate.State.ActiveConditions);
                         return;
                     }
                 }

@@ -121,6 +121,7 @@ public static class StimulusEngine
                     ConditionExpiry expiry = snap.ExpiryKind switch
                     {
                         "game_ms" => ConditionExpiry.GameMs(snap.ExpiryLong),
+                        "systemic_game_ms" => ConditionExpiry.SystemicGameMs(snap.ExpiryLong),
                         "days" => ConditionExpiry.Days(snap.ExpiryDecimal),
                         "steps" => ConditionExpiry.Steps(snap.ExpiryLong),
                         "rounds" => ConditionExpiry.Rounds((int)snap.ExpiryLong),
@@ -158,6 +159,7 @@ public static class StimulusEngine
                         string expKind = entry.Expiry.Kind switch
                         {
                             ConditionExpiryKind.GameMs => "game_ms",
+                            ConditionExpiryKind.SystemicGameMs => "systemic_game_ms",
                             ConditionExpiryKind.Days => "days",
                             ConditionExpiryKind.Steps => "steps",
                             ConditionExpiryKind.Rounds => "rounds",
@@ -291,7 +293,7 @@ public static class StimulusEngine
 
         long? durMs = explicitDurationMs ?? SystemicDefinitions.DefaultDurationMsOf(condition, values);
         ConditionExpiry expiry = durMs is long d && d >= 0
-            ? ConditionExpiry.GameMs(checked(nowMs + d))
+            ? ConditionExpiry.SystemicGameMs(checked(nowMs + d))
             : ConditionExpiry.Permanent;
 
         long? intervalMs = SystemicDefinitions.EmitIntervalMsOf(condition);
@@ -500,7 +502,7 @@ public static class StimulusEngine
                 && rules.Find(DefinitionTypes.Condition, becomesRef, out _, active.Condition.Module) is Definition replacement)
             {
                 long? durMs = SystemicDefinitions.DefaultDurationMsOf(replacement);
-                ConditionExpiry exp = durMs is long d ? ConditionExpiry.GameMs(checked(nowMs + d)) : ConditionExpiry.Permanent;
+                ConditionExpiry exp = durMs is long d ? ConditionExpiry.SystemicGameMs(checked(nowMs + d)) : ConditionExpiry.Permanent;
                 long? iv = SystemicDefinitions.EmitIntervalMsOf(replacement);
                 long? nextEmit = iv is long ivMs && ivMs > 0 && SystemicDefinitions.EmitsOf(replacement).Count > 0 ? checked(nowMs + ivMs) : null;
                 holder.Conditions.Apply(replacement, exp, null, nextEmit, replaceExpiry: true);
@@ -563,7 +565,7 @@ public static class StimulusEngine
                             && rules.Find(DefinitionTypes.Condition, finRef, out _, mat.Module) is Definition finCond)
                         {
                             long? durMs = caught.DurationMs ?? SystemicDefinitions.DefaultDurationMsOf(finCond, caught.Values);
-                            ConditionExpiry exp = durMs is long d ? ConditionExpiry.GameMs(checked(nowMs + d)) : ConditionExpiry.Permanent;
+                            ConditionExpiry exp = durMs is long d ? ConditionExpiry.SystemicGameMs(checked(nowMs + d)) : ConditionExpiry.Permanent;
                             long? iv = SystemicDefinitions.EmitIntervalMsOf(finCond);
                             long? nextEmit = iv is long ivMs && ivMs > 0 && SystemicDefinitions.EmitsOf(finCond).Count > 0 ? checked(nowMs + ivMs) : null;
                             holder.Conditions.Apply(finCond, exp, caught.Values, nextEmit, replaceExpiry: true);
@@ -768,13 +770,16 @@ public static class StimulusEngine
     }
 
     /// <summary>
-    /// Whether <paramref name="entry"/> has systemic clock behavior (periodic emissions or an <c>on_expire</c>
-    /// transition) owned exclusively by <see cref="AdvanceClock"/> rather than plain combatant timer expiry (#12015).
+    /// Whether <paramref name="entry"/> has systemic clock behavior (unified game-time expiry, periodic emissions,
+    /// declared <c>after_ms</c>/<c>after_seconds</c>/<c>after_minutes</c>, or an <c>on_expire</c> transition)
+    /// owned exclusively by <see cref="AdvanceClock"/> rather than plain combatant timer expiry (#12015).
     /// </summary>
     public static bool IsSystemicTimed(ActiveCondition entry) =>
-        entry.NextEmitGameMs is not null
+        entry.Expiry.Kind == ConditionExpiryKind.SystemicGameMs
+        || entry.NextEmitGameMs is not null
         || SystemicDefinitions.EmitsOf(entry.Condition).Count > 0
-        || SystemicDefinitions.OnExpireOf(entry.Condition) is not null;
+        || SystemicDefinitions.OnExpireOf(entry.Condition) is not null
+        || SystemicDefinitions.DefaultDurationMsOf(entry.Condition) is not null;
 
     /// <summary>Drains all cross-area expiries and periodic emissions due at or before <paramref name="nowMs"/> in strict <c>(DueGameMs, PlaceKey)</c> order.</summary>
     public static void AdvanceClock(CampaignRunner runner, long nowMs, DiceRoller dice, ConditionClockIndex index, List<PlayFact> facts)
@@ -810,7 +815,8 @@ public static class StimulusEngine
                     continue;
                 }
 
-                bool expired = entry.Expiry.Kind == ConditionExpiryKind.GameMs && entry.Expiry.LongValue <= dueMs;
+                bool expired = entry.Expiry.Kind is ConditionExpiryKind.GameMs or ConditionExpiryKind.SystemicGameMs
+                    && entry.Expiry.LongValue <= dueMs;
                 bool emitDue = entry.NextEmitGameMs is long nextEmit && nextEmit <= dueMs;
 
                 if (emitDue && (!expired || entry.NextEmitGameMs!.Value <= entry.Expiry.LongValue))
@@ -847,7 +853,7 @@ public static class StimulusEngine
                         && rules.Find(DefinitionTypes.Condition, becomesRef, out _, entry.Condition.Module) is Definition nextCond)
                     {
                         long? durMs = SystemicDefinitions.DefaultDurationMsOf(nextCond);
-                        ConditionExpiry nextExp = durMs is long d ? ConditionExpiry.GameMs(checked(dueMs + d)) : ConditionExpiry.Permanent;
+                        ConditionExpiry nextExp = durMs is long d ? ConditionExpiry.SystemicGameMs(checked(dueMs + d)) : ConditionExpiry.Permanent;
                         long? nextIv = SystemicDefinitions.EmitIntervalMsOf(nextCond);
                         long? nextEm = nextIv is long ivMs && ivMs > 0 && SystemicDefinitions.EmitsOf(nextCond).Count > 0 ? checked(dueMs + ivMs) : null;
                         holder.Conditions.Apply(nextCond, nextExp, null, nextEm, replaceExpiry: true);

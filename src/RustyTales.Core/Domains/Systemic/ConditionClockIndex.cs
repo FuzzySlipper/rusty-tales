@@ -106,7 +106,7 @@ public sealed class ConditionClockIndex
                 continue;
             }
 
-            if (entry.Expiry.Kind == ConditionExpiryKind.GameMs)
+            if (entry.Expiry.Kind is ConditionExpiryKind.GameMs or ConditionExpiryKind.SystemicGameMs)
             {
                 best = best is null ? entry.Expiry.LongValue : Math.Min(best.Value, entry.Expiry.LongValue);
             }

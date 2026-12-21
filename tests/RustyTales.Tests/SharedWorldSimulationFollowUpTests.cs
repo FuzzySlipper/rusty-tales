@@ -230,7 +230,7 @@ public sealed class SharedWorldSimulationFollowUpTests
         Assert.NotNull(reloadedState);
         ActiveCondition? afterLoad = reloadedState!.Party[0].ActiveConditions.Find(burning);
         Assert.NotNull(afterLoad);
-        Assert.Equal(ConditionExpiry.GameMs(5000), afterLoad!.Expiry);
+        Assert.Equal(ConditionExpiry.SystemicGameMs(5000), afterLoad!.Expiry);
         Assert.Equal(2000L, afterLoad.NextEmitGameMs);
 
         string saveFilePath = Path.Combine(scratch.Root, "burning_save.json");
@@ -599,10 +599,12 @@ public sealed class SharedWorldSimulationFollowUpTests
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "explorer", "name": "Explorer", "levels": [ { "xp": 0, "hp": "20" } ] },
               { "type": "character-creation", "id": "std", "name": "Std", "default": true, "attributes": ["body"], "attribute_roll": "10" },
+              { "type": "combat", "id": "std_combat", "name": "Combat", "initiative_mode": "elective", "round_seconds": 6, "budget": [ { "id": "action", "per_turn": "1" } ], "track": "hp", "defeated": "self.hp <= 0" },
               { "type": "stimulus", "id": "ping", "name": "Ping" },
               { "type": "condition", "id": "dazed", "name": "Dazed" },
               { "type": "condition", "id": "slowed", "name": "Slowed" },
               { "type": "condition", "id": "charred", "name": "Charred" },
+              { "type": "condition", "id": "ash_fade", "name": "Ash Fade", "after_ms": 2000 },
               {
                 "type": "condition",
                 "id": "siren",
@@ -613,6 +615,35 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "on_expire": { "becomes": "charred" }
               },
               {
+                "type": "condition",
+                "id": "siren_fade",
+                "name": "Siren Fade",
+                "every_ms": 1000,
+                "after_ms": 2000,
+                "emit": [ { "stimulus": "ping", "amount": 2, "to": "adjacent" } ],
+                "on_expire": { "becomes": "ash_fade" }
+              },
+              {
+                "type": "action",
+                "id": "self_siren_hit",
+                "name": "Self Siren Hit",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "always": [
+                  { "op": "apply_condition", "to": "self", "condition": "tc2-rules:siren" }
+                ]
+              },
+              {
+                "type": "timed_action",
+                "id": "gob_poke",
+                "name": "Gob Poke",
+                "windup_ms": 100,
+                "commit_ms": 50,
+                "recovery_ms": 100,
+                "target": { "shape": "line", "range": 2 },
+                "combat_action": "self_siren_hit"
+              },
+              {
                 "type": "monster",
                 "id": "goblin",
                 "name": "Goblin",
@@ -620,7 +651,8 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "actions": [],
                 "xp": 0
               },
-              { "type": "body", "id": "walker", "name": "Walker", "step_ms": 300 }
+              { "type": "body", "id": "walker", "name": "Walker", "faction": "party", "step_ms": 300 },
+              { "type": "body", "id": "gob_walker", "name": "Gob Walker", "faction": "enemy", "step_ms": 300, "actions": ["gob_poke"] }
             ]
             """);
 
@@ -669,6 +701,14 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "operations": [ { "op": "apply_condition", "condition": "tc2-rules:siren" } ]
               },
               {
+                "type": "operations",
+                "id": "apply_siren_and_jump",
+                "operations": [
+                  { "op": "apply_condition", "condition": "tc2-rules:siren" },
+                  { "op": "advance_time", "minutes": 1, "reason": "same_list_jump" }
+                ]
+              },
+              {
                 "type": "area",
                 "id": "arena",
                 "name": "Arena",
@@ -682,7 +722,8 @@ public sealed class SharedWorldSimulationFollowUpTests
                 ],
                 "entries": { "start": { "at": [0, 1], "facing": "east" } },
                 "objects": [
-                  { "id": "sensor", "name": "Sensor", "at": [1, 1], "tags": ["stone"] }
+                  { "id": "sensor", "name": "Sensor", "at": [1, 1], "tags": ["stone"] },
+                  { "id": "crate", "name": "Crate", "at": [0, 0], "tags": ["wood"] }
                 ]
               },
               {
@@ -693,7 +734,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                   { "id": "party", "body": "tc2-rules:walker", "party": true },
                   {
                     "id": "gob",
-                    "body": "tc2-rules:walker",
+                    "body": "tc2-rules:gob_walker",
                     "name": "Goblin",
                     "at": [2, 1],
                     "facing": "west",
@@ -756,6 +797,18 @@ public sealed class SharedWorldSimulationFollowUpTests
             });
             command("sys-siren", (words) => {
                 op({ op: "apply_systemic_condition", target: words[1]!, condition: "tc2-rules:siren" });
+            });
+            command("sys-dazed-2s", (words) => {
+                op({ op: "apply_systemic_condition", target: words[1]!, condition: "tc2-rules:dazed", duration_ms: 2000 });
+            });
+            command("sys-siren-fade", (words) => {
+                op({ op: "apply_systemic_condition", target: words[1]!, condition: "tc2-rules:siren_fade" });
+            });
+            command("deactivate-1", () => {
+                op({ op: "manage_roster", action: "deactivate", member: "1" });
+            });
+            command("gob-hit", () => {
+                op({ op: "start_action", actor: "gob", action: "tc2-rules:gob_poke" });
             });
             on("stimulus.delivered", (ev, state) => {
                 if (ev.target_place !== "object:tc2-camp:arena@sensor") return;
@@ -875,6 +928,74 @@ public sealed class SharedWorldSimulationFollowUpTests
             Assert.Single(w.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Siren" && f.Who == "Hero");
             Assert.Single(w.OfType<RustyTales.Core.Domains.Tactics.MemberConditionEndedFact>(), f => f.Condition == "Siren" && f.Name == "Goblin");
             Assert.Contains(charred, r.State.Party[0].Conditions);
+        }
+
+        // 5. R12015-5: One named `operations` with apply_condition(siren) followed by advance_time(1 min) runs both pulses & transition during the jump!
+        {
+            CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 5));
+            r.Begin(DeterministicRandom.Shared);
+            List<PlayFact> res = r.Execute("op-on tc2-camp:apply_siren_and_jump Hero", DeterministicRandom.Shared);
+            Assert.Contains("p=2,0,0|p0=tc2-rules:charred", Diag(r), StringComparison.Ordinal);
+            Assert.DoesNotContain(siren, r.State.Party[0].Conditions);
+            Assert.Contains(charred, r.State.Party[0].Conditions);
+            Assert.Single(res.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Siren" && f.Who == "Hero");
+        }
+
+        // 6. R12015-6: Monster's combat_action applying siren to `self` schedules the monster attacker in ConditionClockIndex immediately!
+        {
+            CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 6));
+            r.Begin(DeterministicRandom.Shared);
+            List<PlayFact> gobStart = r.Execute("gob-hit", DeterministicRandom.Shared);
+            Assert.Empty(gobStart.OfType<RefusedFact>());
+            List<PlayFact> w = r.Execute("wait 1s", DeterministicRandom.Shared); // Hit lands at 150ms sim (9000ms game); 1s sim = 60000ms game > 11000ms!
+            Assert.Contains("p=0,0,2|p0=|p1=|gob=tc2-rules:charred", Diag(r), StringComparison.Ordinal);
+            Assert.Single(w.OfType<RustyTales.Core.Domains.Tactics.MemberConditionEndedFact>(), f => f.Condition == "Siren" && f.Name == "Goblin");
+        }
+
+        // 7. R12015-7: Deactivating an earlier party slot (manage_roster deactivate) keeps the shifted member's timer scheduled!
+        {
+            using TempModules scratchDeact = new();
+            (_, string parityCampDir) = WriteTimedConditionParityFixture(scratchDeact);
+            // Add a quick deactivate command via script? Even simpler: reuse tc2-camp with 20ms step wait or test via unscaled clock!
+            CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 7));
+            r.Begin(DeterministicRandom.Shared);
+            r.Execute("sys-siren party:1", DeterministicRandom.Shared); // Apply siren to Ally (party:1)
+            r.Execute("deactivate-1", DeterministicRandom.Shared);      // Remove Hero (slot 1); Ally shifts to party:0!
+            Assert.Single(r.State.Party);
+            Assert.Equal("Ally", r.State.Party[0].Name);
+
+            List<PlayFact> w = r.Execute("wait 1s", DeterministicRandom.Shared);
+            Assert.DoesNotContain(siren, r.State.Party[0].Conditions);
+            Assert.Contains(charred, r.State.Party[0].Conditions);
+            SceneConditionFact ended = Assert.Single(w.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Siren");
+            Assert.Equal("Ally", ended.Who);
+            Assert.Equal(1, ended.Member);
+        }
+
+        // 8. R12015-8: Plain non-emitting condition applied via apply_systemic_condition(duration_ms: 2000) under time_scale=60
+        //    expires on game time (62000) on BOTH crate AND party:0 (including after reload), AND on_expire.becomes -> ash_fade(after_ms: 2000) also expires on game time!
+        {
+            CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 8));
+            r.Begin(DeterministicRandom.Shared);
+            r.Execute("wait 1s", DeterministicRandom.Shared); // Time.GameMs = 60000, Clock.ElapsedMs = 1000
+            r.Execute("sys-dazed-2s object:tc2-camp:arena@crate", DeterministicRandom.Shared);
+            r.Execute("sys-dazed-2s party:0", DeterministicRandom.Shared);
+            r.Execute("sys-siren-fade party:1", DeterministicRandom.Shared);
+
+            // Reload immediately to prove clock basis survives persistence!
+            List<ModuleDiagnostic> probs = [];
+            CampaignState loaded = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(r.State, set)), "sys_basis.json", set, probs)!;
+            Assert.Empty(probs);
+            CampaignRunner r2 = new(rules, loaded);
+
+            List<PlayFact> after1s = r2.Execute("wait 1s", DeterministicRandom.Shared); // Advances +60000 game ms (to 120000)
+            // Plain systemic dazed expired on BOTH crate and party:0 (NOT stuck for 61 sim seconds!):
+            Assert.DoesNotContain(dazed, r2.State.Party[0].Conditions);
+            Assert.Single(after1s.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Dazed" && f.Who == "Hero");
+            Assert.Empty(r2.State.Features.ObjectStates["tc2-camp:arena@crate"].ActiveConditions.Entries);
+            // Siren Fade expired into Ash Fade (after_ms: 2000) which ALSO expired on game time (at 64000 <= 120000)!
+            Assert.Empty(r2.State.Party[1].Conditions);
+            Assert.Single(after1s.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Ash Fade" && f.Who == "Ally");
         }
     }
 

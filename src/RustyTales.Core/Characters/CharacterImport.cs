@@ -1230,7 +1230,7 @@ public static class CharacterImport
         }
 
         HashSet<string> expiring = [];
-        foreach (string timer in new[] { "condition_expiry_days", "condition_expiry_steps", "condition_expiry_ms" })
+        foreach (string timer in new[] { "condition_expiry_days", "condition_expiry_steps", "condition_expiry_ms", "condition_expiry_game_ms" })
         {
             if (root.TryGetProperty(timer, out JsonElement expiry) && expiry.ValueKind == JsonValueKind.Object)
             {

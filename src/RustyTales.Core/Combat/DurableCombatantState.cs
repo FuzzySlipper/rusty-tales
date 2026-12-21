@@ -131,7 +131,7 @@ public sealed class DurableCombatantState
     public static IReadOnlyList<string> Fields { get; } =
     [
         "tracks", "pools", "conditions", "condition_values", "condition_rounds", "condition_expiry_steps",
-        "condition_expiry_days", "condition_expiry_ms", "condition_next_emit_ms", "casts_left", "defeated",
+        "condition_expiry_days", "condition_expiry_ms", "condition_expiry_game_ms", "condition_next_emit_ms", "casts_left", "defeated",
     ];
 
     /// <summary>

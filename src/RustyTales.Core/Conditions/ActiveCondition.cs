@@ -19,8 +19,11 @@ public enum ConditionExpiryKind
     /// <summary>Absolute fictional campaign day at which the condition ends.</summary>
     Days = 3,
 
-    /// <summary>Absolute campaign clock time (<c>GameMs</c>) at which the condition ends.</summary>
+    /// <summary>Absolute campaign simulation clock time (<c>Clock.ElapsedMs</c>) at which the condition ends.</summary>
     GameMs = 4,
+
+    /// <summary>Absolute unified systemic game time (<c>CurrentGameMs</c>) at which the condition ends (#12015).</summary>
+    SystemicGameMs = 5,
 }
 
 /// <summary>
@@ -38,6 +41,8 @@ public readonly record struct ConditionExpiry(ConditionExpiryKind Kind, decimal 
     public static ConditionExpiry Days(decimal atDay) => new(ConditionExpiryKind.Days, atDay, 0L);
 
     public static ConditionExpiry GameMs(long atMs) => new(ConditionExpiryKind.GameMs, 0m, atMs);
+
+    public static ConditionExpiry SystemicGameMs(long atMs) => new(ConditionExpiryKind.SystemicGameMs, 0m, atMs);
 
     public bool IsPermanent => Kind == ConditionExpiryKind.Permanent;
 }
@@ -356,7 +361,8 @@ public sealed class ConditionSet
 
     public bool TryGetExpiryMs(Definition condition, out long ms)
     {
-        if (Find(condition) is ActiveCondition entry && entry.Expiry.Kind == ConditionExpiryKind.GameMs)
+        if (Find(condition) is ActiveCondition entry
+            && entry.Expiry.Kind is ConditionExpiryKind.GameMs or ConditionExpiryKind.SystemicGameMs)
         {
             ms = entry.Expiry.LongValue;
             return true;
@@ -475,6 +481,7 @@ public sealed class ConditionSet
         }
 
         WriteExpiryMap(writer, "condition_expiry_ms", ConditionExpiryKind.GameMs, (name, e) => writer.WriteNumber(name, e.Expiry.LongValue));
+        WriteExpiryMap(writer, "condition_expiry_game_ms", ConditionExpiryKind.SystemicGameMs, (name, e) => writer.WriteNumber(name, e.Expiry.LongValue));
 
         List<ActiveCondition> withEmit = _entries.Where(e => e.NextEmitGameMs is not null)
             .OrderBy(e => e.Condition.QualifiedId, StringComparer.Ordinal)
@@ -597,6 +604,17 @@ public sealed class ConditionSet
             SetUniqueExpiry(entry, ConditionExpiry.GameMs(ms), path, error);
         });
 
+        ReadHeld(json, at, "condition_expiry_game_ms", rules, error, missing, (entry, value, path) =>
+        {
+            if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out long ms) || ms < 0)
+            {
+                error(path, "condition_expiry_game_ms values must be nonnegative whole numbers: the unified game time, in milliseconds, at which the systemic condition ends.");
+                return;
+            }
+
+            SetUniqueExpiry(entry, ConditionExpiry.SystemicGameMs(ms), path, error);
+        });
+
         ReadHeld(json, at, "condition_next_emit_ms", rules, error, missing, (entry, value, path) =>
         {
             if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out long ms) || ms < 0)
@@ -613,7 +631,7 @@ public sealed class ConditionSet
     public static IReadOnlyList<string> JsonFields { get; } =
     [
         "conditions", "condition_values", "condition_rounds", "condition_expiry_steps",
-        "condition_expiry_days", "condition_expiry_ms", "condition_next_emit_ms",
+        "condition_expiry_days", "condition_expiry_ms", "condition_expiry_game_ms", "condition_next_emit_ms",
     ];
 
     private static void SetUniqueExpiry(ActiveCondition entry, ConditionExpiry expiry, string path, Action<string, string> error)

@@ -408,7 +408,10 @@ public sealed class SceneOperations(CampaignRunner runner)
                     Definition condition = Rules.Reference(owner, $"{path}.condition");
                     long? emitInterval = Domains.Systemic.SystemicDefinitions.EmitIntervalMsOf(condition);
                     bool hasEmit = emitInterval is long iv && iv > 0 && Domains.Systemic.SystemicDefinitions.EmitsOf(condition).Count > 0;
-                    bool isSystemic = hasEmit || Domains.Systemic.SystemicDefinitions.OnExpireOf(condition) is not null;
+                    long? defaultSystemicDur = Domains.Systemic.SystemicDefinitions.DefaultDurationMsOf(condition);
+                    bool isSystemic = hasEmit
+                        || Domains.Systemic.SystemicDefinitions.OnExpireOf(condition) is not null
+                        || defaultSystemicDur is not null;
                     long systemicNowMs = Math.Max(State.Time.GameMs, State.Clock.ElapsedMs);
 
                     Conditions.ConditionExpiry expiry = Conditions.ConditionExpiry.Permanent;
@@ -417,8 +420,10 @@ public sealed class SceneOperations(CampaignRunner runner)
                         // Systemic conditions share the unified game clock with their pulse schedule (#12015);
                         // ordinary creature timers stay on the simulation clock.
                         decimal ms = CampaignRunner.Located(owner, $"{path}.duration_ms", () => Math.Max(0, evaluator.Evaluate(Rules.Expression(owner, $"{path}.duration_ms"), CurrentScope()).Number));
-                        long clockBase = isSystemic ? systemicNowMs : State.Clock.ElapsedMs;
-                        expiry = Conditions.ConditionExpiry.GameMs(checked(clockBase + (long)Math.Ceiling(ms)));
+                        long deltaMs = (long)Math.Ceiling(ms);
+                        expiry = isSystemic
+                            ? Conditions.ConditionExpiry.SystemicGameMs(checked(systemicNowMs + deltaMs))
+                            : Conditions.ConditionExpiry.GameMs(checked(State.Clock.ElapsedMs + deltaMs));
                     }
                     else if (durationSteps is long steps)
                     {
@@ -428,9 +433,9 @@ public sealed class SceneOperations(CampaignRunner runner)
                     {
                         expiry = Conditions.ConditionExpiry.Days(checked(State.ElapsedDays + duration));
                     }
-                    else if (isSystemic && Domains.Systemic.SystemicDefinitions.DefaultDurationMsOf(condition) is long defDur)
+                    else if (isSystemic && defaultSystemicDur is long defDur)
                     {
-                        expiry = Conditions.ConditionExpiry.GameMs(checked(systemicNowMs + defDur));
+                        expiry = Conditions.ConditionExpiry.SystemicGameMs(checked(systemicNowMs + defDur));
                     }
 
                     long? nextEmit = hasEmit ? checked(systemicNowMs + emitInterval!.Value) : null;
@@ -522,7 +527,36 @@ public sealed class SceneOperations(CampaignRunner runner)
                         : "event";
                     if (deltaGameMs > 0)
                     {
+                        // R12015-5: Commit any earlier operations in the same list before jumping the clock so
+                        // scheduled systemic timers fire during the jump, then refresh local copies so outer Sync
+                        // cannot overwrite the jump's transitions.
+                        if (character is not null)
+                        {
+                            Sync(character, creature);
+                            Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, character);
+                        }
+                        else
+                        {
+                            Domains.Systemic.SystemicDomain.SyncDurableClockIndex(State, creature.Durable);
+                        }
+
+                        if (selfCharacter is not null && !ReferenceEquals(selfCharacter, character))
+                        {
+                            Sync(selfCharacter, self);
+                            Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, selfCharacter);
+                        }
+
                         runner.JumpTime(deltaGameMs, reason, dice, facts, emitFact: true);
+
+                        if (character is not null)
+                        {
+                            character.Durable.CopyInto(creature.Durable);
+                        }
+
+                        if (selfCharacter is not null && !ReferenceEquals(selfCharacter, character))
+                        {
+                            selfCharacter.Durable.CopyInto(self.Durable);
+                        }
                     }
 
                     break;

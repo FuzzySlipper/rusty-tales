@@ -390,13 +390,17 @@ internal sealed partial class TacticalWorld
                     DurableCombatantState durable = hitActor.Member?.Durable ?? hitActor.Fighter!.State;
                     long? painEmitIv = Systemic.SystemicDefinitions.EmitIntervalMsOf(painCond);
                     bool hasPainEmit = painEmitIv is long piv && piv > 0 && Systemic.SystemicDefinitions.EmitsOf(painCond).Count > 0;
-                    bool isSystemicPain = hasPainEmit || Systemic.SystemicDefinitions.OnExpireOf(painCond) is not null;
+                    long? painDefaultDur = Systemic.SystemicDefinitions.DefaultDurationMsOf(painCond);
+                    bool isSystemicPain = hasPainEmit
+                        || Systemic.SystemicDefinitions.OnExpireOf(painCond) is not null
+                        || painDefaultDur is not null;
                     long systemicNow = Math.Max(Campaign.Time.GameMs, Campaign.Clock.ElapsedMs);
-                    long clockBase = isSystemicPain ? systemicNow : NowMs;
                     Conditions.ConditionExpiry? painExpiry = pain.DurationMs is int durMs && durMs > 0
-                        ? Conditions.ConditionExpiry.GameMs(checked(clockBase + durMs))
-                        : (isSystemicPain && Systemic.SystemicDefinitions.DefaultDurationMsOf(painCond) is long defDur
-                            ? Conditions.ConditionExpiry.GameMs(checked(systemicNow + defDur))
+                        ? (isSystemicPain
+                            ? Conditions.ConditionExpiry.SystemicGameMs(checked(systemicNow + durMs))
+                            : Conditions.ConditionExpiry.GameMs(checked(NowMs + durMs)))
+                        : (isSystemicPain && painDefaultDur is long defDur
+                            ? Conditions.ConditionExpiry.SystemicGameMs(checked(systemicNow + defDur))
                             : null);
                     long? painNextEmit = hasPainEmit ? checked(systemicNow + painEmitIv!.Value) : null;
                     durable.ActiveConditions.Apply(painCond, painExpiry, nextEmitGameMs: painNextEmit, replaceExpiry: painExpiry is not null);
