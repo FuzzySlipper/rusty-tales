@@ -1250,7 +1250,8 @@ public static partial class CharacterRules
         bool oneLevel = false,
         Action<LevelGain>? onLevelGained = null,
         Action<BeforeLevelUp>? onBeforeLevelUp = null,
-        Func<LevelHpRequest, decimal?>? resolveLevelHp = null)
+        Func<LevelHpRequest, decimal?>? resolveLevelHp = null,
+        Func<Action>? beginLevelRollback = null)
     {
         if (rules.AdvancementKind != "experience")
         {
@@ -1274,7 +1275,7 @@ public static partial class CharacterRules
         // Advance so a failed later level rolls back only itself without discarding
         // already-committed levels or duplicating script side effects (R12002-3 / R12002-11).
         LevelSnapshot before = LevelSnapshot.Of(character);
-        List<LevelGain>? gains = Gain(rules, character, experience, dice, problems, nextClass, features, boosts, oneLevel, onLevelGained, onBeforeLevelUp, resolveLevelHp);
+        List<LevelGain>? gains = Gain(rules, character, experience, dice, problems, nextClass, features, boosts, oneLevel, onLevelGained, onBeforeLevelUp, resolveLevelHp, beginLevelRollback);
         if (gains is null)
         {
             before.Restore(character);
@@ -1760,7 +1761,8 @@ public static partial class CharacterRules
         DiceRoller dice,
         Action<LevelGain>? onLevelGained = null,
         Action<BeforeLevelUp>? onBeforeLevelUp = null,
-        Func<LevelHpRequest, decimal?>? resolveLevelHp = null)
+        Func<LevelHpRequest, decimal?>? resolveLevelHp = null,
+        Func<Action>? beginLevelRollback = null)
     {
         if (character.ForfeitsExperience)
         {
@@ -1772,7 +1774,7 @@ public static partial class CharacterRules
             && !RequiresTraining(rules)
             && !DefersLevelUp(rules)
             && !classChosen
-            && AddExperience(rules, character, experience, dice, [], onLevelGained: onLevelGained, onBeforeLevelUp: onBeforeLevelUp, resolveLevelHp: resolveLevelHp) is List<LevelGain> gains)
+            && AddExperience(rules, character, experience, dice, [], onLevelGained: onLevelGained, onBeforeLevelUp: onBeforeLevelUp, resolveLevelHp: resolveLevelHp, beginLevelRollback: beginLevelRollback) is List<LevelGain> gains)
         {
             return gains;
         }
@@ -1905,7 +1907,8 @@ public static partial class CharacterRules
         bool oneLevel,
         Action<LevelGain>? onLevelGained = null,
         Action<BeforeLevelUp>? onBeforeLevelUp = null,
-        Func<LevelHpRequest, decimal?>? resolveLevelHp = null)
+        Func<LevelHpRequest, decimal?>? resolveLevelHp = null,
+        Func<Action>? beginLevelRollback = null)
     {
         bool hasHooks = onLevelGained is not null || onBeforeLevelUp is not null || resolveLevelHp is not null;
         Queue<string> boostChoices = new(boosts ?? []);
@@ -1937,7 +1940,7 @@ public static partial class CharacterRules
                     // Changing class: the old classes stop, and the new one starts at its first level.
                     character.LeftClasses.AddRange(character.AdvancingClasses());
                     character.ClassExperience[chosen] = 0;
-                    if (!Advance(rules, character, chosen, evaluator, gains, choices, boostChoices, problems, onLevelGained, onBeforeLevelUp, resolveLevelHp))
+                    if (!Advance(rules, character, chosen, evaluator, gains, choices, boostChoices, problems, onLevelGained, onBeforeLevelUp, resolveLevelHp, beginLevelRollback))
                     {
                         return null;
                     }
@@ -1948,7 +1951,7 @@ public static partial class CharacterRules
                 {
                     while ((!oneLevel || gains.Count == 0) && character.ClassProgress(rules).First(progress => progress.Class == each) is { Next: decimal needed } progress && progress.Experience >= needed)
                     {
-                        if (!Advance(rules, character, each, evaluator, gains, choices, boostChoices, problems, onLevelGained, onBeforeLevelUp, resolveLevelHp))
+                        if (!Advance(rules, character, each, evaluator, gains, choices, boostChoices, problems, onLevelGained, onBeforeLevelUp, resolveLevelHp, beginLevelRollback))
                         {
                             if (hasHooks && gains.Count > 0)
                             {
@@ -1975,7 +1978,7 @@ public static partial class CharacterRules
                     break;
                 }
 
-                if (!Advance(rules, character, characterClass, evaluator, gains, choices, boostChoices, problems, onLevelGained, onBeforeLevelUp, resolveLevelHp))
+                if (!Advance(rules, character, characterClass, evaluator, gains, choices, boostChoices, problems, onLevelGained, onBeforeLevelUp, resolveLevelHp, beginLevelRollback))
                 {
                     if (hasHooks && gains.Count > 0)
                     {
@@ -2020,31 +2023,16 @@ public static partial class CharacterRules
         List<ModuleDiagnostic> problems,
         Action<LevelGain>? onLevelGained = null,
         Action<BeforeLevelUp>? onBeforeLevelUp = null,
-        Func<LevelHpRequest, decimal?>? resolveLevelHp = null)
+        Func<LevelHpRequest, decimal?>? resolveLevelHp = null,
+        Func<Action>? beginLevelRollback = null)
     {
-        // Pre-validate required level feature/boost choices on a probe copy BEFORE firing any
-        // pre-level event or HP hook so a refused level never commits script side effects or draws RNG (R12021-3).
-        if (onBeforeLevelUp is not null || resolveLevelHp is not null)
-        {
-            Character probe = character.Copy();
-            probe.Levels.Add(new LevelTaken(characterClass, 0, []));
-            List<Definition> probeChoices = [.. choices];
-            Queue<string> probeBoosts = new(boostChoices);
-            Evaluator probeEval = new(rules, null);
-            if (!Choose(rules, probe, LevelGrants(rules, probe, probeEval), probeChoices, probeEval, problems)
-                || !LevelBoosts(rules, probe, probeEval, probeBoosts, problems))
-            {
-                return false;
-            }
-        }
-
         LevelSnapshot levelBefore = LevelSnapshot.Of(character);
+        Action? rollbackHooks = (onBeforeLevelUp is not null || resolveLevelHp is not null)
+            ? beginLevelRollback?.Invoke()
+            : null;
         List<Definition> choicesCopy = [.. choices];
         Queue<string> boostsCopy = new(boostChoices);
-        Dictionary<Definition, decimal?> maxBeforeHook = Maxima(rules, character, evaluator);
-        Dictionary<Definition, decimal?> curBeforeHook = rules.Tracks.Values.ToDictionary(
-            track => track,
-            track => character.Tracks.TryGetValue(track.Id, out TrackValue? tv) ? tv.Current : null);
+        Dictionary<Definition, decimal?> before = Maxima(rules, character, evaluator);
 
         if (onBeforeLevelUp is not null)
         {
@@ -2052,15 +2040,6 @@ public static partial class CharacterRules
             int currentClassLevel = character.ClassLevels().GetValueOrDefault(characterClass);
             onBeforeLevelUp(new BeforeLevelUp(characterClass, currentLevel, currentLevel + 1, currentClassLevel, currentClassLevel + 1));
         }
-
-        Dictionary<Definition, decimal?> maxAfterHook = onBeforeLevelUp is not null
-            ? Maxima(rules, character, evaluator)
-            : maxBeforeHook;
-        Dictionary<Definition, decimal?> curAfterHook = onBeforeLevelUp is not null
-            ? rules.Tracks.Values.ToDictionary(
-                track => track,
-                track => character.Tracks.TryGetValue(track.Id, out TrackValue? tv) ? tv.Current : null)
-            : curBeforeHook;
 
         (decimal kept, decimal bonus) = TakeLevels(rules, character, [characterClass], evaluator, resolveLevelHp)[0];
         decimal gain = checked(kept + bonus);
@@ -2077,6 +2056,7 @@ public static partial class CharacterRules
             || !LevelBoosts(rules, character, evaluator, boostsCopy, problems))
         {
             levelBefore.Restore(character);
+            rollbackHooks?.Invoke();
             return false;
         }
 
@@ -2093,25 +2073,14 @@ public static partial class CharacterRules
             boostChoices.Enqueue(item);
         }
 
-        // Raise current value by:
-        // (1) any maximum growth caused during the pre-level hook that was not already reflected in current during that hook, plus
-        // (2) any maximum growth caused by the level itself (kept gain, dynamic hp_bonus, feats, boosts).
-        // Keeping these two phases separate ensures an unrelated pre-level heal does not eat into the level's HP increase (R12021-1).
+        // Whatever the level (or pre-level stat gains, feats, boosts) raised a maximum by raises the current value too,
+        // keeping any unrelated pre-level healing separate from maximum growth (R12021-1).
         foreach ((Definition track, decimal? after) in Maxima(rules, character, evaluator))
         {
-            decimal hookMaxGain = maxBeforeHook[track] is decimal mb && maxAfterHook[track] is decimal ma && ma > mb
-                ? ma - mb
-                : 0m;
-            decimal hookCurGain = Math.Max(0m, (curAfterHook[track] ?? 0m) - (curBeforeHook[track] ?? 0m));
-            decimal uncreditedHookMaxGain = Math.Max(0m, hookMaxGain - hookCurGain);
-            decimal levelMaxGain = maxAfterHook[track] is decimal mh && after is decimal now && now > mh
-                ? now - mh
-                : 0m;
-            decimal needed = checked(uncreditedHookMaxGain + levelMaxGain);
-            if (needed > 0m)
+            if (before[track] is decimal was && after is decimal now && now > was)
             {
                 TrackValue value = character.Tracks[track.Id];
-                value.Current = checked((value.Current ?? 0m) + needed);
+                value.Current = checked((value.Current ?? 0) + now - was);
             }
         }
 

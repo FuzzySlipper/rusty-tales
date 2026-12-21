@@ -274,6 +274,8 @@ public sealed class Advancement(CampaignRunner runner)
                 Character character = State.Party[index];
                 int memberNumber = index + 1;
                 int before = dice.Rolls.Count;
+                (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, decimal?>? hpHook, Func<Action>? rollback) =
+                    PreLevelCallbacks(character, memberNumber, trained: false, dice, facts);
                 List<LevelGain> gains = CampaignRunner.Located(
                     owner,
                     path,
@@ -283,8 +285,9 @@ public sealed class Advancement(CampaignRunner runner)
                         memberShare,
                         dice,
                         onLevelGained: gain => RaiseLevelUp(character, memberNumber, gain, trained: false, dice, facts),
-                        onBeforeLevelUp: beforeLevel => RaiseBeforeLevelUp(character, memberNumber, beforeLevel, trained: false, dice, facts),
-                        resolveLevelHp: request => ResolveLevelHp(character, memberNumber, request, trained: false, dice, facts)));
+                        onBeforeLevelUp: beforeHook,
+                        resolveLevelHp: hpHook,
+                        beginLevelRollback: rollback));
                 ReportLevels(character, memberNumber, gains, before, dice, facts);
             }
 
@@ -305,6 +308,8 @@ public sealed class Advancement(CampaignRunner runner)
             Character character = State.Party[index];
             int memberNumber = index + 1;
             int before = dice.Rolls.Count;
+            (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, decimal?>? hpHook, Func<Action>? rollback) =
+                PreLevelCallbacks(character, memberNumber, trained: false, dice, facts);
             List<LevelGain> gains = CampaignRunner.Located(
                 owner,
                 path,
@@ -314,8 +319,9 @@ public sealed class Advancement(CampaignRunner runner)
                     share,
                     dice,
                     onLevelGained: gain => RaiseLevelUp(character, memberNumber, gain, trained: false, dice, facts),
-                    onBeforeLevelUp: beforeLevel => RaiseBeforeLevelUp(character, memberNumber, beforeLevel, trained: false, dice, facts),
-                    resolveLevelHp: request => ResolveLevelHp(character, memberNumber, request, trained: false, dice, facts)));
+                    onBeforeLevelUp: beforeHook,
+                    resolveLevelHp: hpHook,
+                    beginLevelRollback: rollback));
             ReportLevels(character, memberNumber, gains, before, dice, facts);
         }
     }
@@ -411,6 +417,232 @@ public sealed class Advancement(CampaignRunner runner)
             }
 
             return null;
+        }
+    }
+
+    private (Action<CharacterRules.BeforeLevelUp>? Before, Func<CharacterRules.LevelHpRequest, decimal?>? LevelHp, Func<Action>? Rollback) PreLevelCallbacks(
+        Character character,
+        int member,
+        bool trained,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        bool hasBefore = Rules.Domains.HasEventListeners(RustyTales.Sdk.RpgHooks.AdvancementBeforeLevelUp, Rules.Scripts);
+        bool hasHp = Rules.Domains.HasHookHandlers(RustyTales.Sdk.RpgHooks.AdvancementLevelHp, Rules.Scripts);
+        if (!hasBefore && !hasHp)
+        {
+            return (null, null, null);
+        }
+
+        return (
+            hasBefore ? beforeLevel => RaiseBeforeLevelUp(character, member, beforeLevel, trained, dice, facts) : null,
+            hasHp ? request => ResolveLevelHp(character, member, request, trained, dice, facts) : null,
+            () => CapturePreLevelRollback(character, facts));
+    }
+
+    /// <summary>
+    /// Captures script, variable, map/bitset, and extra character state modified by pre-level hooks so a
+    /// refused level (for example missing --feature or --boosts) leaves zero leaked script effects (R12021-3).
+    /// </summary>
+    private Action CapturePreLevelRollback(Character character, List<PlayFact> facts)
+    {
+        int factCount = facts.Count;
+
+        // 1) Snapshot script state (module fields/timers and behavior instance fields/timers).
+        RustyTales.Sdk.Scripts.ScriptState? scriptState = State.Domains.Find(RustyTales.Sdk.Scripts.ScriptsSection.Instance);
+        Dictionary<string, (Dictionary<string, JsonElement> Fields, List<RustyTales.Sdk.Scripts.ScriptTimer> Timers)>? savedModules = null;
+        Dictionary<string, Dictionary<string, (Dictionary<string, JsonElement> Fields, List<RustyTales.Sdk.Scripts.ScriptTimer> Timers)>>? savedBehaviors = null;
+        if (scriptState is not null)
+        {
+            savedModules = new(StringComparer.Ordinal);
+            foreach ((string modId, RustyTales.Sdk.Scripts.ModuleScriptState mod) in scriptState.Modules)
+            {
+                savedModules[modId] = (
+                    mod.Fields.ToDictionary(kv => kv.Key, kv => kv.Value.Clone(), StringComparer.Ordinal),
+                    [.. mod.Timers]);
+            }
+
+            savedBehaviors = new(StringComparer.Ordinal);
+            foreach ((string owner, SortedDictionary<string, RustyTales.Sdk.Scripts.BehaviorInstanceState> byBehavior) in scriptState.Behaviors)
+            {
+                Dictionary<string, (Dictionary<string, JsonElement>, List<RustyTales.Sdk.Scripts.ScriptTimer>)> copy = new(StringComparer.Ordinal);
+                foreach ((string behId, RustyTales.Sdk.Scripts.BehaviorInstanceState inst) in byBehavior)
+                {
+                    copy[behId] = (
+                        inst.Fields.ToDictionary(kv => kv.Key, kv => kv.Value.Clone(), StringComparer.Ordinal),
+                        [.. inst.Timers]);
+                }
+
+                savedBehaviors[owner] = copy;
+            }
+        }
+
+        // 2) Snapshot campaign/area/faction variables, maps, and bitsets.
+        VariableValues values = State.Values;
+        Dictionary<string, RustyTales.Kernel.Expressions.Value> savedCampaignVars = new(values.Campaign, StringComparer.Ordinal);
+        Dictionary<string, Dictionary<string, RustyTales.Kernel.Expressions.Value>> savedAreaVars = values.Areas.ToDictionary(
+            kv => kv.Key,
+            kv => new Dictionary<string, RustyTales.Kernel.Expressions.Value>(kv.Value, StringComparer.Ordinal),
+            StringComparer.Ordinal);
+        Dictionary<string, Dictionary<string, decimal>> savedCampaignMaps = CloneMaps(values.CampaignMaps);
+        Dictionary<string, Dictionary<string, Dictionary<string, decimal>>> savedAreaMaps = values.AreaMaps.ToDictionary(kv => kv.Key, kv => CloneMaps(kv.Value), StringComparer.Ordinal);
+        Dictionary<string, Dictionary<string, Dictionary<string, decimal>>> savedFactionMaps = values.FactionMaps.ToDictionary(kv => kv.Key, kv => CloneMaps(kv.Value), StringComparer.Ordinal);
+        Dictionary<string, HashSet<int>> savedCampaignBits = CloneBitsets(values.CampaignBitsets);
+        Dictionary<string, Dictionary<string, HashSet<int>>> savedAreaBits = values.AreaBitsets.ToDictionary(kv => kv.Key, kv => CloneBitsets(kv.Value), StringComparer.Ordinal);
+        Dictionary<string, Dictionary<string, HashSet<int>>> savedFactionBits = values.FactionBitsets.ToDictionary(kv => kv.Key, kv => CloneBitsets(kv.Value), StringComparer.Ordinal);
+
+        // 3) Snapshot character state via Character.Copy() (covers Durable: Tracks/Pools/ActiveConditions, plus Maps/Bitsets/RankedSkills/Features/Traits/Tags/Balances/Spells/Modifiers).
+        Character savedChar = character.Copy();
+
+        return () =>
+        {
+            if (facts.Count > factCount)
+            {
+                facts.RemoveRange(factCount, facts.Count - factCount);
+            }
+
+            if (scriptState is not null && savedModules is not null && savedBehaviors is not null)
+            {
+                scriptState.Modules.Clear();
+                foreach ((string modId, (Dictionary<string, JsonElement> fields, List<RustyTales.Sdk.Scripts.ScriptTimer> timers)) in savedModules)
+                {
+                    RustyTales.Sdk.Scripts.ModuleScriptState mod = scriptState.Of(modId);
+                    foreach ((string k, JsonElement v) in fields)
+                    {
+                        mod.Fields[k] = v.Clone();
+                    }
+
+                    mod.Timers.AddRange(timers);
+                }
+
+                scriptState.Behaviors.Clear();
+                foreach ((string owner, Dictionary<string, (Dictionary<string, JsonElement> Fields, List<RustyTales.Sdk.Scripts.ScriptTimer> Timers)> byBeh) in savedBehaviors)
+                {
+                    foreach ((string behId, (Dictionary<string, JsonElement> fields, List<RustyTales.Sdk.Scripts.ScriptTimer> timers)) in byBeh)
+                    {
+                        RustyTales.Sdk.Scripts.BehaviorInstanceState inst = scriptState.InstanceOf(owner, behId);
+                        foreach ((string k, JsonElement v) in fields)
+                        {
+                            inst.Fields[k] = v.Clone();
+                        }
+
+                        inst.Timers.AddRange(timers);
+                    }
+                }
+            }
+
+            values.Campaign.Clear();
+            foreach ((string k, RustyTales.Kernel.Expressions.Value v) in savedCampaignVars)
+            {
+                values.Campaign[k] = v;
+            }
+
+            values.Areas.Clear();
+            foreach ((string area, Dictionary<string, RustyTales.Kernel.Expressions.Value> areaMap) in savedAreaVars)
+            {
+                values.Areas[area] = new Dictionary<string, RustyTales.Kernel.Expressions.Value>(areaMap, StringComparer.Ordinal);
+            }
+
+            RestoreMaps(values.CampaignMaps, savedCampaignMaps);
+            values.AreaMaps.Clear();
+            foreach ((string area, Dictionary<string, Dictionary<string, decimal>> m) in savedAreaMaps)
+            {
+                Dictionary<string, SortedDictionary<string, decimal>> restored = new(StringComparer.Ordinal);
+                RestoreMaps(restored, m);
+                values.AreaMaps[area] = restored;
+            }
+
+            values.FactionMaps.Clear();
+            foreach ((string faction, Dictionary<string, Dictionary<string, decimal>> m) in savedFactionMaps)
+            {
+                Dictionary<string, SortedDictionary<string, decimal>> restored = new(StringComparer.Ordinal);
+                RestoreMaps(restored, m);
+                values.FactionMaps[faction] = restored;
+            }
+
+            RestoreBitsets(values.CampaignBitsets, savedCampaignBits);
+            values.AreaBitsets.Clear();
+            foreach ((string area, Dictionary<string, HashSet<int>> b) in savedAreaBits)
+            {
+                Dictionary<string, SortedSet<int>> restored = new(StringComparer.Ordinal);
+                RestoreBitsets(restored, b);
+                values.AreaBitsets[area] = restored;
+            }
+
+            values.FactionBitsets.Clear();
+            foreach ((string faction, Dictionary<string, HashSet<int>> b) in savedFactionBits)
+            {
+                Dictionary<string, SortedSet<int>> restored = new(StringComparer.Ordinal);
+                RestoreBitsets(restored, b);
+                values.FactionBitsets[faction] = restored;
+            }
+
+            savedChar.Durable.CopyInto(character.Durable);
+            RestoreMaps(character.Maps, CloneMaps(savedChar.Maps));
+            RestoreBitsets(character.Bitsets, CloneBitsets(savedChar.Bitsets));
+            character.RankedSkills.Clear();
+            foreach ((string k, RankedSkill v) in savedChar.RankedSkills)
+            {
+                character.RankedSkills[k] = v;
+            }
+
+            character.MilestoneFeatures.Clear();
+            character.MilestoneFeatures.AddRange(savedChar.MilestoneFeatures);
+            character.KeyedModifiers.Clear();
+            character.KeyedModifiers.AddRange(savedChar.KeyedModifiers);
+            character.StoryFlags.Clear();
+            foreach ((string k, RustyTales.Kernel.Expressions.Value v) in savedChar.StoryFlags)
+            {
+                character.StoryFlags[k] = v;
+            }
+
+            character.Traits.Clear();
+            foreach ((string k, string v) in savedChar.Traits)
+            {
+                character.Traits[k] = v;
+            }
+
+            character.Tags.Clear();
+            foreach (string tag in savedChar.Tags)
+            {
+                character.Tags.Add(tag);
+            }
+
+            character.Balances.Clear();
+            foreach ((string k, decimal v) in savedChar.Balances)
+            {
+                character.Balances[k] = v;
+            }
+
+            character.Spells.Clear();
+            character.Spells.AddRange(savedChar.Spells);
+            character.Memorised.Clear();
+            character.Memorised.AddRange(savedChar.Memorised);
+            character.Prepared = savedChar.Prepared is null ? null : [.. savedChar.Prepared];
+        };
+    }
+
+    private static Dictionary<string, Dictionary<string, decimal>> CloneMaps(IDictionary<string, SortedDictionary<string, decimal>> source) =>
+        source.ToDictionary(kv => kv.Key, kv => new Dictionary<string, decimal>(kv.Value, StringComparer.Ordinal), StringComparer.Ordinal);
+
+    private static void RestoreMaps(IDictionary<string, SortedDictionary<string, decimal>> target, Dictionary<string, Dictionary<string, decimal>> snapshot)
+    {
+        target.Clear();
+        foreach ((string mapName, Dictionary<string, decimal> entries) in snapshot)
+        {
+            target[mapName] = new SortedDictionary<string, decimal>(entries, StringComparer.Ordinal);
+        }
+    }
+
+    private static Dictionary<string, HashSet<int>> CloneBitsets(IDictionary<string, SortedSet<int>> source) =>
+        source.ToDictionary(kv => kv.Key, kv => new HashSet<int>(kv.Value), StringComparer.Ordinal);
+
+    private static void RestoreBitsets(IDictionary<string, SortedSet<int>> target, Dictionary<string, HashSet<int>> snapshot)
+    {
+        target.Clear();
+        foreach ((string name, HashSet<int> bits) in snapshot)
+        {
+            target[name] = new SortedSet<int>(bits);
         }
     }
 
@@ -568,6 +800,8 @@ public sealed class Advancement(CampaignRunner runner)
         static List<string>? List(string? text) => text?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToList();
         List<ModuleDiagnostic> problems = [];
         int before = dice.Rolls.Count;
+        (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, decimal?>? hpHook, Func<Action>? rollback) =
+            PreLevelCallbacks(character, member, trained, dice, facts);
         if (CharacterRules.AddExperience(
             Rules,
             character,
@@ -580,8 +814,9 @@ public sealed class Advancement(CampaignRunner runner)
             trained: trained || ignoreTraining,
             oneLevel: trained,
             onLevelGained: gain => RaiseLevelUp(character, member, gain, trained, dice, facts),
-            onBeforeLevelUp: beforeLevel => RaiseBeforeLevelUp(character, member, beforeLevel, trained, dice, facts),
-            resolveLevelHp: request => ResolveLevelHp(character, member, request, trained, dice, facts)) is not List<LevelGain> gains)
+            onBeforeLevelUp: beforeHook,
+            resolveLevelHp: hpHook,
+            beginLevelRollback: rollback) is not List<LevelGain> gains)
         {
             facts.Add(new RefusedFact(string.Join(" ", problems.Select(problem => problem.Message))));
             return false;
@@ -626,6 +861,8 @@ public sealed class Advancement(CampaignRunner runner)
             int member = index + 1;
             int before = dice.Rolls.Count;
             List<ModuleDiagnostic> problems = [];
+            (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, decimal?>? hpHook, Func<Action>? rollback) =
+                PreLevelCallbacks(character, member, trained: false, dice, facts);
             List<LevelGain>? gains = CharacterRules.AddExperience(
                 Rules,
                 character,
@@ -635,8 +872,9 @@ public sealed class Advancement(CampaignRunner runner)
                 trained: ignoreTraining,
                 oneLevel: false,
                 onLevelGained: gain => RaiseLevelUp(character, member, gain, trained: false, dice, facts),
-                onBeforeLevelUp: beforeLevel => RaiseBeforeLevelUp(character, member, beforeLevel, trained: false, dice, facts),
-                resolveLevelHp: request => ResolveLevelHp(character, member, request, trained: false, dice, facts));
+                onBeforeLevelUp: beforeHook,
+                resolveLevelHp: hpHook,
+                beginLevelRollback: rollback);
             if (gains is null)
             {
                 facts.Add(new RefusedFact(string.Join(" ", problems.Select(problem => problem.Message))));

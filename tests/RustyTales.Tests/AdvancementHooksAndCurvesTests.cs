@@ -1573,4 +1573,251 @@ public sealed class AdvancementHooksAndCurvesTests
         Assert.Equal(["cursed_helm"], reloadedW7.Equipment.Copies.Select(c => c.Item.Id).ToArray());
         Assert.True(reloadedW7.Equipment.Copies.Single().Cursed);
     }
+
+    [Fact]
+    public void PreLevelHooks_PreserveHealWithDynamicStatBonus_RollbackConditionalGrantRefusal_And_AllowPostLevelFeatRequirements()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+        string rulesDir = Path.Combine(scratch.Root, "r9169-rules");
+        string hookCampDir = Path.Combine(scratch.Root, "r9169-hook-camp");
+        string plainCampDir = Path.Combine(scratch.Root, "r9169-plain-camp");
+        Directory.CreateDirectory(rulesDir);
+        Directory.CreateDirectory(Path.Combine(hookCampDir, "scripts"));
+        Directory.CreateDirectory(plainCampDir);
+
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "r9169-rules",
+          "kind": "ruleset",
+          "version": "1.0.0",
+          "title": "Round 9169 Rules",
+          "requires": [],
+          "provenance": "Test."
+        }
+        """);
+        File.WriteAllText(Path.Combine(rulesDir, "defs.json"), """
+        [
+          { "type": "attribute", "id": "vit", "name": "Vitality", "min": 1, "max": 30, "default": 10 },
+          { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true, "min": 0 },
+          { "type": "currency", "id": "gold", "name": "Gold" },
+          { "type": "race", "id": "human", "name": "Human" },
+          { "type": "feature", "id": "grit", "name": "Grit", "kind": "feat", "requirements": "self.max_hp >= 14 and self.vit >= 12" },
+          { "type": "feature", "id": "robust", "name": "Robust", "kind": "feat", "requirements": "self.max_hp >= 14" },
+          {
+            "type": "character-creation",
+            "id": "standard",
+            "name": "Standard",
+            "method": "array",
+            "attributes": ["vit"],
+            "array": [10]
+          },
+          {
+            "type": "advancement",
+            "id": "standard",
+            "name": "Standard",
+            "kind": "experience",
+            "experience": "class",
+            "defer_level_up": true,
+            "grants": [
+              { "kind": "feat", "count": 1, "when": "self.level == 2 and self.vit >= 12" }
+            ]
+          },
+          {
+            "type": "class",
+            "id": "paladin",
+            "name": "Paladin",
+            "levels": [
+              { "xp": 0, "hp": "10", "hp_bonus": "self.vit - 10" },
+              { "xp": 100, "hp": "4" }
+            ]
+          },
+          {
+            "type": "class",
+            "id": "brute",
+            "name": "Brute",
+            "levels": [
+              { "xp": 0, "hp": "10" },
+              { "xp": 100, "hp": "4", "grants": [{ "kind": "feat", "count": 1 }] }
+            ]
+          }
+        ]
+        """);
+
+        // Campaign 1: pre-level hook raises VIT 10->12 (triggering +2 L1 dynamic hp_bonus AND unlocking the conditional feat),
+        // heals +2 on 5/10 HP, and increments both script state and character map.
+        File.WriteAllText(Path.Combine(hookCampDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "r9169-hook-camp",
+          "kind": "campaign",
+          "version": "1.0.0",
+          "title": "Round 9169 Hook Campaign",
+          "provenance": "Test.",
+          "requires": [
+            { "id": "r9169-rules", "version": ">=1.0.0" },
+            { "id": "tiny-art", "version": ">=0.1.0" }
+          ],
+          "scripts": {
+            "files": ["scripts/r9169.ts"],
+            "state": { "runs": 0 }
+          }
+        }
+        """);
+        File.WriteAllText(Path.Combine(hookCampDir, "defs.json"), """
+        [
+          {
+            "type": "campaign",
+            "id": "main",
+            "name": "Hook Campaign",
+            "start": { "area": "hall", "entry": "start" },
+            "party": { "min": 1, "max": 4 },
+            "starting_party": ["hero"]
+          },
+          {
+            "type": "npc",
+            "id": "hero",
+            "character": {
+              "id": "hero",
+              "name": "Hero",
+              "race": "r9169-rules:human",
+              "creation": "r9169-rules:standard",
+              "levels": [{ "class": "r9169-rules:paladin", "gain": 10 }],
+              "experience": 150,
+              "attributes": { "vit": 10 },
+              "tracks": { "hp": { "current": 5, "max": 10 } },
+              "balances": { "gold": 0 },
+              "equipment": [],
+              "conditions": []
+            }
+          },
+          {
+            "type": "area",
+            "id": "hall",
+            "name": "Hall",
+            "map": ["+--+", "|  |", "+--+"],
+            "entries": { "start": { "at": [0, 0], "facing": "north" } }
+          }
+        ]
+        """);
+        File.WriteAllText(Path.Combine(hookCampDir, "scripts", "r9169.ts"), """
+        on("advancement.before_level_up", (e, s) => {
+          set("runs", s.runs + 1);
+          op({ op: "map_add", scope: `character:${e.character_id}`, map: "adv", key: "counter", amount: 1 });
+          op({ op: "apply", creature: e.character_id, do: { op: "alter_stat", stat: "vit", amount: "2" } });
+          op({ op: "apply", creature: e.character_id, do: { op: "heal", track: "r9169-rules:hp", amount: "2" } });
+        });
+
+        command("show-runs", (_args, s) => {
+          say(`runs=${s.runs}`);
+        });
+        """);
+
+        // Campaign 2: NO scripts/hooks registered at all (R12021-5: feat requiring self.max_hp >= 14 on L2 +4 HP).
+        File.WriteAllText(Path.Combine(plainCampDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "r9169-plain-camp",
+          "kind": "campaign",
+          "version": "1.0.0",
+          "title": "Round 9169 Plain Campaign",
+          "provenance": "Test.",
+          "requires": [
+            { "id": "r9169-rules", "version": ">=1.0.0" },
+            { "id": "tiny-art", "version": ">=0.1.0" }
+          ]
+        }
+        """);
+        File.WriteAllText(Path.Combine(plainCampDir, "defs.json"), """
+        [
+          {
+            "type": "campaign",
+            "id": "main",
+            "name": "Plain Campaign",
+            "start": { "area": "hall", "entry": "start" },
+            "party": { "min": 1, "max": 4 },
+            "starting_party": ["brute_hero"]
+          },
+          {
+            "type": "npc",
+            "id": "brute_hero",
+            "character": {
+              "id": "brute_hero",
+              "name": "Brute",
+              "race": "r9169-rules:human",
+              "creation": "r9169-rules:standard",
+              "levels": [{ "class": "r9169-rules:brute", "gain": 10 }],
+              "experience": 150,
+              "attributes": { "vit": 10 },
+              "tracks": { "hp": { "current": 10, "max": 10 } },
+              "balances": { "gold": 0 },
+              "equipment": [],
+              "conditions": []
+            }
+          },
+          {
+            "type": "area",
+            "id": "hall",
+            "name": "Hall",
+            "map": ["+--+", "|  |", "+--+"],
+            "entries": { "start": { "at": [0, 0], "facing": "north" } }
+          }
+        ]
+        """);
+
+        foreach (string dir in new[] { rulesDir, hookCampDir, plainCampDir })
+        {
+            using StringWriter sw = new();
+            Assert.True(TalesCli.Run(["module", "validate", dir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        // 1) Verify R12021-3 & R12021-1 on hookCampDir:
+        ModuleSet hookSet = ModuleLoader.Load(hookCampDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(hookSet.IsValid, string.Join(Environment.NewLine, hookSet.Diagnostics));
+        RuleSet hookRules = hookSet.Rules!;
+        Definition hookCamp = hookRules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner hookRunner = new(hookRules, CampaignRunner.NewState(hookRules, hookCamp, CampaignRunner.StartingParty(hookRules, hookCamp)!, seed: 11));
+        hookRunner.Begin(DeterministicRandom.Shared);
+
+        // Missing --feature on conditional grant unlocked by VIT 10->12 MUST refuse and roll back VIT, HP, script state, AND character map!
+        IReadOnlyList<PlayFact> refused = hookRunner.Execute("level 1", DeterministicRandom.Shared);
+        Assert.Contains(refused, f => f is RefusedFact);
+        Character paladin = hookRunner.State.Party[0];
+        Assert.Equal(1, paladin.Level);
+        Assert.Equal(10m, paladin.Attributes["vit"]);
+        Assert.Equal(5m, paladin.Tracks["hp"].Current);
+        Assert.False(paladin.Maps.TryGetValue("adv", out SortedDictionary<string, decimal>? advMap) && advMap.ContainsKey("counter"));
+        Assert.Equal("runs=0", string.Join("", hookRunner.Execute("show-runs", DeterministicRandom.Shared).Select(f => f.Describe())));
+
+        // Retry with --feature grit (which requires BOTH self.max_hp >= 14 AND self.vit >= 12!):
+        // Runs pre-level hook ONCE, raises VIT 10->12 (+2 L1 dynamic bonus), heals +2 (5->7), grants +4 kept (max 10 -> 16, +6 delta) => 13/16 HP!
+        IReadOnlyList<PlayFact> succeeded = hookRunner.Execute("level 1 --feature grit", DeterministicRandom.Shared);
+        Assert.DoesNotContain(succeeded, f => f is RefusedFact || f.Kind is "script_failed" or "script_refused");
+        Evaluator hookEval = new(hookRules, null);
+        Assert.Equal(2, paladin.Level);
+        Assert.Equal(12m, paladin.Attributes["vit"]);
+        Assert.Equal(16m, hookEval.KnownTrackMax(paladin.ToCreature(), hookRules.Tracks["hp"]));
+        Assert.Equal(13m, paladin.Tracks["hp"].Current);
+        Assert.Equal(1m, paladin.Maps["adv"]["counter"]);
+        Assert.Equal("runs=1", string.Join("", hookRunner.Execute("show-runs", DeterministicRandom.Shared).Select(f => f.Describe())));
+        Assert.Contains(paladin.Features, f => f.Id == "grit");
+
+        // 2) Verify R12021-5 on plainCampDir (no hooks registered, feat requires self.max_hp >= 14 granted by L2 +4 HP):
+        ModuleSet plainSet = ModuleLoader.Load(plainCampDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(plainSet.IsValid, string.Join(Environment.NewLine, plainSet.Diagnostics));
+        RuleSet plainRules = plainSet.Rules!;
+        Definition plainCamp = plainRules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner plainRunner = new(plainRules, CampaignRunner.NewState(plainRules, plainCamp, CampaignRunner.StartingParty(plainRules, plainCamp)!, seed: 11));
+        plainRunner.Begin(DeterministicRandom.Shared);
+
+        IReadOnlyList<PlayFact> plainLevel = plainRunner.Execute("level 1 --feature robust", DeterministicRandom.Shared);
+        Assert.DoesNotContain(plainLevel, f => f is RefusedFact);
+        Character brute = plainRunner.State.Party[0];
+        Assert.Equal(2, brute.Level);
+        Assert.Equal(14m, brute.Tracks["hp"].Max);
+        Assert.Contains(brute.Features, f => f.Id == "robust");
+    }
 }
