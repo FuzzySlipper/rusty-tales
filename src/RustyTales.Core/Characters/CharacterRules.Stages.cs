@@ -1044,40 +1044,10 @@ public static partial class CharacterRules
         List<ModuleDiagnostic> problems,
         out ItemCopy? copy)
     {
-        List<KeyValuePair<string, JsonElement>> stateEntries = [];
-        if (entry.TryGetProperty("state", out JsonElement stateEl) && stateEl.ValueKind != JsonValueKind.Null)
-        {
-            if (stateEl.ValueKind != JsonValueKind.Object)
-            {
-                problems.Add(new ModuleDiagnostic(ruleCode, $"Item entry 'state' must be a JSON object.", module, file, $"{path}.state"));
-                copy = null;
-                return false;
-            }
-
-            foreach (JsonProperty p in stateEl.EnumerateObject())
-            {
-                stateEntries.Add(new KeyValuePair<string, JsonElement>(p.Name, p.Value));
-            }
-        }
-
-        foreach (string shorthand in new[] { ItemStates.Level, ItemStates.Charges, ItemStates.Count, ItemStates.Identified, ItemStates.Cursed })
-        {
-            if (entry.TryGetProperty(shorthand, out JsonElement shortEl) && shortEl.ValueKind != JsonValueKind.Null)
-            {
-                stateEntries.Add(new KeyValuePair<string, JsonElement>(shorthand, shortEl));
-            }
-        }
-
-        if (stateEntries.Count == 0)
-        {
-            copy = ItemCopy.Default(item);
-            return true;
-        }
-
         int before = problems.Count;
-        copy = ItemStates.Read(
+        copy = ItemStates.ReadEntry(
             item,
-            stateEntries,
+            entry,
             path,
             (errPath, message) => problems.Add(new ModuleDiagnostic(ruleCode, message, module, file, errPath)));
         return problems.Count == before;
@@ -1425,11 +1395,11 @@ public static partial class CharacterRules
                 }
             }
 
-            // Apply pools, tracks, maps, and bitsets before validating item/spell additions so a
-            // finalize hook that seeds a magic track and grants a spell paying for it succeeds (R12018-3).
-            if (!ApplyFinalizePools(root, character, problems)
-                || !ApplyFinalizeTracks(rules, root, character, problems)
-                || !MergeMapsProperty(root, character.Maps, "character.creation-finalize", "creation.finalize", problems)
+            // Order of application:
+            // 1. Maps/bitsets, equipment, pack, and portrait first so any newly equipped item modifiers
+            //    are live when computing effective track maxima (R12018-6).
+            // 2. Pools and tracks before spells so spells validated against newly seeded tracks/pools succeed (R12018-3).
+            if (!MergeMapsProperty(root, character.Maps, "character.creation-finalize", "creation.finalize", problems)
                 || !MergeBitsetsProperty(root, character.Bitsets, "character.creation-finalize", "creation.finalize", problems))
             {
                 return false;
@@ -1448,8 +1418,28 @@ public static partial class CharacterRules
                 character,
                 finalizeEquip,
                 finalizePack,
-                ReadStringList(root, "spells"),
+                spells: null,
                 root.TryGetProperty("portrait", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null,
+                problems);
+            if (problems.Count > 0)
+            {
+                return false;
+            }
+
+            if (!ApplyFinalizePools(root, character, problems)
+                || !ApplyFinalizeTracks(rules, root, character, problems))
+            {
+                return false;
+            }
+
+            ApplyItemAndSpellAdditions(
+                rules,
+                creation.Module,
+                character,
+                equipment: null,
+                pack: null,
+                ReadStringList(root, "spells"),
+                portrait: null,
                 problems);
 
             return problems.Count == 0;
@@ -2105,9 +2095,19 @@ public static partial class CharacterRules
         int index = 0;
         foreach (JsonElement item in el.EnumerateArray())
         {
-            if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+            // Preserve conditional omissions like `[ 'ration', includeTorch ? 'torch' : null ]` or `includeTorch && 'torch'` (R12017-5).
+            if (item.ValueKind is JsonValueKind.Null or JsonValueKind.False or JsonValueKind.Undefined)
             {
-                result.Add(new CreationItemGrant(item.GetString()!.Trim()));
+                index++;
+                continue;
+            }
+
+            if (item.ValueKind == JsonValueKind.String)
+            {
+                if (!string.IsNullOrWhiteSpace(item.GetString()))
+                {
+                    result.Add(new CreationItemGrant(item.GetString()!.Trim()));
+                }
             }
             else if (item.ValueKind == JsonValueKind.Object)
             {

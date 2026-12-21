@@ -346,6 +346,7 @@ public sealed partial class RuleSetBuilder
 
             CheckCreationMethod(creation, listed.Count);
             CheckCreationSkillPoints(creation);
+            CheckCreationStartingKits(creation);
         }
 
         List<Definition> defaults = _rules.OfType(DefinitionTypes.CharacterCreation)
@@ -354,6 +355,52 @@ public sealed partial class RuleSetBuilder
         foreach (Definition extra in defaults.Skip(1))
         {
             Error(extra, "creation.default", "$.default", $"{defaults[0].QualifiedId} is already the default character creation; only one may be.");
+        }
+    }
+
+    private void CheckCreationStartingKits(Definition creation)
+    {
+        if (!creation.Json.TryGetProperty("starting_kits", out JsonElement kitsEl) || kitsEl.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        for (int ki = 0; ki < kitsEl.GetArrayLength(); ki++)
+        {
+            JsonElement kitEl = kitsEl[ki];
+            if (kitEl.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            string kitPath = $"$.starting_kits[{ki}]";
+            CheckCreationStartingKitItems(creation, kitEl, "equipment", $"{kitPath}.equipment");
+            CheckCreationStartingKitItems(creation, kitEl, "pack", $"{kitPath}.pack");
+        }
+    }
+
+    private void CheckCreationStartingKitItems(Definition creation, JsonElement kitEl, string fieldName, string basePath)
+    {
+        if (!kitEl.TryGetProperty(fieldName, out JsonElement listEl) || listEl.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        for (int i = 0; i < listEl.GetArrayLength(); i++)
+        {
+            JsonElement entry = listEl[i];
+            if (entry.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            string entryPath = $"{basePath}[{i}]";
+            if (!_rules.References.TryGetValue((creation, $"{entryPath}.item"), out Definition? item))
+            {
+                continue;
+            }
+
+            Characters.ItemStates.ReadEntry(item, entry, entryPath, (errPath, message) => Error(creation, "creation.kit-item-state", errPath, message));
         }
     }
 

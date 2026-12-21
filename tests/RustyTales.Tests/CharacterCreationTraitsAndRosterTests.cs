@@ -1850,6 +1850,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
                         fire: { current: fireMax, max: fireMax },
                         water: { current: 3, max: 7 },
                         mental: 9,
+                        overcharge: { current: 8, max: 5, clamp: false },
                     },
                     tracks: {
                         stamina: { current: 24, max: 30 },
@@ -2017,6 +2018,8 @@ public sealed class CharacterCreationTraitsAndRosterTests
             Assert.Equal(5m, imported.Pools["fire"].Max);
             Assert.Equal(3m, imported.Pools["water"].Current);
             Assert.Equal(7m, imported.Pools["water"].Max);
+            Assert.Equal(8m, imported.Pools["overcharge"].Current);
+            Assert.Equal(5m, imported.Pools["overcharge"].Max);
             Assert.Equal(24m, imported.Tracks["stamina"].Current);
             Assert.Equal(30m, imported.Tracks["stamina"].Max);
             Assert.Equal(8m, imported.Tracks["hp"].Current);
@@ -2062,6 +2065,20 @@ public sealed class CharacterCreationTraitsAndRosterTests
               { "type": "track", "id": "magic", "name": "Magic", "max": "0" },
               { "type": "track", "id": "ratio", "name": "Ratio", "start": "0", "max": "20 / self.vit" },
               { "type": "track", "id": "stamina_roll", "name": "StaminaRoll", "max": "10 + 1d6" },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "slot", "id": "neck", "name": "Neck", "kinds": ["amulet"], "count": 1 },
+              {
+                "type": "item",
+                "id": "stamina_amulet",
+                "name": "Amulet of Vigor",
+                "kind": "amulet",
+                "cost": 10,
+                "currency": "gp",
+                "weight": 0.5,
+                "modifiers": [
+                  { "track": "ratio", "value": "2" }
+                ]
+              },
               {
                 "type": "spell",
                 "id": "bolt",
@@ -2105,10 +2122,11 @@ public sealed class CharacterCreationTraitsAndRosterTests
                     const karma = roll(100);
                     return JSON.stringify({
                         attributes: { vit: 4 },
+                        equipment: ["stamina_amulet", null, false],
                         tracks: {
                             hp: { current: 12, max: 12 },
                             magic: { current: 3, max: 3 },
-                            ratio: { current: 5, max: 5 },
+                            ratio: { current: 10, max: 10 },
                         },
                         spells: ["bolt"],
                         maps: {
@@ -2152,9 +2170,15 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Assert.Equal(expectedStaminaStart, hero.Tracks["stamina_roll"].Current);
         Assert.Equal(expectedKarma, hero.Maps["observed"]["karma"]);
 
-        // R12018-2: ratio track had max "20 / self.vit" with vit=0; snapshot tolerated it with max=null.
+        // R12018-2 & R12018-6 & R12017-5:
+        // - ratio track had max "20 / self.vit" with vit=0; snapshot tolerated it with max=null.
+        // - stamina_amulet (+2 ratio) granted alongside [null, false] conditional omissions in same response:
+        //   effective ratio max in play must be 10 (base 8 + amulet 2), NOT 12!
         Assert.Equal(1m, hero.Maps["observed"]["ratio_was_null"]);
-        Assert.Equal(5m, hero.Tracks["ratio"].Max);
+        Assert.Contains(hero.Equipment.Copies, c => c.Item.Id == "stamina_amulet");
+        Assert.Equal(8m, hero.Tracks["ratio"].Max);
+        Evaluator evalRatio = new(rules, null);
+        Assert.Equal(10m, evalRatio.KnownTrackMax(hero.ToCreature(), rules.Tracks["ratio"]));
 
         // R12018-3: magic track seeded to 3/3 BEFORE validating spell grant "bolt" (cost 1 magic):
         Assert.Contains(hero.Spells, s => s.Id == "bolt");
@@ -2240,6 +2264,17 @@ public sealed class CharacterCreationTraitsAndRosterTests
                 "weight": 1
               },
               {
+                "type": "item",
+                "id": "arrows",
+                "name": "Arrows",
+                "kind": "ammo",
+                "stackable": true,
+                "max_stack": 10,
+                "cost": 1,
+                "currency": "gp",
+                "weight": 0.1
+              },
+              {
                 "type": "class",
                 "id": "scout",
                 "name": "Scout",
@@ -2263,7 +2298,8 @@ public sealed class CharacterCreationTraitsAndRosterTests
                     "pack": [
                       "ration",
                       { "item": "elixir", "level": 2, "charges": 1, "identified": true },
-                      { "item": "elixir", "level": 5, "charges": 2, "identified": false }
+                      { "item": "elixir", "level": 5, "charges": 2, "identified": false },
+                      { "item": "arrows", "count": 8 }
                     ]
                   }
                 ]
@@ -2272,7 +2308,26 @@ public sealed class CharacterCreationTraitsAndRosterTests
             """);
         Directory.CreateDirectory(Path.Combine(rulesDir, "scripts"));
         File.WriteAllText(Path.Combine(rulesDir, "scripts", "kit_levels.ts"), """
+            hook("creation.step", (q) => {
+                if (q.stage === "kits" && q.name === "KitScout") {
+                    return JSON.stringify({
+                        pack: [{ item: "elixir", level: 6, charges: 2, identified: true }],
+                    });
+                }
+                return null;
+            });
+
             hook("creation.finalize", (q) => {
+                if (q.name === "OverStack") {
+                    return JSON.stringify({
+                        pack: [{ item: "arrows", count: 12 }],
+                    });
+                }
+                if (q.name === "ZeroStack") {
+                    return JSON.stringify({
+                        pack: [{ item: "arrows", count: 0 }],
+                    });
+                }
                 const summary = JSON.parse(q.character_json) as {
                     pack_items?: Array<{ item: string; level: number | null; charges: number | null; identified: boolean }>;
                     equipment_items?: Array<{ item: string; level: number | null }>;
@@ -2332,9 +2387,9 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Character loaded = CharacterFile.Read(charPath, set, probs)!;
         Assert.Empty(probs);
 
-        // Finalize saw both kit elixirs (2 + 5 = 7) and the equipped blade level (3):
+        // Finalize saw both kit elixirs (2 + 5) plus kits-step elixir (6) = 13, and equipped blade level (3):
         Assert.Equal(3m, loaded.Maps["kit_check"]["blade_level"]);
-        Assert.Equal(7m, loaded.Maps["kit_check"]["elixir_sum"]);
+        Assert.Equal(13m, loaded.Maps["kit_check"]["elixir_sum"]);
 
         // Equipped blade carries level 3 AND its modifier (`stat: str, value: item.level`) applies +3 str (10 -> 13):
         ItemCopy blade = Assert.Single(loaded.Equipment.Copies);
@@ -2343,13 +2398,15 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Evaluator eval = new(set.Rules!, null);
         Assert.Equal(13m, eval.Stat(loaded.ToCreature(), "str").Number);
 
-        // Pack holds the plain string ration plus 3 distinct elixir copies with levels 2, 5, and 7:
+        // Pack holds the plain string ration, 8 arrows (R12019-4), plus 4 distinct elixir copies with levels 2, 5, 6, and 7:
         ItemCopy[] packCopies = loaded.Pack.Copies.ToArray();
-        Assert.Equal(4, packCopies.Length);
+        Assert.Equal(6, packCopies.Length);
         Assert.Equal("ration", packCopies[0].Item.Id);
+        ItemCopy arrows = packCopies.Single(c => c.Item.Id == "arrows");
+        Assert.Equal(8, arrows.Count);
 
         ItemCopy[] elixirs = packCopies.Where(c => c.Item.Id == "elixir").ToArray();
-        Assert.Equal(3, elixirs.Length);
+        Assert.Equal(4, elixirs.Length);
         Assert.Equal(2, elixirs[0].Level);
         Assert.Equal(1, elixirs[0].Charges);
         Assert.True(elixirs[0].Identified);
@@ -2358,8 +2415,96 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Assert.Equal(2, elixirs[1].Charges);
         Assert.False(elixirs[1].Identified);
 
-        Assert.Equal(7, elixirs[2].Level);
-        Assert.Equal(3, elixirs[2].Charges);
+        Assert.Equal(6, elixirs[2].Level);
+        Assert.Equal(2, elixirs[2].Charges);
         Assert.True(elixirs[2].Identified);
+
+        Assert.Equal(7, elixirs[3].Level);
+        Assert.Equal(3, elixirs[3].Charges);
+        Assert.True(elixirs[3].Identified);
+
+        // R12019-4: Finalize hook granting count > max_stack or count <= 0 is refused cleanly:
+        List<ModuleDiagnostic> overProbs = [];
+        Assert.Null(CharacterRules.Create(set.Rules!, Character.StampsOf(set), new CreationRequest("OverStack", "scout", null), new DiceRoller(DeterministicRandom.Shared, 1UL, "test"), overProbs));
+        Assert.Contains(overProbs, p => p.Message.Contains("max_stack", StringComparison.Ordinal));
+
+        List<ModuleDiagnostic> zeroProbs = [];
+        Assert.Null(CharacterRules.Create(set.Rules!, Character.StampsOf(set), new CreationRequest("ZeroStack", "scout", null), new DiceRoller(DeterministicRandom.Shared, 1UL, "test"), zeroProbs));
+        Assert.Contains(zeroProbs, p => p.Message.Contains("count must be a whole number >= 1", StringComparison.Ordinal));
+
+        // R12019-3: CharacterFile.Read accepts top-level shorthand { "item": "kit-level-rules:elixir", "level": 5 } cleanly:
+        string shorthandCharPath = Path.Combine(scratch.Root, "shorthand.json");
+        File.WriteAllText(shorthandCharPath, """
+            {
+              "format": 1,
+              "modules": [{ "id": "kit-level-rules", "version": "1.0.0" }],
+              "name": "ShorthandScout",
+              "creation": "kit-level-rules:standard",
+              "levels": [{ "class": "kit-level-rules:scout", "gain": 10 }],
+              "attributes": { "str": 10 },
+              "tracks": { "hp": { "current": 10, "max": 10 } },
+              "pack": [
+                { "item": "kit-level-rules:elixir", "level": 5, "charges": 2, "identified": false },
+                { "item": "kit-level-rules:arrows", "count": 9 }
+              ]
+            }
+            """);
+        List<ModuleDiagnostic> shortProbs = [];
+        Character shortLoaded = CharacterFile.Read(shorthandCharPath, set, shortProbs)!;
+        Assert.Empty(shortProbs);
+        ItemCopy shortElixir = shortLoaded.Pack.Copies.Single(c => c.Item.Id == "elixir");
+        Assert.Equal(5, shortElixir.Level);
+        Assert.Equal(2, shortElixir.Charges);
+        Assert.False(shortElixir.Identified);
+        Assert.Equal(9, shortLoaded.Pack.Copies.Single(c => c.Item.Id == "arrows").Count);
+
+        // R12019-1: Module validation catches invalid starting-kit item state & bad stack count with exact JSON paths:
+        string badKitDir = Path.Combine(scratch.Root, "bad-kit-rules");
+        Directory.CreateDirectory(badKitDir);
+        File.WriteAllText(Path.Combine(badKitDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "bad-kit-rules",
+              "kind": "ruleset",
+              "version": "1.0.0",
+              "title": "Bad Kit Rules",
+              "requires": [],
+              "provenance": "Test fixture."
+            }
+            """);
+        File.WriteAllText(Path.Combine(badKitDir, "defs.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18 },
+              { "type": "track", "id": "hp", "name": "HP", "max": "0", "from_levels": true },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "item", "id": "ration", "name": "Ration", "kind": "consumable", "cost": 1, "currency": "gp", "weight": 1 },
+              { "type": "item", "id": "elixir", "name": "Elixir", "kind": "consumable", "level": 1, "cost": 1, "currency": "gp", "weight": 1 },
+              { "type": "item", "id": "arrows", "name": "Arrows", "kind": "ammo", "stackable": true, "max_stack": 10, "cost": 1, "currency": "gp", "weight": 0.1 },
+              { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "10" }] },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "method": "array",
+                "attributes": ["str"],
+                "array": [10],
+                "starting_kits": [
+                  {
+                    "class": "scout",
+                    "pack": [
+                      { "item": "ration", "level": 3 },
+                      { "item": "elixir", "state": { "typo_key": 1 } },
+                      { "item": "arrows", "count": 12 }
+                    ]
+                  }
+                ]
+              }
+            ]
+            """);
+        ModuleSet badSet = ModuleLoader.Load(badKitDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.False(badSet.IsValid);
+        Assert.Contains(badSet.Diagnostics, d => d.JsonPath == "$[7].starting_kits[0].pack[0].level");
+        Assert.Contains(badSet.Diagnostics, d => d.JsonPath == "$[7].starting_kits[0].pack[1].state.typo_key");
+        Assert.Contains(badSet.Diagnostics, d => d.JsonPath == "$[7].starting_kits[0].pack[2].count" && d.Message.Contains("max_stack", StringComparison.Ordinal));
     }
 }

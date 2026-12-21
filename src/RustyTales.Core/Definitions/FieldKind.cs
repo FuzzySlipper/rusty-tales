@@ -178,7 +178,7 @@ public sealed record StatKind(bool AttributesOnly) : FieldKind
 /// </summary>
 public sealed record ItemEntryKind : FieldKind
 {
-    public override string Describe() => "item reference (\"id\" or \"module:id\") or object { item, level?, charges?, count?, identified?, cursed?, state? } setting per-copy state keys (level, charges, count, identified, cursed, or declared item_state)";
+    public override string Describe() => "item reference (\"id\" or \"module:id\") or object { item, level?, charges?, count?, identified?, cursed?, state? } setting per-copy state keys (the item definition must enable each state key used: `level` for level, `charges` for charges, `stackable`/`max_stack` for count, `unknown_name` for identified, `cursed` for cursed, or declared `item_state`)";
 
     public override string ScriptType(Func<string, bool> hasType) =>
         hasType("item")

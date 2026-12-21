@@ -751,10 +751,10 @@ public static class CharacterFile
 
         foreach (JsonProperty property in entry.EnumerateObject())
         {
-            if (property.Name is not ("item" or "state" or "contents" or "owner" or "spells")
+            if (property.Name is not ("item" or "state" or "level" or "charges" or "count" or "identified" or "cursed" or "contents" or "owner" or "spells")
                 && !Conditions.ConditionSet.JsonFields.Contains(property.Name))
             {
-                error($"{at}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, state, contents, owner, spells, {string.Join(", ", Conditions.ConditionSet.JsonFields)}.");
+                error($"{at}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, level, charges, count, identified, cursed, state, contents, owner, spells, {string.Join(", ", Conditions.ConditionSet.JsonFields)}.");
             }
         }
 
@@ -771,34 +771,7 @@ public static class CharacterFile
             return null;
         }
 
-        ItemCopy copy;
-        List<KeyValuePair<string, JsonElement>> stateEntries = [];
-        if (entry.TryGetProperty("state", out JsonElement state))
-        {
-            if (state.ValueKind != JsonValueKind.Object)
-            {
-                error($"{at}.state", "\"state\" must be an object mapping the item's state keys to values.");
-            }
-            else
-            {
-                foreach (JsonProperty property in state.EnumerateObject())
-                {
-                    stateEntries.Add(new KeyValuePair<string, JsonElement>(property.Name, property.Value));
-                }
-            }
-        }
-
-        foreach (string shorthand in new[] { ItemStates.Level, ItemStates.Charges, ItemStates.Count, ItemStates.Identified, ItemStates.Cursed })
-        {
-            if (entry.TryGetProperty(shorthand, out JsonElement shortEl) && shortEl.ValueKind != JsonValueKind.Null)
-            {
-                stateEntries.Add(new KeyValuePair<string, JsonElement>(shorthand, shortEl));
-            }
-        }
-
-        copy = stateEntries.Count == 0
-            ? ItemCopy.Default(item)
-            : ItemStates.Read(item, stateEntries, entry.TryGetProperty("state", out _) ? $"{at}.state" : at, error);
+        ItemCopy copy = ItemStates.ReadEntry(item, entry, at, error);
 
         if (entry.TryGetProperty("owner", out JsonElement ownerEl))
         {

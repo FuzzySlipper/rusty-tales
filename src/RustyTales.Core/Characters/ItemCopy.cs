@@ -531,25 +531,79 @@ public static class ItemStates
     /// </summary>
     public static ItemCopy Read(Definition item, IEnumerable<KeyValuePair<string, JsonElement>> given, string at, Action<string, string> error)
     {
+        return ReadWithPaths(item, given.Select(kv => (kv.Key, kv.Value, $"{at}.{kv.Key}")), error);
+    }
+
+    /// <summary>
+    /// Reads an item entry's state overrides from optional nested <c>state</c> plus top-level shorthand fields
+    /// (<c>level</c>, <c>charges</c>, <c>count</c>, <c>identified</c>, <c>cursed</c>), reporting exact per-field paths
+    /// and enforcing stackable <c>count</c> bounds (<c>1 .. max_stack</c>).
+    /// </summary>
+    public static ItemCopy ReadEntry(Definition item, JsonElement entry, string at, Action<string, string> error)
+    {
+        List<(string Key, JsonElement Element, string Path)> entries = [];
+        if (entry.TryGetProperty("state", out JsonElement state) && state.ValueKind != JsonValueKind.Null)
+        {
+            if (state.ValueKind != JsonValueKind.Object)
+            {
+                error($"{at}.state", "\"state\" must be an object mapping the item's state keys to values.");
+            }
+            else
+            {
+                foreach (JsonProperty property in state.EnumerateObject())
+                {
+                    entries.Add((property.Name, property.Value, $"{at}.state.{property.Name}"));
+                }
+            }
+        }
+
+        foreach (string shorthand in new[] { Level, Charges, Count, Identified, Cursed })
+        {
+            if (entry.TryGetProperty(shorthand, out JsonElement shortEl) && shortEl.ValueKind != JsonValueKind.Null)
+            {
+                entries.Add((shorthand, shortEl, $"{at}.{shorthand}"));
+            }
+        }
+
+        return entries.Count == 0 ? ItemCopy.Default(item) : ReadWithPaths(item, entries, error);
+    }
+
+    /// <summary>Validates <paramref name="entries"/> (each carrying its own diagnostic JSON path) and returns the resulting <see cref="ItemCopy"/>.</summary>
+    public static ItemCopy ReadWithPaths(Definition item, IEnumerable<(string Key, JsonElement Element, string Path)> entries, Action<string, string> error)
+    {
         IReadOnlyDictionary<string, Value> start = StartOf(item);
         Dictionary<string, Value> state = new(StringComparer.Ordinal);
-        foreach ((string key, JsonElement element) in given)
+        foreach ((string key, JsonElement element, string fieldPath) in entries)
         {
             if (!start.TryGetValue(key, out Value startValue))
             {
                 string carried = start.Count == 0 ? $"{item.QualifiedId} carries no state." : $"{item.QualifiedId} carries: {string.Join(", ", start.Keys)}.";
-                error($"{at}.{key}", $"'{key}' is not state this item carries. {carried} An item carries identified with unknown_name, cursed with cursed, charges with charges, and the item_state its \"state\" lists.");
+                error(fieldPath, $"'{key}' is not state this item carries. {carried} An item carries identified with unknown_name, cursed with cursed, charges with charges, count with stackable/max_stack, level with level, and any declared item_state in its \"state\".");
                 continue;
             }
 
-            if (ReadValue(element, startValue.Type) is Value value)
+            if (ReadValue(element, startValue.Type) is not Value value)
             {
-                state[key] = value;
+                error(fieldPath, $"'{key}' is a {ExprTypes.Name(startValue.Type)}; give a JSON {ExprTypes.Name(startValue.Type)}.");
+                continue;
             }
-            else
+
+            if (key == Count)
             {
-                error($"{at}.{key}", $"'{key}' is a {ExprTypes.Name(startValue.Type)}; give a JSON {ExprTypes.Name(startValue.Type)}.");
+                if (decimal.Truncate(value.Number) != value.Number || value.Number < 1m)
+                {
+                    error(fieldPath, $"Stackable item '{item.QualifiedId}' count must be a whole number >= 1, got {value.Number}.");
+                    continue;
+                }
+
+                if (ItemProperties.MaxStack(item) is int maxStack && value.Number > maxStack)
+                {
+                    error(fieldPath, $"Stackable item '{item.QualifiedId}' count {value.Number} exceeds its max_stack of {maxStack}.");
+                    continue;
+                }
             }
+
+            state[key] = value;
         }
 
         return new ItemCopy(item, state);

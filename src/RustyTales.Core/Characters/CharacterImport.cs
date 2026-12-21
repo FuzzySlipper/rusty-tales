@@ -1228,7 +1228,8 @@ public static class CharacterImport
             }
 
             decimal resolvedMax = max ?? current!.Value;
-            decimal resolvedCur = Math.Min(current ?? resolvedMax, resolvedMax);
+            // Preserve unclamped / overcharged current values (for example creation.finalize `clamp: false`) verbatim (R12018-7).
+            decimal resolvedCur = current ?? resolvedMax;
             character.Pools[poolId] = new Combat.ResourcePoolValue { Current = resolvedCur, Max = resolvedMax };
         }
     }
