@@ -2224,6 +2224,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
               { "type": "track", "id": "hp", "name": "HP", "max": "0", "from_levels": true },
               { "type": "currency", "id": "gp", "name": "Gold" },
               { "type": "slot", "id": "hand", "name": "Hand", "kinds": ["weapon"], "count": 1 },
+              { "type": "item_state", "id": "wear", "value_type": "number", "initial": "0" },
               {
                 "type": "item",
                 "id": "elixir",
@@ -2247,6 +2248,8 @@ public sealed class CharacterCreationTraitsAndRosterTests
                 "name": "Runed Blade",
                 "kind": "weapon",
                 "level": 1,
+                "equip_when": "item.level >= 3",
+                "state": { "wear": "0" },
                 "cost": 25,
                 "currency": "gp",
                 "weight": 2,
@@ -2293,7 +2296,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
                   {
                     "class": "scout",
                     "equipment": [
-                      { "item": "blade", "level": 3 }
+                      { "item": "blade", "level": 3, "state": { "wear": 3 } }
                     ],
                     "pack": [
                       "ration",
@@ -2391,12 +2394,24 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Assert.Equal(3m, loaded.Maps["kit_check"]["blade_level"]);
         Assert.Equal(13m, loaded.Maps["kit_check"]["elixir_sum"]);
 
-        // Equipped blade carries level 3 AND its modifier (`stat: str, value: item.level`) applies +3 str (10 -> 13):
+        // Equipped blade carries level 3, custom item_state wear=3 (R12019-6), AND its modifier (`stat: str, value: item.level`) applies +3 str (10 -> 13):
         ItemCopy blade = Assert.Single(loaded.Equipment.Copies);
         Assert.Equal("blade", blade.Item.Id);
         Assert.Equal(3, blade.Level);
+        Assert.Equal(3m, blade.State["wear"].Number);
         Evaluator eval = new(set.Rules!, null);
         Assert.Equal(13m, eval.Stat(loaded.ToCreature(), "str").Number);
+
+        // R12019-5: Campaign import evaluates `equip_when: "item.level >= 3"` against the actual imported copy (level 3), keeping the blade:
+        using (JsonDocument importDoc = JsonDocument.Parse(File.ReadAllText(charPath)))
+        {
+            CharacterImportResult imported = CharacterImport.Import(importDoc.RootElement, charPath, set);
+            Assert.True(imported.Succeeded, string.Join(Environment.NewLine, imported.Problems));
+            ItemCopy importedBlade = Assert.Single(imported.Character!.Equipment.Copies);
+            Assert.Equal("blade", importedBlade.Item.Id);
+            Assert.Equal(3, importedBlade.Level);
+            Assert.Equal(3m, importedBlade.State["wear"].Number);
+        }
 
         // Pack holds the plain string ration, 8 arrows (R12019-4), plus 4 distinct elixir copies with levels 2, 5, 6, and 7:
         ItemCopy[] packCopies = loaded.Pack.Copies.ToArray();
@@ -2445,7 +2460,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
               "tracks": { "hp": { "current": 10, "max": 10 } },
               "pack": [
                 { "item": "kit-level-rules:elixir", "level": 5, "charges": 2, "identified": false },
-                { "item": "kit-level-rules:arrows", "count": 9 }
+                { "item": "kit-level-rules:arrows", "count": 20 }
               ]
             }
             """);
@@ -2456,7 +2471,8 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Assert.Equal(5, shortElixir.Level);
         Assert.Equal(2, shortElixir.Charges);
         Assert.False(shortElixir.Identified);
-        Assert.Equal(9, shortLoaded.Pack.Copies.Single(c => c.Item.Id == "arrows").Count);
+        // R12019-7: Saved stacks exceeding max_stack (e.g. dynamic shop bundles) are preserved on decode instead of dropped:
+        Assert.Equal(20, shortLoaded.Pack.Copies.Single(c => c.Item.Id == "arrows").Count);
 
         // R12019-1: Module validation catches invalid starting-kit item state & bad stack count with exact JSON paths:
         string badKitDir = Path.Combine(scratch.Root, "bad-kit-rules");

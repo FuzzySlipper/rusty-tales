@@ -102,6 +102,7 @@ public sealed partial class RuleSetBuilder
         builder.CheckActions();
         builder.CheckCombatBehaviors();
         builder.CheckCampaigns();
+        builder.CheckCreationStartingKits();
         builder.CheckChoices();
         builder.CheckInteraction();
         builder.CheckActors();

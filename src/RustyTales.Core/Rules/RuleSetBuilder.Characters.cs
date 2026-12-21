@@ -346,7 +346,6 @@ public sealed partial class RuleSetBuilder
 
             CheckCreationMethod(creation, listed.Count);
             CheckCreationSkillPoints(creation);
-            CheckCreationStartingKits(creation);
         }
 
         List<Definition> defaults = _rules.OfType(DefinitionTypes.CharacterCreation)
@@ -355,6 +354,14 @@ public sealed partial class RuleSetBuilder
         foreach (Definition extra in defaults.Skip(1))
         {
             Error(extra, "creation.default", "$.default", $"{defaults[0].QualifiedId} is already the default character creation; only one may be.");
+        }
+    }
+
+    private void CheckCreationStartingKits()
+    {
+        foreach (Definition creation in _rules.OfType(DefinitionTypes.CharacterCreation))
+        {
+            CheckCreationStartingKits(creation);
         }
     }
 
@@ -400,7 +407,12 @@ public sealed partial class RuleSetBuilder
                 continue;
             }
 
-            Characters.ItemStates.ReadEntry(item, entry, entryPath, (errPath, message) => Error(creation, "creation.kit-item-state", errPath, message));
+            Characters.ItemStates.ReadEntry(
+                item,
+                entry,
+                entryPath,
+                (errPath, message) => Error(creation, "creation.kit-item-state", errPath, message),
+                enforceStackBounds: true);
         }
     }
 

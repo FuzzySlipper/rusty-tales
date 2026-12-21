@@ -1073,7 +1073,7 @@ public static class CharacterImport
             eqIndex++;
             if (canonicalCopy is not null && !readError)
             {
-                if (CharacterRules.EquipmentProblem(rules, character, canonicalCopy.Item) is string refusedCanonical)
+                if (CharacterRules.EquipmentProblem(rules, character, canonicalCopy) is string refusedCanonical)
                 {
                     log.Add($"Dropped item '{canonicalCopy.Item.Name}' ({refusedCanonical}).");
                     continue;

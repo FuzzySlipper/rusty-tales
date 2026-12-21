@@ -529,17 +529,27 @@ public static class ItemStates
     /// start values. Each key must be one the item carries and each value a
     /// JSON scalar of the key's type; problems go to <paramref name="error"/>(path, message).
     /// </summary>
-    public static ItemCopy Read(Definition item, IEnumerable<KeyValuePair<string, JsonElement>> given, string at, Action<string, string> error)
+    public static ItemCopy Read(
+        Definition item,
+        IEnumerable<KeyValuePair<string, JsonElement>> given,
+        string at,
+        Action<string, string> error,
+        bool enforceStackBounds = false)
     {
-        return ReadWithPaths(item, given.Select(kv => (kv.Key, kv.Value, $"{at}.{kv.Key}")), error);
+        return ReadWithPaths(item, given.Select(kv => (kv.Key, kv.Value, $"{at}.{kv.Key}")), error, enforceStackBounds);
     }
 
     /// <summary>
     /// Reads an item entry's state overrides from optional nested <c>state</c> plus top-level shorthand fields
-    /// (<c>level</c>, <c>charges</c>, <c>count</c>, <c>identified</c>, <c>cursed</c>), reporting exact per-field paths
-    /// and enforcing stackable <c>count</c> bounds (<c>1 .. max_stack</c>).
+    /// (<c>level</c>, <c>charges</c>, <c>count</c>, <c>identified</c>, <c>cursed</c>), reporting exact per-field paths.
+    /// Pass <paramref name="enforceStackBounds"/> = true for authoring/creation grant validation (<c>1 .. max_stack</c>).
     /// </summary>
-    public static ItemCopy ReadEntry(Definition item, JsonElement entry, string at, Action<string, string> error)
+    public static ItemCopy ReadEntry(
+        Definition item,
+        JsonElement entry,
+        string at,
+        Action<string, string> error,
+        bool enforceStackBounds = false)
     {
         List<(string Key, JsonElement Element, string Path)> entries = [];
         if (entry.TryGetProperty("state", out JsonElement state) && state.ValueKind != JsonValueKind.Null)
@@ -565,11 +575,15 @@ public static class ItemStates
             }
         }
 
-        return entries.Count == 0 ? ItemCopy.Default(item) : ReadWithPaths(item, entries, error);
+        return entries.Count == 0 ? ItemCopy.Default(item) : ReadWithPaths(item, entries, error, enforceStackBounds);
     }
 
     /// <summary>Validates <paramref name="entries"/> (each carrying its own diagnostic JSON path) and returns the resulting <see cref="ItemCopy"/>.</summary>
-    public static ItemCopy ReadWithPaths(Definition item, IEnumerable<(string Key, JsonElement Element, string Path)> entries, Action<string, string> error)
+    public static ItemCopy ReadWithPaths(
+        Definition item,
+        IEnumerable<(string Key, JsonElement Element, string Path)> entries,
+        Action<string, string> error,
+        bool enforceStackBounds = false)
     {
         IReadOnlyDictionary<string, Value> start = StartOf(item);
         Dictionary<string, Value> state = new(StringComparer.Ordinal);
@@ -588,7 +602,7 @@ public static class ItemStates
                 continue;
             }
 
-            if (key == Count)
+            if (enforceStackBounds && key == Count)
             {
                 if (decimal.Truncate(value.Number) != value.Number || value.Number < 1m)
                 {

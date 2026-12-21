@@ -1049,7 +1049,8 @@ public static partial class CharacterRules
             item,
             entry,
             path,
-            (errPath, message) => problems.Add(new ModuleDiagnostic(ruleCode, message, module, file, errPath)));
+            (errPath, message) => problems.Add(new ModuleDiagnostic(ruleCode, message, module, file, errPath)),
+            enforceStackBounds: true);
         return problems.Count == before;
     }
 
@@ -2076,7 +2077,8 @@ public static partial class CharacterRules
             item,
             grant.State,
             path,
-            (errPath, message) => problems.Add(new ModuleDiagnostic(ruleCode, message, item.Module, item.File, errPath)));
+            (errPath, message) => problems.Add(new ModuleDiagnostic(ruleCode, message, item.Module, item.File, errPath)),
+            enforceStackBounds: true);
     }
 
     private static List<CreationItemGrant>? ReadItemGrantList(
