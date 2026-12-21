@@ -1084,7 +1084,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         double stepSeconds = tick.StepMs / 1000.0;
         if (jump)
         {
-            EnsureGroundedEngineMotion(runner, pose, stepSeconds, context.Dice, campaign.FactSink);
+            EnsureGroundedEngineMotion(runner, pose, stepSeconds);
         }
 
         StepOnce(
@@ -1528,7 +1528,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             CampaignRunner runner = campaign.Runner;
             ContinuousPoseState pose = StateOf(runner.State.Domains);
             double stepSeconds = runner.State.Clock.StepMs / 1000.0;
-            EnsureGroundedEngineMotion(runner, pose, stepSeconds, context.Dice, campaign.FactSink);
+            EnsureGroundedEngineMotion(runner, pose, stepSeconds);
             if (payload is double scale)
             {
                 pose.PendingLeapScale = scale;
@@ -1561,7 +1561,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             CampaignRunner runner = campaign.Runner;
             ContinuousPoseState pose = StateOf(runner.State.Domains);
             double stepSeconds = runner.State.Clock.StepMs / 1000.0;
-            EnsureGroundedEngineMotion(runner, pose, stepSeconds, context.Dice, campaign.FactSink);
+            EnsureGroundedEngineMotion(runner, pose, stepSeconds);
 
             if (!pose.Grounded)
             {
@@ -2035,20 +2035,67 @@ public sealed class ContinuousWorldDomain : ITalesDomain
     }
 
     /// <summary>
-    /// Reestablishes a live grounded Engine <c>CharacterMotion</c> before a ground-dependent launch
+    /// Initializes live grounded Engine <c>CharacterMotion</c> before a ground-dependent launch
     /// (<c>jump</c> / <c>leap</c>) when the mover has no active solver <c>HostState</c> (fresh reload,
-    /// idle braking settle, or completed discrete ground move — #12013).
+    /// idle braking settle, or completed discrete ground move — #12013), via a pure spatial probe
+    /// without committing an extra gameplay step or advancing trigger/hazard timers.
     /// </summary>
     private static void EnsureGroundedEngineMotion(
         CampaignRunner runner,
         ContinuousPoseState pose,
-        double stepSeconds,
-        DiceRoller dice,
-        List<PlayFact> facts)
+        double stepSeconds)
     {
-        if (!pose.Flying && (pose.StepsAdmitted == 0 || (pose.Grounded && pose.Continuation.HostState is null)))
+        CampaignState state = runner.State;
+        Definition area = state.Area;
+        if (!ContinuousAreaConfig.IsContinuous(area))
         {
-            StepOnce(runner, 0, 0, 0, 0, 0, false, false, stepSeconds, dice, facts, emitMovedFact: false);
+            return;
+        }
+
+        if (!pose.Active || pose.Area != area)
+        {
+            ContinuousAreaConfig initCfg = runner.Continuous.ConfigOf(area);
+            pose.Place(area, new WorldPose(new WorldPoint(area.QualifiedId, state.X + 0.5, state.Y + 0.5, initCfg.Geometry?.FloorZ ?? 0.0), (int)state.Facing * 90.0));
+        }
+
+        if (pose.Flying || (pose.StepsAdmitted > 0 && (!pose.Grounded || pose.Continuation.HostState is not null)))
+        {
+            return;
+        }
+
+        ContinuousAreaConfig config = runner.Continuous.ConfigOf(area);
+        ISpatialSession session = runner.Continuous.SyncPlaceCollision(area, out IReadOnlyList<SpatialMovingMesh> movingMeshes);
+        SpatialVec3 bodyCenter = ContinuousWorld.ToEngineBodyCenter(pose.Pose.Point, config.BodyCenterHeight);
+        SpatialStepCommand probeCommand = new(
+            Forward: 0,
+            Strafe: 0,
+            HeadingYawRadians: pose.Yaw * Math.PI / 180.0,
+            Vertical: 0,
+            JumpPressed: false,
+            JumpHeld: false,
+            Crouch: false,
+            Flying: false,
+            FlightSpeed: 0,
+            FlightAcceleration: 0,
+            FlightDrag: 0,
+            StepSeconds: stepSeconds,
+            SpeedScale: 1.0,
+            JumpScale: 1.0,
+            Sequence: ++pose.Sequence,
+            MovingMeshes: movingMeshes);
+
+        SpatialStepResult probe = session.ProposeCharacterStep(bodyCenter, pose.Continuation, probeCommand, config.ToSessionOptions());
+        if (probe.Grounded)
+        {
+            pose.Continuation = probe.Continuation;
+            if (pose.StepsAdmitted == 0)
+            {
+                pose.StepsAdmitted = 1;
+            }
+        }
+        else if (pose.StepsAdmitted > 0)
+        {
+            pose.Continuation = pose.Continuation with { Grounded = false, HostState = null };
         }
     }
 

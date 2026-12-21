@@ -823,6 +823,9 @@ public sealed class ContinuousOverworldTravelTests
               { "type": "variable", "id": "moon_phase", "value_type": "number", "initial": 0 },
               { "type": "variable", "id": "wind_roll", "value_type": "number", "initial": 0 },
               { "type": "variable", "id": "wind", "value_type": "text", "initial": "'north'" },
+              { "type": "variable", "id": "pad_ticks", "value_type": "number", "initial": 0 },
+              { "type": "event", "id": "pad_tick", "kind": "set", "variable": "pad_ticks", "value": "campaign.var.pad_ticks + 1" },
+              { "type": "event", "id": "to_pad", "kind": "teleport", "area": "rt_pad", "entry": "start" },
               { "type": "event", "id": "move_tick", "kind": "set", "variable": "moves", "value": "campaign.var.moves + 1" },
               { "type": "event", "id": "food_upkeep", "kind": "take", "item": "ow2-rules:food", "count": 1 },
               { "type": "event", "id": "moon_tick", "kind": "set", "variable": "moon_phase", "value": "campaign.var.moon_phase + 1" },
@@ -854,6 +857,34 @@ public sealed class ContinuousOverworldTravelTests
                 "place_mesh": {
                   "materials": [ { "id": "grass", "color": "#446633" } ],
                   "parts": [{ "id": "ground", "material": "grass", "boxes": [{ "min": [0, 0, -0.5], "max": [32, 32, 0] }] }]
+                },
+                "entries": { "start": { "at": [4, 4], "pos": [4.5, 4.5, 0.0], "facing": "south", "yaw": 180 } }
+              },
+              {
+                "type": "area",
+                "id": "rt_pad",
+                "name": "Real-Time Trigger Pad",
+                "clock": { "mode": "real_time" },
+                "continuous": {
+                  "bounds": { "min": [0, 0, -2], "max": [16, 16, 10] },
+                  "walk_speed": 4.0,
+                  "strafe_speed": 3.2,
+                  "step_stride": 1.0
+                },
+                "place_mesh": {
+                  "materials": [ { "id": "stone", "color": "#666666" } ],
+                  "parts": [{ "id": "ground", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [16, 16, 0] }] }],
+                  "triggers": [
+                    {
+                      "id": "tall_stay",
+                      "kind": "plate",
+                      "min": [2, 2, -0.5],
+                      "max": [10, 10, 8],
+                      "stay_interval_ms": 20,
+                      "event": "pad_tick",
+                      "on_stay": "pad_tick"
+                    }
+                  ]
                 },
                 "entries": { "start": { "at": [4, 4], "pos": [4.5, 4.5, 0.0], "facing": "south", "yaw": 180 } }
               },
@@ -1023,6 +1054,24 @@ public sealed class ContinuousOverworldTravelTests
                     Assert.Null(livePose.PendingLeapScale);
                     Assert.Null(reloadPose.PendingLeapScale);
                 }
+            }
+
+            // R12013-2: Starting a held jump after settling inside a periodic 20 ms place-mesh stay trigger
+            // MUST launch on that 20 ms tick AND advance the stay trigger counter by EXACTLY 1 (never 2)!
+            {
+                CampaignRunner padRun = NewRunner(rules, campaign, engine, seed: 11);
+                padRun.RunEvent(rules.Find(DefinitionTypes.Event, "ow2-camp:to_pad", out _)!, DeterministicRandom.Shared);
+                Assert.Equal("ow2-camp:rt_pad", padRun.State.Area.QualifiedId);
+                padRun.Execute("move south 0.2", DeterministicRandom.Shared);
+                decimal ticksBeforeJump = padRun.State.Variables["pad_ticks"].Number;
+                padRun.Execute("hold jump", DeterministicRandom.Shared);
+                padRun.Execute("wait 20ms", DeterministicRandom.Shared);
+
+                ContinuousPoseState padPose = ContinuousWorldDomain.StateOf(padRun.State.Domains);
+                Assert.False(padPose.Grounded);
+                Assert.True(padPose.Z > 0.01, $"Expected held jump to launch on first 20ms tick, got Z={padPose.Z}");
+                Assert.True(padPose.Continuation.VelocityY > 0.1f, $"Expected positive VelocityY on held jump, got {padPose.Continuation.VelocityY}");
+                Assert.Equal(ticksBeforeJump + 1m, padRun.State.Variables["pad_ticks"].Number);
             }
         });
     }
