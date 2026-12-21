@@ -651,7 +651,7 @@ public static class StimulusEngine
                         int memberNumber = runner.State.Party.IndexOf(ch) + 1;
                         facts.Add(new SceneDamageFact(memberNumber, ch.Name, track, floored, targetCreature.Track(track.Id).Current ?? 0m, stimulus.Id));
                         if (runner.State.PendingCombat is null
-                            && Domains.Tactics.TacticsArea.Find(runner.Rules, runner.State.Area.QualifiedId) is null)
+                            && Domains.Tactics.TacticsArea.Find(runner.Rules, runner.State.Area.QualifiedId)?.Party is null)
                         {
                             runner.PartyStatus.CheckNonCombatPartyDefeat(dice, facts);
                         }
@@ -785,7 +785,7 @@ public static class StimulusEngine
     public static void AdvanceClock(CampaignRunner runner, long nowMs, DiceRoller dice, ConditionClockIndex index, List<PlayFact> facts)
     {
         RuleSet rules = runner.Rules;
-        while (true)
+        while (!runner.State.Ended)
         {
             if (!index.IsBuilt)
             {
@@ -891,6 +891,11 @@ public static class StimulusEngine
                 HashSet<string> pulseVisited = new(StringComparer.Ordinal);
                 foreach (EntityPlace target in targets)
                 {
+                    if (runner.State.Ended)
+                    {
+                        break;
+                    }
+
                     DeliverStimulusCore(runner, stim, emit.Amount, target, place, dueMs, dice, index, facts, applyCreatureTrackDamage: true, pulseVisited, expandedContentsHolders);
                 }
             }

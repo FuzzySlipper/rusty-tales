@@ -105,6 +105,8 @@ public sealed class PartyStatus(CampaignRunner runner)
             }
         }
 
+        Systemic.SystemicDomain.MarkClockIndexDirty(State);
+
         runner.ClearPresentation();
         GridExploration.PlaceAt(State, targetArea, entryJson);
         runner.Actors.SnapScheduled(State.Area);
@@ -149,6 +151,7 @@ public sealed class PartyStatus(CampaignRunner runner)
         }
 
         State.Party.Clear();
+        Systemic.SystemicDomain.MarkClockIndexDirty(State);
         facts.Add(new StrandedFact(strandedArea.Name, sx, sy, fallen));
         RaiseDefeated(strandedArea, "stranded", dice, facts);
         if (wipe.TryGetProperty("text", out JsonElement wipeText) && wipeText.GetString() is string narration && !string.IsNullOrWhiteSpace(narration))

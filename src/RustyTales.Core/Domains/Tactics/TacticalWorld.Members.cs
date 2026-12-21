@@ -550,6 +550,57 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>
+    /// Applies floored systemic stimulus track damage directly to one living party member
+    /// through Tactics' own state, facts, pain/damaged reactions, member-down, and party-defeat pipeline.
+    /// </summary>
+    internal bool ApplyPartyStimulusTrackDamage(Character member, Definition track, decimal flooredAmount, string stimulusId)
+    {
+        if (flooredAmount <= 0m || Over || DefeatedRule.Holds(_context.Rules, member))
+        {
+            return false;
+        }
+
+        Actor? hitActor = null;
+        foreach (TacticalBody body in _bodies.Values)
+        {
+            foreach (Actor candidate in ActorsOf(body))
+            {
+                if (ReferenceEquals(candidate.Member, member))
+                {
+                    hitActor = candidate;
+                    break;
+                }
+            }
+
+            if (hitActor is not null)
+            {
+                break;
+            }
+        }
+
+        if (hitActor is null)
+        {
+            return false;
+        }
+
+        Evaluator evaluator = new(_context.Rules, _context.Dice);
+        Creature creature = member.ToLiveCreature(member.Name);
+        TrackOperations.Damage(evaluator, creature, track, flooredAmount);
+        SceneOperations.Sync(member, creature);
+        decimal remaining = creature.Track(track.Id).Current ?? 0m;
+        int memberNumber = Campaign.Party.IndexOf(member) + 1;
+        _context.Emit(new SceneDamageFact(memberNumber, member.Name, track, flooredAmount, remaining, stimulusId));
+
+        HandleMemberDamaged(hitActor.Body, PlacementOf(hitActor.Body), hitActor, null, flooredAmount);
+        if (DefeatedRule.Holds(_context.Rules, member) && !Over)
+        {
+            Fall(hitActor, null);
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Every member of <paramref name="body"/> is down: it leaves the area for good (its
     /// motion, actions and what it remembered go with it, and it is never placed again), the
     /// party is paid its members' monsters' xp and loot, then its placement's on_defeat event runs,

@@ -1272,4 +1272,408 @@ public sealed class SharedWorldSimulationFollowUpTests
             Assert.True(r.IsTrue(alarmBox, "$.emit[0].when", scopeArea: null));
         }
     }
+
+    [Fact]
+    public void LethalEnvironmentalStimulus_RoutesThroughTacticalPartyDefeat_ForSteppedAndClockDrivenAreas_WithRecoveryVitalAndMonsterControls()
+    {
+        using TempModules scratch = new();
+        string artDir = Path.Combine(scratch.Root, "pd-art");
+        Directory.CreateDirectory(artDir);
+        File.WriteAllText(Path.Combine(artDir, "module.json"), """
+            { "format": 1, "id": "pd-art", "kind": "assets", "version": "1.0.0", "title": "PD Art", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "pd-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "pd-rules", "kind": "ruleset", "version": "1.0.0", "title": "PD Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "body", "name": "Body", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "explorer", "name": "Explorer", "levels": [ { "xp": 0, "hp": "10" } ] },
+              { "type": "character-creation", "id": "std", "name": "Std", "default": true, "attributes": ["body"], "attribute_roll": "10" },
+              { "type": "combat", "id": "std_combat", "name": "Combat", "initiative_mode": "elective", "round_seconds": 6, "budget": [ { "id": "action", "per_turn": "1" } ], "track": "hp", "defeated": "self.hp <= 0" },
+              { "type": "stimulus", "id": "fire", "name": "Fire", "default_track": "hp" },
+              {
+                "type": "condition",
+                "id": "burning",
+                "name": "Burning",
+                "every_ms": 1000,
+                "after_ms": 5000,
+                "emit": [ { "stimulus": "fire", "amount": 2, "to": "adjacent" } ]
+              },
+              {
+                "type": "monster",
+                "id": "goblin",
+                "name": "Goblin",
+                "tracks": { "hp": "2" },
+                "actions": [],
+                "xp": 25
+              },
+              { "type": "body", "id": "party_body", "name": "Party", "faction": "party", "step_ms": 300 },
+              { "type": "body", "id": "gob_body", "name": "Goblin", "faction": "enemy", "step_ms": 300 },
+              {
+                "type": "formation",
+                "id": "vital_line",
+                "name": "Vital Line",
+                "positions": [
+                  { "at": [0, 0], "label": "leader", "vital": true },
+                  { "at": [1, 0], "label": "guard" }
+                ]
+              }
+            ]
+            """);
+
+        string BuildCampaign(string campId, string clockMode, bool useVitalFormation, string[] startingParty)
+        {
+            string campDir = Path.Combine(scratch.Root, campId);
+            Directory.CreateDirectory(campDir);
+            File.WriteAllText(Path.Combine(campDir, "module.json"), $$"""
+                {
+                  "format": 1,
+                  "id": "{{campId}}",
+                  "kind": "campaign",
+                  "version": "1.0.0",
+                  "title": "{{campId}}",
+                  "provenance": "Test fixture",
+                  "requires": [ { "id": "pd-rules", "version": ">=1.0.0" }, { "id": "pd-art", "version": ">=1.0.0" } ],
+                  "scripts": { "files": ["scripts/ops.ts"], "state": { "down_count": 0, "defeated_count": 0, "last_outcome": "", "respawn_on": false } }
+                }
+                """);
+            string campaignFormationJson = useVitalFormation ? """ "formation": "pd-rules:vital_line", """ : "";
+            string partyBodyJson = """{ "id": "party", "body": "pd-rules:party_body", "party": true }""";
+            string startingPartyJson = "[" + string.Join(", ", startingParty.Select(s => $"\"{s}\"")) + "]";
+            string clockJson = clockMode == "stepped"
+                ? """ "clock": { "mode": "stepped" }, """
+                : """ "clock": { "mode": "real_time" }, """;
+            File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
+                [
+                  {
+                    "type": "area",
+                    "id": "floor_a",
+                    "name": "Floor A",
+                    {{clockJson}}
+                    "map": [
+                      "+--+--+--+--+",
+                      "|           |",
+                      "+  +  +  +  +",
+                      "|           |",
+                      "+--+--+--+--+"
+                    ],
+                    "entries": { "start": { "at": [0, 1], "facing": "east" } },
+                    "objects": [
+                      { "id": "crate", "name": "Crate", "at": [1, 1], "tags": ["wood"] },
+                      { "id": "gob_crate", "name": "Gob Crate", "at": [2, 0], "tags": ["wood"] }
+                    ]
+                  },
+                  {
+                    "type": "tactics",
+                    "id": "floor_a_tactics",
+                    "area": "floor_a",
+                    "bodies": [
+                      {{partyBodyJson}},
+                      {
+                        "id": "gob",
+                        "body": "pd-rules:gob_body",
+                        "name": "Goblin",
+                        "at": [3, 0],
+                        "facing": "west",
+                        "members": [ { "id": "gob", "monster": "pd-rules:goblin", "name": "Goblin" } ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "area",
+                    "id": "sanctuary",
+                    "name": "Sanctuary",
+                    "clock": { "mode": "stepped" },
+                    "map": [
+                      "+--+--+",
+                      "|     |",
+                      "+--+--+"
+                    ],
+                    "entries": { "start": { "at": [0, 0], "facing": "east" } }
+                  },
+                  {
+                    "type": "event",
+                    "id": "to_sanctuary",
+                    "kind": "teleport",
+                    "area": "sanctuary",
+                    "entry": "start"
+                  },
+                  {
+                    "type": "npc",
+                    "id": "hero2",
+                    "character": {
+                      "id": "hero2",
+                      "name": "Hero",
+                      "race": "pd-rules:human",
+                      "creation": "pd-rules:std",
+                      "levels": [ { "class": "pd-rules:explorer", "gain": 10 } ],
+                      "experience": 0,
+                      "attributes": { "body": 10 },
+                      "tracks": { "hp": { "current": 2, "max": 10 } },
+                      "balances": { "gp": 0 },
+                      "equipment": [],
+                      "pack": [],
+                      "conditions": []
+                    }
+                  },
+                  {
+                    "type": "npc",
+                    "id": "hero10",
+                    "character": {
+                      "id": "hero10",
+                      "name": "Hero",
+                      "race": "pd-rules:human",
+                      "creation": "pd-rules:std",
+                      "levels": [ { "class": "pd-rules:explorer", "gain": 10 } ],
+                      "experience": 0,
+                      "attributes": { "body": 10 },
+                      "tracks": { "hp": { "current": 10, "max": 10 } },
+                      "balances": { "gp": 0 },
+                      "equipment": [],
+                      "pack": [],
+                      "conditions": []
+                    }
+                  },
+                  {
+                    "type": "npc",
+                    "id": "ally10",
+                    "character": {
+                      "id": "ally10",
+                      "name": "Ally",
+                      "race": "pd-rules:human",
+                      "creation": "pd-rules:std",
+                      "levels": [ { "class": "pd-rules:explorer", "gain": 10 } ],
+                      "experience": 0,
+                      "attributes": { "body": 10 },
+                      "tracks": { "hp": { "current": 10, "max": 10 } },
+                      "balances": { "gp": 0 },
+                      "equipment": [],
+                      "pack": [],
+                      "conditions": []
+                    }
+                  },
+                  {
+                    "type": "campaign",
+                    "id": "main",
+                    "name": "{{campId}}",
+                    {{campaignFormationJson}}
+                    "start": { "area": "floor_a", "entry": "start" },
+                    "inventory": { "shared": false, "spaces": 12 },
+                    "party": { "min": 1, "max": 2 },
+                    "starting_party": {{startingPartyJson}}
+                  }
+                ]
+                """);
+            Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+            File.WriteAllText(Path.Combine(campDir, "scripts", "ops.ts"), $$"""
+                command("ignite-obj", (words) => {
+                    op({ op: "apply_systemic_condition", target: `object:{{campId}}:floor_a@${words[1]!}`, condition: "pd-rules:burning" });
+                });
+                command("fire", (words) => {
+                    op({ op: "deliver_stimulus", stimulus: "pd-rules:fire", target: words[1]!, amount: Number(words[2]!) });
+                });
+                command("go-sanc", () => {
+                    op({ op: "run_event", event: "{{campId}}:to_sanctuary" });
+                });
+                command("respawn-on", () => {
+                    set("respawn_on", true);
+                });
+                hook("party.defeat", {
+                    when: (_q, state) => state.respawn_on,
+                    run: () => "{{campId}}:sanctuary/start"
+                });
+                on("tactics.member_down", (_ev, state) => {
+                    set("down_count", state.down_count + 1);
+                });
+                on("party.defeated", (ev, state) => {
+                    set("defeated_count", state.defeated_count + 1);
+                    set("last_outcome", ev.outcome);
+                });
+                project("diag", (state) => `down=${state.down_count}|def=${state.defeated_count}|out=${state.last_outcome}`);
+                """);
+
+            using StringWriter sw = new();
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+            return campDir;
+        }
+
+        string Diag(CampaignRunner r, string campId) =>
+            string.Join(" ", r.Execute($"view {campId}:diag", DeterministicRandom.Shared).Select(f => f.Describe()));
+
+        // 1 & 2. Both stepped AND clock-driven (real_time) tactical areas: solo 2 HP explorer burned by adjacent periodic fire
+        //        falls ONCE via Tactics, terminal wipe stops ordinary movement before AND after save/reload!
+        foreach (string mode in new[] { "stepped", "real_time" })
+        {
+            string campId = $"pd-solo-{mode.Replace("_", "")}";
+            string campDir = BuildCampaign(campId, mode, useVitalFormation: false, ["hero2"]);
+            ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+            RuleSet rules = set.Rules!;
+            Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+            // 1a. Periodic fire from burning crate:
+            {
+                CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+                r.Begin(DeterministicRandom.Shared);
+                r.Execute("ignite-obj crate", DeterministicRandom.Shared);
+                List<PlayFact> waitFacts = r.Execute("wait 3s", DeterministicRandom.Shared);
+
+                Assert.Equal(0m, r.State.Party[0].Tracks["hp"].Current);
+                Assert.True(r.State.Ended);
+                Assert.Single(waitFacts.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>(), f => f.Name == "Hero");
+                Assert.Single(waitFacts.OfType<EndedFact>());
+                Assert.Contains("down=1|def=1|out=ended", Diag(r, campId), StringComparison.Ordinal);
+
+                // Ordinary movement is blocked after terminal wipe:
+                int xBefore = r.State.X;
+                int yBefore = r.State.Y;
+                r.Execute("forward", DeterministicRandom.Shared);
+                Assert.Equal((xBefore, yBefore), (r.State.X, r.State.Y));
+
+                // Save and reload preserves terminal wipe and continues blocking ordinary movement:
+                List<ModuleDiagnostic> probs = [];
+                CampaignState loaded = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(r.State, set)), $"{campId}.json", set, probs)!;
+                Assert.Empty(probs);
+                CampaignRunner r2 = new(rules, loaded);
+                Assert.True(r2.State.Ended);
+                r2.Execute("forward", DeterministicRandom.Shared);
+                Assert.Equal((xBefore, yBefore), (r2.State.X, r2.State.Y));
+            }
+
+            // 1b. Direct lethal fire to party:0, plus double-addressing check (body:<area>@party does not double-hit; second fire does not re-trigger defeat):
+            {
+                CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 2));
+                r.Begin(DeterministicRandom.Shared);
+                // TacticsTargetProvider must not expose a second party target alongside party:0:
+                Assert.Null(RustyTales.Core.Domains.Systemic.StimulusEngine.Resolve(r, $"body:{campId}:floor_a@party", allowDice: false));
+
+                List<PlayFact> hit1 = r.Execute("fire party:0 2", DeterministicRandom.Shared);
+                Assert.True(r.State.Ended);
+                Assert.Single(hit1.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>(), f => f.Name == "Hero");
+                Assert.Contains("down=1|def=1|out=ended", Diag(r, campId), StringComparison.Ordinal);
+            }
+        }
+
+        // 3. Surviving party member (2-member party, no vital): Hero falls at 0 HP, Ally stands -> NO wipe, party stays mobile!
+        {
+            string campId = "pd-duo";
+            string campDir = BuildCampaign(campId, "stepped", useVitalFormation: false, ["hero2", "ally10"]);
+            ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+            RuleSet rules = set.Rules!;
+            Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+            CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 3));
+            r.Begin(DeterministicRandom.Shared);
+            List<PlayFact> hit = r.Execute("fire party:0 2", DeterministicRandom.Shared);
+
+            Assert.Equal(0m, r.State.Party[0].Tracks["hp"].Current);
+            Assert.Equal(10m, r.State.Party[1].Tracks["hp"].Current);
+            Assert.False(r.State.Ended);
+            Assert.Single(hit.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>(), f => f.Name == "Hero");
+            Assert.Contains("down=1|def=0|out=", Diag(r, campId), StringComparison.Ordinal);
+
+            // Second fire on already-down party:0 must NOT re-trigger MemberDownFact or defeat:
+            List<PlayFact> hitAgain = r.Execute("fire party:0 2", DeterministicRandom.Shared);
+            Assert.Empty(hitAgain.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>());
+            Assert.False(r.State.Ended);
+
+            // Surviving party can still move:
+            r.Execute("forward", DeterministicRandom.Shared);
+            Assert.Equal((1, 1), (r.State.X, r.State.Y));
+        }
+
+        // 4. Vital formation member: Hero in vital slot falls -> triggers party defeat even while Ally stands at 10 HP!
+        {
+            string campId = "pd-vital";
+            string campDir = BuildCampaign(campId, "stepped", useVitalFormation: true, ["hero2", "ally10"]);
+            ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+            RuleSet rules = set.Rules!;
+            Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+            CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 4));
+            r.Begin(DeterministicRandom.Shared);
+            List<PlayFact> hit = r.Execute("fire party:0 2", DeterministicRandom.Shared);
+
+            Assert.Equal(0m, r.State.Party[0].Tracks["hp"].Current);
+            Assert.Equal(10m, r.State.Party[1].Tracks["hp"].Current);
+            Assert.True(r.State.Ended);
+            Assert.Single(hit.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>(), f => f.Name == "Hero");
+            Assert.Contains("down=1|def=1|out=ended", Diag(r, campId), StringComparison.Ordinal);
+        }
+
+        // 5. Authored respawn hook (`party.defeat` -> sanctuary/start): heals, clears conditions, teleports, keeps game active & mobile!
+        {
+            string campId = "pd-respawn";
+            string campDir = BuildCampaign(campId, "real_time", useVitalFormation: false, ["hero2"]);
+            ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+            RuleSet rules = set.Rules!;
+            Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+            CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 5));
+            r.Begin(DeterministicRandom.Shared);
+            r.Execute("respawn-on", DeterministicRandom.Shared);
+            r.Execute("ignite-obj crate", DeterministicRandom.Shared);
+            r.Execute("wait 3s", DeterministicRandom.Shared);
+
+            Assert.False(r.State.Ended);
+            Assert.Equal($"{campId}:sanctuary", r.State.Area.QualifiedId);
+            Assert.Equal(10m, r.State.Party[0].Tracks["hp"].Current);
+            Assert.Contains("down=1|def=1|out=respawned", Diag(r, campId), StringComparison.Ordinal);
+
+            r.Execute("forward", DeterministicRandom.Shared);
+            Assert.Equal((1, 0), (r.State.X, r.State.Y));
+        }
+
+        // 6. Nonlethal party case + monster control + offscreen monster death/rewards stay local!
+        {
+            string campId = "pd-controls";
+            string campDir = BuildCampaign(campId, "stepped", useVitalFormation: false, ["hero10"]);
+            ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+            RuleSet rules = set.Rules!;
+            Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+            // 6a. Nonlethal fire on 10 HP explorer + direct lethal fire on goblin control:
+            {
+                CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 6));
+                r.Begin(DeterministicRandom.Shared);
+                List<PlayFact> nonlethal = r.Execute("fire party:0 2", DeterministicRandom.Shared);
+                Assert.Equal(8m, r.State.Party[0].Tracks["hp"].Current);
+                Assert.False(r.State.Ended);
+                Assert.Empty(nonlethal.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>());
+
+                // Monster control: lethal fire kills goblin via Tactics:
+                List<PlayFact> gobHit = r.Execute($"fire bodymember:{campId}:floor_a@gob:gob 2", DeterministicRandom.Shared);
+                Assert.Single(gobHit.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>(), f => f.Name == "Goblin");
+                Assert.Equal(25, r.State.Party[0].Experience);
+                Assert.False(r.State.Ended);
+            }
+
+            // 6b. Offscreen monster death stays local to floor_a while party is in sanctuary:
+            {
+                CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 7));
+                r.Begin(DeterministicRandom.Shared);
+                r.Execute("ignite-obj gob_crate", DeterministicRandom.Shared);
+                r.Execute("go-sanc", DeterministicRandom.Shared);
+                Assert.Equal($"{campId}:sanctuary", r.State.Area.QualifiedId);
+
+                List<PlayFact> offscreenWait = r.Execute("wait 3s", DeterministicRandom.Shared);
+                Assert.Empty(offscreenWait.OfType<RefusedFact>());
+                Assert.Single(offscreenWait.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>(), f => f.Name == "Goblin");
+                // Offscreen monster death stays local to floor_a: no XP leaked to the party in sanctuary!
+                Assert.Equal(0, r.State.Party[0].Experience);
+                Assert.Equal(10m, r.State.Party[0].Tracks["hp"].Current);
+                Assert.False(r.State.Ended);
+                Assert.Equal($"{campId}:sanctuary", r.State.Area.QualifiedId);
+                RustyTales.Core.Domains.Tactics.TacticsState tactics = RustyTales.Core.Domains.Tactics.TacticsDomain.StateOf(r.State.Domains);
+                Assert.False(tactics.Areas[$"{campId}:floor_a"].ContainsKey("gob"));
+                Assert.Contains("gob", tactics.Defeated[$"{campId}:floor_a"]);
+            }
+        }
+    }
 }

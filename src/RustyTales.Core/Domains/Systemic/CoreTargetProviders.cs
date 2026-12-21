@@ -252,6 +252,16 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
             WorldX = wx,
             WorldY = wy,
             WorldZ = wz,
+            ApplyTrackDamage = state.PendingCombat is null
+                && Tactics.TacticsArea.Find(runner.Rules, state.Area.QualifiedId) is Tactics.TacticsArea { Party: not null }
+                ? (r, track, flooredAmount, stimulusId, dice, facts) =>
+                {
+                    CampaignContext damageCtx = new(r, dice, facts);
+                    long nowMs = Tactics.TacticsDomain.Find(r.State.Domains)?.Now(r.State.Clock) ?? r.State.Clock.ElapsedMs;
+                    Tactics.TacticalWorld? world = Tactics.TacticalWorld.Open(damageCtx, nowMs);
+                    return world?.ApplyPartyStimulusTrackDamage(member, track, flooredAmount, stimulusId) == true;
+                }
+                : null,
         };
         (double HalfX, double HalfY, double Height)? partyExtents = null;
         if (ContinuousAreaConfig.IsContinuous(state.Area))
