@@ -364,7 +364,7 @@ public static partial class CharacterRules
                 }
             }
 
-            if (!RunCreationFinalizeHook(rules, creation, character, hookContext, hookState, problems))
+            if (!RunCreationFinalizeHook(rules, creation, character, evaluator, hookContext, hookState, problems))
             {
                 metadata = BuildMetadata(character.Attributes);
                 return null;

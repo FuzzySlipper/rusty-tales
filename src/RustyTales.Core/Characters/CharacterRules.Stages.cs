@@ -1154,8 +1154,8 @@ public static partial class CharacterRules
             directive = new CreationStepDirective(
                 Attributes: ReadDecMap(root, "attributes"),
                 Traits: ReadStringMap(root, "traits"),
-                BonusBudget: root.TryGetProperty("bonus_budget", out JsonElement bbEl) && bbEl.TryGetDecimal(out decimal bb) ? bb : null,
-                BonusCap: root.TryGetProperty("bonus_cap", out JsonElement bcEl) && bcEl.TryGetInt32(out int bc) ? bc : null,
+                BonusBudget: root.TryGetProperty("bonus_budget", out JsonElement bbEl) && bbEl.ValueKind == JsonValueKind.Number && bbEl.TryGetDecimal(out decimal bb) ? bb : null,
+                BonusCap: root.TryGetProperty("bonus_cap", out JsonElement bcEl) && bcEl.ValueKind == JsonValueKind.Number && bcEl.TryGetInt32(out int bc) ? bc : null,
                 AutoSpend: ReadDecMap(root, "auto_spend"),
                 PoolBudgets: ReadDecMap(root, "pool_budgets"),
                 StatBonuses: ReadDecMap(root, "stat_bonuses"),
@@ -1214,6 +1214,7 @@ public static partial class CharacterRules
         RuleSet rules,
         Definition creation,
         Character character,
+        Evaluator evaluator,
         DomainContext? hookContext,
         CreationHookState hookState,
         List<ModuleDiagnostic> problems)
@@ -1232,6 +1233,8 @@ public static partial class CharacterRules
             ["attributes"] = DecDictToJson(character.Attributes),
             ["stat_bonuses"] = DecDictToJson(character.StatBonuses),
             ["ranked_skills"] = RankedSkillsToJson(character.RankedSkills),
+            ["tracks"] = TracksToJson(rules, character, evaluator),
+            ["pools"] = PoolsToJson(character.Pools),
             ["balances"] = DecDictToJson(character.Balances),
             ["tags"] = new JsonArray(character.Tags.Order(StringComparer.Ordinal).Select(t => (JsonNode)t).ToArray()),
             ["spells"] = new JsonArray(character.Spells.Select(s => (JsonNode)s.QualifiedId).ToArray()),
@@ -1343,7 +1346,9 @@ public static partial class CharacterRules
                 root.TryGetProperty("portrait", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null,
                 problems);
 
-            if (!MergeMapsProperty(root, character.Maps, "character.creation-finalize", "creation.finalize", problems)
+            if (!ApplyFinalizePools(root, character, problems)
+                || !ApplyFinalizeTracks(rules, root, character, problems)
+                || !MergeMapsProperty(root, character.Maps, "character.creation-finalize", "creation.finalize", problems)
                 || !MergeBitsetsProperty(root, character.Bitsets, "character.creation-finalize", "creation.finalize", problems))
             {
                 return false;
@@ -1500,6 +1505,225 @@ public static partial class CharacterRules
         return creature;
     }
 
+    private static JsonObject TracksToJson(RuleSet rules, Character character, Evaluator evaluator)
+    {
+        Creature creature = character.ToCreature();
+        JsonObject obj = [];
+        foreach (Definition track in rules.Tracks.Values.OrderBy(t => t.Id, StringComparer.Ordinal))
+        {
+            decimal? current = character.Tracks.TryGetValue(track.Id, out TrackValue? tv) ? tv.Current : null;
+            decimal? max = tv?.Max;
+            if (max is null)
+            {
+                try
+                {
+                    max = evaluator.KnownTrackMax(creature, track);
+                }
+                catch (RuleFailure)
+                {
+                    max = null;
+                }
+            }
+
+            obj[track.Id] = new JsonObject
+            {
+                ["current"] = current,
+                ["max"] = max,
+            };
+        }
+
+        return obj;
+    }
+
+    private static JsonObject PoolsToJson(IReadOnlyDictionary<string, Combat.ResourcePoolValue> pools)
+    {
+        JsonObject obj = [];
+        foreach ((string poolId, Combat.ResourcePoolValue value) in pools.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            obj[poolId] = new JsonObject
+            {
+                ["current"] = value.Current,
+                ["max"] = value.Max,
+            };
+        }
+
+        return obj;
+    }
+
+    private static bool ApplyFinalizePools(JsonElement root, Character character, List<ModuleDiagnostic> problems)
+    {
+        if (!root.TryGetProperty("pools", out JsonElement poolsEl) || poolsEl.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (poolsEl.ValueKind != JsonValueKind.Object)
+        {
+            problems.Add(new ModuleDiagnostic("character.creation-finalize", "creation.finalize 'pools' must be a JSON object."));
+            return false;
+        }
+
+        foreach (JsonProperty prop in poolsEl.EnumerateObject())
+        {
+            string poolId = prop.Name.Trim();
+            if (string.IsNullOrWhiteSpace(poolId))
+            {
+                problems.Add(new ModuleDiagnostic("character.creation-finalize", "creation.finalize 'pools' keys must be non-empty pool identifiers."));
+                return false;
+            }
+
+            if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetDecimal(out decimal both))
+            {
+                decimal clamped = Math.Max(0m, both);
+                character.Pools[poolId] = new Combat.ResourcePoolValue { Current = clamped, Max = clamped };
+                continue;
+            }
+
+            if (prop.Value.ValueKind != JsonValueKind.Object)
+            {
+                problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize pool '{poolId}' must be a number or an object {{ current?, max?, clamp? }}."));
+                return false;
+            }
+
+            decimal? current = null;
+            decimal? max = null;
+            bool clamp = true;
+            if (prop.Value.TryGetProperty("current", out JsonElement curEl) && curEl.ValueKind != JsonValueKind.Null)
+            {
+                if (curEl.ValueKind != JsonValueKind.Number || !curEl.TryGetDecimal(out decimal c))
+                {
+                    problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize pool '{poolId}'.current must be a number."));
+                    return false;
+                }
+
+                current = Math.Max(0m, c);
+            }
+
+            if (prop.Value.TryGetProperty("max", out JsonElement maxEl) && maxEl.ValueKind != JsonValueKind.Null)
+            {
+                if (maxEl.ValueKind != JsonValueKind.Number || !maxEl.TryGetDecimal(out decimal m))
+                {
+                    problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize pool '{poolId}'.max must be a number."));
+                    return false;
+                }
+
+                max = Math.Max(0m, m);
+            }
+
+            if (prop.Value.TryGetProperty("clamp", out JsonElement clampEl) && clampEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                clamp = clampEl.GetBoolean();
+            }
+
+            if (current is null && max is null)
+            {
+                problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize pool '{poolId}' must specify at least 'current' or 'max'."));
+                return false;
+            }
+
+            Combat.ResourcePoolValue? existing = character.Pools.GetValueOrDefault(poolId);
+            decimal newMax = max ?? (existing is not null ? existing.Max : current!.Value);
+            decimal newCurrent = current ?? (existing is not null ? existing.Current : newMax);
+            if (clamp && newCurrent > newMax)
+            {
+                newCurrent = newMax;
+            }
+
+            character.Pools[poolId] = new Combat.ResourcePoolValue { Current = newCurrent, Max = newMax };
+        }
+
+        return true;
+    }
+
+    private static bool ApplyFinalizeTracks(RuleSet rules, JsonElement root, Character character, List<ModuleDiagnostic> problems)
+    {
+        if (!root.TryGetProperty("tracks", out JsonElement tracksEl) || tracksEl.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (tracksEl.ValueKind != JsonValueKind.Object)
+        {
+            problems.Add(new ModuleDiagnostic("character.creation-finalize", "creation.finalize 'tracks' must be a JSON object."));
+            return false;
+        }
+
+        foreach (JsonProperty prop in tracksEl.EnumerateObject())
+        {
+            string trackId = prop.Name.Trim();
+            if (!rules.Tracks.ContainsKey(trackId))
+            {
+                problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize referenced unknown track '{trackId}'."));
+                return false;
+            }
+
+            TrackValue tv = character.Tracks.TryGetValue(trackId, out TrackValue? existing)
+                ? existing
+                : new TrackValue();
+
+            if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetDecimal(out decimal direct))
+            {
+                tv.Current = direct;
+                character.Tracks[trackId] = tv;
+                continue;
+            }
+
+            if (prop.Value.ValueKind != JsonValueKind.Object)
+            {
+                problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize track '{trackId}' must be a number or an object {{ current?, max? }}."));
+                return false;
+            }
+
+            decimal? current = null;
+            decimal? max = null;
+            if (prop.Value.TryGetProperty("current", out JsonElement curEl) && curEl.ValueKind != JsonValueKind.Null)
+            {
+                if (curEl.ValueKind != JsonValueKind.Number || !curEl.TryGetDecimal(out decimal c))
+                {
+                    problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize track '{trackId}'.current must be a number."));
+                    return false;
+                }
+
+                current = c;
+            }
+
+            if (prop.Value.TryGetProperty("max", out JsonElement maxEl) && maxEl.ValueKind != JsonValueKind.Null)
+            {
+                if (maxEl.ValueKind != JsonValueKind.Number || !maxEl.TryGetDecimal(out decimal m))
+                {
+                    problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize track '{trackId}'.max must be a number."));
+                    return false;
+                }
+
+                max = m;
+            }
+
+            if (current is null && max is null)
+            {
+                problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize track '{trackId}' must specify at least 'current' or 'max'."));
+                return false;
+            }
+
+            if (max.HasValue)
+            {
+                tv.Max = max.Value;
+            }
+
+            if (current.HasValue)
+            {
+                tv.Current = current.Value;
+            }
+            else if (max.HasValue && tv.Current is null)
+            {
+                tv.Current = max.Value;
+            }
+
+            character.Tracks[trackId] = tv;
+        }
+
+        return true;
+    }
+
     private static JsonObject CloneNodeDictToJson(IReadOnlyDictionary<string, JsonNode?> dict)
     {
         JsonObject obj = [];
@@ -1540,15 +1764,10 @@ public static partial class CharacterRules
         string hookLabel,
         List<ModuleDiagnostic> problems)
     {
-        if (!root.TryGetProperty("maps", out JsonElement mapsEl) || mapsEl.ValueKind == JsonValueKind.Null)
+        // Preserve existing optional hook behavior: non-object values (e.g. `maps: cond && obj` evaluating to false) are ignored.
+        if (!root.TryGetProperty("maps", out JsonElement mapsEl) || mapsEl.ValueKind != JsonValueKind.Object)
         {
             return true;
-        }
-
-        if (mapsEl.ValueKind != JsonValueKind.Object)
-        {
-            problems.Add(new ModuleDiagnostic(ruleCode, $"{hookLabel} 'maps' must be a JSON object."));
-            return false;
         }
 
         foreach (JsonProperty mapProp in mapsEl.EnumerateObject())
@@ -1566,7 +1785,7 @@ public static partial class CharacterRules
 
             foreach (JsonProperty entry in mapProp.Value.EnumerateObject())
             {
-                if (entry.Value.TryGetDecimal(out decimal val))
+                if (entry.Value.ValueKind == JsonValueKind.Number && entry.Value.TryGetDecimal(out decimal val))
                 {
                     map[entry.Name] = val;
                 }
@@ -1583,15 +1802,10 @@ public static partial class CharacterRules
         string hookLabel,
         List<ModuleDiagnostic> problems)
     {
-        if (!root.TryGetProperty("bitsets", out JsonElement bitsEl) || bitsEl.ValueKind == JsonValueKind.Null)
+        // Preserve existing optional hook behavior: non-object values (e.g. `bitsets: cond && bits` evaluating to false) are ignored.
+        if (!root.TryGetProperty("bitsets", out JsonElement bitsEl) || bitsEl.ValueKind != JsonValueKind.Object)
         {
             return true;
-        }
-
-        if (bitsEl.ValueKind != JsonValueKind.Object)
-        {
-            problems.Add(new ModuleDiagnostic(ruleCode, $"{hookLabel} 'bitsets' must be a JSON object."));
-            return false;
         }
 
         foreach (JsonProperty bitProp in bitsEl.EnumerateObject())
@@ -1609,7 +1823,7 @@ public static partial class CharacterRules
 
             foreach (JsonElement idxEl in bitProp.Value.EnumerateArray())
             {
-                if (idxEl.TryGetInt32(out int bit) && bit >= 0)
+                if (idxEl.ValueKind == JsonValueKind.Number && idxEl.TryGetInt32(out int bit) && bit >= 0)
                 {
                     set.Add(bit);
                 }
@@ -1678,7 +1892,7 @@ public static partial class CharacterRules
         Dictionary<string, decimal> result = new(StringComparer.Ordinal);
         foreach (JsonProperty p in el.EnumerateObject())
         {
-            if (p.Value.TryGetDecimal(out decimal val))
+            if (p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetDecimal(out decimal val))
             {
                 result[p.Name] = val;
             }
@@ -1697,7 +1911,7 @@ public static partial class CharacterRules
         Dictionary<string, int> result = new(StringComparer.Ordinal);
         foreach (JsonProperty p in el.EnumerateObject())
         {
-            if (p.Value.TryGetInt32(out int val))
+            if (p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out int val))
             {
                 result[p.Name] = val;
             }

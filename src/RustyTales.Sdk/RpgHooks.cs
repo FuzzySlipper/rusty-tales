@@ -894,7 +894,7 @@ public static class RpgHooks
     /// <summary>Asked at each stage of character creation to adjust budgets, stat/skill math, auto-spend, validation, per-creation context, or UI choice metadata.</summary>
     public static HookPoint<CreationStepQuery, CreationStepAnswer> CreationStep { get; } = new(
         "creation.step",
-        "Asked at each stage of character creation (`traits`, `attributes`, `bonus`, `class`, `skills`, `kits`). Return a JSON object ({ error?, attributes?, traits?, bonus_budget?, bonus_cap?, auto_spend?, pool_budgets?, stat_bonuses?, ranked_skills?, choices?, context?, maps?, bitsets?, equipment?, pack?, spells?, portrait? }) to customize budgets, stat/skill math, auto-spend, validation, UI choice metadata, or per-creation context (`context` shallow-merges into `draft_json.context`, with `null` values deleting keys, and survives to `creation.finalize`), or null/undefined for default creation rules.",
+        "Asked at each stage of character creation (`traits`, `attributes`, `bonus`, `class`, `skills`, `kits`). `JSON.parse(q.draft_json)` exposes `traits`, `attributes`, `bonus_budget`, `bonus_cap`, `bonus_allocations`, `pool_budgets`, `pool_allocations`, `spell_picks`, `equipment_picks`, `equipment`, `pack`, `spells`, `portrait`, accumulated `stage_choices`, per-creation `context`, `maps`, and `bitsets`. Return a JSON object ({ error?, attributes?, traits?, bonus_budget?, bonus_cap?, auto_spend?, pool_budgets?, stat_bonuses?, ranked_skills?, choices?, context?, maps?, bitsets?, equipment?, pack?, spells?, portrait? }) where `context` (`Record<string, unknown>`) shallow-merges across stages (`null` deletes a key) into `draft_json.context` and `character_json.context`, `maps` is `Record<string, Record<string, number>>`, and `bitsets` is `Record<string, number[]>`; or return null/undefined for default creation rules. Example: `{ when: q => q.stage === \"class\", run: () => JSON.stringify({ context: { age_days: roll(1000) - 1 + 6570 } }) }`.",
         [
             new("stage", ExprType.Text, "Creation stage: \"traits\", \"attributes\", \"bonus\", \"class\", \"skills\", or \"kits\"."),
             new("creation", ExprType.Text, "The character-creation definition (module:id).", "character-creation"),
@@ -917,16 +917,16 @@ public static class RpgHooks
         answerMayBeNull: true,
         nullPasses: true);
 
-    /// <summary>Asked right before character creation completes to finalize stats, kits, spells, traits, tags, balances, portraits, maps, or bitsets.</summary>
+    /// <summary>Asked right before character creation completes to finalize stats, kits, spells, traits, tags, balances, portraits, pools, tracks, maps, or bitsets.</summary>
     public static HookPoint<CreationFinalizeQuery, CreationFinalizeAnswer> CreationFinalize { get; } = new(
         "creation.finalize",
-        "Asked at the end of character creation after stats, skills, tracks, balances, and starting kits have been computed. Return a JSON object ({ error?, attributes?, stat_bonuses?, traits?, tags?, balances?, spells?, equipment?, pack?, portrait?, maps?, bitsets? }) to apply final setup (such as karma, per-NPC affinity maps, origin bitsets, or custom starting gear/spells), or null/undefined to leave the character as built.",
+        "Asked at the end of character creation after stats, skills, tracks, pools, balances, and starting kits have been computed. `JSON.parse(q.character_json)` includes `traits`, `attributes`, `stat_bonuses`, `ranked_skills`, `tracks` (`Record<string, { current, max }>`), `pools` (`Record<string, { current, max }>`), `balances`, `tags`, `spells`, `equipment`, `pack`, `portrait`, accumulated `stage_choices`, per-creation `context` from earlier `creation.step` hooks, `maps`, and `bitsets`. Return a JSON object ({ error?, attributes?, stat_bonuses?, traits?, tags?, balances?, spells?, equipment?, pack?, portrait?, pools?, tracks?, maps?, bitsets? }) where `pools` maps pool ID to `number | { current?, max?, clamp? }`, `tracks` maps declared track ID to `number | { current?, max? }`, `maps` is `Record<string, Record<string, number>>`, and `bitsets` is `Record<string, number[]>`; or return null/undefined to leave the character as built. Example: `(q) => { const c = JSON.parse(q.character_json); return JSON.stringify({ maps: { raw: { age_days: c.context.age_days } }, pools: { fire: { current: 5, max: 5 } } }); }`.",
         [
             new("creation", ExprType.Text, "The character-creation definition (module:id).", "character-creation"),
             new("name", ExprType.Text, "Character name."),
             new("race", ExprType.Text, "Selected race (module:id), or \"\"."),
             new("class_id", ExprType.Text, "Selected primary class (module:id), or \"\"."),
-            new("character_json", ExprType.Text, "Serialized JSON summary of the completed character, including per-creation `context`, `stage_choices`, `maps`, and `bitsets`."),
+            new("character_json", ExprType.Text, "Serialized JSON summary of the completed character, including `tracks`, `pools`, per-creation `context`, `stage_choices`, `maps`, and `bitsets`."),
         ],
         query =>
         [

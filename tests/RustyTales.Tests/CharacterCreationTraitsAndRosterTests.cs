@@ -1627,7 +1627,8 @@ public sealed class CharacterCreationTraitsAndRosterTests
                             return JSON.stringify({
                                 choices: { rolled_early: true },
                                 context: { age_days: ageDays, transient: "drop-me" },
-                                bitsets: { marks: [3, 9] },
+                                maps: { raw: { ignored_bool: true, early_valid: 42 } },
+                                bitsets: { marks: [3, "not-a-number", 9] },
                             });
                         }
                         // Second character must see a clean empty context & stage_choices.
@@ -1655,6 +1656,13 @@ public sealed class CharacterCreationTraitsAndRosterTests
             });
 
             hook("creation.finalize", (q) => {
+                if (q.name === "FalseMaps") {
+                    return JSON.stringify({
+                        maps: false,
+                        bitsets: false,
+                        tags: ["kept_despite_false_maps"],
+                    });
+                }
                 const summary = JSON.parse(q.character_json) as {
                     context?: Record<string, unknown>;
                     stage_choices?: Record<string, unknown>;
@@ -1707,6 +1715,8 @@ public sealed class CharacterCreationTraitsAndRosterTests
 
         // Verify strict RNG stage order (early age roll BEFORE HP roll):
         Assert.Equal(expectedAgeDays, first.Maps["raw"]["age_days"]);
+        Assert.Equal(42m, first.Maps["raw"]["early_valid"]);
+        Assert.False(first.Maps["raw"].ContainsKey("ignored_bool"));
         Assert.Equal(expectedHp, first.Tracks["hp"].Max);
         Assert.Equal(expectedHp, first.Tracks["hp"].Current);
         Assert.Equal(0m, first.Maps["raw"]["has_transient"]);
@@ -1739,5 +1749,261 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Assert.Empty(probs);
         Assert.Equal(expectedAgeDays, reloaded.Maps["raw"]["age_days"]);
         Assert.Equal([3, 9], reloaded.Bitsets["marks"].ToArray());
+
+        // Finalize hooks returning `maps: false` / `bitsets: false` (e.g. `cond && obj`) still succeed:
+        Character falseMaps = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("FalseMaps", "adventurer", null),
+            new DiceRoller(DeterministicRandom.Shared, 999UL, "ctx-order"),
+            probs)!;
+        Assert.Empty(probs);
+        Assert.NotNull(falseMaps);
+        Assert.Contains("kept_despite_false_maps", falseMaps.Tags);
+    }
+
+    [Fact]
+    public void CreationFinalize_SeedsNamedPoolsAndTracks_UsableByOpsAndPreservedAcrossSaveLoad()
+    {
+        // #12018: creation.finalize observes existing class-seeded pools, tracks, and starting spells,
+        // seeds spell-dependent named pools and track current/max values, preserves them across
+        // CharacterFile/SaveFile round-trips and CLI JSON output, and works with pool_get/set_pool/restore_pools.
+        using TempModules scratch = new();
+        string rulesDir = Path.Combine(scratch.Root, "pool-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "pool-rules",
+              "kind": "ruleset",
+              "version": "1.0.0",
+              "title": "Creation Pools Rules",
+              "requires": [],
+              "provenance": "Test fixture.",
+              "scripts": { "files": ["scripts/pool_finalize.ts"] }
+            }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "defs.json"), """
+            [
+              { "type": "attribute", "id": "pie", "name": "Piety", "min": 3, "max": 18 },
+              { "type": "attribute", "id": "vit", "name": "Vitality", "min": 3, "max": 18 },
+              { "type": "track", "id": "hp", "name": "HP", "max": "0", "from_levels": true },
+              { "type": "track", "id": "stamina", "name": "Stamina", "max": "self.vit * 2" },
+              {
+                "type": "spell",
+                "id": "spark",
+                "name": "Spark",
+                "school": "fire",
+                "lists": { "mage": 1 },
+                "range": "touch",
+                "duration": "instant",
+                "area": "one",
+                "casting_time": "1 action",
+                "field": { "target": "ally", "operations": [ { "op": "heal", "track": "hp", "amount": "1" } ] },
+                "description": "A spark of fire."
+              },
+              {
+                "type": "class",
+                "id": "mage",
+                "name": "Mage",
+                "levels": [
+                  { "xp": 0, "hp": "6" }
+                ],
+                "pools": {
+                  "earth": "self.pie"
+                }
+              },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "method": "array",
+                "attributes": ["pie", "vit"],
+                "array": [12, 10],
+                "starting_kits": [
+                  { "class": "mage", "spells": ["spark"] }
+                ]
+              }
+            ]
+            """);
+        Directory.CreateDirectory(Path.Combine(rulesDir, "scripts"));
+        File.WriteAllText(Path.Combine(rulesDir, "scripts", "pool_finalize.ts"), """
+            hook("creation.finalize", (q) => {
+                if (q.name === "BadTrack") {
+                    return JSON.stringify({
+                        tracks: { nonexistent_track: { current: 5, max: 5 } },
+                    });
+                }
+                const summary = JSON.parse(q.character_json) as {
+                    attributes: Record<string, number>;
+                    spells: string[];
+                    pools: Record<string, { current: number; max: number }>;
+                    tracks: Record<string, { current: number; max: number }>;
+                };
+                const pie = summary.attributes["pie"] ?? 0;
+                const knowsSpark = summary.spells.indexOf("pool-rules:spark") >= 0;
+                const fireMax = knowsSpark ? Math.floor(2 * (pie / 6) + 1) : 0;
+                const earthBefore = summary.pools["earth"]?.max ?? 0;
+                const staminaBefore = summary.tracks["stamina"]?.max ?? 0;
+                return JSON.stringify({
+                    pools: {
+                        fire: { current: fireMax, max: fireMax },
+                        water: { current: 3, max: 7 },
+                        mental: 9,
+                    },
+                    tracks: {
+                        stamina: { current: 24, max: 30 },
+                        hp: { current: 8, max: 10 },
+                    },
+                    maps: {
+                        observed: { earth_before: earthBefore, stamina_before: staminaBefore },
+                    },
+                });
+            });
+            """);
+
+        string artDir = Path.Combine(scratch.Root, "pool-art");
+        Directory.CreateDirectory(artDir);
+        File.WriteAllText(Path.Combine(artDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "pool-art",
+              "kind": "assets",
+              "version": "1.0.0",
+              "title": "Creation Pools Art",
+              "requires": [],
+              "provenance": "Test fixture."
+            }
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "pool-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "pool-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "Creation Pools Camp",
+              "requires": [
+                { "id": "pool-rules", "version": ">=1.0.0" },
+                { "id": "pool-art", "version": ">=1.0.0" }
+              ],
+              "provenance": "Test fixture.",
+              "scripts": { "files": ["scripts/camp_ops.ts"] }
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "defs.json"), """
+            [
+              { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
+              { "type": "npc", "id": "lead", "character": { "name": "Lead", "creation": "pool-rules:standard", "levels": [{ "class": "pool-rules:mage", "gain": 6 }], "attributes": { "pie": 12, "vit": 10 }, "tracks": { "hp": { "current": 6, "max": 6 }, "stamina": { "current": 20 } } } },
+              { "type": "campaign", "id": "main", "name": "Pool Camp", "start": { "area": "hall", "entry": "start" }, "party": { "min": 1, "max": 6 }, "starting_party": ["lead"] }
+            ]
+            """);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "camp_ops.ts"), """
+            command("spend-fire", () => {
+                op({ op: "set_pool", member: "1", pool: "fire", delta_current: -2 });
+            });
+            command("restore-all", () => {
+                op({ op: "restore_pools", member: "1" });
+            });
+            project("pool_diag", () => {
+                const fire = pool_get("1", "fire");
+                const water = pool_get("1", "water");
+                const earth = pool_get("1", "earth");
+                return `fire=${fire?.current}/${fire?.max}|water=${water?.current}/${water?.max}|earth=${earth?.current}/${earth?.max}`;
+            });
+            """);
+
+        using (StringWriter sw1 = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", rulesDir, "--json"], sw1, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw1.ToString());
+        }
+
+        using (StringWriter sw2 = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--modules", scratch.Root, "--json"], sw2, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw2.ToString());
+        }
+
+        // 1. CLI `tales character new --json` exposes finalized pools & tracks and saves them cleanly:
+        string charPath = Path.Combine(scratch.Root, "pyro.json");
+        using (StringWriter cliSw = new())
+        {
+            int code = TalesCli.Run([
+                "character", "new",
+                "--module", rulesDir,
+                "--class", "mage",
+                "--name", "Pyro",
+                "--seed", "1",
+                "--out", charPath,
+                "--json",
+            ], cliSw, scratch.Root, TalesDomains.Default);
+            Assert.True(code == TalesCli.Ok, cliSw.ToString());
+            string cliJson = cliSw.ToString();
+            Assert.Contains("\"fire\"", cliJson, StringComparison.Ordinal);
+            Assert.Contains("\"water\"", cliJson, StringComparison.Ordinal);
+            Assert.Contains("\"earth\"", cliJson, StringComparison.Ordinal);
+            Assert.Contains("\"stamina\"", cliJson, StringComparison.Ordinal);
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+
+        List<ModuleDiagnostic> probs = [];
+        Character loaded = CharacterFile.Read(charPath, set, probs)!;
+        Assert.Empty(probs);
+
+        // Class `pools` expression still ran before finalize (earth = pie = 12), and finalize observed it:
+        Assert.Equal(12m, loaded.Maps["observed"]["earth_before"]);
+        Assert.Equal(20m, loaded.Maps["observed"]["stamina_before"]);
+        Assert.Equal(12m, loaded.Pools["earth"].Current);
+        Assert.Equal(12m, loaded.Pools["earth"].Max);
+
+        // Finalize-seeded pools (fire = 2*(12/6)+1 = 5, water = 3/7, mental = 9/9) and tracks (stamina = 24/30, hp = 8/10):
+        Assert.Equal(5m, loaded.Pools["fire"].Current);
+        Assert.Equal(5m, loaded.Pools["fire"].Max);
+        Assert.Equal(3m, loaded.Pools["water"].Current);
+        Assert.Equal(7m, loaded.Pools["water"].Max);
+        Assert.Equal(9m, loaded.Pools["mental"].Current);
+        Assert.Equal(9m, loaded.Pools["mental"].Max);
+        Assert.Equal(24m, loaded.Tracks["stamina"].Current);
+        Assert.Equal(30m, loaded.Tracks["stamina"].Max);
+        Assert.Equal(8m, loaded.Tracks["hp"].Current);
+        Assert.Equal(10m, loaded.Tracks["hp"].Max);
+
+        // 2. Normal campaign pool operations & SaveFile round-trip work seamlessly on the finalized character:
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, [loaded], seed: 1);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("spend-fire", DeterministicRandom.Shared);
+        Assert.Equal(3m, runner.State.Party[0].Pools["fire"].Current);
+        Assert.Equal(5m, runner.State.Party[0].Pools["fire"].Max);
+
+        byte[] savedBytes = System.Text.Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set));
+        CampaignState reloadedSave = SaveFile.Read(savedBytes, "save.json", set, probs)!;
+        Assert.Empty(probs);
+        Assert.Equal(3m, reloadedSave.Party[0].Pools["fire"].Current);
+        Assert.Equal(5m, reloadedSave.Party[0].Pools["fire"].Max);
+        Assert.Equal(24m, reloadedSave.Party[0].Tracks["stamina"].Current);
+        Assert.Equal(30m, reloadedSave.Party[0].Tracks["stamina"].Max);
+
+        CampaignRunner restored = new(rules, reloadedSave);
+        restored.Execute("restore-all", DeterministicRandom.Shared);
+        Assert.Equal(5m, restored.State.Party[0].Pools["fire"].Current);
+        Assert.Equal(7m, restored.State.Party[0].Pools["water"].Current);
+
+        // 3. Unknown track ID in creation.finalize fails with a clear diagnostic:
+        List<ModuleDiagnostic> badProbs = [];
+        Character? bad = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("BadTrack", "mage", null),
+            new DiceRoller(DeterministicRandom.Shared, 1UL, "test"),
+            badProbs);
+        Assert.Null(bad);
+        Assert.Contains(badProbs, p => p.Message.Contains("nonexistent_track", StringComparison.Ordinal));
     }
 }

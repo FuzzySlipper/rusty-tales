@@ -1376,6 +1376,13 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 seed,
                 rolls = rolls.Select(RollJson),
             }, JsonOptions)!.AsObject();
+            if (character.Pools.Count > 0)
+            {
+                payload["pools"] = JsonSerializer.SerializeToNode(
+                    character.Pools.Select(pool => new { id = pool.Key, current = pool.Value.Current, max = pool.Value.Max }),
+                    JsonOptions);
+            }
+
             if (hasCreationMeta)
             {
                 payload["creation_metadata"] = JsonSerializer.SerializeToNode(new
@@ -1425,6 +1432,11 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         {
             string max = track.Max is decimal known ? N(known) : $"(can't compute: {track.Problem})";
             writer.WriteLine($"  {track.Track.Name.ToLowerInvariant()} {N(track.Current ?? 0)}/{max}");
+        }
+
+        foreach ((string poolId, Core.Combat.ResourcePoolValue pool) in character.Pools)
+        {
+            writer.WriteLine($"  pool {poolId} {N(pool.Current)}/{N(pool.Max)}");
         }
 
         foreach (Definition currency in rules.Currencies.Values)
