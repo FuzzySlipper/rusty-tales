@@ -316,7 +316,10 @@ public sealed class CharacterImportTests
                 op({ op: "manage_roster", action: "import_legacy", format: "bane-test", data_base64: "QkFORQ==", source: "bane.bin" });
             });
             command("imp-seeded", () => {
-                op({ op: "manage_roster", action: "import_legacy", format: "bane-test", data_base64: "QkFORQ==", source: "bane.bin", seed: 42 });
+                op({ op: "manage_roster", action: "import_legacy", format: "bane-test", data_base64: "QkFORQ==", source: "bane.bin", seed: "639334378341234567" });
+            });
+            command("imp-bad-seed", () => {
+                op({ op: "manage_roster", action: "import_legacy", format: "bane-test", data_base64: "QkFORQ==", source: "bane.bin", seed: "not-a-seed" });
             });
             """);
 
@@ -326,31 +329,33 @@ public sealed class CharacterImportTests
         string legacyBin = Path.Combine(scratch.Root, "bane.bin");
         File.WriteAllBytes(legacyBin, "BANE"u8.ToArray());
 
-        // Compute expected roll sequence for seed 42 on CharacterImport.DefaultRandomScope:
-        long[] expected42;
-        using (ITalesRandomStream expectedStream = DeterministicRandom.Shared.CreateScoped(42, CharacterImport.DefaultRandomScope))
+        // Compute expected roll sequence for a full 64-bit tick-sized seed (exceeding JS IEEE-754 safe integer precision):
+        const ulong tickSeed = 639334378341234567UL;
+        const string tickSeedText = "639334378341234567";
+        long[] expectedTick;
+        using (ITalesRandomStream expectedStream = DeterministicRandom.Shared.CreateScoped(tickSeed, CharacterImport.DefaultRandomScope))
         {
             DiceRoller expectedDice = new(DeterministicRandom.Shared, expectedStream);
-            expected42 = [expectedDice.Roll(1, 6), expectedDice.Roll(1, 6), expectedDice.Roll(1, 6)];
+            expectedTick = [expectedDice.Roll(1, 6), expectedDice.Roll(1, 6), expectedDice.Roll(1, 6)];
         }
 
-        string expectedLog42 = $"rolled={expected42[0]},{expected42[1]},{expected42[2]}";
+        string expectedLogTick = $"rolled={expectedTick[0]},{expectedTick[1]},{expectedTick[2]}";
 
-        // 1. `tales character import --seed 42` succeeds and produces exact seeded roll sequence:
-        string cliOutPath = Path.Combine(scratch.Root, "imported-42.json");
+        // 1. `tales character import --seed 639334378341234567` succeeds and produces exact seeded roll sequence:
+        string cliOutPath = Path.Combine(scratch.Root, "imported-tick.json");
         (int cliCode, string cliOut) = CampaignTests.Run(
             scratch,
             "character", "import", legacyBin,
             "--format", "bane-test",
             "--module", campDir,
             "--modules", scratch.Root,
-            "--seed", "42",
+            "--seed", tickSeedText,
             "--out", cliOutPath,
             "--json");
         Assert.True(cliCode == 0, cliOut);
-        Assert.Contains(expectedLog42, cliOut, StringComparison.Ordinal);
+        Assert.Contains(expectedLogTick, cliOut, StringComparison.Ordinal);
 
-        // 2. `tales character roster import --seed 42` produces the EXACT same roll sequence:
+        // 2. `tales character roster import --seed 639334378341234567` produces the EXACT same roll sequence:
         string storeDir = Path.Combine(scratch.Root, "roster-store");
         (int rosterCode, string rosterOut) = CampaignTests.Run(
             scratch,
@@ -359,10 +364,10 @@ public sealed class CharacterImportTests
             "--module", campDir,
             "--modules", scratch.Root,
             "--store", storeDir,
-            "--seed", "42",
+            "--seed", tickSeedText,
             "--json");
         Assert.True(rosterCode == 0, rosterOut);
-        Assert.Contains(expectedLog42, rosterOut, StringComparison.Ordinal);
+        Assert.Contains(expectedLogTick, rosterOut, StringComparison.Ordinal);
 
         // 3. Without `--seed`, both CLI import commands succeed deterministically with default seed 1:
         (int defCliCode, string defCliOut) = CampaignTests.Run(
@@ -412,7 +417,7 @@ public sealed class CharacterImportTests
         Assert.False(noDiceResult.Succeeded);
         Assert.Contains(noDiceResult.Problems, p => p.Message.Contains("No DiceRoller was supplied", StringComparison.Ordinal));
 
-        // 6. Live campaign `manage_roster import_legacy` rolls from campaign dice AND matches CLI seed 42 when seed: 42 is passed:
+        // 6. Live campaign `manage_roster import_legacy` rolls from campaign dice AND matches CLI tick-sized 64-bit seed when seed decimal text is passed:
         RuleSet rules = set.Rules!;
         Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
         CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 99));
@@ -425,10 +430,15 @@ public sealed class CharacterImportTests
         runner.Execute("imp-seeded", DeterministicRandom.Shared);
         Assert.Equal(2, runner.State.Roster.Count);
         Character seededHero = runner.State.Roster[1];
-        Assert.Equal(6 + expected42[0] + expected42[1] + expected42[2], seededHero.Attributes["str"]);
-        Assert.Equal((decimal)expected42[0], seededHero.Maps["bane_rolls"]["r1"]);
-        Assert.Equal((decimal)expected42[1], seededHero.Maps["bane_rolls"]["r2"]);
-        Assert.Equal((decimal)expected42[2], seededHero.Maps["bane_rolls"]["r3"]);
+        Assert.Equal(6 + expectedTick[0] + expectedTick[1] + expectedTick[2], seededHero.Attributes["str"]);
+        Assert.Equal((decimal)expectedTick[0], seededHero.Maps["bane_rolls"]["r1"]);
+        Assert.Equal((decimal)expectedTick[1], seededHero.Maps["bane_rolls"]["r2"]);
+        Assert.Equal((decimal)expectedTick[2], seededHero.Maps["bane_rolls"]["r3"]);
+
+        // 7. Malformed decimal seed text in campaign op is cleanly refused:
+        IReadOnlyList<Kernel.Facts.PlayFact> badFacts = runner.Execute("imp-bad-seed", DeterministicRandom.Shared);
+        Assert.Contains(badFacts, f => f is Kernel.Facts.RefusedFact r && r.Reason.Contains("unsigned 64-bit", StringComparison.Ordinal));
+        Assert.Equal(2, runner.State.Roster.Count);
     }
 
     private static void Run(GameSession session, IEngineContext engine, string payload)

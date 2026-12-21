@@ -24,8 +24,8 @@ internal static class CharacterCommand
         + "       tales character improve <file> --module <path> [--seed <n>]\n"
         + "       tales character former <file> --module <path> on|off\n"
         + "       tales character npc <file> --module <path> --id <id> --out <npc.json>\n"
-        + "       tales character import <file> --module <path> [--format <id>] [--seed <n>] [--allow-higher-level] [--max-level <n>] [--out <file>]\n"
-        + "       tales character roster list|create|add|inspect|rename|delete|activate|deactivate|import --store <dir> [...]\n"
+        + "       tales character import <file> --module <path> [--format <id>] [--seed <n>] [--allow-higher-level] [--max-level <n>] [--out <file>]  (legacy --format defaults --seed to 1)\n"
+        + "       tales character roster list|create|add|inspect|rename|delete|activate|deactivate|import --store <dir> [...]  (roster import defaults --seed to 1)\n"
         + "       tales character show <file> --module <path>\n"
         + "Each also takes [--modules <dir>]... and [--extension <id>,...] (extension modules added to the set).";
 
@@ -962,7 +962,7 @@ internal static class CharacterCommand
             {
                 if (parsed.Positionals.Count != 1 || parsed.Single("--module") is null)
                 {
-                    return output.UsageError("Usage: tales character roster import <file> --format <id> --module <path> --store <dir> [--seed <n>] [--active]");
+                    return output.UsageError("Usage: tales character roster import <file> --format <id> --module <path> --store <dir> [--seed <n>] [--active] (--seed defaults to 1)");
                 }
 
                 ulong seed = 1;

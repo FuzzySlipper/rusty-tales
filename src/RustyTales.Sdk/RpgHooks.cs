@@ -944,7 +944,7 @@ public static class RpgHooks
     /// <summary>Asked when importing a legacy binary or custom-format character file into a target ruleset/campaign.</summary>
     public static HookPoint<CharacterImportLegacyQuery, CharacterImportLegacyAnswer> CharacterImportLegacy { get; } = new(
         "character.import",
-        "Asked by `CharacterImport.ImportLegacy` and `tales character import <file> --format <id>` (and `manage_roster` with `import_legacy`) to decode a legacy binary or external character record into canonical Tales character JSON. Return a JSON object (either a canonical CharacterFile object or `{ character, story_flags?, maps?, bitsets?, log?, error? }`), or null/undefined if this handler does not recognize the format.",
+        "Asked by `CharacterImport.ImportLegacy`, `tales character import <file> --format <id>` / `tales character roster import <file> --format <id>` (both default `--seed` to 1 under scope `tales.character` when omitted), and `manage_roster` (`import_legacy`, using campaign dice unless `seed` decimal text is supplied) to decode a legacy binary or external character record into canonical Tales character JSON. Return a JSON object (either a canonical CharacterFile object or `{ character, story_flags?, maps?, bitsets?, log?, error? }`), or null/undefined if this handler does not recognize the format.",
         [
             new("format", ExprType.Text, "Requested legacy format identifier (for example \"w6-432\" or \"auto\")."),
             new("source", ExprType.Text, "Source file path or label."),

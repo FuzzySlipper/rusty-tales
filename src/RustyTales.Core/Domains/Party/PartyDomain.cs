@@ -224,7 +224,7 @@ public sealed class PartyDomain : ITalesDomain
             new("format", new TextKind(), false, "For import_legacy: legacy format identifier passed to `character.import`."),
             new("data_base64", new TextKind(), false, "For import_legacy: base64-encoded raw bytes of the legacy character record."),
             new("source", new TextKind(), false, "For import_legacy: optional source label passed to `character.import`."),
-            new("seed", new IntegerKind(), false, "For import_legacy: optional deterministic RNG seed (using scope `tales.character`, matching CLI `--seed`); omit to roll from live campaign dice."),
+            new("seed", new TextKind(), false, "For import_legacy: optional deterministic unsigned 64-bit RNG seed as decimal text (for example \"639334378341234567\", using scope `tales.character`, matching CLI `--seed`); omit to roll from live campaign dice."),
         ],
         """{ "op": "manage_roster", "action": "rename", "member": "aria", "name": "Aria the Bold" }""");
 
@@ -397,11 +397,29 @@ public sealed class PartyDomain : ITalesDomain
                     ?? new ModuleStamp(state.Campaign.Module, new ModuleVersion(1, 0, 0));
                 ITalesRandomStream? explicitStream = null;
                 DiceRoller? importDice = context.Dice;
-                if (json.TryGetProperty("seed", out JsonElement seedEl) && seedEl.ValueKind == JsonValueKind.Number)
+                if (json.TryGetProperty("seed", out JsonElement seedEl) && seedEl.ValueKind != JsonValueKind.Null)
                 {
-                    if (!seedEl.TryGetUInt64(out ulong explicitSeed))
+                    ulong explicitSeed;
+                    if (seedEl.ValueKind == JsonValueKind.String)
                     {
-                        campaign.FactSink.Add(new RefusedFact("manage_roster import_legacy: seed must be a non-negative integer."));
+                        string seedText = seedEl.GetString()?.Trim() ?? "";
+                        if (!ulong.TryParse(seedText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out explicitSeed))
+                        {
+                            campaign.FactSink.Add(new RefusedFact($"manage_roster import_legacy: seed '{seedText}' must be an unsigned 64-bit integer."));
+                            return;
+                        }
+                    }
+                    else if (seedEl.ValueKind == JsonValueKind.Number)
+                    {
+                        if (!seedEl.TryGetUInt64(out explicitSeed))
+                        {
+                            campaign.FactSink.Add(new RefusedFact("manage_roster import_legacy: seed must be an unsigned 64-bit integer."));
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        campaign.FactSink.Add(new RefusedFact("manage_roster import_legacy: seed must be unsigned 64-bit decimal text."));
                         return;
                     }
 
