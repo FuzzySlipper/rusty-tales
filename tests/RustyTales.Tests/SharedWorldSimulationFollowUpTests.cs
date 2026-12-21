@@ -1892,13 +1892,16 @@ public sealed class SharedWorldSimulationFollowUpTests
               "title": "NM Camp",
               "provenance": "Test fixture",
               "requires": [ { "id": "nm-rules", "version": ">=1.0.0" }, { "id": "nm-art", "version": ">=1.0.0" } ],
-              "scripts": { "files": ["scripts/ops.ts"], "state": { "log": "", "count": 0, "step_event_runs": 0, "teleport_on_guard": false } }
+              "scripts": { "files": ["scripts/ops.ts"], "state": { "log": "", "count": 0, "step_event_runs": 0, "teleport_on_guard": false, "dismiss_guard2_on_guard": false, "halt_on_runner": false } }
             }
             """);
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
             [
               { "type": "variable", "id": "plate_tripped", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "guard2_here", "value_type": "boolean", "initial": "true" },
               { "type": "event", "id": "trip_plate", "kind": "set", "variable": "plate_tripped", "value": "true" },
+              { "type": "event", "id": "park_guard2", "kind": "move_actor", "actor": "guard2", "at": [4, 0] },
+              { "type": "event", "id": "halt_choice", "kind": "prompt", "text": "Halt!", "answers": [ "stay" ] },
               {
                 "type": "event",
                 "id": "talk_noop",
@@ -1950,7 +1953,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "actors": [
                   { "id": "ferryman", "name": "Ferryman", "at": [5, 4], "sprite": "nm-art:npc_fig", "movement": "still", "event": "talk_noop" },
                   { "id": "guard", "name": "Guard", "at": [2, 2], "sprite": "nm-art:npc_fig", "movement": "patrol", "waypoints": [ [2, 2], [2, 1], [3, 1] ], "event": "talk_noop" },
-                  { "id": "guard2", "name": "Guard Two", "at": [4, 2], "sprite": "nm-art:npc_fig", "movement": "patrol", "waypoints": [ [4, 2], [4, 1], [4, 2] ], "event": "talk_noop" }
+                  { "id": "guard2", "name": "Guard Two", "at": [4, 2], "sprite": "nm-art:npc_fig", "movement": "patrol", "waypoints": [ [4, 2], [4, 1], [4, 2] ], "when": "campaign.var.guard2_here", "event": "talk_noop" }
                 ]
               },
               {
@@ -2032,6 +2035,16 @@ public sealed class SharedWorldSimulationFollowUpTests
                     "facing": "west",
                     "behavior": "nm-rules:chase_beh",
                     "members": [ { "id": "r1", "monster": "nm-rules:scout", "name": "Runner" } ]
+                  },
+                  {
+                    "id": "runner2",
+                    "body": "nm-rules:npc_body",
+                    "name": "Runner Two",
+                    "at": [3, 0],
+                    "pos": [3.5, 0.5, 0],
+                    "facing": "west",
+                    "behavior": "nm-rules:chase_beh",
+                    "members": [ { "id": "r2", "monster": "nm-rules:scout", "name": "Runner Two" } ]
                   }
                 ]
               },
@@ -2094,6 +2107,18 @@ public sealed class SharedWorldSimulationFollowUpTests
             command("tp-on-guard", () => {
                 set("teleport_on_guard", true);
             });
+            command("dismiss-g2-on-guard", () => {
+                set("dismiss_guard2_on_guard", true);
+            });
+            command("park-g2", () => {
+                op({ op: "run_event", event: "nm-camp:park_guard2" });
+            });
+            command("restore-g2", () => {
+                op({ op: "set_variable", variable: "nm-camp:guard2_here", value: true });
+            });
+            command("halt-on-runner", () => {
+                set("halt_on_runner", true);
+            });
             command("go-yard", () => {
                 op({ op: "run_event", event: "nm-camp:to_tactics" });
             });
@@ -2111,9 +2136,17 @@ public sealed class SharedWorldSimulationFollowUpTests
                 const line = `${ev.mover}|${ev.cause}|${ev.area}|${ev.from.x},${ev.from.y}->${ev.to.x},${ev.to.y}|live=${livePos}|d=${ev.distance}|s=${ev.steps}|c=${cells}|i=${ev.interrupted}`;
                 set("log", state.log ? `${state.log}\n${line}` : line);
                 set("count", state.count + 1);
+                if (state.dismiss_guard2_on_guard && ev.mover === "actor:guard") {
+                    set("dismiss_guard2_on_guard", false);
+                    op({ op: "set_variable", variable: "nm-camp:guard2_here", value: false });
+                }
                 if (state.teleport_on_guard && ev.mover === "actor:guard") {
                     set("teleport_on_guard", false);
                     op({ op: "run_event", event: "nm-camp:to_tactics" });
+                }
+                if (state.halt_on_runner && ev.mover === "body:runner") {
+                    set("halt_on_runner", false);
+                    op({ op: "run_event", event: "nm-camp:halt_choice" });
                 }
             });
             project("diag", (state) => {
@@ -2191,6 +2224,32 @@ public sealed class SharedWorldSimulationFollowUpTests
             Assert.True(exitRunner.State.Variables["plate_tripped"].Boolean);
         }
 
+        // 3b-ii. R12016-5 & R12016-6:
+        //   - Dismissing `guard2` from `guard`'s patrol listener skips `guard2`'s patrol in the same turn (no move, no stored position write)!
+        //   - Running an authored `move_actor` event (`park_guard2`) while `guard2` is absent updates its parked cell `[4, 0]` with ZERO movement.committed events,
+        //     and when `guard2` returns (`guard2_here = true`) it appears at `[4, 0]`!
+        {
+            CampaignRunner dismissRunner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 3));
+            dismissRunner.Begin(DeterministicRandom.Shared);
+            dismissRunner.Execute("clear-log", DeterministicRandom.Shared);
+            dismissRunner.Execute("dismiss-g2-on-guard", DeterministicRandom.Shared);
+            dismissRunner.Execute("tick 1", DeterministicRandom.Shared);
+            string afterDismiss = Diag(dismissRunner);
+            Assert.Contains("n=1|", afterDismiss, StringComparison.Ordinal);
+            Assert.Contains("actor:guard|npc|nm-camp:dock|2,2->2,1|live=2,1|", afterDismiss, StringComparison.Ordinal);
+            Assert.DoesNotContain("actor:guard2", afterDismiss, StringComparison.Ordinal);
+            Assert.False(RustyTales.Core.Domains.ActorsDomain.StateOf(dismissRunner.State.Domains).Positions.TryGetValue("nm-camp:dock", out var dPos) && dPos.ContainsKey("guard2"));
+
+            // R12016-6: Authored move_actor while guard2 is absent updates parking cell silently (0 events):
+            dismissRunner.Execute("clear-log", DeterministicRandom.Shared);
+            dismissRunner.Execute("park-g2", DeterministicRandom.Shared);
+            Assert.Contains("n=0|", Diag(dismissRunner), StringComparison.Ordinal);
+            dismissRunner.Execute("restore-g2", DeterministicRandom.Shared);
+            RustyTales.Core.Domains.ActiveActor? returnedGuard2 = dismissRunner.Actors.InArea(dismissRunner.State.Area).FirstOrDefault(a => a.Id == "guard2");
+            Assert.NotNull(returnedGuard2);
+            Assert.Equal((4, 0), (returnedGuard2!.X, returnedGuard2.Y));
+        }
+
         // 3c. R12016-1: Patrol movement.committed listener teleporting party to `yard` stops remaining `dock` actor (`guard2`) from stepping into `yard`!
         runner.Execute("clear-log", DeterministicRandom.Shared);
         runner.Execute("tp-on-guard", DeterministicRandom.Shared);
@@ -2210,16 +2269,20 @@ public sealed class SharedWorldSimulationFollowUpTests
         Assert.Equal(3, runner.State.Party[0].Pack.Count);
         Assert.Null(runner.State.PendingCombat);
 
-        // 5. Continuous tactical NPC body move (`body:runner` chasing toward party): publishes movement.committed with continuous distance & zero party costs!
+        // 5. Continuous tactical NPC body move (`body:runner` chasing toward party): publishes movement.committed with continuous distance & zero party costs,
+        //    AND (R12016-7) a movement.committed listener opening a blocking prompt halts the remaining continuous body (`runner2`) on that tick!
         using Rusty.Engine.Testing.EngineTestHost host = Rusty.Engine.Testing.EngineTestHost.Create();
         host.Call(engine =>
         {
             runner.SpatialBackend = new RustyTales.Presentation.Spatial.EngineSpatialBackend(engine.Spatial);
             runner.Execute("go-meadow", DeterministicRandom.Shared);
             runner.Execute("clear-log", DeterministicRandom.Shared);
+            runner.Execute("halt-on-runner", DeterministicRandom.Shared);
             runner.Execute("wait 500ms", DeterministicRandom.Shared);
             string afterCont = Diag(runner);
+            Assert.True(runner.IsAwaitingInput());
             Assert.Contains("body:runner|npc|nm-camp:meadow|", afterCont, StringComparison.Ordinal);
+            Assert.DoesNotContain("body:runner2|", afterCont, StringComparison.Ordinal);
             Assert.Contains("|s=0|", afterCont, StringComparison.Ordinal);
             Assert.Equal(0, runner.State.ElapsedSteps);
             Assert.Equal(3, runner.State.Party[0].Pack.Count);

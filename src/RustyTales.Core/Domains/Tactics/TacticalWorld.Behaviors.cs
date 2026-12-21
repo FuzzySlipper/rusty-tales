@@ -38,6 +38,11 @@ internal sealed partial class TacticalWorld
 
         foreach (TacticalBody body in _bodies.Values.ToList())
         {
+            if (Over || _context.Runner.IsAwaitingInput())
+            {
+                break;
+            }
+
             if (!_bodies.ContainsKey(body.Id))
             {
                 continue;

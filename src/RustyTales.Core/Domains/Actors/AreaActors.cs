@@ -870,13 +870,20 @@ public sealed partial class AreaActors(CampaignRunner runner)
         AreaMap map = runner.Grid.Map(startArea);
         runner.Rules.AreaTilemaps.TryGetValue(startArea, out ResolvedTilemap? tilemap);
         AreaGrid grid = new(runner, startArea);
+        List<string> turnOrder = actors.Select(a => a.Id).ToList();
+        Dictionary<string, ActiveActor> liveById = actors.ToDictionary(a => a.Id, StringComparer.Ordinal);
         CellOccupancy occupied = BuildOccupancy(startArea, actors);
 
-        foreach (ActiveActor actor in actors)
+        foreach (string actorId in turnOrder)
         {
             if (State.Ended || runner.IsAwaitingInput() || State.Area != startArea)
             {
                 return false;
+            }
+
+            if (!liveById.TryGetValue(actorId, out ActiveActor? actor))
+            {
+                continue;
             }
 
             if (actor.ActsEveryTurns > 1)
@@ -907,17 +914,27 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 return false;
             }
 
+            IReadOnlyList<ActiveActor> postTurnActors = InArea(startArea);
+            liveById = postTurnActors.ToDictionary(a => a.Id, StringComparer.Ordinal);
             (int afterX, int afterY) = Places.PositionOf(startArea, liveActor.Id, (liveActor.HomeX, liveActor.HomeY));
             bool movedByHook = (afterX, afterY) != (curX, curY);
             if (movedByHook || liveActor.Movement == "script" || (State.X, State.Y) != (partyXBefore, partyYBefore))
             {
-                occupied = BuildOccupancy(startArea, InArea(startArea));
+                occupied = BuildOccupancy(startArea, postTurnActors);
             }
 
-            if (movedByHook || liveActor.Movement == "script")
+            if (!liveById.TryGetValue(actorId, out ActiveActor? postHookActor))
+            {
+                occupied = BuildOccupancy(startArea, postTurnActors);
+                continue;
+            }
+
+            if (movedByHook || postHookActor.Movement == "script")
             {
                 continue;
             }
+
+            liveActor = postHookActor with { X = afterX, Y = afterY, BehaviorState = Places.BehaviorStateOf(startArea, actorId) ?? postHookActor.BehaviorState };
 
             (int nx, int ny)? step = liveActor.Movement switch
             {
@@ -956,8 +973,10 @@ public sealed partial class AreaActors(CampaignRunner runner)
                         return false;
                     }
 
-                    // Refresh live occupancy in case a movement.committed listener relocated another actor or the party (#12016).
-                    occupied = BuildOccupancy(startArea, InArea(startArea));
+                    // Refresh live presence and occupancy in case a movement.committed listener dismissed or relocated actors (#12016).
+                    IReadOnlyList<ActiveActor> refreshed = InArea(startArea);
+                    liveById = refreshed.ToDictionary(a => a.Id, StringComparer.Ordinal);
+                    occupied = BuildOccupancy(startArea, refreshed);
                 }
             }
         }
@@ -1356,7 +1375,8 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 ? (present.X, present.Y)
                 : Places.PositionOf(targetArea, actorId, (x, y));
             Places.SetPosition(targetArea, actorId, x, y);
-            if ((x, y) != (startX, startY))
+            // Emit movement.committed only when a live present actor was displaced; absent/hidden parking updates stay silent (#12016).
+            if (present is not null && (x, y) != (startX, startY))
             {
                 double distance = Math.Abs(x - startX) + Math.Abs(y - startY);
                 GridExploration.CommitNpcMovement(

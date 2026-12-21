@@ -410,6 +410,11 @@ internal sealed partial class TacticalWorld
     {
         foreach (TacticalBody body in _bodies.Values.Where(body => body.Motion is not null).OrderBy(body => body.Motion!.EndMs).ThenBy(body => body.Id, StringComparer.Ordinal).ToList())
         {
+            if (Over || _context.Runner.IsAwaitingInput())
+            {
+                break;
+            }
+
             if (body.Motion is not BodyMotion motion || !_bodies.ContainsKey(body.Id))
             {
                 continue;
