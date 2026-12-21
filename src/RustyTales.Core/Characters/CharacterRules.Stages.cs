@@ -1302,12 +1302,11 @@ public static partial class CharacterRules
         RuleSet rules,
         Definition creation,
         Character character,
-        Evaluator evaluator,
         DomainContext? hookContext,
         CreationHookState hookState,
         List<ModuleDiagnostic> problems)
     {
-        if (hookContext is null)
+        if (hookContext is null || !rules.Domains.HasHookHandlers(RpgHooks.CreationFinalize, rules.Scripts))
         {
             return true;
         }
@@ -1321,7 +1320,7 @@ public static partial class CharacterRules
             ["attributes"] = DecDictToJson(character.Attributes),
             ["stat_bonuses"] = DecDictToJson(character.StatBonuses),
             ["ranked_skills"] = RankedSkillsToJson(character.RankedSkills),
-            ["tracks"] = TracksToJson(rules, character, evaluator),
+            ["tracks"] = TracksToJson(rules, character),
             ["pools"] = PoolsToJson(character.Pools),
             ["balances"] = DecDictToJson(character.Balances),
             ["tags"] = new JsonArray(character.Tags.Order(StringComparer.Ordinal).Select(t => (JsonNode)t).ToArray()),
@@ -1426,6 +1425,16 @@ public static partial class CharacterRules
                 }
             }
 
+            // Apply pools, tracks, maps, and bitsets before validating item/spell additions so a
+            // finalize hook that seeds a magic track and grants a spell paying for it succeeds (R12018-3).
+            if (!ApplyFinalizePools(root, character, problems)
+                || !ApplyFinalizeTracks(rules, root, character, problems)
+                || !MergeMapsProperty(root, character.Maps, "character.creation-finalize", "creation.finalize", problems)
+                || !MergeBitsetsProperty(root, character.Bitsets, "character.creation-finalize", "creation.finalize", problems))
+            {
+                return false;
+            }
+
             List<CreationItemGrant>? finalizeEquip = ReadItemGrantList(root, "equipment", "character.creation-finalize", "creation.finalize", problems);
             List<CreationItemGrant>? finalizePack = ReadItemGrantList(root, "pack", "character.creation-finalize", "creation.finalize", problems);
             if (problems.Count > 0)
@@ -1442,14 +1451,6 @@ public static partial class CharacterRules
                 ReadStringList(root, "spells"),
                 root.TryGetProperty("portrait", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null,
                 problems);
-
-            if (!ApplyFinalizePools(root, character, problems)
-                || !ApplyFinalizeTracks(rules, root, character, problems)
-                || !MergeMapsProperty(root, character.Maps, "character.creation-finalize", "creation.finalize", problems)
-                || !MergeBitsetsProperty(root, character.Bitsets, "character.creation-finalize", "creation.finalize", problems))
-            {
-                return false;
-            }
 
             return problems.Count == 0;
         }
@@ -1604,30 +1605,32 @@ public static partial class CharacterRules
         return creature;
     }
 
-    private static JsonObject TracksToJson(RuleSet rules, Character character, Evaluator evaluator)
+    private static JsonObject TracksToJson(RuleSet rules, Character character)
     {
+        // Use a read-only Evaluator (no creation dice) so snapshot construction never consumes RNG
+        // and tolerates track max formulas that cannot yet be evaluated before finalize runs (R12018-2 / R12018-5).
+        Evaluator readOnlyEvaluator = new(rules, null);
         Creature creature = character.ToCreature();
         JsonObject obj = [];
         foreach (Definition track in rules.Tracks.Values.OrderBy(t => t.Id, StringComparer.Ordinal))
         {
             decimal? current = character.Tracks.TryGetValue(track.Id, out TrackValue? tv) ? tv.Current : null;
-            decimal? max = tv?.Max;
-            if (max is null)
+            decimal? baseMax = tv?.Max;
+            decimal? effectiveMax;
+            try
             {
-                try
-                {
-                    max = evaluator.KnownTrackMax(creature, track);
-                }
-                catch (RuleFailure)
-                {
-                    max = null;
-                }
+                effectiveMax = readOnlyEvaluator.KnownTrackMax(creature, track);
+            }
+            catch (Exception ex) when (ex is RuleFailure or ExpressionException or DivideByZeroException or OverflowException)
+            {
+                effectiveMax = baseMax;
             }
 
             obj[track.Id] = new JsonObject
             {
                 ["current"] = current,
-                ["max"] = max,
+                ["max"] = effectiveMax,
+                ["base_max"] = baseMax,
             };
         }
 
@@ -1747,10 +1750,12 @@ public static partial class CharacterRules
             return false;
         }
 
+        Evaluator readOnlyEvaluator = new(rules, null);
+        Creature creature = character.ToCreature();
         foreach (JsonProperty prop in tracksEl.EnumerateObject())
         {
             string trackId = prop.Name.Trim();
-            if (!rules.Tracks.ContainsKey(trackId))
+            if (!rules.Tracks.TryGetValue(trackId, out Definition? trackDef))
             {
                 problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize referenced unknown track '{trackId}'."));
                 return false;
@@ -1769,12 +1774,13 @@ public static partial class CharacterRules
 
             if (prop.Value.ValueKind != JsonValueKind.Object)
             {
-                problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize track '{trackId}' must be a number or an object {{ current?, max? }}."));
+                problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize track '{trackId}' must be a number or an object {{ current?, max?, base_max? }}."));
                 return false;
             }
 
             decimal? current = null;
             decimal? max = null;
+            decimal? baseMax = null;
             if (prop.Value.TryGetProperty("current", out JsonElement curEl) && curEl.ValueKind != JsonValueKind.Null)
             {
                 if (curEl.ValueKind != JsonValueKind.Number || !curEl.TryGetDecimal(out decimal c))
@@ -1797,15 +1803,42 @@ public static partial class CharacterRules
                 max = m;
             }
 
-            if (current is null && max is null)
+            if (prop.Value.TryGetProperty("base_max", out JsonElement baseMaxEl) && baseMaxEl.ValueKind != JsonValueKind.Null)
             {
-                problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize track '{trackId}' must specify at least 'current' or 'max'."));
+                if (baseMaxEl.ValueKind != JsonValueKind.Number || !baseMaxEl.TryGetDecimal(out decimal bm))
+                {
+                    problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize track '{trackId}'.base_max must be a number."));
+                    return false;
+                }
+
+                baseMax = bm;
+            }
+
+            if (current is null && max is null && baseMax is null)
+            {
+                problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize track '{trackId}' must specify at least 'current', 'max', or 'base_max'."));
                 return false;
             }
 
-            if (max.HasValue)
+            if (baseMax.HasValue)
             {
-                tv.Max = max.Value;
+                tv.Max = baseMax.Value;
+            }
+            else if (max.HasValue)
+            {
+                // `max` specifies the effective maximum used in play; subtract existing level/modifier bonus
+                // so TrackMax(creature, track) resolves to `max` instead of double-counting modifiers (R12018-5).
+                decimal bonus = 0m;
+                try
+                {
+                    bonus = readOnlyEvaluator.TrackMaxBonus(creature, trackDef);
+                }
+                catch (Exception ex) when (ex is RuleFailure or ExpressionException or DivideByZeroException or OverflowException)
+                {
+                    bonus = 0m;
+                }
+
+                tv.Max = checked(max.Value - bonus);
             }
 
             if (current.HasValue)
@@ -1815,6 +1848,10 @@ public static partial class CharacterRules
             else if (max.HasValue && tv.Current is null)
             {
                 tv.Current = max.Value;
+            }
+            else if (baseMax.HasValue && tv.Current is null)
+            {
+                tv.Current = baseMax.Value;
             }
 
             character.Tracks[trackId] = tv;

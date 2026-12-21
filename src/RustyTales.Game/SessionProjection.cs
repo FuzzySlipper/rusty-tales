@@ -2755,7 +2755,7 @@ internal static partial class SessionProjection
         }).ToArray());
     }
 
-    private static JsonObject Member(RuleSet rules, Character character, Func<Definition, string?> imageUrl, CampaignRunner? runner = null)
+    internal static JsonObject Member(RuleSet rules, Character character, Func<Definition, string?> imageUrl, CampaignRunner? runner = null)
     {
         List<ModuleDiagnostic> skillProblems = [];
         SkillPointOptions? skillPoints = CharacterRules.GetSkillPointOptions(rules, character, skillProblems);
@@ -2790,6 +2790,12 @@ internal static partial class SessionProjection
             ["class"] = character.ClassLevels().Count > 1 ? character.ClassText : character.Class?.Name,
             ["level"] = character.Level,
             ["tracks"] = Tracks(rules, character, imageUrl),
+            ["pools"] = new JsonArray(character.Pools.Select(entry => (JsonNode)new JsonObject
+            {
+                ["id"] = entry.Key,
+                ["current"] = (double)entry.Value.Current,
+                ["max"] = (double)entry.Value.Max,
+            }).ToArray()),
             ["attributes"] = Strings(character.Attributes.Select(attribute => $"{attribute.Key} {Number(attribute.Value)}")),
             ["derived"] = SheetValues(rules, character),
             ["conditions"] = Strings(character.Conditions.Select(condition => condition.Name)),

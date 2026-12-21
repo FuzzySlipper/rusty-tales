@@ -375,7 +375,7 @@ public static class CharacterImport
         ImportAttributes(root, rules, creation, race, character, log);
 
         // 5. Levels, classes, level policy scaling, and per-level features & boosts.
-        ImportLevelsAndExperience(root, rules, race, character, effectivePolicy, log);
+        bool levelsTrimmed = ImportLevelsAndExperience(root, rules, race, character, effectivePolicy, log);
         if (character.Levels.Count == 0)
         {
             problems.Add(new ModuleDiagnostic("character.import", "Could not establish a valid starting level for the imported character.", File: sourceLabel));
@@ -402,8 +402,9 @@ public static class CharacterImport
         // 9. Equipment (best-effort exact -> local ID + class equipment rule check).
         ImportEquipment(root, rules, character, log);
 
-        // 10. Tracks (recompute level-track maximum from kept levels, clamp current, initialize missing).
-        ImportTracks(root, rules, character, log);
+        // 10. Tracks & named resource pools (preserve custom maxima unless levels were scaled down, clamp current, initialize missing).
+        ImportTracks(root, rules, character, levelsTrimmed, log);
+        ImportPools(root, character, log);
 
         // 11. Spells & memorised (re-validate against current level & budgets; reset prepared for fresh campaign).
         ImportSpells(root, rules, character, log);
@@ -565,7 +566,7 @@ public static class CharacterImport
         }
     }
 
-    private static void ImportLevelsAndExperience(
+    private static bool ImportLevelsAndExperience(
         JsonElement root,
         RuleSet rules,
         Definition? race,
@@ -839,6 +840,8 @@ public static class CharacterImport
                 character.UsesFormerClasses = true;
             }
         }
+
+        return trimmedByPolicy;
     }
 
     private static void UndoLevelBoosts(RuleSet rules, Character character, IReadOnlyList<string> boosts)
@@ -1118,7 +1121,7 @@ public static class CharacterImport
         }
     }
 
-    private static void ImportTracks(JsonElement root, RuleSet rules, Character character, List<string> log)
+    private static void ImportTracks(JsonElement root, RuleSet rules, Character character, bool levelsTrimmed, List<string> log)
     {
         Evaluator evaluator = new(rules, null);
 
@@ -1127,6 +1130,35 @@ public static class CharacterImport
         {
             decimal keptMax = character.Levels.Sum(level => level.Gain);
             character.Tracks[levelTrack.Id] = new TrackValue { Max = keptMax };
+        }
+
+        // Preserve explicit saved track maxima (for example creation.finalize-seeded stamina/hp maxima)
+        // when the character was not scaled down to a lower level by campaign import policy (R12018-4).
+        if (root.TryGetProperty("tracks", out JsonElement savedTracks) && savedTracks.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty entry in savedTracks.EnumerateObject())
+            {
+                if (!rules.Tracks.TryGetValue(entry.Name, out Definition? track))
+                {
+                    continue;
+                }
+
+                if (levelsTrimmed && track == rules.LevelTrack)
+                {
+                    continue;
+                }
+
+                if (entry.Value.ValueKind == JsonValueKind.Object
+                    && entry.Value.TryGetProperty("max", out JsonElement maxEl)
+                    && maxEl.ValueKind == JsonValueKind.Number
+                    && maxEl.TryGetDecimal(out decimal savedMax))
+                {
+                    TrackValue tv = character.Tracks.TryGetValue(track.Id, out TrackValue? existing)
+                        ? existing
+                        : (character.Tracks[track.Id] = new TrackValue());
+                    tv.Max = savedMax;
+                }
+            }
         }
 
         CharacterRules.StartTracks(rules, character, evaluator);
@@ -1162,6 +1194,42 @@ public static class CharacterImport
             }
 
             character.Tracks[track.Id].Current = clamped;
+        }
+    }
+
+    private static void ImportPools(JsonElement root, Character character, List<string> log)
+    {
+        if (!root.TryGetProperty("pools", out JsonElement poolsEl) || poolsEl.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (JsonProperty entry in poolsEl.EnumerateObject())
+        {
+            string poolId = entry.Name.Trim();
+            if (string.IsNullOrWhiteSpace(poolId) || entry.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            decimal? current = entry.Value.TryGetProperty("current", out JsonElement curEl)
+                && curEl.ValueKind == JsonValueKind.Number
+                && curEl.TryGetDecimal(out decimal c)
+                    ? Math.Max(0m, c)
+                    : null;
+            decimal? max = entry.Value.TryGetProperty("max", out JsonElement maxEl)
+                && maxEl.ValueKind == JsonValueKind.Number
+                && maxEl.TryGetDecimal(out decimal m)
+                    ? Math.Max(0m, m)
+                    : null;
+            if (current is null && max is null)
+            {
+                continue;
+            }
+
+            decimal resolvedMax = max ?? current!.Value;
+            decimal resolvedCur = Math.Min(current ?? resolvedMax, resolvedMax);
+            character.Pools[poolId] = new Combat.ResourcePoolValue { Current = resolvedCur, Max = resolvedMax };
         }
     }
 

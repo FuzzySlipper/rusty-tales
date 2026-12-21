@@ -649,6 +649,7 @@ export function createParty(send, rerender) {
           element('div', { class: 'gb-badge-row' },
             ...memberTraits,
             ...(member.tracks ?? []).map((track) => element('span', { class: 'gb-pill gb-pill-good' }, trackText(track))),
+            ...(member.pools ?? []).map((pool) => element('span', { class: 'gb-pill gb-pill-good' }, `${titleCase(pool.id)} ${pool.current}/${pool.max}`)),
             element('span', { class: 'gb-pill' }, formatBalances(member.balances)))),
         element('div', { class: 'gb-badge-row' },
           button('Save to stable', () => send({ action: 'stable-save', member: index }), { class: 'gb-btn-subtle', 'data-focus-key': `party:${index}:stable` }),

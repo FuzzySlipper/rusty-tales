@@ -375,6 +375,10 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
         throw new ExpressionException($"{creature.Label} has no maximum {track.Id}, and track '{track.Id}' doesn't compute one. {fix}.", 1);
     }
 
+    /// <summary>Total modifier/level bonus added on top of a stored base track maximum for <paramref name="track"/>.</summary>
+    internal decimal TrackMaxBonus(Creature creature, Definition track) =>
+        Add(track == rules.LevelTrack ? LevelBonus(creature) : 0m, TrackModifiers(creature, track), 1);
+
     /// <summary>What modifiers on the track add to its maximum, such as a toughness feat.</summary>
     private decimal TrackModifiers(Creature creature, Definition track)
     {

@@ -2005,6 +2005,172 @@ public sealed class CharacterCreationTraitsAndRosterTests
             badProbs);
         Assert.Null(bad);
         Assert.Contains(badProbs, p => p.Message.Contains("nonexistent_track", StringComparison.Ordinal));
+
+        // 4. R12018-4: Individual stable import (`CharacterImport.Import`) preserves seeded pools and custom track maxima:
+        Character pristine = CharacterFile.Read(charPath, set, probs)!;
+        using (JsonDocument charDoc = JsonDocument.Parse(CharacterFile.ToJson(pristine)))
+        {
+            CharacterImportResult impRes = CharacterImport.Import(charDoc.RootElement, "pyro.json", set, campaign);
+            Assert.True(impRes.Succeeded, string.Join(Environment.NewLine, impRes.Problems));
+            Character imported = impRes.Character!;
+            Assert.Equal(5m, imported.Pools["fire"].Current);
+            Assert.Equal(5m, imported.Pools["fire"].Max);
+            Assert.Equal(3m, imported.Pools["water"].Current);
+            Assert.Equal(7m, imported.Pools["water"].Max);
+            Assert.Equal(24m, imported.Tracks["stamina"].Current);
+            Assert.Equal(30m, imported.Tracks["stamina"].Max);
+            Assert.Equal(8m, imported.Tracks["hp"].Current);
+            Assert.Equal(10m, imported.Tracks["hp"].Max);
+        }
+
+        // 5. R12018-1: Party creation screen UI projection exposes seeded named pools:
+        JsonObject projectedMember = RustyTales.Game.SessionProjection.Member(rules, pristine, _ => null);
+        JsonArray projectedPools = projectedMember["pools"]!.AsArray();
+        JsonObject firePool = projectedPools.Select(n => n!.AsObject()).Single(o => o["id"]!.GetValue<string>() == "fire");
+        Assert.Equal(5, firePool["current"]!.GetValue<double>());
+        Assert.Equal(5, firePool["max"]!.GetValue<double>());
+        JsonObject waterPool = projectedPools.Select(n => n!.AsObject()).Single(o => o["id"]!.GetValue<string>() == "water");
+        Assert.Equal(3, waterPool["current"]!.GetValue<double>());
+        Assert.Equal(7, waterPool["max"]!.GetValue<double>());
+    }
+
+    [Fact]
+    public void CreationFinalize_HandlesEffectiveTrackMaxWithModifiers_DeferredMaxFormula_AndTrackBeforeSpellValidation()
+    {
+        // Covers R12018-2 (un-evaluable formula track max before finalize does not crash),
+        // R12018-3 (finalize seeds magic track before validating a spell grant in the same response),
+        // and R12018-5 (effective track `max` includes modifiers & writing `max` avoids double-counting).
+        using TempModules scratch = new();
+        string rulesDir = Path.Combine(scratch.Root, "track-edge-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "track-edge-rules",
+              "kind": "ruleset",
+              "version": "1.0.0",
+              "title": "Finalize Track Edge Rules",
+              "requires": [],
+              "provenance": "Test fixture.",
+              "scripts": { "files": ["scripts/edge_finalize.ts"] }
+            }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "defs.json"), """
+            [
+              { "type": "attribute", "id": "vit", "name": "Vitality", "min": 0, "max": 20 },
+              { "type": "track", "id": "hp", "name": "HP", "max": "0", "from_levels": true },
+              { "type": "track", "id": "magic", "name": "Magic", "max": "0" },
+              { "type": "track", "id": "ratio", "name": "Ratio", "start": "0", "max": "20 / self.vit" },
+              { "type": "track", "id": "stamina_roll", "name": "StaminaRoll", "max": "10 + 1d6" },
+              {
+                "type": "spell",
+                "id": "bolt",
+                "name": "Bolt",
+                "school": "arcane",
+                "lists": { "wizard": 1 },
+                "range": "medium",
+                "duration": "instant",
+                "area": "one",
+                "casting_time": "1 action",
+                "cost": { "magic": "1" },
+                "field": { "target": "ally", "operations": [ { "op": "heal", "track": "hp", "amount": "1" } ] },
+                "description": "Arcane bolt."
+              },
+              {
+                "type": "class",
+                "id": "wizard",
+                "name": "Wizard",
+                "levels": [
+                  { "xp": 0, "hp": "10", "hp_bonus": "2" }
+                ]
+              },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "method": "array",
+                "attributes": ["vit"],
+                "array": [0]
+              }
+            ]
+            """);
+        Directory.CreateDirectory(Path.Combine(rulesDir, "scripts"));
+        File.WriteAllText(Path.Combine(rulesDir, "scripts", "edge_finalize.ts"), """
+            hook("creation.finalize", {
+                when: () => true,
+                run: (q) => {
+                    const summary = JSON.parse(q.character_json) as {
+                        tracks: Record<string, { current: number | null; max: number | null; base_max: number | null }>;
+                    };
+                    const karma = roll(100);
+                    return JSON.stringify({
+                        attributes: { vit: 4 },
+                        tracks: {
+                            hp: { current: 12, max: 12 },
+                            magic: { current: 3, max: 3 },
+                            ratio: { current: 5, max: 5 },
+                        },
+                        spells: ["bolt"],
+                        maps: {
+                            observed: {
+                                hp_eff_before: summary.tracks["hp"]?.max ?? -1,
+                                hp_base_before: summary.tracks["hp"]?.base_max ?? -1,
+                                ratio_was_null: summary.tracks["ratio"]?.max === null ? 1 : 0,
+                                karma: karma,
+                            },
+                        },
+                    });
+                },
+            });
+            """);
+
+        using (StringWriter sw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", rulesDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(rulesDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+
+        // R12017-4: Verify complete roll order for formula-backed track (1d6) followed by finalize roll (1d100):
+        // TracksToJson must NOT consume an extra 1d6 from creation dice!
+        DiceRoller expectedDice = new(DeterministicRandom.Shared, 1UL, "test");
+        decimal expectedStaminaStart = 10m + expectedDice.Roll(1, 6);
+        decimal expectedKarma = expectedDice.Roll(1, 100);
+
+        List<ModuleDiagnostic> probs = [];
+        Character hero = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("EdgeMage", "wizard", null),
+            new DiceRoller(DeterministicRandom.Shared, 1UL, "test"),
+            probs)!;
+        Assert.Empty(probs);
+        Assert.NotNull(hero);
+
+        Assert.Equal(expectedStaminaStart, hero.Tracks["stamina_roll"].Current);
+        Assert.Equal(expectedKarma, hero.Maps["observed"]["karma"]);
+
+        // R12018-2: ratio track had max "20 / self.vit" with vit=0; snapshot tolerated it with max=null.
+        Assert.Equal(1m, hero.Maps["observed"]["ratio_was_null"]);
+        Assert.Equal(5m, hero.Tracks["ratio"].Max);
+
+        // R12018-3: magic track seeded to 3/3 BEFORE validating spell grant "bolt" (cost 1 magic):
+        Assert.Contains(hero.Spells, s => s.Id == "bolt");
+        Assert.Equal(3m, hero.Tracks["magic"].Current);
+        Assert.Equal(3m, hero.Tracks["magic"].Max);
+
+        // R12018-5: before finalize, hp effective max was 12 (10 base + 2 hp_bonus), base_max was 10;
+        // returning max: 12 stores base 10 so effective max in play remains 12 (NOT 14)!
+        Assert.Equal(12m, hero.Maps["observed"]["hp_eff_before"]);
+        Assert.Equal(10m, hero.Maps["observed"]["hp_base_before"]);
+        Assert.Equal(10m, hero.Tracks["hp"].Max);
+        Evaluator eval = new(rules, null);
+        Assert.Equal(12m, eval.KnownTrackMax(hero.ToCreature(), rules.Tracks["hp"]));
+        SheetTrack hpSheet = CharacterSheet.Tracks(rules, hero).Single(t => t.Track.Id == "hp");
+        Assert.Equal(12m, hpSheet.Max);
+        Assert.Equal(12m, hpSheet.Current);
     }
 
     [Fact]
