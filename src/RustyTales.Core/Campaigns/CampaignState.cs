@@ -257,6 +257,31 @@ public sealed class CampaignState
         return ClosedCells.Any(key => key.StartsWith(prefix, StringComparison.Ordinal));
     }
 
+    private static readonly IReadOnlyDictionary<string, Value> EmptyAreaValues = new Dictionary<string, Value>(StringComparer.Ordinal);
+
+    /// <summary>Read-only lookup of area variables without creating state for unvisited areas (#12014).</summary>
+    public IReadOnlyDictionary<string, Value> ReadValuesFor(Definition area, RuleSet rules)
+    {
+        if (AreaVariables.TryGetValue(area.QualifiedId, out Dictionary<string, Value>? values))
+        {
+            return values;
+        }
+
+        if (rules.AreaVariables.Count == 0)
+        {
+            return EmptyAreaValues;
+        }
+
+        Evaluator evaluator = new(rules, null);
+        Dictionary<string, Value> defaults = new(StringComparer.Ordinal);
+        foreach (Definition variable in rules.AreaVariables.Values)
+        {
+            defaults[variable.Id] = CampaignRunner.Located(variable, "$.initial", () => evaluator.Evaluate(rules.Expression(variable, "$.initial"), null, null));
+        }
+
+        return defaults;
+    }
+
     /// <summary>Values for an area, created by campaign start or save loading.</summary>
     public Dictionary<string, Value> ValuesFor(Definition area)
     {

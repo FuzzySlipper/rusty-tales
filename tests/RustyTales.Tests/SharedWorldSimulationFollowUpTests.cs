@@ -570,4 +570,272 @@ public sealed class SharedWorldSimulationFollowUpTests
             Assert.Single(w.OfType<RustyTales.Core.Domains.Tactics.MemberConditionEndedFact>(), f => f.Condition == "Between Siren");
         }
     }
+
+    [Fact]
+    public void OffscreenEmissionAndMaterialGuards_EvaluateInOwningArea_IncludingPreviews_WithoutMutatingWorldState()
+    {
+        using TempModules scratch = new();
+        string artDir = Path.Combine(scratch.Root, "ag-art");
+        Directory.CreateDirectory(artDir);
+        File.WriteAllText(Path.Combine(artDir, "module.json"), """
+            { "format": 1, "id": "ag-art", "kind": "assets", "version": "1.0.0", "title": "AG Art", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "ag-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "ag-rules", "kind": "ruleset", "version": "1.0.0", "title": "AG Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "body", "name": "Body", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "explorer", "name": "Explorer", "levels": [ { "xp": 0, "hp": "20" } ] },
+              { "type": "character-creation", "id": "std", "name": "Std", "default": true, "attributes": ["body"], "attribute_roll": "10" },
+              { "type": "variable", "id": "alarm", "scope": "area", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "global_ok", "value_type": "boolean", "initial": "true" },
+              { "type": "stimulus", "id": "sound", "name": "Sound" },
+              { "type": "stimulus", "id": "light", "name": "Light" },
+              { "type": "condition", "id": "glowing", "name": "Glowing" },
+              {
+                "type": "condition",
+                "id": "alarm_box",
+                "name": "Alarm Box",
+                "every_ms": 1000,
+                "after_ms": 5000,
+                "emit": [
+                  { "stimulus": "sound", "amount": 2, "to": "adjacent", "when": "area.var.alarm" }
+                ]
+              },
+              {
+                "type": "condition",
+                "id": "steady_lamp",
+                "name": "Steady Lamp",
+                "every_ms": 1000,
+                "after_ms": 5000,
+                "emit": [
+                  { "stimulus": "light", "amount": 2, "to": "adjacent" }
+                ]
+              },
+              {
+                "type": "material",
+                "id": "guarded_sconce",
+                "name": "Guarded Sconce",
+                "tag": "sconce",
+                "catches": [
+                  { "on": "light", "at_least": 1, "becomes": "glowing", "when": "area.var.alarm and campaign.var.global_ok" }
+                ]
+              },
+              {
+                "type": "interaction",
+                "id": "shine_sconce",
+                "verb": "shine",
+                "label": "Shine",
+                "target": { "tags": ["sconce"] },
+                "operations": [
+                  { "op": "deliver_stimulus", "stimulus": "light", "amount": 2 }
+                ]
+              }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "ag-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "ag-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "AG Camp",
+              "provenance": "Test fixture",
+              "requires": [ { "id": "ag-rules", "version": ">=1.0.0" }, { "id": "ag-art", "version": ">=1.0.0" } ],
+              "scripts": { "files": ["scripts/guards.ts"], "state": { "sound_hits": "" } }
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              {
+                "type": "area",
+                "id": "floor_a",
+                "name": "Floor A",
+                "clock": { "mode": "real_time" },
+                "map": [
+                  "+--+--+--+",
+                  "|        |",
+                  "+--+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "objects": [
+                  { "id": "crate", "name": "Crate", "at": [0, 0], "tags": ["wood"], "conditions": ["ag-rules:alarm_box"] },
+                  { "id": "sconce", "name": "Sconce", "at": [1, 0], "tags": ["sconce"] },
+                  { "id": "lamp", "name": "Lamp", "at": [2, 0], "tags": ["brass"], "conditions": ["ag-rules:steady_lamp"] }
+                ]
+              },
+              {
+                "type": "area",
+                "id": "floor_b",
+                "name": "Floor B",
+                "clock": { "mode": "real_time" },
+                "map": [
+                  "+--+",
+                  "|  |",
+                  "+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "area",
+                "id": "floor_c",
+                "name": "Floor C",
+                "clock": { "mode": "real_time" },
+                "map": [
+                  "+--+",
+                  "|  |",
+                  "+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "event",
+                "id": "go_b",
+                "kind": "teleport",
+                "area": "floor_b",
+                "entry": "start"
+              },
+              {
+                "type": "event",
+                "id": "alarm_on",
+                "kind": "set",
+                "variable": "ag-rules:alarm",
+                "value": "true"
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "id": "hero",
+                  "name": "Hero",
+                  "race": "ag-rules:human",
+                  "creation": "ag-rules:std",
+                  "levels": [ { "class": "ag-rules:explorer", "gain": 20 } ],
+                  "experience": 0,
+                  "attributes": { "body": 10 },
+                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "balances": { "gp": 0 },
+                  "equipment": [],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "AG Camp",
+                "start": { "area": "floor_a", "entry": "start" },
+                "inventory": { "shared": false, "spaces": 12 },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "guards.ts"), """
+            command("alarm-on", () => { op({ op: "run_event", event: "ag-camp:alarm_on" }); });
+            command("go-b", () => { op({ op: "run_event", event: "ag-camp:go_b" }); });
+            on("stimulus.delivered", (ev, state) => {
+                if (ev.stimulus === "ag-rules:sound") {
+                    set("sound_hits", state.sound_hits ? `${state.sound_hits},${ev.target_place}` : ev.target_place);
+                }
+            });
+            project("diag", (state) => {
+                const sconceConds = systemic_conditions("object:ag-camp:floor_a@sconce").map(c => c.id).join(",");
+                const preview = explain_interaction("shine", "object:ag-camp:floor_a@sconce");
+                const effects = preview.material_outcomes.map(o => o.effects).join(";");
+                return `sound=${state.sound_hits}|sconce=${sconceConds}|preview=${effects}`;
+            });
+            """);
+
+        using (StringWriter valSw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], valSw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valSw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        string Diag(CampaignRunner r) =>
+            string.Join(" ", r.Execute("view ag-camp:diag", DeterministicRandom.Shared).Select(f => f.Describe()));
+
+        // Case 1: Floor A alarm=true, Floor B alarm=false, party on Floor B, save & reload BEFORE pulse!
+        {
+            CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+            r.Begin(DeterministicRandom.Shared);
+            r.Execute("alarm-on", DeterministicRandom.Shared); // sets floor_a.alarm = true
+            r.Execute("go-b", DeterministicRandom.Shared);     // moves to floor_b (alarm = false)
+
+            // Reload before the 1s pulse:
+            string saved = SaveFile.ToJson(r.State, set);
+            List<ModuleDiagnostic> probs = [];
+            CampaignState loaded = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "case1.json", set, probs)!;
+            Assert.Empty(probs);
+            CampaignRunner r2 = new(rules, loaded);
+
+            // Preview from Floor B evaluates Floor A's alarm=true (predicting apply:glowing) and stays read-only!
+            string beforeWait = Diag(r2);
+            Assert.Contains("sound=|sconce=|preview=apply:glowing", beforeWait, StringComparison.Ordinal);
+
+            // At 1s: Floor A crate emits sound to Floor A sconce AND Floor A sconce catches glowing from Floor A lamp!
+            r2.Execute("wait 1s", DeterministicRandom.Shared);
+            string afterWait = Diag(r2);
+            Assert.Contains("object:ag-camp:floor_a@sconce", afterWait, StringComparison.Ordinal);
+            Assert.Contains("|sconce=ag-rules:glowing", afterWait, StringComparison.Ordinal);
+        }
+
+        // Case 2: Opposite flags — Floor A alarm=false, Floor B alarm=true, party on Floor B, save & reload BEFORE pulse!
+        {
+            CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 2));
+            r.Begin(DeterministicRandom.Shared);
+            r.Execute("go-b", DeterministicRandom.Shared);     // moves to floor_b (floor_a.alarm remains false)
+            r.Execute("alarm-on", DeterministicRandom.Shared); // sets floor_b.alarm = true
+
+            string saved = SaveFile.ToJson(r.State, set);
+            List<ModuleDiagnostic> probs = [];
+            CampaignState loaded = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "case2.json", set, probs)!;
+            Assert.Empty(probs);
+            CampaignRunner r2 = new(rules, loaded);
+
+            // Preview from Floor B evaluates Floor A's alarm=false (does NOT predict apply:glowing) and stays read-only!
+            string beforeWait = Diag(r2);
+            Assert.Contains("sound=|sconce=|preview=no_response", beforeWait, StringComparison.Ordinal);
+            Assert.DoesNotContain("apply:glowing", beforeWait, StringComparison.Ordinal);
+
+            // At 1s: BOTH Floor A sound emission and Floor A sconce material catch are suppressed!
+            r2.Execute("wait 1s", DeterministicRandom.Shared);
+            string afterWait = Diag(r2);
+            Assert.Contains("sound=|sconce=|", afterWait, StringComparison.Ordinal);
+        }
+
+        // Case 3: Offscreen IsTrue lookup does NOT create AreaVariables entries for an area without one,
+        // and non-spatial holders keep active-area fallback!
+        {
+            CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 3));
+            r.Begin(DeterministicRandom.Shared);
+            r.State.AreaVariables.Remove("ag-camp:floor_c");
+            Definition floorC = rules.Find(DefinitionTypes.Area, "ag-camp:floor_c", out _)!;
+            Definition alarmBox = rules.Find(DefinitionTypes.Condition, "ag-rules:alarm_box", out _)!;
+            Assert.False(r.IsTrue(alarmBox, "$.emit[0].when", floorC));
+            Assert.False(r.State.AreaVariables.ContainsKey("ag-camp:floor_c"));
+
+            // Non-spatial holder resolves null scope area -> falls back to active area (floor_a):
+            Assert.Null(RustyTales.Core.Domains.Systemic.StimulusEngine.ResolveScopeArea(r, null));
+            r.Execute("alarm-on", DeterministicRandom.Shared);
+            Assert.True(r.IsTrue(alarmBox, "$.emit[0].when", scopeArea: null));
+        }
+    }
 }

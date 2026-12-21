@@ -1957,7 +1957,7 @@ public sealed class SceneOperations(CampaignRunner runner)
             target,
             Variables: State.Variables,
             PartyItems: State.CarriedCopies,
-            AreaVariables: State.ValuesFor(activeArea),
+            AreaVariables: State.ReadValuesFor(activeArea, Rules),
             AreaId: activeArea.Id,
             PartySize: State.Party.Count,
             PartyFacing: Facings.Name(State.Facing),

@@ -527,7 +527,7 @@ public static class InteractionEngine
                 continue;
             }
 
-            if (rule.HasWhen && !EvaluateWhen(runner, rule.Owner, dice))
+            if (rule.HasWhen && !EvaluateWhen(runner, rule.Owner, dice, StimulusEngine.ResolveScopeArea(runner, target)))
             {
                 continue;
             }
@@ -648,7 +648,7 @@ public static class InteractionEngine
                 continue;
             }
 
-            if (rule.HasWhen && !runner.IsTrue(rule.Owner, "$.when"))
+            if (rule.HasWhen && !runner.IsTrue(rule.Owner, "$.when", StimulusEngine.ResolveScopeArea(runner, target)))
             {
                 continue;
             }
@@ -1610,7 +1610,7 @@ public static class InteractionEngine
 
         try
         {
-            return runner.IsTrue(rule.Owner, "$.when");
+            return runner.IsTrue(rule.Owner, "$.when", StimulusEngine.ResolveScopeArea(runner, target));
         }
         catch
         {
@@ -3176,9 +3176,9 @@ public static class InteractionEngine
         return true;
     }
 
-    private static bool EvaluateWhen(CampaignRunner runner, Definition owner, DiceRoller dice)
+    private static bool EvaluateWhen(CampaignRunner runner, Definition owner, DiceRoller dice, Definition? scopeArea = null)
     {
-        return runner.IsTrue(owner, "$.when");
+        return runner.IsTrue(owner, "$.when", scopeArea);
     }
 
     private static List<(string Kind, string Id, string QualifiedId, HashSet<string> Tags)> CollectLoadedEntities(RuleSet rules)

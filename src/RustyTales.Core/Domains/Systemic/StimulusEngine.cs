@@ -515,10 +515,11 @@ public static class StimulusEngine
             index.Update(targetPlace, holder.Conditions);
         }
 
-        // Phase 3: Consult bound materials' `catches` threshold bands (highest met at_least wins).
+        // Phase 3: Consult bound materials' `catches` threshold bands (highest met at_least wins; scoped to recipient's area, #12014).
         if (!transformed && holder.CanStoreConditions && materials.Count > 0)
         {
-            List<(Definition Material, MaterialCatchSpec Catch)> matchedCatches = SelectBestMaterialCatches(runner, materials, stimulus, effective);
+            Definition? recipientArea = ResolveScopeArea(runner, holder);
+            List<(Definition Material, MaterialCatchSpec Catch)> matchedCatches = SelectBestMaterialCatches(runner, materials, stimulus, effective, recipientArea);
             foreach ((Definition mat, MaterialCatchSpec caught) in matchedCatches)
             {
                 if (caught.AccumulateConditionRef is string accRef
@@ -859,10 +860,11 @@ public static class StimulusEngine
                 index.Update(place.Key, holder.Conditions);
             }
 
-            // Deliver due emissions to resolved scopes (self-excluded & deduplicated).
+            // Deliver due emissions to resolved scopes (self-excluded & deduplicated; guard scoped to emitter's area, #12014).
+            Definition? emitterArea = ResolveScopeArea(runner, holder);
             foreach ((Definition emitCond, ConditionEmitSpec emit) in pendingEmits)
             {
-                if (emit.WhenPath is string whenPath && !runner.IsTrue(emitCond, whenPath))
+                if (emit.WhenPath is string whenPath && !runner.IsTrue(emitCond, whenPath, emitterArea))
                 {
                     continue;
                 }
@@ -1457,11 +1459,24 @@ public static class StimulusEngine
         };
     }
 
+    /// <summary>Resolves the area definition owning <paramref name="holder"/> without mutating campaign state, or null for non-spatial holders (#12014).</summary>
+    public static Definition? ResolveScopeArea(CampaignRunner runner, ResolvedEntity? holder)
+    {
+        string? areaId = holder?.AreaId ?? holder?.Place.AreaId;
+        if (string.IsNullOrWhiteSpace(areaId))
+        {
+            return null;
+        }
+
+        return runner.Rules.Find(DefinitionTypes.Area, areaId, out _);
+    }
+
     private static List<(Definition Material, MaterialCatchSpec Catch)> SelectBestMaterialCatches(
         CampaignRunner runner,
         List<Definition> materials,
         Definition stimulus,
-        decimal effective)
+        decimal effective,
+        Definition? scopeArea = null)
     {
         RuleSet rules = runner.Rules;
         // Group candidate catches by target slot bucket (or "__transform__" / "__unslotted__:<condId>")
@@ -1481,7 +1496,7 @@ public static class StimulusEngine
                     continue;
                 }
 
-                if (caught.WhenPath is string whenPath && !runner.IsTrue(mat, whenPath))
+                if (caught.WhenPath is string whenPath && !runner.IsTrue(mat, whenPath, scopeArea))
                 {
                     continue;
                 }
@@ -2557,7 +2572,8 @@ public static class StimulusEngine
 
             if (transformTo is null && holder.CanStoreConditions && materials.Count > 0)
             {
-                foreach ((Definition mat, MaterialCatchSpec caught) in SelectBestMaterialCatches(runner, materials, stimulus, effective))
+                Definition? previewArea = ResolveScopeArea(runner, holder);
+                foreach ((Definition mat, MaterialCatchSpec caught) in SelectBestMaterialCatches(runner, materials, stimulus, effective, previewArea))
                 {
                     if (caught.AccumulateConditionRef is string accRef
                         && rules.Find(DefinitionTypes.Condition, accRef, out _, mat.Module) is Definition accCond)
