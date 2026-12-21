@@ -1353,6 +1353,11 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                     break;
                 }
             }
+
+            if (runner.State.Area == startArea)
+            {
+                SettleDiscreteGroundMotion(StateOf(runner.State.Domains));
+            }
         }
     }
 
@@ -1729,6 +1734,11 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                     || runner.State.Ended
                     || runner.IsAwaitingInput())
                 {
+                    if (runner.State.Area == area)
+                    {
+                        SettleDiscreteGroundMotion(pose);
+                    }
+
                     return;
                 }
 
@@ -1747,6 +1757,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 }
             }
 
+            SettleDiscreteGroundMotion(pose);
             double totalMoved = Math.Sqrt(((pose.X - startX) * (pose.X - startX)) + ((pose.Y - startY) * (pose.Y - startY)));
             double remDx = payload.X - pose.X;
             double remDy = payload.Y - pose.Y;
@@ -1958,6 +1969,11 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 || runner.State.Ended
                 || runner.IsAwaitingInput())
             {
+                if (runner.State.Area == startArea)
+                {
+                    SettleDiscreteGroundMotion(pose);
+                }
+
                 return;
             }
 
@@ -1987,6 +2003,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             }
         }
 
+        SettleDiscreteGroundMotion(pose);
         double totalMoved = Math.Sqrt(((pose.X - startX) * (pose.X - startX)) + ((pose.Y - startY) * (pose.Y - startY)));
         if (refuseIfBlocked && totalMoved < 0.05)
         {
@@ -1999,6 +2016,20 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         }
 
         facts.Add(new ContinuousMovedFact(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
+    }
+
+    /// <summary>
+    /// Establishes a clean stationary ground boundary at the end of a completed discrete continuous
+    /// movement command (<c>move</c>, stride, <c>goto</c>) so subsequent commands match identically
+    /// across an ordinary save/reload without persisting opaque Engine solver internals (#12013).
+    /// Airborne and flying arcs keep their vertical continuation intact.
+    /// </summary>
+    private static void SettleDiscreteGroundMotion(ContinuousPoseState pose)
+    {
+        if (pose.Grounded && !pose.Flying)
+        {
+            pose.Continuation = pose.Continuation with { VelocityX = 0f, VelocityZ = 0f, HostState = null };
+        }
     }
 
     /// <summary>

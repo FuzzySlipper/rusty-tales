@@ -76,13 +76,11 @@ public sealed class ContinuousOverworldTravelTests
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
-            // 1) Foot cadence (steps 15 vs 16) + exact fixed-input split-save partial-step parity:
-            //    Settle residual braking velocity BEFORE taking the split snapshot so baseline and reloaded
-            //    start from identical zero-velocity motion, exact pose, and exact fractional step_progress,
-            //    then replay the EXACT SAME bounded command list on both (no normalizing while-loop on split).
+            // 1) Foot cadence (steps 15 vs 16) + exact fixed-input split-save partial-step parity (#12013):
+            //    Save immediately after partial travel (NO test-only wait or Continuation reset!), then
+            //    replay the EXACT SAME bounded command list on both baseline and reloaded runners.
             CampaignRunner baseline = NewRunner(rules, campaign, engine, seed: 4242);
             baseline.Execute("move east 0.6", DeterministicRandom.Shared);
-            baseline.Execute("wait 400ms", DeterministicRandom.Shared);
             Assert.Equal(0, baseline.State.ElapsedSteps);
             double partialProgress = ContinuousWorldDomain.StateOf(baseline.State.Domains).StepDistanceProgress;
             Assert.True(partialProgress > 0.3 && partialProgress < 1.0);
@@ -310,17 +308,17 @@ public sealed class ContinuousOverworldTravelTests
             Assert.Equal(0, run.State.ElapsedSteps);
             Assert.Equal(0m, run.State.Variables["moves"].Number);
 
-            // Snapshot right after partial travel (0 steps completed, fractional step_progress > 0):
+            // Snapshot right after ordinary partial travel (0 steps completed, fractional step_progress > 0;
+            // NO test-only Continuation reset — #12013):
             run.Execute("move south 0.2", DeterministicRandom.Shared);
             ContinuousPoseState settledPose = ContinuousWorldDomain.StateOf(run.State.Domains);
-            // Match zero-velocity starting motion on turn-clocked Britannia (where wait does not run real-time braking)
-            // so baseline and reloaded splitRun begin post-split replay from identical stationary motion.
-            settledPose.Continuation = default;
             Assert.Equal(0, run.State.ElapsedSteps);
             double partialProgress = settledPose.StepDistanceProgress;
             Assert.True(partialProgress > 0.1 && partialProgress < 1.0, $"Expected partial progress in (0.1, 1.0), got {partialProgress}.");
 
             string splitJson = SaveFile.ToJson(run.State, committedSet);
+            Assert.DoesNotContain("HostState", splitJson, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("continuation", splitJson, StringComparison.OrdinalIgnoreCase);
             List<ModuleDiagnostic> loadProblems = [];
             CampaignState? reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(splitJson), "u4-split.json", committedSet, loadProblems);
             Assert.NotNull(reloadedState);
@@ -397,6 +395,18 @@ public sealed class ContinuousOverworldTravelTests
                 ContinuousWorldDomain.StateOf(run.State.Domains).StepDistanceProgress,
                 ContinuousWorldDomain.StateOf(splitRun.State.Domains).StepDistanceProgress,
                 9);
+            Assert.Equal(
+                ContinuousWorldDomain.StateOf(run.State.Domains).X,
+                ContinuousWorldDomain.StateOf(splitRun.State.Domains).X,
+                6);
+            Assert.Equal(
+                ContinuousWorldDomain.StateOf(run.State.Domains).Y,
+                ContinuousWorldDomain.StateOf(splitRun.State.Domains).Y,
+                6);
+            Assert.Equal(
+                ContinuousWorldDomain.StateOf(run.State.Domains).Z,
+                ContinuousWorldDomain.StateOf(splitRun.State.Domains).Z,
+                6);
             Assert.Equal(run.State.Variables["moves"].Number, splitRun.State.Variables["moves"].Number);
             Assert.Equal(CountItem(run.State, "food"), CountItem(splitRun.State, "food"));
             Assert.Equal(run.State.Variables["moon_phase"].Number, splitRun.State.Variables["moon_phase"].Number);
@@ -767,5 +777,219 @@ public sealed class ContinuousOverworldTravelTests
               op({ op: "set_variable", variable: "ow-camp:wilds_active", value: true });
             });
             """);
+    }
+
+    [Fact]
+    public void ContinuousOverworld_OrdinaryMovementSave_PreservesPositionRemainderAndStepEventsThroughSteps15And16()
+    {
+        // Always-runnable #12013 proof mirroring Britannia's turn-clocked continuous overworld:
+        // move south 0.2 -> save/reload with ZERO test-only settling -> identical fixed `move south 0.5`
+        // sequence through steps 15 and 16, checking position, step remainder, steps, moves, food, moon,
+        // and seeded wind outcomes, without leaking opaque Engine solver internals into saves.
+        using TempModules scratch = new();
+        scratch.Write(Path.Combine("ow2-art", "module.json"), """
+            { "format": 1, "id": "ow2-art", "kind": "assets", "version": "1.0.0", "title": "OW2 Art", "requires": [], "provenance": "Test fixture" }
+            """);
+        scratch.Write(Path.Combine("ow2-rules", "module.json"), """
+            { "format": 1, "id": "ow2-rules", "kind": "ruleset", "version": "1.0.0", "title": "OW2 Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        scratch.Write(Path.Combine("ow2-rules", "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "class", "id": "traveler", "name": "Traveler", "levels": [{ "xp": 0, "hp": "20" }] },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "item", "id": "food", "name": "Food", "kind": "consumable", "cost": 1, "currency": "gp", "weight": 1 }
+            ]
+            """);
+        scratch.Write(Path.Combine("ow2-camp", "module.json"), """
+            {
+              "format": 1,
+              "id": "ow2-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "OW2 Turn-Clocked Overworld",
+              "provenance": "Test fixture",
+              "requires": [
+                { "id": "ow2-rules", "version": ">=1.0.0" },
+                { "id": "ow2-art", "version": ">=1.0.0" }
+              ]
+            }
+            """);
+        string foodPack = string.Join(", ", Enumerable.Repeat("\"ow2-rules:food\"", 20));
+        scratch.Write(Path.Combine("ow2-camp", "campaign.json"), $$"""
+            [
+              { "type": "variable", "id": "moves", "value_type": "number", "initial": 0 },
+              { "type": "variable", "id": "moon_phase", "value_type": "number", "initial": 0 },
+              { "type": "variable", "id": "wind_roll", "value_type": "number", "initial": 0 },
+              { "type": "variable", "id": "wind", "value_type": "text", "initial": "'north'" },
+              { "type": "event", "id": "move_tick", "kind": "set", "variable": "moves", "value": "campaign.var.moves + 1" },
+              { "type": "event", "id": "food_upkeep", "kind": "take", "item": "ow2-rules:food", "count": 1 },
+              { "type": "event", "id": "moon_tick", "kind": "set", "variable": "moon_phase", "value": "campaign.var.moon_phase + 1" },
+              { "type": "event", "id": "wind_east", "kind": "set", "variable": "wind", "value": "'east'" },
+              {
+                "type": "event",
+                "id": "wind_branch",
+                "kind": "branch",
+                "branches": [ { "when": "campaign.var.wind_roll == 1", "next": "wind_east" } ]
+              },
+              {
+                "type": "event",
+                "id": "wind_tick",
+                "kind": "set",
+                "variable": "wind_roll",
+                "value": "1d4",
+                "next": "wind_branch"
+              },
+              {
+                "type": "area",
+                "id": "overworld",
+                "name": "Overworld",
+                "continuous": {
+                  "bounds": { "min": [0, 0, -2], "max": [32, 32, 8] },
+                  "walk_speed": 4.0,
+                  "strafe_speed": 3.2,
+                  "step_stride": 1.0
+                },
+                "place_mesh": {
+                  "materials": [ { "id": "grass", "color": "#446633" } ],
+                  "parts": [{ "id": "ground", "material": "grass", "boxes": [{ "min": [0, 0, -0.5], "max": [32, 32, 0] }] }]
+                },
+                "entries": { "start": { "at": [4, 4], "pos": [4.5, 4.5, 0.0], "facing": "south", "yaw": 180 } }
+              },
+              {
+                "type": "npc",
+                "id": "avatar",
+                "character": {
+                  "name": "Avatar",
+                  "levels": [{ "class": "ow2-rules:traveler", "gain": 20 }],
+                  "attributes": { "str": 14 },
+                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "pack": [ {{foodPack}} ]
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "ow2",
+                "name": "OW2",
+                "start": { "area": "overworld", "entry": "start" },
+                "inventory": { "shared": false, "spaces": 24 },
+                "party": { "min": 1, "max": 1 },
+                "step_events": [
+                  { "every": 1, "event": "move_tick" },
+                  { "every": 16, "event": "food_upkeep" },
+                  { "every": 16, "event": "moon_tick" },
+                  { "every": 16, "event": "wind_tick" }
+                ],
+                "starting_party": ["avatar"]
+              }
+            ]
+            """);
+
+        Validate(scratch.Root, Path.Combine(scratch.Root, "ow2-rules"), Path.Combine(scratch.Root, "ow2-camp"));
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "ow2-camp"), [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            // Find a deterministic seed whose step-16 1d4 wind_roll hits 1 and changes wind to 'east'.
+            ulong windSeed = 1;
+            for (ulong candidate = 1; candidate <= 64; candidate++)
+            {
+                CampaignRunner probe = NewRunner(rules, campaign, engine, candidate);
+                while (probe.State.ElapsedSteps < 16)
+                {
+                    probe.Execute("move south 1", DeterministicRandom.Shared);
+                }
+
+                if (probe.State.Variables["wind"].Text == "east")
+                {
+                    windSeed = candidate;
+                    break;
+                }
+            }
+
+            CampaignRunner uninterrupted = NewRunner(rules, campaign, engine, windSeed);
+            // Zero-travel actions accrue zero steps:
+            uninterrupted.Execute("turn right", DeterministicRandom.Shared);
+            uninterrupted.Execute("turn south", DeterministicRandom.Shared);
+            Assert.Equal(0, uninterrupted.State.ElapsedSteps);
+
+            // Ordinary partial travel followed IMMEDIATELY by save/reload (ZERO wait, ZERO Continuation reset!):
+            uninterrupted.Execute("move south 0.2", DeterministicRandom.Shared);
+            ContinuousPoseState partialPose = ContinuousWorldDomain.StateOf(uninterrupted.State.Domains);
+            Assert.Equal(0, uninterrupted.State.ElapsedSteps);
+            Assert.InRange(partialPose.StepDistanceProgress, 0.1, 0.99);
+
+            string saveJson = SaveFile.ToJson(uninterrupted.State, set);
+            Assert.DoesNotContain("HostState", saveJson, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("continuation", saveJson, StringComparison.OrdinalIgnoreCase);
+
+            List<ModuleDiagnostic> probs = [];
+            CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(saveJson), "ow2-split.json", set, probs);
+            Assert.NotNull(loaded);
+            Assert.Empty(probs);
+            CampaignRunner reloaded = new(rules, loaded!) { SpatialBackend = new EngineSpatialBackend(engine.Spatial) };
+
+            // Drive uninterrupted to step 15 with fixed `move south 0.5` commands and replay IDENTICALLY on reloaded:
+            List<string> cmdsTo15 = [];
+            while (uninterrupted.State.ElapsedSteps < 15)
+            {
+                cmdsTo15.Add("move south 0.5");
+                uninterrupted.Execute("move south 0.5", DeterministicRandom.Shared);
+            }
+
+            foreach (string cmd in cmdsTo15)
+            {
+                reloaded.Execute(cmd, DeterministicRandom.Shared);
+            }
+
+            Assert.Equal(15, uninterrupted.State.ElapsedSteps);
+            Assert.Equal(15, reloaded.State.ElapsedSteps);
+            Assert.Equal(15m, uninterrupted.State.Variables["moves"].Number);
+            Assert.Equal(15m, reloaded.State.Variables["moves"].Number);
+            Assert.Equal(20, CountItem(uninterrupted.State, "food"));
+            Assert.Equal(20, CountItem(reloaded.State, "food"));
+            Assert.Equal(0m, uninterrupted.State.Variables["moon_phase"].Number);
+            Assert.Equal(0m, reloaded.State.Variables["moon_phase"].Number);
+            Assert.Equal("north", uninterrupted.State.Variables["wind"].Text);
+            Assert.Equal("north", reloaded.State.Variables["wind"].Text);
+            Assert.Equal(ContinuousWorldDomain.StateOf(uninterrupted.State.Domains).X, ContinuousWorldDomain.StateOf(reloaded.State.Domains).X, 9);
+            Assert.Equal(ContinuousWorldDomain.StateOf(uninterrupted.State.Domains).Y, ContinuousWorldDomain.StateOf(reloaded.State.Domains).Y, 9);
+            Assert.Equal(ContinuousWorldDomain.StateOf(uninterrupted.State.Domains).Z, ContinuousWorldDomain.StateOf(reloaded.State.Domains).Z, 9);
+            Assert.Equal(ContinuousWorldDomain.StateOf(uninterrupted.State.Domains).StepDistanceProgress, ContinuousWorldDomain.StateOf(reloaded.State.Domains).StepDistanceProgress, 12);
+
+            // Cross step 16 with identical fixed commands:
+            List<string> cmds15To16 = [];
+            while (uninterrupted.State.ElapsedSteps < 16)
+            {
+                cmds15To16.Add("move south 0.5");
+                uninterrupted.Execute("move south 0.5", DeterministicRandom.Shared);
+            }
+
+            foreach (string cmd in cmds15To16)
+            {
+                reloaded.Execute(cmd, DeterministicRandom.Shared);
+            }
+
+            Assert.Equal(16, uninterrupted.State.ElapsedSteps);
+            Assert.Equal(16, reloaded.State.ElapsedSteps);
+            Assert.Equal(16m, uninterrupted.State.Variables["moves"].Number);
+            Assert.Equal(16m, reloaded.State.Variables["moves"].Number);
+            Assert.Equal(19, CountItem(uninterrupted.State, "food"));
+            Assert.Equal(19, CountItem(reloaded.State, "food"));
+            Assert.Equal(1m, uninterrupted.State.Variables["moon_phase"].Number);
+            Assert.Equal(1m, reloaded.State.Variables["moon_phase"].Number);
+            Assert.Equal(uninterrupted.State.Variables["wind_roll"].Number, reloaded.State.Variables["wind_roll"].Number);
+            Assert.Equal("east", uninterrupted.State.Variables["wind"].Text);
+            Assert.Equal("east", reloaded.State.Variables["wind"].Text);
+            Assert.Equal(ContinuousWorldDomain.StateOf(uninterrupted.State.Domains).X, ContinuousWorldDomain.StateOf(reloaded.State.Domains).X, 9);
+            Assert.Equal(ContinuousWorldDomain.StateOf(uninterrupted.State.Domains).Y, ContinuousWorldDomain.StateOf(reloaded.State.Domains).Y, 9);
+            Assert.Equal(ContinuousWorldDomain.StateOf(uninterrupted.State.Domains).Z, ContinuousWorldDomain.StateOf(reloaded.State.Domains).Z, 9);
+            Assert.Equal(ContinuousWorldDomain.StateOf(uninterrupted.State.Domains).StepDistanceProgress, ContinuousWorldDomain.StateOf(reloaded.State.Domains).StepDistanceProgress, 12);
+        });
     }
 }
