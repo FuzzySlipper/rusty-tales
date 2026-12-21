@@ -80,6 +80,9 @@ internal sealed partial class TacticalWorld
     /// <summary>Whether this moment's world is done with: the game ended, or the party fell or left mid-step.</summary>
     private bool Over => Campaign.Ended || !PartyHere;
 
+    /// <summary>Whether active tactical simulation must stop (campaign ended, left this area, or awaiting blocking input), supporting empty-party campaigns (#12016).</summary>
+    private bool SimulationHalted => Campaign.Ended || !IsPartyArea || _context.Runner.IsAwaitingInput();
+
     /// <summary>The bodies of the party's area at <paramref name="nowMs"/>, placed and with the party body where the party is; null when the area has no tactics.</summary>
     public static TacticalWorld? Open(CampaignContext context, long nowMs) =>
         TacticsArea.Find(context.Definitions, context.Campaign.Area.QualifiedId) is TacticsArea setup ? new TacticalWorld(context, setup, nowMs) : null;
@@ -410,7 +413,7 @@ internal sealed partial class TacticalWorld
     {
         foreach (TacticalBody body in _bodies.Values.Where(body => body.Motion is not null).OrderBy(body => body.Motion!.EndMs).ThenBy(body => body.Id, StringComparer.Ordinal).ToList())
         {
-            if (Over || _context.Runner.IsAwaitingInput())
+            if (SimulationHalted)
             {
                 break;
             }

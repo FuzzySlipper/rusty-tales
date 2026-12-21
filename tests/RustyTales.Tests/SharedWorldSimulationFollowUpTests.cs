@@ -1899,6 +1899,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             [
               { "type": "variable", "id": "plate_tripped", "value_type": "boolean", "initial": "false" },
               { "type": "variable", "id": "guard2_here", "value_type": "boolean", "initial": "true" },
+              { "type": "variable", "id": "visitor_guard_here", "value_type": "boolean", "initial": "false" },
               { "type": "event", "id": "trip_plate", "kind": "set", "variable": "plate_tripped", "value": "true" },
               { "type": "event", "id": "park_guard2", "kind": "move_actor", "actor": "guard2", "at": [4, 0] },
               { "type": "event", "id": "halt_choice", "kind": "prompt", "text": "Halt!", "answers": [ "stay" ] },
@@ -1968,6 +1969,19 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "entries": { "enter": { "at": [0, 0], "facing": "east" } },
                 "triggers": [
                   { "id": "entry_plate", "at": [0, 0], "weight_triggered": true, "event": "trip_plate" }
+                ],
+                "actors": [
+                  {
+                    "id": "guard",
+                    "name": "Visiting Guard",
+                    "at": [1, 0],
+                    "sprite": "nm-art:npc_fig",
+                    "movement": "still",
+                    "event": "talk_noop",
+                    "schedule": [
+                      { "when": "campaign.var.visitor_guard_here", "area": "dock", "at": [1, 1], "movement": "still" }
+                    ]
+                  }
                 ]
               },
               {
@@ -2072,7 +2086,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "name": "NM Camp",
                 "start": { "area": "dock", "entry": "start" },
                 "inventory": { "shared": false, "spaces": 12 },
-                "party": { "min": 1, "max": 2 },
+                "party": { "min": 0, "max": 2 },
                 "starting_party": ["hero"],
                 "roaming_parties": [
                   {
@@ -2248,6 +2262,24 @@ public sealed class SharedWorldSimulationFollowUpTests
             RustyTales.Core.Domains.ActiveActor? returnedGuard2 = dismissRunner.Actors.InArea(dismissRunner.State.Area).FirstOrDefault(a => a.Id == "guard2");
             Assert.NotNull(returnedGuard2);
             Assert.Equal((4, 0), (returnedGuard2!.X, returnedGuard2.Y));
+
+            // R12016-8: A scheduled visitor sharing an area-local ID (`guard` from `plate_room` visiting `dock`)
+            // MUST NOT throw ArgumentException on an ordinary actor turn!
+            dismissRunner.State.Variables["visitor_guard_here"] = RustyTales.Kernel.Expressions.Value.Of(true);
+            Assert.Equal(2, dismissRunner.Actors.InArea(dismissRunner.State.Area).Count(a => a.Id == "guard"));
+            dismissRunner.Execute("tick 1", DeterministicRandom.Shared);
+        }
+
+        // 3b-iii. R12016-9: A party-free campaign (empty party) with an ordinary tactical route MUST still commit
+        //         and publish movement on `wait 400ms` (not freeze because `Party.Count == 0`)!
+        {
+            CampaignRunner emptyPartyRunner = new(rules, CampaignRunner.NewState(rules, campaign, [], seed: 5));
+            emptyPartyRunner.Begin(DeterministicRandom.Shared);
+            emptyPartyRunner.Execute("go-yard", DeterministicRandom.Shared);
+            emptyPartyRunner.Execute("clear-log", DeterministicRandom.Shared);
+            emptyPartyRunner.Execute("wait 400ms", DeterministicRandom.Shared);
+            string emptyPartyLog = Diag(emptyPartyRunner);
+            Assert.Contains("body:patrol_orc|npc|nm-camp:yard|3,0->2,0|live=|d=1|s=0|c=2,0|i=false", emptyPartyLog, StringComparison.Ordinal);
         }
 
         // 3c. R12016-1: Patrol movement.committed listener teleporting party to `yard` stops remaining `dock` actor (`guard2`) from stepping into `yard`!

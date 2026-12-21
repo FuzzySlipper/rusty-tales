@@ -38,7 +38,8 @@ public sealed record ActiveActor(
     string BehaviorState = "default",
     int ActsEveryTurns = 1,
     int TurnsUntilAct = 1,
-    IReadOnlyList<string>? Tags = null);
+    IReadOnlyList<string>? Tags = null,
+    string? HomeAreaId = null);
 
 /// <summary>
 /// An area's NPC actors (<see cref="ActorsDomain"/>) over the runner: who is
@@ -365,7 +366,8 @@ public sealed partial class AreaActors(CampaignRunner runner)
             BehaviorState: behaviorState,
             ActsEveryTurns: actsEveryTurns,
             TurnsUntilAct: turnsUntilAct,
-            Tags: effectiveTags);
+            Tags: effectiveTags,
+            HomeAreaId: homeArea.QualifiedId);
     }
 
     private Definition? CanonicalTagArea(Definition area, string actorId)
@@ -828,6 +830,20 @@ public sealed partial class AreaActors(CampaignRunner runner)
     /// <summary>The Manhattan distance between two cells.</summary>
     internal static int Distance(int x1, int y1, int x2, int y2) => Math.Abs(x1 - x2) + Math.Abs(y1 - y2);
 
+    private static (string Scope, string Id) ActorTurnKey(ActiveActor actor) =>
+        (actor.RoamingPartyId is not null ? $"roaming:{actor.RoamingPartyId}" : actor.HomeAreaId ?? string.Empty, actor.Id);
+
+    private static Dictionary<(string Scope, string Id), ActiveActor> IndexByTurnKey(IReadOnlyList<ActiveActor> actors)
+    {
+        Dictionary<(string Scope, string Id), ActiveActor> map = new(actors.Count);
+        foreach (ActiveActor actor in actors)
+        {
+            map.TryAdd(ActorTurnKey(actor), actor);
+        }
+
+        return map;
+    }
+
     private CellOccupancy BuildOccupancy(Definition area, IReadOnlyList<ActiveActor> actors)
     {
         (int px, int py) = area == State.Area ? (State.X, State.Y) : (-1, -1);
@@ -870,21 +886,23 @@ public sealed partial class AreaActors(CampaignRunner runner)
         AreaMap map = runner.Grid.Map(startArea);
         runner.Rules.AreaTilemaps.TryGetValue(startArea, out ResolvedTilemap? tilemap);
         AreaGrid grid = new(runner, startArea);
-        List<string> turnOrder = actors.Select(a => a.Id).ToList();
-        Dictionary<string, ActiveActor> liveById = actors.ToDictionary(a => a.Id, StringComparer.Ordinal);
+        List<(string Scope, string Id)> turnOrder = actors.Select(ActorTurnKey).ToList();
+        Dictionary<(string Scope, string Id), ActiveActor> liveByKey = IndexByTurnKey(actors);
         CellOccupancy occupied = BuildOccupancy(startArea, actors);
 
-        foreach (string actorId in turnOrder)
+        foreach ((string Scope, string Id) turnKey in turnOrder)
         {
             if (State.Ended || runner.IsAwaitingInput() || State.Area != startArea)
             {
                 return false;
             }
 
-            if (!liveById.TryGetValue(actorId, out ActiveActor? actor))
+            if (!liveByKey.TryGetValue(turnKey, out ActiveActor? actor))
             {
                 continue;
             }
+
+            string actorId = actor.Id;
 
             if (actor.ActsEveryTurns > 1)
             {
@@ -915,7 +933,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             }
 
             IReadOnlyList<ActiveActor> postTurnActors = InArea(startArea);
-            liveById = postTurnActors.ToDictionary(a => a.Id, StringComparer.Ordinal);
+            liveByKey = IndexByTurnKey(postTurnActors);
             (int afterX, int afterY) = Places.PositionOf(startArea, liveActor.Id, (liveActor.HomeX, liveActor.HomeY));
             bool movedByHook = (afterX, afterY) != (curX, curY);
             if (movedByHook || liveActor.Movement == "script" || (State.X, State.Y) != (partyXBefore, partyYBefore))
@@ -923,7 +941,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 occupied = BuildOccupancy(startArea, postTurnActors);
             }
 
-            if (!liveById.TryGetValue(actorId, out ActiveActor? postHookActor))
+            if (!liveByKey.TryGetValue(turnKey, out ActiveActor? postHookActor))
             {
                 occupied = BuildOccupancy(startArea, postTurnActors);
                 continue;
@@ -975,7 +993,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
                     // Refresh live presence and occupancy in case a movement.committed listener dismissed or relocated actors (#12016).
                     IReadOnlyList<ActiveActor> refreshed = InArea(startArea);
-                    liveById = refreshed.ToDictionary(a => a.Id, StringComparer.Ordinal);
+                    liveByKey = IndexByTurnKey(refreshed);
                     occupied = BuildOccupancy(startArea, refreshed);
                 }
             }
