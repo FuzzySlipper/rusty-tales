@@ -93,4 +93,65 @@ public sealed partial class CampaignRunner
 
         return false;
     }
+
+    /// <summary>
+    /// Unambiguously resolves an active party member token for typed script operations:
+    /// exact stable character ID (<see cref="Character.EffectiveId"/>) first, then a 1-based
+    /// integer slot index, then an unambiguous character display name. Intentionally omits
+    /// CLI slot aliases (<c>p1</c>/<c>party1</c>) so a projected stable ID like <c>p2</c>
+    /// never resolves to slot 2 after party reordering or removal.
+    /// </summary>
+    public static bool TryResolveScriptMemberToken(IReadOnlyList<Character> party, string token, out int member, out bool ambiguous)
+    {
+        member = 0;
+        ambiguous = false;
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return false;
+        }
+
+        string trimmed = token.Trim();
+        for (int index = 0; index < party.Count; index++)
+        {
+            if (string.Equals(party[index].EffectiveId, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                member = index + 1;
+                return true;
+            }
+        }
+
+        if (int.TryParse(trimmed, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int numeric))
+        {
+            if (numeric >= 1 && numeric <= party.Count)
+            {
+                member = numeric;
+                return true;
+            }
+
+            return false;
+        }
+
+        int matchedIndex = -1;
+        for (int index = 0; index < party.Count; index++)
+        {
+            if (string.Equals(party[index].Name, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                if (matchedIndex >= 0)
+                {
+                    ambiguous = true;
+                    return false;
+                }
+
+                matchedIndex = index;
+            }
+        }
+
+        if (matchedIndex >= 0)
+        {
+            member = matchedIndex + 1;
+            return true;
+        }
+
+        return false;
+    }
 }

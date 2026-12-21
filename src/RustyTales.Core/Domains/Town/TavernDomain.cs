@@ -206,11 +206,11 @@ public sealed class TavernDomain : ITalesDomain
         }
 
         string token = el.GetString()!.Trim();
-        if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, token, out int member)
-            || member < 1
-            || member > campaign.Campaign.Party.Count)
+        if (!CampaignRunner.TryResolveScriptMemberToken(campaign.Campaign.Party, token, out int member, out bool ambiguous))
         {
-            throw new ScriptRefusedException($"{opName}: unknown active party member '{token}'.");
+            throw new ScriptRefusedException(ambiguous
+                ? $"{opName}: '{token}' matches multiple active party members; specify a stable character ID or 1-based party index."
+                : $"{opName}: unknown active party member '{token}'.");
         }
 
         return member;
@@ -225,6 +225,14 @@ public sealed class TavernDomain : ITalesDomain
 
         string token = el.GetString()!.Trim();
         IReadOnlyList<Character> roster = campaign.Campaign.Roster;
+        for (int i = 0; i < roster.Count; i++)
+        {
+            if (string.Equals(roster[i].EffectiveId, token, StringComparison.OrdinalIgnoreCase))
+            {
+                return i + 1;
+            }
+        }
+
         if (int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out int numeric))
         {
             if (numeric < 1 || numeric > roster.Count)
@@ -235,14 +243,6 @@ public sealed class TavernDomain : ITalesDomain
             }
 
             return numeric;
-        }
-
-        for (int i = 0; i < roster.Count; i++)
-        {
-            if (string.Equals(roster[i].EffectiveId, token, StringComparison.OrdinalIgnoreCase))
-            {
-                return i + 1;
-            }
         }
 
         List<int> byName = [];

@@ -348,4 +348,248 @@ public sealed class TownServiceScriptOpsTests
         Assert.Equal("mage", reloaded.Party[0].Class?.Id);
         Assert.Equal(40m, VaultDomain.StateOf(reloaded.Domains).Balances["gold"]);
     }
+
+    [Fact]
+    public void ReclassPreservesFactsOnListenerRefusal_And_TypedOpsAddressStableIdsAfterReordering()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("tiny-art", """
+            { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "townops-edge-rules");
+        string campDir = Path.Combine(scratch.Root, "townops-edge-camp");
+        Directory.CreateDirectory(rulesDir);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "townops-edge-rules",
+          "kind": "ruleset",
+          "version": "1.0.0",
+          "title": "TownOps Edge Rules",
+          "requires": [],
+          "provenance": "Test."
+        }
+        """);
+        File.WriteAllText(Path.Combine(rulesDir, "defs.json"), """
+        [
+          { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 20, "default": 10 },
+          { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true, "min": 0 },
+          { "type": "currency", "id": "gold", "name": "Gold" },
+          { "type": "race", "id": "human", "name": "Human" },
+          {
+            "type": "class",
+            "id": "fighter",
+            "name": "Fighter",
+            "levels": [{ "xp": 0, "hp": "10" }]
+          },
+          {
+            "type": "class",
+            "id": "mage",
+            "name": "Mage",
+            "levels": [{ "xp": 0, "hp": "6" }]
+          },
+          {
+            "type": "character-creation",
+            "id": "standard",
+            "name": "Standard",
+            "method": "array",
+            "attributes": ["str"],
+            "array": [10]
+          },
+          {
+            "type": "advancement",
+            "id": "standard",
+            "name": "Standard",
+            "kind": "experience",
+            "experience": "class",
+            "reclass": {
+              "keep_hp": true,
+              "keep_spells": true,
+              "cost": "25",
+              "currency": "gold"
+            }
+          }
+        ]
+        """);
+
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "townops-edge-camp",
+          "kind": "campaign",
+          "version": "1.0.0",
+          "title": "TownOps Edge Campaign",
+          "provenance": "Test.",
+          "requires": [
+            { "id": "townops-edge-rules", "version": ">=1.0.0" },
+            { "id": "tiny-art", "version": ">=0.1.0" }
+          ],
+          "scripts": {
+            "files": ["scripts/edge.ts"]
+          }
+        }
+        """);
+        File.WriteAllText(Path.Combine(campDir, "defs.json"), """
+        [
+          {
+            "type": "campaign",
+            "id": "main",
+            "name": "TownOps Edge Campaign",
+            "start": { "area": "town", "entry": "start" },
+            "party": { "min": 1, "max": 2 },
+            "starting_party": ["p2", "p1"],
+            "starting_roster": ["p3"]
+          },
+          {
+            "type": "npc",
+            "id": "p1",
+            "character": {
+              "id": "p1",
+              "name": "Ada",
+              "race": "townops-edge-rules:human",
+              "creation": "townops-edge-rules:standard",
+              "levels": [{ "class": "townops-edge-rules:fighter", "gain": 10 }],
+              "experience": 0,
+              "attributes": { "str": 10 },
+              "tracks": { "hp": { "current": 10, "max": 10 } },
+              "balances": { "gold": 50 },
+              "equipment": [],
+              "conditions": []
+            }
+          },
+          {
+            "type": "npc",
+            "id": "p2",
+            "character": {
+              "id": "p2",
+              "name": "Borin",
+              "race": "townops-edge-rules:human",
+              "creation": "townops-edge-rules:standard",
+              "levels": [{ "class": "townops-edge-rules:fighter", "gain": 10 }],
+              "experience": 0,
+              "attributes": { "str": 10 },
+              "tracks": { "hp": { "current": 10, "max": 10 } },
+              "balances": { "gold": 50 },
+              "equipment": [],
+              "conditions": []
+            }
+          },
+          {
+            "type": "npc",
+            "id": "p3",
+            "character": {
+              "id": "p3",
+              "name": "Cora",
+              "race": "townops-edge-rules:human",
+              "creation": "townops-edge-rules:standard",
+              "levels": [{ "class": "townops-edge-rules:fighter", "gain": 10 }],
+              "experience": 0,
+              "attributes": { "str": 10 },
+              "tracks": { "hp": { "current": 10, "max": 10 } },
+              "balances": { "gold": 50 },
+              "equipment": [],
+              "conditions": []
+            }
+          },
+          { "type": "event", "id": "inn", "kind": "tavern", "text": "Inn." },
+          { "type": "event", "id": "guild", "kind": "training", "text": "Guild." },
+          {
+            "type": "area",
+            "id": "town",
+            "name": "Town",
+            "map": ["+--+", "|  |", "+--+"],
+            "entries": { "start": { "at": [0, 0], "facing": "north" } }
+          }
+        ]
+        """);
+        File.WriteAllText(Path.Combine(campDir, "scripts", "edge.ts"), """
+        command("open-tavern", () => { op({ op: "run_event", event: "townops-edge-camp:inn" }); });
+        command("open-trainer", () => { op({ op: "run_event", event: "townops-edge-camp:guild" }); });
+
+        // R11992-1: Listener runs a gated command that the open trainer gate refuses.
+        on("advancement.class_changed", () => {
+          op({ op: "command", line: "equip 1 1" });
+        });
+
+        // Use projected party()[0].id ("p2", sitting in slot 1!) for reclass, swap, and remove:
+        addCommandForm("reclass", {
+          syntax: "reclass first-id",
+          description: "Reclass slot-1 member by its projected stable id.",
+          gate: "training",
+          decide: (words) => words.length === 2 && words[1] === "first-id" ? "take" : "pass",
+          run: () => {
+            const firstId = party()[0]?.id ?? "";
+            op({ op: "reclass_character", member: firstId, class: "townops-edge-rules:mage" });
+          }
+        });
+
+        addCommandForm("swap", {
+          syntax: "swap by-id <memberId> <rosterId>",
+          description: "Swap active member by stable id with roster member.",
+          gate: "tavern",
+          decide: (words) => words.length === 4 && words[1] === "by-id" ? "take" : "pass",
+          run: (words) => { op({ op: "roster_swap", member: words[2] ?? "", roster: words[3] ?? "" }); }
+        });
+
+        addCommandForm("remove", {
+          syntax: "remove by-id <memberId>",
+          description: "Remove active member by stable id.",
+          gate: "tavern",
+          decide: (words) => words.length === 3 && words[1] === "by-id" ? "take" : "pass",
+          run: (words) => { op({ op: "roster_remove", member: words[2] ?? "" }); }
+        });
+        """);
+
+        foreach (string dir in new[] { rulesDir, campDir })
+        {
+            using StringWriter sw = new();
+            Assert.True(TalesCli.Run(["module", "validate", dir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 23));
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Party starts reordered: slot 1 = p2 (Borin), slot 2 = p1 (Ada); roster = [p3 (Cora)].
+        Assert.Equal(["p2", "p1"], runner.State.Party.Select(c => c.EffectiveId).ToArray());
+
+        // 1) R11992-1 + R11992-2 on reclass_character:
+        //    Calling reclass with party()[0].id ("p2") must reclass slot-1 Borin (NOT slot-2 p1 Ada),
+        //    must succeed even though advancement.class_changed triggers a refused nested `equip 1 1`,
+        //    and must preserve BOTH ReclassFact and the listener's separate RefusedFact.
+        Assert.DoesNotContain(runner.Execute("open-trainer", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
+        IReadOnlyList<PlayFact> reclassFacts = runner.Execute("reclass first-id", DeterministicRandom.Shared);
+        Assert.DoesNotContain(reclassFacts, f => f is ScriptRefusedFact or ScriptFailedFact);
+        ReclassFact reclassFact = Assert.Single(reclassFacts.OfType<ReclassFact>());
+        Assert.Equal("Borin", reclassFact.Who);
+        Assert.Equal("mage", reclassFact.NewClass.Id);
+        Assert.Contains(reclassFacts, f => f is RefusedFact);
+        Assert.Equal("mage", runner.State.Party[0].Class?.Id);
+        Assert.Equal("fighter", runner.State.Party[1].Class?.Id);
+        Assert.Equal(75m, runner.State.Party.Sum(c => c.Balances.GetValueOrDefault("gold")));
+        Assert.DoesNotContain(runner.Execute("leave", DeterministicRandom.Shared), f => f is RefusedFact);
+
+        // 2) R11992-2 on roster_swap and roster_remove:
+        Assert.DoesNotContain(runner.Execute("open-tavern", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
+
+        // Swap stable ID "p2" (slot 1) with "p3" -> party becomes ["p3", "p1"], roster becomes ["p2"] (NOT swapping slot-2 "p1"!).
+        Assert.DoesNotContain(runner.Execute("swap by-id p2 p3", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
+        Assert.Equal(["p3", "p1"], runner.State.Party.Select(c => c.EffectiveId).ToArray());
+        Assert.Equal(["p2"], runner.State.Roster.Select(c => c.EffectiveId).ToArray());
+
+        // Now "p2" is NOT in the active party; calling roster_remove("p2") MUST refuse rather than falling back to slot 2 ("p1")!
+        Assert.Contains(runner.Execute("remove by-id p2", DeterministicRandom.Shared), f => f is ScriptRefusedFact);
+        Assert.Equal(["p3", "p1"], runner.State.Party.Select(c => c.EffectiveId).ToArray());
+
+        // Calling roster_remove("p1") (currently in slot 2!) removes "p1", leaving ["p3"].
+        Assert.DoesNotContain(runner.Execute("remove by-id p1", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
+        Assert.Equal(["p3"], runner.State.Party.Select(c => c.EffectiveId).ToArray());
+        Assert.Equal(["p2", "p1"], runner.State.Roster.Select(c => c.EffectiveId).ToArray());
+    }
 }

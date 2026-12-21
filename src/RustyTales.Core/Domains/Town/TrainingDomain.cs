@@ -172,11 +172,11 @@ public sealed class TrainingDomain : ITalesDomain
         }
 
         string memberToken = memberEl.GetString()!.Trim();
-        if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, memberToken, out int member)
-            || member < 1
-            || member > campaign.Campaign.Party.Count)
+        if (!CampaignRunner.TryResolveScriptMemberToken(campaign.Campaign.Party, memberToken, out int member, out bool ambiguous))
         {
-            throw new ScriptRefusedException($"reclass_character: unknown active party member '{memberToken}'.");
+            throw new ScriptRefusedException(ambiguous
+                ? $"reclass_character: '{memberToken}' matches multiple active party members; specify a stable character ID or 1-based party index."
+                : $"reclass_character: unknown active party member '{memberToken}'.");
         }
 
         if (!json.TryGetProperty("class", out JsonElement classEl) || classEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(classEl.GetString()))
@@ -206,10 +206,10 @@ public sealed class TrainingDomain : ITalesDomain
         }
 
         List<PlayFact> local = [];
-        campaign.Runner.Trainer.Reclass(member, classId, campaign.Dice, local, features);
-        if (local.OfType<RefusedFact>().FirstOrDefault() is RefusedFact refused)
+        if (!campaign.Runner.Trainer.Reclass(member, classId, campaign.Dice, local, features))
         {
-            throw new ScriptRefusedException(refused.Reason);
+            string reason = local.OfType<RefusedFact>().FirstOrDefault()?.Reason ?? "reclass_character was refused.";
+            throw new ScriptRefusedException(reason);
         }
 
         campaign.FactSink.AddRange(local);

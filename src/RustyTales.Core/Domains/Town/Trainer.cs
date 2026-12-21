@@ -125,25 +125,25 @@ public sealed class Trainer(CampaignRunner runner)
         facts.Add(Snapshot()!);
     }
 
-    internal void Reclass(int member, string classId, DiceRoller dice, List<PlayFact> facts, IReadOnlyList<string>? features = null)
+    internal bool Reclass(int member, string classId, DiceRoller dice, List<PlayFact> facts, IReadOnlyList<string>? features = null)
     {
         if (Opened.Open is not Definition trainer || member < 1 || member > State.Party.Count)
         {
             facts.Add(new RefusedFact("reclass needs an open training event and a party member number: reclass <member> <class> [--feature <id>]."));
-            return;
+            return false;
         }
 
         Definition? advancement = Rules.Advancement;
         if (advancement is null || !advancement.Json.TryGetProperty("reclass", out JsonElement reclass))
         {
             facts.Add(new RefusedFact("this ruleset does not configure class changes (advancement.reclass)."));
-            return;
+            return false;
         }
 
         if (Rules.Find(DefinitionTypes.Class, classId, out string? problem) is not Definition newClass)
         {
             facts.Add(new RefusedFact(problem ?? $"There is no class '{classId}'."));
-            return;
+            return false;
         }
 
         Character character = State.Party[member - 1];
@@ -161,7 +161,7 @@ public sealed class Trainer(CampaignRunner runner)
         if (!string.IsNullOrWhiteSpace(hookRefusal))
         {
             facts.Add(new RefusedFact(hookRefusal));
-            return;
+            return false;
         }
 
         Definition? currency = null;
@@ -172,7 +172,7 @@ public sealed class Trainer(CampaignRunner runner)
             price = runner.Temple.ServicePrice(advancement, "$.reclass.cost", character);
             if (!runner.Temple.CanPay(trainer, $"Reclass to {newClass.Name}", currency, price, facts))
             {
-                return;
+                return false;
             }
         }
 
@@ -191,7 +191,7 @@ public sealed class Trainer(CampaignRunner runner)
         if (result is null)
         {
             facts.Add(new RefusedFact(string.Join(" ", problems.Select(item => item.Message))));
-            return;
+            return false;
         }
 
         if (currency is not null && price > 0)
@@ -228,5 +228,6 @@ public sealed class Trainer(CampaignRunner runner)
             Rolls = dice.Rolls.Skip(before).ToList(),
         });
         facts.Add(Snapshot()!);
+        return true;
     }
 }
