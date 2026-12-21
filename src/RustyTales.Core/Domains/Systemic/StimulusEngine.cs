@@ -889,8 +889,18 @@ public static class StimulusEngine
                 HashSet<string> expandedContentsHolders = new(StringComparer.Ordinal);
                 List<EntityPlace> targets = ResolveEmissionTargets(runner, holder, emit.Scope, emit.Respect, stim, emit.Amount, dueMs, dice, facts, expandedContentsHolders, emit.Radius);
                 HashSet<string> pulseVisited = new(StringComparer.Ordinal);
-                string partyAreaBefore = runner.State.Area.QualifiedId;
-                (int partyXBefore, int partyYBefore) = (runner.State.X, runner.State.Y);
+                Dictionary<string, (string? AreaId, int? X, int? Y, double? WorldX, double? WorldY, double? WorldZ)> beforeTargetPose = new(StringComparer.Ordinal);
+                if (targets.Count > 1)
+                {
+                    foreach (EntityPlace t in targets)
+                    {
+                        if (Resolve(runner, t.Key, allowDice: false) is ResolvedEntity pre)
+                        {
+                            beforeTargetPose[t.Key] = (pre.AreaId, pre.X, pre.Y, pre.WorldX, pre.WorldY, pre.WorldZ);
+                        }
+                    }
+                }
+
                 foreach (EntityPlace target in targets)
                 {
                     if (runner.State.Ended)
@@ -898,21 +908,47 @@ public static class StimulusEngine
                         break;
                     }
 
-                    // Preserve the pulse's spatial scope if an earlier target's recovery/teleport relocated it out of the emitter's area or moved the party (#12012).
-                    if (target.Kind == EntityPlaceKind.PartyMember
-                        && (!string.Equals(runner.State.Area.QualifiedId, partyAreaBefore, StringComparison.Ordinal)
-                            || runner.State.X != partyXBefore
-                            || runner.State.Y != partyYBefore))
+                    // Preserve the pulse's spatial scope per recipient: skip a remaining target only if it
+                    // left emitterArea or was itself relocated (e.g. via respawn/teleport), while keeping
+                    // unmoved in-range companions eligible after pointman succession (#12012).
+                    if (targets.Count > 1)
                     {
-                        continue;
-                    }
+                        ResolvedEntity? currentTarget = Resolve(runner, target.Key, allowDice: false);
+                        if (currentTarget is null)
+                        {
+                            continue;
+                        }
 
-                    if (emitterArea is not null
-                        && Resolve(runner, target.Key, allowDice: false) is ResolvedEntity currentTarget
-                        && currentTarget.AreaId is string currentAreaId
-                        && !string.Equals(currentAreaId, emitterArea.QualifiedId, StringComparison.Ordinal))
-                    {
-                        continue;
+                        if (emitterArea is not null
+                            && currentTarget.AreaId is string currentAreaId
+                            && !string.Equals(currentAreaId, emitterArea.QualifiedId, StringComparison.Ordinal))
+                        {
+                            continue;
+                        }
+
+                        if (beforeTargetPose.TryGetValue(target.Key, out var prior))
+                        {
+                            if (!string.Equals(currentTarget.AreaId, prior.AreaId, StringComparison.Ordinal))
+                            {
+                                continue;
+                            }
+
+                            if (currentTarget.WorldX is double cwx && currentTarget.WorldY is double cwy && currentTarget.WorldZ is double cwz
+                                && prior.WorldX is double pwx && prior.WorldY is double pwy && prior.WorldZ is double pwz)
+                            {
+                                double ddx = cwx - pwx;
+                                double ddy = cwy - pwy;
+                                double ddz = cwz - pwz;
+                                if ((ddx * ddx) + (ddy * ddy) + (ddz * ddz) > 0.0025)
+                                {
+                                    continue;
+                                }
+                            }
+                            else if (currentTarget.X != prior.X || currentTarget.Y != prior.Y)
+                            {
+                                continue;
+                            }
+                        }
                     }
 
                     DeliverStimulusCore(runner, stim, emit.Amount, target, place, dueMs, dice, index, facts, applyCreatureTrackDamage: true, pulseVisited, expandedContentsHolders);

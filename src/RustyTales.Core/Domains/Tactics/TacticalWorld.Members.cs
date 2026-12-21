@@ -544,7 +544,7 @@ internal sealed partial class TacticalWorld
             fighter.Defeated = true;
             Fall(hitActor, null);
         }
-        else if (!Over && _bodies.ContainsKey(body.Id))
+        else if (!Campaign.Ended && _bodies.ContainsKey(body.Id))
         {
             HandleMemberDamaged(body, placement, hitActor, null, flooredAmount);
         }

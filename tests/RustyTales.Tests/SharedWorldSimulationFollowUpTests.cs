@@ -1306,6 +1306,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "after_ms": 5000,
                 "emit": [ { "stimulus": "fire", "amount": 2, "to": "adjacent" } ]
               },
+              { "type": "condition", "id": "pained", "name": "Pained" },
               {
                 "type": "monster",
                 "id": "goblin",
@@ -1314,8 +1315,23 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "actions": [],
                 "xp": 25
               },
+              {
+                "type": "monster",
+                "id": "tough_goblin",
+                "name": "Tough Goblin",
+                "tracks": { "hp": "10" },
+                "actions": [],
+                "xp": 25
+              },
               { "type": "body", "id": "party_body", "name": "Party", "faction": "party", "step_ms": 300 },
-              { "type": "body", "id": "gob_body", "name": "Goblin", "faction": "enemy", "step_ms": 300 },
+              {
+                "type": "body",
+                "id": "gob_body",
+                "name": "Goblin",
+                "faction": "enemy",
+                "step_ms": 300,
+                "pain": { "chance": 1.0, "interrupt": false, "condition": "pd-rules:pained", "duration_ms": 3000 }
+              },
               {
                 "type": "formation",
                 "id": "vital_line",
@@ -1328,7 +1344,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             ]
             """);
 
-        string BuildCampaign(string campId, string clockMode, bool useVitalFormation, string[] startingParty, bool teleportOnDamaged = false)
+        string BuildCampaign(string campId, string clockMode, bool useVitalFormation, string[] startingParty, bool teleportOnDamaged = false, bool toughGoblin = false, bool continuousCompanions = false)
         {
             string campDir = Path.Combine(scratch.Root, campId);
             Directory.CreateDirectory(campDir);
@@ -1341,7 +1357,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                   "title": "{{campId}}",
                   "provenance": "Test fixture",
                   "requires": [ { "id": "pd-rules", "version": ">=1.0.0" }, { "id": "pd-art", "version": ">=1.0.0" } ],
-                  "scripts": { "files": ["scripts/ops.ts"], "state": { "down_count": 0, "defeated_count": 0, "last_outcome": "", "respawn_on": false } }
+                  "scripts": { "files": ["scripts/ops.ts"], "state": { "down_count": 0, "defeated_count": 0, "damaged_count": 0, "last_outcome": "", "respawn_on": false } }
                 }
                 """);
             string campaignFormationJson = useVitalFormation ? """ "formation": "pd-rules:vital_line", """ : "";
@@ -1355,6 +1371,10 @@ public sealed class SharedWorldSimulationFollowUpTests
             string clockJson = clockMode == "stepped"
                 ? """ "clock": { "mode": "stepped" }, """
                 : """ "clock": { "mode": "real_time" }, """;
+            string continuousJson = continuousCompanions
+                ? """ "continuous": { "bounds": { "min": [0, 0, 0], "max": [8, 8, 4] }, "companions": { "enabled": true, "body": "pd-rules:party_body" } }, """
+                : "";
+            string gobMonsterRef = toughGoblin ? "pd-rules:tough_goblin" : "pd-rules:goblin";
             File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
                 [
                   {{extraBodyDefJson}}
@@ -1363,6 +1383,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                     "id": "floor_a",
                     "name": "Floor A",
                     {{clockJson}}
+                    {{continuousJson}}
                     "map": [
                       "+--+--+--+--+",
                       "|           |",
@@ -1388,7 +1409,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                         "name": "Goblin",
                         "at": [3, 0],
                         "facing": "west",
-                        "members": [ { "id": "gob", "monster": "pd-rules:goblin", "name": "Goblin" } ]
+                        "members": [ { "id": "gob", "monster": "{{gobMonsterRef}}", "name": "Goblin" } ]
                       }
                     ]
                   },
@@ -1495,6 +1516,9 @@ public sealed class SharedWorldSimulationFollowUpTests
                     when: (_q, state) => state.respawn_on,
                     run: () => "{{campId}}:sanctuary/start"
                 });
+                on("tactics.member_damaged", (_ev, state) => {
+                    set("damaged_count", state.damaged_count + 1);
+                });
                 on("tactics.member_down", (_ev, state) => {
                     set("down_count", state.down_count + 1);
                 });
@@ -1502,7 +1526,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                     set("defeated_count", state.defeated_count + 1);
                     set("last_outcome", ev.outcome);
                 });
-                project("diag", (state) => `down=${state.down_count}|def=${state.defeated_count}|out=${state.last_outcome}`);
+                project("diag", (state) => `down=${state.down_count}|def=${state.defeated_count}|out=${state.last_outcome}|dmg=${state.damaged_count}`);
                 """);
 
             using StringWriter sw = new();
@@ -1734,6 +1758,66 @@ public sealed class SharedWorldSimulationFollowUpTests
                 RustyTales.Core.Domains.Tactics.TacticsState tactics = RustyTales.Core.Domains.Tactics.TacticsDomain.StateOf(r.State.Domains);
                 Assert.False(tactics.Areas[$"{campId}:floor_a"].ContainsKey("gob"));
                 Assert.Contains("gob", tactics.Defeated[$"{campId}:floor_a"]);
+            }
+
+            // 6c. R12012-4: Offscreen nonlethal fire on a surviving monster still raises tactics.member_damaged and applies local pain condition!
+            {
+                string toughCampId = "pd-offscreen-survive";
+                string toughCampDir = BuildCampaign(toughCampId, "stepped", useVitalFormation: false, ["hero10"], toughGoblin: true);
+                ModuleSet toughSet = ModuleLoader.Load(toughCampDir, [scratch.Root], domains: TalesDomains.Default);
+                RuleSet toughRules = toughSet.Rules!;
+                Definition toughCamp = toughRules.OfType(DefinitionTypes.Campaign).Single();
+
+                CampaignRunner r = new(toughRules, CampaignRunner.NewState(toughRules, toughCamp, CampaignRunner.StartingParty(toughRules, toughCamp)!, seed: 61));
+                r.Begin(DeterministicRandom.Shared);
+                r.Execute("ignite-obj gob_crate", DeterministicRandom.Shared);
+                r.Execute("go-sanc", DeterministicRandom.Shared);
+
+                r.Execute("wait 1s", DeterministicRandom.Shared);
+                Assert.Contains("down=0|def=0|out=|dmg=1", Diag(r, toughCampId), StringComparison.Ordinal);
+                RustyTales.Core.Domains.Tactics.TacticsState tactics = RustyTales.Core.Domains.Tactics.TacticsDomain.StateOf(r.State.Domains);
+                RustyTales.Core.Domains.Tactics.BodyMember gob = tactics.Areas[$"{toughCampId}:floor_a"]["gob"].Members["gob"];
+                Assert.Equal(8m, gob.State.Tracks["hp"].Current);
+                Assert.Contains(gob.State.ActiveConditions.Entries, e => e.Condition.QualifiedId == "pd-rules:pained");
+            }
+
+            // 6d. R12012-3: Continuous tactical area with physical companions — pointman (2 HP) falls first and triggers SwapLeader;
+            //     the in-range companion (10 HP) at its own neighboring cell STILL receives the pulse ONCE and drops to 8 HP!
+            {
+                string compCampId = "pd-companion-succ";
+                string compCampDir = BuildCampaign(compCampId, "real_time", useVitalFormation: false, ["hero2", "ally10"], continuousCompanions: true);
+                ModuleSet compSet = ModuleLoader.Load(compCampDir, [scratch.Root], domains: TalesDomains.Default);
+                RuleSet compRules = compSet.Rules!;
+                Definition compCamp = compRules.OfType(DefinitionTypes.Campaign).Single();
+
+                using Rusty.Engine.Testing.EngineTestHost host = Rusty.Engine.Testing.EngineTestHost.Create();
+                host.Call(engine =>
+                {
+                    CampaignRunner r = new(compRules, CampaignRunner.NewState(compRules, compCamp, CampaignRunner.StartingParty(compRules, compCamp)!, seed: 62))
+                    {
+                        SpatialBackend = new RustyTales.Presentation.Spatial.EngineSpatialBackend(engine.Spatial),
+                    };
+                    r.Begin(DeterministicRandom.Shared);
+
+                    // Put pointman (party:0) at (0.5, 1.5, 0) [cell 0,1] and companion (party:1) at (1.5, 0.5, 0) [cell 1,0]:
+                    // BOTH are within 1.0u of crate at (1.5, 1.5, 0) [cell 1,1]!
+                    RustyTales.Core.Domains.Tactics.TacticsState tactics = RustyTales.Core.Domains.Tactics.TacticsDomain.StateOf(r.State.Domains);
+                    tactics.SquadStance = "hold";
+                    string compBodyId = RustyTales.Core.Domains.Tactics.TacticsArea.CompanionBodyId(1);
+                    RustyTales.Core.Domains.Tactics.TacticalBody compBody = tactics.Areas[$"{compCampId}:floor_a"][compBodyId];
+                    compBody.X = 1;
+                    compBody.Y = 0;
+                    compBody.SetWorldPose(1.5, 0.5, 0.0, 0.0);
+
+                    r.Execute("ignite-obj crate", DeterministicRandom.Shared);
+                    r.Execute("wait 1s", DeterministicRandom.Shared);
+
+                    Assert.False(r.State.Ended);
+                    Assert.Equal(0m, r.State.Party[0].Tracks["hp"].Current);
+                    Assert.Equal(8m, r.State.Party[1].Tracks["hp"].Current);
+                    Assert.Equal(1, tactics.ActiveLeaderIndex);
+                    Assert.Contains("down=1|def=0|out=|dmg=1", Diag(r, compCampId), StringComparison.Ordinal);
+                });
             }
         }
     }
