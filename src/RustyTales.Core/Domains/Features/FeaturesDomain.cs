@@ -139,7 +139,9 @@ public sealed class FeaturesDomain : ITalesDomain
             }
 
             CampaignContext campaign = CampaignContext.Of(context);
-            Definition plateArea = campaign.Rules.Find(DefinitionTypes.Area, move.AreaId, out _) ?? campaign.Campaign.Area;
+            Definition plateArea = move.IsParty
+                ? campaign.Campaign.Area
+                : campaign.Rules.Find(DefinitionTypes.Area, move.AreaId, out _) ?? campaign.Campaign.Area;
             campaign.Runner.Puzzles.SyncWeightedTriggers(plateArea, context.Dice, campaign.FactSink);
             return MovementOutcome.Continue;
         }));

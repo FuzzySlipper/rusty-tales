@@ -860,57 +860,58 @@ public sealed partial class AreaActors(CampaignRunner runner)
             }
         }
 
-        IReadOnlyList<ActiveActor> actors = InArea();
+        Definition startArea = State.Area;
+        IReadOnlyList<ActiveActor> actors = InArea(startArea);
         if (actors.Count == 0)
         {
             return false;
         }
 
-        AreaMap map = runner.Grid.Map(State.Area);
-        runner.Rules.AreaTilemaps.TryGetValue(State.Area, out ResolvedTilemap? tilemap);
-        AreaGrid grid = new(runner, State.Area);
-        CellOccupancy occupied = BuildOccupancy(State.Area, actors);
+        AreaMap map = runner.Grid.Map(startArea);
+        runner.Rules.AreaTilemaps.TryGetValue(startArea, out ResolvedTilemap? tilemap);
+        AreaGrid grid = new(runner, startArea);
+        CellOccupancy occupied = BuildOccupancy(startArea, actors);
 
         foreach (ActiveActor actor in actors)
         {
-            if (State.Ended || runner.IsAwaitingInput())
+            if (State.Ended || runner.IsAwaitingInput() || State.Area != startArea)
             {
-                break;
+                return false;
             }
 
             if (actor.ActsEveryTurns > 1)
             {
-                int countdown = Places.TurnCountdownOf(State.Area, actor.Id) ?? actor.ActsEveryTurns;
+                int countdown = Places.TurnCountdownOf(startArea, actor.Id) ?? actor.ActsEveryTurns;
                 if (countdown > 1)
                 {
-                    Places.SetTurnCountdown(State.Area, actor.Id, countdown - 1);
+                    Places.SetTurnCountdown(startArea, actor.Id, countdown - 1);
                     continue;
                 }
 
-                Places.SetTurnCountdown(State.Area, actor.Id, actor.ActsEveryTurns);
+                Places.SetTurnCountdown(startArea, actor.Id, actor.ActsEveryTurns);
             }
 
-            (int curX, int curY) = Places.PositionOf(State.Area, actor.Id, (actor.HomeX, actor.HomeY));
-            string curState = Places.BehaviorStateOf(State.Area, actor.Id) ?? actor.BehaviorState;
+            (int curX, int curY) = Places.PositionOf(startArea, actor.Id, (actor.HomeX, actor.HomeY));
+            string curState = Places.BehaviorStateOf(startArea, actor.Id) ?? actor.BehaviorState;
             ActiveActor liveActor = actor with { X = curX, Y = curY, BehaviorState = curState };
 
             if (liveActor.HasSchedule && (curX, curY) == (liveActor.HomeX, liveActor.HomeY))
             {
-                Places.SetStation(State.Area, liveActor.Id, liveActor.HomeX, liveActor.HomeY);
+                Places.SetStation(startArea, liveActor.Id, liveActor.HomeX, liveActor.HomeY);
             }
 
             (int partyXBefore, int partyYBefore) = (State.X, State.Y);
             runner.RaiseActorTurn(liveActor, dice, facts);
-            if (State.Ended || runner.IsAwaitingInput())
+            if (State.Ended || runner.IsAwaitingInput() || State.Area != startArea)
             {
-                break;
+                return false;
             }
 
-            (int afterX, int afterY) = Places.PositionOf(State.Area, liveActor.Id, (liveActor.HomeX, liveActor.HomeY));
+            (int afterX, int afterY) = Places.PositionOf(startArea, liveActor.Id, (liveActor.HomeX, liveActor.HomeY));
             bool movedByHook = (afterX, afterY) != (curX, curY);
             if (movedByHook || liveActor.Movement == "script" || (State.X, State.Y) != (partyXBefore, partyYBefore))
             {
-                occupied = BuildOccupancy(State.Area, actors);
+                occupied = BuildOccupancy(startArea, InArea(startArea));
             }
 
             if (movedByHook || liveActor.Movement == "script")
@@ -931,10 +932,10 @@ public sealed partial class AreaActors(CampaignRunner runner)
             if (step is (int targetX, int targetY) && !occupied.IsBlocked(targetX, targetY))
             {
                 occupied.Move((curX, curY), (targetX, targetY));
-                Places.SetPosition(State.Area, liveActor.Id, targetX, targetY);
+                Places.SetPosition(startArea, liveActor.Id, targetX, targetY);
                 if (liveActor.HasSchedule && (targetX, targetY) == (liveActor.HomeX, liveActor.HomeY))
                 {
-                    Places.SetStation(State.Area, liveActor.Id, liveActor.HomeX, liveActor.HomeY);
+                    Places.SetStation(startArea, liveActor.Id, liveActor.HomeX, liveActor.HomeY);
                 }
 
                 if ((targetX, targetY) != (curX, curY))
@@ -942,23 +943,26 @@ public sealed partial class AreaActors(CampaignRunner runner)
                     GridExploration.CommitNpcMovement(
                         runner,
                         $"actor:{liveActor.Id}",
-                        State.Area,
-                        new WorldPoint(State.Area.QualifiedId, curX, curY, 0.0),
-                        new WorldPoint(State.Area.QualifiedId, targetX, targetY, 0.0),
+                        startArea,
+                        new WorldPoint(startArea.QualifiedId, curX, curY, 0.0),
+                        new WorldPoint(startArea.QualifiedId, targetX, targetY, 0.0),
                         [(targetX, targetY)],
                         distance: 1.0,
                         continuous: false,
                         dice,
                         facts);
-                    if (State.Ended || runner.IsAwaitingInput())
+                    if (State.Ended || runner.IsAwaitingInput() || State.Area != startArea)
                     {
-                        break;
+                        return false;
                     }
+
+                    // Refresh live occupancy in case a movement.committed listener relocated another actor or the party (#12016).
+                    occupied = BuildOccupancy(startArea, InArea(startArea));
                 }
             }
         }
 
-        if (State.Ended || runner.IsAwaitingInput())
+        if (State.Ended || runner.IsAwaitingInput() || State.Area != startArea)
         {
             return false;
         }
@@ -1403,6 +1407,11 @@ public sealed partial class AreaActors(CampaignRunner runner)
         if (actor is null)
         {
             return $"actor '{actorId}' is not present in area '{area.QualifiedId}'.";
+        }
+
+        if (actor.RoamingPartyId is not null)
+        {
+            return $"actor '{actorId}' is a roaming party; use move_roaming_party instead of move_actor.";
         }
 
         int startX = actor.X;
