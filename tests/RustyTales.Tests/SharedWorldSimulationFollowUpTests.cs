@@ -1676,4 +1676,341 @@ public sealed class SharedWorldSimulationFollowUpTests
             }
         }
     }
+
+    [Fact]
+    public void AreaActorAndNpcMovement_PublishesMovementCommittedWithExactFields_ZeroPartyCosts_AndNoBlockedOrDuplicateEvents()
+    {
+        using TempModules scratch = new();
+        string artDir = Path.Combine(scratch.Root, "nm-art");
+        Directory.CreateDirectory(artDir);
+        File.WriteAllText(Path.Combine(artDir, "module.json"), """
+            { "format": 1, "id": "nm-art", "kind": "assets", "version": "1.0.0", "title": "NM Art", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(artDir, "art.json"), """
+            [
+              { "type": "asset", "id": "npc_fig", "media": "sheet", "file": "npc.png", "frame_size": [1, 1], "faces": "right", "height": 1.0 }
+            ]
+            """);
+        File.WriteAllBytes(Path.Combine(artDir, "npc.png"), Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+
+        string rulesDir = Path.Combine(scratch.Root, "nm-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "nm-rules", "kind": "ruleset", "version": "1.0.0", "title": "NM Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "body", "name": "Body", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "explorer", "name": "Explorer", "levels": [ { "xp": 0, "hp": "10" } ] },
+              { "type": "character-creation", "id": "std", "name": "Std", "default": true, "attributes": ["body"], "attribute_roll": "10" },
+              { "type": "combat", "id": "std_combat", "name": "Combat", "initiative_mode": "elective", "round_seconds": 6, "budget": [ { "id": "action", "per_turn": "1" } ], "track": "hp", "defeated": "self.hp <= 0" },
+              { "type": "item", "id": "ration", "name": "Ration", "kind": "consumable", "cost": 1, "currency": "gp", "weight": 1, "tags": ["food"] },
+              { "type": "monster", "id": "scout", "name": "Scout", "tracks": { "hp": "10" }, "actions": [], "xp": 5 },
+              { "type": "body", "id": "party_body", "name": "Party", "faction": "party", "step_ms": 300 },
+              { "type": "body", "id": "npc_body", "name": "NPC Body", "faction": "enemy", "step_ms": 300 },
+              {
+                "type": "tactical_behavior",
+                "id": "patrol_beh",
+                "name": "Patrol",
+                "think_ms": 50,
+                "sight": 10,
+                "view": "around",
+                "start": "go",
+                "states": { "go": { "do": "patrol" } }
+              },
+              {
+                "type": "tactical_behavior",
+                "id": "chase_beh",
+                "name": "Chase",
+                "think_ms": 50,
+                "sight": 10,
+                "view": "around",
+                "start": "go",
+                "states": { "go": { "do": "chase" } }
+              },
+              { "type": "encounter", "id": "stray", "name": "Stray", "monsters": [ { "monster": "scout", "count": "1" } ] }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "nm-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "nm-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "NM Camp",
+              "provenance": "Test fixture",
+              "requires": [ { "id": "nm-rules", "version": ">=1.0.0" }, { "id": "nm-art", "version": ">=1.0.0" } ],
+              "scripts": { "files": ["scripts/ops.ts"], "state": { "log": "", "count": 0, "step_event_runs": 0 } }
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              {
+                "type": "event",
+                "id": "talk_noop",
+                "kind": "text",
+                "text": "Hello."
+              },
+              {
+                "type": "event",
+                "id": "upkeep_tick",
+                "kind": "take",
+                "item": "nm-rules:ration",
+                "count": 1
+              },
+              {
+                "type": "event",
+                "id": "to_tactics",
+                "kind": "teleport",
+                "area": "yard",
+                "entry": "start"
+              },
+              {
+                "type": "event",
+                "id": "to_cont",
+                "kind": "teleport",
+                "area": "meadow",
+                "entry": "start"
+              },
+              {
+                "type": "area",
+                "id": "dock",
+                "name": "Dock",
+                "map": [
+                  "+--+--+--+--+--+--+",
+                  "|                 |",
+                  "+  +  +  +  +  +  +",
+                  "|                 |",
+                  "+  +  +  +  +  +  +",
+                  "|                 |",
+                  "+  +  +  +  +  +  +",
+                  "|                 |",
+                  "+  +  +  +  +  +  +",
+                  "|                 |",
+                  "+--+--+--+--+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 4], "facing": "east" } },
+                "step_events": [ { "every": 1, "event": "upkeep_tick" } ],
+                "wandering": { "every": 1, "chance": 1, "combat": "nm-rules:std_combat", "encounters": [ { "encounter": "nm-rules:stray", "weight": 1 } ] },
+                "actors": [
+                  { "id": "ferryman", "name": "Ferryman", "at": [5, 4], "sprite": "nm-art:npc_fig", "movement": "still", "event": "talk_noop" },
+                  { "id": "guard", "name": "Guard", "at": [2, 2], "sprite": "nm-art:npc_fig", "movement": "patrol", "waypoints": [ [2, 2], [2, 1], [3, 1] ], "event": "talk_noop" }
+                ]
+              },
+              {
+                "type": "area",
+                "id": "yard",
+                "name": "Yard",
+                "clock": { "mode": "real_time" },
+                "map": [
+                  "+--+--+--+--+",
+                  "|           |",
+                  "+  +  +  +  +",
+                  "|           |",
+                  "+--+--+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 1], "facing": "east" } },
+                "step_events": [ { "every": 1, "event": "upkeep_tick" } ],
+                "wandering": { "every": 1, "chance": 1, "combat": "nm-rules:std_combat", "encounters": [ { "encounter": "nm-rules:stray", "weight": 1 } ] }
+              },
+              {
+                "type": "tactics",
+                "id": "yard_tactics",
+                "area": "yard",
+                "bodies": [
+                  { "id": "party", "body": "nm-rules:party_body", "party": true },
+                  {
+                    "id": "patrol_orc",
+                    "body": "nm-rules:npc_body",
+                    "name": "Orc",
+                    "at": [3, 0],
+                    "facing": "west",
+                    "route": [ [3, 0], [2, 0] ],
+                    "behavior": "nm-rules:patrol_beh",
+                    "members": [ { "id": "orc", "monster": "nm-rules:scout", "name": "Orc" } ]
+                  }
+                ]
+              },
+              {
+                "type": "area",
+                "id": "meadow",
+                "name": "Meadow",
+                "clock": { "mode": "real_time" },
+                "continuous": { "bounds": { "min": [0, 0, 0], "max": [10, 10, 4] } },
+                "map": [
+                  "+--+--+--+--+",
+                  "|           |",
+                  "+  +  +  +  +",
+                  "|           |",
+                  "+--+--+--+--+"
+                ],
+                "entries": { "start": { "at": [1, 1], "facing": "east" } },
+                "step_events": [ { "every": 1, "event": "upkeep_tick" } ]
+              },
+              {
+                "type": "tactics",
+                "id": "meadow_tactics",
+                "area": "meadow",
+                "bodies": [
+                  { "id": "party", "body": "nm-rules:party_body", "party": true },
+                  {
+                    "id": "runner",
+                    "body": "nm-rules:npc_body",
+                    "name": "Runner",
+                    "at": [3, 1],
+                    "pos": [3.5, 1.5, 0],
+                    "facing": "west",
+                    "behavior": "nm-rules:chase_beh",
+                    "members": [ { "id": "r1", "monster": "nm-rules:scout", "name": "Runner" } ]
+                  }
+                ]
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "id": "hero",
+                  "name": "Hero",
+                  "race": "nm-rules:human",
+                  "creation": "nm-rules:std",
+                  "levels": [ { "class": "nm-rules:explorer", "gain": 10 } ],
+                  "experience": 0,
+                  "attributes": { "body": 10 },
+                  "tracks": { "hp": { "current": 10, "max": 10 } },
+                  "balances": { "gp": 0 },
+                  "equipment": [],
+                  "pack": [ "nm-rules:ration", "nm-rules:ration", "nm-rules:ration" ],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "NM Camp",
+                "start": { "area": "dock", "entry": "start" },
+                "inventory": { "shared": false, "spaces": 12 },
+                "party": { "min": 1, "max": 2 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "ops.ts"), """
+            command("row-north", () => {
+                op({ op: "move_actor", actor: "ferryman", direction: "north", steps: 1 });
+            });
+            command("row-north2", () => {
+                op({ op: "move_actor", actor: "ferryman", direction: "north", steps: 2 });
+            });
+            command("row-same", () => {
+                op({ op: "move_actor", actor: "ferryman", at: [5, 0] });
+            });
+            command("go-yard", () => {
+                op({ op: "run_event", event: "nm-camp:to_tactics" });
+            });
+            command("go-meadow", () => {
+                op({ op: "run_event", event: "nm-camp:to_cont" });
+            });
+            command("clear-log", () => {
+                set("log", "");
+                set("count", 0);
+            });
+            on("movement.committed", (ev, state) => {
+                const cells = ev.crossed_cells.map(c => `${c.x},${c.y}`).join(";");
+                const line = `${ev.mover}|${ev.cause}|${ev.area}|${ev.from.x},${ev.from.y}->${ev.to.x},${ev.to.y}|d=${ev.distance}|s=${ev.steps}|c=${cells}|i=${ev.interrupted}`;
+                set("log", state.log ? `${state.log}\n${line}` : line);
+                set("count", state.count + 1);
+            });
+            project("diag", (state) => {
+                const ferry = area_actors().find(a => a.id === "ferryman");
+                const ferryPos = ferry ? `${ferry.x},${ferry.y}` : "none";
+                return `n=${state.count}|ferry=${ferryPos}\n${state.log}`;
+            });
+            """);
+
+        using (StringWriter sw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        string Diag(CampaignRunner r) =>
+            string.Join(" ", r.Execute("view nm-camp:diag", DeterministicRandom.Shared).Select(f => f.Describe()));
+
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+        runner.Begin(DeterministicRandom.Shared);
+
+        // 1. Direct move_actor (ferryman (5,4) -> (5,3)): exact 1 post-move event immediately, zero party steps/upkeep/wandering!
+        runner.Execute("row-north", DeterministicRandom.Shared);
+        string afterOne = Diag(runner);
+        Assert.Contains("n=1|ferry=5,3", afterOne, StringComparison.Ordinal);
+        Assert.Contains("actor:ferryman|npc|nm-camp:dock|5,4->5,3|d=1|s=0|c=5,3|i=false", afterOne, StringComparison.Ordinal);
+        Assert.Equal(0, runner.State.ElapsedSteps);
+        Assert.Equal(3, runner.State.Party[0].Pack.Count);
+        Assert.Null(runner.State.PendingCombat);
+
+        // 2. Multi-step directional move_actor (ferryman (5,3) -> (5,1), 2 cells) + blocked move into wall + zero-displacement explicit at:
+        runner.Execute("clear-log", DeterministicRandom.Shared);
+        runner.Execute("row-north2", DeterministicRandom.Shared);
+        string afterTwo = Diag(runner);
+        Assert.Contains("n=1|ferry=5,1", afterTwo, StringComparison.Ordinal);
+        Assert.Contains("actor:ferryman|npc|nm-camp:dock|5,3->5,1|d=2|s=0|c=5,2;5,1|i=false", afterTwo, StringComparison.Ordinal);
+
+        // Move one more north to (5,0), then blocked north into wall must emit ZERO movement.committed events:
+        runner.Execute("clear-log", DeterministicRandom.Shared);
+        runner.Execute("row-north", DeterministicRandom.Shared);
+        Assert.Contains("n=1|ferry=5,0", Diag(runner), StringComparison.Ordinal);
+
+        runner.Execute("clear-log", DeterministicRandom.Shared);
+        runner.Execute("row-north", DeterministicRandom.Shared); // blocked at top wall!
+        runner.Execute("row-same", DeterministicRandom.Shared);  // zero-displacement at [5,0]!
+        Assert.Contains("n=0|ferry=5,0", Diag(runner), StringComparison.Ordinal);
+
+        // 3. Autonomous patrol move via `tick 1`: guard moves (2,2)->(2,1), emits once, zero party steps/upkeep/wandering, no recursive actor steps!
+        runner.Execute("clear-log", DeterministicRandom.Shared);
+        runner.Execute("tick 1", DeterministicRandom.Shared);
+        string afterPatrol = Diag(runner);
+        Assert.Contains("n=1|ferry=5,0", afterPatrol, StringComparison.Ordinal);
+        Assert.Contains("actor:guard|npc|nm-camp:dock|2,2->2,1|d=1|s=0|c=2,1|i=false", afterPatrol, StringComparison.Ordinal);
+        Assert.Equal(0, runner.State.ElapsedSteps);
+        Assert.Equal(3, runner.State.Party[0].Pack.Count);
+        Assert.Null(runner.State.PendingCombat);
+
+        // 4. Existing grid tactical NPC move (`body:patrol_orc` route west (3,0)->(2,0)): preserves zero party costs & exact event fields!
+        runner.Execute("go-yard", DeterministicRandom.Shared);
+        runner.Execute("clear-log", DeterministicRandom.Shared);
+        runner.Execute("wait 400ms", DeterministicRandom.Shared);
+        string afterTactics = Diag(runner);
+        Assert.Contains("body:patrol_orc|npc|nm-camp:yard|3,0->2,0|d=1|s=0|c=2,0|i=false", afterTactics, StringComparison.Ordinal);
+        Assert.Equal(0, runner.State.ElapsedSteps);
+        Assert.Equal(3, runner.State.Party[0].Pack.Count);
+        Assert.Null(runner.State.PendingCombat);
+
+        // 5. Continuous tactical NPC body move (`body:runner` chasing toward party): publishes movement.committed with continuous distance & zero party costs!
+        using Rusty.Engine.Testing.EngineTestHost host = Rusty.Engine.Testing.EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            runner.SpatialBackend = new RustyTales.Presentation.Spatial.EngineSpatialBackend(engine.Spatial);
+            runner.Execute("go-meadow", DeterministicRandom.Shared);
+            runner.Execute("clear-log", DeterministicRandom.Shared);
+            runner.Execute("wait 500ms", DeterministicRandom.Shared);
+            string afterCont = Diag(runner);
+            Assert.Contains("body:runner|npc|nm-camp:meadow|", afterCont, StringComparison.Ordinal);
+            Assert.Contains("|s=0|", afterCont, StringComparison.Ordinal);
+            Assert.Equal(0, runner.State.ElapsedSteps);
+            Assert.Equal(3, runner.State.Party[0].Pack.Count);
+        });
+    }
 }

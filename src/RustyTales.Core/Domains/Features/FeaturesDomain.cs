@@ -139,7 +139,8 @@ public sealed class FeaturesDomain : ITalesDomain
             }
 
             CampaignContext campaign = CampaignContext.Of(context);
-            campaign.Runner.Puzzles.SyncWeightedTriggers(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+            Definition plateArea = campaign.Rules.Find(DefinitionTypes.Area, move.AreaId, out _) ?? campaign.Campaign.Area;
+            campaign.Runner.Puzzles.SyncWeightedTriggers(plateArea, context.Dice, campaign.FactSink);
             return MovementOutcome.Continue;
         }));
         domain.MovementStep(new MovementStep(MovementPhase.Hazards, "features.pits", static (context, move) =>

@@ -1242,7 +1242,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
                     : 1
             : 1;
         bool checkCollision = !json.TryGetProperty("check_collision", out JsonElement ccEl) || ccEl.ValueKind != JsonValueKind.False;
-        Refused(campaign.Runner.Actors.MoveActor(area, actorId, explicitAt, direction, steps, checkCollision));
+        Refused(campaign.Runner.Actors.MoveActor(area, actorId, explicitAt, direction, steps, checkCollision, campaign.Dice, campaign.FactSink));
     }
 
     private static void ApplyPushParty(DomainContext context, JsonElement json)

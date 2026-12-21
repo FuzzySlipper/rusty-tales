@@ -267,8 +267,11 @@ public sealed class ActorsDomain : ITalesDomain
         }
     }
 
-    private static IDefinition? RunMoveActor(DomainContext context, IDefinition evt) =>
-        CampaignContext.Of(context).Runner.Actors.MoveByEvent((Definition)evt);
+    private static IDefinition? RunMoveActor(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        return campaign.Runner.Actors.MoveByEvent((Definition)evt, context.Dice, campaign.FactSink);
+    }
 
     private static IDefinition? RunObserve(DomainContext context, IDefinition evt)
     {

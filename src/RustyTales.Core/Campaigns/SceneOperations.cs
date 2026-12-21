@@ -1372,7 +1372,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                         ? Math.Max(1, stEl.GetInt32())
                         : 1;
                     bool checkCol = !operation.TryGetProperty("check_collision", out JsonElement ccEl) || ccEl.ValueKind != JsonValueKind.False;
-                    if (runner.Actors.MoveActor(targetArea, actorId, explicitAt, direction, steps, checkCol) is string moveActorErr)
+                    if (runner.Actors.MoveActor(targetArea, actorId, explicitAt, direction, steps, checkCol, dice, facts) is string moveActorErr)
                     {
                         facts.Add(new RefusedFact(moveActorErr));
                     }

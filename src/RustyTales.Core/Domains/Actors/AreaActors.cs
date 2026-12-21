@@ -936,6 +936,25 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 {
                     Places.SetStation(State.Area, liveActor.Id, liveActor.HomeX, liveActor.HomeY);
                 }
+
+                if ((targetX, targetY) != (curX, curY))
+                {
+                    GridExploration.CommitNpcMovement(
+                        runner,
+                        $"actor:{liveActor.Id}",
+                        State.Area,
+                        new WorldPoint(State.Area.QualifiedId, curX, curY, 0.0),
+                        new WorldPoint(State.Area.QualifiedId, targetX, targetY, 0.0),
+                        [(targetX, targetY)],
+                        distance: 1.0,
+                        continuous: false,
+                        dice,
+                        facts);
+                    if (State.Ended || runner.IsAwaitingInput())
+                    {
+                        break;
+                    }
+                }
             }
         }
 
@@ -1288,7 +1307,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
     }
 
     /// <summary>Runs a move_actor event: places its actor at its cell, or the party's.</summary>
-    internal Definition? MoveByEvent(Definition evt)
+    internal Definition? MoveByEvent(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
         JsonElement json = evt.Json;
         Definition targetArea = json.TryGetProperty("area", out _) ? runner.Rules.Reference(evt, "$.area") : State.Area;
@@ -1326,9 +1345,28 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
         // For cross-area visitors (scheduled into targetArea from another area), only apply the move
         // when the visitor is currently scheduled into targetArea so we never resurrect an absent/sleeping actor.
-        if (Declares(targetArea, actorId) || InArea(targetArea).Any(a => string.Equals(a.Id, actorId, StringComparison.Ordinal)))
+        ActiveActor? present = InArea(targetArea).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
+        if (Declares(targetArea, actorId) || present is not null)
         {
+            (int startX, int startY) = present is not null
+                ? (present.X, present.Y)
+                : Places.PositionOf(targetArea, actorId, (x, y));
             Places.SetPosition(targetArea, actorId, x, y);
+            if ((x, y) != (startX, startY))
+            {
+                double distance = Math.Abs(x - startX) + Math.Abs(y - startY);
+                GridExploration.CommitNpcMovement(
+                    runner,
+                    $"actor:{actorId}",
+                    targetArea,
+                    new WorldPoint(targetArea.QualifiedId, startX, startY, 0.0),
+                    new WorldPoint(targetArea.QualifiedId, x, y, 0.0),
+                    [(x, y)],
+                    distance,
+                    continuous: false,
+                    dice,
+                    facts);
+            }
         }
 
         return runner.Chain.Next(evt, "$.next");
@@ -1356,7 +1394,9 @@ public sealed partial class AreaActors(CampaignRunner runner)
         (int X, int Y)? explicitAt,
         string? direction,
         int steps,
-        bool checkCollision)
+        bool checkCollision,
+        DiceRoller dice,
+        List<PlayFact> facts)
     {
         IReadOnlyList<ActiveActor> activeActors = InArea(area);
         ActiveActor? actor = activeActors.FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
@@ -1365,6 +1405,8 @@ public sealed partial class AreaActors(CampaignRunner runner)
             return $"actor '{actorId}' is not present in area '{area.QualifiedId}'.";
         }
 
+        int startX = actor.X;
+        int startY = actor.Y;
         AreaMap map = runner.Grid.Map(area);
         AreaGrid grid = new(runner, area);
         runner.Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap);
@@ -1402,12 +1444,28 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 return $"destination [{tx}, {ty}] is outside area '{area.QualifiedId}'.";
             }
 
-            if ((tx, ty) != (actor.X, actor.Y) && !CellPassable(tx, ty))
+            if ((tx, ty) != (startX, startY) && !CellPassable(tx, ty))
             {
                 return $"cell [{tx}, {ty}] is blocked for actor '{actorId}'.";
             }
 
             Places.SetPosition(area, actorId, tx, ty);
+            if ((tx, ty) != (startX, startY))
+            {
+                double distance = Math.Abs(tx - startX) + Math.Abs(ty - startY);
+                GridExploration.CommitNpcMovement(
+                    runner,
+                    $"actor:{actorId}",
+                    area,
+                    new WorldPoint(area.QualifiedId, startX, startY, 0.0),
+                    new WorldPoint(area.QualifiedId, tx, ty, 0.0),
+                    [(tx, ty)],
+                    distance,
+                    continuous: false,
+                    dice,
+                    facts);
+            }
+
             return null;
         }
 
@@ -1418,8 +1476,8 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
         string dirKey = direction.Trim().ToLowerInvariant();
         int totalSteps = Math.Max(1, steps);
-        (int cx, int cy) = (actor.X, actor.Y);
-        bool movedAny = false;
+        (int cx, int cy) = (startX, startY);
+        List<(int X, int Y)> crossedCells = [];
 
         for (int stepIndex = 0; stepIndex < totalSteps; stepIndex++)
         {
@@ -1520,15 +1578,26 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
             occupied.Move((cx, cy), (stepX, stepY));
             (cx, cy) = (stepX, stepY);
-            movedAny = true;
+            crossedCells.Add((stepX, stepY));
         }
 
-        if (!movedAny)
+        if (crossedCells.Count == 0)
         {
             return $"actor '{actorId}' could not move {direction}.";
         }
 
         Places.SetPosition(area, actorId, cx, cy);
+        GridExploration.CommitNpcMovement(
+            runner,
+            $"actor:{actorId}",
+            area,
+            new WorldPoint(area.QualifiedId, startX, startY, 0.0),
+            new WorldPoint(area.QualifiedId, cx, cy, 0.0),
+            crossedCells,
+            distance: crossedCells.Count,
+            continuous: false,
+            dice,
+            facts);
         return null;
     }
 

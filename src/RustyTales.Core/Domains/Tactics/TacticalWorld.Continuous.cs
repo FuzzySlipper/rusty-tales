@@ -1315,6 +1315,7 @@ internal sealed partial class TacticalWorld
 
             double fallbackYaw = ContinuousAreaConfig.NormalizeYaw(Math.Atan2(fdx * dirSign, -(fdy * dirSign)) * (180.0 / Math.PI));
             SetBodyWorldPose(body, nx, ny, nz, fallbackYaw);
+            CommitContinuousBodyMovement(body, fromPos, nx, ny, nz);
             double movedSq = ((nx - fromPos.X) * (nx - fromPos.X)) + ((ny - fromPos.Y) * (ny - fromPos.Y));
             return movedSq >= 0.0004;
         }
@@ -1393,8 +1394,36 @@ internal sealed partial class TacticalWorld
 
         SetBodyWorldPose(body, clampedX, clampedY, clampedZ, yawDeg);
         body.NavContinuation = result.Continuation;
+        CommitContinuousBodyMovement(body, fromPos, clampedX, clampedY, clampedZ);
         double stepMovedSq = ((clampedX - fromPos.X) * (clampedX - fromPos.X)) + ((clampedY - fromPos.Y) * (clampedY - fromPos.Y));
         return stepMovedSq >= 0.0004;
+    }
+
+    private void CommitContinuousBodyMovement(TacticalBody body, SpatialVec3 fromPos, double toX, double toY, double toZ)
+    {
+        double dx = toX - fromPos.X;
+        double dy = toY - fromPos.Y;
+        double dz = toZ - fromPos.Z;
+        double distance = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+        if (distance < 1e-4)
+        {
+            return;
+        }
+
+        List<(int X, int Y)> crossed = GridExploration.TraceCrossedCellsWithT(fromPos.X, fromPos.Y, toX, toY)
+            .Select(cell => (cell.X, cell.Y))
+            .ToList();
+        GridExploration.CommitNpcMovement(
+            _context.Runner,
+            $"body:{body.Id}",
+            Area,
+            new WorldPoint(Area.QualifiedId, fromPos.X, fromPos.Y, fromPos.Z),
+            new WorldPoint(Area.QualifiedId, toX, toY, toZ),
+            crossed,
+            distance,
+            continuous: true,
+            _context.Dice,
+            _context.FactSink);
     }
 
     private void SetBodyWorldPose(TacticalBody body, double x, double y, double z, double yaw)
@@ -1699,6 +1728,7 @@ internal sealed partial class TacticalWorld
             SpatialVec3 regroup = FindPassableRegroupPoint(leaderPos, fwdX, fwdY, rightX, rightY, lateral, back, placement, occupied);
             SetBodyWorldPose(body, regroup.X, regroup.Y, regroup.Z, formYaw);
             body.NavContinuation = default;
+            CommitContinuousBodyMovement(body, selfPos, regroup.X, regroup.Y, regroup.Z);
             return;
         }
 
