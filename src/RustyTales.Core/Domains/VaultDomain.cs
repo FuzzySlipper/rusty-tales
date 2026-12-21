@@ -9,7 +9,9 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Domains;
 
@@ -35,6 +37,26 @@ public sealed class VaultDomain : ITalesDomain
         ],
         """{ "type": "event", "id": "town_vault", "kind": "vault", "text": "Your strongbox awaits." }""");
 
+    /// <summary><c>{ "op": "vault_deposit_coin", "amount": 50, "currency": "classic:gold" }</c>.</summary>
+    public static DefinitionType VaultDepositCoinOp { get; } = new(
+        "vault_deposit_coin",
+        "Deposits a positive amount of currency from the active party into the open vault.",
+        [
+            new("amount", new NumberKind(), true, "Positive amount of currency to deposit into the vault."),
+            new("currency", new ReferenceKind("currency"), false, "Currency definition (module:id or local ID); optional when the open vault accepts only one currency."),
+        ],
+        """{ "op": "vault_deposit_coin", "amount": 50, "currency": "classic:gold" }""");
+
+    /// <summary><c>{ "op": "vault_withdraw_coin", "amount": 25, "currency": "classic:gold" }</c>.</summary>
+    public static DefinitionType VaultWithdrawCoinOp { get; } = new(
+        "vault_withdraw_coin",
+        "Withdraws a positive amount of stored currency from the open vault, split across the active party.",
+        [
+            new("amount", new NumberKind(), true, "Positive amount of currency to withdraw from the vault."),
+            new("currency", new ReferenceKind("currency"), false, "Currency definition (module:id or local ID); optional when the open vault accepts only one currency."),
+        ],
+        """{ "op": "vault_withdraw_coin", "amount": 25, "currency": "classic:gold" }""");
+
     public string Id => "vault";
 
     public string Description => "Town vault: the vault event kind, deposit/withdraw commands while it is open, its saved contents and its projection.";
@@ -51,6 +73,8 @@ public sealed class VaultDomain : ITalesDomain
         domain.Command(new WithdrawCommand());
         domain.Command(new DepositCoinCommand());
         domain.Command(new WithdrawCoinCommand());
+        domain.ScriptOperation(new ScriptOperation(VaultDepositCoinOp, ApplyVaultDepositCoinOp));
+        domain.ScriptOperation(new ScriptOperation(VaultWithdrawCoinOp, ApplyVaultWithdrawCoinOp));
         domain.Gate(new CommandGate(
             "vault",
             "Vault",
@@ -164,12 +188,13 @@ public sealed class VaultDomain : ITalesDomain
         return rules.Currencies.Values.ToList();
     }
 
-    private static Definition? ResolveCurrency(CampaignContext context, Definition vault, string? currencyArg)
+    private static Definition? ResolveCurrency(CampaignContext context, Definition vault, string? currencyArg, out string? refusal)
     {
+        refusal = null;
         List<Definition> accepted = Currencies(context.Rules, vault);
         if (accepted.Count == 0)
         {
-            context.Emit(new RefusedFact("this ruleset declares no currencies."));
+            refusal = "this ruleset declares no currencies.";
             return null;
         }
 
@@ -181,7 +206,7 @@ public sealed class VaultDomain : ITalesDomain
             }
 
             string names = string.Join(", ", accepted.Select(c => c.Id));
-            context.Emit(new RefusedFact($"specify which currency ({names})."));
+            refusal = $"specify which currency ({names}).";
             return null;
         }
 
@@ -192,10 +217,137 @@ public sealed class VaultDomain : ITalesDomain
         if (match is null)
         {
             string names = string.Join(", ", accepted.Select(c => c.Id));
-            context.Emit(new RefusedFact($"'{currencyArg}' is not an accepted vault currency ({names})."));
+            refusal = $"'{currencyArg}' is not an accepted vault currency ({names}).";
         }
 
         return match;
+    }
+
+    private static string? DepositCoin(CampaignContext campaign, VaultState vault, decimal amount, string? currencyArg, List<PlayFact> facts)
+    {
+        if (vault.Open is null)
+        {
+            return "deposit-coin can only be used while inside a vault.";
+        }
+
+        if (amount <= 0)
+        {
+            return "deposit amount must be positive.";
+        }
+
+        if (ResolveCurrency(campaign, vault.Open, currencyArg, out string? currencyRefusal) is not Definition currency)
+        {
+            return currencyRefusal;
+        }
+
+        CampaignState state = campaign.Campaign;
+        RuleSet rules = campaign.Rules;
+        if (!CurrencyLedger.CanPay(state.Party, currency.Id, amount, rules.CurrencyExchange))
+        {
+            decimal available = CurrencyLedger.EquivalentTotal(state.Party, currency.Id, rules.CurrencyExchange);
+            return $"the party only has {Amount(available)} {currency.Name.ToLowerInvariant()} available to deposit.";
+        }
+
+        decimal nextVaultBalance;
+        try
+        {
+            nextVaultBalance = checked(vault.Balances.GetValueOrDefault(currency.Id) + amount);
+        }
+        catch (OverflowException)
+        {
+            return $"the vault cannot hold that much {currency.Name.ToLowerInvariant()}.";
+        }
+
+        CurrencyLedger.Pay(state.Party, currency.Id, amount, rules.CurrencyExchange);
+        vault.Balances[currency.Id] = nextVaultBalance;
+        facts.Add(new VaultTransferFact("deposit", $"{Amount(amount)} {currency.Name.ToLowerInvariant()}"));
+        facts.Add(Snapshot(campaign)!);
+        return null;
+    }
+
+    private static string? WithdrawCoin(CampaignContext campaign, VaultState vault, decimal amount, string? currencyArg, List<PlayFact> facts)
+    {
+        if (vault.Open is null)
+        {
+            return "withdraw-coin can only be used while inside a vault.";
+        }
+
+        if (amount <= 0)
+        {
+            return "withdrawal amount must be positive.";
+        }
+
+        if (campaign.Campaign.Party.Count == 0)
+        {
+            return "there is no active party member to receive withdrawn coin.";
+        }
+
+        if (ResolveCurrency(campaign, vault.Open, currencyArg, out string? currencyRefusal) is not Definition currency)
+        {
+            return currencyRefusal;
+        }
+
+        decimal stored = vault.Balances.GetValueOrDefault(currency.Id);
+        if (stored < amount)
+        {
+            return $"the vault only holds {Amount(stored)} {currency.Name.ToLowerInvariant()}.";
+        }
+
+        vault.Balances[currency.Id] = checked(stored - amount);
+        CurrencyLedger.CreditSplit(campaign.Campaign.Party, currency.Id, amount);
+        facts.Add(new VaultTransferFact("withdraw", $"{Amount(amount)} {currency.Name.ToLowerInvariant()}"));
+        facts.Add(Snapshot(campaign)!);
+        return null;
+    }
+
+    private static void ApplyVaultDepositCoinOp(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (campaign.Campaign.PendingCombat is not null)
+        {
+            throw new ScriptRefusedException("vault_deposit_coin cannot run while a turn-based combat is active.");
+        }
+
+        if (!json.TryGetProperty("amount", out JsonElement amountEl) || amountEl.ValueKind != JsonValueKind.Number || !amountEl.TryGetDecimal(out decimal amount))
+        {
+            throw new ScriptValueException("vault_deposit_coin needs amount, as a finite number");
+        }
+
+        string? currency = json.TryGetProperty("currency", out JsonElement curEl) && curEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(curEl.GetString())
+            ? curEl.GetString()!.Trim()
+            : null;
+        List<PlayFact> local = [];
+        if (DepositCoin(campaign, StateOf(context.State), amount, currency, local) is string refusal)
+        {
+            throw new ScriptRefusedException(refusal);
+        }
+
+        campaign.FactSink.AddRange(local);
+    }
+
+    private static void ApplyVaultWithdrawCoinOp(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (campaign.Campaign.PendingCombat is not null)
+        {
+            throw new ScriptRefusedException("vault_withdraw_coin cannot run while a turn-based combat is active.");
+        }
+
+        if (!json.TryGetProperty("amount", out JsonElement amountEl) || amountEl.ValueKind != JsonValueKind.Number || !amountEl.TryGetDecimal(out decimal amount))
+        {
+            throw new ScriptValueException("vault_withdraw_coin needs amount, as a finite number");
+        }
+
+        string? currency = json.TryGetProperty("currency", out JsonElement curEl) && curEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(curEl.GetString())
+            ? curEl.GetString()!.Trim()
+            : null;
+        List<PlayFact> local = [];
+        if (WithdrawCoin(campaign, StateOf(context.State), amount, currency, local) is string refusal)
+        {
+            throw new ScriptRefusedException(refusal);
+        }
+
+        campaign.FactSink.AddRange(local);
     }
 
     private static string Amount(decimal value) => value.ToString("0.############", CultureInfo.InvariantCulture);
@@ -467,25 +619,14 @@ public sealed class VaultDomain : ITalesDomain
         public override void Run(DomainContext context, (decimal Amount, string? Currency) payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            VaultState vault = StateOf(context.State);
-            if (ResolveCurrency(campaign, vault.Open!, payload.Currency) is not Definition currency)
+            List<PlayFact> local = [];
+            if (DepositCoin(campaign, StateOf(context.State), payload.Amount, payload.Currency, local) is string refusal)
             {
+                context.Emit(new RefusedFact(refusal));
                 return;
             }
 
-            CampaignState state = campaign.Campaign;
-            RuleSet rules = campaign.Rules;
-            if (!CurrencyLedger.CanPay(state.Party, currency.Id, payload.Amount, rules.CurrencyExchange))
-            {
-                decimal available = CurrencyLedger.EquivalentTotal(state.Party, currency.Id, rules.CurrencyExchange);
-                context.Emit(new RefusedFact($"the party only has {Amount(available)} {currency.Name.ToLowerInvariant()} available to deposit."));
-                return;
-            }
-
-            CurrencyLedger.Pay(state.Party, currency.Id, payload.Amount, rules.CurrencyExchange);
-            vault.Balances[currency.Id] = checked(vault.Balances.GetValueOrDefault(currency.Id) + payload.Amount);
-            context.Emit(new VaultTransferFact("deposit", $"{Amount(payload.Amount)} {currency.Name.ToLowerInvariant()}"));
-            context.Emit(Snapshot(campaign)!);
+            campaign.FactSink.AddRange(local);
         }
     }
 
@@ -514,23 +655,14 @@ public sealed class VaultDomain : ITalesDomain
         public override void Run(DomainContext context, (decimal Amount, string? Currency) payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            VaultState vault = StateOf(context.State);
-            if (ResolveCurrency(campaign, vault.Open!, payload.Currency) is not Definition currency)
+            List<PlayFact> local = [];
+            if (WithdrawCoin(campaign, StateOf(context.State), payload.Amount, payload.Currency, local) is string refusal)
             {
+                context.Emit(new RefusedFact(refusal));
                 return;
             }
 
-            decimal stored = vault.Balances.GetValueOrDefault(currency.Id);
-            if (stored < payload.Amount)
-            {
-                context.Emit(new RefusedFact($"the vault only holds {Amount(stored)} {currency.Name.ToLowerInvariant()}."));
-                return;
-            }
-
-            vault.Balances[currency.Id] = checked(stored - payload.Amount);
-            CurrencyLedger.CreditSplit(campaign.Campaign.Party, currency.Id, payload.Amount);
-            context.Emit(new VaultTransferFact("withdraw", $"{Amount(payload.Amount)} {currency.Name.ToLowerInvariant()}"));
-            context.Emit(Snapshot(campaign)!);
+            campaign.FactSink.AddRange(local);
         }
     }
 

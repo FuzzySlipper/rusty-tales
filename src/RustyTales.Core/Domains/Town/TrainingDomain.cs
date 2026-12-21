@@ -10,7 +10,9 @@ using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
+using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Domains;
 
@@ -35,6 +37,17 @@ public sealed class TrainingDomain : ITalesDomain
         ],
         """{ "type": "event", "id": "trainer", "kind": "training", "text": "Train here.", "max_level": 15, "days": "7", "next": "farewell" }""");
 
+    /// <summary><c>{ "op": "reclass_character", "member": "ada", "class": "classic:mage" }</c>.</summary>
+    public static DefinitionType ReclassCharacterOp { get; } = new(
+        "reclass_character",
+        "Reclasses an active party member at an open training event through the trainer service (enforcing advancement.reclass, class_change_check, training cost, gear rules, and advancement.class_changed).",
+        [
+            new("member", new TextKind(), true, "Active party member token (1-based index, stable character ID, or display name)."),
+            new("class", new ReferenceKind("class"), true, "Target class definition (module:id)."),
+            new("features", new ListKind(new ReferenceKind("feature")), false, "Optional level-1 feature choices required by the target class."),
+        ],
+        """{ "op": "reclass_character", "member": "ada", "class": "classic:mage" }""");
+
     public string Id => "training";
 
     public string Description => "Trainers: the training event kind, train and reclass while one is open, and the open trainer in saves.";
@@ -49,6 +62,7 @@ public sealed class TrainingDomain : ITalesDomain
         domain.SetCheck("event.training", Check);
         domain.Command(new TrainCommand());
         domain.Command(new ReclassCommand());
+        domain.ScriptOperation(new ScriptOperation(ReclassCharacterOp, ApplyReclassCharacterOp));
         domain.Gate(new CommandGate(
             "training",
             "Training",
@@ -142,6 +156,63 @@ public sealed class TrainingDomain : ITalesDomain
         {
             context.Emit(training);
         }
+    }
+
+    private static void ApplyReclassCharacterOp(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (campaign.Campaign.PendingCombat is not null)
+        {
+            throw new ScriptRefusedException("reclass_character cannot run while a turn-based combat is active.");
+        }
+
+        if (!json.TryGetProperty("member", out JsonElement memberEl) || memberEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(memberEl.GetString()))
+        {
+            throw new ScriptValueException("reclass_character needs member, as non-empty text");
+        }
+
+        string memberToken = memberEl.GetString()!.Trim();
+        if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, memberToken, out int member)
+            || member < 1
+            || member > campaign.Campaign.Party.Count)
+        {
+            throw new ScriptRefusedException($"reclass_character: unknown active party member '{memberToken}'.");
+        }
+
+        if (!json.TryGetProperty("class", out JsonElement classEl) || classEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(classEl.GetString()))
+        {
+            throw new ScriptValueException("reclass_character needs class, as non-empty text");
+        }
+
+        string classId = classEl.GetString()!.Trim();
+        List<string>? features = null;
+        if (json.TryGetProperty("features", out JsonElement featsEl) && featsEl.ValueKind != JsonValueKind.Null)
+        {
+            if (featsEl.ValueKind != JsonValueKind.Array)
+            {
+                throw new ScriptValueException("reclass_character features must be an array of feature IDs");
+            }
+
+            features = [];
+            foreach (JsonElement entry in featsEl.EnumerateArray())
+            {
+                if (entry.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(entry.GetString()))
+                {
+                    throw new ScriptValueException("reclass_character features entries must be non-empty strings");
+                }
+
+                features.Add(entry.GetString()!.Trim());
+            }
+        }
+
+        List<PlayFact> local = [];
+        campaign.Runner.Trainer.Reclass(member, classId, campaign.Dice, local, features);
+        if (local.OfType<RefusedFact>().FirstOrDefault() is RefusedFact refused)
+        {
+            throw new ScriptRefusedException(refused.Reason);
+        }
+
+        campaign.FactSink.AddRange(local);
     }
 
     private sealed class TrainCommand : Command<(int Member, string[] Options)>

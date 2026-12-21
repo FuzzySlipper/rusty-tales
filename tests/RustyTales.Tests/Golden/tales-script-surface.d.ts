@@ -1393,7 +1393,9 @@ type InlineEvent = { kind: "text"; text: string; next?: Ids["event"]; picture?: 
 
 /** Registered deterministic command verbs callable via op({ op: "command", line }): act, act_slot, add, answer, around, ask, automap, back, behaviors, board, bodies, buy, bye, camera, cancel, cast, change_class, choose, click, contents, craft, deposit, deposit-coin, disarm, discard, dismount, divvy, dodge, door, drop, east, end-move, equip, examine, eye, fly, focus, force, formation, former, forward, get, give, goto, grab, hotbar, identify, improve, inspect, interact, interrupt, jump, lead, leap, left, level, light, look, loot, map, members, memorise, merge, milestone, mix, move, movement, negotiate, north, open, pacing, pass, pick, pickup, pilfer, pitch, place, pool, pose, press, promote, pull, quickspell, read, ready, recharge, recipes, reclass, recover, release, remove, reorder, repair, right, search, sell, serve, sight, skill, skills, south, spells, split, squad, steal, step, stow, strafe, swap, switch, take, talk, targets, teach, tell, throw, topics, train, turn, ui-drop, uncurse, unequip, unpack, use, verbose, verbs, view, wait-turn, west, withdraw, withdraw-coin. */
 /** The operations a script asks for with op({ op: name, ... }); they apply after the handler returns. */
-type Operation = { op: "set_modifier"; source: string; scope: "stat" | "check" | "price" | "xp" | "loot"; target?: string; member?: string; on?: string; mode?: "multiply" | "add"; value: number; }
+type Operation = { op: "vault_deposit_coin"; amount: number; currency?: Ids["currency"]; }
+    | { op: "vault_withdraw_coin"; amount: number; currency?: Ids["currency"]; }
+    | { op: "set_modifier"; source: string; scope: "stat" | "check" | "price" | "xp" | "loot"; target?: string; member?: string; on?: string; mode?: "multiply" | "add"; value: number; }
     | { op: "clear_modifier"; source: string; scope?: "stat" | "check" | "price" | "xp" | "loot"; }
     | { op: "advance_time"; minutes?: number; hours?: number; days?: number; reason?: string; }
     | { op: "record_history"; text: string; category?: string; title?: string; }
@@ -1415,6 +1417,11 @@ type Operation = { op: "set_modifier"; source: string; scope: "stat" | "check" |
     | { op: "sell_item"; place: string; member?: string; payer?: string; }
     | { op: "set_shop_session"; cash?: number | null; markup?: number | null; sell_rate?: number | null; greeting?: string | null; data?: Readonly<Record<string, unknown>>; stock?: Array<Readonly<Record<string, unknown>>> | null; refresh_stock?: boolean; }
     | { op: "shop_service"; action: string; member?: string; offer?: string; place?: string; quantity?: number; target?: string; }
+    | { op: "reclass_character"; member: string; class: never; features?: Array<never>; }
+    | { op: "roster_add"; roster: string; }
+    | { op: "roster_remove"; member: string; }
+    | { op: "roster_swap"; member: string; roster: string; }
+    | { op: "recover_stranded"; index?: number; }
     | { op: "set_character_trait"; member: string; trait: string; value?: string | null; }
     | { op: "manage_roster"; action: "create" | "delete" | "rename" | "activate" | "deactivate" | "import_legacy"; member?: string; name?: string; active?: boolean; max_slots?: number; max_active?: number; request_json?: string; format?: string; data_base64?: string; source?: string; seed?: string; }
     | { op: "raise_skill"; member: number; skill: string; ranks?: number; }
