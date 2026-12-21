@@ -417,7 +417,7 @@ public sealed class TacticalFigures : IDisposable
                     drawn.MotionKey = null;
                     break;
                 case ActionPhaseFact phase when phase.Area == areaId:
-                    StartPhase(scene, phase, nowMs, eye, look, partySocketAnchor);
+                    StartPhase(scene, phase, nowMs, eye, look, partyBody, partySocketAnchor);
                     break;
                 case ActionInterruptedFact interrupted when interrupted.Area == areaId:
                     CancelAction(interrupted.Body, interrupted.Actor);
@@ -1174,7 +1174,7 @@ public sealed class TacticalFigures : IDisposable
         || string.Equals(condition.Id, key, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>An action enters a phase: the actor's figure plays the phase's clip over it, and the action's cue beat for the phase plays.</summary>
-    private void StartPhase(AreaScene scene, ActionPhaseFact phase, long nowMs, Vector3 eye, Vector3 look, Func<string?, Vector3>? partySocketAnchor)
+    private void StartPhase(AreaScene scene, ActionPhaseFact phase, long nowMs, Vector3 eye, Vector3 look, string? partyBody, Func<string?, Vector3>? partySocketAnchor)
     {
         float seconds = phase.DurationMs / 1000f;
         float elapsed = Elapsed(nowMs, phase.StartMs);
@@ -1203,8 +1203,9 @@ public sealed class TacticalFigures : IDisposable
         string path = $"$.{phase.Phase}";
         Vector3 facing = drawn is null ? look : drawn.Facing;
 
+        bool isPartyPhase = partyBody is not null && string.Equals(phase.Body, partyBody, StringComparison.Ordinal);
         float forward = beat.TryGetProperty("forward", out JsonElement forwardEl) ? (float)forwardEl.GetDouble() : 0f;
-        if (rules.TryReference(cue, $"{path}.fx") is Definition fx)
+        if (rules.TryReference(cue, $"{path}.fx") is Definition fx && (drawn is not null || isPartyPhase))
         {
             string? socket = beat.TryGetProperty("socket", out JsonElement socketEl) ? socketEl.GetString() : null;
             Vector3 anchor = drawn is not null

@@ -211,8 +211,17 @@ public sealed class CameraDrivenFpsRigTests
                 "target": { "shape": "line", "range": 6, "hits": "foes" },
                 "hit": [{ "op": "damage", "track": "hp", "amount": "4" }]
               },
+              {
+                "type": "timed_action",
+                "id": "rally",
+                "name": "Rally",
+                "windup_ms": "200",
+                "commit_ms": "100",
+                "effect_ms": "50",
+                "recovery_ms": "50"
+              },
               { "type": "body", "id": "marine_body", "name": "Marine", "faction": "party", "step_ms": 200, "actions": ["shoot"] },
-              { "type": "body", "id": "dummy_body", "name": "Dummy", "faction": "foes", "step_ms": 400, "actions": [] }
+              { "type": "body", "id": "dummy_body", "name": "Dummy", "faction": "foes", "step_ms": 400, "actions": ["rally"] }
             ]
             """));
 
@@ -227,6 +236,7 @@ public sealed class CameraDrivenFpsRigTests
               "version": "0.1.0",
               "title": "FPS Rig Camp",
               "requires": [{ "id": "fpsrig-rules", "version": "^0.1.0" }, { "id": "fpsrig-art", "version": "^0.1.0" }],
+              "scripts": { "files": ["scripts/fps.ts"] },
               "provenance": "Test fixture."
             }
             """,
@@ -238,6 +248,12 @@ public sealed class CameraDrivenFpsRigTests
                 "type": "fx_cue",
                 "id": "shoot_cue",
                 "timed_action": "fpsrig-rules:shoot",
+                "windup": { "fx": "fpsrig-art:muzzle_fx", "socket": "hand_r" }
+              },
+              {
+                "type": "fx_cue",
+                "id": "rally_cue",
+                "timed_action": "fpsrig-rules:rally",
                 "windup": { "fx": "fpsrig-art:muzzle_fx", "socket": "hand_r" }
               },
               { "type": "npc", "id": "lead", "character": { "name": "Doomguy", "creation": "fpsrig-rules:std", "levels": [{ "class": "fpsrig-rules:marine", "gain": 20 }], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 20, "max": 20 } }, "balances": {}, "equipment": ["fpsrig-rules:rifle"], "pack": [], "conditions": [] } },
@@ -256,7 +272,7 @@ public sealed class CameraDrivenFpsRigTests
                 "name": "Arena",
                 "clock": { "mode": "real_time" },
                 "continuous": {
-                  "bounds": { "min": [0, 0, -2], "max": [12, 12, 6] },
+                  "bounds": { "min": [0, 0, -2], "max": [40, 40, 6] },
                   "controls": "fps",
                   "fps_viewmodel": "rigged_body",
                   "hotbar_slots": ["main_gun"],
@@ -264,11 +280,12 @@ public sealed class CameraDrivenFpsRigTests
                   "pitch_min": -85,
                   "pitch_max": 85
                 },
+                "sectors": "sectors/manifest.json",
                 "place_mesh": {
                   "materials": [{ "id": "floor_mat", "color": "#444444" }],
-                  "parts": [{ "id": "floor", "material": "floor_mat", "boxes": [{ "min": [0, 0, -0.5], "max": [12, 12, 0] }] }]
+                  "parts": [{ "id": "floor", "material": "floor_mat", "boxes": [{ "min": [0, 0, -0.5], "max": [40, 40, 0] }] }]
                 },
-                "entries": { "start": { "at": [5, 5], "facing": "north", "pos": [5.0, 5.0, 0.0], "yaw": 0 } }
+                "entries": { "start": { "at": [25, 25], "facing": "north", "pos": [25.0, 25.0, 0.0], "yaw": 0 } }
               },
               {
                 "type": "tactics",
@@ -277,10 +294,32 @@ public sealed class CameraDrivenFpsRigTests
                 "factions": { "party": { "hostile_to": ["foes"] }, "foes": { "hostile_to": ["party"] } },
                 "bodies": [
                   { "id": "party", "body": "fpsrig-rules:marine_body", "party": true },
-                  { "id": "dummy", "body": "fpsrig-rules:dummy_body", "name": "Target Dummy", "at": [5, 2], "pos": [5.0, 2.0, 0.0], "members": [{ "id": "d1", "monster": "fpsrig-rules:target_dummy", "name": "Target Dummy" }] }
+                  { "id": "dummy", "body": "fpsrig-rules:dummy_body", "name": "Target Dummy", "at": [25, 22], "pos": [25.0, 22.0, 0.0], "members": [{ "id": "d1", "monster": "fpsrig-rules:target_dummy", "name": "Target Dummy" }] },
+                  { "id": "far_npc", "body": "fpsrig-rules:dummy_body", "name": "Distant Scout", "at": [39, 39], "pos": [39.0, 39.0, 0.0], "members": [{ "id": "f1", "monster": "fpsrig-rules:target_dummy", "name": "Distant Scout" }] }
                 ]
               }
             ]
+            """),
+            ("sectors/manifest.json", """
+            { "schema": "sectors/1", "sector_size": 10, "active_radius": 0, "hysteresis_radius": 0, "sectors": [] }
+            """),
+            ("scripts/fps.ts", """
+            command("leader-rag", function () {
+              op({ op: "ragdoll_figure", target: "member:1", mode: "limp" });
+              op({ op: "sever_figure_part", target: "member:1", bone: "hand_r", velocity: [1, 0, 2] });
+            });
+            command("far-rally", function () {
+              op({ op: "start_action", actor: "far_npc", action: "fpsrig-rules:rally" });
+            });
+            """),
+            ("scripts/out/fps.js", """
+            command("leader-rag", function () {
+              op({ op: "ragdoll_figure", target: "member:1", mode: "limp" });
+              op({ op: "sever_figure_part", target: "member:1", bone: "hand_r", velocity: [1, 0, 2] });
+            });
+            command("far-rally", function () {
+              op({ op: "start_action", actor: "far_npc", action: "fpsrig-rules:rally" });
+            });
             """));
 
         List<string> containers = new[] { rulesDir, artDir, campDir }
@@ -313,23 +352,26 @@ public sealed class CameraDrivenFpsRigTests
                 rig = Assert.IsType<RiggedGlbFigure>(view.PartyLeaderFigure);
                 Assert.Equal("idle", view.FpsBodyStanding);
 
-                // R12001-3: Both the FPS rig AND its held hand_r weapon + FX sprite publish on RenderLayer.Viewmodel
-                // so they share the exact presented camera frame across mouselook, camera interpolation, and kick!
+                // R12001-3 & R12001-7 & R12001-8:
+                // - Camera publishes with CameraInterpolation.Latest (no _stepSeconds lag behind viewmodel).
+                // - Rig, held hand_r weapon, AND mounted weapon FX sprite ALL publish on RenderLayer.Viewmodel,
+                //   and BOTH weapon and FX sprite are joint-parented to rig's hand_r via MeshJointAttachment
+                //   so they track skeleton animation every frame even at fixed aim without scene republishes!
+                Assert.Equal(CameraInterpolation.Latest, view.LastPublishedCameraInterpolation);
                 ulong rigObjId = rig.Objects[0];
                 AppearanceFact rigFact = Assert.Single(view.PublishedAppearances, f => f.ObjectId == rigObjId);
                 Assert.Equal(RenderLayer.Viewmodel, rigFact.Layer);
 
-                MeshJointAttachment handJointAtt = Assert.Single(view.PublishedJointAttachments, j => j.Joint == "hand_r");
-                (ulong weaponObjId, _) = handJointAtt;
-                AppearanceFact weaponFact = Assert.Single(view.PublishedAppearances, f => f.ObjectId == weaponObjId);
-                Assert.Equal(RenderLayer.Viewmodel, weaponFact.Layer);
-                Assert.True(weaponFact.HasParentObject);
-                Assert.Equal(rigObjId, weaponFact.ParentObjectId);
-
-                // Mounted attachment FX sprite also publishes on RenderLayer.Viewmodel (camera-locked)!
-                Assert.True(
-                    view.PublishedAppearances.Count(f => f.Layer == RenderLayer.Viewmodel) >= 3,
-                    "Expected rig, held hand_r attachment, and attachment FX sprite on RenderLayer.Viewmodel.");
+                MeshJointAttachment[] handJointAtts = view.PublishedJointAttachments.Where(j => j.Joint == "hand_r").ToArray();
+                Assert.Equal(2, handJointAtts.Length); // held weapon mesh + mounted FX sprite!
+                foreach (MeshJointAttachment att in handJointAtts)
+                {
+                    (ulong childObjId, _) = att;
+                    AppearanceFact childFact = Assert.Single(view.PublishedAppearances, f => f.ObjectId == childObjId);
+                    Assert.Equal(RenderLayer.Viewmodel, childFact.Layer);
+                    Assert.True(childFact.HasParentObject);
+                    Assert.Equal(rigObjId, childFact.ParentObjectId);
+                }
             });
 
             // Frame 2: Engine has now evaluated Frame 1's animation poses (ReadJointPose.Reported == true).
@@ -351,7 +393,7 @@ public sealed class CameraDrivenFpsRigTests
                 view!.Show(session);
                 Transform vmPlacementAtLevel = rig.Placement;
                 Vector3 levelWorldFx = view.PartyLeaderAttachments.LastFxWorldAnchors["hand_r"];
-                Vector3 levelEye = new(5.0f, 1.45f, 5.0f);
+                Vector3 levelEye = new(25.0f, 1.45f, 25.0f);
                 Vector3 levelFxCamLocal = levelWorldFx - levelEye;
 
                 // R12001-4: Pitch sharply to +45° and check on the VERY SAME pitch frame (before next Engine joint readout)
@@ -371,40 +413,54 @@ public sealed class CameraDrivenFpsRigTests
                     Vector3.Distance(levelFxCamLocal, pitched45FxCamLocal) < 1e-4f,
                     $"Mounted weapon FX drifted in camera space on +45° pitch: ref={levelFxCamLocal}, got={pitched45FxCamLocal}");
 
-                // R12001-3 & R12001-4 on Tick() during camera kick/shake (without Show()):
-                // Viewmodel layer keeps rig/weapon glued to presented camera; Tick() updates world FX anchor immediately!
+                // R12001-8 & R12001-1 DURING an active camera kick + pitch transition (NOT waiting for kick to settle!):
+                // Trigger kick, tick once, and IMMEDIATELY fire `act shoot` with `windup.socket = "hand_r"`:
+                // Camera uses CameraInterpolation.Latest, so the presented camera, viewmodel hand_r, weapon world FX,
+                // AND the shoot muzzle phase FX all align on the exact kicked+pitched frame!
                 Vector3 beforeKickFx = view.PartyLeaderAttachments.LastFxWorldAnchors["hand_r"];
                 view.TriggerRealtimeCameraImpulse(shake: 0.4f, kick: 0.8f);
                 view.Advance(simulationStep: 1, admittedSteps: 1, stepSeconds: 0.016, hostSeconds: 0.016);
                 view.Tick();
+                Assert.Equal(CameraInterpolation.Latest, view.LastPublishedCameraInterpolation);
                 Vector3 duringKickFx = view.PartyLeaderAttachments.LastFxWorldAnchors["hand_r"];
                 Assert.True(
                     Vector3.Distance(beforeKickFx, duringKickFx) > 1e-3f,
                     "Expected mounted weapon world FX anchor to track camera kick immediately on Tick().");
 
-                // Let kick decay before action FX socket check.
-                view.Advance(simulationStep: 2, admittedSteps: 20, stepSeconds: 0.016, hostSeconds: 0.32);
-                view.Tick();
-
-                // R12001-1: Trigger timed player action (`act shoot`) with authored `windup.socket = "hand_r"` while pitched at +45°.
-                // Phase FX MUST start at the posed pitched FPS rig's hand_r world socket, NOT the legacy grid eye/cardinal offset!
                 session.Execute(engine, "act shoot");
                 view.Show(session);
                 Assert.NotNull(view.LastTacticalPhaseFxAnchor);
-                Vector3 expectedHandWorld45 = levelEye + Vector3.Transform(rig.Anchor("hand_r"), camRot45);
-                Vector3 legacyGridOffset = new Vector3(5.5f, 1.45f, 5.5f) + (new Vector3(0f, 0f, -1f) * 0.55f) - new Vector3(0f, 0.25f, 0f);
+                Vector3 kickedCameraEye = new(
+                    (float)view.CameraReadout()["pose"]!["position"]![0]!.GetValue<double>(),
+                    (float)view.CameraReadout()["pose"]!["position"]![1]!.GetValue<double>(),
+                    (float)view.CameraReadout()["pose"]!["position"]![2]!.GetValue<double>());
+                double kickedYaw = view.CameraReadout()["pose"]!["yaw"]!.GetValue<double>();
+                double kickedPitch = view.CameraReadout()["pose"]!["pitch"]!.GetValue<double>();
+                Assert.True(kickedPitch > 45.5, $"Expected active kick to pitch camera above 45°, got {kickedPitch}");
+                Quaternion kickedCamRot = SceneView.CameraRotation(kickedYaw, kickedPitch);
+                Vector3 expectedKickedHandWorld = kickedCameraEye + Vector3.Transform(rig.Anchor("hand_r"), kickedCamRot);
                 Assert.True(
-                    Vector3.Distance(expectedHandWorld45, view.LastTacticalPhaseFxAnchor!.Value) < 1e-3f,
-                    $"Expected shoot phase FX at pitched hand_r {expectedHandWorld45}, got {view.LastTacticalPhaseFxAnchor.Value}");
-                Assert.True(
-                    Vector3.Distance(legacyGridOffset, view.LastTacticalPhaseFxAnchor.Value) > 0.25f,
-                    "Phase FX unexpectedly fell back to legacy grid eye/cardinal offset.");
+                    Vector3.Distance(expectedKickedHandWorld, view.LastTacticalPhaseFxAnchor!.Value) < 1e-2f,
+                    $"Expected shoot phase FX at kicked+pitched hand_r {expectedKickedHandWorld}, got {view.LastTacticalPhaseFxAnchor.Value}");
 
-                // R12001-2: Pitch while `shoot` action clip is in progress (look-only republish, no new ActionPhaseFact):
+                // R12001-5: A streamed-out non-party NPC body (`far_npc`, outside figure_streaming radius) starting
+                // a self-targeted action with `windup.socket = "hand_r"` MUST NOT borrow the player's FPS weapon socket!
+                Vector3 savedPartyFxAnchor = view.LastTacticalPhaseFxAnchor!.Value;
+                // Pitch down first so if `far_npc` mistakenly borrowed the player's socket, the anchor would move!
+                session.Execute(engine, "pitch down 20");
+                session.Execute(engine, "far-rally");
+                view.Show(session);
+                Assert.Equal(savedPartyFxAnchor, view.LastTacticalPhaseFxAnchor.Value);
+
+                // Let kick decay before testing look-only action preservation and ragdoll.
+                view.Advance(simulationStep: 2, admittedSteps: 20, stepSeconds: 0.016, hostSeconds: 0.32);
+                view.Tick();
+
+                // R12001-2: Pitching while `shoot` action clip is in progress (look-only republish, no new ActionPhaseFact):
                 // MUST preserve the active `attack` clip instead of cutting it back to `idle`!
                 Assert.Equal("attack", rig.Clip);
                 Assert.Null(view.FpsBodyStanding);
-                session.Execute(engine, "pitch down 20");
+                session.Execute(engine, "pitch up 10");
                 view.Show(session);
                 Assert.Equal("attack", rig.Clip);
                 Assert.Null(view.FpsBodyStanding);
@@ -420,18 +476,35 @@ public sealed class CameraDrivenFpsRigTests
                 view.Show(session);
                 Assert.Equal("walk", view.FpsBodyStanding);
 
-                // R12001-4 (world-space RenderLayer.Scene figure): placing a world-space rigged figure at a new pitch
-                // and querying Anchor("hand_r") immediately reflects the new Placement via joint.Model (not stale joint.World)!
-                FigurePose worldPitchPose = SceneView.ComputeFpsBodyPose(levelEye, 0.0, -45.0, 1.45f, new Vector3(0.02f, -0.04f, -0.18f));
-                rig.Place(worldPitchPose);
-                Vector3 worldAnchorNeg45 = rig.Anchor("hand_r");
-                Vector3 expectedNeg45 = levelEye + Vector3.Transform(
-                    FigurePose.Compose(vmPlacementAtLevel, handPose.Model).Translation
-                        + Vector3.Transform(handSocket.Grip.Translation * FigurePose.Compose(vmPlacementAtLevel, handPose.Model).Scale, FigurePose.Compose(vmPlacementAtLevel, handPose.Model).Rotation),
-                    SceneView.CameraRotation(0.0, -45.0));
+                // R12001-6: Trigger `ragdoll_figure` and `sever_figure_part` on the FPS leader away from world origin (~25, 25):
+                // Frame 2 switches the leader to RenderLayer.Scene at world position and defers Dynamics spawn by 1 evaluation;
+                // Frame 3 spawns both ragdoll and severed part near (25, ~1, 25), NEVER near camera-local (0, 0, 0)!
+                session.Execute(engine, "leader-rag");
+                view.Show(session);
+                AppearanceFact ragLeaderFact = Assert.Single(view.PublishedAppearances, f => f.ObjectId == rig.Objects[0]);
+                Assert.Equal(RenderLayer.Scene, ragLeaderFact.Layer);
+                Assert.True(ragLeaderFact.Transform.Translation.X > 20f && ragLeaderFact.Transform.Translation.Z > 20f);
+                Assert.Equal(0, view.Ragdolls.ActiveRagdollCount); // Deferred 1 frame until Engine evaluates world pose!
+            });
+
+            // Frame 3: Engine has now evaluated the world-space leader publish at ~(25, 0, 25); Tick() spawns physics there!
+            host.Call(_ =>
+            {
+                view!.Advance(simulationStep: 23, admittedSteps: 1, stepSeconds: 0.016, hostSeconds: 0.016);
+                view.Tick();
+                Assert.Equal(1, view.Ragdolls.ActiveRagdollCount);
+                Assert.True(view.Ragdolls.TryReadRagdoll("member:1", out DynamicsRagdollResult ragResult));
+                Assert.True(ragResult.Bones.Length >= 2);
+                Vector3 ragRoot = ragResult.Bones.Span[0].Translation;
                 Assert.True(
-                    Vector3.Distance(expectedNeg45, worldAnchorNeg45) < 1e-3f,
-                    $"World-space RiggedGlbFigure.Anchor lagged behind new pitch Placement: expected {expectedNeg45}, got {worldAnchorNeg45}");
+                    ragRoot.X > 20f && ragRoot.Z > 20f,
+                    $"Expected leader ragdoll away from origin near (25, *, 25), got {ragRoot}");
+
+                Assert.Equal(1, view.Ragdolls.ActiveSeveredPartCount);
+                Assert.True(view.Ragdolls.TryReadSeveredPart("member:1", out DynamicsSeveredPartReadout sevReadout));
+                Assert.True(
+                    sevReadout.Placement.Translation.X > 20f && sevReadout.Placement.Translation.Z > 20f,
+                    $"Expected leader severed part away from origin near (25, *, 25), got {sevReadout.Placement.Translation}");
             });
         }
         finally

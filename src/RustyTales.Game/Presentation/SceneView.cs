@@ -151,6 +151,9 @@ internal sealed class SceneView : IDisposable
     /// <summary>Exposes the last world-space phase FX origin played by tactical cues, for tests (#12001).</summary>
     internal Vector3? LastTacticalPhaseFxAnchor => _tactical.LastPhaseFxAnchor;
 
+    /// <summary>Exposes the last camera interpolation mode published to the Engine, for tests (#12001).</summary>
+    internal CameraInterpolation LastPublishedCameraInterpolation { get; private set; }
+
     private float _realtimeShakeRemaining;
     private float _realtimeShakeDuration;
     // Peak shake in world units: a tactics hit's impulse is scaled to it, a script's camera_cue gives it directly.
@@ -225,6 +228,9 @@ internal sealed class SceneView : IDisposable
     private bool _partyLeaderFacingRight = true;
     private Facing _partyLeaderFacing = Facing.South;
     private bool _showingFpsBody;
+    private bool _fpsBodyInWorldSpace;
+    private bool _partyLeaderPublishedInWorld;
+    private CampaignRunner? _pendingLeaderPhysicsRunner;
     private string? _fpsBodyStanding;
     private Vector3 _lastFpsBodyPos;
     private bool _hasLastFpsBodyPos;
@@ -634,6 +640,11 @@ internal sealed class SceneView : IDisposable
                     ? Math.Clamp(fovOverride, 30.0, 130.0)
                     : ContinuousAreaConfig.ResolveFov(state.Area, state.Campaign);
 
+                foreach (ScriptCameraCueFact cue in news.OfType<ScriptCameraCueFact>())
+                {
+                    ShakeCamera((float)cue.Strength, (float)cue.DurationSec);
+                }
+
                 // In continuous first-person areas, set up the live camera and FPS rigged body BEFORE TacticalFigures.Show
                 // so timed player action phase FX resolve authored sockets (e.g. hand_r) on the current pitched rig (#12001).
                 Vector3 tacticalEye;
@@ -669,7 +680,9 @@ internal sealed class SceneView : IDisposable
                     if (_showingFpsBody && _partyLeader is IFigure fpsFig)
                     {
                         Transform camWorld = new(liveEye, camRot, Vector3.One);
-                        partySocketAnchor = socket => ResolveViewmodelSocketInWorld(fpsFig, socket, camWorld);
+                        partySocketAnchor = _fpsBodyInWorldSpace
+                            ? socket => fpsFig.Anchor(socket)
+                            : socket => ResolveViewmodelSocketInWorld(fpsFig, socket, camWorld);
                     }
                 }
                 else
@@ -684,11 +697,6 @@ internal sealed class SceneView : IDisposable
                 if (_tactical.ConsumeCameraImpulse(out float rtShake, out float rtKick))
                 {
                     TriggerRealtimeCameraImpulse(rtShake, rtKick);
-                }
-
-                foreach (ScriptCameraCueFact cue in news.OfType<ScriptCameraCueFact>())
-                {
-                    ShakeCamera((float)cue.Strength, (float)cue.DurationSec);
                 }
 
                 TacticalFigures.PartyMove? party = _tactical.Party;
@@ -794,9 +802,7 @@ internal sealed class SceneView : IDisposable
                     _formationView.Emit(scene);
                     if (_showingFpsBody && _partyLeader is IFigure fpsLeaderFig)
                     {
-                        SceneFacts viewmodelScene = new(facts, jointAttachments, RenderLayer.Viewmodel);
-                        fpsLeaderFig.Emit(true, viewmodelScene);
-                        _partyLeaderAttachments.EmitFacts(fpsLeaderFig, true, true, viewmodelScene, CurrentFirstPersonCameraTransform());
+                        EmitFpsBody(fpsLeaderFig, facts, jointAttachments);
                     }
                 }
             }
@@ -851,11 +857,13 @@ internal sealed class SceneView : IDisposable
             ForgetCamera();
         }
 
+        bool leaderWasEvaluatedInWorld = _partyLeaderPublishedInWorld;
         PublishScene(facts, jointAttachments);
         if (_showingArea)
         {
             PublishAreaCamera();
         }
+        _partyLeaderPublishedInWorld = _showingArea && _partyLeader is not null && (!_showingFpsBody || _fpsBodyInWorldSpace);
 
         string? nextCoverKey = null;
         string? nextCoverLabel = null;
@@ -895,7 +903,7 @@ internal sealed class SceneView : IDisposable
         StartLeaderTween();
         if (_showingArea && session.Runner is CampaignRunner physicsRunner)
         {
-            SyncAreaRagdolls(physicsRunner);
+            SyncAreaRagdolls(physicsRunner, leaderWasEvaluatedInWorld);
         }
 
         _combat.ReleaseRetired();
@@ -1005,6 +1013,11 @@ internal sealed class SceneView : IDisposable
                         || Math.Abs(livePitch - _lastFpsCameraPitch) > 1e-5;
                     if (cameraChanged)
                     {
+                        if (_fpsBodyInWorldSpace)
+                        {
+                            fpsLeader.Place(ComputeFpsBodyPose(liveEye, liveYaw, livePitch, _fpsBodyEyeHeight, _fpsBodyOffset));
+                        }
+
                         _lastFpsCameraEye = liveEye;
                         _lastFpsCameraYaw = liveYaw;
                         _lastFpsCameraPitch = livePitch;
@@ -1019,6 +1032,12 @@ internal sealed class SceneView : IDisposable
             if (!_showingPaperdoll)
             {
                 changed |= _tactical.Tick((float)_admittedSeconds, _frames, out emitTactical);
+                if (_pendingLeaderPhysicsRunner is CampaignRunner pendingLeaderRunner && _partyLeaderPublishedInWorld)
+                {
+                    SyncLeaderRagdollPhysics(pendingLeaderRunner);
+                    _pendingLeaderPhysicsRunner = null;
+                }
+
                 _ragdolls.Step((float)_admittedSeconds);
                 if (!_showingOverhead)
                 {
@@ -1068,7 +1087,7 @@ internal sealed class SceneView : IDisposable
                 changed |= _prefabs.Tick(_frames, _admittedSeconds);
                 if (_showingOverhead || _showingFpsBody)
                 {
-                    Transform? worldFrame = _showingFpsBody ? CurrentFirstPersonCameraTransform() : null;
+                    Transform? worldFrame = _showingFpsBody && !_fpsBodyInWorldSpace ? CurrentFirstPersonCameraTransform() : null;
                     changed |= _partyLeaderAttachments.Tick(_frames, _admittedSeconds, _partyLeader, visible: true, worldFrame: worldFrame);
                 }
             }
@@ -1093,9 +1112,7 @@ internal sealed class SceneView : IDisposable
             _formationView.Emit(tail);
             if (_showingFpsBody && !_showingPaperdoll && _partyLeader is IFigure fpsLeaderFig)
             {
-                SceneFacts viewmodelTail = new(facts, jointAttachments, RenderLayer.Viewmodel);
-                fpsLeaderFig.Emit(true, viewmodelTail);
-                _partyLeaderAttachments.EmitFacts(fpsLeaderFig, true, true, viewmodelTail, CurrentFirstPersonCameraTransform());
+                EmitFpsBody(fpsLeaderFig, facts, jointAttachments);
             }
 
             PublishScene(facts, jointAttachments);
@@ -1369,7 +1386,11 @@ internal sealed class SceneView : IDisposable
         }
 
         _lights.Carry(eye, _worldSeconds);
-        _engine.CameraView.UpdateCameraSample(new CameraSampleRequest(_camera, descriptor, _worldSeconds, _stepSeconds, CameraInterpolation.Pose, (byte)(_cameraCut ? 1 : 0)));
+        // When a camera-local FPS viewmodel is active, publish the latest camera immediately so world-space
+        // muzzle flashes, mounted particle emitters, and lights align with the viewmodel on every mouselook/kick frame (#12001).
+        CameraInterpolation sampling = _showingFpsBody ? CameraInterpolation.Latest : CameraInterpolation.Pose;
+        LastPublishedCameraInterpolation = sampling;
+        _engine.CameraView.UpdateCameraSample(new CameraSampleRequest(_camera, descriptor, _worldSeconds, _stepSeconds, sampling, (byte)(_cameraCut ? 1 : 0)));
         _cameraCut = false;
     }
 
@@ -1861,15 +1882,39 @@ internal sealed class SceneView : IDisposable
         }
 
         _partyLeaderAttachments.Sync(rules, set, dress.MountedAttachments);
-        // Place the headless FPS rig in camera-local viewmodel space (RenderLayer.Viewmodel) so the Engine
-        // always draws the rig and held weapon on the exact presented interpolated camera frame (#12001).
-        _partyLeader.Place(ComputeFpsViewmodelPose(eyeHeight, fpsOffset));
+        // When the leader has an active ragdoll or pending severed part, keep the rig in world space (RenderLayer.Scene)
+        // so Dynamics seeds physics bodies at the player's actual world position rather than camera-local origin (#12001).
+        bool leaderHasRagdoll = state.Features.FigureRagdolls.ContainsKey(memberKey);
+        bool leaderHasPendingSever = state.Features.FigureSeveredParts.TryGetValue(memberKey, out List<SeveredFigurePart>? sevList)
+            && sevList.Count > 0
+            && _ragdolls.HasUnappliedSeveredParts(memberKey, sevList.Select(s => s.Sequence));
+        _fpsBodyInWorldSpace = leaderHasRagdoll || leaderHasPendingSever;
+
         (Vector3 liveEye, double liveYaw, double livePitch) = CurrentFirstPersonCamera();
+        _partyLeader.Place(_fpsBodyInWorldSpace
+            ? ComputeFpsBodyPose(liveEye, liveYaw, livePitch, eyeHeight, fpsOffset)
+            : ComputeFpsViewmodelPose(eyeHeight, fpsOffset));
         _lastFpsCameraEye = liveEye;
         _lastFpsCameraYaw = liveYaw;
         _lastFpsCameraPitch = livePitch;
         _hasLastFpsCamera = true;
         return true;
+    }
+
+    private void EmitFpsBody(IFigure fpsLeaderFig, List<AppearanceFact> facts, List<MeshJointAttachment> jointAttachments)
+    {
+        if (_fpsBodyInWorldSpace)
+        {
+            SceneFacts worldScene = new(facts, jointAttachments, RenderLayer.Scene);
+            fpsLeaderFig.Emit(true, worldScene);
+            _partyLeaderAttachments.EmitFacts(fpsLeaderFig, true, true, worldScene);
+        }
+        else
+        {
+            SceneFacts viewmodelScene = new(facts, jointAttachments, RenderLayer.Viewmodel);
+            fpsLeaderFig.Emit(true, viewmodelScene);
+            _partyLeaderAttachments.EmitFacts(fpsLeaderFig, true, true, viewmodelScene, CurrentFirstPersonCameraTransform());
+        }
     }
 
     private static bool HasActivePartyAction(CampaignState state, string? partyBodyId)
@@ -1897,7 +1942,7 @@ internal sealed class SceneView : IDisposable
         return partyBody.Actors.Values.Any(a => a.Action is not null);
     }
 
-    private void SyncAreaRagdolls(CampaignRunner runner)
+    private void SyncAreaRagdolls(CampaignRunner runner, bool leaderWasEvaluatedInWorld)
     {
         SpatialSession? collisionSession = _areaRenderer?.CollisionSession;
         if (collisionSession is null && runner.ActiveCollisionSession(runner.State.Area) is ISpatialSession activeSpatial)
@@ -1911,14 +1956,38 @@ internal sealed class SceneView : IDisposable
         if (_partyLeader is not null && _partyLeaderPhysicsKey is string leaderKey && _partyLeader.AnimationInstance is not null)
         {
             FeatureState features = runner.State.Features;
-            RagdollDesiredSpec? leaderDesired = features.FigureRagdolls.TryGetValue(leaderKey, out FigureRagdollState? leaderState)
-                ? TacticalFigures.BuildRagdollSpec(leaderState, TacticalFigures.ReadAuthoredRagdoll(_partyLeaderSheet))
-                : null;
-            _ragdolls.SyncRagdoll(leaderKey, _partyLeader, leaderDesired);
-            if (features.FigureSeveredParts.TryGetValue(leaderKey, out List<SeveredFigurePart>? severed) && severed.Count > 0)
+            bool wantsRagdoll = features.FigureRagdolls.ContainsKey(leaderKey);
+            bool wantsSever = features.FigureSeveredParts.TryGetValue(leaderKey, out List<SeveredFigurePart>? sev)
+                && sev.Count > 0
+                && _ragdolls.HasUnappliedSeveredParts(leaderKey, sev.Select(s => s.Sequence));
+            if (_showingFpsBody && (wantsRagdoll || wantsSever) && !leaderWasEvaluatedInWorld)
             {
-                _ragdolls.SyncSeveredParts(leaderKey, _partyLeader, TacticalFigures.BuildSeveredSpecs(severed));
+                // The leader just switched from RenderLayer.Viewmodel to RenderLayer.Scene this call; wait one Engine
+                // pose evaluation so Dynamics seeds ragdoll/severed bones from world coordinates, not camera-local origin (#12001).
+                _pendingLeaderPhysicsRunner = runner;
+                return;
             }
+
+            _pendingLeaderPhysicsRunner = null;
+            SyncLeaderRagdollPhysics(runner);
+        }
+    }
+
+    private void SyncLeaderRagdollPhysics(CampaignRunner runner)
+    {
+        if (_partyLeader is null || _partyLeaderPhysicsKey is not string leaderKey || _partyLeader.AnimationInstance is null)
+        {
+            return;
+        }
+
+        FeatureState features = runner.State.Features;
+        RagdollDesiredSpec? leaderDesired = features.FigureRagdolls.TryGetValue(leaderKey, out FigureRagdollState? leaderState)
+            ? TacticalFigures.BuildRagdollSpec(leaderState, TacticalFigures.ReadAuthoredRagdoll(_partyLeaderSheet))
+            : null;
+        _ragdolls.SyncRagdoll(leaderKey, _partyLeader, leaderDesired);
+        if (features.FigureSeveredParts.TryGetValue(leaderKey, out List<SeveredFigurePart>? severed) && severed.Count > 0)
+        {
+            _ragdolls.SyncSeveredParts(leaderKey, _partyLeader, TacticalFigures.BuildSeveredSpecs(severed));
         }
     }
 
@@ -1936,6 +2005,9 @@ internal sealed class SceneView : IDisposable
         _partyLeaderKey = null;
         _partyLeaderPhysicsKey = null;
         _showingFpsBody = false;
+        _fpsBodyInWorldSpace = false;
+        _partyLeaderPublishedInWorld = false;
+        _pendingLeaderPhysicsRunner = null;
         _fpsBodyStanding = null;
         _hasLastFpsBodyPos = false;
         _fpsBodyWalkHold = 0f;

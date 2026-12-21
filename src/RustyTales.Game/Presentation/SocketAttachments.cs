@@ -113,6 +113,8 @@ public sealed class SocketAttachments : IDisposable
             m.Paint(_host.Engine.Graphics, host.Palette);
             Vector3 fxWorldAnchor;
             Vector3 fxSpriteAnchor;
+            FigureSocket? boundSocket = null;
+            Transform boundLocal = default;
             if (host.Socket(m.Socket) is FigureSocket socket)
             {
                 Transform local = OnGrip(socket.Grip, new Transform(m.Offset, EulerDegreesToQuaternion(m.RotationDeg), new Vector3(m.Scale)));
@@ -122,6 +124,8 @@ public sealed class SocketAttachments : IDisposable
                     facts.JointAttachments.Add(new MeshJointAttachment(m.ObjectId, socket.Joint));
                 }
 
+                boundSocket = socket;
+                boundLocal = local;
                 fxSpriteAnchor = FxAnchorOn(socket, poses, hostPlacement, local, m.FxOffset);
                 fxWorldAnchor = worldFrame is not null
                     ? FxAnchorOn(socket, poses, worldHostPlacement, local, m.FxOffset)
@@ -159,7 +163,7 @@ public sealed class SocketAttachments : IDisposable
             }
 
             _lastFxWorldAnchors[m.Socket] = fxWorldAnchor;
-            m.UpdateFx(_host.Engine, fxWorldAnchor, fxSpriteAnchor, visible, _elapsedSeconds, facts.Appearances, facts.Layer);
+            m.UpdateFx(_host.Engine, fxWorldAnchor, fxSpriteAnchor, visible, _elapsedSeconds, facts, boundSocket, boundLocal);
         }
     }
 
@@ -1055,7 +1059,7 @@ public sealed class SocketAttachments : IDisposable
 
         public string HandPose { get; } = handPose;
 
-        public void UpdateFx(IEngineContext engine, Vector3 worldAnchor, Vector3 spriteAnchor, bool visible, double elapsedSeconds, List<AppearanceFact> facts, RenderLayer spriteLayer)
+        public void UpdateFx(IEngineContext engine, Vector3 worldAnchor, Vector3 spriteAnchor, bool visible, double elapsedSeconds, SceneFacts facts, FigureSocket? boundSocket, Transform boundLocal)
         {
             foreach (FxEmitter emitter in fxEmitters)
             {
@@ -1069,14 +1073,32 @@ public sealed class SocketAttachments : IDisposable
 
             foreach (FxSprite sprite in fxSprites)
             {
-                facts.Add(new AppearanceFact(
-                    sprite.ObjectId,
-                    false,
-                    0,
-                    new Transform(spriteAnchor + sprite.LocalOffset, Quaternion.Identity, Vector3.One),
-                    sprite.Appearance,
-                    visible,
-                    spriteLayer));
+                if (boundSocket is FigureSocket socket)
+                {
+                    // Bind mounted FX sprites directly to the animated skeleton socket so they follow
+                    // bone animations every frame even at fixed aim with no scene republish (#12001).
+                    Vector3 jointLocalPos = boundLocal.Translation + Vector3.Transform((FxOffset + sprite.LocalOffset) * boundLocal.Scale, boundLocal.Rotation);
+                    facts.Appearances.Add(new AppearanceFact(
+                        sprite.ObjectId,
+                        true,
+                        socket.ParentObjectId,
+                        new Transform(jointLocalPos, Quaternion.Identity, Vector3.One),
+                        sprite.Appearance,
+                        visible,
+                        facts.Layer));
+                    facts.JointAttachments.Add(new MeshJointAttachment(sprite.ObjectId, socket.Joint));
+                }
+                else
+                {
+                    facts.Appearances.Add(new AppearanceFact(
+                        sprite.ObjectId,
+                        false,
+                        0,
+                        new Transform(spriteAnchor + sprite.LocalOffset, Quaternion.Identity, Vector3.One),
+                        sprite.Appearance,
+                        visible,
+                        facts.Layer));
+                }
             }
         }
 

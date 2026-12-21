@@ -118,6 +118,20 @@ public sealed class RagdollController : IDisposable
     /// <summary>Number of ragdoll requests waiting for their figure's first Engine pose publish.</summary>
     public int PendingRagdollCount => _pendingRagdolls.Count;
 
+    /// <summary>Whether any severed-part sequence for <paramref name="key"/> has not yet been spawned (#12001).</summary>
+    public bool HasUnappliedSeveredParts(string key, IEnumerable<ulong> sequences)
+    {
+        foreach (ulong seq in sequences)
+        {
+            if (!_appliedSeveredKeys.Contains($"{key}#{seq}"))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Reads the live Engine ragdoll pose/resting state for <paramref name="key"/> (diagnostics &amp; tests).</summary>
     public bool TryReadRagdoll(string key, out DynamicsRagdollResult result)
     {
