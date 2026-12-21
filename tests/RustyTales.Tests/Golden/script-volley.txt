@@ -356,6 +356,8 @@ Operations:
   { "op": "grant_skill_points", "member": 1, "amount": 5 }: Adds spendable ranked-skill points to a party member.
   { "op": "set_ranked_skill", "member": "aria", "skill": "sword", "delta": 5 }: Sets or adjusts a party member's ranked skill level and optional mastery tier directly from TypeScript (removing the skill when level <= 0).
   { "op": "set_pack_capacity", "delta": 6, "max": 36 }: Sets or adjusts the live pack grid capacity (spaces), persisted across saves and reflected immediately in pack commands and UI projections.
+  { "op": "equip_item", "member": "Ada", "place": "pack:-1:0" }: Equips a carried item copy onto a party member by opaque EntityPlace handle (from items_in/pack), pack cell, or item ID, enforcing eligibility, slot capacity, and curse rules.
+  { "op": "unequip_item", "member": "Ada", "place": "worn:0:hand:0" }: Unequips an equipped item copy back into the member's pack by opaque EntityPlace handle (from party()/items_in), slot, or item ID, enforcing curse and pack-capacity rules.
   { "op": "use_item", "member": "Ada", "item": "rules:wand_fire", "target": "2", "power": 3, "context": "field" }: Uses a carried or equipped item copy in a given context (invoking item.use, device_spell, or declarative use).
   { "op": "split_item", "place": "pack:-1:0", "count": 5 }: Splits a count off a stackable item copy in a pack into a free cell in the same pack.
   { "op": "merge_items", "from": "pack:-1:1", "to": "pack:-1:0" }: Merges a stackable item copy into a compatible copy in another pack cell, respecting max_stack.
@@ -367,6 +369,7 @@ Operations:
   { "op": "hotbar_capacity", "delta": 1, "max": 10 }: Sets or adjusts the active hotbar slot count (1..12), persisted across saves and reflected immediately in the hotbar projection and UI.
   { "op": "inscribe_spell", "item": "rules:spellbook", "spell": "rules:fireball" }: Inscribes a spell into a carried physical spellbook item (spellbook: true) in the recipient's pack, equipment, or shared party inventory so the spell travels with the book and persists across saves.
   { "op": "cast_spell", "member": "aria", "spell": "rules:fireball", "power": 4, "context": "field" }: Casts a spell through the shared out-of-combat spell pipeline with optional power level and context (field, character, npc, treasure, or custom).
+  { "op": "memorise_spells", "member": "aria", "spells": ["rules:heal", "rules:light"] }: Sets a party member's daily memorised spell list (prepared on the next rest that prepares spells), respecting known spells, spell slots, and preparation rules. Pass an empty list to memorise known spells in order.
   { "op": "learn_spell", "member": "aria", "spell": "rules:fireball", "bypass_checks": true }: Teaches a spell to a party member (adds it to their known spells list, persisting across saves).
   { "op": "forget_spell", "member": "aria", "spell": "rules:fireball" }: Removes a spell from a party member's known, memorised, and prepared spell lists.
   { "op": "set_pool", "member": "aria", "pool": "fire", "delta_max": 4, "delta_current": 4 }: Creates, sets, or adjusts a named per-character resource pool (current and/or max), persisting across saves and combat.

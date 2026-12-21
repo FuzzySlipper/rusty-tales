@@ -1423,6 +1423,8 @@ type Operation = { op: "set_modifier"; source: string; scope: "stat" | "check" |
     | { op: "grant_skill_points"; member: number; amount: number; }
     | { op: "set_ranked_skill"; member: string; skill: string; level?: number; delta?: number; tier?: number; }
     | { op: "set_pack_capacity"; spaces?: number; delta?: number; max?: number; }
+    | { op: "equip_item"; member: string; place: string; slot?: string; }
+    | { op: "unequip_item"; place: string; member?: string; }
     | { op: "use_item"; member: string; item: string; target?: string; power?: number; context?: string; allow_equipped?: boolean; }
     | { op: "split_item"; place: string; count: number; }
     | { op: "merge_items"; from: string; to: string; }
@@ -1434,6 +1436,7 @@ type Operation = { op: "set_modifier"; source: string; scope: "stat" | "check" |
     | { op: "hotbar_capacity"; slots?: number; delta?: number; max?: number; }
     | { op: "inscribe_spell"; spell: Ids["spell"]; item?: Ids["item"]; to?: "target" | "self"; }
     | { op: "cast_spell"; member: string; spell: Ids["spell"]; target?: string; power?: number; context?: string; ignore_known?: boolean; ignore_costs?: boolean; }
+    | { op: "memorise_spells"; member: string; spells: Array<Ids["spell"]>; }
     | { op: "learn_spell"; member: string; spell: Ids["spell"]; bypass_checks?: boolean; }
     | { op: "forget_spell"; member: string; spell: Ids["spell"]; }
     | { op: "set_pool"; member: string; pool: string; current?: number; max?: number; delta_current?: number; delta_max?: number; clamp?: boolean; }

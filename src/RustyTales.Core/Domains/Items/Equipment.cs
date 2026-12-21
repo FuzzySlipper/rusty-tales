@@ -38,8 +38,8 @@ public sealed class Equipment(CampaignRunner runner)
     /// </summary>
     private sealed record WornPlace(int Member, Character Character, Definition? Slot, int Position, string Label) : ItemPlace(Label);
 
-    /// <summary>Moves one existing carried copy from the member's pack (by item ID, display name, or pack cell) to whichever slot takes it.</summary>
-    internal void Equip(int member, string itemOrPlace, List<PlayFact> facts)
+    /// <summary>Moves one existing carried copy from a pack (by opaque EntityPlace handle, item ID, display name, or pack cell) to whichever slot takes it or a named <paramref name="slot"/>.</summary>
+    internal void Equip(int member, string itemOrPlace, List<PlayFact> facts, string? slot = null)
     {
         if (!TryPartyMember(member, "equip", out Character character, facts))
         {
@@ -49,14 +49,50 @@ public sealed class Equipment(CampaignRunner runner)
         Pack pack = runner.Packs.PackOf(State, character);
         CellPlace source;
         ItemCopy copy;
-        if (Conditions.EntityPlace.TryParse(itemOrPlace, out Conditions.EntityPlace? parsedPlace)
-            && parsedPlace is { Kind: Conditions.EntityPlaceKind.PackItem, ContainerPath.Count: 0 }
-            && ((runner.Packs.Shared && parsedPlace.MemberIndex == -1) || (!runner.Packs.Shared && parsedPlace.MemberIndex == member - 1))
-            && parsedPlace.Index >= 0 && parsedPlace.Index < pack.CopyCells.Count
-            && pack.CopyAt(parsedPlace.Index) is ItemCopy placedCopy)
+        if (Conditions.EntityPlace.TryParse(itemOrPlace, out Conditions.EntityPlace? parsedPlace))
         {
+            if (parsedPlace is not { Kind: Conditions.EntityPlaceKind.PackItem, ContainerPath.Count: 0 })
+            {
+                facts.Add(new RefusedFact($"'{itemOrPlace}' must name a top-level pack item to equip."));
+                return;
+            }
+
+            Pack? sourcePack;
+            string sourceLabel;
+            if (runner.Packs.Shared)
+            {
+                if (parsedPlace.MemberIndex != -1)
+                {
+                    facts.Add(new RefusedFact($"'{itemOrPlace}' is not in {PackLabel(character)}."));
+                    return;
+                }
+
+                sourcePack = pack;
+                sourceLabel = PackLabel(character);
+            }
+            else
+            {
+                if (parsedPlace.MemberIndex < 0 || parsedPlace.MemberIndex >= State.Party.Count)
+                {
+                    facts.Add(new RefusedFact($"'{itemOrPlace}' does not name a valid party member's pack."));
+                    return;
+                }
+
+                Character owner = State.Party[parsedPlace.MemberIndex];
+                sourcePack = runner.Packs.PackOf(State, owner);
+                sourceLabel = PackLabel(owner);
+            }
+
+            if (parsedPlace.Index < 0
+                || parsedPlace.Index >= sourcePack.CopyCells.Count
+                || sourcePack.CopyAt(parsedPlace.Index) is not ItemCopy placedCopy)
+            {
+                facts.Add(new RefusedFact($"There is no carried item at '{itemOrPlace}' ({sourceLabel})."));
+                return;
+            }
+
             copy = placedCopy;
-            source = new CellPlace(pack, parsedPlace.Index, PackLabel(character));
+            source = new CellPlace(sourcePack, parsedPlace.Index, sourceLabel);
         }
         else if (Rules.Find(DefinitionTypes.Item, itemOrPlace, out _) is Definition item && pack.IndexOf(item) is int foundCell && foundCell >= 0)
         {
@@ -96,10 +132,30 @@ public sealed class Equipment(CampaignRunner runner)
             return;
         }
 
-        Move(source, new WornPlace(member, character, null, -1, character.Name), copy, facts);
+        WornPlace destination;
+        if (!string.IsNullOrWhiteSpace(slot))
+        {
+            if (ParsePlace($"{member}/{slot.Trim()}", facts) is not WornPlace specificDestination)
+            {
+                if (facts.Count == 0)
+                {
+                    facts.Add(new RefusedFact($"'{slot}' is not a valid equipment slot for {character.Name}."));
+                }
+
+                return;
+            }
+
+            destination = specificDestination;
+        }
+        else
+        {
+            destination = new WornPlace(member, character, null, -1, character.Name);
+        }
+
+        Move(source, destination, copy, facts);
     }
 
-    /// <summary>Moves one existing equipped copy (by item ID, display name, or slot/worn place) to the first free space of the member's pack.</summary>
+    /// <summary>Moves one existing equipped copy (by opaque EntityPlace handle, item ID, display name, or slot/worn place) to the first free space of the member's pack.</summary>
     internal void Unequip(int member, string itemOrSlot, List<PlayFact> facts)
     {
         if (!TryPartyMember(member, "unequip", out Character character, facts))
@@ -109,13 +165,28 @@ public sealed class Equipment(CampaignRunner runner)
 
         WornPlace from;
         ItemCopy copy;
-        if (Conditions.EntityPlace.TryParse(itemOrSlot, out Conditions.EntityPlace? parsedWorn)
-            && parsedWorn is { Kind: Conditions.EntityPlaceKind.WornItem, ContainerPath.Count: 0 }
-            && parsedWorn.MemberIndex == member - 1
-            && !string.IsNullOrEmpty(parsedWorn.Slot)
-            && Conditions.ItemPlaceResolver.FindEquipmentIndex(Rules, character, parsedWorn.Slot, parsedWorn.SlotPosition) is int wornIdx
-            && wornIdx >= 0 && wornIdx < character.Equipment.Count)
+        if (Conditions.EntityPlace.TryParse(itemOrSlot, out Conditions.EntityPlace? parsedWorn))
         {
+            if (parsedWorn is not { Kind: Conditions.EntityPlaceKind.WornItem, ContainerPath.Count: 0 }
+                || string.IsNullOrEmpty(parsedWorn.Slot))
+            {
+                facts.Add(new RefusedFact($"'{itemOrSlot}' must name a worn item handle to unequip."));
+                return;
+            }
+
+            if (parsedWorn.MemberIndex != member - 1)
+            {
+                facts.Add(new RefusedFact($"'{itemOrSlot}' does not belong to {character.Name}."));
+                return;
+            }
+
+            int wornIdx = Conditions.ItemPlaceResolver.FindEquipmentIndex(Rules, character, parsedWorn.Slot, parsedWorn.SlotPosition);
+            if (wornIdx < 0 || wornIdx >= character.Equipment.Count)
+            {
+                facts.Add(new RefusedFact($"There is no equipped item at '{itemOrSlot}' on {character.Name}."));
+                return;
+            }
+
             copy = character.Equipment.CopyAt(wornIdx);
             SlotPlacement? placed = EquipmentSlots.Place(Rules, character.Equipment)[wornIdx];
             from = placed is null

@@ -59,6 +59,15 @@ public sealed class SpellsDomain : ITalesDomain
         ],
         """{ "op": "cast_spell", "member": "aria", "spell": "rules:fireball", "power": 4, "context": "field" }""");
 
+    public static DefinitionType MemoriseSpellsOp { get; } = new(
+        "memorise_spells",
+        "Sets a party member's daily memorised spell list (prepared on the next rest that prepares spells), respecting known spells, spell slots, and preparation rules. Pass an empty list to memorise known spells in order.",
+        [
+            new("member", new TextKind(), true, "Party member stable ID, name, or 1-based index."),
+            new("spells", new ListKind(new ReferenceKind("spell")), true, "Ordered spell IDs (module:id) to memorise, or [] to memorise known spells in order."),
+        ],
+        """{ "op": "memorise_spells", "member": "aria", "spells": ["rules:heal", "rules:light"] }""");
+
     public static DefinitionType LearnSpellOp { get; } = new(
         "learn_spell",
         "Teaches a spell to a party member (adds it to their known spells list, persisting across saves).",
@@ -120,6 +129,7 @@ public sealed class SpellsDomain : ITalesDomain
         domain.SetCheck("event.spell-reward", Check);
         domain.ScriptOperation(new ScriptOperation(OperationTypes.InscribeSpell, ApplyInscribeSpellScript));
         domain.ScriptOperation(new ScriptOperation(CastSpellOp, ApplyCastSpellScript));
+        domain.ScriptOperation(new ScriptOperation(MemoriseSpellsOp, ApplyMemoriseSpellsScript));
         domain.ScriptOperation(new ScriptOperation(LearnSpellOp, ApplyLearnSpellScript));
         domain.ScriptOperation(new ScriptOperation(ForgetSpellOp, ApplyForgetSpellScript));
         domain.ScriptOperation(new ScriptOperation(SetPoolOp, ApplySetPoolScript));
@@ -261,6 +271,36 @@ public sealed class SpellsDomain : ITalesDomain
         if (!ok)
         {
             throw new ScriptRefusedException(local.OfType<RefusedFact>().FirstOrDefault()?.Reason ?? $"Could not cast {spellId}.");
+        }
+
+        campaign.FactSink.AddRange(local);
+    }
+
+    private static void ApplyMemoriseSpellsScript(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        int member = ResolveMemberOrThrow(campaign, json, "memorise_spells");
+        if (!json.TryGetProperty("spells", out JsonElement spellsEl) || spellsEl.ValueKind != JsonValueKind.Array)
+        {
+            throw new ScriptValueException("memorise_spells needs spells, as a list of spell IDs");
+        }
+
+        List<string> spellIds = [];
+        foreach (JsonElement entry in spellsEl.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(entry.GetString()))
+            {
+                throw new ScriptValueException("memorise_spells spells entries must be non-empty spell ID strings");
+            }
+
+            spellIds.Add(entry.GetString()!.Trim());
+        }
+
+        List<PlayFact> local = [];
+        campaign.Runner.Spells.Memorise(member, spellIds, local);
+        if (local.OfType<RefusedFact>().FirstOrDefault() is RefusedFact refused)
+        {
+            throw new ScriptRefusedException(refused.Reason);
         }
 
         campaign.FactSink.AddRange(local);

@@ -2,6 +2,7 @@ using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
@@ -18,6 +19,27 @@ public sealed class EquipmentDomain : ITalesDomain
     public string Id => "equipment";
 
     public string Description => "Equipping, moving, splitting, merging, discarding, identifying, recharging, and using the party's items.";
+
+    /// <summary><c>{ "op": "equip_item", "member": "Ada", "place": "pack:-1:0" }</c>.</summary>
+    public static DefinitionType EquipItemOp { get; } = new(
+        "equip_item",
+        "Equips a carried item copy onto a party member by opaque EntityPlace handle (from items_in/pack), pack cell, or item ID, enforcing eligibility, slot capacity, and curse rules.",
+        [
+            new("member", new TextKind(), true, "Party member token (1-based index, display name, or stable character ID) who will wear the item."),
+            new("place", new TextKind(), true, "Opaque EntityPlace handle of a carried pack copy (for example \"pack:-1:0\" or \"pack:0:1\"), pack cell, or item ID."),
+            new("slot", new TextKind(), false, "Optional target equipment slot (for example \"hand\" or \"ring/2\"); omit to equip into whichever slot takes the item."),
+        ],
+        """{ "op": "equip_item", "member": "Ada", "place": "pack:-1:0" }""");
+
+    /// <summary><c>{ "op": "unequip_item", "place": "worn:0:hand:0" }</c>.</summary>
+    public static DefinitionType UnequipItemOp { get; } = new(
+        "unequip_item",
+        "Unequips an equipped item copy back into the member's pack by opaque EntityPlace handle (from party()/items_in), slot, or item ID, enforcing curse and pack-capacity rules.",
+        [
+            new("place", new TextKind(), true, "Opaque EntityPlace handle of an equipped copy (for example \"worn:0:hand:0\"), slot (\"hand\", \"ring/2\"), or item ID."),
+            new("member", new TextKind(), false, "Party member token (1-based index, display name, or stable character ID). Optional when place is a worn:<memberIndex>:... EntityPlace handle; required otherwise."),
+        ],
+        """{ "op": "unequip_item", "member": "Ada", "place": "worn:0:hand:0" }""");
 
     /// <summary><c>{ "op": "use_item", "member": "Ada", "item": "rules:wand", "power": 3, "context": "field" }</c>.</summary>
     public static DefinitionType UseItemOp { get; } = new(
@@ -94,6 +116,8 @@ public sealed class EquipmentDomain : ITalesDomain
         domain.Command(new IdentifyCommand());
         domain.Command(new RechargeCommand());
         domain.Command(new UseCommand());
+        domain.ScriptOperation(new ScriptOperation(EquipItemOp, ApplyEquipItemOp));
+        domain.ScriptOperation(new ScriptOperation(UnequipItemOp, ApplyUnequipItemOp));
         domain.ScriptOperation(new ScriptOperation(UseItemOp, ApplyUseItemOp));
         domain.ScriptOperation(new ScriptOperation(SplitItemOp, ApplySplitItemOp));
         domain.ScriptOperation(new ScriptOperation(MergeItemsOp, ApplyMergeItemsOp));
@@ -152,6 +176,62 @@ public sealed class EquipmentDomain : ITalesDomain
         json.TryGetProperty(field, out JsonElement value) && value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString())
             ? value.GetString()!.Trim()
             : throw new ScriptValueException($"{opName} needs {field}, as non-empty text");
+
+    private static void ApplyEquipItemOp(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        int member = ResolveRequiredMember(campaign, json, "equip_item");
+        string place = RequireText(json, "place", "equip_item");
+        string? slot = json.TryGetProperty("slot", out JsonElement slotEl) && slotEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(slotEl.GetString())
+            ? slotEl.GetString()!.Trim()
+            : null;
+        List<Kernel.Facts.PlayFact> local = [];
+        campaign.Runner.Equipment.Equip(member, place, local, slot);
+        if (local.OfType<RefusedFact>().FirstOrDefault() is RefusedFact refused)
+        {
+            throw new ScriptRefusedException(refused.Reason);
+        }
+
+        campaign.FactSink.AddRange(local);
+    }
+
+    private static void ApplyUnequipItemOp(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string place = RequireText(json, "place", "unequip_item");
+        int member;
+        if (json.TryGetProperty("member", out JsonElement memberEl) && memberEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(memberEl.GetString()))
+        {
+            string token = memberEl.GetString()!.Trim();
+            if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, token, out member))
+            {
+                throw new ScriptRefusedException($"unequip_item: unknown party member '{token}'");
+            }
+        }
+        else if (Conditions.EntityPlace.TryParse(place, out Conditions.EntityPlace? parsedWorn)
+            && parsedWorn is { Kind: Conditions.EntityPlaceKind.WornItem, ContainerPath.Count: 0 })
+        {
+            if (parsedWorn.MemberIndex < 0 || parsedWorn.MemberIndex >= campaign.Campaign.Party.Count)
+            {
+                throw new ScriptRefusedException($"unequip_item: '{place}' does not name an active party member.");
+            }
+
+            member = parsedWorn.MemberIndex + 1;
+        }
+        else
+        {
+            throw new ScriptValueException("unequip_item needs member, as text (unless place is a valid worn:<memberIndex>:... EntityPlace handle)");
+        }
+
+        List<Kernel.Facts.PlayFact> local = [];
+        campaign.Runner.Equipment.Unequip(member, place, local);
+        if (local.OfType<RefusedFact>().FirstOrDefault() is RefusedFact refused)
+        {
+            throw new ScriptRefusedException(refused.Reason);
+        }
+
+        campaign.FactSink.AddRange(local);
+    }
 
     private static void ApplyUseItemOp(DomainContext context, JsonElement json)
     {
