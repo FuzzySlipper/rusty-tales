@@ -242,6 +242,7 @@ public sealed class RiggedGlbFigure : IFigure
     private string? _requestedAnimation;
     private bool _loop;
     private Vector3 _ground;
+    private Quaternion? _orientation;
     private bool _faceRight = true;
     private string _paintedSignature = "";
     private bool _paintedAny;
@@ -398,11 +399,7 @@ public sealed class RiggedGlbFigure : IFigure
         _faceRight = pose.FaceRight;
         _ground = pose.Ground;
         float scale = _art.Height * pose.Scale / _art.ModelHeight;
-
-        // Stand the model's lowest point on the ground, turned so its front faces the pose's yaw.
-        Vector3 at = pose.Ground + new Vector3(0f, -_art.Info.BoundsMin.Y * scale, 0f);
-        Quaternion turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, pose.Yaw + _art.Facing);
-        Placement = new Transform(at, turn, new Vector3(scale));
+        Placement = pose.ResolveSolidPlacement(_art.Info.BoundsMin.Y, scale, _art.Facing, out _orientation);
         return Placement;
     }
 
@@ -523,7 +520,7 @@ public sealed class RiggedGlbFigure : IFigure
             return joint.Translation + Vector3.Transform(held.Grip.Translation * joint.Scale, joint.Rotation);
         }
 
-        return BillboardFigure.BodyAnchor(_ground, Placement.Scale.Y * _art.ModelHeight, _faceRight, socket);
+        return FigurePose.ResolveSolidAnchor(_ground, Placement.Scale.Y * _art.ModelHeight, _faceRight, _orientation, socket);
     }
 
     public void Retire(List<IDisposable> retired)

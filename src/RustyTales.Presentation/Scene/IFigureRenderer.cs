@@ -47,10 +47,44 @@ public sealed record FigureRequest(
 /// <summary>
 /// Where a figure stands: its <paramref name="Ground"/> point, which way it
 /// faces (<paramref name="Yaw"/> in radians about +Y, 0 looking along +Z, for
-/// solid figures; <paramref name="FaceRight"/> for flat ones that flip), and
-/// <paramref name="Scale"/> on its authored height.
+/// solid figures; <paramref name="FaceRight"/> for flat ones that flip),
+/// <paramref name="Scale"/> on its authored height, and an optional full 3D
+/// <paramref name="Orientation"/> quaternion (when supplied, solid figures
+/// orient by it rather than upright <paramref name="Yaw"/> alone).
 /// </summary>
-public readonly record struct FigurePose(Vector3 Ground, float Yaw, bool FaceRight, float Scale = 1f);
+public readonly record struct FigurePose(Vector3 Ground, float Yaw, bool FaceRight, float Scale = 1f, Quaternion? Orientation = null)
+{
+    /// <summary>
+    /// Computes the world <see cref="Transform"/> for a solid 3D figure (<see cref="RiggedGlbFigure"/> or
+    /// <see cref="ParahumanFigure"/>), rotating its <c>-boundsMinY * scale</c> foot offset by the full
+    /// 3D <see cref="Orientation"/> when provided (or upright <see cref="Yaw"/> otherwise) and composing
+    /// authored model <paramref name="facing"/> in local space (#12001).
+    /// </summary>
+    internal Transform ResolveSolidPlacement(float boundsMinY, float scale, float facing, out Quaternion? customOrientation)
+    {
+        Quaternion baseOrient = Orientation is Quaternion q
+            ? Quaternion.Normalize(q)
+            : Quaternion.CreateFromAxisAngle(Vector3.UnitY, Yaw);
+        customOrientation = Orientation is not null ? baseOrient : null;
+        Quaternion turn = facing != 0f
+            ? Quaternion.Normalize(baseOrient * Quaternion.CreateFromAxisAngle(Vector3.UnitY, facing))
+            : baseOrient;
+        Vector3 at = Ground + Vector3.Transform(new Vector3(0f, -boundsMinY * scale, 0f), baseOrient);
+        return new Transform(at, turn, new Vector3(scale));
+    }
+
+    /// <summary>Fallback world anchor for a solid figure when live joint poses are not yet reported (#12001).</summary>
+    internal static Vector3 ResolveSolidAnchor(Vector3 ground, float height, bool faceRight, Quaternion? customOrientation, string? socket)
+    {
+        if (customOrientation is Quaternion orient)
+        {
+            Vector3 local = BillboardFigure.BodyAnchor(Vector3.Zero, height, faceRight, socket);
+            return ground + Vector3.Transform(local, orient);
+        }
+
+        return BillboardFigure.BodyAnchor(ground, height, faceRight, socket);
+    }
+}
 
 /// <summary>
 /// One figure in the scene. It keeps its own Engine IDs from creation to

@@ -979,6 +979,7 @@ internal sealed class ParahumanFigure : IFigure
     private bool _loop;
     private string _wardrobeKey = string.Empty;
     private Vector3 _ground;
+    private Quaternion? _orientation;
     private bool _faceRight = true;
     private HashSet<string> _hiddenParts = new(StringComparer.OrdinalIgnoreCase);
     private bool _poseOverridden;
@@ -1133,10 +1134,7 @@ internal sealed class ParahumanFigure : IFigure
         _ground = pose.Ground;
         float modelHeight = MathF.Max(_meshInfo.BoundsMax.Y - _meshInfo.BoundsMin.Y, 1e-4f);
         float scale = _art.Height * pose.Scale / modelHeight;
-
-        Vector3 at = pose.Ground + new Vector3(0f, -_meshInfo.BoundsMin.Y * scale, 0f);
-        Quaternion turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, pose.Yaw + _art.Facing);
-        Placement = new Transform(at, turn, new Vector3(scale));
+        Placement = pose.ResolveSolidPlacement(_meshInfo.BoundsMin.Y, scale, _art.Facing, out _orientation);
         return Placement;
     }
 
@@ -1273,7 +1271,7 @@ internal sealed class ParahumanFigure : IFigure
         }
 
         float modelHeight = MathF.Max(_meshInfo.BoundsMax.Y - _meshInfo.BoundsMin.Y, 1e-4f);
-        return BillboardFigure.BodyAnchor(_ground, Placement.Scale.Y * modelHeight, _faceRight, socket);
+        return FigurePose.ResolveSolidAnchor(_ground, Placement.Scale.Y * modelHeight, _faceRight, _orientation, socket);
     }
 
     public void Retire(List<IDisposable> retired)
