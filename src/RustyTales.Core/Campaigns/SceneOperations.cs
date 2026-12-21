@@ -75,9 +75,11 @@ public sealed class SceneOperations(CampaignRunner runner)
             spellMaxPower: spellMaxPower,
             spell: spell);
         Sync(character, creature);
+        Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, character);
         if (hasCaster && !sameCharacter)
         {
             Sync(casterCharacter!, self);
+            Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, casterCharacter!);
         }
 
         return damagedNonCombat && runner.PartyStatus.CheckNonCombatPartyDefeat(dice, facts);
@@ -207,11 +209,13 @@ public sealed class SceneOperations(CampaignRunner runner)
         if (defenderChar is not null)
         {
             Sync(defenderChar, defender);
+            Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, defenderChar);
         }
 
         if (attackerChar is not null && !ReferenceEquals(attackerChar, defenderChar))
         {
             Sync(attackerChar, attacker);
+            Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, attackerChar);
         }
 
         if (damagedNonCombat)
@@ -402,12 +406,19 @@ public sealed class SceneOperations(CampaignRunner runner)
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
                     Definition condition = Rules.Reference(owner, $"{path}.condition");
+                    long? emitInterval = Domains.Systemic.SystemicDefinitions.EmitIntervalMsOf(condition);
+                    bool hasEmit = emitInterval is long iv && iv > 0 && Domains.Systemic.SystemicDefinitions.EmitsOf(condition).Count > 0;
+                    bool isSystemic = hasEmit || Domains.Systemic.SystemicDefinitions.OnExpireOf(condition) is not null;
+                    long systemicNowMs = Math.Max(State.Time.GameMs, State.Clock.ElapsedMs);
+
                     Conditions.ConditionExpiry expiry = Conditions.ConditionExpiry.Permanent;
                     if (operation.TryGetProperty("duration_ms", out _))
                     {
-                        // The operation's own clock duration: it ends when the game clock reaches it.
+                        // Systemic conditions share the unified game clock with their pulse schedule (#12015);
+                        // ordinary creature timers stay on the simulation clock.
                         decimal ms = CampaignRunner.Located(owner, $"{path}.duration_ms", () => Math.Max(0, evaluator.Evaluate(Rules.Expression(owner, $"{path}.duration_ms"), CurrentScope()).Number));
-                        expiry = Conditions.ConditionExpiry.GameMs(checked(State.Clock.ElapsedMs + (long)Math.Ceiling(ms)));
+                        long clockBase = isSystemic ? systemicNowMs : State.Clock.ElapsedMs;
+                        expiry = Conditions.ConditionExpiry.GameMs(checked(clockBase + (long)Math.Ceiling(ms)));
                     }
                     else if (durationSteps is long steps)
                     {
@@ -417,34 +428,13 @@ public sealed class SceneOperations(CampaignRunner runner)
                     {
                         expiry = Conditions.ConditionExpiry.Days(checked(State.ElapsedDays + duration));
                     }
-
-                    long? nextEmit = null;
-                    long baseMs = Math.Max(State.Time.GameMs, State.Clock.ElapsedMs);
-                    if (Domains.Systemic.SystemicDefinitions.EmitIntervalMsOf(condition) is long emitInterval
-                        && emitInterval > 0
-                        && Domains.Systemic.SystemicDefinitions.EmitsOf(condition).Count > 0)
+                    else if (isSystemic && Domains.Systemic.SystemicDefinitions.DefaultDurationMsOf(condition) is long defDur)
                     {
-                        nextEmit = checked(baseMs + emitInterval);
-                        if (expiry.IsPermanent && Domains.Systemic.SystemicDefinitions.DefaultDurationMsOf(condition) is long defDur)
-                        {
-                            expiry = Conditions.ConditionExpiry.GameMs(checked(baseMs + defDur));
-                        }
-                    }
-                    else if (expiry.IsPermanent
-                        && Domains.Systemic.SystemicDefinitions.OnExpireOf(condition) is not null
-                        && Domains.Systemic.SystemicDefinitions.DefaultDurationMsOf(condition) is long expireDur)
-                    {
-                        expiry = Conditions.ConditionExpiry.GameMs(checked(baseMs + expireDur));
+                        expiry = Conditions.ConditionExpiry.GameMs(checked(systemicNowMs + defDur));
                     }
 
+                    long? nextEmit = hasEmit ? checked(systemicNowMs + emitInterval!.Value) : null;
                     affectedCreature.ActiveConditions.Apply(condition, expiry, nextEmitGameMs: nextEmit, replaceExpiry: true);
-                    if (affectedCharacter is not null
-                        && affectedMember >= 1
-                        && affectedMember <= State.Party.Count
-                        && Domains.Systemic.SystemicDomain.Find(State.Domains) is Domains.Systemic.SystemicRuntimeState sysRuntime)
-                    {
-                        sysRuntime.ClockIndex.Update(Conditions.EntityPlace.PartyMember(affectedMember - 1).Key, affectedCharacter.ActiveConditions);
-                    }
 
                     facts.Add(new SceneConditionFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, condition.Name, true)
                     {

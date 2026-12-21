@@ -366,6 +366,50 @@ public sealed class SystemicDomain : ITalesDomain
         StimulusEngine.RebuildIndex(runner, runtime.ClockIndex);
     }
 
+    /// <summary>Marks the derived <see cref="ConditionClockIndex"/> dirty when party membership or slot ordering shifts (#12015).</summary>
+    internal static void MarkClockIndexDirty(CampaignState state) =>
+        Find(state.Domains)?.ClockIndex.MarkDirty();
+
+    /// <summary>Schedules any committed systemic timed conditions on <paramref name="character"/> under its canonical <c>party:&lt;idx&gt;</c> place (#12015).</summary>
+    internal static void SyncPartyMemberClockIndex(CampaignState state, Character character)
+    {
+        if (Find(state.Domains) is not SystemicRuntimeState runtime)
+        {
+            return;
+        }
+
+        int idx = state.Party.IndexOf(character);
+        if (idx >= 0)
+        {
+            runtime.ClockIndex.Update(EntityPlace.PartyMember(idx).Key, character.ActiveConditions);
+        }
+    }
+
+    /// <summary>Schedules any committed systemic timed conditions on <paramref name="member"/> under its canonical <c>bodymember:</c> place (#12015).</summary>
+    internal static void SyncBodyMemberClockIndex(CampaignState state, Tactics.BodyMember member)
+    {
+        if (Find(state.Domains) is not SystemicRuntimeState runtime
+            || Tactics.TacticsDomain.Find(state.Domains) is not Tactics.TacticsState tactics)
+        {
+            return;
+        }
+
+        foreach ((string areaId, SortedDictionary<string, Tactics.TacticalBody> bodies) in tactics.Areas)
+        {
+            foreach ((string bodyId, Tactics.TacticalBody body) in bodies)
+            {
+                foreach ((string memberId, Tactics.BodyMember candidate) in body.Members)
+                {
+                    if (ReferenceEquals(candidate, member))
+                    {
+                        runtime.ClockIndex.Update(Tactics.TacticsTargetProvider.MemberPlace(areaId, bodyId, memberId), member.State.ActiveConditions);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
     /// <summary>Seeds initial authored object conditions in the current area and schedules them.</summary>
     public static void InitializeCurrentArea(CampaignRunner runner)
     {

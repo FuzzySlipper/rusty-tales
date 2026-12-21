@@ -27,10 +27,15 @@ public sealed class ConditionClockIndex
 
     public void MarkBuilt() => _built = true;
 
+    /// <summary>Whether <paramref name="placeKey"/> identifies a creature holder whose non-systemic timers are owned by party/tactics expiry (#12015).</summary>
+    public static bool IsCreaturePlace(string placeKey) =>
+        placeKey.StartsWith("party:", StringComparison.Ordinal)
+        || placeKey.StartsWith("bodymember:", StringComparison.Ordinal);
+
     /// <summary>Recomputes and updates the earliest due timestamp for <paramref name="placeKey"/> from its active conditions.</summary>
     public void Update(string placeKey, ConditionSet? set)
     {
-        long? earliest = EarliestDueMs(set);
+        long? earliest = EarliestDueMs(set, systemicOnly: IsCreaturePlace(placeKey));
         if (_byPlace.TryGetValue(placeKey, out long oldDue))
         {
             if (earliest == oldDue)
@@ -86,7 +91,7 @@ public sealed class ConditionClockIndex
     }
 
     /// <summary>Computes the earliest <c>GameMs</c> expiry or periodic emission timestamp on <paramref name="set"/>, or null if none.</summary>
-    public static long? EarliestDueMs(ConditionSet? set)
+    public static long? EarliestDueMs(ConditionSet? set, bool systemicOnly = false)
     {
         if (set is null || set.Count == 0)
         {
@@ -96,6 +101,11 @@ public sealed class ConditionClockIndex
         long? best = null;
         foreach (ActiveCondition entry in set.Entries)
         {
+            if (systemicOnly && !StimulusEngine.IsSystemicTimed(entry))
+            {
+                continue;
+            }
+
             if (entry.Expiry.Kind == ConditionExpiryKind.GameMs)
             {
                 best = best is null ? entry.Expiry.LongValue : Math.Min(best.Value, entry.Expiry.LongValue);

@@ -459,6 +459,7 @@ public sealed class PartyDomain : ITalesDomain
                     }
 
                     state.Party.Remove(target);
+                    Systemic.SystemicDomain.MarkClockIndexDirty(state);
                     Domains.Tactics.PartyFormation.Settle(campaign.Rules, state);
                 }
 
@@ -504,6 +505,7 @@ public sealed class PartyDomain : ITalesDomain
 
                 state.Roster.Remove(target);
                 state.Party.Add(target);
+                Systemic.SystemicDomain.MarkClockIndexDirty(state);
                 PackRules.Of(state.Campaign, state.Domains).Settle(state);
                 Domains.Tactics.PartyFormation.Settle(campaign.Rules, state);
                 break;

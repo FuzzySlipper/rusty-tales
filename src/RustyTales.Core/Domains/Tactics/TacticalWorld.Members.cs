@@ -388,10 +388,29 @@ internal sealed partial class TacticalWorld
                 if (pain.Condition is Definition painCond)
                 {
                     DurableCombatantState durable = hitActor.Member?.Durable ?? hitActor.Fighter!.State;
+                    long? painEmitIv = Systemic.SystemicDefinitions.EmitIntervalMsOf(painCond);
+                    bool hasPainEmit = painEmitIv is long piv && piv > 0 && Systemic.SystemicDefinitions.EmitsOf(painCond).Count > 0;
+                    bool isSystemicPain = hasPainEmit || Systemic.SystemicDefinitions.OnExpireOf(painCond) is not null;
+                    long systemicNow = Math.Max(Campaign.Time.GameMs, Campaign.Clock.ElapsedMs);
+                    long clockBase = isSystemicPain ? systemicNow : NowMs;
                     Conditions.ConditionExpiry? painExpiry = pain.DurationMs is int durMs && durMs > 0
-                        ? Conditions.ConditionExpiry.GameMs(NowMs + durMs)
-                        : null;
-                    durable.ActiveConditions.Apply(painCond, painExpiry);
+                        ? Conditions.ConditionExpiry.GameMs(checked(clockBase + durMs))
+                        : (isSystemicPain && Systemic.SystemicDefinitions.DefaultDurationMsOf(painCond) is long defDur
+                            ? Conditions.ConditionExpiry.GameMs(checked(systemicNow + defDur))
+                            : null);
+                    long? painNextEmit = hasPainEmit ? checked(systemicNow + painEmitIv!.Value) : null;
+                    durable.ActiveConditions.Apply(painCond, painExpiry, nextEmitGameMs: painNextEmit, replaceExpiry: painExpiry is not null);
+                    if (isSystemicPain)
+                    {
+                        if (hitActor.Member is Characters.Character painChar)
+                        {
+                            Systemic.SystemicDomain.SyncPartyMemberClockIndex(Campaign, painChar);
+                        }
+                        else if (hitActor.Fighter is BodyMember painFighter)
+                        {
+                            Systemic.SystemicDomain.SyncBodyMemberClockIndex(Campaign, painFighter);
+                        }
+                    }
                 }
             }
         }

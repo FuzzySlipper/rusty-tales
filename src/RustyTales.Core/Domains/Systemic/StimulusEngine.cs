@@ -799,11 +799,17 @@ public static class StimulusEngine
             }
 
             EntityPlace place = holder.Place;
+            bool creatureHolder = ConditionClockIndex.IsCreaturePlace(place.Key);
             bool transformed = false;
             List<(Definition Condition, ConditionEmitSpec Spec)> pendingEmits = [];
 
             foreach (ActiveCondition entry in holder.Conditions.Entries.ToList())
             {
+                if (creatureHolder && !IsSystemicTimed(entry))
+                {
+                    continue;
+                }
+
                 bool expired = entry.Expiry.Kind == ConditionExpiryKind.GameMs && entry.Expiry.LongValue <= dueMs;
                 bool emitDue = entry.NextEmitGameMs is long nextEmit && nextEmit <= dueMs;
 

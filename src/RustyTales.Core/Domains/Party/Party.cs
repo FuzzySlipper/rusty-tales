@@ -62,6 +62,7 @@ public sealed class PartyMembers(CampaignRunner runner)
         {
             character = present!;
             State.Party.Remove(character);
+            Systemic.SystemicDomain.MarkClockIndexDirty(State);
             State.AbsentNpcs.Add(character);
             if (ReferenceEquals(State.ViewedCharacter, character))
             {
@@ -123,6 +124,7 @@ public sealed class PartyMembers(CampaignRunner runner)
             }
 
             (State.Party[a - 1], State.Party[b - 1]) = (State.Party[b - 1], State.Party[a - 1]);
+            Systemic.SystemicDomain.MarkClockIndexDirty(State);
             facts.Add(new PartyOrderFact(State.Party.Select(character => character.Name).ToList()));
             return;
         }
@@ -138,6 +140,7 @@ public sealed class PartyMembers(CampaignRunner runner)
         List<Character> reordered = indices.Select(index => State.Party[index - 1]).ToList();
         State.Party.Clear();
         State.Party.AddRange(reordered);
+        Systemic.SystemicDomain.MarkClockIndexDirty(State);
         facts.Add(new PartyOrderFact(State.Party.Select(character => character.Name).ToList()));
     }
     internal void View(int member, List<PlayFact> facts)

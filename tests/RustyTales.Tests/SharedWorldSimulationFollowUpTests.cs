@@ -572,6 +572,313 @@ public sealed class SharedWorldSimulationFollowUpTests
     }
 
     [Fact]
+    public void TimedConditionOwnership_PreservesScaledCalendarOrdinaryTimers_ConsistentSystemicBasis_PartyReorder_AndRunOperations()
+    {
+        // R12015-1..R12015-4:
+        // 1. Under time_scale=60, two ordinary non-emitting conditions applied via run_operations stay on simulation time (no premature expiry at 1s).
+        // 2. Under time_scale=60 after 1s, apply_condition(siren, duration_ms=2000) sets both expiry (62000) and nextEmit (61000) on game time, surviving reload.
+        // 3. Reordering two party members between pulses moves the due work with the character to its new slot (final pulse + single end fact on moved slot).
+        // 4. Named `operations` (`run_operations`) applying `siren` to a party member and tactical monster schedules both in ConditionClockIndex without reload.
+        using TempModules scratch = new();
+        string artDir = Path.Combine(scratch.Root, "tc2-art");
+        Directory.CreateDirectory(artDir);
+        File.WriteAllText(Path.Combine(artDir, "module.json"), """
+            { "format": 1, "id": "tc2-art", "kind": "assets", "version": "1.0.0", "title": "TC2 Art", "requires": [], "provenance": "Test fixture" }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "tc2-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "tc2-rules", "kind": "ruleset", "version": "1.0.0", "title": "TC2 Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "body", "name": "Body", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "explorer", "name": "Explorer", "levels": [ { "xp": 0, "hp": "20" } ] },
+              { "type": "character-creation", "id": "std", "name": "Std", "default": true, "attributes": ["body"], "attribute_roll": "10" },
+              { "type": "stimulus", "id": "ping", "name": "Ping" },
+              { "type": "condition", "id": "dazed", "name": "Dazed" },
+              { "type": "condition", "id": "slowed", "name": "Slowed" },
+              { "type": "condition", "id": "charred", "name": "Charred" },
+              {
+                "type": "condition",
+                "id": "siren",
+                "name": "Siren",
+                "every_ms": 1000,
+                "after_ms": 2000,
+                "emit": [ { "stimulus": "ping", "amount": 2, "to": "adjacent" } ],
+                "on_expire": { "becomes": "charred" }
+              },
+              {
+                "type": "monster",
+                "id": "goblin",
+                "name": "Goblin",
+                "tracks": { "hp": "12" },
+                "actions": [],
+                "xp": 0
+              },
+              { "type": "body", "id": "walker", "name": "Walker", "step_ms": 300 }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "tc2-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "tc2-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "TC2 Camp",
+              "provenance": "Test fixture",
+              "requires": [ { "id": "tc2-rules", "version": ">=1.0.0" }, { "id": "tc2-art", "version": ">=1.0.0" } ],
+              "scripts": { "files": ["scripts/ops.ts"], "state": { "pulses_party0": 0, "pulses_party1": 0, "pulses_goblin": 0 } }
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              {
+                "type": "calendar",
+                "id": "scaled",
+                "time_scale": 60,
+                "months": [ "First" ],
+                "weekdays": [ "One" ],
+                "start": { "year": 1, "month": 1, "day": 1, "hour": 8, "minute": 0 }
+              },
+              {
+                "type": "operations",
+                "id": "apply_dazed",
+                "operations": [ { "op": "apply_condition", "condition": "tc2-rules:dazed", "duration_ms": "2000" } ]
+              },
+              {
+                "type": "operations",
+                "id": "apply_slowed",
+                "operations": [ { "op": "apply_condition", "condition": "tc2-rules:slowed", "duration_ms": "2000" } ]
+              },
+              {
+                "type": "operations",
+                "id": "apply_siren_2s",
+                "operations": [ { "op": "apply_condition", "condition": "tc2-rules:siren", "duration_ms": "2000" } ]
+              },
+              {
+                "type": "operations",
+                "id": "apply_siren_default",
+                "operations": [ { "op": "apply_condition", "condition": "tc2-rules:siren" } ]
+              },
+              {
+                "type": "area",
+                "id": "arena",
+                "name": "Arena",
+                "clock": { "mode": "real_time" },
+                "map": [
+                  "+--+--+--+",
+                  "|        |",
+                  "+  +  +  +",
+                  "|        |",
+                  "+--+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 1], "facing": "east" } },
+                "objects": [
+                  { "id": "sensor", "name": "Sensor", "at": [1, 1], "tags": ["stone"] }
+                ]
+              },
+              {
+                "type": "tactics",
+                "id": "arena_tactics",
+                "area": "arena",
+                "bodies": [
+                  { "id": "party", "body": "tc2-rules:walker", "party": true },
+                  {
+                    "id": "gob",
+                    "body": "tc2-rules:walker",
+                    "name": "Goblin",
+                    "at": [2, 1],
+                    "facing": "west",
+                    "members": [ { "id": "gob", "monster": "tc2-rules:goblin", "name": "Goblin" } ]
+                  }
+                ]
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "id": "hero",
+                  "name": "Hero",
+                  "race": "tc2-rules:human",
+                  "creation": "tc2-rules:std",
+                  "levels": [ { "class": "tc2-rules:explorer", "gain": 20 } ],
+                  "experience": 0,
+                  "attributes": { "body": 10 },
+                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "balances": { "gp": 0 },
+                  "equipment": [],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "npc",
+                "id": "ally",
+                "character": {
+                  "id": "ally",
+                  "name": "Ally",
+                  "race": "tc2-rules:human",
+                  "creation": "tc2-rules:std",
+                  "levels": [ { "class": "tc2-rules:explorer", "gain": 20 } ],
+                  "experience": 0,
+                  "attributes": { "body": 10 },
+                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "balances": { "gp": 0 },
+                  "equipment": [],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "TC2 Camp",
+                "start": { "area": "arena", "entry": "start" },
+                "inventory": { "shared": false, "spaces": 12 },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero", "ally"]
+              }
+            ]
+            """);
+
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "ops.ts"), """
+            command("op-on", (words) => {
+                op({ op: "run_operations", operations: words[1]! as Ids["operations"], creature: words[2]! });
+            });
+            command("sys-siren", (words) => {
+                op({ op: "apply_systemic_condition", target: words[1]!, condition: "tc2-rules:siren" });
+            });
+            on("stimulus.delivered", (ev, state) => {
+                if (ev.target_place !== "object:tc2-camp:arena@sensor") return;
+                if (ev.source_place === "party:0") set("pulses_party0", state.pulses_party0 + 1);
+                if (ev.source_place === "party:1") set("pulses_party1", state.pulses_party1 + 1);
+                if (ev.source_place === "bodymember:tc2-camp:arena@gob:gob") set("pulses_goblin", state.pulses_goblin + 1);
+            });
+            project("diag", (state) => {
+                const p0 = systemic_conditions("party:0").map(c => c.id).join(",");
+                const p1 = systemic_conditions("party:1").map(c => c.id).join(",");
+                const gob = systemic_conditions("bodymember:tc2-camp:arena@gob:gob").map(c => c.id).join(",");
+                return `p=${state.pulses_party0},${state.pulses_party1},${state.pulses_goblin}|p0=${p0}|p1=${p1}|gob=${gob}`;
+            });
+            """);
+
+        using (StringWriter valSw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], valSw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valSw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        Definition dazed = rules.Find(DefinitionTypes.Condition, "tc2-rules:dazed", out _)!;
+        Definition slowed = rules.Find(DefinitionTypes.Condition, "tc2-rules:slowed", out _)!;
+        Definition siren = rules.Find(DefinitionTypes.Condition, "tc2-rules:siren", out _)!;
+        Definition charred = rules.Find(DefinitionTypes.Condition, "tc2-rules:charred", out _)!;
+
+        string Diag(CampaignRunner r) =>
+            string.Join(" ", r.Execute("view tc2-camp:diag", DeterministicRandom.Shared).Select(f => f.Describe()));
+
+        // 1. R12015-1: Two ordinary non-emitting conditions on a scaled calendar stay on simulation time (2000 sim ms, NOT expired at 1s)!
+        {
+            CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+            r.Begin(DeterministicRandom.Shared);
+            r.Execute("op-on tc2-camp:apply_dazed Hero", DeterministicRandom.Shared);
+            r.Execute("op-on tc2-camp:apply_slowed Hero", DeterministicRandom.Shared);
+            Assert.Contains(dazed, r.State.Party[0].Conditions);
+            Assert.Contains(slowed, r.State.Party[0].Conditions);
+
+            r.Execute("wait 1s", DeterministicRandom.Shared);
+            Assert.Contains(dazed, r.State.Party[0].Conditions);
+            Assert.Contains(slowed, r.State.Party[0].Conditions);
+
+            List<PlayFact> at2s = r.Execute("wait 1s", DeterministicRandom.Shared);
+            Assert.DoesNotContain(dazed, r.State.Party[0].Conditions);
+            Assert.DoesNotContain(slowed, r.State.Party[0].Conditions);
+            Assert.Single(at2s.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Dazed");
+            Assert.Single(at2s.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Slowed");
+        }
+
+        // 2. R12015-2: Under time_scale=60 after 1s, apply_condition(siren, duration_ms=2000) puts BOTH expiry (62000) and nextEmit (61000) on game time!
+        {
+            CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 2));
+            r.Begin(DeterministicRandom.Shared);
+            r.Execute("wait 1s", DeterministicRandom.Shared); // ElapsedMs = 1000, Time.GameMs = 60000
+            r.Execute("op-on tc2-camp:apply_siren_2s Hero", DeterministicRandom.Shared);
+            ActiveCondition? ac = r.State.Party[0].ActiveConditions.Find(siren);
+            Assert.NotNull(ac);
+            Assert.Equal(62000L, ac!.Expiry.LongValue);
+            Assert.Equal(61000L, ac.NextEmitGameMs);
+
+            // Reload immediately to rebuild the index, then advance 1s (60000 game ms > 62000): both pulses fire & siren becomes charred!
+            List<ModuleDiagnostic> probs = [];
+            CampaignState loaded = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(r.State, set)), "scaled_siren.json", set, probs)!;
+            Assert.Empty(probs);
+            CampaignRunner r2 = new(rules, loaded);
+            List<PlayFact> afterWait = r2.Execute("wait 1s", DeterministicRandom.Shared);
+            Assert.Contains("p=2,0,0|p0=tc2-rules:charred", Diag(r2), StringComparison.Ordinal);
+            Assert.Single(afterWait.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Siren");
+        }
+
+        // 3. R12015-3: Reordering two party members between pulses keeps the condition queued on the moved character's new slot!
+        {
+            using TempModules scratch2 = new();
+            (_, string parityCampDir) = WriteTimedConditionParityFixture(scratch2);
+            ModuleSet set2 = ModuleLoader.Load(parityCampDir, [scratch2.Root], domains: TalesDomains.Default);
+            RuleSet rules2 = set2.Rules!;
+            Definition camp2 = rules2.OfType(DefinitionTypes.Campaign).Single();
+            Character c1 = CampaignRunner.StartingParty(rules2, camp2)![0];
+            Character c2 = CampaignRunner.StartingParty(rules2, camp2)![0];
+            c2.Id = "ally";
+            c2.Name = "Ally";
+            CampaignRunner r = new(rules2, CampaignRunner.NewState(rules2, camp2, [c1, c2], seed: 3));
+            r.Begin(DeterministicRandom.Shared);
+
+            r.Execute("apply-cond party:0 tc-rules:siren", DeterministicRandom.Shared);
+            r.Execute("wait 1s", DeterministicRandom.Shared); // Pulse #1 at 1000ms from party:0 (Hero)
+
+            // Reorder Hero (slot 1) <-> Ally (slot 2): Hero is now at party:1!
+            r.Execute("reorder 1 2", DeterministicRandom.Shared);
+            Assert.Equal("Ally", r.State.Party[0].Name);
+            Assert.Equal("Hero", r.State.Party[1].Name);
+
+            List<PlayFact> w2 = r.Execute("wait 1s", DeterministicRandom.Shared); // Pulse #2 + expiry at 2000ms on Hero at party:1!
+            Definition charred2 = rules2.Find(DefinitionTypes.Condition, "tc-rules:charred", out _)!;
+            Definition siren2 = rules2.Find(DefinitionTypes.Condition, "tc-rules:siren", out _)!;
+            Assert.Empty(r.State.Party[0].Conditions);
+            Assert.DoesNotContain(siren2, r.State.Party[1].Conditions);
+            Assert.Contains(charred2, r.State.Party[1].Conditions);
+            SceneConditionFact ended = Assert.Single(w2.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Siren");
+            Assert.Equal("Hero", ended.Who);
+            Assert.Equal(2, ended.Member);
+        }
+
+        // 4. R12015-4: Named `operations` (`run_operations`) applying `siren` to BOTH a clean party member AND a tactical monster
+        //    schedules both in ConditionClockIndex immediately (NO reload needed)!
+        {
+            CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 4));
+            r.Begin(DeterministicRandom.Shared);
+            r.Execute("op-on tc2-camp:apply_siren_default Hero", DeterministicRandom.Shared);
+            r.Execute("op-on tc2-camp:apply_siren_default gob", DeterministicRandom.Shared);
+
+            List<PlayFact> w = r.Execute("wait 1s", DeterministicRandom.Shared); // 60000 game ms > 2000ms -> both pulses & expiry on both!
+            Assert.Contains("p=2,0,2|p0=tc2-rules:charred|p1=|gob=tc2-rules:charred", Diag(r), StringComparison.Ordinal);
+            Assert.Single(w.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Siren" && f.Who == "Hero");
+            Assert.Single(w.OfType<RustyTales.Core.Domains.Tactics.MemberConditionEndedFact>(), f => f.Condition == "Siren" && f.Name == "Goblin");
+            Assert.Contains(charred, r.State.Party[0].Conditions);
+        }
+    }
+
+    [Fact]
     public void OffscreenEmissionAndMaterialGuards_EvaluateInOwningArea_IncludingPreviews_WithoutMutatingWorldState()
     {
         using TempModules scratch = new();

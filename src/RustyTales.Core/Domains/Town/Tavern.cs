@@ -91,6 +91,7 @@ public sealed class Tavern(CampaignRunner runner)
 
         Character outgoing = State.Party[memberIndex - 1];
         State.Party.RemoveAt(memberIndex - 1);
+        Systemic.SystemicDomain.MarkClockIndexDirty(State);
         State.Roster.Add(outgoing);
         facts.Add(new RosterFact("removed", outgoing.Name));
         facts.Add(Snapshot()!);
