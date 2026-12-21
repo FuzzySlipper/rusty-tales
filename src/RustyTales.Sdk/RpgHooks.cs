@@ -891,17 +891,17 @@ public static class RpgHooks
         answerMayBeNull: true,
         nullPasses: true);
 
-    /// <summary>Asked at each stage of character creation to adjust budgets, stat/skill math, auto-spend, validation, or UI choice metadata.</summary>
+    /// <summary>Asked at each stage of character creation to adjust budgets, stat/skill math, auto-spend, validation, per-creation context, or UI choice metadata.</summary>
     public static HookPoint<CreationStepQuery, CreationStepAnswer> CreationStep { get; } = new(
         "creation.step",
-        "Asked at each stage of character creation (`traits`, `attributes`, `bonus`, `class`, `skills`, `kits`). Return a JSON object ({ error?, attributes?, traits?, bonus_budget?, bonus_cap?, auto_spend?, pool_budgets?, choices?, equipment?, pack?, spells?, portrait? }) to customize budgets, stat/skill math, auto-spend, validation, or UI choice metadata, or null/undefined for default creation rules.",
+        "Asked at each stage of character creation (`traits`, `attributes`, `bonus`, `class`, `skills`, `kits`). Return a JSON object ({ error?, attributes?, traits?, bonus_budget?, bonus_cap?, auto_spend?, pool_budgets?, stat_bonuses?, ranked_skills?, choices?, context?, maps?, bitsets?, equipment?, pack?, spells?, portrait? }) to customize budgets, stat/skill math, auto-spend, validation, UI choice metadata, or per-creation context (`context` shallow-merges into `draft_json.context`, with `null` values deleting keys, and survives to `creation.finalize`), or null/undefined for default creation rules.",
         [
             new("stage", ExprType.Text, "Creation stage: \"traits\", \"attributes\", \"bonus\", \"class\", \"skills\", or \"kits\"."),
             new("creation", ExprType.Text, "The character-creation definition (module:id).", "character-creation"),
             new("name", ExprType.Text, "Character name."),
             new("race", ExprType.Text, "Selected race (module:id), or \"\"."),
             new("class_id", ExprType.Text, "Selected primary class (module:id), or \"\"."),
-            new("draft_json", ExprType.Text, "JSON serialization of the live character creation draft (traits, attributes, bonus budget/cap/allocations, skill pools, spell picks, kits)."),
+            new("draft_json", ExprType.Text, "JSON serialization of the live character creation draft (traits, attributes, bonus budget/cap/allocations, skill pools, spell picks, kits, accumulated `stage_choices`, per-creation `context`, `maps`, and `bitsets`)."),
         ],
         query =>
         [
@@ -926,7 +926,7 @@ public static class RpgHooks
             new("name", ExprType.Text, "Character name."),
             new("race", ExprType.Text, "Selected race (module:id), or \"\"."),
             new("class_id", ExprType.Text, "Selected primary class (module:id), or \"\"."),
-            new("character_json", ExprType.Text, "Serialized JSON summary of the completed character."),
+            new("character_json", ExprType.Text, "Serialized JSON summary of the completed character, including per-creation `context`, `stage_choices`, `maps`, and `bitsets`."),
         ],
         query =>
         [

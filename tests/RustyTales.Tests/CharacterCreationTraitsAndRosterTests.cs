@@ -1565,4 +1565,179 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Assert.Equal(1m, loadedNestedWand.State["charges"].Number);
         Assert.Contains(satchelContents, c => c.Item.Id == "ration");
     }
+
+    [Fact]
+    public void CreationStageContext_PreservesEarlyRollsInStageOrder_WithoutLeakingAcrossCharacters()
+    {
+        // #12017: An early two-phase creation.step hook rolls a value before TakeLevels (HP roll),
+        // persists it via per-creation `context` (and early `bitsets`/`choices`), reads it in
+        // later steps and `creation.finalize`, does not leak to a second character, and survives save/load.
+        using TempModules scratch = new();
+        string rulesDir = Path.Combine(scratch.Root, "ctx-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "ctx-rules",
+              "kind": "ruleset",
+              "version": "1.0.0",
+              "title": "Creation Context Rules",
+              "requires": [],
+              "provenance": "Test fixture.",
+              "scripts": { "files": ["scripts/creation_ctx.ts"] }
+            }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "defs.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18 },
+              { "type": "attribute", "id": "vit", "name": "Vitality", "min": 3, "max": 18 },
+              { "type": "track", "id": "hp", "name": "HP", "max": "0", "from_levels": true },
+              {
+                "type": "class",
+                "id": "adventurer",
+                "name": "Adventurer",
+                "levels": [
+                  { "xp": 0, "hp": "1d10" }
+                ]
+              },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "method": "array",
+                "attributes": ["str", "vit"],
+                "array": [12, 14]
+              }
+            ]
+            """);
+
+        Directory.CreateDirectory(Path.Combine(rulesDir, "scripts"));
+        File.WriteAllText(Path.Combine(rulesDir, "scripts", "creation_ctx.ts"), """
+            hook("creation.step", {
+                when: (q) => q.stage === "class" || q.stage === "skills",
+                run: (q) => {
+                    const draft = JSON.parse(q.draft_json) as {
+                        context?: Record<string, unknown>;
+                        stage_choices?: Record<string, unknown>;
+                        bitsets?: Record<string, number[]>;
+                    };
+                    if (q.stage === "class") {
+                        if (q.name === "EarlyRoller") {
+                            const ageDays = roll(1000) - 1 + 6570;
+                            return JSON.stringify({
+                                choices: { rolled_early: true },
+                                context: { age_days: ageDays, transient: "drop-me" },
+                                bitsets: { marks: [3, 9] },
+                            });
+                        }
+                        // Second character must see a clean empty context & stage_choices.
+                        return JSON.stringify({
+                            context: {
+                                saw_prior_age: draft.context && "age_days" in draft.context ? 1 : 0,
+                                saw_prior_choice: draft.stage_choices && "class" in draft.stage_choices ? 1 : 0,
+                            },
+                        });
+                    }
+                    if (q.stage === "skills") {
+                        const ctx = draft.context ?? {};
+                        const hasMarks = Array.isArray(draft.bitsets?.marks) && draft.bitsets!.marks.indexOf(3) >= 0;
+                        return JSON.stringify({
+                            context: {
+                                transient: null,
+                                saw_age_in_skills: typeof ctx["age_days"] === "number" ? 1 : 0,
+                                saw_choice_in_skills: draft.stage_choices && "class" in draft.stage_choices ? 1 : 0,
+                                saw_marks_in_skills: hasMarks ? 1 : 0,
+                            },
+                        });
+                    }
+                    return "{}";
+                },
+            });
+
+            hook("creation.finalize", (q) => {
+                const summary = JSON.parse(q.character_json) as {
+                    context?: Record<string, unknown>;
+                    stage_choices?: Record<string, unknown>;
+                    bitsets?: Record<string, number[]>;
+                };
+                const ctx = summary.context ?? {};
+                const rawMap: Record<string, number> = {
+                    has_transient: "transient" in ctx ? 1 : 0,
+                    saw_age_in_skills: typeof ctx["saw_age_in_skills"] === "number" ? (ctx["saw_age_in_skills"] as number) : 0,
+                    saw_choice_in_skills: typeof ctx["saw_choice_in_skills"] === "number" ? (ctx["saw_choice_in_skills"] as number) : 0,
+                    saw_marks_in_skills: typeof ctx["saw_marks_in_skills"] === "number" ? (ctx["saw_marks_in_skills"] as number) : 0,
+                    saw_class_choice_in_finalize: summary.stage_choices && "class" in summary.stage_choices ? 1 : 0,
+                    saw_prior_age: typeof ctx["saw_prior_age"] === "number" ? (ctx["saw_prior_age"] as number) : 0,
+                    saw_prior_choice: typeof ctx["saw_prior_choice"] === "number" ? (ctx["saw_prior_choice"] as number) : 0,
+                };
+                if (typeof ctx["age_days"] === "number") {
+                    rawMap["age_days"] = ctx["age_days"] as number;
+                }
+                return JSON.stringify({
+                    maps: { raw: rawMap },
+                });
+            });
+            """);
+
+        using (StringWriter valSw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", rulesDir, "--json"], valSw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valSw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(rulesDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+
+        // Expected RNG sequence for seed 777:
+        // 1st roll: creation.step("class") calls roll(1000) -> age_days = r1 - 1 + 6570
+        // 2nd roll: TakeLevels calls roll(1, 10) -> starting HP = r2
+        DiceRoller expectedDice = new(DeterministicRandom.Shared, 777UL, "ctx-order");
+        decimal expectedAgeDays = expectedDice.Roll(1, 1000) - 1m + 6570m;
+        decimal expectedHp = expectedDice.Roll(1, 10);
+
+        List<ModuleDiagnostic> probs = [];
+        Character first = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("EarlyRoller", "adventurer", null),
+            new DiceRoller(DeterministicRandom.Shared, 777UL, "ctx-order"),
+            probs)!;
+        Assert.Empty(probs);
+        Assert.NotNull(first);
+
+        // Verify strict RNG stage order (early age roll BEFORE HP roll):
+        Assert.Equal(expectedAgeDays, first.Maps["raw"]["age_days"]);
+        Assert.Equal(expectedHp, first.Tracks["hp"].Max);
+        Assert.Equal(expectedHp, first.Tracks["hp"].Current);
+        Assert.Equal(0m, first.Maps["raw"]["has_transient"]);
+        Assert.Equal(1m, first.Maps["raw"]["saw_age_in_skills"]);
+        Assert.Equal(1m, first.Maps["raw"]["saw_choice_in_skills"]);
+        Assert.Equal(1m, first.Maps["raw"]["saw_marks_in_skills"]);
+        Assert.Equal(1m, first.Maps["raw"]["saw_class_choice_in_finalize"]);
+        Assert.Equal([3, 9], first.Bitsets["marks"].ToArray());
+
+        // Second character from the same RuleSet must receive clean per-creation context & stage_choices:
+        Character second = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("CleanSlate", "adventurer", null),
+            new DiceRoller(DeterministicRandom.Shared, 888UL, "ctx-order"),
+            probs)!;
+        Assert.Empty(probs);
+        Assert.NotNull(second);
+        Assert.False(second.Maps["raw"].ContainsKey("age_days"));
+        Assert.Equal(0m, second.Maps["raw"]["saw_prior_age"]);
+        Assert.Equal(0m, second.Maps["raw"]["saw_prior_choice"]);
+        Assert.Equal(0m, second.Maps["raw"]["saw_age_in_skills"]);
+        Assert.Equal(0m, second.Maps["raw"]["saw_marks_in_skills"]);
+        Assert.False(second.Bitsets.ContainsKey("marks"));
+
+        // Save/load round-trip preserves maps and bitsets:
+        string savedCharPath = Path.Combine(scratch.Root, "early_roller.json");
+        File.WriteAllText(savedCharPath, CharacterFile.ToJson(first));
+        Character reloaded = CharacterFile.Read(savedCharPath, set, probs)!;
+        Assert.Empty(probs);
+        Assert.Equal(expectedAgeDays, reloaded.Maps["raw"]["age_days"]);
+        Assert.Equal([3, 9], reloaded.Bitsets["marks"].ToArray());
+    }
 }

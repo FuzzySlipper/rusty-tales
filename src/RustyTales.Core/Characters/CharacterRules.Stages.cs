@@ -14,6 +14,19 @@ namespace RustyTales.Core.Characters;
 
 public static partial class CharacterRules
 {
+    private sealed class CreationHookState
+    {
+        public Dictionary<string, JsonNode?> StageChoices { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, JsonNode?> Context { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, SortedDictionary<string, decimal>> PendingMaps { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, SortedSet<int>> PendingBitsets { get; } = new(StringComparer.Ordinal);
+
+        public bool FlushedToCharacter { get; set; }
+    }
+
     private sealed record CreationStepDirective(
         string? Error = null,
         Dictionary<string, decimal>? Attributes = null,
@@ -51,7 +64,7 @@ public static partial class CharacterRules
         Dictionary<string, decimal> traitStatModifiers,
         HashSet<string> traitTags,
         DomainContext? hookContext,
-        Dictionary<string, JsonNode?> stageChoices,
+        CreationHookState hookState,
         List<ModuleDiagnostic> problems)
     {
         if (request.Traits is not null)
@@ -68,7 +81,7 @@ public static partial class CharacterRules
         if (!RunCreationStepHook(
             rules, hookContext, "traits", creation, request.Name, race, characterClass,
             resolvedTraits, scores, null, null, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, request.EquipmentPicks, null,
-            stageChoices, out CreationStepDirective? directive, problems))
+            hookState, out CreationStepDirective? directive, problems))
         {
             return false;
         }
@@ -202,7 +215,7 @@ public static partial class CharacterRules
         Dictionary<string, string> resolvedTraits,
         Evaluator evaluator,
         DomainContext? hookContext,
-        Dictionary<string, JsonNode?> stageChoices,
+        CreationHookState hookState,
         out decimal? resolvedBudget,
         out int? resolvedCap,
         List<ModuleDiagnostic> problems)
@@ -234,7 +247,7 @@ public static partial class CharacterRules
         if (!RunCreationStepHook(
             rules, hookContext, "bonus", creation, request.Name, race, classes.FirstOrDefault(),
             resolvedTraits, scores, bonusBudget, bonusCap, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, request.EquipmentPicks, null,
-            stageChoices, out CreationStepDirective? directive, problems))
+            hookState, out CreationStepDirective? directive, problems))
         {
             return false;
         }
@@ -425,7 +438,7 @@ public static partial class CharacterRules
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, decimal>>? allocations,
         Evaluator evaluator,
         DomainContext? hookContext,
-        Dictionary<string, JsonNode?> stageChoices,
+        CreationHookState hookState,
         Dictionary<string, decimal> observedPoolBudgets,
         List<ModuleDiagnostic> problems)
     {
@@ -521,7 +534,7 @@ public static partial class CharacterRules
         if (!RunCreationStepHook(
             rules, hookContext, "skills", creation, character.Name, character.Race, classes.FirstOrDefault(),
             character.Traits, character.Attributes, null, null, null, budgetMap, allocations, null, null, character,
-            stageChoices, out CreationStepDirective? directive, problems))
+            hookState, out CreationStepDirective? directive, problems))
         {
             return false;
         }
@@ -775,7 +788,7 @@ public static partial class CharacterRules
         IReadOnlyList<string>? equipmentPicks,
         string? explicitPortrait,
         DomainContext? hookContext,
-        Dictionary<string, JsonNode?> stageChoices,
+        CreationHookState hookState,
         out bool kitGrantedEquipment,
         List<ModuleDiagnostic> problems)
     {
@@ -886,7 +899,7 @@ public static partial class CharacterRules
         if (!RunCreationStepHook(
             rules, hookContext, "kits", creation, character.Name, character.Race, classes.FirstOrDefault(),
             character.Traits, character.Attributes, null, null, null, null, null, spellPicks, equipmentPicks, character,
-            stageChoices, out CreationStepDirective? directive, problems))
+            hookState, out CreationStepDirective? directive, problems))
         {
             return false;
         }
@@ -1019,7 +1032,7 @@ public static partial class CharacterRules
         IReadOnlyList<string>? spellPicks,
         IReadOnlyList<string>? equipmentPicks,
         Character? character,
-        Dictionary<string, JsonNode?> stageChoices,
+        CreationHookState hookState,
         out CreationStepDirective? directive,
         List<ModuleDiagnostic> problems)
     {
@@ -1028,6 +1041,11 @@ public static partial class CharacterRules
         {
             return true;
         }
+
+        IReadOnlyDictionary<string, SortedDictionary<string, decimal>> currentMaps =
+            hookState.FlushedToCharacter && character is not null ? character.Maps : hookState.PendingMaps;
+        IReadOnlyDictionary<string, SortedSet<int>> currentBitsets =
+            hookState.FlushedToCharacter && character is not null ? character.Bitsets : hookState.PendingBitsets;
 
         JsonObject draft = new()
         {
@@ -1044,6 +1062,10 @@ public static partial class CharacterRules
             ["pack"] = character is not null ? new JsonArray(character.Pack.Copies.Select(c => (JsonNode)c.Item.QualifiedId).ToArray()) : new JsonArray(),
             ["spells"] = character is not null ? new JsonArray(character.Spells.Select(s => (JsonNode)s.QualifiedId).ToArray()) : new JsonArray(),
             ["portrait"] = character?.Portrait?.QualifiedId,
+            ["context"] = CloneNodeDictToJson(hookState.Context),
+            ["stage_choices"] = CloneNodeDictToJson(hookState.StageChoices),
+            ["maps"] = MapsToJson(currentMaps),
+            ["bitsets"] = BitsetsToJson(currentBitsets),
         };
 
         CreationStepQuery query = new(
@@ -1088,12 +1110,44 @@ public static partial class CharacterRules
                 : null;
             if (parsedChoices is not null)
             {
-                stageChoices[stage] = parsedChoices;
+                hookState.StageChoices[stage] = parsedChoices;
             }
 
             if (root.TryGetProperty("error", out JsonElement errEl) && errEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(errEl.GetString()))
             {
                 problems.Add(new ModuleDiagnostic("character.creation-hook", errEl.GetString()!));
+                return false;
+            }
+
+            if (root.TryGetProperty("context", out JsonElement ctxEl) && ctxEl.ValueKind != JsonValueKind.Null)
+            {
+                if (ctxEl.ValueKind != JsonValueKind.Object)
+                {
+                    problems.Add(new ModuleDiagnostic("character.creation-hook", $"creation.step ('{stage}') 'context' must be a JSON object."));
+                    return false;
+                }
+
+                foreach (JsonProperty prop in ctxEl.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind == JsonValueKind.Null)
+                    {
+                        hookState.Context.Remove(prop.Name);
+                    }
+                    else
+                    {
+                        hookState.Context[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
+                    }
+                }
+            }
+
+            Dictionary<string, SortedDictionary<string, decimal>> targetMaps =
+                hookState.FlushedToCharacter && character is not null ? character.Maps : hookState.PendingMaps;
+            Dictionary<string, SortedSet<int>> targetBitsets =
+                hookState.FlushedToCharacter && character is not null ? character.Bitsets : hookState.PendingBitsets;
+
+            if (!MergeMapsProperty(root, targetMaps, "character.creation-hook", $"creation.step ('{stage}')", problems)
+                || !MergeBitsetsProperty(root, targetBitsets, "character.creation-hook", $"creation.step ('{stage}')", problems))
+            {
                 return false;
             }
 
@@ -1121,11 +1175,47 @@ public static partial class CharacterRules
         }
     }
 
+    private static void FlushPendingMapsAndBitsets(CreationHookState hookState, Character character)
+    {
+        foreach ((string mapName, SortedDictionary<string, decimal> entries) in hookState.PendingMaps)
+        {
+            if (!character.Maps.TryGetValue(mapName, out SortedDictionary<string, decimal>? target))
+            {
+                target = new SortedDictionary<string, decimal>(StringComparer.Ordinal);
+                character.Maps[mapName] = target;
+            }
+
+            foreach ((string key, decimal val) in entries)
+            {
+                target[key] = val;
+            }
+        }
+
+        foreach ((string bitsetName, SortedSet<int> bits) in hookState.PendingBitsets)
+        {
+            if (!character.Bitsets.TryGetValue(bitsetName, out SortedSet<int>? target))
+            {
+                target = [];
+                character.Bitsets[bitsetName] = target;
+            }
+
+            foreach (int bit in bits)
+            {
+                target.Add(bit);
+            }
+        }
+
+        hookState.PendingMaps.Clear();
+        hookState.PendingBitsets.Clear();
+        hookState.FlushedToCharacter = true;
+    }
+
     private static bool RunCreationFinalizeHook(
         RuleSet rules,
         Definition creation,
         Character character,
         DomainContext? hookContext,
+        CreationHookState hookState,
         List<ModuleDiagnostic> problems)
     {
         if (hookContext is null)
@@ -1148,6 +1238,10 @@ public static partial class CharacterRules
             ["equipment"] = new JsonArray(character.Equipment.Copies.Select(c => (JsonNode)c.Item.QualifiedId).ToArray()),
             ["pack"] = new JsonArray(character.Pack.Copies.Select(c => (JsonNode)c.Item.QualifiedId).ToArray()),
             ["portrait"] = character.Portrait?.QualifiedId,
+            ["context"] = CloneNodeDictToJson(hookState.Context),
+            ["stage_choices"] = CloneNodeDictToJson(hookState.StageChoices),
+            ["maps"] = MapsToJson(character.Maps),
+            ["bitsets"] = BitsetsToJson(character.Bitsets),
         };
 
         CreationFinalizeQuery query = new(
@@ -1249,54 +1343,10 @@ public static partial class CharacterRules
                 root.TryGetProperty("portrait", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null,
                 problems);
 
-            if (root.TryGetProperty("maps", out JsonElement mapsEl) && mapsEl.ValueKind == JsonValueKind.Object)
+            if (!MergeMapsProperty(root, character.Maps, "character.creation-finalize", "creation.finalize", problems)
+                || !MergeBitsetsProperty(root, character.Bitsets, "character.creation-finalize", "creation.finalize", problems))
             {
-                foreach (JsonProperty mapProp in mapsEl.EnumerateObject())
-                {
-                    if (mapProp.Value.ValueKind != JsonValueKind.Object)
-                    {
-                        continue;
-                    }
-
-                    if (!character.Maps.TryGetValue(mapProp.Name, out SortedDictionary<string, decimal>? map))
-                    {
-                        map = new SortedDictionary<string, decimal>(StringComparer.Ordinal);
-                        character.Maps[mapProp.Name] = map;
-                    }
-
-                    foreach (JsonProperty entry in mapProp.Value.EnumerateObject())
-                    {
-                        if (entry.Value.TryGetDecimal(out decimal val))
-                        {
-                            map[entry.Name] = val;
-                        }
-                    }
-                }
-            }
-
-            if (root.TryGetProperty("bitsets", out JsonElement bitsEl) && bitsEl.ValueKind == JsonValueKind.Object)
-            {
-                foreach (JsonProperty bitProp in bitsEl.EnumerateObject())
-                {
-                    if (bitProp.Value.ValueKind != JsonValueKind.Array)
-                    {
-                        continue;
-                    }
-
-                    if (!character.Bitsets.TryGetValue(bitProp.Name, out SortedSet<int>? set))
-                    {
-                        set = [];
-                        character.Bitsets[bitProp.Name] = set;
-                    }
-
-                    foreach (JsonElement idxEl in bitProp.Value.EnumerateArray())
-                    {
-                        if (idxEl.TryGetInt32(out int bit) && bit >= 0)
-                        {
-                            set.Add(bit);
-                        }
-                    }
-                }
+                return false;
             }
 
             return problems.Count == 0;
@@ -1448,6 +1498,125 @@ public static partial class CharacterRules
         }
 
         return creature;
+    }
+
+    private static JsonObject CloneNodeDictToJson(IReadOnlyDictionary<string, JsonNode?> dict)
+    {
+        JsonObject obj = [];
+        foreach ((string k, JsonNode? v) in dict.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            obj[k] = v?.DeepClone();
+        }
+
+        return obj;
+    }
+
+    private static JsonObject MapsToJson(IReadOnlyDictionary<string, SortedDictionary<string, decimal>> maps)
+    {
+        JsonObject obj = [];
+        foreach ((string mapName, SortedDictionary<string, decimal> entries) in maps.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            obj[mapName] = DecDictToJson(entries);
+        }
+
+        return obj;
+    }
+
+    private static JsonObject BitsetsToJson(IReadOnlyDictionary<string, SortedSet<int>> bitsets)
+    {
+        JsonObject obj = [];
+        foreach ((string bitsetName, SortedSet<int> bits) in bitsets.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            obj[bitsetName] = new JsonArray(bits.Select(b => (JsonNode)b).ToArray());
+        }
+
+        return obj;
+    }
+
+    private static bool MergeMapsProperty(
+        JsonElement root,
+        Dictionary<string, SortedDictionary<string, decimal>> destination,
+        string ruleCode,
+        string hookLabel,
+        List<ModuleDiagnostic> problems)
+    {
+        if (!root.TryGetProperty("maps", out JsonElement mapsEl) || mapsEl.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (mapsEl.ValueKind != JsonValueKind.Object)
+        {
+            problems.Add(new ModuleDiagnostic(ruleCode, $"{hookLabel} 'maps' must be a JSON object."));
+            return false;
+        }
+
+        foreach (JsonProperty mapProp in mapsEl.EnumerateObject())
+        {
+            if (mapProp.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            if (!destination.TryGetValue(mapProp.Name, out SortedDictionary<string, decimal>? map))
+            {
+                map = new SortedDictionary<string, decimal>(StringComparer.Ordinal);
+                destination[mapProp.Name] = map;
+            }
+
+            foreach (JsonProperty entry in mapProp.Value.EnumerateObject())
+            {
+                if (entry.Value.TryGetDecimal(out decimal val))
+                {
+                    map[entry.Name] = val;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static bool MergeBitsetsProperty(
+        JsonElement root,
+        Dictionary<string, SortedSet<int>> destination,
+        string ruleCode,
+        string hookLabel,
+        List<ModuleDiagnostic> problems)
+    {
+        if (!root.TryGetProperty("bitsets", out JsonElement bitsEl) || bitsEl.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (bitsEl.ValueKind != JsonValueKind.Object)
+        {
+            problems.Add(new ModuleDiagnostic(ruleCode, $"{hookLabel} 'bitsets' must be a JSON object."));
+            return false;
+        }
+
+        foreach (JsonProperty bitProp in bitsEl.EnumerateObject())
+        {
+            if (bitProp.Value.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            if (!destination.TryGetValue(bitProp.Name, out SortedSet<int>? set))
+            {
+                set = [];
+                destination[bitProp.Name] = set;
+            }
+
+            foreach (JsonElement idxEl in bitProp.Value.EnumerateArray())
+            {
+                if (idxEl.TryGetInt32(out int bit) && bit >= 0)
+                {
+                    set.Add(bit);
+                }
+            }
+        }
+
+        return true;
     }
 
     private static JsonObject DictToJson(IReadOnlyDictionary<string, string> dict)
