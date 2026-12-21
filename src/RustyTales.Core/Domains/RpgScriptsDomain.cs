@@ -423,6 +423,8 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.HookPoint(RpgHooks.LootCurrencyMultiplier);
         domain.HookPoint(RpgHooks.ProgressionXpMultiplier);
         domain.HookPoint(RpgHooks.ProgressionXpDistribute);
+        domain.EventPoint(RpgHooks.AdvancementBeforeLevelUp);
+        domain.HookPoint(RpgHooks.AdvancementLevelHp);
         domain.EventPoint(RpgHooks.AdvancementLevelUp);
         domain.HookPoint(RpgHooks.AdvancementClassChangeCheck);
         domain.EventPoint(RpgHooks.AdvancementClassChanged);

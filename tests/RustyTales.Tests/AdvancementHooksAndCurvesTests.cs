@@ -838,4 +838,316 @@ public sealed class AdvancementHooksAndCurvesTests
         });
         """);
     }
+
+    [Fact]
+    public void PreLevelHookAndLevelHpHook_PreserveStatBeforeHpRngOrderAndSaveLoad()
+    {
+        using TempModules scratch = new();
+        string rulesDir = Path.Combine(scratch.Root, "prelvl-rules");
+        string campEngineHpDir = Path.Combine(scratch.Root, "prelvl-engine-hp");
+        string campScriptHpDir = Path.Combine(scratch.Root, "prelvl-script-hp");
+        Directory.CreateDirectory(rulesDir);
+        Directory.CreateDirectory(Path.Combine(campEngineHpDir, "scripts"));
+        Directory.CreateDirectory(Path.Combine(campScriptHpDir, "scripts"));
+
+        scratch.Manifest("tiny-art", """
+            { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "prelvl-rules",
+          "kind": "ruleset",
+          "version": "1.0.0",
+          "title": "Pre-Level Rules",
+          "requires": [],
+          "provenance": "Test."
+        }
+        """);
+        File.WriteAllText(Path.Combine(rulesDir, "defs.json"), """
+        [
+          { "type": "attribute", "id": "vit", "name": "Vitality", "min": 1, "max": 30, "default": 10 },
+          { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true, "min": 0 },
+          { "type": "track", "id": "stamina", "name": "Stamina", "min": 0, "max": "self.vit * 2" },
+          { "type": "currency", "id": "gold", "name": "Gold" },
+          { "type": "race", "id": "human", "name": "Human" },
+          {
+            "type": "character-creation",
+            "id": "standard",
+            "name": "Standard",
+            "method": "array",
+            "attributes": ["vit"],
+            "array": [10]
+          },
+          {
+            "type": "advancement",
+            "id": "standard",
+            "name": "Standard",
+            "kind": "experience",
+            "experience": "class",
+            "defer_level_up": true
+          },
+          {
+            "type": "class",
+            "id": "fighter",
+            "name": "Fighter",
+            "levels": [
+              { "xp": 0, "hp": "10" },
+              { "xp": 100, "hp": "1d8 + (self.vit - 10)" },
+              { "xp": 300, "hp": "1d8 + (self.vit - 10)" }
+            ]
+          },
+          {
+            "type": "class",
+            "id": "warden",
+            "name": "Warden",
+            "levels": [
+              { "xp": 0, "hp": "10" },
+              { "xp": 100, "hp": "1d100" },
+              { "xp": 300, "hp": "1d100" }
+            ]
+          }
+        ]
+        """);
+
+        // Campaign A: `advancement.before_level_up` rolls random VIT gain BEFORE class `1d8 + (self.vit - 10)` runs.
+        File.WriteAllText(Path.Combine(campEngineHpDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "prelvl-engine-hp",
+          "kind": "campaign",
+          "version": "1.0.0",
+          "title": "Pre-Level Engine HP",
+          "provenance": "Test.",
+          "requires": [
+            { "id": "prelvl-rules", "version": ">=1.0.0" },
+            { "id": "tiny-art", "version": ">=0.1.0" }
+          ],
+          "scripts": {
+            "files": ["scripts/prelvl.ts"],
+            "state": {
+              "trace": ""
+            }
+          }
+        }
+        """);
+        File.WriteAllText(Path.Combine(campEngineHpDir, "defs.json"), """
+        [
+          {
+            "type": "campaign",
+            "id": "main",
+            "name": "Pre-Level Engine HP",
+            "start": { "area": "hall", "entry": "start" },
+            "party": { "min": 1, "max": 6 },
+            "starting_party": ["hero"]
+          },
+          {
+            "type": "npc",
+            "id": "hero",
+            "character": {
+              "id": "hero",
+              "name": "Hero",
+              "race": "prelvl-rules:human",
+              "creation": "prelvl-rules:standard",
+              "levels": [{ "class": "prelvl-rules:fighter", "gain": 10 }],
+              "experience": 150,
+              "attributes": { "vit": 10 },
+              "tracks": { "hp": { "current": 10, "max": 10 }, "stamina": { "current": 20 } },
+              "balances": { "gold": 0 },
+              "equipment": [],
+              "conditions": []
+            }
+          },
+          {
+            "type": "area",
+            "id": "hall",
+            "name": "Hall",
+            "map": ["+--+", "|  |", "+--+"],
+            "entries": { "start": { "at": [0, 0], "facing": "north" } }
+          }
+        ]
+        """);
+        File.WriteAllText(Path.Combine(campEngineHpDir, "scripts", "prelvl.ts"), """
+        on("advancement.before_level_up", (e, s) => {
+          const vitGain = roll(4);
+          op({ op: "apply", creature: e.character_id, do: { op: "alter_stat", stat: "vit", amount: String(vitGain) } });
+          const next = `before:${e.level}->${e.next_level}:vit+${vitGain}`;
+          set("trace", s.trace.length === 0 ? next : `${s.trace}|${next}`);
+        });
+
+        on("advancement.level_up", (e, s) => {
+          const next = `after:${e.level}:hp+${e.hp_gain}`;
+          set("trace", s.trace.length === 0 ? next : `${s.trace}|${next}`);
+        });
+
+        command("show-trace", (_args, s) => {
+          say(s.trace);
+        });
+        """);
+
+        // Campaign B: `advancement.before_level_up` rolls VIT + `advancement.level_hp` owns the HP roll (skipping class `1d100`).
+        File.WriteAllText(Path.Combine(campScriptHpDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "prelvl-script-hp",
+          "kind": "campaign",
+          "version": "1.0.0",
+          "title": "Pre-Level Script HP",
+          "provenance": "Test.",
+          "requires": [
+            { "id": "prelvl-rules", "version": ">=1.0.0" },
+            { "id": "tiny-art", "version": ">=0.1.0" }
+          ],
+          "scripts": {
+            "files": ["scripts/scripthp.ts"],
+            "state": {
+              "trace": ""
+            }
+          }
+        }
+        """);
+        File.WriteAllText(Path.Combine(campScriptHpDir, "defs.json"), """
+        [
+          {
+            "type": "campaign",
+            "id": "main",
+            "name": "Pre-Level Script HP",
+            "start": { "area": "hall", "entry": "start" },
+            "party": { "min": 1, "max": 6 },
+            "starting_party": ["warden_hero"]
+          },
+          {
+            "type": "npc",
+            "id": "warden_hero",
+            "character": {
+              "id": "warden_hero",
+              "name": "Warden",
+              "race": "prelvl-rules:human",
+              "creation": "prelvl-rules:standard",
+              "levels": [{ "class": "prelvl-rules:warden", "gain": 10 }],
+              "experience": 150,
+              "attributes": { "vit": 10 },
+              "tracks": { "hp": { "current": 10, "max": 10 }, "stamina": { "current": 20 } },
+              "balances": { "gold": 0 },
+              "equipment": [],
+              "conditions": []
+            }
+          },
+          {
+            "type": "area",
+            "id": "hall",
+            "name": "Hall",
+            "map": ["+--+", "|  |", "+--+"],
+            "entries": { "start": { "at": [0, 0], "facing": "north" } }
+          }
+        ]
+        """);
+        File.WriteAllText(Path.Combine(campScriptHpDir, "scripts", "scripthp.ts"), """
+        on("advancement.before_level_up", (e, s) => {
+          const vitGain = roll(4);
+          op({ op: "apply", creature: e.character_id, do: { op: "alter_stat", stat: "vit", amount: String(vitGain) } });
+          set("trace", `before:${e.level}->${e.next_level}:vit+${vitGain}`);
+        });
+
+        hook("advancement.level_hp", {
+          when: () => true,
+          run: (q, s) => {
+            const hpDie = roll(8);
+            const vit = Number(expr("self.vit", q.character_id));
+            const kept = hpDie + (vit - 10);
+            set("trace", `${s.trace}|hp_hook:${q.level}:die=${hpDie}:vit=${vit}:kept=${kept}`);
+            return JSON.stringify({ kept });
+          }
+        });
+
+        on("advancement.level_up", (e, s) => {
+          set("trace", `${s.trace}|after:${e.level}:hp+${e.hp_gain}`);
+        });
+
+        command("show-trace", (_args, s) => {
+          say(s.trace);
+        });
+        """);
+
+        foreach (string dir in new[] { rulesDir, campEngineHpDir, campScriptHpDir })
+        {
+            using StringWriter sw = new();
+            Assert.True(TalesCli.Run(["module", "validate", dir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        // Verify generated tales.d.ts and `tales schema scripts` document both new seams.
+        string dts = File.ReadAllText(Path.Combine(campScriptHpDir, "scripts", "out", "tales.d.ts"));
+        Assert.Contains("\"advancement.before_level_up\"", dts, StringComparison.Ordinal);
+        Assert.Contains("\"advancement.level_hp\"", dts, StringComparison.Ordinal);
+
+        using (StringWriter schemaSw = new())
+        {
+            Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "scripts"], schemaSw, RepoRoot, TalesDomains.Default));
+            string schemaTxt = schemaSw.ToString();
+            Assert.Contains("advancement.before_level_up", schemaTxt, StringComparison.Ordinal);
+            Assert.Contains("advancement.level_hp", schemaTxt, StringComparison.Ordinal);
+        }
+
+        // Compute the exact expected RNG sequence (1d4 for VIT FIRST, then 1d8 for HP SECOND) for seed 77:
+        const ulong seed = 77;
+        using ITalesRandomStream expectedStream = DeterministicRandom.Shared.CreateScoped(seed, "tales.play.1");
+        DiceRoller expectedDice = new(DeterministicRandom.Shared, expectedStream);
+        long expectedVitGain = expectedDice.Roll(1, 4);
+        long expectedHpDie = expectedDice.Roll(1, 8);
+        long expectedVit = 10 + expectedVitGain;
+        long expectedHpGain = expectedHpDie + (expectedVit - 10);
+        long expectedFinalHp = 10 + expectedHpGain;
+        long expectedFinalStamina = expectedVit * 2;
+
+        // 1) Verify Mode A: before_level_up rolls 1d4 VIT gain, then engine evaluates class `1d8 + (vit - 10)` using updated VIT!
+        ModuleSet engineSet = ModuleLoader.Load(campEngineHpDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(engineSet.IsValid, string.Join(Environment.NewLine, engineSet.Diagnostics));
+        RuleSet engineRules = engineSet.Rules!;
+        Definition engineCamp = engineRules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner engineRunner = new(engineRules, CampaignRunner.NewState(engineRules, engineCamp, CampaignRunner.StartingParty(engineRules, engineCamp)!, seed: seed));
+        engineRunner.Begin(DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> engineLevelFacts = engineRunner.Execute("level 1", DeterministicRandom.Shared);
+        Assert.DoesNotContain(engineLevelFacts, f => f is RefusedFact || f.Kind == "script_failed");
+
+        Character heroA = engineRunner.State.Party[0];
+        Assert.Equal(2, heroA.Level);
+        Assert.Equal(expectedVit, heroA.Attributes["vit"]);
+        Assert.Equal(expectedFinalHp, heroA.Tracks["hp"].Max);
+        Assert.Equal(expectedFinalHp, heroA.Tracks["hp"].Current);
+        Assert.Equal(expectedFinalStamina, heroA.Tracks["stamina"].Current);
+        string traceA = string.Join("", engineRunner.Execute("show-trace", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Equal($"before:1->2:vit+{expectedVitGain}|after:2:hp+{expectedHpGain}", traceA);
+
+        // 2) Verify Mode B: before_level_up + advancement.level_hp owns HP roll completely (no 1d100 rolled), exact RNG parity + save/load!
+        ModuleSet scriptSet = ModuleLoader.Load(campScriptHpDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(scriptSet.IsValid, string.Join(Environment.NewLine, scriptSet.Diagnostics));
+        RuleSet scriptRules = scriptSet.Rules!;
+        Definition scriptCamp = scriptRules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner scriptRunner = new(scriptRules, CampaignRunner.NewState(scriptRules, scriptCamp, CampaignRunner.StartingParty(scriptRules, scriptCamp)!, seed: seed));
+        scriptRunner.Begin(DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> scriptLevelFacts = scriptRunner.Execute("level 1", DeterministicRandom.Shared);
+        Assert.DoesNotContain(scriptLevelFacts, f => f is RefusedFact || f.Kind == "script_failed");
+
+        Character heroB = scriptRunner.State.Party[0];
+        Assert.Equal(2, heroB.Level);
+        Assert.Equal(expectedVit, heroB.Attributes["vit"]);
+        Assert.Equal(expectedFinalHp, heroB.Tracks["hp"].Max);
+        Assert.Equal(expectedFinalHp, heroB.Tracks["hp"].Current);
+        Assert.Equal(expectedFinalStamina, heroB.Tracks["stamina"].Current);
+        string traceB = string.Join("", scriptRunner.Execute("show-trace", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Equal($"before:1->2:vit+{expectedVitGain}|hp_hook:2:die={expectedHpDie}:vit={expectedVit}:kept={expectedHpGain}|after:2:hp+{expectedHpGain}", traceB);
+
+        // Save/load round-trip preserves exact level, VIT, HP, and Stamina.
+        string savedJson = SaveFile.ToJson(scriptRunner.State, scriptSet);
+        List<ModuleDiagnostic> loadProblems = [];
+        CampaignState? reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "prelvl-save.json", scriptSet, loadProblems);
+        Assert.NotNull(reloaded);
+        Assert.Empty(loadProblems);
+        Character reloadedHero = reloaded!.Party[0];
+        Assert.Equal(2, reloadedHero.Level);
+        Assert.Equal(expectedVit, reloadedHero.Attributes["vit"]);
+        Assert.Equal(expectedFinalHp, reloadedHero.Tracks["hp"].Max);
+        Assert.Equal(expectedFinalHp, reloadedHero.Tracks["hp"].Current);
+        Assert.Equal(expectedFinalStamina, reloadedHero.Tracks["stamina"].Current);
+    }
 }

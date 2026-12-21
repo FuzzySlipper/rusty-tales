@@ -277,7 +277,14 @@ public sealed class Advancement(CampaignRunner runner)
                 List<LevelGain> gains = CampaignRunner.Located(
                     owner,
                     path,
-                    () => CharacterRules.Award(Rules, character, memberShare, dice, gain => RaiseLevelUp(character, memberNumber, gain, trained: false, dice, facts)));
+                    () => CharacterRules.Award(
+                        Rules,
+                        character,
+                        memberShare,
+                        dice,
+                        onLevelGained: gain => RaiseLevelUp(character, memberNumber, gain, trained: false, dice, facts),
+                        onBeforeLevelUp: beforeLevel => RaiseBeforeLevelUp(character, memberNumber, beforeLevel, trained: false, dice, facts),
+                        resolveLevelHp: request => ResolveLevelHp(character, memberNumber, request, trained: false, dice, facts)));
                 ReportLevels(character, memberNumber, gains, before, dice, facts);
             }
 
@@ -301,7 +308,14 @@ public sealed class Advancement(CampaignRunner runner)
             List<LevelGain> gains = CampaignRunner.Located(
                 owner,
                 path,
-                () => CharacterRules.Award(Rules, character, share, dice, gain => RaiseLevelUp(character, memberNumber, gain, trained: false, dice, facts)));
+                () => CharacterRules.Award(
+                    Rules,
+                    character,
+                    share,
+                    dice,
+                    onLevelGained: gain => RaiseLevelUp(character, memberNumber, gain, trained: false, dice, facts),
+                    onBeforeLevelUp: beforeLevel => RaiseBeforeLevelUp(character, memberNumber, beforeLevel, trained: false, dice, facts),
+                    resolveLevelHp: request => ResolveLevelHp(character, memberNumber, request, trained: false, dice, facts)));
             ReportLevels(character, memberNumber, gains, before, dice, facts);
         }
     }
@@ -400,6 +414,124 @@ public sealed class Advancement(CampaignRunner runner)
         }
     }
 
+    internal void RaiseBeforeLevelUp(Character character, int member, CharacterRules.BeforeLevelUp beforeLevel, bool trained, DiceRoller dice, List<PlayFact> facts)
+    {
+        Rules.Domains.Raise(
+            RustyTales.Sdk.RpgHooks.AdvancementBeforeLevelUp,
+            new CampaignContext(runner, dice, facts),
+            new RustyTales.Sdk.AdvancementBeforeLevelUpRaised(
+                member,
+                character.EffectiveId,
+                character.Name,
+                beforeLevel.Class?.QualifiedId ?? "",
+                beforeLevel.CurrentLevel,
+                beforeLevel.NextLevel,
+                beforeLevel.CurrentClassLevel,
+                beforeLevel.NextClassLevel,
+                trained));
+    }
+
+    internal (decimal Kept, decimal Bonus)? ResolveLevelHp(Character character, int member, CharacterRules.LevelHpRequest request, bool trained, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (!Rules.Domains.HasHookHandlers(RustyTales.Sdk.RpgHooks.AdvancementLevelHp, Rules.Scripts))
+        {
+            return null;
+        }
+
+        string? raw = Rules.Domains.Ask(
+            RustyTales.Sdk.RpgHooks.AdvancementLevelHp,
+            new CampaignContext(runner, dice, facts),
+            new RustyTales.Sdk.AdvancementLevelHpQuery(
+                member,
+                character.EffectiveId,
+                character.Name,
+                request.Class?.QualifiedId ?? "",
+                request.Level,
+                request.ClassLevel,
+                trained))?.Payload;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        string trimmed = raw.Trim();
+        if (decimal.TryParse(trimmed, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out decimal plainKept))
+        {
+            return (plainKept, 0m);
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(trimmed);
+            if (doc.RootElement.ValueKind == JsonValueKind.Number && doc.RootElement.TryGetDecimal(out decimal numKept))
+            {
+                return (numKept, 0m);
+            }
+
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                decimal? kept = null;
+                if (doc.RootElement.TryGetProperty("kept", out JsonElement keptEl))
+                {
+                    if (keptEl.ValueKind != JsonValueKind.Number || !keptEl.TryGetDecimal(out decimal k))
+                    {
+                        facts.Add(new TextFact("Warning: advancement.level_hp 'kept' must be a finite number; falling back to default class HP expression."));
+                        return null;
+                    }
+
+                    kept = k;
+                }
+                else if (doc.RootElement.TryGetProperty("hp_gain", out JsonElement gainEl))
+                {
+                    if (gainEl.ValueKind != JsonValueKind.Number || !gainEl.TryGetDecimal(out decimal g))
+                    {
+                        facts.Add(new TextFact("Warning: advancement.level_hp 'hp_gain' must be a finite number; falling back to default class HP expression."));
+                        return null;
+                    }
+
+                    kept = g;
+                }
+
+                if (kept is null)
+                {
+                    facts.Add(new TextFact("Warning: advancement.level_hp object must specify numeric 'kept' or 'hp_gain'; falling back to default class HP expression."));
+                    return null;
+                }
+
+                decimal bonus = 0m;
+                if (doc.RootElement.TryGetProperty("bonus", out JsonElement bonusEl))
+                {
+                    if (bonusEl.ValueKind != JsonValueKind.Number || !bonusEl.TryGetDecimal(out decimal b))
+                    {
+                        facts.Add(new TextFact("Warning: advancement.level_hp 'bonus' must be a finite number; falling back to default class HP expression."));
+                        return null;
+                    }
+
+                    bonus = b;
+                }
+                else if (doc.RootElement.TryGetProperty("hp_bonus", out JsonElement hpBonusEl))
+                {
+                    if (hpBonusEl.ValueKind != JsonValueKind.Number || !hpBonusEl.TryGetDecimal(out decimal b))
+                    {
+                        facts.Add(new TextFact("Warning: advancement.level_hp 'hp_bonus' must be a finite number; falling back to default class HP expression."));
+                        return null;
+                    }
+
+                    bonus = b;
+                }
+
+                return (kept.Value, bonus);
+            }
+        }
+        catch (JsonException)
+        {
+            // Fall through to warning below.
+        }
+
+        facts.Add(new TextFact("Warning: advancement.level_hp returned invalid JSON; expected a number or { kept | hp_gain, bonus? }; falling back to default class HP expression."));
+        return null;
+    }
+
     internal void RaiseLevelUp(Character character, int member, LevelGain gain, bool trained, DiceRoller dice, List<PlayFact> facts)
     {
         int classLevel = gain.Class is not null
@@ -468,7 +600,9 @@ public sealed class Advancement(CampaignRunner runner)
             List(given.GetValueOrDefault("--boosts")),
             trained: trained || ignoreTraining,
             oneLevel: trained,
-            onLevelGained: gain => RaiseLevelUp(character, member, gain, trained, dice, facts)) is not List<LevelGain> gains)
+            onLevelGained: gain => RaiseLevelUp(character, member, gain, trained, dice, facts),
+            onBeforeLevelUp: beforeLevel => RaiseBeforeLevelUp(character, member, beforeLevel, trained, dice, facts),
+            resolveLevelHp: request => ResolveLevelHp(character, member, request, trained, dice, facts)) is not List<LevelGain> gains)
         {
             facts.Add(new RefusedFact(string.Join(" ", problems.Select(problem => problem.Message))));
             return false;
@@ -521,7 +655,9 @@ public sealed class Advancement(CampaignRunner runner)
                 problems,
                 trained: ignoreTraining,
                 oneLevel: false,
-                onLevelGained: gain => RaiseLevelUp(character, member, gain, trained: false, dice, facts));
+                onLevelGained: gain => RaiseLevelUp(character, member, gain, trained: false, dice, facts),
+                onBeforeLevelUp: beforeLevel => RaiseBeforeLevelUp(character, member, beforeLevel, trained: false, dice, facts),
+                resolveLevelHp: request => ResolveLevelHp(character, member, request, trained: false, dice, facts));
             if (gains is null)
             {
                 facts.Add(new RefusedFact(string.Join(" ", problems.Select(problem => problem.Message))));

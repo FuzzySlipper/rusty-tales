@@ -363,6 +363,62 @@ public static class RpgHooks
         answerMayBeNull: true,
         nullPasses: true);
 
+    /// <summary>Raised once per earned level immediately before the class level HP expression is evaluated, in deterministic member and level order.</summary>
+    public static EventPoint<AdvancementBeforeLevelUpRaised> AdvancementBeforeLevelUp { get; } = new(
+        "advancement.before_level_up",
+        "Raised once per earned character level immediately before the class level HP expression (or advancement.level_hp) is evaluated, in deterministic member and ascending level order. Handlers have full dice and write access (roll(), op()) so random stat gains or pre-level adjustments run and consume RNG before the HP roll, and updated attributes/modifiers are already live when HP and track maxima are computed.",
+        [
+            new("member", ExprType.Number, "1-based party member index (0 if outside the active party)."),
+            new("character_id", ExprType.Text, "Stable character ID."),
+            new("name", ExprType.Text, "Character display name."),
+            new("class", ExprType.Text, "Qualified ID (module:id) of the class the level is about to be taken in, or \"\" for classless characters.", "class"),
+            new("level", ExprType.Number, "Current total character level before taking this level."),
+            new("next_level", ExprType.Number, "Total character level about to be reached (level + 1)."),
+            new("class_level", ExprType.Number, "Current level in the class before taking this level (0 for classless characters)."),
+            new("next_class_level", ExprType.Number, "Level in the class about to be reached (class_level + 1, or 0 for classless characters)."),
+            new("trained", ExprType.Boolean, "True when raised from a paid training event; false for immediate or free advancement."),
+        ],
+        raised =>
+        [
+            ("member", ScriptArg.Of(raised.Member)),
+            ("character_id", ScriptArg.Of(raised.CharacterId)),
+            ("name", ScriptArg.Of(raised.Name)),
+            ("class", ScriptArg.Of(raised.Class)),
+            ("level", ScriptArg.Of(raised.Level)),
+            ("next_level", ScriptArg.Of(raised.NextLevel)),
+            ("class_level", ScriptArg.Of(raised.ClassLevel)),
+            ("next_class_level", ScriptArg.Of(raised.NextClassLevel)),
+            ("trained", ScriptArg.Of(raised.Trained)),
+        ]);
+
+    /// <summary>Asked once per earned level immediately after advancement.before_level_up and before evaluating the class level HP expression.</summary>
+    public static HookPoint<AdvancementLevelHpQuery, AdvancementLevelHpAnswer> AdvancementLevelHp { get; } = new(
+        "advancement.level_hp",
+        "Asked once per earned level after advancement.before_level_up and immediately before the engine evaluates the class's level HP expression ($.levels[n].hp / $.hp_formula / $.levels[n].hp_bonus). Return a numeric string (for example String(gain)) or JSON object ({ kept | hp_gain, bonus? }) to supply the per-level HP gain without consuming engine HP dice, or return null/undefined to evaluate the class HP expression normally. Example: `{ when: () => true, run: (q) => JSON.stringify({ kept: roll(8) }) }`.",
+        [
+            new("member", ExprType.Number, "1-based party member index (0 if outside the active party)."),
+            new("character_id", ExprType.Text, "Stable character ID."),
+            new("name", ExprType.Text, "Character display name."),
+            new("class", ExprType.Text, "Qualified ID (module:id) of the class the level is being taken in, or \"\" for classless characters.", "class"),
+            new("level", ExprType.Number, "New total character level being taken."),
+            new("class_level", ExprType.Number, "New level in the advanced class (0 for classless characters)."),
+            new("trained", ExprType.Boolean, "True when raised from a paid training event; false for immediate or free advancement."),
+        ],
+        query =>
+        [
+            ("member", ScriptArg.Of(query.Member)),
+            ("character_id", ScriptArg.Of(query.CharacterId)),
+            ("name", ScriptArg.Of(query.Name)),
+            ("class", ScriptArg.Of(query.Class)),
+            ("level", ScriptArg.Of(query.Level)),
+            ("class_level", ScriptArg.Of(query.ClassLevel)),
+            ("trained", ScriptArg.Of(query.Trained)),
+        ],
+        ExprType.Text,
+        answer => new AdvancementLevelHpAnswer(answer?.Text),
+        answerMayBeNull: true,
+        nullPasses: true);
+
     /// <summary>Raised once per earned level during advancement, immediately after that level is applied, in deterministic member and level order.</summary>
     public static EventPoint<AdvancementLevelUpRaised> AdvancementLevelUp { get; } = new(
         "advancement.level_up",
@@ -1637,6 +1693,31 @@ public sealed record ProgressionXpDistributeQuery(
 
 /// <summary>Optional JSON-encoded per-member XP shares returned by <see cref="RpgHooks.ProgressionXpDistribute"/> (null falls back to experience_to).</summary>
 public sealed record ProgressionXpDistributeAnswer(string? SharesJson);
+
+/// <summary>Raised once per earned level immediately before the class level HP expression is evaluated.</summary>
+public sealed record AdvancementBeforeLevelUpRaised(
+    int Member,
+    string CharacterId,
+    string Name,
+    string Class,
+    int Level,
+    int NextLevel,
+    int ClassLevel,
+    int NextClassLevel,
+    bool Trained);
+
+/// <summary>Asked once per earned level immediately before the class level HP expression is evaluated.</summary>
+public sealed record AdvancementLevelHpQuery(
+    int Member,
+    string CharacterId,
+    string Name,
+    string Class,
+    int Level,
+    int ClassLevel,
+    bool Trained);
+
+/// <summary>Optional numeric string or JSON object ({ kept | hp_gain, bonus? }) returned by <see cref="RpgHooks.AdvancementLevelHp"/> (null falls back to the class HP expression).</summary>
+public sealed record AdvancementLevelHpAnswer(string? Payload);
 
 /// <summary>Raised once per earned level immediately after that level is applied.</summary>
 public sealed record AdvancementLevelUpRaised(

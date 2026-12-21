@@ -331,7 +331,7 @@ internal static class RpgScriptReads
 
         domain.ScriptQuery(new ScriptQuery(
             "expr",
-            "Evaluates any campaign/character expression (including all registered expression functions such as carried, balance, skill_level, actor_present, owner_of, witnesses, fault_count, in_sight, has_condition, has_group, group_count, largest_group, actor_behavior_state). Pass optional member name for self.* stats.",
+            "Evaluates any campaign/character expression (including all registered expression functions such as carried, balance, skill_level, actor_present, owner_of, witnesses, fault_count, in_sight, has_condition, has_group, group_count, largest_group, actor_behavior_state). Pass optional member (stable ID, name, or 1-based index) for self.* stats.",
             [("expression", ExprType.Text), ("member", ExprType.Text)],
             new ScriptField("value", ExprType.Text, "Resulting number, boolean, or string value.", Scalar: true),
             (context, args) => QueryExpr(CampaignContext.Of(context), args),
@@ -453,13 +453,12 @@ internal static class RpgScriptReads
         Creature? self = null;
         if (memberName is not null)
         {
-            Character? found = campaign.Campaign.Party.FirstOrDefault(m => string.Equals(m.Name, memberName, StringComparison.OrdinalIgnoreCase));
-            if (found is null)
+            if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, memberName, out int memberNumber))
             {
                 throw new Kernel.Scripts.ScriptValueException($"expr(\"{text}\", \"{memberName}\") names no active party member.");
             }
 
-            self = found.ToCreature();
+            self = campaign.Campaign.Party[memberNumber - 1].ToCreature();
         }
         else if (campaign.Campaign.Party.Count > 0)
         {
