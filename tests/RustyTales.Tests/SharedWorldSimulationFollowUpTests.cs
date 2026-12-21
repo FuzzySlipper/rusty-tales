@@ -307,4 +307,267 @@ public sealed class SharedWorldSimulationFollowUpTests
         Assert.False(badSet.IsValid);
         Assert.Contains(badSet.Diagnostics, d => d.Message.Contains("not_real", StringComparison.Ordinal));
     }
+
+    private static (string RulesDir, string CampDir) WriteTimedConditionParityFixture(TempModules scratch)
+    {
+        string artDir = Path.Combine(scratch.Root, "tc-art");
+        Directory.CreateDirectory(artDir);
+        File.WriteAllText(Path.Combine(artDir, "module.json"), """
+            { "format": 1, "id": "tc-art", "kind": "assets", "version": "1.0.0", "title": "TC Art", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllBytes(
+            Path.Combine(artDir, "token.png"),
+            Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+        File.WriteAllText(Path.Combine(artDir, "assets.json"), """
+            [
+              { "type": "asset", "id": "token", "media": "sheet", "file": "token.png", "frame_size": [1, 1], "faces": "right", "height": 1.0 }
+            ]
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "tc-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "tc-rules", "kind": "ruleset", "version": "1.0.0", "title": "TC Rules", "requires": [], "provenance": "Test fixture" }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "body", "name": "Body", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "explorer", "name": "Explorer", "levels": [ { "xp": 0, "hp": "20" } ] },
+              { "type": "character-creation", "id": "std", "name": "Std", "default": true, "attributes": ["body"], "attribute_roll": "10" },
+              { "type": "stimulus", "id": "ping", "name": "Ping" },
+              { "type": "condition", "id": "charred", "name": "Charred" },
+              { "type": "condition", "id": "dazed", "name": "Dazed" },
+              {
+                "type": "condition",
+                "id": "siren",
+                "name": "Siren",
+                "every_ms": 1000,
+                "after_ms": 2000,
+                "emit": [
+                  { "stimulus": "ping", "amount": 2, "to": "adjacent" }
+                ],
+                "on_expire": {
+                  "becomes": "charred",
+                  "text": "The siren fades into char."
+                }
+              },
+              {
+                "type": "condition",
+                "id": "between_siren",
+                "name": "Between Siren",
+                "every_ms": 1000,
+                "after_ms": 1500,
+                "emit": [
+                  { "stimulus": "ping", "amount": 2, "to": "adjacent" }
+                ],
+                "on_expire": {
+                  "becomes": "charred"
+                }
+              },
+              {
+                "type": "monster",
+                "id": "goblin",
+                "name": "Goblin",
+                "tracks": { "hp": "12" },
+                "actions": [],
+                "xp": 0
+              },
+              { "type": "body", "id": "walker", "name": "Walker", "step_ms": 300 }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "tc-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "tc-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "TC Camp",
+              "provenance": "Test fixture",
+              "requires": [ { "id": "tc-rules", "version": ">=1.0.0" }, { "id": "tc-art", "version": ">=1.0.0" } ],
+              "scripts": { "files": ["scripts/sim.ts"], "state": { "pulses_from_crate": 0, "pulses_from_party": 0, "pulses_from_goblin": 0 } }
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              {
+                "type": "area",
+                "id": "arena",
+                "name": "Arena",
+                "clock": { "mode": "real_time" },
+                "map": [
+                  "+--+--+--+",
+                  "|        |",
+                  "+  +  +  +",
+                  "|        |",
+                  "+--+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 1], "facing": "east" } },
+                "objects": [
+                  { "id": "crate", "name": "Crate", "at": [1, 0], "tags": ["wood"] },
+                  { "id": "sensor", "name": "Sensor", "at": [1, 1], "tags": ["stone"] }
+                ]
+              },
+              {
+                "type": "tactics",
+                "id": "arena_tactics",
+                "area": "arena",
+                "bodies": [
+                  { "id": "party", "body": "tc-rules:walker", "party": true },
+                  {
+                    "id": "gob",
+                    "body": "tc-rules:walker",
+                    "name": "Goblin",
+                    "at": [2, 1],
+                    "facing": "west",
+                    "members": [ { "id": "gob", "monster": "tc-rules:goblin", "name": "Goblin" } ]
+                  }
+                ]
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "id": "hero",
+                  "name": "Hero",
+                  "race": "tc-rules:human",
+                  "creation": "tc-rules:std",
+                  "levels": [ { "class": "tc-rules:explorer", "gain": 20 } ],
+                  "experience": 0,
+                  "attributes": { "body": 10 },
+                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "balances": { "gp": 0 },
+                  "equipment": [],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "TC Camp",
+                "start": { "area": "arena", "entry": "start" },
+                "inventory": { "shared": false, "spaces": 12 },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "sim.ts"), """
+            command("apply-cond", (words) => {
+                op({ op: "apply_systemic_condition", target: words[1]!, condition: words[2]! as Ids["condition"] });
+            });
+            command("jump-min", () => {
+                op({ op: "advance_time", minutes: 1, reason: "test_jump" });
+            });
+            on("stimulus.delivered", (ev, state) => {
+                if (ev.target_place !== "object:tc-camp:arena@sensor") return;
+                if (ev.source_place === "object:tc-camp:arena@crate") set("pulses_from_crate", state.pulses_from_crate + 1);
+                if (ev.source_place === "party:0") set("pulses_from_party", state.pulses_from_party + 1);
+                if (ev.source_place === "bodymember:tc-camp:arena@gob:gob") set("pulses_from_goblin", state.pulses_from_goblin + 1);
+            });
+            project("parity", (state) => {
+                const cObj = systemic_conditions("object:tc-camp:arena@crate").map(c => c.id).join(",");
+                const cParty = systemic_conditions("party:0").map(c => c.id).join(",");
+                const cGob = systemic_conditions("bodymember:tc-camp:arena@gob:gob").map(c => c.id).join(",");
+                return `p=${state.pulses_from_crate},${state.pulses_from_party},${state.pulses_from_goblin}|obj=${cObj}|party=${cParty}|gob=${cGob}`;
+            });
+            """);
+
+        using StringWriter sw = new();
+        Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        return (rulesDir, campDir);
+    }
+
+    [Fact]
+    public void TimedConditionFinalPulseAndOnExpire_MatchAcrossObjectPartyAndMonster_ForSplitLongJumpReloadAndMidPulseExpiry()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteTimedConditionParityFixture(scratch);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        string ParityOf(CampaignRunner r) =>
+            string.Join(" ", r.Execute("view tc-camp:parity", DeterministicRandom.Shared).Select(f => f.Describe()));
+
+        CampaignRunner NewStarted(string conditionId)
+        {
+            CampaignState st = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
+            CampaignRunner r = new(rules, st);
+            r.Begin(DeterministicRandom.Shared);
+            r.Execute($"apply-cond object:tc-camp:arena@crate {conditionId}", DeterministicRandom.Shared);
+            r.Execute($"apply-cond party:0 {conditionId}", DeterministicRandom.Shared);
+            r.Execute($"apply-cond bodymember:tc-camp:arena@gob:gob {conditionId}", DeterministicRandom.Shared);
+            return r;
+        }
+
+        // 1. Split waits (1s + 1s): all three holders fire 2 pulses (1s & 2s), end siren once, and become charred!
+        {
+            CampaignRunner r = NewStarted("tc-rules:siren");
+            List<PlayFact> w1 = r.Execute("wait 1s", DeterministicRandom.Shared);
+            Assert.Contains("p=1,1,1|obj=tc-rules:siren|party=tc-rules:siren|gob=tc-rules:siren", ParityOf(r), StringComparison.Ordinal);
+            Assert.DoesNotContain(w1, f => f is SceneConditionFact { Applied: false });
+            Assert.DoesNotContain(w1, f => f is RustyTales.Core.Domains.Tactics.MemberConditionEndedFact);
+
+            List<PlayFact> w2 = r.Execute("wait 1s", DeterministicRandom.Shared);
+            Assert.Contains("p=2,2,2|obj=tc-rules:charred|party=tc-rules:charred|gob=tc-rules:charred", ParityOf(r), StringComparison.Ordinal);
+            Assert.Single(w2.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Siren");
+            Assert.Single(w2.OfType<RustyTales.Core.Domains.Tactics.MemberConditionEndedFact>(), f => f.Condition == "Siren");
+        }
+
+        // 2. Single long wait (3s): identical 2 pulses + charred + single end notifications!
+        {
+            CampaignRunner r = NewStarted("tc-rules:siren");
+            List<PlayFact> w = r.Execute("wait 3s", DeterministicRandom.Shared);
+            Assert.Contains("p=2,2,2|obj=tc-rules:charred|party=tc-rules:charred|gob=tc-rules:charred", ParityOf(r), StringComparison.Ordinal);
+            Assert.Single(w.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Siren");
+            Assert.Single(w.OfType<RustyTales.Core.Domains.Tactics.MemberConditionEndedFact>(), f => f.Condition == "Siren");
+        }
+
+        // 3. Clock jump (1 minute): identical 2 pulses + charred + single end notifications!
+        {
+            CampaignRunner r = NewStarted("tc-rules:siren");
+            List<PlayFact> jumped = r.Execute("jump-min", DeterministicRandom.Shared);
+            Assert.Contains("p=2,2,2|obj=tc-rules:charred|party=tc-rules:charred|gob=tc-rules:charred", ParityOf(r), StringComparison.Ordinal);
+            Assert.Single(jumped.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Siren");
+            Assert.Single(jumped.OfType<RustyTales.Core.Domains.Tactics.MemberConditionEndedFact>(), f => f.Condition == "Siren");
+        }
+
+        // 4. Save + reload between pulses (wait 1s -> save -> reload -> wait 1s): identical 2nd pulse + charred on all three (including monster)!
+        {
+            CampaignRunner r1 = NewStarted("tc-rules:siren");
+            r1.Execute("wait 1s", DeterministicRandom.Shared);
+            Assert.Contains("p=1,1,1|obj=tc-rules:siren|party=tc-rules:siren|gob=tc-rules:siren", ParityOf(r1), StringComparison.Ordinal);
+
+            string saved = SaveFile.ToJson(r1.State, set);
+            List<ModuleDiagnostic> probs = [];
+            CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "mid_siren.json", set, probs);
+            Assert.Empty(probs);
+            Assert.NotNull(loaded);
+
+            CampaignRunner r2 = new(rules, loaded!);
+            List<PlayFact> w2 = r2.Execute("wait 1s", DeterministicRandom.Shared);
+            Assert.Contains("p=2,2,2|obj=tc-rules:charred|party=tc-rules:charred|gob=tc-rules:charred", ParityOf(r2), StringComparison.Ordinal);
+            Assert.Single(w2.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Siren");
+            Assert.Single(w2.OfType<RustyTales.Core.Domains.Tactics.MemberConditionEndedFact>(), f => f.Condition == "Siren");
+        }
+
+        // 5. Expiry between pulse times (every 1000ms, expires 1500ms): exactly 1 pulse (at 1000ms), NO extra pulse invented, transitions to charred!
+        {
+            CampaignRunner r = NewStarted("tc-rules:between_siren");
+            List<PlayFact> w = r.Execute("wait 2s", DeterministicRandom.Shared);
+            Assert.Contains("p=1,1,1|obj=tc-rules:charred|party=tc-rules:charred|gob=tc-rules:charred", ParityOf(r), StringComparison.Ordinal);
+            Assert.Single(w.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Between Siren");
+            Assert.Single(w.OfType<RustyTales.Core.Domains.Tactics.MemberConditionEndedFact>(), f => f.Condition == "Between Siren");
+        }
+    }
 }

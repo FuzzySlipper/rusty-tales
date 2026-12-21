@@ -60,6 +60,9 @@ internal static class TacticsMembers
     /// </summary>
     private static void Expire(CampaignContext context, long nowMs)
     {
+        Func<Conditions.ActiveCondition, bool>? filter = Systemic.SystemicDomain.Find(context.State) is not null
+            ? static entry => !Systemic.StimulusEngine.IsSystemicTimed(entry)
+            : null;
         foreach ((string areaId, SortedDictionary<string, TacticalBody> bodies) in TacticsDomain.StateOf(context.State).Areas)
         {
             TacticsArea? setup = TacticsArea.Find(context.Definitions, areaId);
@@ -68,7 +71,7 @@ internal static class TacticsMembers
                 string bodyName = setup?.Placement(body.Id)?.Name ?? body.Id;
                 foreach ((string memberId, BodyMember member) in body.Members)
                 {
-                    foreach (Definition condition in member.State.ExpireAt(nowMs))
+                    foreach (Definition condition in member.State.ExpireAt(nowMs, filter))
                     {
                         context.Emit(new MemberConditionEndedFact(areaId, body.Id, bodyName, memberId, member.Name, condition.Name, nowMs));
                     }

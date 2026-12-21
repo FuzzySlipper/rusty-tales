@@ -766,6 +766,15 @@ public static class StimulusEngine
         }
     }
 
+    /// <summary>
+    /// Whether <paramref name="entry"/> has systemic clock behavior (periodic emissions or an <c>on_expire</c>
+    /// transition) owned exclusively by <see cref="AdvanceClock"/> rather than plain combatant timer expiry (#12015).
+    /// </summary>
+    public static bool IsSystemicTimed(ActiveCondition entry) =>
+        entry.NextEmitGameMs is not null
+        || SystemicDefinitions.EmitsOf(entry.Condition).Count > 0
+        || SystemicDefinitions.OnExpireOf(entry.Condition) is not null;
+
     /// <summary>Drains all cross-area expiries and periodic emissions due at or before <paramref name="nowMs"/> in strict <c>(DueGameMs, PlaceKey)</c> order.</summary>
     public static void AdvanceClock(CampaignRunner runner, long nowMs, DiceRoller dice, ConditionClockIndex index, List<PlayFact> facts)
     {
@@ -813,6 +822,7 @@ public static class StimulusEngine
                 if (expired)
                 {
                     holder.Conditions.Remove(entry.Condition);
+                    EmitCreatureConditionEndedFact(runner, holder, entry.Condition, dueMs, facts);
                     ConditionExpireSpec? onExpire = SystemicDefinitions.OnExpireOf(entry.Condition);
                     if (onExpire?.Text is not null)
                     {
@@ -870,6 +880,28 @@ public static class StimulusEngine
                     DeliverStimulusCore(runner, stim, emit.Amount, target, place, dueMs, dice, index, facts, applyCreatureTrackDamage: true, pulseVisited, expandedContentsHolders);
                 }
             }
+        }
+    }
+
+    private static void EmitCreatureConditionEndedFact(
+        CampaignRunner runner,
+        ResolvedEntity holder,
+        Definition condition,
+        long atMs,
+        List<PlayFact> facts)
+    {
+        if (holder.Place.Kind == EntityPlaceKind.PartyMember
+            && holder.Place.MemberIndex is int memberIndex
+            && memberIndex >= 0
+            && memberIndex < runner.State.Party.Count)
+        {
+            facts.Add(new SceneConditionFact(memberIndex + 1, runner.State.Party[memberIndex].Name, condition.Name, false));
+        }
+        else if (holder.Kind == "bodymember"
+            && Tactics.TacticsTargetProvider.TryParseMemberPlace(holder.Place.Key, out string areaId, out string bodyId, out string memberId))
+        {
+            string bodyName = Tactics.TacticsArea.Find(runner.Rules, areaId)?.Placement(bodyId)?.Name ?? bodyId;
+            facts.Add(new Tactics.MemberConditionEndedFact(areaId, bodyId, bodyName, memberId, holder.Name, condition.Name, atMs));
         }
     }
 

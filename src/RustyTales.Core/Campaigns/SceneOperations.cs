@@ -418,7 +418,34 @@ public sealed class SceneOperations(CampaignRunner runner)
                         expiry = Conditions.ConditionExpiry.Days(checked(State.ElapsedDays + duration));
                     }
 
-                    affectedCreature.ActiveConditions.Apply(condition, expiry, replaceExpiry: true);
+                    long? nextEmit = null;
+                    long baseMs = Math.Max(State.Time.GameMs, State.Clock.ElapsedMs);
+                    if (Domains.Systemic.SystemicDefinitions.EmitIntervalMsOf(condition) is long emitInterval
+                        && emitInterval > 0
+                        && Domains.Systemic.SystemicDefinitions.EmitsOf(condition).Count > 0)
+                    {
+                        nextEmit = checked(baseMs + emitInterval);
+                        if (expiry.IsPermanent && Domains.Systemic.SystemicDefinitions.DefaultDurationMsOf(condition) is long defDur)
+                        {
+                            expiry = Conditions.ConditionExpiry.GameMs(checked(baseMs + defDur));
+                        }
+                    }
+                    else if (expiry.IsPermanent
+                        && Domains.Systemic.SystemicDefinitions.OnExpireOf(condition) is not null
+                        && Domains.Systemic.SystemicDefinitions.DefaultDurationMsOf(condition) is long expireDur)
+                    {
+                        expiry = Conditions.ConditionExpiry.GameMs(checked(baseMs + expireDur));
+                    }
+
+                    affectedCreature.ActiveConditions.Apply(condition, expiry, nextEmitGameMs: nextEmit, replaceExpiry: true);
+                    if (affectedCharacter is not null
+                        && affectedMember >= 1
+                        && affectedMember <= State.Party.Count
+                        && Domains.Systemic.SystemicDomain.Find(State.Domains) is Domains.Systemic.SystemicRuntimeState sysRuntime)
+                    {
+                        sysRuntime.ClockIndex.Update(Conditions.EntityPlace.PartyMember(affectedMember - 1).Key, affectedCharacter.ActiveConditions);
+                    }
+
                     facts.Add(new SceneConditionFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, condition.Name, true)
                     {
                         Rolls = dice.Rolls.Skip(before).ToList(),

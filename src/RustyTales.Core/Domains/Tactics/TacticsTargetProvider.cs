@@ -606,11 +606,16 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
         return true;
     }
 
-    private static bool TryParseMemberPlace(string place, out string areaId, out string bodyId, out string memberId)
+    internal static bool TryParseMemberPlace(string place, out string areaId, out string bodyId, out string memberId)
     {
         areaId = "";
         bodyId = "";
         memberId = "";
+        if (!place.StartsWith("bodymember:", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
         string rest = place[11..];
         int at = rest.IndexOf('@', StringComparison.Ordinal);
         int lastColon = rest.LastIndexOf(':');

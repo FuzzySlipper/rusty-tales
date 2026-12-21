@@ -380,15 +380,18 @@ public sealed class ConditionSet
 
     private static readonly IReadOnlyDictionary<string, decimal> EmptyValues = new Dictionary<string, decimal>(StringComparer.Ordinal);
 
-    /// <summary>Ends every condition whose GameMs timer is at or before <paramref name="nowMs"/> and returns them.</summary>
-    public List<Definition> ExpireAtMs(long nowMs)
+    /// <summary>Ends every condition whose GameMs timer is at or before <paramref name="nowMs"/> (optionally filtered by <paramref name="predicate"/>) and returns them.</summary>
+    public List<Definition> ExpireAtMs(long nowMs, Func<ActiveCondition, bool>? predicate = null)
     {
         List<Definition> ended = [];
         for (int i = _entries.Count - 1; i >= 0; i--)
         {
-            if (_entries[i].Expiry.Kind == ConditionExpiryKind.GameMs && _entries[i].Expiry.LongValue <= nowMs)
+            ActiveCondition entry = _entries[i];
+            if (entry.Expiry.Kind == ConditionExpiryKind.GameMs
+                && entry.Expiry.LongValue <= nowMs
+                && (predicate is null || predicate(entry)))
             {
-                ended.Add(_entries[i].Condition);
+                ended.Add(entry.Condition);
                 _entries.RemoveAt(i);
             }
         }

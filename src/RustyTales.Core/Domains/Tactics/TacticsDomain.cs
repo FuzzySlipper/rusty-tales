@@ -371,13 +371,16 @@ public sealed class TacticsDomain : ITalesDomain
                 return;
             }
 
+            Func<Conditions.ActiveCondition, bool>? filter = Systemic.SystemicDomain.Find(campaign.State) is not null
+                ? static entry => !Systemic.StimulusEngine.IsSystemicTimed(entry)
+                : null;
             foreach (SortedDictionary<string, TacticalBody> areaBodies in tactics.Areas.Values)
             {
                 foreach (TacticalBody body in areaBodies.Values)
                 {
                     foreach (BodyMember member in body.Members.Values)
                     {
-                        member.State.ExpireAt(jump.ToMs);
+                        member.State.ExpireAt(jump.ToMs, filter);
                     }
                 }
             }

@@ -72,8 +72,8 @@ public sealed class DurableCombatantState
         into.Defeated = Defeated;
     }
 
-    /// <summary>Ends the conditions whose clock-millisecond timer is at or before <paramref name="nowMs"/>, and returns them.</summary>
-    public List<Definition> ExpireAt(long nowMs) => ActiveConditions.ExpireAtMs(nowMs);
+    /// <summary>Ends the conditions whose clock-millisecond timer is at or before <paramref name="nowMs"/> (optionally filtered by <paramref name="predicate"/>), and returns them.</summary>
+    public List<Definition> ExpireAt(long nowMs, Func<ActiveCondition, bool>? predicate = null) => ActiveConditions.ExpireAtMs(nowMs, predicate);
 
     /// <summary>Writes <c>"tracks": { id: { "current"?, "max"? } }</c>.</summary>
     public void WriteTracks(Utf8JsonWriter writer)

@@ -725,14 +725,17 @@ public sealed class PartyDomain : ITalesDomain
         return result;
     }
 
-    /// <summary>Ends every party member's conditions whose clock-millisecond timer is at or before <paramref name="nowMs"/>.</summary>
+    /// <summary>Ends every party member's non-systemic conditions whose clock-millisecond timer is at or before <paramref name="nowMs"/> (systemic timed conditions are owned exclusively by <see cref="Systemic.StimulusEngine.AdvanceClock"/>).</summary>
     private static void Expire(CampaignContext context, long nowMs)
     {
         CampaignState campaign = context.Campaign;
+        Func<Conditions.ActiveCondition, bool>? filter = Systemic.SystemicDomain.Find(context.State) is not null
+            ? static entry => !Systemic.StimulusEngine.IsSystemicTimed(entry)
+            : null;
         for (int index = 0; index < campaign.Party.Count; index++)
         {
             Character character = campaign.Party[index];
-            foreach (Definition condition in character.Durable.ExpireAt(nowMs))
+            foreach (Definition condition in character.Durable.ExpireAt(nowMs, filter))
             {
                 context.Emit(new SceneConditionFact(index + 1, character.Name, condition.Name, false));
             }
