@@ -185,7 +185,9 @@ public sealed class Trainer(CampaignRunner runner)
             runner.Packs.Shared ? State.Inventory : null,
             dice,
             problems,
-            features);
+            features,
+            runner.Packs.Columns,
+            runner.Packs.Spaces);
         if (result is null)
         {
             facts.Add(new RefusedFact(string.Join(" ", problems.Select(item => item.Message))));

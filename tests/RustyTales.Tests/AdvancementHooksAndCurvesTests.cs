@@ -1372,8 +1372,8 @@ public sealed class AdvancementHooksAndCurvesTests
           { "type": "slot", "id": "body", "name": "Body", "kinds": ["armour"], "count": 1 },
           { "type": "slot", "id": "back", "name": "Back", "kinds": ["cloak"], "count": 1 },
           { "type": "slot", "id": "head", "name": "Head", "kinds": ["helm"], "count": 1 },
-          { "type": "item", "id": "plate", "name": "Plate Mail", "kind": "armour", "weight": 20, "cost": 50, "currency": "gold" },
-          { "type": "item", "id": "cloak", "name": "Travel Cloak", "kind": "cloak", "level": 1, "weight": 2, "cost": 10, "currency": "gold" },
+          { "type": "item", "id": "plate", "name": "Plate Mail", "kind": "armour", "level": 1, "weight": 20, "cost": 50, "currency": "gold" },
+          { "type": "item", "id": "cloak", "name": "Travel Cloak", "kind": "cloak", "level": 1, "size": [2, 1], "weight": 2, "cost": 10, "currency": "gold" },
           { "type": "item", "id": "cursed_helm", "name": "Cursed Helm", "kind": "helm", "cursed": true, "weight": 4, "cost": 30, "currency": "gold" },
           {
             "type": "class",
@@ -1455,7 +1455,7 @@ public sealed class AdvancementHooksAndCurvesTests
               "tracks": { "hp": { "current": 10, "max": 10 } },
               "balances": { "gold": 0 },
               "equipment": [
-                "uanc-rules:plate",
+                { "item": "uanc-rules:plate", "level": 1 },
                 { "item": "uanc-rules:cloak", "level": 3 }
               ],
               "conditions": []
@@ -1475,7 +1475,7 @@ public sealed class AdvancementHooksAndCurvesTests
               "tracks": { "hp": { "current": 10, "max": 10 } },
               "balances": { "gold": 0 },
               "equipment": [
-                "uanc-rules:plate",
+                { "item": "uanc-rules:plate", "level": 2 },
                 { "item": "uanc-rules:cloak", "level": 4 },
                 { "item": "uanc-rules:cursed_helm", "cursed": true }
               ],
@@ -1552,15 +1552,18 @@ public sealed class AdvancementHooksAndCurvesTests
         Assert.Contains(defFail, f => f.Kind == "script_refused");
         Assert.Equal("warrior", w7Hero.Class?.Id);
 
-        // 3) With `unequip_all_non_cursed: true`: BOTH plate (forbidden) and cloak (allowed, level 4) move to pack,
-        //    cursed_helm remains equipped, and the saved campaign reloads cleanly!
+        // 3) With `unequip_all_non_cursed: true`: BOTH plate (forbidden, level 2) and 2x1 cloak (allowed, level 4) move to pack
+        //    without overlapping footprints (R12020-1), cursed_helm remains equipped, and BOTH stowed copies survive save/load (R12020-2)!
         IReadOnlyList<PlayFact> cleanFacts = runner.Execute("reclass-w7-clean", DeterministicRandom.Shared);
         Assert.DoesNotContain(cleanFacts, f => f is RefusedFact || f.Kind is "script_failed" or "script_refused");
         Assert.Equal("mage", w7Hero.Class?.Id);
         Assert.Equal(["cursed_helm"], w7Hero.Equipment.Copies.Select(c => c.Item.Id).ToArray());
         Assert.True(w7Hero.Equipment.Copies.Single().Cursed);
         Pack w7Pack = runner.Packs.PackOf(runner.State, w7Hero);
+        Assert.Contains(w7Pack.Copies, c => c.Item.Id == "plate" && c.Level == 1);
+        Assert.Contains(w7Pack.Copies, c => c.Item.Id == "plate" && c.Level == 2);
         Assert.Contains(w7Pack.Copies, c => c.Item.Id == "cloak" && c.Level == 4);
+        AssertNoPackOverlap(w7Pack, runner.Packs.Columns);
         Assert.Equal("uanc-rules:plate,uanc-rules:cloak", string.Join("", runner.Execute("show-unequipped", DeterministicRandom.Shared).Select(f => f.Describe())));
 
         string savedJson = SaveFile.ToJson(runner.State, set);
@@ -1572,6 +1575,37 @@ public sealed class AdvancementHooksAndCurvesTests
         Assert.Equal("mage", reloadedW7.Class?.Id);
         Assert.Equal(["cursed_helm"], reloadedW7.Equipment.Copies.Select(c => c.Item.Id).ToArray());
         Assert.True(reloadedW7.Equipment.Copies.Single().Cursed);
+        Pack reloadedPack = runner.Packs.Shared ? reloaded.Inventory : reloadedW7.Pack;
+        Assert.Equal(3, reloadedPack.Copies.Count());
+        Assert.Contains(reloadedPack.Copies, c => c.Item.Id == "plate" && c.Level == 1);
+        Assert.Contains(reloadedPack.Copies, c => c.Item.Id == "plate" && c.Level == 2);
+        Assert.Contains(reloadedPack.Copies, c => c.Item.Id == "cloak" && c.Level == 4);
+        AssertNoPackOverlap(reloadedPack, runner.Packs.Columns);
+    }
+
+    private static void AssertNoPackOverlap(Pack pack, int columns)
+    {
+        HashSet<int> occupied = [];
+        for (int cell = 0; cell < pack.CopyCells.Count; cell++)
+        {
+            if (pack.CopyAt(cell) is not ItemCopy copy)
+            {
+                continue;
+            }
+
+            (int w, int h) = PackRules.ItemSize(copy.Item);
+            int ox = cell % columns;
+            int oy = cell / columns;
+            Assert.True(ox + w <= columns, $"Item {copy.Item.Id} at cell {cell} overflows pack row width {columns}.");
+            for (int dy = 0; dy < h; dy++)
+            {
+                for (int dx = 0; dx < w; dx++)
+                {
+                    int covered = ((oy + dy) * columns) + (ox + dx);
+                    Assert.True(occupied.Add(covered), $"Pack cell {covered} is overlapped by {copy.Item.Id} anchored at {cell}.");
+                }
+            }
+        }
     }
 
     [Fact]

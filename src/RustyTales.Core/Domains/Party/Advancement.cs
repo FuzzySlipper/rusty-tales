@@ -944,7 +944,9 @@ public sealed class Advancement(CampaignRunner runner)
             runner.Packs.Shared ? State.Inventory : null,
             dice,
             problems,
-            options);
+            options,
+            runner.Packs.Columns,
+            runner.Packs.Spaces);
         if (result is null)
         {
             facts.Add(new RefusedFact(string.Join(" ", problems.Select(item => item.Message))));
@@ -1000,7 +1002,7 @@ public sealed class Advancement(CampaignRunner runner)
                 }
 
                 character.Equipment.RemoveAt(idx);
-                destination.Add(copy);
+                destination.AddRect(copy, runner.Packs.Columns, runner.Packs.Spaces);
                 added.Add(copy.Item);
             }
         }

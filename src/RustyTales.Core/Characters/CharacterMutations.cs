@@ -418,9 +418,11 @@ public static class CharacterMutations
         Pack? sharedPack,
         DiceRoller dice,
         List<ModuleDiagnostic> problems,
-        IReadOnlyList<string>? features = null)
+        IReadOnlyList<string>? features = null,
+        int packColumns = Campaigns.PackRules.DefaultColumns,
+        int packSpaces = Campaigns.PackRules.DefaultSpaces)
     {
-        return ChangeClass(rules, character, newClass, sharedPack, dice, problems, new ChangeClassOptions(RequireConfig: true, Features: features));
+        return ChangeClass(rules, character, newClass, sharedPack, dice, problems, new ChangeClassOptions(RequireConfig: true, Features: features), packColumns, packSpaces);
     }
 
     /// <summary>
@@ -436,7 +438,9 @@ public static class CharacterMutations
         Pack? sharedPack,
         DiceRoller dice,
         List<ModuleDiagnostic> problems,
-        ChangeClassOptions? options = null)
+        ChangeClassOptions? options = null,
+        int packColumns = Campaigns.PackRules.DefaultColumns,
+        int packSpaces = Campaigns.PackRules.DefaultSpaces)
     {
         options ??= new ChangeClassOptions();
         bool hasReclass = rules.Advancement is Definition advancement && advancement.Json.TryGetProperty("reclass", out JsonElement reclass);
@@ -677,7 +681,8 @@ public static class CharacterMutations
 
         character.Age += ageAdded;
 
-        // Unequip selected items into shared or personal pack (overflowing past last cell so items are never lost).
+        // Unequip selected items into shared or personal pack using footprint-aware grid placement
+        // (overflowing cleanly onto new rows when full so multi-cell items never overlap or get lost; R12020-1).
         List<Definition> unequipped = [];
         Pack destination = sharedPack ?? character.Pack;
         foreach (int index in unequipIndices.OrderByDescending(i => i))
@@ -685,7 +690,7 @@ public static class CharacterMutations
             ItemCopy copy = character.Equipment.CopyAt(index);
             character.Equipment.RemoveAt(index);
             unequipped.Add(copy.Item);
-            destination.Add(copy);
+            destination.AddRect(copy, packColumns, packSpaces);
         }
 
         unequipped.Reverse();
