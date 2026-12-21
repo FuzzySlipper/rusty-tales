@@ -1328,7 +1328,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             ]
             """);
 
-        string BuildCampaign(string campId, string clockMode, bool useVitalFormation, string[] startingParty)
+        string BuildCampaign(string campId, string clockMode, bool useVitalFormation, string[] startingParty, bool teleportOnDamaged = false)
         {
             string campDir = Path.Combine(scratch.Root, campId);
             Directory.CreateDirectory(campDir);
@@ -1345,13 +1345,19 @@ public sealed class SharedWorldSimulationFollowUpTests
                 }
                 """);
             string campaignFormationJson = useVitalFormation ? """ "formation": "pd-rules:vital_line", """ : "";
-            string partyBodyJson = """{ "id": "party", "body": "pd-rules:party_body", "party": true }""";
+            string extraBodyDefJson = teleportOnDamaged
+                ? """{ "type": "body", "id": "evasive_party_body", "name": "Evasive Party", "faction": "party", "step_ms": 300, "on_damaged": "to_sanctuary" },"""
+                : "";
+            string partyBodyJson = teleportOnDamaged
+                ? """{ "id": "party", "body": "evasive_party_body", "party": true }"""
+                : """{ "id": "party", "body": "pd-rules:party_body", "party": true }""";
             string startingPartyJson = "[" + string.Join(", ", startingParty.Select(s => $"\"{s}\"")) + "]";
             string clockJson = clockMode == "stepped"
                 ? """ "clock": { "mode": "stepped" }, """
                 : """ "clock": { "mode": "real_time" }, """;
             File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
                 [
+                  {{extraBodyDefJson}}
                   {
                     "type": "area",
                     "id": "floor_a",
@@ -1628,6 +1634,61 @@ public sealed class SharedWorldSimulationFollowUpTests
 
             r.Execute("forward", DeterministicRandom.Shared);
             Assert.Equal((1, 0), (r.State.X, r.State.Y));
+        }
+
+        // 5b. R12012-1: Vital formation 2-member respawn — adjacent burning crate pulse collects BOTH party:0 and party:1;
+        //     first hit downs vital Hero and respawns party to Sanctuary; pulse MUST NOT then hit Ally in Sanctuary!
+        {
+            string campId = "pd-vital-respawn";
+            string campDir = BuildCampaign(campId, "real_time", useVitalFormation: true, ["hero2", "ally10"]);
+            ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+            RuleSet rules = set.Rules!;
+            Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+            CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 51));
+            r.Begin(DeterministicRandom.Shared);
+            r.Execute("respawn-on", DeterministicRandom.Shared);
+            r.Execute("ignite-obj crate", DeterministicRandom.Shared);
+            r.Execute("wait 3s", DeterministicRandom.Shared);
+
+            Assert.False(r.State.Ended);
+            Assert.Equal($"{campId}:sanctuary", r.State.Area.QualifiedId);
+            Assert.Equal(10m, r.State.Party[0].Tracks["hp"].Current);
+            Assert.Equal(10m, r.State.Party[1].Tracks["hp"].Current);
+            Assert.Contains("down=1|def=1|out=respawned", Diag(r, campId), StringComparison.Ordinal);
+        }
+
+        // 5c. R12012-2: Survivor-only `on_damaged` event (teleporting to Sanctuary) runs on nonlethal stimulus,
+        //     and does NOT interrupt lethal stimulus `Fall` + `party.defeat`!
+        {
+            string campId = "pd-ondamaged";
+            string campDir = BuildCampaign(campId, "stepped", useVitalFormation: false, ["hero2"], teleportOnDamaged: true);
+            ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+            RuleSet rules = set.Rules!;
+            Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+            // Nonlethal hit (1 dmg on 2 HP): survives at 1 HP and runs `on_damaged` teleport to Sanctuary!
+            {
+                CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 52));
+                r.Begin(DeterministicRandom.Shared);
+                List<PlayFact> nonlethal = r.Execute("fire party:0 1", DeterministicRandom.Shared);
+                Assert.Equal(1m, r.State.Party[0].Tracks["hp"].Current);
+                Assert.False(r.State.Ended);
+                Assert.Empty(nonlethal.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>());
+                Assert.Equal($"{campId}:sanctuary", r.State.Area.QualifiedId);
+            }
+
+            // Lethal hit (2 dmg on 2 HP): falls FIRST, runs `MemberDownFact` + `party.defeat` once, does NOT escape via `on_damaged`!
+            {
+                CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 53));
+                r.Begin(DeterministicRandom.Shared);
+                List<PlayFact> lethal = r.Execute("fire party:0 2", DeterministicRandom.Shared);
+                Assert.Equal(0m, r.State.Party[0].Tracks["hp"].Current);
+                Assert.True(r.State.Ended);
+                Assert.Equal($"{campId}:floor_a", r.State.Area.QualifiedId);
+                Assert.Single(lethal.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>(), f => f.Name == "Hero");
+                Assert.Contains("down=1|def=1|out=ended", Diag(r, campId), StringComparison.Ordinal);
+            }
         }
 
         // 6. Nonlethal party case + monster control + offscreen monster death/rewards stay local!

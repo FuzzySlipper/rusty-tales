@@ -889,11 +889,30 @@ public static class StimulusEngine
                 HashSet<string> expandedContentsHolders = new(StringComparer.Ordinal);
                 List<EntityPlace> targets = ResolveEmissionTargets(runner, holder, emit.Scope, emit.Respect, stim, emit.Amount, dueMs, dice, facts, expandedContentsHolders, emit.Radius);
                 HashSet<string> pulseVisited = new(StringComparer.Ordinal);
+                string partyAreaBefore = runner.State.Area.QualifiedId;
+                (int partyXBefore, int partyYBefore) = (runner.State.X, runner.State.Y);
                 foreach (EntityPlace target in targets)
                 {
                     if (runner.State.Ended)
                     {
                         break;
+                    }
+
+                    // Preserve the pulse's spatial scope if an earlier target's recovery/teleport relocated it out of the emitter's area or moved the party (#12012).
+                    if (target.Kind == EntityPlaceKind.PartyMember
+                        && (!string.Equals(runner.State.Area.QualifiedId, partyAreaBefore, StringComparison.Ordinal)
+                            || runner.State.X != partyXBefore
+                            || runner.State.Y != partyYBefore))
+                    {
+                        continue;
+                    }
+
+                    if (emitterArea is not null
+                        && Resolve(runner, target.Key, allowDice: false) is ResolvedEntity currentTarget
+                        && currentTarget.AreaId is string currentAreaId
+                        && !string.Equals(currentAreaId, emitterArea.QualifiedId, StringComparison.Ordinal))
+                    {
+                        continue;
                     }
 
                     DeliverStimulusCore(runner, stim, emit.Amount, target, place, dueMs, dice, index, facts, applyCreatureTrackDamage: true, pulseVisited, expandedContentsHolders);

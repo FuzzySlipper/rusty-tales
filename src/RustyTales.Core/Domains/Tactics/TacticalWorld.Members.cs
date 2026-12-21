@@ -535,7 +535,6 @@ internal sealed partial class TacticalWorld
         _context.Emit(new SceneDamageFact(0, fighter.Name, track, flooredAmount, remaining, stimulusId));
 
         Actor hitActor = new(body, memberId, fighter.Name, null, fighter);
-        HandleMemberDamaged(body, placement, hitActor, null, flooredAmount);
         Definition? combat = Combat.DefeatedRule.DefaultCombat(_context.Rules);
         bool fell = combat is not null
             ? CampaignRunner.Located(combat, "$.defeated", () => evaluator.Evaluate(_context.Rules.Expression(combat, "$.defeated"), creature, null).Boolean)
@@ -544,6 +543,10 @@ internal sealed partial class TacticalWorld
         {
             fighter.Defeated = true;
             Fall(hitActor, null);
+        }
+        else if (!Over && _bodies.ContainsKey(body.Id))
+        {
+            HandleMemberDamaged(body, placement, hitActor, null, flooredAmount);
         }
 
         return true;
@@ -591,10 +594,14 @@ internal sealed partial class TacticalWorld
         int memberNumber = Campaign.Party.IndexOf(member) + 1;
         _context.Emit(new SceneDamageFact(memberNumber, member.Name, track, flooredAmount, remaining, stimulusId));
 
-        HandleMemberDamaged(hitActor.Body, PlacementOf(hitActor.Body), hitActor, null, flooredAmount);
-        if (DefeatedRule.Holds(_context.Rules, member) && !Over)
+        bool fell = DefeatedRule.Holds(_context.Rules, member);
+        if (fell)
         {
             Fall(hitActor, null);
+        }
+        else if (!Over && _bodies.ContainsKey(hitActor.Body.Id))
+        {
+            HandleMemberDamaged(hitActor.Body, PlacementOf(hitActor.Body), hitActor, null, flooredAmount);
         }
 
         return true;
