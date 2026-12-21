@@ -2,11 +2,15 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
+using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
 using RustyTales.Game;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Tests;
 
@@ -245,6 +249,186 @@ public sealed class CharacterImportTests
             Assert.Single(session2.Stable);
             Assert.Equal("The Veteran Vault", session2.Stable[0].OriginCampaign);
         });
+    }
+
+    [Fact]
+    public void LegacyCharacterImport_TwoPhaseHookWithRoll_SucceedsAcrossCliRosterAndCampaignPaths()
+    {
+        using TempModules scratch = new();
+        string rulesDir = scratch.Module("imp-rules", "ruleset");
+        scratch.Write("imp-rules/rules.json", """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 25, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "character-creation", "id": "std", "name": "Standard", "method": "roll", "attribute_roll": "10", "attributes": ["str"] }
+            ]
+            """);
+
+        string artDir = scratch.Module("imp-art", "assets");
+        string campDir = scratch.Manifest("imp-camp", """
+            {
+              "format": 1,
+              "id": "imp-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Import Dice Camp",
+              "provenance": "Test fixture.",
+              "requires": [
+                { "id": "imp-rules", "version": ">=0.1.0" },
+                { "id": "imp-art", "version": ">=0.1.0" }
+              ],
+              "scripts": { "files": ["scripts/import.ts"] }
+            }
+            """);
+        scratch.Write("imp-camp/campaign.json", """
+            [
+              { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
+              { "type": "npc", "id": "lead", "character": { "name": "Lead", "race": "imp-rules:human", "creation": "imp-rules:std", "levels": [{ "class": "imp-rules:fighter", "gain": 10 }], "attributes": { "str": 10 }, "tracks": { "hp": { "current": 10, "max": 10 } } } },
+              { "type": "campaign", "id": "main", "name": "Import Camp", "start": { "area": "hall", "entry": "start" }, "party": { "min": 1, "max": 6 }, "starting_party": ["lead"] }
+            ]
+            """);
+        scratch.Write("imp-camp/scripts/import.ts", """
+            hook("character.import", {
+                when: (q) => q.format === "bane-test",
+                run: (q) => {
+                    const r1 = roll(6);
+                    const r2 = roll(6);
+                    const r3 = roll(6);
+                    return JSON.stringify({
+                        character: {
+                            format: 1,
+                            ruleset: { id: q.ruleset, version: "0.1.0" },
+                            name: "BaneHero",
+                            race: "imp-rules:human",
+                            creation: "imp-rules:std",
+                            levels: [{ class: "imp-rules:fighter", gain: 10 }],
+                            attributes: { str: 6 + r1 + r2 + r3 },
+                            tracks: { hp: { current: 10, max: 10 } },
+                            maps: { bane_rolls: { r1: r1, r2: r2, r3: r3 } }
+                        },
+                        log: [`rolled=${r1},${r2},${r3}`]
+                    });
+                }
+            });
+            command("imp-campaign", () => {
+                op({ op: "manage_roster", action: "import_legacy", format: "bane-test", data_base64: "QkFORQ==", source: "bane.bin" });
+            });
+            command("imp-seeded", () => {
+                op({ op: "manage_roster", action: "import_legacy", format: "bane-test", data_base64: "QkFORQ==", source: "bane.bin", seed: 42 });
+            });
+            """);
+
+        (int valCode, string valOut) = CampaignTests.Run(scratch, "module", "validate", campDir, "--modules", scratch.Root, "--json");
+        Assert.True(valCode == 0, valOut);
+
+        string legacyBin = Path.Combine(scratch.Root, "bane.bin");
+        File.WriteAllBytes(legacyBin, "BANE"u8.ToArray());
+
+        // Compute expected roll sequence for seed 42 on CharacterImport.DefaultRandomScope:
+        long[] expected42;
+        using (ITalesRandomStream expectedStream = DeterministicRandom.Shared.CreateScoped(42, CharacterImport.DefaultRandomScope))
+        {
+            DiceRoller expectedDice = new(DeterministicRandom.Shared, expectedStream);
+            expected42 = [expectedDice.Roll(1, 6), expectedDice.Roll(1, 6), expectedDice.Roll(1, 6)];
+        }
+
+        string expectedLog42 = $"rolled={expected42[0]},{expected42[1]},{expected42[2]}";
+
+        // 1. `tales character import --seed 42` succeeds and produces exact seeded roll sequence:
+        string cliOutPath = Path.Combine(scratch.Root, "imported-42.json");
+        (int cliCode, string cliOut) = CampaignTests.Run(
+            scratch,
+            "character", "import", legacyBin,
+            "--format", "bane-test",
+            "--module", campDir,
+            "--modules", scratch.Root,
+            "--seed", "42",
+            "--out", cliOutPath,
+            "--json");
+        Assert.True(cliCode == 0, cliOut);
+        Assert.Contains(expectedLog42, cliOut, StringComparison.Ordinal);
+
+        // 2. `tales character roster import --seed 42` produces the EXACT same roll sequence:
+        string storeDir = Path.Combine(scratch.Root, "roster-store");
+        (int rosterCode, string rosterOut) = CampaignTests.Run(
+            scratch,
+            "character", "roster", "import", legacyBin,
+            "--format", "bane-test",
+            "--module", campDir,
+            "--modules", scratch.Root,
+            "--store", storeDir,
+            "--seed", "42",
+            "--json");
+        Assert.True(rosterCode == 0, rosterOut);
+        Assert.Contains(expectedLog42, rosterOut, StringComparison.Ordinal);
+
+        // 3. Without `--seed`, both CLI import commands succeed deterministically with default seed 1:
+        (int defCliCode, string defCliOut) = CampaignTests.Run(
+            scratch,
+            "character", "import", legacyBin,
+            "--format", "bane-test",
+            "--module", campDir,
+            "--modules", scratch.Root,
+            "--json");
+        Assert.True(defCliCode == 0, defCliOut);
+        (int seed1CliCode, string seed1CliOut) = CampaignTests.Run(
+            scratch,
+            "character", "import", legacyBin,
+            "--format", "bane-test",
+            "--module", campDir,
+            "--modules", scratch.Root,
+            "--seed", "1",
+            "--json");
+        Assert.True(seed1CliCode == 0, seed1CliOut);
+        Assert.Equal(seed1CliOut, defCliOut);
+
+        (int defRosterCode, string defRosterOut) = CampaignTests.Run(
+            scratch,
+            "character", "roster", "import", legacyBin,
+            "--format", "bane-test",
+            "--module", campDir,
+            "--modules", scratch.Root,
+            "--store", storeDir,
+            "--json");
+        Assert.True(defRosterCode == 0, defRosterOut);
+
+        // 4. Invalid `--seed` returns clean usage error:
+        (int badSeedCode, string badSeedOut) = CampaignTests.Run(
+            scratch,
+            "character", "import", legacyBin,
+            "--format", "bane-test",
+            "--module", campDir,
+            "--modules", scratch.Root,
+            "--seed", "nope");
+        Assert.NotEqual(0, badSeedCode);
+        Assert.Contains("--seed", badSeedOut, StringComparison.Ordinal);
+
+        // 5. Direct C# ImportLegacyFile with null dice returns clear diagnostic mentioning missing DiceRoller:
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        LegacyCharacterImportResult noDiceResult = CharacterImport.ImportLegacyFile(legacyBin, "bane-test", set, dice: null);
+        Assert.False(noDiceResult.Succeeded);
+        Assert.Contains(noDiceResult.Problems, p => p.Message.Contains("No DiceRoller was supplied", StringComparison.Ordinal));
+
+        // 6. Live campaign `manage_roster import_legacy` rolls from campaign dice AND matches CLI seed 42 when seed: 42 is passed:
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 99));
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("imp-campaign", DeterministicRandom.Shared);
+        Assert.Single(runner.State.Roster);
+        Assert.Equal("BaneHero", runner.State.Roster[0].Name);
+        Assert.True(runner.State.Roster[0].Maps.ContainsKey("bane_rolls"));
+
+        runner.Execute("imp-seeded", DeterministicRandom.Shared);
+        Assert.Equal(2, runner.State.Roster.Count);
+        Character seededHero = runner.State.Roster[1];
+        Assert.Equal(6 + expected42[0] + expected42[1] + expected42[2], seededHero.Attributes["str"]);
+        Assert.Equal((decimal)expected42[0], seededHero.Maps["bane_rolls"]["r1"]);
+        Assert.Equal((decimal)expected42[1], seededHero.Maps["bane_rolls"]["r2"]);
+        Assert.Equal((decimal)expected42[2], seededHero.Maps["bane_rolls"]["r3"]);
     }
 
     private static void Run(GameSession session, IEngineContext engine, string payload)

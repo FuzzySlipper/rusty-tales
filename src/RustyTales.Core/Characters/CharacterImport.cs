@@ -59,6 +59,8 @@ public sealed record LegacyCharacterImportResult(
 /// </summary>
 public static class CharacterImport
 {
+    /// <summary>Deterministic RNG scope used by CLI and explicit-seed legacy character imports (#12022).</summary>
+    public const string DefaultRandomScope = "tales.character";
     public static CharacterImportResult ImportFile(string path, ModuleSet targetSet, Definition? campaign = null, CharacterImportPolicy? policy = null)
     {
         List<ModuleDiagnostic> problems = [];
@@ -157,7 +159,9 @@ public static class CharacterImport
             problems.Add(new ModuleDiagnostic(
                 "character.import.legacy",
                 claimed && answer is null
-                    ? $"character.import hook failed while decoding '{sourceLabel}' (format '{effectiveFormat}')."
+                    ? dice is null
+                        ? $"character.import hook failed while decoding '{sourceLabel}' (format '{effectiveFormat}'). No DiceRoller was supplied; pass a DiceRoller (or --seed on CLI) if the hook calls roll()."
+                        : $"character.import hook failed while decoding '{sourceLabel}' (format '{effectiveFormat}')."
                     : $"No character.import handler recognized format '{effectiveFormat}' ({rawBytes.Length} bytes) for '{sourceLabel}'.",
                 File: sourceLabel));
             return new LegacyCharacterImportResult(null, storyFlags, log, problems);

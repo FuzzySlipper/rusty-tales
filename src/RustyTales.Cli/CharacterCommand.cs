@@ -24,7 +24,7 @@ internal static class CharacterCommand
         + "       tales character improve <file> --module <path> [--seed <n>]\n"
         + "       tales character former <file> --module <path> on|off\n"
         + "       tales character npc <file> --module <path> --id <id> --out <npc.json>\n"
-        + "       tales character import <file> --module <path> [--format <id>] [--allow-higher-level] [--max-level <n>] [--out <file>]\n"
+        + "       tales character import <file> --module <path> [--format <id>] [--seed <n>] [--allow-higher-level] [--max-level <n>] [--out <file>]\n"
         + "       tales character roster list|create|add|inspect|rename|delete|activate|deactivate|import --store <dir> [...]\n"
         + "       tales character show <file> --module <path>\n"
         + "Each also takes [--modules <dir>]... and [--extension <id>,...] (extension modules added to the set).";
@@ -562,11 +562,14 @@ internal static class CharacterCommand
 
     private static int Import(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--format", "--max-level", "--out"], ["--allow-higher-level"]);
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--format", "--max-level", "--seed", "--out"], ["--allow-higher-level"]);
         if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null))
         {
             error = Usage;
         }
+
+        ulong seed = 1;
+        error ??= ParseSeed(parsed, ref seed);
 
         int? maxLevel = null;
         if (error is null && parsed.Single("--max-level") is string maxText)
@@ -604,7 +607,8 @@ internal static class CharacterCommand
 
         if (parsed.Single("--format") is string legacyFormat && !string.IsNullOrWhiteSpace(legacyFormat))
         {
-            LegacyCharacterImportResult legacy = CharacterImport.ImportLegacyFile(sourcePath, legacyFormat, set, campaign, policy);
+            (LegacyCharacterImportResult legacy, _) = EngineDice.Run(seed, RandomScope, dice =>
+                CharacterImport.ImportLegacyFile(sourcePath, legacyFormat, set, campaign, policy, dice));
             if (!legacy.Succeeded)
             {
                 return output.Problems(legacy.Problems.ToList());
@@ -958,7 +962,13 @@ internal static class CharacterCommand
             {
                 if (parsed.Positionals.Count != 1 || parsed.Single("--module") is null)
                 {
-                    return output.UsageError("Usage: tales character roster import <file> --format <id> --module <path> --store <dir> [--active]");
+                    return output.UsageError("Usage: tales character roster import <file> --format <id> --module <path> --store <dir> [--seed <n>] [--active]");
+                }
+
+                ulong seed = 1;
+                if (ParseSeed(parsed, ref seed) is string seedErr)
+                {
+                    return output.UsageError(seedErr);
                 }
 
                 ModuleSet set = Load(parsed, workingDirectory, domains);
@@ -970,7 +980,8 @@ internal static class CharacterCommand
                 Definition? campaign = set.Rules.OfType(DefinitionTypes.Campaign).FirstOrDefault(definition => definition.Module == set.Root?.Id);
                 string sourcePath = Path.GetFullPath(parsed.Positionals[0], workingDirectory);
                 string format = parsed.Single("--format") ?? "auto";
-                LegacyCharacterImportResult legacy = CharacterImport.ImportLegacyFile(sourcePath, format, set, campaign);
+                (LegacyCharacterImportResult legacy, _) = EngineDice.Run(seed, RandomScope, dice =>
+                    CharacterImport.ImportLegacyFile(sourcePath, format, set, campaign, dice: dice));
                 if (!legacy.Succeeded)
                 {
                     return output.Problems(legacy.Problems.ToList());

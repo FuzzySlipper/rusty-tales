@@ -8,6 +8,7 @@ using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
 
@@ -223,6 +224,7 @@ public sealed class PartyDomain : ITalesDomain
             new("format", new TextKind(), false, "For import_legacy: legacy format identifier passed to `character.import`."),
             new("data_base64", new TextKind(), false, "For import_legacy: base64-encoded raw bytes of the legacy character record."),
             new("source", new TextKind(), false, "For import_legacy: optional source label passed to `character.import`."),
+            new("seed", new IntegerKind(), false, "For import_legacy: optional deterministic RNG seed (using scope `tales.character`, matching CLI `--seed`); omit to roll from live campaign dice."),
         ],
         """{ "op": "manage_roster", "action": "rename", "member": "aria", "name": "Aria the Bold" }""");
 
@@ -393,16 +395,34 @@ public sealed class PartyDomain : ITalesDomain
                 ModuleStamp targetRuleset = Character.RulesetStampOf(campaign.Rules)
                     ?? stamps.FirstOrDefault()
                     ?? new ModuleStamp(state.Campaign.Module, new ModuleVersion(1, 0, 0));
-                LegacyCharacterImportResult imported = CharacterImport.ImportLegacy(
-                    rawBytes,
-                    format,
-                    source,
-                    campaign.Rules,
-                    stamps,
-                    targetRuleset,
-                    state.Campaign,
-                    CharacterImportPolicy.FromCampaign(state.Campaign),
-                    context.Dice);
+                ITalesRandomStream? explicitStream = null;
+                DiceRoller? importDice = context.Dice;
+                if (json.TryGetProperty("seed", out JsonElement seedEl) && seedEl.ValueKind == JsonValueKind.Number)
+                {
+                    if (!seedEl.TryGetUInt64(out ulong explicitSeed))
+                    {
+                        campaign.FactSink.Add(new RefusedFact("manage_roster import_legacy: seed must be a non-negative integer."));
+                        return;
+                    }
+
+                    explicitStream = DeterministicRandom.Shared.CreateScoped(explicitSeed, CharacterImport.DefaultRandomScope);
+                    importDice = new DiceRoller(DeterministicRandom.Shared, explicitStream);
+                }
+
+                LegacyCharacterImportResult imported;
+                using (explicitStream)
+                {
+                    imported = CharacterImport.ImportLegacy(
+                        rawBytes,
+                        format,
+                        source,
+                        campaign.Rules,
+                        stamps,
+                        targetRuleset,
+                        state.Campaign,
+                        CharacterImportPolicy.FromCampaign(state.Campaign),
+                        importDice);
+                }
                 if (!imported.Succeeded || imported.Character is null)
                 {
                     campaign.FactSink.Add(new RefusedFact(string.Join("; ", imported.Problems.Select(p => p.Message))));
