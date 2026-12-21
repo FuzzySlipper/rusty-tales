@@ -173,16 +173,16 @@ public sealed record StatKind(bool AttributesOnly) : FieldKind
 }
 
 /// <summary>
-/// One item entry in equipment or a pack: either an item reference string
-/// (<c>"module:id"</c>) or an object <c>{ "item": ref, "state"?: { key: value } }</c> for a copy not in its start state.
+/// One item entry in equipment, a pack, or a starting kit: either an item reference string
+/// (<c>"module:id"</c>) or an object <c>{ "item": ref, "level"?: int, "charges"?: int, "count"?: int, "identified"?: bool, "cursed"?: bool, "state"?: { key: value } }</c> for a copy not in its start state.
 /// </summary>
 public sealed record ItemEntryKind : FieldKind
 {
-    public override string Describe() => "item reference (\"id\" or \"module:id\") or object { item, state? } where state maps the copy's state keys (identified, cursed, charges, declared item_state) to values that differ from the item's start";
+    public override string Describe() => "item reference (\"id\" or \"module:id\") or object { item, level?, charges?, count?, identified?, cursed?, state? } setting per-copy state keys (level, charges, count, identified, cursed, or declared item_state)";
 
     public override string ScriptType(Func<string, bool> hasType) =>
         hasType("item")
-            ? "Ids[\"item\"] | { item: Ids[\"item\"]; count?: number; identified?: boolean; cursed?: boolean; charges?: number; state?: Record<string, number | boolean | string> }"
+            ? "Ids[\"item\"] | { item: Ids[\"item\"]; level?: number; count?: number; identified?: boolean; cursed?: boolean; charges?: number; state?: Record<string, number | boolean | string> }"
             : "never";
 }
 

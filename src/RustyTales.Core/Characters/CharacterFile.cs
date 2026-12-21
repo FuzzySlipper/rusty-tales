@@ -772,23 +772,33 @@ public static class CharacterFile
         }
 
         ItemCopy copy;
-        if (!entry.TryGetProperty("state", out JsonElement state))
+        List<KeyValuePair<string, JsonElement>> stateEntries = [];
+        if (entry.TryGetProperty("state", out JsonElement state))
         {
-            copy = ItemCopy.Default(item);
+            if (state.ValueKind != JsonValueKind.Object)
+            {
+                error($"{at}.state", "\"state\" must be an object mapping the item's state keys to values.");
+            }
+            else
+            {
+                foreach (JsonProperty property in state.EnumerateObject())
+                {
+                    stateEntries.Add(new KeyValuePair<string, JsonElement>(property.Name, property.Value));
+                }
+            }
         }
-        else if (state.ValueKind != JsonValueKind.Object)
+
+        foreach (string shorthand in new[] { ItemStates.Level, ItemStates.Charges, ItemStates.Count, ItemStates.Identified, ItemStates.Cursed })
         {
-            error($"{at}.state", "\"state\" must be an object mapping the item's state keys to values.");
-            copy = ItemCopy.Default(item);
+            if (entry.TryGetProperty(shorthand, out JsonElement shortEl) && shortEl.ValueKind != JsonValueKind.Null)
+            {
+                stateEntries.Add(new KeyValuePair<string, JsonElement>(shorthand, shortEl));
+            }
         }
-        else
-        {
-            copy = ItemStates.Read(
-                item,
-                state.EnumerateObject().Select(property => new KeyValuePair<string, JsonElement>(property.Name, property.Value)),
-                $"{at}.state",
-                error);
-        }
+
+        copy = stateEntries.Count == 0
+            ? ItemCopy.Default(item)
+            : ItemStates.Read(item, stateEntries, entry.TryGetProperty("state", out _) ? $"{at}.state" : at, error);
 
         if (entry.TryGetProperty("owner", out JsonElement ownerEl))
         {

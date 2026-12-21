@@ -2006,4 +2006,194 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Assert.Null(bad);
         Assert.Contains(badProbs, p => p.Message.Contains("nonexistent_track", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void StartingKitsAndCreationHooks_SupportPerCopyItemLevelsChargesAndMetadata()
+    {
+        // #12019: starting_kits and creation.step/finalize support { item, level?, charges?, count?, identified?, cursed?, state? }
+        // alongside bare item ID strings; distinct copies keep distinct levels/charges/identified across
+        // CharacterFile/SaveFile round-trips, CLI output, and item mechanics (`item.level`).
+        using TempModules scratch = new();
+        string rulesDir = Path.Combine(scratch.Root, "kit-level-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "kit-level-rules",
+              "kind": "ruleset",
+              "version": "1.0.0",
+              "title": "Starting Kit Item Level Rules",
+              "requires": [],
+              "provenance": "Test fixture.",
+              "scripts": { "files": ["scripts/kit_levels.ts"] }
+            }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "defs.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18 },
+              { "type": "track", "id": "hp", "name": "HP", "max": "0", "from_levels": true },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "slot", "id": "hand", "name": "Hand", "kinds": ["weapon"], "count": 1 },
+              {
+                "type": "item",
+                "id": "elixir",
+                "name": "Elixir",
+                "unknown_name": "Strange Vial",
+                "kind": "consumable",
+                "level": 1,
+                "charges": 3,
+                "cost": 10,
+                "currency": "gp",
+                "weight": 1,
+                "use": {
+                  "operations": [
+                    { "op": "heal", "track": "hp", "amount": "item.level * 2" }
+                  ]
+                }
+              },
+              {
+                "type": "item",
+                "id": "blade",
+                "name": "Runed Blade",
+                "kind": "weapon",
+                "level": 1,
+                "cost": 25,
+                "currency": "gp",
+                "weight": 2,
+                "modifiers": [
+                  { "stat": "str", "value": "item.level" }
+                ]
+              },
+              {
+                "type": "item",
+                "id": "ration",
+                "name": "Ration",
+                "kind": "consumable",
+                "cost": 2,
+                "currency": "gp",
+                "weight": 1
+              },
+              {
+                "type": "class",
+                "id": "scout",
+                "name": "Scout",
+                "levels": [
+                  { "xp": 0, "hp": "10" }
+                ]
+              },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "method": "array",
+                "attributes": ["str"],
+                "array": [10],
+                "starting_kits": [
+                  {
+                    "class": "scout",
+                    "equipment": [
+                      { "item": "blade", "level": 3 }
+                    ],
+                    "pack": [
+                      "ration",
+                      { "item": "elixir", "level": 2, "charges": 1, "identified": true },
+                      { "item": "elixir", "level": 5, "charges": 2, "identified": false }
+                    ]
+                  }
+                ]
+              }
+            ]
+            """);
+        Directory.CreateDirectory(Path.Combine(rulesDir, "scripts"));
+        File.WriteAllText(Path.Combine(rulesDir, "scripts", "kit_levels.ts"), """
+            hook("creation.finalize", (q) => {
+                const summary = JSON.parse(q.character_json) as {
+                    pack_items?: Array<{ item: string; level: number | null; charges: number | null; identified: boolean }>;
+                    equipment_items?: Array<{ item: string; level: number | null }>;
+                };
+                const seenPackLevels = (summary.pack_items ?? [])
+                    .filter(it => it.item === "kit-level-rules:elixir")
+                    .map(it => it.level ?? 0);
+                const bladeLevel = (summary.equipment_items ?? []).find(it => it.item === "kit-level-rules:blade")?.level ?? 0;
+                return JSON.stringify({
+                    pack: [
+                        { item: "elixir", level: 7, charges: 3, identified: true },
+                    ],
+                    maps: {
+                        kit_check: {
+                            blade_level: bladeLevel,
+                            elixir_sum: seenPackLevels.reduce((a, b) => a + b, 0),
+                        },
+                    },
+                });
+            });
+            """);
+
+        using (StringWriter valSw = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", rulesDir, "--json"], valSw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, valSw.ToString());
+        }
+
+        // Verify `tales schema character-creation` documents the per-copy item entry shape:
+        using (StringWriter schemaSw = new())
+        {
+            Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "character-creation", "--json"], schemaSw, scratch.Root, TalesDomains.Default));
+            Assert.Contains("level?", schemaSw.ToString(), StringComparison.Ordinal);
+        }
+
+        string charPath = Path.Combine(scratch.Root, "scout.json");
+        using (StringWriter cliSw = new())
+        {
+            int code = TalesCli.Run([
+                "character", "new",
+                "--module", rulesDir,
+                "--class", "scout",
+                "--name", "KitScout",
+                "--seed", "1",
+                "--out", charPath,
+                "--json",
+            ], cliSw, scratch.Root, TalesDomains.Default);
+            Assert.True(code == TalesCli.Ok, cliSw.ToString());
+            string outJson = cliSw.ToString();
+            Assert.Contains("\"level\": 3", outJson, StringComparison.Ordinal);
+            Assert.Contains("\"level\": 5", outJson, StringComparison.Ordinal);
+            Assert.Contains("\"level\": 7", outJson, StringComparison.Ordinal);
+        }
+
+        ModuleSet set = ModuleLoader.Load(rulesDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        List<ModuleDiagnostic> probs = [];
+        Character loaded = CharacterFile.Read(charPath, set, probs)!;
+        Assert.Empty(probs);
+
+        // Finalize saw both kit elixirs (2 + 5 = 7) and the equipped blade level (3):
+        Assert.Equal(3m, loaded.Maps["kit_check"]["blade_level"]);
+        Assert.Equal(7m, loaded.Maps["kit_check"]["elixir_sum"]);
+
+        // Equipped blade carries level 3 AND its modifier (`stat: str, value: item.level`) applies +3 str (10 -> 13):
+        ItemCopy blade = Assert.Single(loaded.Equipment.Copies);
+        Assert.Equal("blade", blade.Item.Id);
+        Assert.Equal(3, blade.Level);
+        Evaluator eval = new(set.Rules!, null);
+        Assert.Equal(13m, eval.Stat(loaded.ToCreature(), "str").Number);
+
+        // Pack holds the plain string ration plus 3 distinct elixir copies with levels 2, 5, and 7:
+        ItemCopy[] packCopies = loaded.Pack.Copies.ToArray();
+        Assert.Equal(4, packCopies.Length);
+        Assert.Equal("ration", packCopies[0].Item.Id);
+
+        ItemCopy[] elixirs = packCopies.Where(c => c.Item.Id == "elixir").ToArray();
+        Assert.Equal(3, elixirs.Length);
+        Assert.Equal(2, elixirs[0].Level);
+        Assert.Equal(1, elixirs[0].Charges);
+        Assert.True(elixirs[0].Identified);
+
+        Assert.Equal(5, elixirs[1].Level);
+        Assert.Equal(2, elixirs[1].Charges);
+        Assert.False(elixirs[1].Identified);
+
+        Assert.Equal(7, elixirs[2].Level);
+        Assert.Equal(3, elixirs[2].Charges);
+        Assert.True(elixirs[2].Identified);
+    }
 }

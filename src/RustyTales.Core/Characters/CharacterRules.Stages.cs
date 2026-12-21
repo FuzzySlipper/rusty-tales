@@ -27,6 +27,8 @@ public static partial class CharacterRules
         public bool FlushedToCharacter { get; set; }
     }
 
+    private sealed record CreationItemGrant(string ItemId, Dictionary<string, JsonElement>? State = null);
+
     private sealed record CreationStepDirective(
         string? Error = null,
         Dictionary<string, decimal>? Attributes = null,
@@ -38,8 +40,8 @@ public static partial class CharacterRules
         Dictionary<string, decimal>? StatBonuses = null,
         Dictionary<string, int>? RankedSkills = null,
         JsonNode? Choices = null,
-        List<string>? Equipment = null,
-        List<string>? Pack = null,
+        List<CreationItemGrant>? Equipment = null,
+        List<CreationItemGrant>? Pack = null,
         List<string>? Spells = null,
         string? Portrait = null);
 
@@ -832,8 +834,8 @@ public static partial class CharacterRules
                     {
                         for (int i = 0; i < eqEl.GetArrayLength(); i++)
                         {
-                            Definition item = rules.Reference(creation, $"{kitPath}.equipment[{i}]");
-                            if (!TryAddLegalEquipment(rules, character, item, "character.kit", problems))
+                            if (!TryReadKitItemCopy(rules, creation, $"{kitPath}.equipment[{i}]", eqEl[i], "character.kit", problems, out ItemCopy? copy)
+                                || !TryAddLegalEquipment(rules, character, copy!, "character.kit", problems))
                             {
                                 return false;
                             }
@@ -844,8 +846,12 @@ public static partial class CharacterRules
                     {
                         for (int i = 0; i < packEl.GetArrayLength(); i++)
                         {
-                            Definition item = rules.Reference(creation, $"{kitPath}.pack[{i}]");
-                            character.Pack.Add(ItemCopy.Default(item));
+                            if (!TryReadKitItemCopy(rules, creation, $"{kitPath}.pack[{i}]", packEl[i], "character.kit", problems, out ItemCopy? copy))
+                            {
+                                return false;
+                            }
+
+                            character.Pack.Add(copy!);
                         }
                     }
 
@@ -986,15 +992,95 @@ public static partial class CharacterRules
 
     private static bool TryAddLegalEquipment(RuleSet rules, Character character, Definition item, string ruleCode, List<ModuleDiagnostic> problems)
     {
-        ItemCopy copy = ItemCopy.Default(item);
+        return TryAddLegalEquipment(rules, character, ItemCopy.Default(item), ruleCode, problems);
+    }
+
+    private static bool TryAddLegalEquipment(RuleSet rules, Character character, ItemCopy copy, string ruleCode, List<ModuleDiagnostic> problems)
+    {
         if (EquipmentProblem(rules, character, copy) is string refused)
         {
-            problems.Add(new ModuleDiagnostic(ruleCode, refused, item.Module, item.File, "$.equipment"));
+            problems.Add(new ModuleDiagnostic(ruleCode, refused, copy.Item.Module, copy.Item.File, "$.equipment"));
             return false;
         }
 
         character.Equipment.Add(copy);
         return true;
+    }
+
+    private static bool TryReadKitItemCopy(
+        RuleSet rules,
+        Definition owner,
+        string path,
+        JsonElement entry,
+        string ruleCode,
+        List<ModuleDiagnostic> problems,
+        out ItemCopy? copy)
+    {
+        if (entry.ValueKind == JsonValueKind.String)
+        {
+            Definition item = rules.Reference(owner, path);
+            copy = ItemCopy.Default(item);
+            return true;
+        }
+
+        if (entry.ValueKind == JsonValueKind.Object)
+        {
+            Definition item = rules.Reference(owner, $"{path}.item");
+            return TryBuildItemCopyWithState(item, entry, owner.Module, owner.File, path, ruleCode, problems, out copy);
+        }
+
+        problems.Add(new ModuleDiagnostic(ruleCode, $"Starting kit item entry must be an item reference or {{ item, level?, charges?, count?, identified?, cursed?, state? }} object.", owner.Module, owner.File, path));
+        copy = null;
+        return false;
+    }
+
+    private static bool TryBuildItemCopyWithState(
+        Definition item,
+        JsonElement entry,
+        string? module,
+        string? file,
+        string path,
+        string ruleCode,
+        List<ModuleDiagnostic> problems,
+        out ItemCopy? copy)
+    {
+        List<KeyValuePair<string, JsonElement>> stateEntries = [];
+        if (entry.TryGetProperty("state", out JsonElement stateEl) && stateEl.ValueKind != JsonValueKind.Null)
+        {
+            if (stateEl.ValueKind != JsonValueKind.Object)
+            {
+                problems.Add(new ModuleDiagnostic(ruleCode, $"Item entry 'state' must be a JSON object.", module, file, $"{path}.state"));
+                copy = null;
+                return false;
+            }
+
+            foreach (JsonProperty p in stateEl.EnumerateObject())
+            {
+                stateEntries.Add(new KeyValuePair<string, JsonElement>(p.Name, p.Value));
+            }
+        }
+
+        foreach (string shorthand in new[] { ItemStates.Level, ItemStates.Charges, ItemStates.Count, ItemStates.Identified, ItemStates.Cursed })
+        {
+            if (entry.TryGetProperty(shorthand, out JsonElement shortEl) && shortEl.ValueKind != JsonValueKind.Null)
+            {
+                stateEntries.Add(new KeyValuePair<string, JsonElement>(shorthand, shortEl));
+            }
+        }
+
+        if (stateEntries.Count == 0)
+        {
+            copy = ItemCopy.Default(item);
+            return true;
+        }
+
+        int before = problems.Count;
+        copy = ItemStates.Read(
+            item,
+            stateEntries,
+            path,
+            (errPath, message) => problems.Add(new ModuleDiagnostic(ruleCode, message, module, file, errPath)));
+        return problems.Count == before;
     }
 
     private static bool TryAddLegalSpell(RuleSet rules, Character character, Definition spell, string ruleCode, List<ModuleDiagnostic> problems)
@@ -1060,6 +1146,8 @@ public static partial class CharacterRules
             ["equipment_picks"] = equipmentPicks is not null ? new JsonArray(equipmentPicks.Select(e => (JsonNode)e).ToArray()) : new JsonArray(),
             ["equipment"] = character is not null ? new JsonArray(character.Equipment.Copies.Select(c => (JsonNode)c.Item.QualifiedId).ToArray()) : new JsonArray(),
             ["pack"] = character is not null ? new JsonArray(character.Pack.Copies.Select(c => (JsonNode)c.Item.QualifiedId).ToArray()) : new JsonArray(),
+            ["equipment_items"] = character is not null ? ItemCopiesToJson(character.Equipment.Copies) : new JsonArray(),
+            ["pack_items"] = character is not null ? ItemCopiesToJson(character.Pack.Copies) : new JsonArray(),
             ["spells"] = character is not null ? new JsonArray(character.Spells.Select(s => (JsonNode)s.QualifiedId).ToArray()) : new JsonArray(),
             ["portrait"] = character?.Portrait?.QualifiedId,
             ["context"] = CloneNodeDictToJson(hookState.Context),
@@ -1161,12 +1249,12 @@ public static partial class CharacterRules
                 StatBonuses: ReadDecMap(root, "stat_bonuses"),
                 RankedSkills: ReadIntMap(root, "ranked_skills"),
                 Choices: parsedChoices,
-                Equipment: ReadStringList(root, "equipment"),
-                Pack: ReadStringList(root, "pack"),
+                Equipment: ReadItemGrantList(root, "equipment", "character.creation-hook", $"creation.step ('{stage}')", problems),
+                Pack: ReadItemGrantList(root, "pack", "character.creation-hook", $"creation.step ('{stage}')", problems),
                 Spells: ReadStringList(root, "spells"),
                 Portrait: root.TryGetProperty("portrait", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null);
 
-            return true;
+            return problems.Count == 0;
         }
         catch (JsonException ex)
         {
@@ -1240,6 +1328,8 @@ public static partial class CharacterRules
             ["spells"] = new JsonArray(character.Spells.Select(s => (JsonNode)s.QualifiedId).ToArray()),
             ["equipment"] = new JsonArray(character.Equipment.Copies.Select(c => (JsonNode)c.Item.QualifiedId).ToArray()),
             ["pack"] = new JsonArray(character.Pack.Copies.Select(c => (JsonNode)c.Item.QualifiedId).ToArray()),
+            ["equipment_items"] = ItemCopiesToJson(character.Equipment.Copies),
+            ["pack_items"] = ItemCopiesToJson(character.Pack.Copies),
             ["portrait"] = character.Portrait?.QualifiedId,
             ["context"] = CloneNodeDictToJson(hookState.Context),
             ["stage_choices"] = CloneNodeDictToJson(hookState.StageChoices),
@@ -1336,12 +1426,19 @@ public static partial class CharacterRules
                 }
             }
 
+            List<CreationItemGrant>? finalizeEquip = ReadItemGrantList(root, "equipment", "character.creation-finalize", "creation.finalize", problems);
+            List<CreationItemGrant>? finalizePack = ReadItemGrantList(root, "pack", "character.creation-finalize", "creation.finalize", problems);
+            if (problems.Count > 0)
+            {
+                return false;
+            }
+
             ApplyItemAndSpellAdditions(
                 rules,
                 creation.Module,
                 character,
-                ReadStringList(root, "equipment"),
-                ReadStringList(root, "pack"),
+                finalizeEquip,
+                finalizePack,
                 ReadStringList(root, "spells"),
                 root.TryGetProperty("portrait", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null,
                 problems);
@@ -1392,40 +1489,42 @@ public static partial class CharacterRules
         RuleSet rules,
         string defaultModule,
         Character character,
-        IReadOnlyList<string>? equipment,
-        IReadOnlyList<string>? pack,
+        IReadOnlyList<CreationItemGrant>? equipment,
+        IReadOnlyList<CreationItemGrant>? pack,
         IReadOnlyList<string>? spells,
         string? portrait,
         List<ModuleDiagnostic> problems)
     {
         if (equipment is not null)
         {
-            foreach (string rawItem in equipment)
+            foreach (CreationItemGrant grant in equipment)
             {
-                Definition? item = ResolveByIdOrLocal(rules, DefinitionTypes.Item, defaultModule, rawItem);
+                Definition? item = ResolveByIdOrLocal(rules, DefinitionTypes.Item, defaultModule, grant.ItemId);
                 if (item is null)
                 {
-                    problems.Add(new ModuleDiagnostic("character.kit", $"Creation hook referenced unknown equipment item '{rawItem}'."));
+                    problems.Add(new ModuleDiagnostic("character.kit", $"Creation hook referenced unknown equipment item '{grant.ItemId}'."));
                 }
                 else
                 {
-                    TryAddLegalEquipment(rules, character, item, "character.kit", problems);
+                    ItemCopy copy = BuildGrantCopy(item, grant, "character.kit", "$.equipment", problems);
+                    TryAddLegalEquipment(rules, character, copy, "character.kit", problems);
                 }
             }
         }
 
         if (pack is not null)
         {
-            foreach (string rawItem in pack)
+            foreach (CreationItemGrant grant in pack)
             {
-                Definition? item = ResolveByIdOrLocal(rules, DefinitionTypes.Item, defaultModule, rawItem);
+                Definition? item = ResolveByIdOrLocal(rules, DefinitionTypes.Item, defaultModule, grant.ItemId);
                 if (item is null)
                 {
-                    problems.Add(new ModuleDiagnostic("character.kit", $"Creation hook referenced unknown pack item '{rawItem}'."));
+                    problems.Add(new ModuleDiagnostic("character.kit", $"Creation hook referenced unknown pack item '{grant.ItemId}'."));
                 }
                 else
                 {
-                    character.Pack.Add(ItemCopy.Default(item));
+                    ItemCopy copy = BuildGrantCopy(item, grant, "character.kit", "$.pack", problems);
+                    character.Pack.Add(copy);
                 }
             }
         }
@@ -1937,6 +2036,119 @@ public static partial class CharacterRules
         }
 
         return result;
+    }
+
+    private static ItemCopy BuildGrantCopy(Definition item, CreationItemGrant grant, string ruleCode, string path, List<ModuleDiagnostic> problems)
+    {
+        if (grant.State is null || grant.State.Count == 0)
+        {
+            return ItemCopy.Default(item);
+        }
+
+        return ItemStates.Read(
+            item,
+            grant.State,
+            path,
+            (errPath, message) => problems.Add(new ModuleDiagnostic(ruleCode, message, item.Module, item.File, errPath)));
+    }
+
+    private static List<CreationItemGrant>? ReadItemGrantList(
+        JsonElement root,
+        string name,
+        string ruleCode,
+        string hookLabel,
+        List<ModuleDiagnostic> problems)
+    {
+        if (!root.TryGetProperty(name, out JsonElement el) || el.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        List<CreationItemGrant> result = [];
+        int index = 0;
+        foreach (JsonElement item in el.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+            {
+                result.Add(new CreationItemGrant(item.GetString()!.Trim()));
+            }
+            else if (item.ValueKind == JsonValueKind.Object)
+            {
+                if (!item.TryGetProperty("item", out JsonElement idEl) || idEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(idEl.GetString()))
+                {
+                    problems.Add(new ModuleDiagnostic(ruleCode, $"{hookLabel} '{name}[{index}]' object must include non-empty string 'item'."));
+                    index++;
+                    continue;
+                }
+
+                Dictionary<string, JsonElement>? state = null;
+                if (item.TryGetProperty("state", out JsonElement stateEl) && stateEl.ValueKind != JsonValueKind.Null)
+                {
+                    if (stateEl.ValueKind != JsonValueKind.Object)
+                    {
+                        problems.Add(new ModuleDiagnostic(ruleCode, $"{hookLabel} '{name}[{index}].state' must be a JSON object."));
+                        index++;
+                        continue;
+                    }
+
+                    state ??= new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+                    foreach (JsonProperty prop in stateEl.EnumerateObject())
+                    {
+                        state[prop.Name] = prop.Value.Clone();
+                    }
+                }
+
+                foreach (string shorthand in new[] { ItemStates.Level, ItemStates.Charges, ItemStates.Count, ItemStates.Identified, ItemStates.Cursed })
+                {
+                    if (item.TryGetProperty(shorthand, out JsonElement shortEl) && shortEl.ValueKind != JsonValueKind.Null)
+                    {
+                        state ??= new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+                        state[shorthand] = shortEl.Clone();
+                    }
+                }
+
+                result.Add(new CreationItemGrant(idEl.GetString()!.Trim(), state));
+            }
+            else
+            {
+                problems.Add(new ModuleDiagnostic(ruleCode, $"{hookLabel} '{name}[{index}]' must be an item ID string or {{ item, level?, charges?, count?, identified?, cursed?, state? }} object."));
+            }
+
+            index++;
+        }
+
+        return result;
+    }
+
+    private static JsonArray ItemCopiesToJson(IEnumerable<ItemCopy> copies)
+    {
+        JsonArray arr = [];
+        foreach (ItemCopy copy in copies)
+        {
+            JsonObject stateObj = [];
+            foreach ((string key, Value value) in copy.State.OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                stateObj[key] = value.Type switch
+                {
+                    ExprType.Number => value.Number,
+                    ExprType.Boolean => value.Boolean,
+                    _ => value.Text,
+                };
+            }
+
+            arr.Add(new JsonObject
+            {
+                ["item"] = copy.Item.QualifiedId,
+                ["level"] = copy.Level,
+                ["charges"] = copy.Charges,
+                ["count"] = copy.Count,
+                ["identified"] = copy.Identified,
+                ["cursed"] = copy.Cursed,
+                ["state"] = stateObj,
+            });
+        }
+
+        return arr;
     }
 
     private static List<string>? ReadStringList(JsonElement root, string name)

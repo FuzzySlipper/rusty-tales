@@ -514,9 +514,10 @@ public static partial class DefinitionReader
                     else if (value.ValueKind == JsonValueKind.Object)
                     {
                         // The state's keys and value types depend on the item; reading the copy checks them.
-                        foreach (JsonProperty property in value.EnumerateObject().Where(property => property.Name is not ("item" or "state")))
+                        foreach (JsonProperty property in value.EnumerateObject().Where(property =>
+                            property.Name is not ("item" or "state" or "level" or "charges" or "count" or "identified" or "cursed")))
                         {
-                            Error("definition.unknown-field", $"{path}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, state.");
+                            Error("definition.unknown-field", $"{path}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, level, charges, count, identified, cursed, state.");
                         }
 
                         if (!value.TryGetProperty("item", out JsonElement entryItem))
@@ -528,6 +529,31 @@ public static partial class DefinitionReader
                             ReadValue(entryItem, new ReferenceKind("item"), $"{path}.item");
                         }
 
+                        if (value.TryGetProperty("level", out JsonElement entryLevel))
+                        {
+                            ReadValue(entryLevel, new IntegerKind(), $"{path}.level");
+                        }
+
+                        if (value.TryGetProperty("charges", out JsonElement entryCharges))
+                        {
+                            ReadValue(entryCharges, new IntegerKind(), $"{path}.charges");
+                        }
+
+                        if (value.TryGetProperty("count", out JsonElement entryCount))
+                        {
+                            ReadValue(entryCount, new IntegerKind(), $"{path}.count");
+                        }
+
+                        if (value.TryGetProperty("identified", out JsonElement entryIdentified))
+                        {
+                            ReadValue(entryIdentified, new BooleanKind(), $"{path}.identified");
+                        }
+
+                        if (value.TryGetProperty("cursed", out JsonElement entryCursed))
+                        {
+                            ReadValue(entryCursed, new BooleanKind(), $"{path}.cursed");
+                        }
+
                         if (value.TryGetProperty("state", out JsonElement entryState) && entryState.ValueKind != JsonValueKind.Object)
                         {
                             Error("definition.field-type", $"{path}.state", $"Expected an object mapping the item's state keys to values, but this is {Show(entryState)}.");
@@ -535,7 +561,7 @@ public static partial class DefinitionReader
                     }
                     else
                     {
-                        Error("definition.field-type", path, $"Expected an item reference or {{ item, state? }} object, but this is {Show(value)}.");
+                        Error("definition.field-type", path, $"Expected an item reference or {{ item, level?, charges?, count?, identified?, cursed?, state? }} object, but this is {Show(value)}.");
                     }
 
                     break;
