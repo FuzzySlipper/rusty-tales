@@ -1077,7 +1077,8 @@ public sealed class SocketAttachments : IDisposable
                 {
                     // Bind mounted FX sprites directly to the animated skeleton socket so they follow
                     // bone animations every frame even at fixed aim with no scene republish (#12001).
-                    Vector3 jointLocalPos = boundLocal.Translation + Vector3.Transform((FxOffset + sprite.LocalOffset) * boundLocal.Scale, boundLocal.Rotation);
+                    // Match FxAnchorOn's joint-space origin without scaling FxOffset by attachment scale.
+                    Vector3 jointLocalPos = boundLocal.Translation + Vector3.Transform(FxOffset + sprite.LocalOffset, boundLocal.Rotation);
                     facts.Appearances.Add(new AppearanceFact(
                         sprite.ObjectId,
                         true,

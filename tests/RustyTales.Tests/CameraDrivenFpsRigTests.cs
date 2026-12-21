@@ -396,6 +396,22 @@ public sealed class CameraDrivenFpsRigTests
                 Vector3 levelEye = new(25.0f, 1.45f, 25.0f);
                 Vector3 levelFxCamLocal = levelWorldFx - levelEye;
 
+                // R12001-9: Joint-bound FX sprite on a scaled attachment (scale 0.45, fx_offset [0, 0.08, 0.35],
+                // zero per-layer sprite/light offset) MUST resolve to the EXACT same socket origin as the world light!
+                MeshJointAttachment[] levelHandAtts = view.PublishedJointAttachments.Where(j => j.Joint == "hand_r").ToArray();
+                Assert.Equal(2, levelHandAtts.Length);
+                AppearanceFact spriteJointFact = levelHandAtts
+                    .Select(a => { (ulong oid, _) = a; return view.PublishedAppearances.Single(f => f.ObjectId == oid); })
+                    .Single(f => f.Transform.Scale == Vector3.One);
+                Transform handWorldAtLevel = FigurePose.Compose(
+                    new Transform(levelEye, SceneView.CameraRotation(0.0, 0.0), Vector3.One),
+                    composed);
+                Vector3 resolvedSpriteWorld = handWorldAtLevel.Translation
+                    + Vector3.Transform(spriteJointFact.Transform.Translation * handWorldAtLevel.Scale, handWorldAtLevel.Rotation);
+                Assert.True(
+                    Vector3.Distance(levelWorldFx, resolvedSpriteWorld) < 1e-4f,
+                    $"Joint-bound FX sprite shifted away from light/FX origin on scaled attachment: light={levelWorldFx}, sprite={resolvedSpriteWorld}");
+
                 // R12001-4: Pitch sharply to +45° and check on the VERY SAME pitch frame (before next Engine joint readout)
                 // that mounted weapon world FX moved immediately to the new pitched grip pose!
                 session.Execute(engine, "pitch up 45");
