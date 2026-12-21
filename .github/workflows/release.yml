@@ -9,8 +9,8 @@ name: release
 # `tales` launcher fetch them; run by hand, it only builds them as workflow
 # artifacts and publishes nothing.
 #
-# Linux and Windows only for now: a macOS release needs the Engine's osx-arm64
-# desktop pack (rusty-goldbox #11951).
+# Builds Linux (linux-x64), Windows (win-x64), and Apple Silicon macOS
+# (osx-arm64, Chromium window UI per rusty-engine #11950).
 
 on:
   push:
@@ -34,6 +34,8 @@ jobs:
             rid: linux-x64
           - os: windows-latest
             rid: win-x64
+          - os: macos-15
+            rid: osx-arm64
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -62,7 +64,7 @@ jobs:
       - name: Install the wasm-tools workload
         run: dotnet workload install wasm-tools
 
-      - name: Get rusty and the pinned pair (Linux)
+      - name: Get rusty and the pinned pair (Linux and macOS)
         if: runner.os != 'Windows'
         run: |
           curl -fsSL https://raw.githubusercontent.com/FuzzySlipper/rusty-engine/main/scripts/install-rusty.sh | bash

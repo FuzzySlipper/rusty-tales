@@ -193,12 +193,15 @@ tr -d '\n\r ' < site/product-bootstrap.json | grep -q '"containers":\["modules/s
   || fail "the page's bootstrap doesn't list the campaign: $(cat site/product-bootstrap.json)"
 ! tr -d '\n\r ' < site/product-bootstrap.json | grep -q '"liveDebug":true' || fail "the release's page is a playtest page."
 
-# On Windows the player writes its host's output to last-run.log in its data
-# directory, not the console.
+# On Windows and macOS the player writes its host's output to last-run.log in
+# its data directory, not just the console (rusty-engine #11957 on macOS).
 player_log() {
   if [ "$windows" = 1 ] && [ -f "${LOCALAPPDATA:-}/rusty-tales/last-run.log" ]; then
     printf '\n--- %s ---\n' "$LOCALAPPDATA/rusty-tales/last-run.log"
     cat "$LOCALAPPDATA/rusty-tales/last-run.log"
+  elif [ "$rid" = osx-arm64 ] && [ -f "$HOME/Library/Application Support/rusty-tales/last-run.log" ]; then
+    printf '\n--- %s ---\n' "$HOME/Library/Application Support/rusty-tales/last-run.log"
+    cat "$HOME/Library/Application Support/rusty-tales/last-run.log"
   fi
 }
 
@@ -206,6 +209,10 @@ step "checking the release draws in a window of its own"
 "$release/bin/rusty$exe" unpack-content "$(native "$release/product.rpak")" --output "$(native "$work/product")" > /dev/null
 tr -d '\n\r ' < "$work/product/product.json" | grep -q '"renderer":{"output":"window"' \
   || fail "the release isn't a window build: $(grep -o '"output": *"[a-z]*"' "$work/product/product.json")"
+if [ "$rid" = osx-arm64 ]; then
+  tr -d '\n\r ' < "$work/product/product.json" | grep -q '"windowUi":"chromium"' \
+    || fail "the macOS release must use Chromium window UI: $(grep -o '"windowUi": *"[a-z]*"' "$work/product/product.json")"
+fi
 
 step "starting the desktop player on the workspace"
 tales workspace launch > "$work/launch.log" 2>&1 &
@@ -260,7 +267,7 @@ else
   # macOS, or Linux with a display: the player is still up with no host error,
   # and a screenshot of the screen shows its window.
   if grep -q "^Error:" "$work/launch.log"; then
-    fail "the player reported an error: $(cat "$work/launch.log")"
+    fail "the player reported an error: $(cat "$work/launch.log")$(player_log)"
   fi
   if [ "$rid" = osx-arm64 ]; then
     screencapture -x "$work/player.png" || true

@@ -53,9 +53,16 @@ echo "Staging Tales $version ($rid, Engine pair $pair, TypeScript $typescript) i
 
 # The player, its runtime and .NET, and the tales CLI as a product tool. A
 # player draws in its own window (the pair's desktop pack); `rusty dev` keeps
-# the SDK's default, streaming to a browser page, for playtests.
-RustyEngineProductRenderOutput=window \
-  rusty build --project "$root/src/RustyTales.Game/RustyTales.Game.csproj" --release "$release" --compress
+# the SDK's default, streaming to a browser page, for playtests. macOS ships a
+# Chromium-only desktop pack (rusty-engine #11950); Linux and Windows keep the
+# SDK default (servo).
+if [[ "$rid" == osx-arm64 ]]; then
+  RustyEngineProductRenderOutput=window RustyEngineProductWindowUi=chromium \
+    rusty build --project "$root/src/RustyTales.Game/RustyTales.Game.csproj" --release "$release" --compress
+else
+  RustyEngineProductRenderOutput=window \
+    rusty build --project "$root/src/RustyTales.Game/RustyTales.Game.csproj" --release "$release" --compress
+fi
 
 # The browser page, for `tales workspace export --web`: built without
 # --live-debug, so it runs no debug commands and plays only the modules its
