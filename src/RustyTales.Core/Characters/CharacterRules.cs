@@ -2033,6 +2033,9 @@ public static partial class CharacterRules
         List<Definition> choicesCopy = [.. choices];
         Queue<string> boostsCopy = new(boostChoices);
         Dictionary<Definition, decimal?> before = Maxima(rules, character, evaluator);
+        Dictionary<Definition, decimal?> beforeCurrent = rules.Tracks.Values.ToDictionary(
+            track => track,
+            track => character.Tracks.TryGetValue(track.Id, out TrackValue? tv) ? tv.Current : null);
 
         if (onBeforeLevelUp is not null)
         {
@@ -2074,13 +2077,20 @@ public static partial class CharacterRules
         }
 
         // Whatever the level (or pre-level stat gains, feats, boosts) raised a maximum by raises the current value too,
-        // keeping any unrelated pre-level healing separate from maximum growth (R12021-1).
+        // keeping independent pre-level healing separate from maximum growth while preventing a capped pre-level refill
+        // from overflowing above the new maximum (R12021-1 / R12021-6).
         foreach ((Definition track, decimal? after) in Maxima(rules, character, evaluator))
         {
             if (before[track] is decimal was && after is decimal now && now > was)
             {
                 TrackValue value = character.Tracks[track.Id];
-                value.Current = checked((value.Current ?? 0) + now - was);
+                decimal nextCurrent = checked((value.Current ?? 0) + now - was);
+                if ((beforeCurrent[track] ?? 0) <= was && nextCurrent > now)
+                {
+                    nextCurrent = now;
+                }
+
+                value.Current = nextCurrent;
             }
         }
 

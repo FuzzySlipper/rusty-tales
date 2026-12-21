@@ -1709,7 +1709,7 @@ public sealed class AdvancementHooksAndCurvesTests
             "name": "Hook Campaign",
             "start": { "area": "hall", "entry": "start" },
             "party": { "min": 1, "max": 4 },
-            "starting_party": ["hero"]
+            "starting_party": ["hero", "refill_hero", "ally"]
           },
           {
             "type": "npc",
@@ -1729,6 +1729,40 @@ public sealed class AdvancementHooksAndCurvesTests
             }
           },
           {
+            "type": "npc",
+            "id": "refill_hero",
+            "character": {
+              "id": "refill_hero",
+              "name": "RefillHero",
+              "race": "r9169-rules:human",
+              "creation": "r9169-rules:standard",
+              "levels": [{ "class": "r9169-rules:paladin", "gain": 10 }],
+              "experience": 150,
+              "attributes": { "vit": 10 },
+              "tracks": { "hp": { "current": 5, "max": 10 } },
+              "balances": { "gold": 0 },
+              "equipment": [],
+              "conditions": []
+            }
+          },
+          {
+            "type": "npc",
+            "id": "ally",
+            "character": {
+              "id": "ally",
+              "name": "Ally",
+              "race": "r9169-rules:human",
+              "creation": "r9169-rules:standard",
+              "levels": [{ "class": "r9169-rules:paladin", "gain": 10 }],
+              "experience": 0,
+              "attributes": { "vit": 10 },
+              "tracks": { "hp": { "current": 4, "max": 10 } },
+              "balances": { "gold": 0 },
+              "equipment": [],
+              "conditions": []
+            }
+          },
+          {
             "type": "area",
             "id": "hall",
             "name": "Hall",
@@ -1742,7 +1776,13 @@ public sealed class AdvancementHooksAndCurvesTests
           set("runs", s.runs + 1);
           op({ op: "map_add", scope: `character:${e.character_id}`, map: "adv", key: "counter", amount: 1 });
           op({ op: "apply", creature: e.character_id, do: { op: "alter_stat", stat: "vit", amount: "2" } });
-          op({ op: "apply", creature: e.character_id, do: { op: "heal", track: "r9169-rules:hp", amount: "2" } });
+          if (e.character_id === "refill_hero") {
+            op({ op: "apply", creature: e.character_id, do: { op: "heal", track: "r9169-rules:hp", amount: "self.max_hp" } });
+          } else {
+            op({ op: "apply", creature: e.character_id, do: { op: "heal", track: "r9169-rules:hp", amount: "2" } });
+            // Also heal a second active party member to verify party-wide rollback on refusal (R12021-3):
+            op({ op: "apply", creature: "ally", do: { op: "heal", track: "r9169-rules:hp", amount: "3" } });
+          }
         });
 
         command("show-runs", (_args, s) => {
@@ -1816,18 +1856,21 @@ public sealed class AdvancementHooksAndCurvesTests
         CampaignRunner hookRunner = new(hookRules, CampaignRunner.NewState(hookRules, hookCamp, CampaignRunner.StartingParty(hookRules, hookCamp)!, seed: 11));
         hookRunner.Begin(DeterministicRandom.Shared);
 
-        // Missing --feature on conditional grant unlocked by VIT 10->12 MUST refuse and roll back VIT, HP, script state, AND character map!
+        // Missing --feature on conditional grant unlocked by VIT 10->12 MUST refuse and roll back VIT, HP, script state, character map, AND ally's heal (R12021-3)!
         IReadOnlyList<PlayFact> refused = hookRunner.Execute("level 1", DeterministicRandom.Shared);
         Assert.Contains(refused, f => f is RefusedFact);
         Character paladin = hookRunner.State.Party[0];
+        Character refillPaladin = hookRunner.State.Party[1];
+        Character ally = hookRunner.State.Party[2];
         Assert.Equal(1, paladin.Level);
         Assert.Equal(10m, paladin.Attributes["vit"]);
         Assert.Equal(5m, paladin.Tracks["hp"].Current);
+        Assert.Equal(4m, ally.Tracks["hp"].Current);
         Assert.False(paladin.Maps.TryGetValue("adv", out SortedDictionary<string, decimal>? advMap) && advMap.ContainsKey("counter"));
         Assert.Equal("runs=0", string.Join("", hookRunner.Execute("show-runs", DeterministicRandom.Shared).Select(f => f.Describe())));
 
         // Retry with --feature grit (which requires BOTH self.max_hp >= 14 AND self.vit >= 12!):
-        // Runs pre-level hook ONCE, raises VIT 10->12 (+2 L1 dynamic bonus), heals +2 (5->7), grants +4 kept (max 10 -> 16, +6 delta) => 13/16 HP!
+        // Runs pre-level hook ONCE, raises VIT 10->12 (+2 L1 dynamic bonus), heals +2 (5->7), grants +4 kept (max 10 -> 16, +6 delta) => 13/16 HP, ally healed 4->7!
         IReadOnlyList<PlayFact> succeeded = hookRunner.Execute("level 1 --feature grit", DeterministicRandom.Shared);
         Assert.DoesNotContain(succeeded, f => f is RefusedFact || f.Kind is "script_failed" or "script_refused");
         Evaluator hookEval = new(hookRules, null);
@@ -1835,9 +1878,18 @@ public sealed class AdvancementHooksAndCurvesTests
         Assert.Equal(12m, paladin.Attributes["vit"]);
         Assert.Equal(16m, hookEval.KnownTrackMax(paladin.ToCreature(), hookRules.Tracks["hp"]));
         Assert.Equal(13m, paladin.Tracks["hp"].Current);
+        Assert.Equal(7m, ally.Tracks["hp"].Current);
         Assert.Equal(1m, paladin.Maps["adv"]["counter"]);
         Assert.Equal("runs=1", string.Join("", hookRunner.Execute("show-runs", DeterministicRandom.Shared).Select(f => f.Describe())));
         Assert.Contains(paladin.Features, f => f.Id == "grit");
+
+        // R12021-6: Full pre-level refill (`amount: "self.max_hp"`) on refill_hero (5/10 -> VIT +2 -> max 12 -> refill 12 -> L2 +4 -> max 16)
+        // MUST be constrained to 16/16 (not 18/16!), while preserving the small-heal result of 13/16 above!
+        IReadOnlyList<PlayFact> refillSucceeded = hookRunner.Execute("level 2 --feature grit", DeterministicRandom.Shared);
+        Assert.DoesNotContain(refillSucceeded, f => f is RefusedFact || f.Kind is "script_failed" or "script_refused");
+        Assert.Equal(2, refillPaladin.Level);
+        Assert.Equal(16m, hookEval.KnownTrackMax(refillPaladin.ToCreature(), hookRules.Tracks["hp"]));
+        Assert.Equal(16m, refillPaladin.Tracks["hp"].Current);
 
         // 2) Verify R12021-5 on plainCampDir (no hooks registered, feat requires self.max_hp >= 14 granted by L2 +4 HP):
         ModuleSet plainSet = ModuleLoader.Load(plainCampDir, [scratch.Root], domains: TalesDomains.Default);

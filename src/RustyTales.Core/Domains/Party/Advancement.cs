@@ -491,8 +491,13 @@ public sealed class Advancement(CampaignRunner runner)
         Dictionary<string, Dictionary<string, HashSet<int>>> savedAreaBits = values.AreaBitsets.ToDictionary(kv => kv.Key, kv => CloneBitsets(kv.Value), StringComparer.Ordinal);
         Dictionary<string, Dictionary<string, HashSet<int>>> savedFactionBits = values.FactionBitsets.ToDictionary(kv => kv.Key, kv => CloneBitsets(kv.Value), StringComparer.Ordinal);
 
-        // 3) Snapshot character state via Character.Copy() (covers Durable: Tracks/Pools/ActiveConditions, plus Maps/Bitsets/RankedSkills/Features/Traits/Tags/Balances/Spells/Modifiers).
-        Character savedChar = character.Copy();
+        // 3) Snapshot EVERY active party member (plus advancing character if outside party) via Character.Copy()
+        //    so pre-level hooks that heal or mutate another party member also roll back cleanly on refusal (R12021-3).
+        List<(Character Live, Character Saved)> savedMembers = State.Party.Select(memberChar => (memberChar, memberChar.Copy())).ToList();
+        if (!savedMembers.Any(entry => ReferenceEquals(entry.Live, character)))
+        {
+            savedMembers.Add((character, character.Copy()));
+        }
 
         return () =>
         {
@@ -577,49 +582,81 @@ public sealed class Advancement(CampaignRunner runner)
                 values.FactionBitsets[faction] = restored;
             }
 
-            savedChar.Durable.CopyInto(character.Durable);
-            RestoreMaps(character.Maps, CloneMaps(savedChar.Maps));
-            RestoreBitsets(character.Bitsets, CloneBitsets(savedChar.Bitsets));
-            character.RankedSkills.Clear();
-            foreach ((string k, RankedSkill v) in savedChar.RankedSkills)
+            foreach ((Character live, Character savedChar) in savedMembers)
             {
-                character.RankedSkills[k] = v;
+                RestoreCharacterFromCopy(live, savedChar);
             }
-
-            character.MilestoneFeatures.Clear();
-            character.MilestoneFeatures.AddRange(savedChar.MilestoneFeatures);
-            character.KeyedModifiers.Clear();
-            character.KeyedModifiers.AddRange(savedChar.KeyedModifiers);
-            character.StoryFlags.Clear();
-            foreach ((string k, RustyTales.Kernel.Expressions.Value v) in savedChar.StoryFlags)
-            {
-                character.StoryFlags[k] = v;
-            }
-
-            character.Traits.Clear();
-            foreach ((string k, string v) in savedChar.Traits)
-            {
-                character.Traits[k] = v;
-            }
-
-            character.Tags.Clear();
-            foreach (string tag in savedChar.Tags)
-            {
-                character.Tags.Add(tag);
-            }
-
-            character.Balances.Clear();
-            foreach ((string k, decimal v) in savedChar.Balances)
-            {
-                character.Balances[k] = v;
-            }
-
-            character.Spells.Clear();
-            character.Spells.AddRange(savedChar.Spells);
-            character.Memorised.Clear();
-            character.Memorised.AddRange(savedChar.Memorised);
-            character.Prepared = savedChar.Prepared is null ? null : [.. savedChar.Prepared];
         };
+    }
+
+    private static void RestoreCharacterFromCopy(Character live, Character savedChar)
+    {
+        savedChar.Durable.CopyInto(live.Durable);
+        live.Attributes.Clear();
+        foreach ((string k, decimal v) in savedChar.Attributes)
+        {
+            live.Attributes[k] = v;
+        }
+
+        live.StatBonuses.Clear();
+        foreach ((string k, decimal v) in savedChar.StatBonuses)
+        {
+            live.StatBonuses[k] = v;
+        }
+
+        live.Levels.Clear();
+        live.Levels.AddRange(savedChar.Levels);
+        live.ClassExperience.Clear();
+        foreach ((Definition cls, decimal xp) in savedChar.ClassExperience)
+        {
+            live.ClassExperience[cls] = xp;
+        }
+
+        live.LeftClasses.Clear();
+        live.LeftClasses.AddRange(savedChar.LeftClasses);
+        live.Experience = savedChar.Experience;
+        live.SkillPoints = savedChar.SkillPoints;
+        RestoreMaps(live.Maps, CloneMaps(savedChar.Maps));
+        RestoreBitsets(live.Bitsets, CloneBitsets(savedChar.Bitsets));
+        live.RankedSkills.Clear();
+        foreach ((string k, RankedSkill v) in savedChar.RankedSkills)
+        {
+            live.RankedSkills[k] = v;
+        }
+
+        live.MilestoneFeatures.Clear();
+        live.MilestoneFeatures.AddRange(savedChar.MilestoneFeatures);
+        live.KeyedModifiers.Clear();
+        live.KeyedModifiers.AddRange(savedChar.KeyedModifiers);
+        live.StoryFlags.Clear();
+        foreach ((string k, RustyTales.Kernel.Expressions.Value v) in savedChar.StoryFlags)
+        {
+            live.StoryFlags[k] = v;
+        }
+
+        live.Traits.Clear();
+        foreach ((string k, string v) in savedChar.Traits)
+        {
+            live.Traits[k] = v;
+        }
+
+        live.Tags.Clear();
+        foreach (string tag in savedChar.Tags)
+        {
+            live.Tags.Add(tag);
+        }
+
+        live.Balances.Clear();
+        foreach ((string k, decimal v) in savedChar.Balances)
+        {
+            live.Balances[k] = v;
+        }
+
+        live.Spells.Clear();
+        live.Spells.AddRange(savedChar.Spells);
+        live.Memorised.Clear();
+        live.Memorised.AddRange(savedChar.Memorised);
+        live.Prepared = savedChar.Prepared is null ? null : [.. savedChar.Prepared];
     }
 
     private static Dictionary<string, Dictionary<string, decimal>> CloneMaps(IDictionary<string, SortedDictionary<string, decimal>> source) =>
