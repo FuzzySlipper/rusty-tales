@@ -503,14 +503,25 @@ public sealed class Character
         List<(Definition, IReadOnlyList<int>)> all = [];
         foreach ((Definition characterClass, int level) in ClassLevels())
         {
-            if (characterClass.Json.TryGetProperty("spell_slots", out System.Text.Json.JsonElement slots) && slots.GetArrayLength() > 0)
+            if (SpellSlotsAt(characterClass, level) is IReadOnlyList<int> slots)
             {
-                int slotIndex = Math.Clamp(level - 1, 0, slots.GetArrayLength() - 1);
-                all.Add((characterClass, slots[slotIndex].EnumerateArray().Select(slot => slot.GetInt32()).ToList()));
+                all.Add((characterClass, slots));
             }
         }
 
         return all;
+    }
+
+    /// <summary>A class's spells per day by spell level at a class level (its table's last row past the end), or null when it has no table.</summary>
+    internal static IReadOnlyList<int>? SpellSlotsAt(Definition characterClass, int classLevel)
+    {
+        if (!characterClass.Json.TryGetProperty("spell_slots", out System.Text.Json.JsonElement table) || table.GetArrayLength() == 0)
+        {
+            return null;
+        }
+
+        int row = Math.Clamp(classLevel - 1, 0, table.GetArrayLength() - 1);
+        return table[row].EnumerateArray().Select(slot => slot.GetInt32()).ToList();
     }
 
     public static IReadOnlyList<ModuleStamp> StampsOf(ModuleSet set)

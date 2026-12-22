@@ -619,7 +619,7 @@ public static class CharacterFile
             return null;
         }
 
-        return new Reader(set.Rules!, Character.StampsOf(set), Problem(path, problems), null, "$").Read(document.RootElement);
+        return new Reader(set.Rules!, Character.StampsOf(set), Problem(path, problems), null, "$", asPlayed: false).Read(document.RootElement);
     }
 
     /// <summary>Reads a character from JSON inside another file, such as a save; problems are located at <paramref name="at"/>.</summary>
@@ -628,16 +628,22 @@ public static class CharacterFile
     /// left out (a spell, feature, condition or item copy), as a save reads its
     /// characters; without it that refuses the character.
     /// </param>
-    public static Character? Read(JsonElement root, string file, string at, ModuleSet set, List<ModuleDiagnostic> problems, List<ModuleDiagnostic>? warnings = null)
+    /// <param name="asPlayed">
+    /// Whether the character comes from play rather than from an author. Play can leave
+    /// one that couldn't be made from scratch (a drained attribute under a feature's
+    /// requirement, a promotion that forbids worn armour), so only its shape and
+    /// references are checked, not whether its choices are legal.
+    /// </param>
+    public static Character? Read(JsonElement root, string file, string at, ModuleSet set, List<ModuleDiagnostic> problems, List<ModuleDiagnostic>? warnings = null, bool asPlayed = false)
     {
         Action<string, string>? gone = warnings is null
             ? null
             : (jsonPath, message) => warnings.Add(new ModuleDiagnostic("save.dropped", $"{message} The character goes on without it.", File: file, JsonPath: jsonPath));
-        return new Reader(set.Rules!, Character.StampsOf(set), Problem(file, problems), gone, at).Read(root);
+        return new Reader(set.Rules!, Character.StampsOf(set), Problem(file, problems), gone, at, asPlayed).Read(root);
     }
 
     /// <summary>
-    /// Reads a character from JSON inside a save's state section against
+    /// Reads a character from JSON inside a save's state section, as play left it, against
     /// <paramref name="rules"/>: <paramref name="error"/> takes each problem
     /// and <paramref name="gone"/> each definition the modules no longer have,
     /// left out of the character; both get the path from <paramref name="at"/>.
@@ -645,7 +651,7 @@ public static class CharacterFile
     public static Character? Read(JsonElement root, string at, RuleSet rules, Action<string, string> error, Action<string, string> gone)
     {
         List<ModuleStamp> loaded = rules.Modules.Select(module => new ModuleStamp(module.Manifest.Id, module.Manifest.Version)).ToList();
-        return new Reader(rules, loaded, error, gone, at).Read(root);
+        return new Reader(rules, loaded, error, gone, at, asPlayed: true).Read(root);
     }
 
     private static Action<string, string> Problem(string file, List<ModuleDiagnostic> problems)
@@ -902,7 +908,7 @@ public static class CharacterFile
         writer.WriteEndObject();
     }
 
-    private sealed class Reader(RuleSet rules, IReadOnlyList<ModuleStamp> loadedModules, Action<string, string> error, Action<string, string>? gone, string prefix)
+    private sealed class Reader(RuleSet rules, IReadOnlyList<ModuleStamp> loadedModules, Action<string, string> error, Action<string, string>? gone, string prefix, bool asPlayed)
     {
         private readonly RuleSet _rules = rules;
         private int _errors;
@@ -1129,13 +1135,52 @@ public static class CharacterFile
             // Before equipment: a character calling on a former class may hold what that class allows.
             character.UsesFormerClasses = Flag(root, "uses_former_classes");
             character.ForfeitsExperience = Flag(root, "forfeits_experience");
-            if (character.UsesFormerClasses && !character.HasDormantClasses())
+            if (!asPlayed && character.UsesFormerClasses && !character.HasDormantClasses())
             {
                 Error("$.uses_former_classes", $"{character.Name} has no class waiting for its new class to pass it, so it can't call on one. Leave the field out.");
             }
 
             ReadEquipment(root, "equipment", character.Equipment);
             ReadPack(root, "pack", character.Pack);
+            if (root.TryGetProperty("npc", out _))
+            {
+                character.Npc = Reference(root, "npc", DefinitionTypes.Npc);
+            }
+
+            character.RetainedSpells = Flag(root, "retained_spells");
+            ReadList(root, "spells", DefinitionTypes.Spell, droppable: true, into: character.Spells);
+            ReadList(root, "memorised", DefinitionTypes.Spell, droppable: true, into: character.Memorised);
+            if (root.TryGetProperty("prepared", out _))
+            {
+                List<Definition> prepared = [];
+                ReadList(root, "prepared", DefinitionTypes.Spell, prepared, droppable: true);
+                character.Prepared = prepared;
+            }
+
+            if (root.TryGetProperty("portrait", out JsonElement portrait) && Resolve(portrait, "$.portrait", DefinitionTypes.Asset) is Definition asset)
+            {
+                if (CharacterRules.PortraitProblem(asset) is string problem)
+                {
+                    Error("$.portrait", problem);
+                }
+
+                character.Portrait = asset;
+            }
+
+            ReadLook(root, character);
+            ReadPerception(root, character);
+
+            if (!asPlayed)
+            {
+                CheckLegal(character);
+            }
+
+            return _errors > 0 ? null : character;
+        }
+
+        /// <summary>Checks that the character could have been made and advanced this way: its gear, spells, staged skills and level choices.</summary>
+        private void CheckLegal(Character character)
+        {
             for (int index = 0; index < character.Equipment.Count; index++)
             {
                 ItemCopy copy = character.Equipment.CopyAt(index);
@@ -1145,13 +1190,6 @@ public static class CharacterFile
                 }
             }
 
-            if (root.TryGetProperty("npc", out _))
-            {
-                character.Npc = Reference(root, "npc", DefinitionTypes.Npc);
-            }
-
-            character.RetainedSpells = Flag(root, "retained_spells");
-            ReadList(root, "spells", DefinitionTypes.Spell, droppable: true, into: character.Spells);
             bool allowRetainedSpells = CharacterMutations.AllowsRetainedSpells(_rules) || character.RetainedSpells;
             for (int index = 0; index < character.Spells.Count; index++)
             {
@@ -1172,7 +1210,6 @@ public static class CharacterFile
                 }
             }
 
-            ReadList(root, "memorised", DefinitionTypes.Spell, droppable: true, into: character.Memorised);
             Dictionary<Definition, decimal> budgets = CharacterRules.Budgets(_rules, character);
             for (int index = 0; index < character.Memorised.Count; index++)
             {
@@ -1182,34 +1219,15 @@ public static class CharacterFile
                 }
             }
 
-            if (root.TryGetProperty("prepared", out _))
+            // Copies prepared before the list changed in play stay until the next rest, so they need only be known spells it prepares.
+            for (int index = 0; index < (character.Prepared?.Count ?? 0); index++)
             {
-                List<Definition> prepared = [];
-                ReadList(root, "prepared", DefinitionTypes.Spell, prepared, droppable: true);
-                // Copies prepared before the list changed in play stay until the next rest, so they need only be known spells it prepares.
-                for (int index = 0; index < prepared.Count; index++)
+                Definition prepared = character.Prepared![index];
+                if (!character.Spells.Contains(prepared) || !CharacterRules.NeedsPreparing(_rules, character, prepared))
                 {
-                    if (!character.Spells.Contains(prepared[index]) || !CharacterRules.NeedsPreparing(_rules, character, prepared[index]))
-                    {
-                        Error($"$.prepared[{index}]", $"{prepared[index].Name} isn't a spell {character.Name} knows and prepares. \"prepared\" lists the memorised copies not yet cast.");
-                    }
+                    Error($"$.prepared[{index}]", $"{prepared.Name} isn't a spell {character.Name} knows and prepares. \"prepared\" lists the memorised copies not yet cast.");
                 }
-
-                character.Prepared = prepared;
             }
-
-            if (root.TryGetProperty("portrait", out JsonElement portrait) && Resolve(portrait, "$.portrait", DefinitionTypes.Asset) is Definition asset)
-            {
-                if (CharacterRules.PortraitProblem(asset) is string problem)
-                {
-                    Error("$.portrait", problem);
-                }
-
-                character.Portrait = asset;
-            }
-
-            ReadLook(root, character);
-            ReadPerception(root, character);
 
             List<ModuleDiagnostic> stagedProblems = [];
             CharacterRules.ValidateSkillPointState(_rules, character, stagedProblems);
@@ -1227,8 +1245,6 @@ public static class CharacterFile
                     Error("$.levels", problem.Message);
                 }
             }
-
-            return _errors > 0 ? null : character;
         }
 
         private void ReadPerception(JsonElement root, Character character)

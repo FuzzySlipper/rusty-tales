@@ -1606,7 +1606,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                         Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number);
                     if (delta != 0 && affectedCharacter is not null && CharacterMutations.ApplyAlterStat(Rules, affectedCharacter, stat, delta, out decimal after))
                     {
-                        CharacterMutations.ApplyAlterStatToCreature(Rules, affectedCreature, stat, delta, out _);
+                        CharacterMutations.ApplyAlterStatToCreature(Rules, affectedCreature, stat, delta, out _, out _);
                         facts.Add(new SceneStatAlteredFact(affectedMember, affectedCharacter.Name, stat, delta, after)
                         {
                             Rolls = dice.Rolls.Skip(before).ToList(),
@@ -1623,7 +1623,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                         Rules.Expression(owner, $"{path}.value"), CurrentScope()).Number);
                     if (affectedCharacter is not null && CharacterMutations.ApplySetStat(Rules, affectedCharacter, stat, targetValue, out decimal delta, out decimal after))
                     {
-                        CharacterMutations.ApplySetStatToCreature(Rules, affectedCreature, stat, targetValue, out _);
+                        CharacterMutations.ApplySetStatToCreature(Rules, affectedCreature, stat, targetValue);
                         if (delta != 0)
                         {
                             facts.Add(new SceneStatAlteredFact(affectedMember, affectedCharacter.Name, stat, delta, after)
@@ -1634,7 +1634,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     }
                     else if (affectedCharacter is null)
                     {
-                        CharacterMutations.ApplySetStatToCreature(Rules, affectedCreature, stat, targetValue, out _);
+                        CharacterMutations.ApplySetStatToCreature(Rules, affectedCreature, stat, targetValue);
                     }
 
                     break;

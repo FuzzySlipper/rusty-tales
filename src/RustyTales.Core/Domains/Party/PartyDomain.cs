@@ -660,9 +660,9 @@ public sealed class PartyDomain : ITalesDomain
             string? creation = root.TryGetProperty("creation", out JsonElement crEl) && crEl.ValueKind == JsonValueKind.String ? crEl.GetString() : null;
             string? portrait = root.TryGetProperty("portrait", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null;
 
-            Dictionary<string, decimal>? attrs = ReadDecimalObject(root, "attributes");
-            Dictionary<string, string>? traits = ReadStringObject(root, "traits");
-            Dictionary<string, decimal>? bonus = ReadDecimalObject(root, "bonus_allocations");
+            Dictionary<string, decimal>? attrs = CharacterRules.ReadDecMap(root, "attributes");
+            Dictionary<string, string>? traits = CharacterRules.ReadStringMap(root, "traits");
+            Dictionary<string, decimal>? bonus = CharacterRules.ReadDecMap(root, "bonus_allocations");
             List<string>? features = ReadStringList(root, "features");
             List<string>? spellPicks = ReadStringList(root, "spell_picks");
             List<string>? equipmentPicks = ReadStringList(root, "equipment_picks") ?? ReadStringList(root, "equipment");
@@ -673,17 +673,8 @@ public sealed class PartyDomain : ITalesDomain
                 poolAllocs = new Dictionary<string, IReadOnlyDictionary<string, decimal>>(StringComparer.Ordinal);
                 foreach (JsonProperty poolProp in paEl.EnumerateObject())
                 {
-                    if (poolProp.Value.ValueKind == JsonValueKind.Object)
+                    if (CharacterRules.ReadDecMap(paEl, poolProp.Name) is Dictionary<string, decimal> spends)
                     {
-                        Dictionary<string, decimal> spends = new(StringComparer.Ordinal);
-                        foreach (JsonProperty sp in poolProp.Value.EnumerateObject())
-                        {
-                            if (sp.Value.TryGetDecimal(out decimal val))
-                            {
-                                spends[sp.Name] = val;
-                            }
-                        }
-
                         poolAllocs[poolProp.Name] = spends;
                     }
                 }
@@ -708,44 +699,6 @@ public sealed class PartyDomain : ITalesDomain
             facts.Add(new RefusedFact($"manage_roster create: request_json is invalid JSON: {ex.Message}"));
             return null;
         }
-    }
-
-    private static Dictionary<string, decimal>? ReadDecimalObject(JsonElement root, string name)
-    {
-        if (!root.TryGetProperty(name, out JsonElement el) || el.ValueKind != JsonValueKind.Object)
-        {
-            return null;
-        }
-
-        Dictionary<string, decimal> result = new(StringComparer.Ordinal);
-        foreach (JsonProperty p in el.EnumerateObject())
-        {
-            if (p.Value.TryGetDecimal(out decimal val))
-            {
-                result[p.Name] = val;
-            }
-        }
-
-        return result;
-    }
-
-    private static Dictionary<string, string>? ReadStringObject(JsonElement root, string name)
-    {
-        if (!root.TryGetProperty(name, out JsonElement el) || el.ValueKind != JsonValueKind.Object)
-        {
-            return null;
-        }
-
-        Dictionary<string, string> result = new(StringComparer.Ordinal);
-        foreach (JsonProperty p in el.EnumerateObject())
-        {
-            if (p.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(p.Value.GetString()))
-            {
-                result[p.Name] = p.Value.GetString()!.Trim();
-            }
-        }
-
-        return result;
     }
 
     private static List<string>? ReadStringList(JsonElement root, string name)

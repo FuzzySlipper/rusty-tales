@@ -2806,7 +2806,7 @@ internal sealed class GameSession(ModuleLibrary library)
                 int index = 0;
                 foreach (JsonElement character in view.GetProperty("party").EnumerateArray())
                 {
-                    if (CharacterFile.Read(character, "the host's party", $"$.party[{index++}]", set, problems) is Character member)
+                    if (CharacterFile.Read(character, "the host's party", $"$.party[{index++}]", set, problems, asPlayed: true) is Character member)
                     {
                         Party.Add(member);
                     }

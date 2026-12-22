@@ -41,124 +41,93 @@ public static class CharacterMutations
     /// maximum (<c>max_&lt;track&gt;</c>), a numeric derived stat bonus, or
     /// character <c>age</c>.
     /// </summary>
-    public static bool ApplyAlterStat(RuleSet rules, Character character, string stat, decimal delta, out decimal after)
-    {
-        if (stat == "age")
-        {
-            int nextAge = Math.Max(0, character.Age + (int)decimal.Truncate(delta));
-            character.Age = nextAge;
-            after = nextAge;
-            return true;
-        }
-
-        if (rules.Stats.TryGetValue(stat, out Stat? definition) && definition.IsAttribute)
-        {
-            decimal min = definition.Definition.Json.GetProperty("min").GetDecimal();
-            decimal max = definition.Definition.Json.GetProperty("max").GetDecimal();
-            decimal current = character.Attributes.GetValueOrDefault(stat, min);
-            decimal next = Math.Clamp(current + delta, min, max);
-            character.Attributes[stat] = next;
-            after = next;
-            return true;
-        }
-
-        if (rules.TryTrack(stat, out Definition? track, out bool maximum) && maximum && track is not null)
-        {
-            TrackValue tv = character.Tracks.TryGetValue(track.Id, out TrackValue? existing)
-                ? existing
-                : (character.Tracks[track.Id] = new TrackValue());
-            decimal baseMax = tv.Max ?? new Evaluator(rules, null).TrackMax(character.ToCreature(), track);
-            decimal nextMax = Math.Max(1, baseMax + delta);
-            tv.Max = nextMax;
-            if (tv.Current is decimal current && current > nextMax)
-            {
-                tv.Current = nextMax;
-            }
-
-            after = nextMax;
-            return true;
-        }
-
-        if (rules.Stats.TryGetValue(stat, out Stat? derived) && !derived.IsAttribute && derived.Type == ExprType.Number)
-        {
-            decimal nextBonus = character.StatBonuses.GetValueOrDefault(stat) + delta;
-            if (nextBonus == 0)
-            {
-                character.StatBonuses.Remove(stat);
-            }
-            else
-            {
-                character.StatBonuses[stat] = nextBonus;
-            }
-
-            after = new Evaluator(rules, null).Stat(character.ToCreature(), stat).Number;
-            return true;
-        }
-
-        after = 0;
-        return false;
-    }
+    public static bool ApplyAlterStat(RuleSet rules, Character character, string stat, decimal delta, out decimal after) =>
+        ChangeStat(rules, StatHolder.Of(character), stat, null, delta, out _, out after);
 
     /// <summary>
     /// Sets an attribute (clamped to its [min, max]), a track maximum (<c>max_&lt;track&gt;</c>),
     /// a numeric derived stat bonus, or character <c>age</c> directly to <paramref name="value"/>.
     /// </summary>
-    public static bool ApplySetStat(RuleSet rules, Character character, string stat, decimal value, out decimal delta, out decimal after)
+    public static bool ApplySetStat(RuleSet rules, Character character, string stat, decimal value, out decimal delta, out decimal after) =>
+        ChangeStat(rules, StatHolder.Of(character), stat, value, 0, out delta, out after);
+
+    /// <summary>Applies <c>set_stat</c> immediately to an in-combat/tactical <see cref="Creature"/>.</summary>
+    public static bool ApplySetStatToCreature(RuleSet rules, Creature creature, string stat, decimal value) =>
+        ChangeStat(rules, StatHolder.Of(creature), stat, value, 0, out _, out _);
+
+    /// <summary>
+    /// Applies <c>alter_stat</c> immediately to an in-combat <see cref="Creature"/>
+    /// so subsequent checks and damage rolls reflect the change during the fight,
+    /// returning both the resulting value and the actual clamped delta applied.
+    /// </summary>
+    public static bool ApplyAlterStatToCreature(RuleSet rules, Creature creature, string stat, decimal delta, out decimal after, out decimal appliedDelta) =>
+        ChangeStat(rules, StatHolder.Of(creature), stat, null, delta, out appliedDelta, out after);
+
+    /// <summary>
+    /// Sets a stat to <paramref name="set"/>, or moves it by <paramref name="by"/> when that is null.
+    /// <paramref name="delta"/> is what actually changed, after limits. A track maximum is the one
+    /// play sees: what levels and modifiers add stays on top of the stored value.
+    /// </summary>
+    private static bool ChangeStat(RuleSet rules, StatHolder holder, string stat, decimal? set, decimal by, out decimal delta, out decimal after)
     {
         if (stat == "age")
         {
-            int before = character.Age;
-            int nextAge = Math.Max(0, (int)decimal.Truncate(value));
-            character.Age = nextAge;
-            after = nextAge;
-            delta = nextAge - before;
+            int age = holder.Age;
+            after = Math.Max(0, set is decimal years ? decimal.Truncate(years) : age + decimal.Truncate(by));
+            holder.SetAge((int)after);
+            delta = after - age;
             return true;
         }
 
-        if (rules.Stats.TryGetValue(stat, out Stat? definition) && definition.IsAttribute)
+        if (rules.Stats.TryGetValue(stat, out Stat? attribute) && attribute.IsAttribute)
         {
-            decimal min = definition.Definition.Json.GetProperty("min").GetDecimal();
-            decimal max = definition.Definition.Json.GetProperty("max").GetDecimal();
-            decimal before = character.Attributes.GetValueOrDefault(stat, min);
-            decimal next = Math.Clamp(value, min, max);
-            character.Attributes[stat] = next;
-            after = next;
-            delta = next - before;
+            JsonElement json = attribute.Definition.Json;
+            decimal min = json.GetProperty("min").GetDecimal();
+            decimal start = json.TryGetProperty("default", out JsonElement given) ? given.GetDecimal() : min;
+            decimal score = holder.Attributes.GetValueOrDefault(stat, start);
+            after = Math.Clamp(set ?? score + by, min, json.GetProperty("max").GetDecimal());
+            holder.Attributes[stat] = after;
+            delta = after - score;
             return true;
         }
 
         if (rules.TryTrack(stat, out Definition? track, out bool maximum) && maximum && track is not null)
         {
-            TrackValue tv = character.Tracks.TryGetValue(track.Id, out TrackValue? existing)
-                ? existing
-                : (character.Tracks[track.Id] = new TrackValue());
-            decimal before = tv.Max ?? new Evaluator(rules, null).TrackMax(character.ToCreature(), track);
-            decimal nextMax = Math.Max(1, value);
-            tv.Max = nextMax;
-            if (tv.Current is decimal current && current > nextMax)
+            Evaluator evaluator = new(rules, null);
+            Creature creature = holder.Creature();
+            decimal? was = evaluator.KnownTrackMax(creature, track);
+            after = Math.Max(1, set ?? (was ?? 0) + by);
+            if (!holder.Tracks.TryGetValue(track.Id, out TrackValue? value))
             {
-                tv.Current = nextMax;
+                value = new TrackValue();
+                holder.Tracks[track.Id] = value;
             }
 
-            after = nextMax;
-            delta = nextMax - before;
+            value.Max = after - evaluator.TrackMaxBonus(creature, track);
+            if (value.Current > after)
+            {
+                value.Current = after;
+            }
+
+            delta = after - (was ?? 0);
             return true;
         }
 
         if (rules.Stats.TryGetValue(stat, out Stat? derived) && !derived.IsAttribute && derived.Type == ExprType.Number)
         {
-            decimal beforeBonus = character.StatBonuses.GetValueOrDefault(stat);
-            if (value == 0)
+            decimal bonus = holder.Bonuses.GetValueOrDefault(stat);
+            decimal next = set ?? bonus + by;
+            if (next == 0)
             {
-                character.StatBonuses.Remove(stat);
+                holder.Bonuses.Remove(stat);
             }
             else
             {
-                character.StatBonuses[stat] = value;
+                holder.Bonuses[stat] = next;
             }
 
-            after = new Evaluator(rules, null).Stat(character.ToCreature(), stat).Number;
-            delta = value - beforeBonus;
+            delta = next - bonus;
+            after = new Evaluator(rules, null).Stat(holder.Creature(), stat).Number;
             return true;
         }
 
@@ -167,130 +136,21 @@ public static class CharacterMutations
         return false;
     }
 
-    /// <summary>Applies <c>set_stat</c> immediately to an in-combat/tactical <see cref="Creature"/>.</summary>
-    public static bool ApplySetStatToCreature(RuleSet rules, Creature creature, string stat, decimal value, out decimal after)
+    /// <summary>What <see cref="ChangeStat"/> changes: a character's own values, or a creature's in a fight.</summary>
+    private sealed record StatHolder(
+        int Age,
+        Action<int> SetAge,
+        Dictionary<string, decimal> Attributes,
+        Dictionary<string, decimal> Bonuses,
+        Dictionary<string, TrackValue> Tracks,
+        Func<Creature> Creature)
     {
-        if (stat == "age")
-        {
-            int nextAge = Math.Max(0, (int)decimal.Truncate(value));
-            creature.Age = nextAge;
-            after = nextAge;
-            return true;
-        }
+        public static StatHolder Of(Character character) =>
+            new(character.Age, age => character.Age = age, character.Attributes, character.StatBonuses, character.Tracks, () => character.ToCreature());
 
-        if (rules.Stats.TryGetValue(stat, out Stat? definition) && definition.IsAttribute)
-        {
-            decimal min = definition.Definition.Json.GetProperty("min").GetDecimal();
-            decimal max = definition.Definition.Json.GetProperty("max").GetDecimal();
-            decimal next = Math.Clamp(value, min, max);
-            creature.Values[stat] = next;
-            after = next;
-            return true;
-        }
-
-        if (rules.TryTrack(stat, out Definition? track, out bool maximum) && maximum && track is not null)
-        {
-            TrackValue tv = creature.Track(track.Id);
-            decimal nextMax = Math.Max(1, value);
-            tv.Max = nextMax;
-            if (tv.Current is decimal current && current > nextMax)
-            {
-                tv.Current = nextMax;
-            }
-
-            after = nextMax;
-            return true;
-        }
-
-        if (rules.Stats.TryGetValue(stat, out Stat? derived) && !derived.IsAttribute && derived.Type == ExprType.Number)
-        {
-            if (value == 0)
-            {
-                creature.AdvancementBonuses.Remove(stat);
-            }
-            else
-            {
-                creature.AdvancementBonuses[stat] = value;
-            }
-
-            after = new Evaluator(rules, null).Stat(creature, stat).Number;
-            return true;
-        }
-
-        after = 0;
-        return false;
+        public static StatHolder Of(Creature creature) =>
+            new(creature.Age, age => creature.Age = age, creature.Values, creature.AdvancementBonuses, creature.Tracks, () => creature);
     }
-
-    /// <summary>
-    /// Applies <c>alter_stat</c> immediately to an in-combat <see cref="Creature"/>
-    /// so subsequent checks and damage rolls reflect the change during the fight,
-    /// returning both the resulting value and the actual clamped delta applied.
-    /// </summary>
-    public static bool ApplyAlterStatToCreature(RuleSet rules, Creature creature, string stat, decimal delta, out decimal after, out decimal appliedDelta)
-    {
-        if (stat == "age")
-        {
-            int beforeAge = creature.Age;
-            int nextAge = Math.Max(0, beforeAge + (int)decimal.Truncate(delta));
-            creature.Age = nextAge;
-            after = nextAge;
-            appliedDelta = nextAge - beforeAge;
-            return true;
-        }
-
-        if (rules.Stats.TryGetValue(stat, out Stat? definition) && definition.IsAttribute)
-        {
-            decimal min = definition.Definition.Json.GetProperty("min").GetDecimal();
-            decimal max = definition.Definition.Json.GetProperty("max").GetDecimal();
-            decimal fallback = definition.Definition.Json.TryGetProperty("default", out JsonElement def) ? def.GetDecimal() : min;
-            decimal current = creature.Values.GetValueOrDefault(stat, fallback);
-            decimal next = Math.Clamp(current + delta, min, max);
-            creature.Values[stat] = next;
-            after = next;
-            appliedDelta = next - current;
-            return true;
-        }
-
-        if (rules.TryTrack(stat, out Definition? track, out bool maximum) && maximum && track is not null)
-        {
-            TrackValue tv = creature.Track(track.Id);
-            decimal baseMax = tv.Max ?? new Evaluator(rules, null).TrackMax(creature, track);
-            decimal nextMax = Math.Max(1, baseMax + delta);
-            tv.Max = nextMax;
-            if (tv.Current is decimal current && current > nextMax)
-            {
-                tv.Current = nextMax;
-            }
-
-            after = nextMax;
-            appliedDelta = nextMax - baseMax;
-            return true;
-        }
-
-        if (rules.Stats.TryGetValue(stat, out Stat? derived) && !derived.IsAttribute && derived.Type == ExprType.Number)
-        {
-            decimal nextBonus = creature.AdvancementBonuses.GetValueOrDefault(stat) + delta;
-            if (nextBonus == 0)
-            {
-                creature.AdvancementBonuses.Remove(stat);
-            }
-            else
-            {
-                creature.AdvancementBonuses[stat] = nextBonus;
-            }
-
-            after = new Evaluator(rules, null).Stat(creature, stat).Number;
-            appliedDelta = delta;
-            return true;
-        }
-
-        after = 0;
-        appliedDelta = 0;
-        return false;
-    }
-
-    public static bool ApplyAlterStatToCreature(RuleSet rules, Creature creature, string stat, decimal delta, out decimal after) =>
-        ApplyAlterStatToCreature(rules, creature, stat, delta, out after, out _);
 
     /// <summary>
     /// Permanently lowers a character's class levels by <paramref name="delta"/>
@@ -316,19 +176,14 @@ public static class CharacterMutations
             ReverseBoosts(rules, character, popped.Boosts);
         }
 
-        if (rules.LevelTrack is Definition levelTrack && lostGain > 0 && character.Tracks.TryGetValue(levelTrack.Id, out TrackValue? tv))
+        // Drained out of every class it had changed to, the character goes back to the last one it left.
+        if (character.AdvancingClasses().Count == 0 && character.LatestClass is Definition resumed)
         {
-            if (tv.Max is decimal ownMax)
-            {
-                decimal nextMax = Math.Max(1, ownMax - lostGain);
-                tv.Max = nextMax;
-                if (tv.Current is decimal cur && cur > nextMax)
-                {
-                    tv.Current = nextMax;
-                }
-            }
+            character.LeftClasses.Remove(resumed);
+            character.UsesFormerClasses = false;
         }
 
+        LowerLevelTrack(rules, character.Tracks, lostGain, () => character.ToCreature());
         ClampExperienceToCurrentLevels(rules, character);
         newLevel = character.Level;
         return -remove;
@@ -390,18 +245,25 @@ public static class CharacterMutations
             creature.ClassLevels[onlyClass] = targetLevel;
         }
 
-        if (rules.LevelTrack is Definition levelTrack && lostGain > 0 && creature.Tracks.TryGetValue(levelTrack.Id, out TrackValue? tv) && tv.Max is decimal ownMax)
-        {
-            decimal nextMax = Math.Max(1, ownMax - lostGain);
-            tv.Max = nextMax;
-            if (tv.Current is decimal cur && cur > nextMax)
-            {
-                tv.Current = nextMax;
-            }
-        }
-
+        LowerLevelTrack(rules, creature.Tracks, lostGain, () => creature);
         newLevel = targetLevel;
         return -remove;
+    }
+
+    /// <summary>Takes lost levels' gains off the level track, and lowers its current value to the maximum that leaves.</summary>
+    private static void LowerLevelTrack(RuleSet rules, Dictionary<string, TrackValue> tracks, decimal lostGain, Func<Creature> creature)
+    {
+        if (rules.LevelTrack is not Definition track || lostGain <= 0 || !tracks.TryGetValue(track.Id, out TrackValue? value) || value.Max is not decimal own)
+        {
+            return;
+        }
+
+        value.Max = Math.Max(1, own - lostGain);
+        decimal max = new Evaluator(rules, null).TrackMax(creature(), track);
+        if (value.Current > max)
+        {
+            value.Current = max;
+        }
     }
 
     /// <summary>

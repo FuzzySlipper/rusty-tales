@@ -2009,7 +2009,7 @@ public static partial class CharacterRules
         return obj;
     }
 
-    private static Dictionary<string, decimal>? ReadDecMap(JsonElement root, string name)
+    internal static Dictionary<string, decimal>? ReadDecMap(JsonElement root, string name)
     {
         if (!root.TryGetProperty(name, out JsonElement el) || el.ValueKind != JsonValueKind.Object)
         {
@@ -2047,7 +2047,7 @@ public static partial class CharacterRules
         return result;
     }
 
-    private static Dictionary<string, string>? ReadStringMap(JsonElement root, string name)
+    internal static Dictionary<string, string>? ReadStringMap(JsonElement root, string name)
     {
         if (!root.TryGetProperty(name, out JsonElement el) || el.ValueKind != JsonValueKind.Object)
         {

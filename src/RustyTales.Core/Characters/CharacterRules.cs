@@ -2119,31 +2119,9 @@ public static partial class CharacterRules
             return false;
         }
 
-        if (advancement.Json.TryGetProperty("grants", out JsonElement grants) && grants.ValueKind == JsonValueKind.Array)
-        {
-            for (int i = 0; i < grants.GetArrayLength(); i++)
-            {
-                if (grants[i].TryGetProperty("when", out _))
-                {
-                    return true;
-                }
-            }
-        }
-
-        if (advancement.Json.TryGetProperty("boosts", out JsonElement boosts)
-            && boosts.TryGetProperty("grants", out JsonElement boostGrants)
-            && boostGrants.ValueKind == JsonValueKind.Array)
-        {
-            for (int i = 0; i < boostGrants.GetArrayLength(); i++)
-            {
-                if (boostGrants[i].TryGetProperty("when", out _))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        return new[] { "grants", "level_boosts" }.Any(field =>
+            advancement.Json.TryGetProperty(field, out JsonElement grants)
+            && grants.EnumerateArray().Any(grant => grant.TryGetProperty("when", out _)));
     }
 
     /// <summary>Each track's maximum for the character now, or null where none is known.</summary>

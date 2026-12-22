@@ -1477,10 +1477,10 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 foreach ((Definition characterClass, int classLevel) in self.ClassLevels)
                 {
                     if (spellLevel == decimal.Truncate(spellLevel) && spellLevel >= 1
-                        && characterClass.Json.TryGetProperty("spell_slots", out JsonElement table) && classLevel <= table.GetArrayLength()
-                        && table[classLevel - 1].GetArrayLength() >= spellLevel)
+                        && Characters.Character.SpellSlotsAt(characterClass, classLevel) is IReadOnlyList<int> row
+                        && row.Count >= spellLevel)
                     {
-                        slots += table[classLevel - 1][(int)spellLevel - 1].GetInt32();
+                        slots += row[(int)spellLevel - 1];
                     }
                 }
 
