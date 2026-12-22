@@ -6,26 +6,35 @@ namespace RustyTales.Core.Rules;
 
 public sealed partial class RuleSetBuilder
 {
-    private void CheckMonsterStats()
+    private void CheckCharacters()
     {
-        foreach (Definition monster in _rules.OfType(DefinitionTypes.Monster))
+        foreach (((Definition from, string path), Definition character) in _rules.References)
         {
-            CheckMonsterSpells(monster);
-            if (monster.Json.TryGetProperty("partner", out JsonElement partner))
+            // A figure only draws it; everything else that names a character puts it in a party or a fight.
+            if (character.Type == DefinitionTypes.Character && from.Type != DefinitionTypes.Figure && !character.TryGet("vitals", out _))
+            {
+                Error(from, "character.vitals", path, $"{character.QualifiedId} has no \"vitals\", so it can't fight or join a party. Give it \"vitals\", which may be empty when the ruleset computes every track.");
+            }
+        }
+
+        foreach (Definition character in _rules.OfType(DefinitionTypes.Character))
+        {
+            CheckCombatSpells(character);
+            if (character.TryGet("combat.partner", out JsonElement partner))
             {
                 double chance = partner.GetProperty("chance").GetDouble();
                 if (chance < 0 || chance > 1)
                 {
-                    Error(monster, "monster.partner", "$.partner.chance", "Partner chance must be between 0 and 1.");
+                    Error(character, "character.partner", "$.combat.partner.chance", "Partner chance must be between 0 and 1.");
                 }
 
                 if (partner.TryGetProperty("row", out JsonElement rowEl) && rowEl.GetInt32() < 1)
                 {
-                    Error(monster, "monster.partner", "$.partner.row", "A partner's row is a line on its side's board, 1 the leading line; it must be at least 1.");
+                    Error(character, "character.partner", "$.combat.partner.row", "A partner's row is a line on its side's board, 1 the leading line; it must be at least 1.");
                 }
             }
 
-            if (!monster.Json.TryGetProperty("stats", out JsonElement stats))
+            if (!character.Json.TryGetProperty("stats", out JsonElement stats))
             {
                 continue;
             }
@@ -33,45 +42,45 @@ public sealed partial class RuleSetBuilder
             foreach (JsonProperty stat in stats.EnumerateObject())
             {
                 string path = $"$.stats.{stat.Name}";
-                if (!_rules.TryExpression(monster, path, out CompiledExpression? compiled))
+                if (!_rules.TryExpression(character, path, out CompiledExpression? compiled))
                 {
                     continue;
                 }
 
                 if (_rules.Stats.TryGetValue(stat.Name, out Stat? target) && target.Type != compiled!.Type)
                 {
-                    Error(monster, "expression.type", path,
+                    Error(character, "expression.type", path,
                         $"In '{compiled.Text}': stat '{stat.Name}' is {ExprTypes.Name(target.Type)}, but this gives a {ExprTypes.Name(compiled.Type)}.");
                 }
-                else if (_rules.TryExpression(monster, path, out CompiledExpression? value) && Reads(value!.Root, stat.Name))
+                else if (_rules.TryExpression(character, path, out CompiledExpression? value) && Reads(value!.Root, stat.Name))
                 {
-                    Error(monster, "modifier.loop", path, $"This stat reads self.{stat.Name}, so it would depend on itself. Give it a value or read other stats.");
+                    Error(character, "modifier.loop", path, $"This stat reads self.{stat.Name}, so it would depend on itself. Give it a value or read other stats.");
                 }
             }
         }
     }
 
-    /// <summary>A monster's spells have an effect to cast and, when cast a number of times a day, at least one.</summary>
-    private void CheckMonsterSpells(Definition monster)
+    /// <summary>The spells a character casts by nature have an effect to cast and, when cast a number of times a day, at least one.</summary>
+    private void CheckCombatSpells(Definition character)
     {
-        if (!monster.Json.TryGetProperty("spells", out JsonElement spells))
+        if (!character.TryGet("combat.spells", out JsonElement spells))
         {
             return;
         }
 
         for (int index = 0; index < spells.GetArrayLength(); index++)
         {
-            string path = $"$.spells[{index}]";
-            if (_rules.References.TryGetValue((monster, $"{path}.spell"), out Definition? spell)
+            string path = $"$.combat.spells[{index}]";
+            if (_rules.References.TryGetValue((character, $"{path}.spell"), out Definition? spell)
                 && !spell.Json.TryGetProperty("effect", out _)
                 && !Domains.SpellPower.SupportsContext(spell, "combat"))
             {
-                Error(monster, "monster.spell", $"{path}.spell", $"{spell.Name} has no effect to cast in combat. Give the spell an \"effect\" or \"contexts\": [\"combat\"] or leave it out.");
+                Error(character, "character.combat-spell", $"{path}.spell", $"{spell.Name} has no effect to cast in combat. Give the spell an \"effect\" or \"contexts\": [\"combat\"] or leave it out.");
             }
 
             if (spells[index].TryGetProperty("per_day", out JsonElement perDay) && perDay.GetInt32() < 1)
             {
-                Error(monster, "monster.spell", $"{path}.per_day", "per_day must be at least 1; leave the spell out for none.");
+                Error(character, "character.combat-spell", $"{path}.per_day", "per_day must be at least 1; leave the spell out for none.");
             }
         }
     }

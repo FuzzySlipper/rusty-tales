@@ -62,17 +62,17 @@ public sealed class TacticsDomain : ITalesDomain
         ],
         """{ "op": "set_tactics_pacing", "mode": "turn" }""");
 
-    /// <summary><c>{ "op": "spawn_body", "body": "rules:skeleton_body", "monster": "rules:skeleton", "pos": [12, 8, 0] }</c>.</summary>
+    /// <summary><c>{ "op": "spawn_body", "body": "rules:skeleton_body", "character": "rules:skeleton", "pos": [12, 8, 0] }</c>.</summary>
     public static DefinitionType SpawnBodyOp { get; } = new(
         "spawn_body",
         "Spawns a runtime tactical body (wave reinforcement, ambush, pursuit unit, or hazard spawn) in the current tactical area and persists it across save/load.",
         [
             new("id", new TextKind(), false, "Optional explicit body ID (auto-generated as spawn_<n> when omitted)."),
             new("body", new ReferenceKind("body"), true, "The tactical body definition ID (module:id or local ID)."),
-            new("name", new TextKind(), false, "Optional display name (defaults to the first monster's or body's name)."),
-            new("monster", new ReferenceKind("monster"), false, "Monster definition ID to populate count copies when members is omitted."),
-            new("count", new IntegerKind(), false, "Number of copies of monster to spawn (>= 1; default 1)."),
-            new("members", new ListKind(new TextKind()), false, "Optional list of monster definition IDs forming the body's members."),
+            new("name", new TextKind(), false, "Optional display name (defaults to the first character's or body's name)."),
+            new("character", new ReferenceKind("character"), false, "Character definition ID to populate count copies when members is omitted."),
+            new("count", new IntegerKind(), false, "Number of copies of character to spawn (>= 1; default 1)."),
+            new("members", new ListKind(new TextKind()), false, "Optional list of character definition IDs forming the body's members."),
             new("pos", new ListKind(new NumberKind(), 3), false, "Optional continuous 3D world position [x, y, z] in Tales coordinates."),
             new("at", new ListKind(new IntegerKind(), 2), false, "Optional grid cell [x, y] (used when pos is omitted)."),
             new("yaw", new NumberKind(), false, "Optional initial continuous yaw in degrees."),
@@ -83,7 +83,7 @@ public sealed class TacticsDomain : ITalesDomain
             new("corpse", new BooleanKind(), false, "Whether defeating this body leaves a corpse (default true)."),
             new("corpse_ttl_ms", new IntegerKind(), false, "Optional corpse lifetime in milliseconds."),
         ],
-        """{ "op": "spawn_body", "id": "ambush_1", "body": "rules:skeleton_body", "monster": "rules:skeleton", "count": 2, "pos": [12.5, 8.5, 0], "behavior": "rules:chaser" }""");
+        """{ "op": "spawn_body", "id": "ambush_1", "body": "rules:skeleton_body", "character": "rules:skeleton", "count": 2, "pos": [12.5, 8.5, 0], "behavior": "rules:chaser" }""");
 
     /// <summary>An authored <c>spawn_body</c> event kind for spawning tactical bodies from campaign events.</summary>
     public static DefinitionType SpawnBodyEvent { get; } = new(
@@ -94,7 +94,7 @@ public sealed class TacticsDomain : ITalesDomain
             new("text", new TextKind(), false, "Optional narration emitted when the body spawns."),
             EventTypes.Next,
         ],
-        """{ "type": "event", "id": "spawn_wave", "kind": "spawn_body", "body": "rules:skeleton_body", "monster": "rules:skeleton", "at": [6, 4], "behavior": "rules:chaser" }""");
+        """{ "type": "event", "id": "spawn_wave", "kind": "spawn_body", "body": "rules:skeleton_body", "character": "rules:skeleton", "at": [6, 4], "behavior": "rules:chaser" }""");
 
     public string Id => "tactics";
 
@@ -391,8 +391,8 @@ public sealed class TacticsDomain : ITalesDomain
         domain.Fact("action_interrupted", "An actor's timed action was cut short in a phase (cause: action, knockback, event, order, item, or down when its member fell); it has no further effect.");
         domain.Fact("readiness", "What each actor is doing, and which of its actions it may start now or why not (the ready command).");
         domain.Fact("body_provoked", "A nearby faction ally was provoked into combat.");
-        domain.Fact("corpse_dropped", "A defeated monster body left a searchable corpse with loot.");
-        domain.Fact("corpse_looted", "The party searched and looted a defeated monster corpse.");
+        domain.Fact("corpse_dropped", "A defeated character body left a searchable corpse with loot.");
+        domain.Fact("corpse_looted", "The party searched and looted a defeated character corpse.");
         domain.Fact("corpse_expired", "An unlooted corpse faded away on the game clock.");
         domain.Fact("area_respawned", "A tactical area respawned defeated encounters after multi-day absence.");
         domain.Fact("tactics_pacing", "Live combat pacing switched between real-time and turn-based, or advanced round/phase.");
@@ -511,45 +511,45 @@ public sealed class TacticsDomain : ITalesDomain
             return $"spawn_body references unknown body '{bodyEl.GetString()}'.";
         }
 
-        List<string> monsterIds = [];
-        string? firstMonsterName = null;
+        List<string> definitionIds = [];
+        string? firstMemberName = null;
         if (json.TryGetProperty("members", out JsonElement membersEl) && membersEl.ValueKind == JsonValueKind.Array)
         {
             foreach (JsonElement mEl in membersEl.EnumerateArray())
             {
                 string? mRef = mEl.ValueKind == JsonValueKind.String
                     ? mEl.GetString()
-                    : mEl.ValueKind == JsonValueKind.Object && mEl.TryGetProperty("monster", out JsonElement innerM) && innerM.ValueKind == JsonValueKind.String
+                    : mEl.ValueKind == JsonValueKind.Object && mEl.TryGetProperty("character", out JsonElement innerM) && innerM.ValueKind == JsonValueKind.String
                         ? innerM.GetString()
                         : null;
                 if (string.IsNullOrWhiteSpace(mRef)) continue;
-                Definition? mDef = rules.Find(DefinitionTypes.Monster, mRef, out _, moduleHint);
+                Definition? mDef = rules.Find(DefinitionTypes.Character, mRef, out _, moduleHint);
                 if (mDef is null)
                 {
-                    return $"spawn_body references unknown monster '{mRef}'.";
+                    return $"spawn_body references unknown character '{mRef}'.";
                 }
 
-                firstMonsterName ??= mDef.Name;
-                monsterIds.Add(mDef.QualifiedId);
+                firstMemberName ??= mDef.Name;
+                definitionIds.Add(mDef.QualifiedId);
             }
         }
-        else if (json.TryGetProperty("monster", out JsonElement monEl) && monEl.ValueKind == JsonValueKind.String)
+        else if (json.TryGetProperty("character", out JsonElement monEl) && monEl.ValueKind == JsonValueKind.String)
         {
-            Definition? mDef = owner is not null && rules.References.TryGetValue((owner, "$.monster"), out Definition? refMon)
+            Definition? mDef = owner is not null && rules.References.TryGetValue((owner, "$.character"), out Definition? refMon)
                 ? refMon
-                : rules.Find(DefinitionTypes.Monster, monEl.GetString()!, out _, moduleHint);
+                : rules.Find(DefinitionTypes.Character, monEl.GetString()!, out _, moduleHint);
             if (mDef is null)
             {
-                return $"spawn_body references unknown monster '{monEl.GetString()}'.";
+                return $"spawn_body references unknown character '{monEl.GetString()}'.";
             }
 
             int count = json.TryGetProperty("count", out JsonElement countEl) && countEl.ValueKind == JsonValueKind.Number
                 ? Math.Max(1, countEl.GetInt32())
                 : 1;
-            firstMonsterName = mDef.Name;
+            firstMemberName = mDef.Name;
             for (int i = 0; i < count; i++)
             {
-                monsterIds.Add(mDef.QualifiedId);
+                definitionIds.Add(mDef.QualifiedId);
             }
         }
 
@@ -634,7 +634,7 @@ public sealed class TacticsDomain : ITalesDomain
                 : "enemy";
         string name = json.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(nameEl.GetString())
             ? nameEl.GetString()!
-            : firstMonsterName ?? bodyDef.Name;
+            : firstMemberName ?? bodyDef.Name;
         bool corpse = !json.TryGetProperty("corpse", out JsonElement cEl) || cEl.ValueKind != JsonValueKind.False;
         int? corpseTtl = json.TryGetProperty("corpse_ttl_ms", out JsonElement ttlEl) && ttlEl.ValueKind == JsonValueKind.Number
             ? ttlEl.GetInt32()
@@ -651,7 +651,7 @@ public sealed class TacticsDomain : ITalesDomain
             bodyDef.QualifiedId,
             name,
             faction,
-            monsterIds,
+            definitionIds,
             x,
             y,
             z,

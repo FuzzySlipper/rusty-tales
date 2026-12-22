@@ -54,7 +54,7 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
               { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "item", "id": "blue_card", "name": "UAC Blue Security Keycard", "kind": "key", "cost": 0, "currency": "coin", "weight": 0 },
-              { "type": "monster", "id": "imp", "name": "Imp", "tracks": { "hp": "20" }, "actions": [], "xp": 10 },
+              { "type": "character", "id": "imp", "name": "Imp", "vitals": { "tracks": { "hp": "20" } }, "combat": { "xp": 10 } },
               {
                 "type": "timed_action",
                 "id": "cone_blast",
@@ -77,20 +77,12 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
             ("campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "vance",
-                "character": {
-                  "name": "Vance",
-                  "creation": "door-rules:std",
-                  "levels": [{ "class": "door-rules:marine", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Vance",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "door-rules:std", "levels": [{ "class": "door-rules:marine", "gain": 20 }], "experience": 0 }
               },
               { "type": "campaign", "id": "main", "name": "Door Test", "party": { "min": 1, "max": 1 }, "clock": { "step_ms": 50, "mode": "real_time" }, "start": { "area": "hall", "entry": "start" }, "starting_party": ["vance"] },
               {
@@ -116,7 +108,7 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
                 "factions": { "party": { "hostile_to": ["foes"] }, "foes": { "hostile_to": ["party"] } },
                 "bodies": [
                   { "id": "party", "body": "door-rules:hero", "party": true },
-                  { "id": "imp_1", "body": "door-rules:imp_body", "at": [0, 0], "pos": [0.3, 0.5, 0.0], "members": [{ "monster": "door-rules:imp", "count": 1 }] }
+                  { "id": "imp_1", "body": "door-rules:imp_body", "at": [0, 0], "pos": [0.3, 0.5, 0.0], "members": [{ "character": "door-rules:imp", "count": 1 }] }
                 ]
               }
             ]
@@ -200,19 +192,15 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
             ("campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "sol",
-                "character": {
-                  "name": "Sol",
+                "name": "Sol",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "board-rules:std",
                   "levels": [{ "class": "board-rules:puzzler", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
+                  "experience": 0
                 }
               },
               { "type": "campaign", "id": "main", "name": "Board Test", "party": { "min": 1, "max": 1 }, "start": { "area": "rooms", "entry": "start" }, "starting_party": ["sol"] },
@@ -325,20 +313,12 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
             ("campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "lin",
-                "character": {
-                  "name": "Lin",
-                  "creation": "ux2-rules:std",
-                  "levels": [{ "class": "ux2-rules:puzzler", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Lin",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "ux2-rules:std", "levels": [{ "class": "ux2-rules:puzzler", "gain": 10 }], "experience": 0 }
               },
               { "type": "campaign", "id": "main", "name": "UX2 Test", "party": { "min": 1, "max": 1 }, "start": { "area": "plaza", "entry": "start" }, "starting_party": ["lin"] },
               {
@@ -444,8 +424,8 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
-              { "type": "monster", "id": "ally_npc", "name": "Squadmate", "tracks": { "hp": "20" }, "actions": [], "xp": 0 },
-              { "type": "monster", "id": "imp", "name": "Imp", "tracks": { "hp": "20" }, "actions": [], "xp": 10 },
+              { "type": "character", "id": "ally_npc", "name": "Squadmate", "vitals": { "tracks": { "hp": "20" } } },
+              { "type": "character", "id": "imp", "name": "Imp", "vitals": { "tracks": { "hp": "20" } }, "combat": { "xp": 10 } },
               {
                 "type": "timed_action",
                 "id": "throw_frag",
@@ -469,20 +449,12 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
             ("campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "vance",
-                "character": {
-                  "name": "Vance",
-                  "creation": "proj-rules:std",
-                  "levels": [{ "class": "proj-rules:marine", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Vance",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "proj-rules:std", "levels": [{ "class": "proj-rules:marine", "gain": 20 }], "experience": 0 }
               },
               { "type": "campaign", "id": "main", "name": "Proj Test", "party": { "min": 1, "max": 1 }, "clock": { "step_ms": 50, "mode": "real_time" }, "start": { "area": "corridor", "entry": "start" }, "starting_party": ["vance"] },
               {
@@ -505,8 +477,8 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
                 "factions": { "party": { "hostile_to": ["foes"] }, "foes": { "hostile_to": ["party"] } },
                 "bodies": [
                   { "id": "party", "body": "proj-rules:hero", "party": true },
-                  { "id": "squad_1", "body": "proj-rules:ally_body", "at": [2, 0], "pos": [2.0, 0.5, 0.0], "members": [{ "monster": "proj-rules:ally_npc", "count": 1 }] },
-                  { "id": "imp_1", "body": "proj-rules:imp_body", "at": [3, 0], "pos": [3.5, 0.5, 0.0], "members": [{ "monster": "proj-rules:imp", "count": 1 }] }
+                  { "id": "squad_1", "body": "proj-rules:ally_body", "at": [2, 0], "pos": [2.0, 0.5, 0.0], "members": [{ "character": "proj-rules:ally_npc", "count": 1 }] },
+                  { "id": "imp_1", "body": "proj-rules:imp_body", "at": [3, 0], "pos": [3.5, 0.5, 0.0], "members": [{ "character": "proj-rules:imp", "count": 1 }] }
                 ]
               }
             ]

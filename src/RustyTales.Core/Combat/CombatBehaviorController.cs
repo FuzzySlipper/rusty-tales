@@ -216,8 +216,8 @@ public sealed class CombatBehaviorController
     }
 
     /// <summary>
-    /// Returns a policy for an actor according to explicit override, monster
-    /// assignment, and combat default precedence. A party or companion can be
+    /// Returns a policy for an actor according to explicit override, the
+    /// character's own definition, and combat default precedence. A party or companion can be
     /// opted into a policy with <see cref="Assign(string, CombatBehaviorProfile?)"/>.
     /// </summary>
     public CombatBehaviorProfile? ProfileFor(Combatant actor)
@@ -227,20 +227,14 @@ public sealed class CombatBehaviorController
             return overrideProfile;
         }
 
-        if (actor.Creature.Monster is Definition monster
-            && monster.Json.TryGetProperty("behavior", out _)
-            && _rules.References.TryGetValue((monster, "$.behavior"), out Definition? assigned)
-            && _rules.CombatBehaviorOf(assigned) is CombatBehaviorProfile monsterProfile)
+        // A shape it has assumed comes before what it is itself.
+        foreach (Definition nature in new[] { actor.Creature.Template, actor.Character.Template }.OfType<Definition>())
         {
-            return monsterProfile;
-        }
-
-        if (actor.Character?.Template is Definition npc
-            && npc.Json.TryGetProperty("behavior", out _)
-            && _rules.References.TryGetValue((npc, "$.behavior"), out Definition? npcBehavior)
-            && _rules.CombatBehaviorOf(npcBehavior) is CombatBehaviorProfile npcProfile)
-        {
-            return npcProfile;
+            if (_rules.TryReference(nature, "$.combat.behavior") is Definition assigned
+                && _rules.CombatBehaviorOf(assigned) is CombatBehaviorProfile ownProfile)
+            {
+                return ownProfile;
+            }
         }
 
         if (_combat is not null

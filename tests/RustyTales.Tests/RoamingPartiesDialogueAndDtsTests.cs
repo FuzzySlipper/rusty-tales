@@ -47,13 +47,12 @@ public sealed class RoamingPartiesDialogueAndDtsTests
                 "always": [{ "op": "damage", "track": "hp", "amount": "50" }]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "umpani_scout",
                 "name": "Umpani Scout",
-                "tracks": { "hp": "10" },
+                "vitals": { "tracks": { "hp": "10" } },
                 "stats": { "str": 6 },
-                "actions": [{ "action": "slash" }],
-                "xp": 25
+                "combat": { "actions": [{ "action": "slash" }], "xp": 25 }
               },
               {
                 "type": "combat",
@@ -137,20 +136,13 @@ public sealed class RoamingPartiesDialogueAndDtsTests
         scratch.Write("w7-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Bardia",
-                  "creation": "w7-rules:std",
-                  "levels": [{ "class": "w7-rules:fighter", "gain": 60 }],
-                  "experience": 0,
-                  "attributes": { "str": 18 },
-                  "tracks": { "hp": { "current": 60, "max": 60 } },
-                  "balances": { "gold": 100 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Bardia",
+                "vitals": { "tracks": { "hp": { "current": 60, "max": 60 } } },
+                "stats": { "str": 18 },
+                "progression": { "creation": "w7-rules:std", "levels": [{ "class": "w7-rules:fighter", "gain": 60 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 100 } }
               },
               {
                 "type": "topic-table",
@@ -210,7 +202,7 @@ public sealed class RoamingPartiesDialogueAndDtsTests
                 "type": "encounter",
                 "id": "patrol_enc",
                 "name": "Umpani Patrol",
-                "monsters": [{ "monster": "w7-rules:umpani_scout", "count": 1 }]
+                "members": [{ "character": "w7-rules:umpani_scout", "count": 1 }]
               },
               {
                 "type": "event",

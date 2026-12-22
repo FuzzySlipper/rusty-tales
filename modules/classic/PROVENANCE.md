@@ -27,7 +27,7 @@ artwork, its title and trademarks, or its variable experience point rule.
 | `spells/` | Chapter II, cleric and magic user level 1 spells; descriptions are reworded |
 | `checks/`, `actions/`, `combat/standard` | Chapter III, combat (pp. 125–128) and movement (p. 123) |
 
-Monsters (`monsters/`) are original content written for this module. They use
+Monsters (`characters/`) are original content written for this module. They use
 the Chapter III rule that monsters attack and save as fighters of an
 equivalent level. Size (`derived/size`, `tables/race_size`) expresses the
 source's "damage vs small or medium / large" distinction: item damage reads

@@ -11,14 +11,14 @@ public static partial class GenreKits
         [
             "Eye-level first_person combat framing with zero grid movement overhead",
             "HP + MP tracks, guard condition (+4 AC until next turn), knight and mage classes",
-            "Starter monster variant using \"extends\" (dread_slime extends tunnel_slime)",
+            "Starter character variant using \"extends\" (dread_slime extends tunnel_slime)",
             "Town tavern hub (apothecary, inn rest, quest) + locked shrine dungeon",
         ],
         [
             "tavern_hub: compact inn + apothecary + dungeon descent menu",
             "guard_and_mp: condition-based defensive stance + MP spell cost loop",
             "locked_door_key: sealed inner sanctum unlocked by looted crypt sigil",
-            "monster_variant: deriving tougher dungeon foes with \"extends\"",
+            "character_variant: deriving tougher dungeon foes with \"extends\"",
         ]);
 
     private static void ScaffoldFirstPersonCrawler(
@@ -269,25 +269,25 @@ public static partial class GenreKits
                 "always": [ { "op": "heal", "amount": "use.amount" } ]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "tunnel_slime",
                 "name": "Tunnel Slime",
-                "class": "knight",
-                "level": 1,
-                "tracks": { "hp": "9" },
+                "vitals": { "tracks": { "hp": "9" } },
                 "stats": { "ac": "10", "power": "1" },
-                "actions": [ { "action": "strike", "name": "lash", "damage": "1d5" } ],
-                "xp": 30
+                "combat": {
+                  "acts_as": { "class": "knight", "level": 1 },
+                  "actions": [ { "action": "strike", "name": "lash", "damage": "1d5" } ],
+                  "xp": 30
+                }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "dread_slime",
                 "extends": "tunnel_slime",
                 "name": "Dread Slime",
-                "level": 2,
-                "tracks": { "hp": "16" },
+                "vitals": { "tracks": { "hp": "16" } },
                 "stats": { "ac": "12", "power": "2" },
-                "xp": 70
+                "combat": { "acts_as": { "level": 2 }, "xp": 70 }
               }
             ]
             """);
@@ -346,59 +346,55 @@ public static partial class GenreKits
               { "type": "variable", "id": "boss_cleared", "value_type": "boolean", "initial": "false" },
               { "type": "figure", "id": "knight_fig", "class": "{{rulesId}}:knight", "sprite": "{{artId}}:hero_a", "icon": "{{artId}}:hero_icon" },
               { "type": "figure", "id": "mage_fig", "class": "{{rulesId}}:mage", "sprite": "{{artId}}:hero_b", "icon": "{{artId}}:hero_icon" },
-              { "type": "figure", "id": "slime_fig", "monster": "{{rulesId}}:tunnel_slime", "sprite": "{{artId}}:foe", "icon": "{{artId}}:foe_icon" },
-              { "type": "figure", "id": "boss_fig", "monster": "{{rulesId}}:dread_slime", "sprite": "{{artId}}:foe", "icon": "{{artId}}:foe_icon" },
+              { "type": "figure", "id": "slime_fig", "character": "{{rulesId}}:tunnel_slime", "sprite": "{{artId}}:foe", "icon": "{{artId}}:foe_icon" },
+              { "type": "figure", "id": "boss_fig", "character": "{{rulesId}}:dread_slime", "sprite": "{{artId}}:foe", "icon": "{{artId}}:foe_icon" },
               {
                 "type": "encounter",
                 "id": "slime_pack",
                 "name": "Tunnel Slimes",
-                "monsters": [ { "monster": "{{rulesId}}:tunnel_slime", "count": "2" } ]
+                "members": [ { "character": "{{rulesId}}:tunnel_slime", "count": "2" } ]
               },
               {
                 "type": "encounter",
                 "id": "dread_boss",
                 "name": "The Dread Slime",
-                "monsters": [ { "monster": "{{rulesId}}:dread_slime", "count": "1" } ]
+                "members": [ { "character": "{{rulesId}}:dread_slime", "count": "1" } ]
               }
             ]
             """);
 
-        WriteText(campaignDir, "npcs.json", $$"""
+        WriteText(campaignDir, "characters.json", $$"""
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "torin",
-                "character": {
-                  "name": "Torin",
+                "name": "Torin",
+                "portrait": "{{artId}}:hero_icon",
+                "vitals": { "tracks": { "hp": { "current": 14, "max": 14 }, "mp": { "current": 0 } } },
+                "stats": { "might": 15, "mind": 10, "grit": 13, "agility": 12 },
+                "progression": {
                   "creation": "{{rulesId}}:standard",
                   "levels": [ { "class": "{{rulesId}}:knight", "gain": 14 } ],
                   "experience": 0,
-                  "class_experience": { "{{rulesId}}:knight": 0 },
-                  "attributes": { "might": 15, "mind": 10, "grit": 13, "agility": 12 },
-                  "tracks": { "hp": { "current": 14, "max": 14 }, "mp": { "current": 0 } },
-                  "balances": { "gold": 35 },
-                  "equipment": ["{{rulesId}}:broadsword", "{{rulesId}}:scale_mail"],
-                  "conditions": [],
-                  "portrait": "{{artId}}:hero_icon"
-                }
+                  "class_experience": { "{{rulesId}}:knight": 0 }
+                },
+                "belongings": { "balances": { "gold": 35 }, "equipment": ["{{rulesId}}:broadsword", "{{rulesId}}:scale_mail"] }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "vesper",
-                "character": {
-                  "name": "Vesper",
+                "name": "Vesper",
+                "portrait": "{{artId}}:hero_icon",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "mp": { "current": 8 } } },
+                "stats": { "might": 10, "mind": 15, "grit": 12, "agility": 13 },
+                "progression": {
                   "creation": "{{rulesId}}:standard",
                   "levels": [ { "class": "{{rulesId}}:mage", "gain": 10 } ],
                   "experience": 0,
-                  "class_experience": { "{{rulesId}}:mage": 0 },
-                  "attributes": { "might": 10, "mind": 15, "grit": 12, "agility": 13 },
-                  "tracks": { "hp": { "current": 10, "max": 10 }, "mp": { "current": 8 } },
-                  "balances": { "gold": 25 },
-                  "equipment": ["{{rulesId}}:oak_staff"],
-                  "spells": ["{{rulesId}}:firebolt", "{{rulesId}}:soothe"],
-                  "conditions": [],
-                  "portrait": "{{artId}}:hero_icon"
-                }
+                  "class_experience": { "{{rulesId}}:mage": 0 }
+                },
+                "belongings": { "balances": { "gold": 25 }, "equipment": ["{{rulesId}}:oak_staff"] },
+                "spells": { "known": ["{{rulesId}}:firebolt", "{{rulesId}}:soothe"] }
               }
             ]
             """);
@@ -544,7 +540,7 @@ public static partial class GenreKits
 
             ## Included patterns
             - **HP/MP & Guard stance:** `guarding` condition adds `+4` defence until next turn start; spells spend `mp`.
-            - **Monster inheritance (`extends`):** `dread_slime` extends `tunnel_slime` in `modules/{{rulesId}}/combat.json`.
+            - **Character inheritance (`extends`):** `dread_slime` extends `tunnel_slime` in `modules/{{rulesId}}/combat.json`.
             - **Inn hub (`tavern_hub`):** reusable apothecary shop + inn rest + bounty victory check + labyrinth teleport.
             """);
     }

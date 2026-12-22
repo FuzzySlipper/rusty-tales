@@ -112,7 +112,7 @@ public sealed class FailedHookTests
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "item", "id": "tonic", "name": "Tonic", "kind": "potion", "cost": 5, "currency": "gp", "weight": 1, "use": { "operations": [ { "op": "heal", "track": "hp", "amount": "1d6" } ] } },
               { "type": "action", "id": "hit", "name": "Hit", "cost": { "act": 1 }, "target": "enemy", "always": [ { "op": "damage", "amount": "10" } ] },
-              { "type": "monster", "id": "imp", "name": "Imp", "xp": 5, "tracks": { "hp": "20" }, "actions": [ { "action": "hit" } ] },
+              { "type": "character", "id": "imp", "name": "Imp", "vitals": { "tracks": { "hp": "20" } }, "combat": { "xp": 5, "actions": [ { "action": "hit" } ] } },
               {
                 "type": "combat", "id": "standard_fight", "name": "Standard",
                 "initiative": "1d20", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "round",
@@ -131,11 +131,15 @@ public sealed class FailedHookTests
         File.WriteAllText(Path.Combine(directory, "campaign.json"), $$"""
             [
               {{arena}},
-              { "type": "encounter", "id": "one_imp", "name": "One Imp", "monsters": [ { "monster": "rules:imp", "count": 1 } ] },
+              { "type": "encounter", "id": "one_imp", "name": "One Imp", "members": [ { "character": "rules:imp", "count": 1 } ] },
               { "type": "event", "id": "start_fight", "kind": "combat", "encounter": "one_imp", "combat": "rules:standard_fight" },
               {
-                "type": "npc", "id": "hero", "control": "automatic",
-                "character": { "name": "Hero", "creation": "rules:standard", "levels": [ { "class": "rules:fighter", "gain": 50 } ], "experience": 150, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 20, "max": 50 } }, "balances": { "gp": 10 }, "equipment": [], "pack": ["rules:tonic"], "conditions": [] }
+                "type": "character", "id": "hero", "name": "Hero",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 50 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "rules:standard", "levels": [ { "class": "rules:fighter", "gain": 50 } ], "experience": 150 },
+                "belongings": { "balances": { "gp": 10 }, "pack": ["rules:tonic"] },
+                "combat": { "control": "automatic" }
               },
               { "type": "campaign", "id": "main", "name": "Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 1 }, "starting_party": ["hero"]{{campaignFields}} }
             ]

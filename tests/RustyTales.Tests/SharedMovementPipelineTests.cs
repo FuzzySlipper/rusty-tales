@@ -357,7 +357,7 @@ public sealed class SharedMovementPipelineTests
         Assert.Contains("party:forced:0:2,1:false", runner.State.Variables["hook_log"].Text, StringComparison.Ordinal);
 
         // 2) NPC motion onto weighted pressure plate at (4,1): wait lets NPC body advance onto (4,1)
-        //    -> plate fires, movement.committed sees mover="body:goblin", cause="npc", steps=0,
+        //    -> plate fires, movement.committed sees mover="body:goblin", cause="character", steps=0,
         //    AND party ElapsedSteps / periodic moves stay untouched!
         long stepsBeforeNpc = runner.State.ElapsedSteps;
         decimal movesBeforeNpc = runner.State.Variables["moves"].Number;
@@ -369,7 +369,7 @@ public sealed class SharedMovementPipelineTests
         Assert.Equal(1m, runner.State.Variables["plate_pressed"].Number);
         Assert.Equal(stepsBeforeNpc, runner.State.ElapsedSteps);
         Assert.Equal(movesBeforeNpc, runner.State.Variables["moves"].Number);
-        Assert.Contains("body:goblin:npc:0", runner.State.Variables["hook_log"].Text, StringComparison.Ordinal);
+        Assert.Contains("body:goblin:character:0", runner.State.Variables["hook_log"].Text, StringComparison.Ordinal);
 
         // 3) Stepped party movement into pit cell at (3,1) -> falls to lower_crypt, halts remaining phases
         //    (cell event on (3,1) does NOT fire after pit fall!), and movement.committed records interrupted=true!
@@ -422,7 +422,7 @@ public sealed class SharedMovementPipelineTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "action", "id": "strike", "name": "Strike", "cost": { "action": 1 }, "target": "enemy", "parameters": ["damage"], "always": [{ "op": "damage", "to": "target", "amount": "use.damage" }] },
               { "type": "class", "id": "walker", "name": "Walker", "levels": [{ "xp": 0, "hp": "12" }], "actions": [{ "action": "strike", "damage": "2" }] },
-              { "type": "monster", "id": "scout", "name": "Scout", "xp": 5, "tracks": { "hp": "6" }, "stats": { "str": 8 }, "actions": [{ "action": "strike", "damage": "1" }] },
+              { "type": "character", "id": "scout", "name": "Scout", "vitals": { "tracks": { "hp": "6" } }, "stats": { "str": 8 }, "combat": { "xp": 5, "actions": [{ "action": "strike", "damage": "1" }] } },
               { "type": "combat", "id": "skirmish", "name": "Skirmish", "track": "hp", "defeated": "self.hp <= 0", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] },
               {
                 "type": "body",
@@ -456,7 +456,7 @@ public sealed class SharedMovementPipelineTests
               { "type": "variable", "id": "moves", "value_type": "number", "initial": 0 },
               { "type": "variable", "id": "every_two", "value_type": "number", "initial": 0 },
               { "type": "variable", "id": "hook_log", "value_type": "text", "initial": "''" },
-              { "type": "encounter", "id": "scout_patrol", "name": "Scout Patrol", "monsters": [{ "monster": "mp-rules:scout", "count": "1" }] },
+              { "type": "encounter", "id": "scout_patrol", "name": "Scout Patrol", "members": [{ "character": "mp-rules:scout", "count": "1" }] },
               { "type": "event", "id": "tick_move", "kind": "set", "variable": "moves", "value": "campaign.var.moves + 1" },
               { "type": "event", "id": "tick_two", "kind": "set", "variable": "every_two", "value": "campaign.var.every_two + 1" },
               {
@@ -504,14 +504,12 @@ public sealed class SharedMovementPipelineTests
                 "entries": { "start": { "at": [1, 2], "pos": [1.5, 2.5, 0.0], "facing": "east", "yaw": 90 } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Walker",
-                  "levels": [{ "class": "mp-rules:walker", "gain": 12 }],
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 12, "max": 12 } }
-                }
+                "name": "Walker",
+                "vitals": { "tracks": { "hp": { "current": 12, "max": 12 } } },
+                "stats": { "str": 10 },
+                "progression": { "levels": [{ "class": "mp-rules:walker", "gain": 12 }] }
               },
               {
                 "type": "campaign",
@@ -550,9 +548,9 @@ public sealed class SharedMovementPipelineTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "action", "id": "strike", "name": "Strike", "cost": { "action": 1 }, "target": "enemy", "parameters": ["damage"], "always": [{ "op": "damage", "to": "target", "amount": "use.damage" }] },
               { "type": "class", "id": "avatar", "name": "Avatar", "levels": [{ "xp": 0, "hp": "20" }], "actions": [{ "action": "strike", "damage": "3" }] },
-              { "type": "monster", "id": "orc", "name": "Orc", "xp": 10, "tracks": { "hp": "8" }, "stats": { "str": 10 }, "actions": [{ "action": "strike", "damage": "1" }] },
-              { "type": "monster", "id": "pirate", "name": "Pirate", "xp": 12, "tracks": { "hp": "10" }, "stats": { "str": 10 }, "actions": [{ "action": "strike", "damage": "1" }] },
-              { "type": "monster", "id": "slime", "name": "Slime", "xp": 8, "tracks": { "hp": "6" }, "stats": { "str": 6 }, "actions": [{ "action": "strike", "damage": "1" }] },
+              { "type": "character", "id": "orc", "name": "Orc", "vitals": { "tracks": { "hp": "8" } }, "stats": { "str": 10 }, "combat": { "xp": 10, "actions": [{ "action": "strike", "damage": "1" }] } },
+              { "type": "character", "id": "pirate", "name": "Pirate", "vitals": { "tracks": { "hp": "10" } }, "stats": { "str": 10 }, "combat": { "xp": 12, "actions": [{ "action": "strike", "damage": "1" }] } },
+              { "type": "character", "id": "slime", "name": "Slime", "vitals": { "tracks": { "hp": "6" } }, "stats": { "str": 6 }, "combat": { "xp": 8, "actions": [{ "action": "strike", "damage": "1" }] } },
               { "type": "combat", "id": "skirmish", "name": "Skirmish", "track": "hp", "defeated": "self.hp <= 0", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] }
             ]
             """);
@@ -581,9 +579,9 @@ public sealed class SharedMovementPipelineTests
               { "type": "variable", "id": "wilds_active", "value_type": "boolean", "initial": false },
               { "type": "variable", "id": "post_portal_trap", "value_type": "number", "initial": 0 },
               { "type": "variable", "id": "hook_log", "value_type": "text", "initial": "''" },
-              { "type": "encounter", "id": "land_enc", "name": "Land Orcs", "monsters": [{ "monster": "br-rules:orc", "count": "1" }] },
-              { "type": "encounter", "id": "sea_enc", "name": "Sea Pirates", "monsters": [{ "monster": "br-rules:pirate", "count": "1" }] },
-              { "type": "encounter", "id": "marsh_enc", "name": "Marsh Slimes", "monsters": [{ "monster": "br-rules:slime", "count": "1" }] },
+              { "type": "encounter", "id": "land_enc", "name": "Land Orcs", "members": [{ "character": "br-rules:orc", "count": "1" }] },
+              { "type": "encounter", "id": "sea_enc", "name": "Sea Pirates", "members": [{ "character": "br-rules:pirate", "count": "1" }] },
+              { "type": "encounter", "id": "marsh_enc", "name": "Marsh Slimes", "members": [{ "character": "br-rules:slime", "count": "1" }] },
               { "type": "event", "id": "move_tick", "kind": "set", "variable": "moves", "value": "campaign.var.moves + 1" },
               { "type": "event", "id": "food_upkeep", "kind": "set", "variable": "food_ticks", "value": "campaign.var.food_ticks + 1" },
               { "type": "event", "id": "moon_tick", "kind": "set", "variable": "moon_ticks", "value": "campaign.var.moon_ticks + 1" },
@@ -649,14 +647,12 @@ public sealed class SharedMovementPipelineTests
                 "entries": { "start": { "at": [2, 2], "pos": [2.0, 2.0, 0.0], "facing": "north", "yaw": 0 } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "avatar",
-                "character": {
-                  "name": "Avatar",
-                  "levels": [{ "class": "br-rules:avatar", "gain": 20 }],
-                  "attributes": { "str": 14 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } }
-                }
+                "name": "Avatar",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 14 },
+                "progression": { "levels": [{ "class": "br-rules:avatar", "gain": 20 }] }
               },
               {
                 "type": "campaign",
@@ -786,14 +782,12 @@ public sealed class SharedMovementPipelineTests
                 "entries": { "drop": { "at": [2, 2], "facing": "north" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
-                  "levels": [{ "class": "uw-rules:delver", "gain": 20 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } }
-                }
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "uw-rules:delver", "gain": 20 }] }
               },
               {
                 "type": "campaign",
@@ -1194,14 +1188,12 @@ public sealed class SharedMovementPipelineTests
                 "entries": { "start": { "at": [0, 1], "facing": "east" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Runner",
-                  "levels": [{ "class": "rv-rules:runner", "gain": 20 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } }
-                }
+                "name": "Runner",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "rv-rules:runner", "gain": 20 }] }
               },
               {
                 "type": "campaign",
@@ -1455,7 +1447,7 @@ public sealed class SharedMovementPipelineTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "action", "id": "strike", "name": "Strike", "cost": { "action": 1 }, "target": "enemy", "parameters": ["damage"], "always": [{ "op": "damage", "to": "target", "amount": "use.damage" }] },
               { "type": "class", "id": "runner", "name": "Runner", "levels": [{ "xp": 0, "hp": "20" }], "actions": [{ "action": "strike", "damage": "3" }] },
-              { "type": "monster", "id": "bog_imp", "name": "Bog Imp", "xp": 10, "tracks": { "hp": "6" }, "stats": { "str": 8 }, "actions": [{ "action": "strike", "damage": "1" }] },
+              { "type": "character", "id": "bog_imp", "name": "Bog Imp", "vitals": { "tracks": { "hp": "6" } }, "stats": { "str": 8 }, "combat": { "xp": 10, "actions": [{ "action": "strike", "damage": "1" }] } },
               { "type": "combat", "id": "skirmish", "name": "Skirmish", "track": "hp", "defeated": "self.hp <= 0", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] },
               { "type": "transport", "id": "skiff", "name": "Skiff", "speed": 3, "terrain": "all", "allow_indoor": true }
             ]
@@ -1520,13 +1512,13 @@ public sealed class SharedMovementPipelineTests
                 "type": "encounter",
                 "id": "bog_enc",
                 "name": "Bog Imps",
-                "monsters": [{ "monster": "r2-rules:bog_imp", "count": "1" }]
+                "members": [{ "character": "r2-rules:bog_imp", "count": "1" }]
               },
               {
                 "type": "encounter",
                 "id": "dry_enc",
                 "name": "Dry Scouts",
-                "monsters": [{ "monster": "r2-rules:bog_imp", "count": "1" }]
+                "members": [{ "character": "r2-rules:bog_imp", "count": "1" }]
               },
               {
                 "type": "area",
@@ -1753,14 +1745,12 @@ public sealed class SharedMovementPipelineTests
                 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Runner",
-                  "levels": [{ "class": "r2-rules:runner", "gain": 20 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } }
-                }
+                "name": "Runner",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "r2-rules:runner", "gain": 20 }] }
               },
               {
                 "type": "campaign",

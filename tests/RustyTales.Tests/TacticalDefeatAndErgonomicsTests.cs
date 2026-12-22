@@ -94,22 +94,20 @@ public sealed class TacticalDefeatAndErgonomicsTests
                 "hit": [{ "op": "damage", "track": "hp", "amount": "5" }]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "imp",
                 "name": "Imp",
-                "tracks": { "hp": "10" },
+                "vitals": { "tracks": { "hp": "10" } },
                 "stats": { "str": 10 },
-                "actions": [{ "action": "slash" }],
-                "xp": 10
+                "combat": { "actions": [{ "action": "slash" }], "xp": 10 }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "barrel_hp",
                 "name": "Explosive Barrel",
-                "tracks": { "hp": "5" },
+                "vitals": { "tracks": { "hp": "5" } },
                 "stats": { "str": 1 },
-                "actions": [{ "action": "slash" }],
-                "xp": 0
+                "combat": { "actions": [{ "action": "slash" }] }
               },
               {
                 "type": "body",
@@ -192,20 +190,13 @@ public sealed class TacticalDefeatAndErgonomicsTests
               { "type": "figure", "id": "bind_imp", "body": "tac-rules:imp_body", "sprite": "tac-art:imp_sheet" },
               { "type": "figure", "id": "bind_barrel", "body": "tac-rules:barrel_body", "sprite": "tac-art:imp_sheet" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "roderick",
-                "character": {
-                  "name": "Roderick",
-                  "creation": "tac-rules:std",
-                  "levels": [{ "class": "tac-rules:fighter", "gain": 40 }],
-                  "experience": 0,
-                  "attributes": { "str": 16 },
-                  "tracks": { "hp": { "current": 40, "max": 40 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [{ "item": "tac-rules:iron_longsword" }],
-                  "conditions": []
-                }
+                "name": "Roderick",
+                "vitals": { "tracks": { "hp": { "current": 40, "max": 40 } } },
+                "stats": { "str": 16 },
+                "progression": { "creation": "tac-rules:std", "levels": [{ "class": "tac-rules:fighter", "gain": 40 }], "experience": 0 },
+                "belongings": { "pack": [{ "item": "tac-rules:iron_longsword" }] }
               },
               {
                 "type": "event",
@@ -252,7 +243,7 @@ public sealed class TacticalDefeatAndErgonomicsTests
                   {
                     "id": "bakers_wife_npc",
                     "name": "Baker's Wife",
-                    "kind": "npc",
+                    "kind": "character",
                     "pos": [1.5, 3.0, 1.0],
                     "radius": 0.8,
                     "reach": 5.0,
@@ -272,14 +263,14 @@ public sealed class TacticalDefeatAndErgonomicsTests
                     "control": "player",
                     "pos": [4.5, 1.5, 0.0],
                     "yaw": 270,
-                    "members": [{ "id": "imp_m1", "monster": "tac-rules:imp" }]
+                    "members": [{ "id": "imp_m1", "character": "tac-rules:imp" }]
                   },
                   {
                     "id": "barrel1",
                     "body": "tac-rules:barrel_body",
                     "pos": [1.5, 4.5, 0.0],
                     "yaw": 0,
-                    "members": [{ "id": "barrel_m1", "monster": "tac-rules:barrel_hp" }]
+                    "members": [{ "id": "barrel_m1", "character": "tac-rules:barrel_hp" }]
                   }
                 ]
               },

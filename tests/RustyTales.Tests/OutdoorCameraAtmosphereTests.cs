@@ -241,8 +241,10 @@ public sealed class OutdoorCameraAtmosphereTests
 
         string camp = scratch.Module("camp", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("out-art", "*")}");
         scratch.Write("camp/hero.json", """
-            { "type": "npc", "id": "hero", "character": { "name": "Ada", "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }],
-              "experience": 0, "attributes": { "str": 12 }, "tracks": { "hit_points": { "current": 10, "max": 10 } }, "balances": {}, "equipment": [], "conditions": [] } }
+            { "type": "character", "id": "hero", "name": "Ada",
+              "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
+              "stats": { "str": 12 },
+              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
             """);
 
         string camLine = campaignCameraJson is not null ? $$"""  "camera": {{campaignCameraJson}},""" : "";

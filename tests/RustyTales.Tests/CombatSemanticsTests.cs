@@ -33,7 +33,7 @@ public sealed class CombatSemanticsTests
         RuleSet rules = set.Rules!;
         Definition combat = rules.OfType(DefinitionTypes.Combat).Single();
         Definition heroClass = rules.OfType(DefinitionTypes.Class).Single();
-        Definition goblinDef = rules.OfType(DefinitionTypes.Monster).Single(m => m.Id == "goblin");
+        Definition goblinDef = rules.OfType(DefinitionTypes.Character).Single(m => m.Id == "goblin");
 
         using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(101, "sem.charm");
         DiceRoller dice = new(DeterministicRandom.Shared, stream);
@@ -93,7 +93,7 @@ public sealed class CombatSemanticsTests
         RuleSet rules = set.Rules!;
         Definition combat = rules.OfType(DefinitionTypes.Combat).Single();
         Definition heroClass = rules.OfType(DefinitionTypes.Class).Single();
-        Definition ogreDef = rules.OfType(DefinitionTypes.Monster).Single(m => m.Id == "ogre");
+        Definition ogreDef = rules.OfType(DefinitionTypes.Character).Single(m => m.Id == "ogre");
 
         using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(102, "sem.transform");
         DiceRoller dice = new(DeterministicRandom.Shared, stream);
@@ -115,21 +115,21 @@ public sealed class CombatSemanticsTests
         obs = runner.Submit(new CombatCommand.UseAction("p0", slimeSpell.Id, ["m0"])).Observation;
 
         CombatantObservation transformed = obs.Combatants.Single(c => c.Id == "m0");
-        Assert.Equal("sem-rules:slime", transformed.MonsterId);
-        Assert.Equal("sem-rules:slime", transformed.TransformedMonsterId);
+        Assert.Equal("sem-rules:slime", transformed.DefinitionId);
+        Assert.Equal("sem-rules:slime", transformed.FormId);
         Assert.Equal(12m, transformed.Tracks["hit_points"]!.Value);
         Assert.Contains(obs.Facts, f => f is TransformedFact { Reverted: false, FormName: "Slime", Rounds: 2 });
 
         // Round 1 enemy turn: Slime hits Hero for 1 dmg (not Ogre's 10 dmg!).
         obs = runner.Submit(new CombatCommand.EndTurn("p0")).Observation;
         Assert.Equal(79m, obs.Combatants.Single(c => c.Id == "p0").Tracks["hit_points"]!.Value);
-        Assert.Equal("sem-rules:slime", obs.Combatants.Single(c => c.Id == "m0").TransformedMonsterId);
+        Assert.Equal("sem-rules:slime", obs.Combatants.Single(c => c.Id == "m0").FormId);
 
         // Round 2 enemy turn: Slime hits Hero for 1 dmg again, then REVERTS to Ogre!
         obs = runner.Submit(new CombatCommand.EndTurn("p0")).Observation;
         Assert.Equal(78m, obs.Combatants.Single(c => c.Id == "p0").Tracks["hit_points"]!.Value);
-        Assert.Null(obs.Combatants.Single(c => c.Id == "m0").TransformedMonsterId);
-        Assert.Equal("sem-rules:ogre", obs.Combatants.Single(c => c.Id == "m0").MonsterId);
+        Assert.Null(obs.Combatants.Single(c => c.Id == "m0").FormId);
+        Assert.Equal("sem-rules:ogre", obs.Combatants.Single(c => c.Id == "m0").DefinitionId);
         Assert.Contains(obs.Facts, f => f is TransformedFact { Reverted: true });
 
         // Round 3 enemy turn: Reverted Ogre hits Hero for 10 dmg!
@@ -148,7 +148,7 @@ public sealed class CombatSemanticsTests
         RuleSet rules = set.Rules!;
         Definition combat = rules.OfType(DefinitionTypes.Combat).Single();
         Definition heroClass = rules.OfType(DefinitionTypes.Class).Single();
-        Definition goblinDef = rules.OfType(DefinitionTypes.Monster).Single(m => m.Id == "goblin");
+        Definition goblinDef = rules.OfType(DefinitionTypes.Character).Single(m => m.Id == "goblin");
 
         using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(103, "sem.timestop");
         DiceRoller dice = new(DeterministicRandom.Shared, stream);
@@ -240,7 +240,7 @@ public sealed class CombatSemanticsTests
 
         // 2. Combat Eclipse: active for 2 full rounds, then restores!
         Definition combat = rules.OfType(DefinitionTypes.Combat).Single();
-        Definition goblinDef = rules.OfType(DefinitionTypes.Monster).Single(m => m.Id == "goblin");
+        Definition goblinDef = rules.OfType(DefinitionTypes.Character).Single(m => m.Id == "goblin");
         using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(104, "sem.eclipse");
         DiceRoller dice = new(DeterministicRandom.Shared, stream);
         Combatant hero = MakeHero(rules, heroClass, "Mage", "p0", hp: 50);
@@ -322,8 +322,8 @@ public sealed class CombatSemanticsTests
         Assert.Equal(1, charmedFoe.OriginalSide);
 
         CombatantObservation slimedFoe = restored.Combatants.Single(c => c.Id == foes[1]);
-        Assert.Equal("sem-rules:slime", slimedFoe.MonsterId);
-        Assert.Equal("sem-rules:slime", slimedFoe.TransformedMonsterId);
+        Assert.Equal("sem-rules:slime", slimedFoe.DefinitionId);
+        Assert.Equal("sem-rules:slime", slimedFoe.FormId);
 
         Assert.NotNull(restored.TimeStop);
         Assert.Equal(2, restored.TimeStop!.RemainingRounds);
@@ -403,31 +403,28 @@ public sealed class CombatSemanticsTests
         scratch.Write("sem-rules/monsters.json", """
             [
               {
-                "type": "monster",
+                "type": "character",
                 "id": "goblin",
                 "name": "Goblin",
+                "vitals": { "tracks": { "hit_points": "30" } },
                 "stats": { "dex": 8 },
-                "tracks": { "hit_points": "30" },
-                "xp": 10,
-                "actions": [ { "action": "goblin_hit", "name": "Scratch" } ]
+                "combat": { "xp": 10, "actions": [ { "action": "goblin_hit", "name": "Scratch" } ] }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "ogre",
                 "name": "Ogre",
+                "vitals": { "tracks": { "hit_points": "40" } },
                 "stats": { "dex": 6 },
-                "tracks": { "hit_points": "40" },
-                "xp": 50,
-                "actions": [ { "action": "ogre_club", "name": "Heavy Club" } ]
+                "combat": { "xp": 50, "actions": [ { "action": "ogre_club", "name": "Heavy Club" } ] }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "slime",
                 "name": "Slime",
+                "vitals": { "tracks": { "hit_points": "12" } },
                 "stats": { "dex": 4 },
-                "tracks": { "hit_points": "12" },
-                "xp": 5,
-                "actions": [ { "action": "acid_ooze", "name": "Acid Ooze" } ]
+                "combat": { "xp": 5, "actions": [ { "action": "acid_ooze", "name": "Acid Ooze" } ] }
               }
             ]
             """);
@@ -447,7 +444,7 @@ public sealed class CombatSemanticsTests
                 "name": "Slime",
                 "cost": { "action": 1 },
                 "target": "enemy",
-                "always": [ { "op": "transform", "monster": "slime", "rounds": "2", "tracks": "replace" } ]
+                "always": [ { "op": "transform", "character": "slime", "rounds": "2", "tracks": "replace" } ]
               },
               {
                 "type": "action",
@@ -543,7 +540,7 @@ public sealed class CombatSemanticsTests
                 "type": "encounter",
                 "id": "duo",
                 "name": "Goblin Duo",
-                "monsters": [ { "monster": "goblin", "count": "2" } ]
+                "members": [ { "character": "goblin", "count": "2" } ]
               }
             ]
             """);

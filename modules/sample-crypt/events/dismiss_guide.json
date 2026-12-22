@@ -2,7 +2,7 @@
   "type": "event",
   "id": "dismiss_guide",
   "kind": "dismiss",
-  "npc": "guide",
+  "character": "guide",
   "next": "guide_left",
   "on_refused": "services_done"
 }

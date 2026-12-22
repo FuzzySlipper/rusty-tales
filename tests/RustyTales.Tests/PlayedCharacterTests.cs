@@ -288,12 +288,15 @@ public sealed class PlayedCharacterTests
             [
               { "type": "campaign", "id": "main", "name": "Main", "start": { "area": "hall", "entry": "start" }, "party": { "min": 1, "max": 1 }, "starting_party": ["ada"] },
               {
-                "type": "npc", "id": "ada",
-                "character": {
-                  "id": "ada", "name": "Ada", "race": "played:human", "creation": "played:standard",
-                  "levels": [{ "class": "played:fighter", "gain": 10, "features": ["played:brawny"] }], "class_experience": { "played:fighter": 0 },
-                  "attributes": { "might": 12, "wit": 12 }, "tracks": { "hp": { "current": 10, "max": 10 }, "mana": { "current": 6 } }, "equipment": ["played:mail"]
-                }
+                "type": "character", "id": "ada", "name": "Ada", "race": "played:human",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "mana": { "current": 6 } } },
+                "stats": { "might": 12, "wit": 12 },
+                "progression": {
+                  "creation": "played:standard",
+                  "levels": [{ "class": "played:fighter", "gain": 10, "features": ["played:brawny"] }],
+                  "class_experience": { "played:fighter": 0 }
+                },
+                "belongings": { "equipment": ["played:mail"] }
               },
               { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } },
                 "triggers": [{ "at": [1, 0], "event": "curse" }] },

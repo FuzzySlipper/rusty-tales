@@ -76,7 +76,7 @@ public sealed class VariablesDomain : ITalesDomain
             new("key", new ScalarKind(), true, "String or integer key."),
             new("amount", new NumberKind(), true, "Signed numeric delta to add."),
         ],
-        """{ "op": "map_add", "scope": "character:tale.hero", "map": "npc_affinity", "key": 12, "amount": 5 }""");
+        """{ "op": "map_add", "scope": "character:tale.hero", "map": "affinity", "key": 12, "amount": 5 }""");
 
     private static readonly DefinitionType MapRemoveOp = new(
         "map_remove",

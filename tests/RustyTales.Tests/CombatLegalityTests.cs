@@ -39,8 +39,8 @@ public sealed class CombatLegalityTests
         string root = WriteDeterministicLegalityRuleset(modules, blockedAction);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attacker = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guard = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attacker = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guard = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         LegalityResult uninterrupted = RunIllegalAction(rules, combat, attacker, guard, blockedAction, restore: false);
         LegalityResult restored = RunIllegalAction(rules, combat, attacker, guard, blockedAction, restore: true);
@@ -74,8 +74,8 @@ public sealed class CombatLegalityTests
         string root = WriteRuntimeFailureLegalityRuleset(modules, blockedAction);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attacker = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guard = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attacker = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guard = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         LegalityResult uninterrupted = RunIllegalAction(rules, combat, attacker, guard, blockedAction, restore: false);
         LegalityResult restored = RunIllegalAction(rules, combat, attacker, guard, blockedAction, restore: true);
@@ -113,8 +113,8 @@ public sealed class CombatLegalityTests
         string root = WriteNumericRuleset(modules, numericField, "1 / 0");
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attacker = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guard = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attacker = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guard = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         LegalityResult result = RunIllegalAction(rules, combat, attacker, guard, "numeric_action", restore: true);
 
@@ -132,8 +132,8 @@ public sealed class CombatLegalityTests
         string root = WriteDerivedLegalityRuleset(modules);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -286,8 +286,8 @@ public sealed class CombatLegalityTests
         string root = WriteSpellCostRuleset(modules);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -393,8 +393,8 @@ public sealed class CombatLegalityTests
         string root = WriteSpellCostRuleset(modules);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -518,8 +518,8 @@ public sealed class CombatLegalityTests
         string root = WriteSpellCostRuleset(modules, spellCost: "1");
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -558,8 +558,8 @@ public sealed class CombatLegalityTests
         string root = WriteSpellCostRuleset(modules, manaStart: "0");
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -635,8 +635,8 @@ public sealed class CombatLegalityTests
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -736,8 +736,8 @@ public sealed class CombatLegalityTests
         bool automatic)
     {
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
         DiceRoller dice = new(new EngineRandom(random), 9337, scope);
         (CombatRunner runner, Combatant attacker, Combatant guard) = CreateSpellCostCombat(
             rules, combat, attackerDefinition, guardDefinition, dice);
@@ -793,9 +793,10 @@ public sealed class CombatLegalityTests
               "effect": { "action": "spark_action" }, "description": "A small flash of disciplined energy." }
             """);
         modules.Write("rules/attacker.json", """
-            { "type": "monster", "id": "attacker", "name": "Attacker", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20", "mana": "10" }, "stats": { "str": "15" },
-              "spells": [ { "spell": "spark" } ], "actions": [], "xp": 0 }
+            { "type": "character", "id": "attacker", "name": "Attacker",
+              "vitals": { "tracks": { "hit_points": "20", "mana": "10" } },
+              "stats": { "str": "15" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "spells": [ { "spell": "spark" } ] } }
             """);
         WriteGuard(modules);
         return root;
@@ -826,11 +827,12 @@ public sealed class CombatLegalityTests
                 """);
         }
 
-        string spells = includeRandomSpell ? "\"spells\": [ { \"spell\": \"spark\" } ]," : "\"spells\": [],";
+        string spells = includeRandomSpell ? ", \"spells\": [ { \"spell\": \"spark\" } ]" : "";
         modules.Write("rules/attacker.json", $$"""
-            { "type": "monster", "id": "attacker", "name": "Attacker", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20", "mana": "10" }, "stats": { "str": "15" },
-              {{spells}} "actions": [ { "action": "slash_action" } ], "xp": 0 }
+            { "type": "character", "id": "attacker", "name": "Attacker",
+              "vitals": { "tracks": { "hit_points": "20", "mana": "10" } },
+              "stats": { "str": "15" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "actions": [ { "action": "slash_action" } ]{{spells}} } }
             """);
         WriteGuard(modules);
         return root;
@@ -852,9 +854,13 @@ public sealed class CombatLegalityTests
               "always": [ { "op": "heal", "amount": "0", "to": "self" } ] }
             """);
         modules.Write("rules/attacker.json", """
-            { "type": "monster", "id": "attacker", "name": "Attacker", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "15" },
-              "actions": [ { "action": "derived_blocked" }, { "action": "fallback" } ], "xp": 0 }
+            { "type": "character", "id": "attacker", "name": "Attacker",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15" },
+              "combat": {
+                "acts_as": { "class": "warrior", "level": 1 },
+                "actions": [ { "action": "derived_blocked" }, { "action": "fallback" } ]
+              } }
             """);
         WriteGuard(modules);
         return root;
@@ -1000,9 +1006,10 @@ public sealed class CombatLegalityTests
               "always": [ { "op": "heal", "amount": "1", "to": "self" } ] }
             """);
         modules.Write("rules/attacker.json", $$"""
-            { "type": "monster", "id": "attacker", "name": "Attacker", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "15" },
-              "actions": [ {{blocked}}, { "action": "fallback" } ], "xp": 0 }
+            { "type": "character", "id": "attacker", "name": "Attacker",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "actions": [ {{blocked}}, { "action": "fallback" } ] } }
             """);
         WriteGuard(modules);
         return root;
@@ -1018,17 +1025,23 @@ public sealed class CombatLegalityTests
               "always": [ { "op": "damage", "amount": "1" } ] }
             """);
         modules.Write("rules/attacker.json", """
-            { "type": "monster", "id": "attacker", "name": "Attacker", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "15" },
-              "actions": [ { "action": "numeric_action" }, { "action": "fallback" } ], "xp": 0 }
+            { "type": "character", "id": "attacker", "name": "Attacker",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15" },
+              "combat": {
+                "acts_as": { "class": "warrior", "level": 1 },
+                "actions": [ { "action": "numeric_action" }, { "action": "fallback" } ]
+              } }
             """);
         modules.Write("rules/fallback.json", """
             { "type": "action", "id": "fallback", "name": "Fallback", "cost": { "turn": 1 }, "target": "self",
               "always": [ { "op": "heal", "amount": "1", "to": "self" } ] }
             """);
         modules.Write("rules/guard.json", """
-            { "type": "monster", "id": "guard", "name": "Guard", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "5" }, "actions": [], "xp": 0 }
+            { "type": "character", "id": "guard", "name": "Guard",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "5" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 } } }
             """);
         return root;
     }
@@ -1047,8 +1060,10 @@ public sealed class CombatLegalityTests
     private static void WriteGuard(TempModules modules)
     {
         modules.Write("rules/guard.json", """
-            { "type": "monster", "id": "guard", "name": "Guard", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "5" }, "actions": [], "xp": 0 }
+            { "type": "character", "id": "guard", "name": "Guard",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "5" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 } } }
             """);
     }
 

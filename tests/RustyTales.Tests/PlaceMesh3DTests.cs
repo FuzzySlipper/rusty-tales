@@ -383,8 +383,10 @@ public sealed class PlaceMesh3DTests
 
         scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
         scratch.Write("binmod/hero.json", """
-            { "type": "npc", "id": "hero", "character": { "name": "Hero", "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }],
-              "experience": 0, "attributes": { "str": 10 }, "tracks": { "hit_points": { "current": 10, "max": 10 } }, "balances": {}, "equipment": [], "conditions": [] } }
+            { "type": "character", "id": "hero", "name": "Hero",
+              "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
+              "stats": { "str": 10 },
+              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
             """);
         scratch.Write("binmod/hall.json", """
             {
@@ -458,8 +460,11 @@ public sealed class PlaceMesh3DTests
 
         string campDir = scratch.Module("pm", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
         scratch.Write("pm/hero.json", """
-            { "type": "npc", "id": "hero", "character": { "name": "Ada", "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }],
-              "experience": 0, "attributes": { "str": 14 }, "tracks": { "hit_points": { "current": 12, "max": 12 } }, "balances": { "gold": 10 }, "equipment": [], "conditions": [] } }
+            { "type": "character", "id": "hero", "name": "Ada",
+              "vitals": { "tracks": { "hit_points": { "current": 12, "max": 12 } } },
+              "stats": { "str": 14 },
+              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 },
+              "belongings": { "balances": { "gold": 10 } } }
             """);
 
         // Build 44 stationary point lights (1 near at x=2.0 + 42 spread along X + 1 far at x=96.0) to prove distance-budgeted selection.
@@ -648,8 +653,10 @@ public sealed class PlaceMesh3DTests
 
         string campDir = scratch.Module("out", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
         scratch.Write("out/hero.json", """
-            { "type": "npc", "id": "hero", "character": { "name": "Ada", "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }],
-              "experience": 0, "attributes": { "str": 12 }, "tracks": { "hit_points": { "current": 10, "max": 10 } }, "balances": {}, "equipment": [], "conditions": [] } }
+            { "type": "character", "id": "hero", "name": "Ada",
+              "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
+              "stats": { "str": 12 },
+              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
             """);
 
         scratch.Write("out/valley.json", """

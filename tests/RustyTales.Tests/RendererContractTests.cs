@@ -287,7 +287,7 @@ public sealed class RendererContractTests
         string tale = Path.Combine(modules.Root, "strata");
         Directory.CreateDirectory(Path.Combine(tale, "models"));
         File.Copy(Sentinel, Path.Combine(tale, "models", "totem.glb"));
-        File.Copy(Path.Combine(ModulesRoot, "wizardry-delve", "npcs.json"), Path.Combine(tale, "npcs.json"));
+        File.Copy(Path.Combine(ModulesRoot, "wizardry-delve", "characters.json"), Path.Combine(tale, "characters.json"));
         modules.Write("strata/module.json", """
             { "format": 1, "id": "strata", "kind": "campaign", "version": "0.1.0", "title": "Strata",
               "requires": [ { "id": "wizardry-rules", "version": "^0.1.0" }, { "id": "wizardry-art", "version": "^0.1.0" } ], "provenance": "Test fixture." }

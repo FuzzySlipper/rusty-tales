@@ -117,55 +117,46 @@ public sealed class TownServiceScriptOpsTests
             "starting_roster": ["borin", "cora"]
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "ada",
-            "character": {
-              "id": "ada",
-              "name": "Ada",
-              "race": "townops-rules:human",
+            "name": "Ada",
+            "race": "townops-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 12 },
+            "progression": {
               "creation": "townops-rules:standard",
               "levels": [{ "class": "townops-rules:fighter", "gain": 10 }],
-              "experience": 50,
-              "attributes": { "str": 12 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
-              "balances": { "gold": 100 },
-              "equipment": [],
-              "conditions": []
-            }
+              "experience": 50
+            },
+            "belongings": { "balances": { "gold": 100 } }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "borin",
-            "character": {
-              "id": "borin",
-              "name": "Borin",
-              "race": "townops-rules:human",
+            "name": "Borin",
+            "race": "townops-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 12 },
+            "progression": {
               "creation": "townops-rules:standard",
               "levels": [{ "class": "townops-rules:fighter", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 12 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
-              "balances": { "gold": 20 },
-              "equipment": [],
-              "conditions": []
-            }
+              "experience": 0
+            },
+            "belongings": { "balances": { "gold": 20 } }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "cora",
-            "character": {
-              "id": "cora",
-              "name": "Cora",
-              "race": "townops-rules:human",
+            "name": "Cora",
+            "race": "townops-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 12 },
+            "progression": {
               "creation": "townops-rules:standard",
               "levels": [{ "class": "townops-rules:fighter", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 12 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
-              "balances": { "gold": 10 },
-              "equipment": [],
-              "conditions": []
-            }
+              "experience": 0
+            },
+            "belongings": { "balances": { "gold": 10 } }
           },
           {
             "type": "event",
@@ -447,55 +438,46 @@ public sealed class TownServiceScriptOpsTests
             "starting_roster": ["p3"]
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "p1",
-            "character": {
-              "id": "p1",
-              "name": "Ada",
-              "race": "townops-edge-rules:human",
+            "name": "Ada",
+            "race": "townops-edge-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 10 },
+            "progression": {
               "creation": "townops-edge-rules:standard",
               "levels": [{ "class": "townops-edge-rules:fighter", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 10 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
-              "balances": { "gold": 50 },
-              "equipment": [],
-              "conditions": []
-            }
+              "experience": 0
+            },
+            "belongings": { "balances": { "gold": 50 } }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "p2",
-            "character": {
-              "id": "p2",
-              "name": "Borin",
-              "race": "townops-edge-rules:human",
+            "name": "Borin",
+            "race": "townops-edge-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 10 },
+            "progression": {
               "creation": "townops-edge-rules:standard",
               "levels": [{ "class": "townops-edge-rules:fighter", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 10 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
-              "balances": { "gold": 50 },
-              "equipment": [],
-              "conditions": []
-            }
+              "experience": 0
+            },
+            "belongings": { "balances": { "gold": 50 } }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "p3",
-            "character": {
-              "id": "p3",
-              "name": "Cora",
-              "race": "townops-edge-rules:human",
+            "name": "Cora",
+            "race": "townops-edge-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 10 },
+            "progression": {
               "creation": "townops-edge-rules:standard",
               "levels": [{ "class": "townops-edge-rules:fighter", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 10 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
-              "balances": { "gold": 50 },
-              "equipment": [],
-              "conditions": []
-            }
+              "experience": 0
+            },
+            "belongings": { "balances": { "gold": 50 } }
           },
           { "type": "event", "id": "inn", "kind": "tavern", "text": "Inn." },
           { "type": "event", "id": "guild", "kind": "training", "text": "Guild." },

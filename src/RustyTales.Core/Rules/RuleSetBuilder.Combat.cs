@@ -36,14 +36,14 @@ public sealed partial class RuleSetBuilder
 
         foreach (Definition encounter in _rules.OfType(DefinitionTypes.Encounter))
         {
-            if (encounter.Json.TryGetProperty("monsters", out JsonElement entries))
+            if (encounter.Json.TryGetProperty("members", out JsonElement entries))
             {
                 for (int i = 0; i < entries.GetArrayLength(); i++)
                 {
                     JsonElement entry = entries[i];
                     if (entry.TryGetProperty("group", out JsonElement groupEl) && groupEl.GetInt32() < 0)
                     {
-                        Error(encounter, "encounter.group", $"$.monsters[{i}].group", "Encounter monster group must be 0 or greater.");
+                        Error(encounter, "encounter.group", $"$.members[{i}].group", "Encounter member group must be 0 or greater.");
                     }
 
                     if (entry.TryGetProperty("chance", out JsonElement chanceEl))
@@ -51,13 +51,13 @@ public sealed partial class RuleSetBuilder
                         double chance = chanceEl.GetDouble();
                         if (chance < 0 || chance > 1)
                         {
-                            Error(encounter, "encounter.chance", $"$.monsters[{i}].chance", "Encounter monster chance must be between 0 and 1.");
+                            Error(encounter, "encounter.chance", $"$.members[{i}].chance", "Encounter member chance must be between 0 and 1.");
                         }
                     }
 
                     if (entry.TryGetProperty("row", out JsonElement rowEl) && rowEl.GetInt32() < 1)
                     {
-                        Error(encounter, "encounter.row", $"$.monsters[{i}].row", "An encounter group's row is a line on its side's board, 1 the leading line; it must be at least 1.");
+                        Error(encounter, "encounter.row", $"$.members[{i}].row", "An encounter group's row is a line on its side's board, 1 the leading line; it must be at least 1.");
                     }
                 }
             }

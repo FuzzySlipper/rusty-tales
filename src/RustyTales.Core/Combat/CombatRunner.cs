@@ -128,7 +128,7 @@ public sealed partial class CombatRunner
     /// already has a place (a party member, from the campaign's formation) keeps it; the rest
     /// stand in lines of the board width, front line first, in the order the side lists them:
     /// a member an encounter, partner or summon names a row for goes on that line, and each
-    /// further group of monsters starts a line of its own. Without boards everyone is on row 1.
+    /// further group of characters starts a line of its own. Without boards everyone is on row 1.
     /// </summary>
     private void LayOutBoards()
     {
@@ -1702,20 +1702,20 @@ public sealed partial class CombatRunner
 
     private void ApplySummon(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, int before)
     {
-        Definition monster = _rules.Reference(owner, $"{path}.monster");
+        Definition template = _rules.Reference(owner, $"{path}.character");
         string groupMode = operation.TryGetProperty("group", out JsonElement groupEl) ? groupEl.GetString()! : "same";
-        string? unknownBase = Combatant.MonsterUnknownName(monster);
-        bool identified = groupMode == "same" && actor.Creature.Monster == monster
+        string? unknownBase = Combatant.UnknownNameOf(template);
+        bool identified = groupMode == "same" && actor.Creature.Template == template
             ? actor.Identified
             : unknownBase is null;
-        string visibleMonsterName = identified ? monster.Name : (unknownBase ?? monster.Name);
+        string visibleName = identified ? template.Name : (unknownBase ?? template.Name);
 
         if (operation.TryGetProperty("chance", out _))
         {
             decimal chance = Number(owner, $"{path}.chance", scope);
             if (chance <= 0m || (chance < 1m && !_dice.Chance(chance)))
             {
-                Record(new SummonFact(actor.DisplayName, visibleMonsterName, 0, []), before, actor);
+                Record(new SummonFact(actor.DisplayName, visibleName, 0, []), before, actor);
                 return;
             }
         }
@@ -1729,7 +1729,7 @@ public sealed partial class CombatRunner
         int count = (int)rawCount;
         if (count == 0)
         {
-            Record(new SummonFact(actor.DisplayName, visibleMonsterName, 0, []), before, actor);
+            Record(new SummonFact(actor.DisplayName, visibleName, 0, []), before, actor);
             return;
         }
 
@@ -1776,8 +1776,8 @@ public sealed partial class CombatRunner
                 }
             }
 
-            string uniqueName = NextSummonName(monster.Name, usedNames);
-            Character arrival = CharacterMaker.Make(_rules, monster, uniqueName, _evaluator);
+            string uniqueName = NextSummonName(template.Name, usedNames);
+            Character arrival = CharacterMaker.Make(_rules, template, uniqueName, _evaluator);
             World.Admit(arrival);
             Combatant newbie = Combatant.FromCharacter(_rules, arrival);
             newbie.Side = actor.Side;
@@ -1825,7 +1825,7 @@ public sealed partial class CombatRunner
             UpdateDepths();
         }
 
-        Record(new SummonFact(actor.DisplayName, visibleMonsterName, spawned.Count, spawned.Select(member => member.DisplayName).ToList()), before, actor, spawned);
+        Record(new SummonFact(actor.DisplayName, visibleName, spawned.Count, spawned.Select(member => member.DisplayName).ToList()), before, actor, spawned);
     }
 
     private static string NextSummonName(string baseName, HashSet<string> taken)
@@ -1913,7 +1913,7 @@ public sealed partial class CombatRunner
 
             enemy.Identified = true;
             revealed.Add(enemy);
-            string label = enemy.Creature.Monster?.Name ?? enemy.Name;
+            string label = enemy.Creature.Template?.Name ?? enemy.Name;
             if (!revealedNames.Contains(label, StringComparer.Ordinal))
             {
                 revealedNames.Add(label);
@@ -1963,7 +1963,7 @@ public sealed partial class CombatRunner
             return false;
         }
 
-        string side = actor.Side == 0 ? "party" : "monsters";
+        string side = actor.Side == 0 ? "party" : "enemies";
         int index = 0;
         foreach (JsonElement rule in rules.EnumerateArray())
         {
@@ -2092,7 +2092,7 @@ public sealed partial class CombatRunner
             bool sideMatches = side switch
             {
                 "party" => actor.Side == 0,
-                "monsters" => actor.Side != 0,
+                "enemies" => actor.Side != 0,
                 _ => true,
             };
             bool once = !trigger.TryGetProperty("once", out JsonElement onceEl) || onceEl.GetBoolean();

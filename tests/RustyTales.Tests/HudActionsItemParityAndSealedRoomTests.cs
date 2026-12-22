@@ -169,13 +169,12 @@ public sealed class HudActionsItemParityAndSealedRoomTests
                 }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "sentinel",
                 "name": "Vault Sentinel",
-                "xp": 10,
-                "tracks": { "vitality": 12 },
+                "vitals": { "tracks": { "vitality": 12 } },
                 "stats": { "grit": 8 },
-                "actions": [{ "action": "advance" }, { "action": "strike" }]
+                "combat": { "xp": 10, "actions": [{ "action": "advance" }, { "action": "strike" }] }
               }
             ]
             """);
@@ -214,20 +213,17 @@ public sealed class HudActionsItemParityAndSealedRoomTests
     {
         return $$"""
             {
-              "type": "npc",
+              "type": "character",
               "id": "{{id}}",
-              "character": {
-                "name": "{{name}}",
+              "name": "{{name}}",
+              "vitals": { "tracks": { "vitality": { "current": 20, "max": 20 } } },
+              "stats": { "grit": 12 },
+              "progression": {
                 "creation": "voyage-rules:standard",
                 "levels": [{ "class": "voyage-rules:sailor", "gain": 20 }],
-                "experience": 0,
-                "attributes": { "grit": 12 },
-                "tracks": { "vitality": { "current": 20, "max": 20 } },
-                "balances": {},
-                "equipment": [],
-                "pack": {{packJson}},
-                "conditions": []
-              }
+                "experience": 0
+              },
+              "belongings": { "pack": {{packJson}} }
             }
             """;
     }
@@ -276,7 +272,7 @@ public sealed class HudActionsItemParityAndSealedRoomTests
                 "type": "encounter",
                 "id": "sea_patrol",
                 "name": "Sea Patrol",
-                "monsters": [{ "monster": "voyage-rules:sentinel", "count": "1" }]
+                "members": [{ "character": "voyage-rules:sentinel", "count": "1" }]
               },
               {
                 "type": "event",
@@ -476,15 +472,11 @@ public sealed class HudActionsItemParityAndSealedRoomTests
                 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "delver",
-                "character": {
-                  "name": "Delver",
-                  "race": "classic:human",
-                  "creation": "classic:standard",
-                  "levels": [{ "class": "classic:fighter", "gain": 8 }],
-                  "experience": 0,
-                  "attributes": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "name": "Delver",
+                "race": "classic:human",
+                "vitals": {
                   "tracks": {
                     "hit_points": { "current": 8, "max": 8 },
                     "spells_1": { "current": 0, "max": 0 },
@@ -492,12 +484,11 @@ public sealed class HudActionsItemParityAndSealedRoomTests
                     "spells_3": { "current": 0, "max": 0 },
                     "spells_4": { "current": 0, "max": 0 },
                     "spells_5": { "current": 0, "max": 0 }
-                  },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": ["escape_gem"],
-                  "conditions": []
-                }
+                  }
+                },
+                "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 },
+                "belongings": { "pack": ["escape_gem"] }
               },
               {
                 "type": "area",
@@ -624,7 +615,7 @@ public sealed class HudActionsItemParityAndSealedRoomTests
                   "...#...",
                   "...#..."
                 ],
-                "monsters": [{ "monster": "voyage-rules:sentinel", "count": "1" }],
+                "members": [{ "character": "voyage-rules:sentinel", "count": "1" }],
                 "triggers": [
                   {
                     "id": "floor_plate",
@@ -646,7 +637,7 @@ public sealed class HudActionsItemParityAndSealedRoomTests
                   "...#...",
                   "...#..."
                 ],
-                "monsters": [{ "monster": "voyage-rules:sentinel", "count": "1" }]
+                "members": [{ "character": "voyage-rules:sentinel", "count": "1" }]
               },
               {
                 "type": "area",

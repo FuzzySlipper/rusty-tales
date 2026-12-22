@@ -73,7 +73,7 @@ public static class SystemicDefinitions
         "Binds a static entity tag (for example flammable, wood, raw_dough, oil) to threshold-band stimulus reactions (catches) and optional damage_type modifiers. Legal in ruleset, extension, and campaign modules; co-occurring materials conflicting on the same (slot, stimulus) require declared overrides.",
         [
             new("name", new TextKind(), false, "Display name (defaults to id)."),
-            new("tag", new TextKind(), true, "Static entity tag this material binds to (items, area objects, interactables, tiles, monsters, actors)."),
+            new("tag", new TextKind(), true, "Static entity tag this material binds to (items, area objects, interactables, tiles, characters, actors)."),
             new("overrides", new ListKind(new ReferenceKind("material")), false, "Declared exception edges to other material definitions when both tags co-occur on the same entity."),
             new("modifiers", new ListKind(new ModifierKind(Roots.None)), false, "Optional static damage_type modifiers contributed by this material."),
             new("catches", new ListKind(MaterialCatchFieldKind), true, "Threshold-band and accumulated-exposure transitions keyed by declared stimulus."),

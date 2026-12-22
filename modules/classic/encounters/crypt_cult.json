@@ -2,13 +2,13 @@
   "type": "encounter",
   "id": "crypt_cult",
   "name": "Crypt cult",
-  "monsters": [
+  "members": [
     {
-      "monster": "acolyte",
+      "character": "acolyte",
       "count": "1"
     },
     {
-      "monster": "skeleton",
+      "character": "skeleton",
       "count": "2"
     }
   ]

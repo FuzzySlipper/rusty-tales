@@ -158,7 +158,7 @@ public sealed class ContinuousTownsfolkTests
         WorldInteraction.Evaluation eval = WorldInteraction.Evaluate(runner);
         Assert.NotNull(eval.Focused);
         Assert.Equal("villager", eval.Focused!.Id);
-        Assert.Equal("npc", eval.Focused.Kind);
+        Assert.Equal("character", eval.Focused.Kind);
         Assert.Equal("Greet Villager", eval.Focused.Label);
         Assert.True(eval.Focused.Acquirable);
 
@@ -167,7 +167,7 @@ public sealed class ContinuousTownsfolkTests
 
         // `use` triggers talk on friendly tactical body: turns villager south (~180 deg) toward party, pauses wander, runs event.
         List<PlayFact> useFacts = runner.Execute("use", DeterministicRandom.Shared);
-        Assert.Contains(useFacts, f => f is WorldInteractionFact wif && wif.TargetId == "villager" && wif.TargetKind == "npc");
+        Assert.Contains(useFacts, f => f is WorldInteractionFact wif && wif.TargetId == "villager" && wif.TargetKind == "character");
         Assert.Contains(useFacts, f => f is TextFact tf && tf.Text.Contains("Fine day on Emerald Isle"));
         Assert.True(state.Variables["greeted"].Boolean);
         Assert.InRange(villager.Yaw!.Value, 175.0, 185.0);
@@ -342,8 +342,10 @@ public sealed class ContinuousTownsfolkTests
 
         string camp = scratch.Module("town", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("town-art", "*")}");
         scratch.Write("town/hero.json", """
-            { "type": "npc", "id": "hero", "character": { "name": "Ada", "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }],
-              "experience": 0, "attributes": { "str": 12 }, "tracks": { "hit_points": { "current": 10, "max": 10 } }, "balances": {}, "equipment": [], "conditions": [] } }
+            { "type": "character", "id": "hero", "name": "Ada",
+              "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
+              "stats": { "str": 12 },
+              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
             """);
 
         string extraInteract = dualInteract ? """  "scene": "town:greet_villager", "event": "town:greet_villager",""" : """  "event": "town:greet_villager",""";

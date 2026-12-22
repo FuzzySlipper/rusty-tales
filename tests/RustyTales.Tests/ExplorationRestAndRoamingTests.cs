@@ -165,8 +165,8 @@ public sealed class ExplorationRestAndRoamingTests
         Assert.Equal(47m, fightObs!.Combatants.Single(c => c.Name == "Aria").Tracks["hp"]);
         List<CombatantObservation> enemies = fightObs.Combatants.Where(c => c.Side == 1).ToList();
         Assert.Equal(3, enemies.Count);
-        Assert.Equal(2, enemies.Count(e => e.MonsterId == "wld-rules:wolf" && e.Group == 0 && e.Row == 1 && e.Tracks["hp"] == 50m));
-        Assert.Equal(1, enemies.Count(e => e.MonsterId == "wld-rules:shaman" && e.Group == 1 && e.Row == 2 && e.Tracks["hp"] == 35m));
+        Assert.Equal(2, enemies.Count(e => e.DefinitionId == "wld-rules:wolf" && e.Group == 0 && e.Row == 1 && e.Tracks["hp"] == 50m));
+        Assert.Equal(1, enemies.Count(e => e.DefinitionId == "wld-rules:shaman" && e.Group == 1 && e.Row == 2 && e.Tracks["hp"] == 35m));
 
         // Save mid-combat BEFORE any combat command and reload on a FRESH ModuleLoader.Load! (R12005-5, R12005-10, R12005-11)
         string midFightSave = SaveFile.ToJson(reloaded.State, set);
@@ -179,7 +179,7 @@ public sealed class ExplorationRestAndRoamingTests
         CombatObservation? resumedObs = resumedFightRunner.Fights.ObserveCombat(DeterministicRandom.Shared);
         Assert.NotNull(resumedObs);
         Assert.Equal(3, resumedObs!.Combatants.Count(c => c.Side == 1));
-        Assert.Equal(50m, resumedObs.Combatants.First(c => c.MonsterId == "wld-rules:wolf").Tracks["hp"]);
+        Assert.Equal(50m, resumedObs.Combatants.First(c => c.DefinitionId == "wld-rules:wolf").Tracks["hp"]);
         // Reloaded Aria STILL has 47 HP (ambush exploration.pass mutation did NOT get lost on save)! (R12005-11)
         Assert.Equal(47m, resumedObs.Combatants.Single(c => c.Name == "Aria").Tracks["hp"]);
 
@@ -325,7 +325,7 @@ public sealed class ExplorationRestAndRoamingTests
         runner.Execute("west", DeterministicRandom.Shared);
         CombatObservation? obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared);
         Assert.NotNull(obs);
-        Assert.Contains(obs!.Combatants, c => c.Side == 1 && c.MonsterId == "fb-rules:bandit");
+        Assert.Contains(obs!.Combatants, c => c.Side == 1 && c.DefinitionId == "fb-rules:bandit");
     }
 
     private static int CountCarriedItem(CampaignState state, string qualifiedId) =>
@@ -451,24 +451,22 @@ public sealed class ExplorationRestAndRoamingTests
                 "always": []
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "wolf",
                 "name": "Wolf",
-                "class": "scout",
-                "level": 2,
-                "xp": 15,
-                "tracks": { "hp": "10 * self.level" },
-                "actions": [ { "action": "claw" }, { "action": "wait" } ]
+                "vitals": { "tracks": { "hp": "10 * self.level" } },
+                "combat": {
+                  "acts_as": { "class": "scout", "level": 2 },
+                  "xp": 15,
+                  "actions": [ { "action": "claw" }, { "action": "wait" } ]
+                }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "shaman",
                 "name": "Shaman",
-                "class": "scout",
-                "level": 1,
-                "xp": 25,
-                "tracks": { "hp": "5 * self.level" },
-                "actions": [ { "action": "wait" } ]
+                "vitals": { "tracks": { "hp": "5 * self.level" } },
+                "combat": { "acts_as": { "class": "scout", "level": 1 }, "xp": 25, "actions": [ { "action": "wait" } ] }
               },
               {
                 "type": "combat",
@@ -586,40 +584,34 @@ public sealed class ExplorationRestAndRoamingTests
                 "items": [ { "item": "wld-rules:quest_map" } ]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "aria",
-                "control": "manual",
-                "character": {
-                  "id": "aria",
-                  "name": "Aria",
-                  "race": "wld-rules:human",
+                "name": "Aria",
+                "race": "wld-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "wld-rules:standard",
                   "levels": [ { "class": "wld-rules:scout", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 50, "max": 50 } },
-                  "balances": { "gp": 50 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 50 } },
+                "combat": { "control": "manual" }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "borin",
-                "control": "manual",
-                "character": {
-                  "id": "borin",
-                  "name": "Borin",
-                  "race": "wld-rules:human",
+                "name": "Borin",
+                "race": "wld-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "wld-rules:standard",
                   "levels": [ { "class": "wld-rules:scout", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 50, "max": 50 } },
-                  "balances": { "gp": 50 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 50 } },
+                "combat": { "control": "manual" }
               },
               {
                 "type": "campaign",
@@ -742,11 +734,11 @@ public sealed class ExplorationRestAndRoamingTests
                 if (q.zone === "ambush_zone") {
                     const diff = Number(read("vars.difficulty"));
                     const wolfLevel = q.party_max_level + 4;
-                    const groups: Array<{ monster: string; count: number; group: number; row: number; level: number }> = [
-                        { monster: "wld-rules:wolf", count: Math.max(1, diff), group: 0, row: 1, level: wolfLevel }
+                    const groups: Array<{ character: string; count: number; group: number; row: number; level: number }> = [
+                        { character: "wld-rules:wolf", count: Math.max(1, diff), group: 0, row: 1, level: wolfLevel }
                     ];
                     if (diff >= 2) {
-                        groups.push({ monster: "wld-rules:shaman", count: 1, group: 1, row: 2, level: q.party_max_level + 6 });
+                        groups.push({ character: "wld-rules:shaman", count: 1, group: 1, row: 2, level: q.party_max_level + 6 });
                     }
                     return JSON.stringify({
                         name: "Zone Ambush",
@@ -845,22 +837,15 @@ public sealed class ExplorationRestAndRoamingTests
               { "type": "event", "id": "after_rest", "kind": "set", "variable": "next_ran", "value": "true" },
               { "type": "event", "id": "sleep", "kind": "rest", "text": "You make camp.", "tracks": ["rm-rules:hp"], "resting": "rm-rules:ten_min", "periods": 12, "next": "after_rest" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "control": "manual",
-                "character": {
-                  "id": "hero",
-                  "name": "Hero",
-                  "race": "rm-rules:human",
-                  "creation": "rm-rules:standard",
-                  "levels": [ { "class": "rm-rules:scout", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 50, "max": 50 } },
-                  "balances": { "gp": 50 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                "name": "Hero",
+                "race": "rm-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "rm-rules:standard", "levels": [ { "class": "rm-rules:scout", "gain": 50 } ], "experience": 0 },
+                "belongings": { "balances": { "gp": 50 } },
+                "combat": { "control": "manual" }
               },
               {
                 "type": "campaign",
@@ -956,22 +941,19 @@ public sealed class ExplorationRestAndRoamingTests
               { "type": "area", "id": "camp_area", "name": "Camp", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
               { "type": "event", "id": "sleep", "kind": "rest", "text": "You rest.", "tracks": ["cal-rules:hp"], "resting": "cal-rules:ten_min", "periods": 3 },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "control": "manual",
-                "character": {
-                  "id": "hero",
-                  "name": "Hero",
-                  "race": "cal-rules:human",
+                "name": "Hero",
+                "race": "cal-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "cal-rules:standard",
                   "levels": [ { "class": "cal-rules:scout", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 50, "max": 50 } },
-                  "balances": { "gp": 50 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 50 } },
+                "combat": { "control": "manual" }
               },
               { "type": "campaign", "id": "main", "name": "Cal Camp", "start": { "area": "camp_area", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
             ]
@@ -1013,7 +995,7 @@ public sealed class ExplorationRestAndRoamingTests
               { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
               { "type": "class", "id": "scout", "name": "Scout", "levels": [ { "xp": 0, "hp": "50" } ] },
               { "type": "action", "id": "wait", "name": "Wait", "cost": { "act": 1 }, "target": "self", "always": [] },
-              { "type": "monster", "id": "bandit", "name": "Bandit", "xp": 10, "tracks": { "hp": "20" }, "actions": [ { "action": "wait" } ] },
+              { "type": "character", "id": "bandit", "name": "Bandit", "vitals": { "tracks": { "hp": "20" } }, "combat": { "xp": 10, "actions": [ { "action": "wait" } ] } },
               {
                 "type": "combat",
                 "id": "standard",
@@ -1052,7 +1034,7 @@ public sealed class ExplorationRestAndRoamingTests
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
             [
               { "type": "variable", "id": "pass_through", "value_type": "boolean", "initial": "false" },
-              { "type": "encounter", "id": "bandit_pack", "name": "Bandit Pack", "monsters": [ { "monster": "fb-rules:bandit", "count": 1 } ] },
+              { "type": "encounter", "id": "bandit_pack", "name": "Bandit Pack", "members": [ { "character": "fb-rules:bandit", "count": 1 } ] },
               {
                 "type": "area",
                 "id": "road",
@@ -1068,22 +1050,15 @@ public sealed class ExplorationRestAndRoamingTests
                 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "control": "manual",
-                "character": {
-                  "id": "hero",
-                  "name": "Hero",
-                  "race": "fb-rules:human",
-                  "creation": "fb-rules:standard",
-                  "levels": [ { "class": "fb-rules:scout", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 50, "max": 50 } },
-                  "balances": { "gp": 50 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                "name": "Hero",
+                "race": "fb-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "fb-rules:standard", "levels": [ { "class": "fb-rules:scout", "gain": 50 } ], "experience": 0 },
+                "belongings": { "balances": { "gp": 50 } },
+                "combat": { "control": "manual" }
               },
               { "type": "campaign", "id": "main", "name": "FB Camp", "start": { "area": "road", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
             ]
@@ -1152,7 +1127,7 @@ public sealed class ExplorationRestAndRoamingTests
               },
               { "type": "action", "id": "wait", "name": "Wait", "cost": { "act": 1 }, "target": "self", "always": [] },
               { "type": "action", "id": "strike", "name": "Smite", "cost": { "act": 1 }, "target": "enemy", "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "50" } ] },
-              { "type": "monster", "id": "slime", "name": "Slime", "xp": 5, "tracks": { "hp": "10" }, "actions": [ { "action": "wait" } ] },
+              { "type": "character", "id": "slime", "name": "Slime", "vitals": { "tracks": { "hp": "10" } }, "combat": { "xp": 5, "actions": [ { "action": "wait" } ] } },
               {
                 "type": "combat",
                 "id": "standard",
@@ -1178,7 +1153,7 @@ public sealed class ExplorationRestAndRoamingTests
             """);
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
             [
-              { "type": "encounter", "id": "slime_ambush", "name": "Slime Ambush", "monsters": [ { "monster": "up-rules:slime", "count": 1 } ] },
+              { "type": "encounter", "id": "slime_ambush", "name": "Slime Ambush", "members": [ { "character": "up-rules:slime", "count": 1 } ] },
               {
                 "type": "area",
                 "id": "road",
@@ -1193,22 +1168,18 @@ public sealed class ExplorationRestAndRoamingTests
                 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "control": "manual",
-                "character": {
-                  "id": "hero",
-                  "name": "Hero",
-                  "race": "up-rules:human",
-                  "creation": "up-rules:standard",
-                  "levels": [ { "class": "up-rules:scout", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
+                "name": "Hero",
+                "race": "up-rules:human",
+                "vitals": {
                   "tracks": { "hp": { "current": 50, "max": 50 }, "energy": { "current": 10, "max": 100 } },
-                  "balances": { "gp": 10 },
-                  "equipment": ["up-rules:charger_ring"],
                   "conditions": ["up-rules:chilled"]
-                }
+                },
+                "stats": { "str": 10 },
+                "progression": { "creation": "up-rules:standard", "levels": [ { "class": "up-rules:scout", "gain": 50 } ], "experience": 0 },
+                "belongings": { "balances": { "gp": 10 }, "equipment": ["up-rules:charger_ring"] },
+                "combat": { "control": "manual" }
               },
               { "type": "campaign", "id": "main", "name": "UP Camp", "start": { "area": "road", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
             ]
@@ -1291,7 +1262,7 @@ public sealed class ExplorationRestAndRoamingTests
               },
               { "type": "action", "id": "wait", "name": "Wait", "cost": { "act": 1 }, "target": "self", "always": [] },
               { "type": "action", "id": "smite", "name": "Smite", "cost": { "act": 1 }, "target": "enemy", "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "50" } ] },
-              { "type": "monster", "id": "slime", "name": "Slime", "xp": 5, "tracks": { "hp": "10" }, "actions": [ { "action": "wait" } ] },
+              { "type": "character", "id": "slime", "name": "Slime", "vitals": { "tracks": { "hp": "10" } }, "combat": { "xp": 5, "actions": [ { "action": "wait" } ] } },
               {
                 "type": "combat", "id": "standard", "name": "Standard",
                 "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
@@ -1310,7 +1281,7 @@ public sealed class ExplorationRestAndRoamingTests
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
             [
               { "type": "variable", "id": "mode", "value_type": "text", "initial": "\"turn_after\"" },
-              { "type": "encounter", "id": "slime_ambush", "name": "Slime Ambush", "monsters": [ { "monster": "up2-rules:slime", "count": 1 } ] },
+              { "type": "encounter", "id": "slime_ambush", "name": "Slime Ambush", "members": [ { "character": "up2-rules:slime", "count": 1 } ] },
               { "type": "event", "id": "fight_slime", "kind": "combat", "encounter": "slime_ambush", "combat": "up2-rules:standard" },
               {
                 "type": "area", "id": "road", "name": "Road",
@@ -1318,14 +1289,19 @@ public sealed class ExplorationRestAndRoamingTests
                 "entries": { "start": { "at": [0, 0], "facing": "east" } }
               },
               {
-                "type": "npc", "id": "hero", "control": "manual",
-                "character": {
-                  "id": "hero", "name": "Hero", "race": "up2-rules:human", "creation": "up2-rules:standard",
-                  "levels": [ { "class": "up2-rules:scout", "gain": 50 } ],
-                  "experience": 0, "attributes": { "str": 10 },
+                "type": "character", "id": "hero", "name": "Hero", "race": "up2-rules:human",
+                "vitals": {
                   "tracks": { "hp": { "current": 50, "max": 50 }, "energy": { "current": 10, "max": 100 } },
-                  "balances": { "gp": 10 }, "equipment": ["up2-rules:charger_ring"], "conditions": ["up2-rules:chilled"]
-                }
+                  "conditions": ["up2-rules:chilled"]
+                },
+                "stats": { "str": 10 },
+                "progression": {
+                  "creation": "up2-rules:standard",
+                  "levels": [ { "class": "up2-rules:scout", "gain": 50 } ],
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 }, "equipment": ["up2-rules:charger_ring"] },
+                "combat": { "control": "manual" }
               },
               { "type": "campaign", "id": "main", "name": "UP2 Camp", "start": { "area": "road", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
             ]

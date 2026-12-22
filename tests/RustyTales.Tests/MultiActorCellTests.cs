@@ -129,22 +129,20 @@ public sealed class MultiActorCellTests
                 ]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "goblin",
                 "name": "Goblin",
-                "xp": 10,
-                "tracks": { "hp": "10", "mp": "0" },
+                "vitals": { "tracks": { "hp": "10", "mp": "0" } },
                 "stats": { "might": 10, "defense": 10, "move_speed": 3 },
-                "actions": [{ "action": "monster_bite", "name": "Dirk", "damage": "1", "range": "1" }]
+                "combat": { "xp": 10, "actions": [{ "action": "monster_bite", "name": "Dirk", "damage": "1", "range": "1" }] }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "orc",
                 "name": "Orc",
-                "xp": 20,
-                "tracks": { "hp": "15", "mp": "0" },
+                "vitals": { "tracks": { "hp": "15", "mp": "0" } },
                 "stats": { "might": 14, "defense": 10, "move_speed": 3 },
-                "actions": [{ "action": "monster_bite", "name": "Cleaver", "damage": "1", "range": "1" }]
+                "combat": { "xp": 20, "actions": [{ "action": "monster_bite", "name": "Cleaver", "damage": "1", "range": "1" }] }
               },
               {
                 "type": "combat",
@@ -228,21 +226,17 @@ public sealed class MultiActorCellTests
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Aric",
+                "name": "Aric",
+                "vitals": { "tracks": { "hp": { "current": 40, "max": 40 }, "mp": { "current": 10, "max": 10 } } },
+                "stats": { "might": 16 },
+                "progression": {
                   "creation": "multi-rules:standard",
                   "levels": [{ "class": "multi-rules:warrior", "gain": 40 }],
-                  "experience": 0,
-                  "attributes": { "might": 16 },
-                  "tracks": { "hp": { "current": 40, "max": 40 }, "mp": { "current": 10, "max": 10 } },
-                  "balances": { "gold": 50 },
-                  "equipment": ["multi-rules:blade"],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 50 }, "equipment": ["multi-rules:blade"] }
               },
               {
                 "type": "campaign",

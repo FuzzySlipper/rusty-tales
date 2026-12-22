@@ -17,7 +17,7 @@ tales schema combat
 
 Put a reusable profile in a ruleset or extension module that requires the
 ruleset which supplies its action references. A campaign assigns a profile by
-reference on its combat, monsters or NPCs, or requires an extension that owns
+reference on its combat or characters, or requires an extension that owns
 campaign-specific profiles. A profile is a definition with ordered rules. A
 rule may have a boolean `when`, a `priority` or `score`, and a short list of
 steps. Each step names an existing action use and may select a target or move
@@ -96,7 +96,7 @@ a shared movement action can use a `standard` or three-action budget without
 special casing the ruleset.
 
 Attach the profile to a creature through the behavior field documented by the
-schema. Enemies use their authored profile by default. An NPC may also set
+schema. Enemies use their authored profile by default. A character may also set
 `control` to `"automatic"` or `"manual"` to choose its default controller when
 it joins the party. An explicit player or campaign controller choice wins for
 the current fight and is retained by a live continuation; without `control`,
@@ -118,7 +118,7 @@ Test a profile in layers:
 4. Run the same module from a packed container. Keep the ruleset, extension,
    campaign and assets independently packable; use `--modules` to make the
    containers available and confirm there is no source-directory fallback.
-5. Run the campaign script when the profile is assigned to an NPC or
+5. Run the campaign script when the profile is assigned to a
    companion. Capture both the autonomous turn and the manual override, then
    save and resume if the profile has committed state.
 

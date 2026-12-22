@@ -1,7 +1,8 @@
 # Packed modules of an outside author
 
 Small modules that tales-v0.1.0 packed in a clean workspace, for the tests that
-need packed dependencies nobody has the loose source of:
+need packed dependencies nobody has the loose source of. #12109 unpacked them,
+ran `scripts/convert-characters.mjs` and packed them again:
 
 - `modules/`: the `.rpak` files. `powder-rules` and `powder-art` (a
   `tactical-dungeon` ruleset and art), `powder-fuse` (a timed-explosive behavior)

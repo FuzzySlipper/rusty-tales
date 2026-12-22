@@ -86,13 +86,12 @@ public sealed class SpellItemCostsTests
                 "always": [ { "op": "damage", "track": "hp", "amount": "1" } ]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "slime",
                 "name": "Slime",
+                "vitals": { "tracks": { "hp": "10" } },
                 "stats": { "int": 1 },
-                "tracks": { "hp": "10" },
-                "xp": 10,
-                "actions": [ { "action": "slime_bump" } ]
+                "combat": { "xp": 10, "actions": [ { "action": "slime_bump" } ] }
               },
               {
                 "type": "combat",
@@ -123,27 +122,23 @@ public sealed class SpellItemCostsTests
                 "starting_party": ["avatar"]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "avatar",
-                "control": "manual",
-                "character": {
-                  "name": "Avatar",
-                  "creation": "u6-rules:std",
-                  "levels": [ { "class": "u6-rules:mage", "gain": 20 } ],
-                  "experience": 0,
-                  "attributes": { "int": 18 },
-                  "tracks": { "hp": { "current": 8, "max": 20 }, "mp": { "current": 10, "max": 10 } },
+                "name": "Avatar",
+                "vitals": { "tracks": { "hp": { "current": 8, "max": 20 }, "mp": { "current": 10, "max": 10 } } },
+                "stats": { "int": 18 },
+                "progression": { "creation": "u6-rules:std", "levels": [ { "class": "u6-rules:mage", "gain": 20 } ], "experience": 0 },
+                "belongings": {
                   "balances": { "gold": 100 },
-                  "spells": ["u6-rules:in_mani"],
-                  "equipment": [],
                   "pack": [
                     { "item": "u6-rules:ginseng" },
                     { "item": "u6-rules:ginseng" },
                     { "item": "u6-rules:garlic" },
                     { "item": "u6-rules:garlic" }
-                  ],
-                  "conditions": []
-                }
+                  ]
+                },
+                "spells": { "known": ["u6-rules:in_mani"] },
+                "combat": { "control": "manual" }
               },
               {
                 "type": "area",
@@ -156,7 +151,7 @@ public sealed class SpellItemCostsTests
                 "type": "encounter",
                 "id": "slime_pack",
                 "name": "Slime Pack",
-                "monsters": [ { "monster": "u6-rules:slime", "count": "1" } ]
+                "members": [ { "character": "u6-rules:slime", "count": "1" } ]
               },
               {
                 "type": "event",

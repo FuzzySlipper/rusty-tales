@@ -2,13 +2,13 @@
   "type": "encounter",
   "id": "restless_dead",
   "name": "Restless dead",
-  "monsters": [
+  "members": [
     {
-      "monster": "skeleton",
+      "character": "skeleton",
       "count": "2"
     },
     {
-      "monster": "zombie",
+      "character": "zombie",
       "count": "2"
     }
   ]

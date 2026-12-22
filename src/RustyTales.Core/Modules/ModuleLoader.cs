@@ -196,7 +196,7 @@ public static class ModuleLoader
         };
         if (set.IsValid)
         {
-            Characters.NpcFile.Check(set, diagnostics);
+            Characters.CharacterDefinitions.Check(set, diagnostics);
         }
 
         return set;

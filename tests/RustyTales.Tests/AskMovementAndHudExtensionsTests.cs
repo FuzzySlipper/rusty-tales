@@ -47,20 +47,12 @@ public sealed class AskMovementAndHudExtensionsTests
         scratch.Write("ask-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Avatar",
-                  "creation": "ask-rules:std",
-                  "levels": [{ "class": "ask-rules:avatar", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Avatar",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "ask-rules:std", "levels": [{ "class": "ask-rules:avatar", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "event",
@@ -281,20 +273,14 @@ public sealed class AskMovementAndHudExtensionsTests
         scratch.Write("u4-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "iolo",
-                "character": {
-                  "name": "Iolo",
-                  "creation": "u4-rules:std",
-                  "levels": [{ "class": "u4-rules:mage", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "int": 16 },
-                  "tracks": { "hp": { "current": 30, "max": 30 }, "mp": { "current": 50, "max": 50 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": [],
-                  "spells": [
+                "name": "Iolo",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 }, "mp": { "current": 50, "max": 50 } } },
+                "stats": { "int": 16 },
+                "progression": { "creation": "u4-rules:std", "levels": [{ "class": "u4-rules:mage", "gain": 30 }], "experience": 0 },
+                "spells": {
+                  "known": [
                     "u4-rules:blink",
                     "u4-rules:energy_field",
                     "u4-rules:gate",
@@ -472,35 +458,27 @@ public sealed class AskMovementAndHudExtensionsTests
         scratch.Write("rifles-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "voss",
-                "character": {
-                  "name": "Voss",
+                "name": "Voss",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 }, "stamina": { "current": 10, "max": 10 } } },
+                "stats": { "str": 12 },
+                "progression": {
                   "creation": "rifles-rules:std",
                   "levels": [{ "class": "rifles-rules:rifleman", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 }, "stamina": { "current": 10, "max": 10 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
+                  "experience": 0
                 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "maren",
-                "character": {
-                  "name": "Maren",
+                "name": "Maren",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 }, "stamina": { "current": 10, "max": 10 } } },
+                "stats": { "str": 12 },
+                "progression": {
                   "creation": "rifles-rules:std",
                   "levels": [{ "class": "rifles-rules:rifleman", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 }, "stamina": { "current": 10, "max": 10 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
+                  "experience": 0
                 }
               },
               {

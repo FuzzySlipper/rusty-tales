@@ -329,20 +329,18 @@ public sealed class SceneDialogueTests
                 "starting_party": ["investigator"]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "investigator",
-                "character": {
-                  "name": "Rowan",
+                "name": "Rowan",
+                "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
+                "stats": { "str": 14 },
+                "progression": {
                   "creation": "rules:standard",
                   "levels": [ { "class": "rules:warrior", "gain": 10 } ],
                   "experience": 0,
-                  "class_experience": { "rules:warrior": 0 },
-                  "attributes": { "str": 14 },
-                  "tracks": { "hit_points": { "current": 10, "max": 10 } },
-                  "balances": { "gold": 20 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "class_experience": { "rules:warrior": 0 }
+                },
+                "belongings": { "balances": { "gold": 20 } }
               },
               { "type": "variable", "id": "heard_rumor", "value_type": "boolean", "initial": "false" },
               { "type": "variable", "id": "has_evidence", "value_type": "boolean", "initial": "false" },

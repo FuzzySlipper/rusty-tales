@@ -285,7 +285,7 @@ public sealed class CharacterImportTests
         scratch.Write("imp-camp/campaign.json", """
             [
               { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
-              { "type": "npc", "id": "lead", "character": { "name": "Lead", "race": "imp-rules:human", "creation": "imp-rules:std", "levels": [{ "class": "imp-rules:fighter", "gain": 10 }], "attributes": { "str": 10 }, "tracks": { "hp": { "current": 10, "max": 10 } } } },
+              { "type": "character", "id": "lead", "name": "Lead", "race": "imp-rules:human", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "str": 10 }, "progression": { "creation": "imp-rules:std", "levels": [{ "class": "imp-rules:fighter", "gain": 10 }] } },
               { "type": "campaign", "id": "main", "name": "Import Camp", "start": { "area": "hall", "entry": "start" }, "party": { "min": 1, "max": 6 }, "starting_party": ["lead"] }
             ]
             """);

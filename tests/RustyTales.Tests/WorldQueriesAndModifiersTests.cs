@@ -91,12 +91,12 @@ public sealed class WorldQueriesAndModifiersTests
         scratch.Write("wq-camp/campaign.json", $$"""
             [
               {
-                "type": "npc", "id": "roland",
-                "character": {
-                  "name": "Roland", "creation": "wq-rules:std", "levels": [{ "class": "wq-rules:knight", "gain": 30 }],
-                  "experience": 0, "attributes": { "might": 14 }, "tracks": { "hp": { "current": 30, "max": 30 } },
-                  "balances": { "gold": 0 }, "equipment": [], "pack": [], "spells": [], "conditions": []
-                }
+                "type": "character", "id": "roland",
+                "name": "Roland",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
+                "stats": { "might": 14 },
+                "progression": { "creation": "wq-rules:std", "levels": [{ "class": "wq-rules:knight", "gain": 30 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 0 } }
               },
               {
                 "type": "area", "id": "hall", "name": "Hall", "map": {{Hall}},

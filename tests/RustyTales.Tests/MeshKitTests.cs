@@ -384,19 +384,12 @@ public sealed class MeshKitTests
         string campaign = modules.Module("tale", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
         modules.Write("tale/keeper.json", """
             {
-              "type": "npc",
+              "type": "character",
               "id": "keeper",
-              "character": {
-                "name": "Keeper",
-                "creation": "rules:c",
-                "levels": [{ "class": "rules:warrior", "gain": 8 }],
-                "experience": 0,
-                "attributes": { "str": 10 },
-                "tracks": { "hit_points": { "current": 8, "max": 8 } },
-                "balances": {},
-                "equipment": [],
-                "conditions": []
-              }
+              "name": "Keeper",
+              "vitals": { "tracks": { "hit_points": { "current": 8, "max": 8 } } },
+              "stats": { "str": 10 },
+              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 8 }], "experience": 0 }
             }
             """);
         modules.Write("tale/hall.json", """
@@ -480,19 +473,12 @@ public sealed class MeshKitTests
         string campaign = modules.Module("tale", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
         modules.Write("tale/keeper.json", """
             {
-              "type": "npc",
+              "type": "character",
               "id": "keeper",
-              "character": {
-                "name": "Keeper",
-                "creation": "rules:c",
-                "levels": [{ "class": "rules:warrior", "gain": 8 }],
-                "experience": 0,
-                "attributes": { "str": 10 },
-                "tracks": { "hit_points": { "current": 8, "max": 8 } },
-                "balances": {},
-                "equipment": [],
-                "conditions": []
-              }
+              "name": "Keeper",
+              "vitals": { "tracks": { "hit_points": { "current": 8, "max": 8 } } },
+              "stats": { "str": 10 },
+              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 8 }], "experience": 0 }
             }
             """);
         string rowsJson = JsonSerializer.Serialize(rows);
@@ -718,19 +704,12 @@ public sealed class MeshKitTests
 
         modules.Write("tale/keeper.json", """
             {
-              "type": "npc",
+              "type": "character",
               "id": "keeper",
-              "character": {
-                "name": "Keeper",
-                "creation": "rules:c",
-                "levels": [{ "class": "rules:warrior", "gain": 8 }],
-                "experience": 0,
-                "attributes": { "str": 10 },
-                "tracks": { "hit_points": { "current": 8, "max": 8 } },
-                "balances": {},
-                "equipment": [],
-                "conditions": []
-              }
+              "name": "Keeper",
+              "vitals": { "tracks": { "hit_points": { "current": 8, "max": 8 } } },
+              "stats": { "str": 10 },
+              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 8 }], "experience": 0 }
             }
             """);
         modules.Write("tale/hall.json", """

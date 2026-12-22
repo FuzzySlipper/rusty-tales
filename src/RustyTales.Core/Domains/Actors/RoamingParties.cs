@@ -65,7 +65,7 @@ public sealed record RoamingPlan(int Stop, int Wait, int NextStop)
     }
 }
 
-/// <summary>Persistent runtime state of one campaign-level roaming NPC party. Its plan is its group's (<see cref="RoamingPlan"/>).</summary>
+/// <summary>Persistent runtime state of one campaign-level roaming character party. Its plan is its group's (<see cref="RoamingPlan"/>).</summary>
 public sealed class RoamingPartyState
 {
     public required string AreaId { get; set; }
@@ -900,15 +900,15 @@ public sealed partial class AreaActors
         Definition? encounter = runner.Rules.References.GetValueOrDefault((campaign, $"{partyPath}.encounter"));
         if (encounter is null && party.TryGetProperty("members", out JsonElement membersEl) && membersEl.GetArrayLength() > 0)
         {
-            List<string> monsterIds = [];
+            List<string> definitionIds = [];
             for (int m = 0; m < membersEl.GetArrayLength(); m++)
             {
-                monsterIds.Add(runner.Rules.Reference(campaign, $"{partyPath}.members[{m}]").QualifiedId);
+                definitionIds.Add(runner.Rules.Reference(campaign, $"{partyPath}.members[{m}]").QualifiedId);
             }
 
-            string monstersJson = string.Join(",", monsterIds.GroupBy(id => id).Select(g => $"{{\"monster\":\"{g.Key}\",\"count\":{g.Count()}}}"));
+            string membersJson = string.Join(",", definitionIds.GroupBy(id => id).Select(g => $"{{\"character\":\"{g.Key}\",\"count\":{g.Count()}}}"));
             string name = party.GetProperty("name").GetString()!;
-            string encJson = $"{{\"type\":\"encounter\",\"id\":\"roaming_{partyId}\",\"name\":{JsonSerializer.Serialize(name, CoreJsonContext.Default.String)},\"monsters\":[{monstersJson}]}}";
+            string encJson = $"{{\"type\":\"encounter\",\"id\":\"roaming_{partyId}\",\"name\":{JsonSerializer.Serialize(name, CoreJsonContext.Default.String)},\"members\":[{membersJson}]}}";
             encounter = runner.Rules.CompileInlineDefinition("encounter", encJson, out string? error);
             if (error is not null || encounter is null)
             {

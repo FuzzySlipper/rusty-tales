@@ -119,21 +119,21 @@ public sealed class TownServicesAndPanelsTests
                 "starting_party": ["sir_roland"]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "sir_roland",
-                "character": {
-                  "name": "Sir Roland",
+                "name": "Sir Roland",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "might": 16 },
+                "progression": {
                   "creation": "enroth-rules:standard",
                   "levels": [ { "class": "enroth-rules:knight", "gain": 20 } ],
-                  "experience": 5000,
-                  "attributes": { "might": 16 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "experience": 5000
+                },
+                "belongings": {
                   "balances": { "gold": 2000 },
-                  "equipment": [],
                   "pack": [
                     { "item": "enroth-rules:longsword", "state": { "identified": false, "broken": true } }
-                  ],
-                  "conditions": []
+                  ]
                 }
               },
               {

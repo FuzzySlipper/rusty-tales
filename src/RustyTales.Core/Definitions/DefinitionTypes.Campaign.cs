@@ -8,11 +8,11 @@ public static partial class DefinitionTypes
 {
     public static DefinitionType Figure { get; } = new(
         "figure",
-        "How a monster, class, tactics body, item, terrain, spell, condition, action, track, currency or event looks: the sprite drawn for it in combat and in the 3D view, what an item puts on "
+        "How a character, class, tactics body, item, terrain, spell, condition, action, track, currency or event looks: the sprite drawn for it in combat and in the 3D view, what an item puts on "
         + "a character's figure, or the UI icon drawn for a spell, condition, action, track, currency or map event. Rulesets carry no art, so figures live in a campaign or extension that requires both the ruleset and an assets module. "
-        + "Give exactly one subject field (monster, class, body, item, terrain with combat, spell, condition, action, track, currency, or event); a module set has at most one figure for each.",
+        + "Give exactly one subject field (character, class, body, item, terrain with combat, spell, condition, action, track, currency, or event); a module set has at most one figure for each.",
         [
-            new("monster", new ReferenceKind("monster"), false, "The monster it draws."),
+            new("character", new ReferenceKind("character"), false, "The character it draws."),
             new("class", new ReferenceKind("class"), false, "The class it draws (for every character of the class, unless the character's look names its own sheet)."),
             new("body", new ReferenceKind("body"), false, "The tactics body it draws in a real-time area: every body placed with it that isn't the party. Its steps, turns and knockbacks move the figure, and its timed actions play the figure's windup, commit, effect and recovery animations."),
             new("item", new ReferenceKind("item"), false, "The item it shows: with wears, what it dresses its wearer in; with icon, how inventories draw it; with attachment/attachments, what mounts on sockets; with viewmodel, its first-person held-weapon sprite sheet. An item figure has no sprite."),
@@ -24,10 +24,10 @@ public static partial class DefinitionTypes
             new("event", new ReferenceKind("event"), false, "The campaign event it binds a map/journal marker icon to."),
             new("combat", new ReferenceKind("combat"), false, "With terrain: the combat definition whose field declares it."),
             new("terrain", new TextKind(), false, "A terrain key the combat's field declares, for example \"#\": the sprite stands on every cell of it."),
-            new("sprite", new ReferenceKind("asset", "figure"), false, "The sheet that draws it (a figure slot). Monster, class, body and terrain figures need it."),
+            new("sprite", new ReferenceKind("asset", "figure"), false, "The sheet that draws it (a figure slot). Character, class, body and terrain figures need it."),
             new("icon", new ReferenceKind("asset", "picture"), false, "A small picture for lists, such as the combat roster or, for an item, its inventory tile (a picture slot)."),
-            new("unknown_sprite", new ReferenceKind("asset", "figure"), false, "With monster: optional silhouette or generic figure sheet drawn in combat while the monster's group is unidentified."),
-            new("unknown_icon", new ReferenceKind("asset", "picture"), false, "With monster: optional icon picture shown in lists while the monster's group is unidentified."),
+            new("unknown_sprite", new ReferenceKind("asset", "figure"), false, "With character: optional silhouette or generic figure sheet drawn in combat while the character's group is unidentified."),
+            new("unknown_icon", new ReferenceKind("asset", "picture"), false, "With character: optional icon picture shown in lists while the character's group is unidentified."),
             new("wears", new MapKind(new TextKind(), new TextKind()), false,
                 "With item: the wardrobe choices a character's figure wears while the item is equipped, for example { \"outfit\": \"plate\" }: "
                 + "params and choices of the figure sheets' \"wardrobe\". They take the place of the character's own look choices for those params; "
@@ -45,14 +45,14 @@ public static partial class DefinitionTypes
             new("world_scale", new NumberKind(), false,
                 "With item: optional uniform scale multiplier (> 0; defaults to 1.0) for world_mesh."),
             new("portrait", new ReferenceKind("asset", "picture"), false,
-                "With class or monster: optional default portrait image or sheet asset used when a character does not specify its own portrait."),
+                "With class or character: optional default portrait image or sheet asset used when a character does not specify its own portrait."),
             new("portrait_states", new MapKind(new TextKind(), new ReferenceKind("asset", "picture")), false,
-                "With class or monster: optional state/condition portrait overrides (for example { \"hurt\": \"art:knight_hurt\", \"critical\": \"art:knight_crit\", \"dead\": \"art:knight_dead\", \"guarding\": \"art:knight_guard\" })."),
+                "With class or character: optional state/condition portrait overrides (for example { \"hurt\": \"art:knight_hurt\", \"critical\": \"art:knight_crit\", \"dead\": \"art:knight_dead\", \"guarding\": \"art:knight_guard\" })."),
             new("wardrobe_portraits", new MapKind(new TextKind(), new ReferenceKind("asset", "picture")), false,
                 "With class: optional wardrobe-synced portrait overrides keyed by \"param=choice\" (for example { \"outfit=plate\": \"art:knight_plate_portrait\" })."),
         ],
         """
-        { "type": "figure", "id": "skeleton", "monster": "classic:skeleton", "sprite": "placeholder-art:skeleton", "icon": "placeholder-art:skull" }
+        { "type": "figure", "id": "skeleton", "character": "classic:skeleton", "sprite": "placeholder-art:skeleton", "icon": "placeholder-art:skull" }
         """);
 
     public static DefinitionType Variable { get; } = new(
@@ -887,7 +887,7 @@ public static partial class DefinitionTypes
 
     public static DefinitionType TopicTable { get; } = new(
         "topic-table",
-        "A reusable keyword/topic dialogue registry shared across NPCs and roaming parties (referenced via ask.topic_tables or scene.ask.topic_tables), with per-topic requires, once, attitude_delta, and unlocks.",
+        "A reusable keyword/topic dialogue registry shared across characters and roaming parties (referenced via ask.topic_tables or scene.ask.topic_tables), with per-topic requires, once, attitude_delta, and unlocks.",
         [
             new("name", new TextKind(), true, "Display name of this topic table."),
             new("topics", new ListKind(AskTopicFieldKind), true, "Reusable keyword topic entries."),
@@ -938,7 +938,7 @@ public static partial class DefinitionTypes
             new("continuous", ContinuousAreaFieldKind, false, "Optional continuous 3D spatial world settings (Engine ISpatialService collision, free-look yaw/pitch camera, held movement, slopes, gravity, falling, surfaces, and flight)."),
             new("place_mesh", Domains.PlaceMeshDomain.AreaPlaceMeshFieldKind, false, "Optional multi-part 3D place mesh (static/door/switch geometry, repeat UVs, alpha cutout/emissive materials, placed objects over terrain heightfields, stationary lights, and 3D trigger volumes)."),
             new("sectors", new TextKind(), false, "Optional module-relative spatial streaming manifest path (for example \"sectors/manifest.json\") for ring-based streaming of place meshes, cell prefabs, and proximity-pooled actor figures."),
-            new("interactables", Domains.WorldInteractionDomain.AreaInteractablesFieldKind, false, "Optional 3D world-space interactables (fixtures, surfaces, 3D doors, locked/trapped containers, perception-gated secrets, and world NPCs) targeted by the 3D reticle."),
+            new("interactables", Domains.WorldInteractionDomain.AreaInteractablesFieldKind, false, "Optional 3D world-space interactables (fixtures, surfaces, 3D doors, locked/trapped containers, perception-gated secrets, and world characters) targeted by the 3D reticle."),
             new("automap", Domains.AutomapDomain.AreaAutomapFieldKind, false, "Optional continuous/3D automap raster grid, landmarks, sight radius, and live detection rules."),
             new("wrap", new BooleanKind(), false, "If true, stepping across a passable outer border edge wraps toroidally to the opposite edge of the map."),
             new("exits", AreaExitsFieldKind, false, "Optional seamless border exits (north/east/south/west) for multi-sector worlds, preserving the orthogonal coordinate across borders."),
@@ -992,7 +992,7 @@ public static partial class DefinitionTypes
             ]), false, "Step-based wandering encounter policy checked after movement when no cell event interrupted."),
             new("step_events", StepEventsFieldKind, false, "Optional periodic exploration step events (for example area-specific upkeep, torch countdowns, or hazards) run every N steps while in this area."),
             new("triggers", AreaTriggersFieldKind, false, "Optional puzzle-room floor triggers (pressure plates, weighted plates, keyhole sockets, switches) that open doors/secret walls, set variables, or run events."),
-            new("objects", AreaObjectsFieldKind, false, "Optional interactive adventure objects at map cells, driven by declarative verb-noun rules (`look at <obj>`, `climb <obj>`, `throw <item> at <obj>`, `use <item> on <obj>`, `give <item> to <obj>`, `cast <spell> at <obj>`). Schedules remain actor-only (`area.actors[].schedule`); objects appear/disappear via `when` guards or move through events (model scheduled vehicles/NPCs as `area.actors[]`)."),
+            new("objects", AreaObjectsFieldKind, false, "Optional interactive adventure objects at map cells, driven by declarative verb-noun rules (`look at <obj>`, `climb <obj>`, `throw <item> at <obj>`, `use <item> on <obj>`, `give <item> to <obj>`, `cast <spell> at <obj>`). Schedules remain actor-only (`area.actors[].schedule`); objects appear/disappear via `when` guards or move through events (model scheduled vehicles/characters as `area.actors[]`)."),
             new("floor_items", AreaFloorItemsFieldKind, false, "Optional initial item stacks resting on dungeon floor cells (can be picked up, dropped, or thrown onto weighted pressure plates)."),
             new("cells", new ListKind(new ObjectKind(
             [
@@ -1053,7 +1053,7 @@ public static partial class DefinitionTypes
                 new("awareness_radius", new IntegerKind(), false, "Optional witness perception radius in Manhattan cells (default 8; 0 means unaware/cannot witness acts)."),
                 new("on_witness", new ReferenceKind("event"), false, "Optional event run when this actor personally witnesses a fault (observe event, theft, or owned-door breach)."),
                 new("tags", new ListKind(new TextKind()), false, "Optional general-purpose string tags on this actor (for example \"merchant\", \"guard\", \"keyholder\"), readable in expressions via actor_has_tag(...) and in TypeScript scripts via area_actors() / slice(\"board\").actors; runtime changes persist across saves."),
-            ])), false, "Interactive named NPCs standing, wandering, patrolling, chasing or following schedules in this area, talked to with `talk [direction|name]`. They don't fight: creatures that fight are the bodies of the area's tactics definition. Turn-based areas only: a real-time or stepped area's creatures are all tactics bodies."),
+            ])), false, "Interactive named characters standing, wandering, patrolling, chasing or following schedules in this area, talked to with `talk [direction|name]`. They don't fight: creatures that fight are the bodies of the area's tactics definition. Turn-based areas only: a real-time or stepped area's creatures are all tactics bodies."),
             new("search", new ReferenceKind("check"), false, "The ruleset check used by the search command to discover secret doors around the party; when omitted, a check named search is used if the ruleset provides one."),
             new("doors", new ListKind(new ObjectKind(
             [
@@ -1144,7 +1144,7 @@ public static partial class DefinitionTypes
         new("location", new TextKind(), false, "Optional initial abstract world-graph node ID for script-driven roaming simulation."),
         new("activity", new TextKind(), false, "Optional initial rule-defined activity tag (for example \"patrol\", \"seeking\", \"trading\")."),
         new("health", new NumberKind(), false, "Optional initial numeric health/strength metric for offscreen simulation."),
-        new("members", new ListKind(new ReferenceKind("monster")), false, "Optional monster roster used if this roaming party enters combat without an explicit encounter reference."),
+        new("members", new ListKind(new ReferenceKind("character")), false, "Optional character roster used if this roaming party enters combat without an explicit encounter reference."),
         new("encounter", new ReferenceKind("encounter"), false, "Optional encounter started when this roaming party fights."),
         new("combat", new ReferenceKind("combat"), false, "Optional combat definition used when this roaming party fights; defaults to the ruleset's sole combat."),
         new("items", new ListKind(new ReferenceKind("item")), false, "Optional items carried by this roaming party (awarded as spoils if defeated in combat)."),
@@ -1187,7 +1187,7 @@ public static partial class DefinitionTypes
             new("hud", HudFieldKind, false, "Optional declarative HUD readouts evaluated live against campaign/area variables (for example wind, moons, torches, or quest counters) and projected into the UI."),
             new("actions", ActionsFieldKind, false, "Optional declarative exploration actions invoked via `act <id>` or `<id>` (and rendered as UI buttons) whenever their guard holds, running an authored event or scene."),
             new("codex", CodexFieldKind, false, "Optional declarative Codex / Quest Journal entries (with optional `done` and `steps` objective tracking) surfaced whenever their guard holds, inspectable via `journal`, `codex [category]`, and the Game's Codex/Journal drawer."),
-            new("starting_party", new ListKind(new ReferenceKind("npc")), false, "Pre-authored NPC characters who start the campaign as the party. When present, single-player play in the Game skips party creation and `tales play` needs no `--party` files."),
+            new("starting_party", new ListKind(new ReferenceKind("character")), false, "Pre-authored character characters who start the campaign as the party. When present, single-player play in the Game skips party creation and `tales play` needs no `--party` files."),
             new("hotbar_slots", new IntegerKind(), false, $"Optional initial hotbar slot count (1..{Domains.HotbarState.MaxSlot}; defaults to {Domains.HotbarState.DefaultSlotCount}). Can be expanded at runtime via the hotbar_capacity script op."),
             new("starting_hotbar", new ListKind(new ObjectKind(
             [
@@ -1207,8 +1207,8 @@ public static partial class DefinitionTypes
                     new("cast_command", new TextKind(), false, "Optional custom command template dispatched by `quickspell cast <member>` instead of `cast <member> <spell>` (supports {member}, {spell}, {spell_id}, {target})."),
                 ]), false, "Optional command hooks synchronizing native per-member Quick Spells with a ruleset's custom quick-spell script commands."),
             ]), false, "Optional Spellbook drawer configuration, including quick-spell hooks."),
-            new("starting_roster", new ListKind(new ReferenceKind("npc")), false, "Optional pre-authored NPC characters who start in the campaign's reserve roster, ready to be added at a tavern event."),
-            new("roaming_parties", RoamingPartiesFieldKind, false, "Optional persistent campaign-level roaming NPC parties that travel across areas along deterministic routes as the calendar passes, persist across saves, and integrate with talk, on_contact, dialogue memory, and combat."),
+            new("starting_roster", new ListKind(new ReferenceKind("character")), false, "Optional pre-authored character characters who start in the campaign's reserve roster, ready to be added at a tavern event."),
+            new("roaming_parties", RoamingPartiesFieldKind, false, "Optional persistent campaign-level roaming character parties that travel across areas along deterministic routes as the calendar passes, persist across saves, and integrate with talk, on_contact, dialogue memory, and combat."),
             new("roaming_auto_advance", new BooleanKind(), false, "Whether roaming parties take their turns as calendar time passes, by steps, waits, rests or travel alike (default true; set false when scripts drive roaming cadence via advance_roaming)."),
             new("roaming_turn_minutes", new NumberKind(), false, "Game minutes from one turn of a roaming party to the next, counted from the start of the game (more than 0; defaults to an hour). Set it to clock.minutes_per_step for parties that move once an exploration step."),
             new("wipe", new ObjectKind(
@@ -1494,7 +1494,7 @@ public static partial class DefinitionTypes
         [
             new("encounter", new ReferenceKind("encounter"), true, "Encounter to fight."),
             new("combat", new ReferenceKind("combat"), false, "Combat definition (when the module set has more than one)."),
-            new("defer_loot", new BooleanKind(), false, "If true, defers encounter and monster loot_table drops to a downstream treasure with from_combat: true."),
+            new("defer_loot", new BooleanKind(), false, "If true, defers encounter and character loot_table drops to a downstream treasure with from_combat: true."),
             new("on_win", new TextKind(), false, "Local node ID after a win."),
             new("on_win_event", new ReferenceKind("event"), false, "External event ID after a win."),
             new("on_lose", new TextKind(), false, "Local node ID after a loss."),
@@ -1516,7 +1516,7 @@ public static partial class DefinitionTypes
 
     public static DefinitionType Scene { get; } = new(
         "scene",
-        "A compact, self-contained multi-step scene or NPC dialogue graph. Lowers deterministically into validated campaign events under its own ID so areas, menus, and other scenes reference it like any event, while statically checking node reachability, unguarded menus, and exact scene JSON paths.",
+        "A compact, self-contained multi-step scene or character dialogue graph. Lowers deterministically into validated campaign events under its own ID so areas, menus, and other scenes reference it like any event, while statically checking node reachability, unguarded menus, and exact scene JSON paths.",
         [
             new("speaker", new TextKind(), false, "Optional default speaker name prefixed to \"say\" lines in this scene."),
             new("picture", new ReferenceKind("asset", "picture"), false, "Optional default picture shown when the scene starts."),

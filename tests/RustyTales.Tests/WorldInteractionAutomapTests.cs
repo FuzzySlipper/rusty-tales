@@ -239,8 +239,11 @@ public sealed class WorldInteractionAutomapTests
             ]
             """);
         scratch.Write("wi/hero.json", """
-            { "type": "npc", "id": "ada", "character": { "name": "Ada", "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 20 }],
-              "experience": 0, "attributes": { "str": 14 }, "tracks": { "hit_points": { "current": 20, "max": 20 } }, "balances": { "gold": 5 }, "equipment": ["rules:brass_key"], "conditions": [] } }
+            { "type": "character", "id": "ada", "name": "Ada",
+              "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
+              "stats": { "str": 14 },
+              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 20 }], "experience": 0 },
+              "belongings": { "balances": { "gold": 5 }, "equipment": ["rules:brass_key"] } }
             """);
 
         scratch.Write("wi/hall.json", """
@@ -293,7 +296,7 @@ public sealed class WorldInteractionAutomapTests
                 {
                   "id": "sage",
                   "name": "Elder Sage",
-                  "kind": "npc",
+                  "kind": "character",
                   "pos": [3.5, 4.8, 0.0],
                   "radius": 0.5,
                   "event": "sage_talk"

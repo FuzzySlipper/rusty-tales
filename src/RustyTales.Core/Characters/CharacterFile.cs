@@ -698,6 +698,12 @@ public static class CharacterFile
         return new Reader(rules, loaded, leftOut, leftOut, "$", ReadMode.Import).Read(root);
     }
 
+    /// <summary>Reads a character definition's fixed values (<see cref="CharacterDefinitions"/>).</summary>
+    internal static Character? ReadDefined(JsonElement root, ModuleSet set, Action<string, string> error)
+    {
+        return new Reader(set.Rules!, Character.StampsOf(set), error, null, "$", ReadMode.Defined).Read(root);
+    }
+
     /// <summary>Whether the character could have been made and advanced under <paramref name="rules"/>, as a character file must be.</summary>
     internal static bool IsLegal(RuleSet rules, Character character)
     {
@@ -964,6 +970,9 @@ public static class CharacterFile
         /// <summary>From an author: any problem refuses it, and its choices must be legal.</summary>
         Made,
 
+        /// <summary>From a character definition: as <see cref="Made"/>, but what the definition leaves to dice may be missing.</summary>
+        Defined,
+
         /// <summary>From play: any problem with its shape refuses it.</summary>
         Played,
 
@@ -1206,7 +1215,7 @@ public static class CharacterFile
             // Before equipment: a character calling on a former class may hold what that class allows.
             character.UsesFormerClasses = Flag(root, "uses_former_classes");
             character.ForfeitsExperience = Flag(root, "forfeits_experience");
-            if (mode == ReadMode.Made && character.UsesFormerClasses && !character.HasDormantClasses())
+            if (mode is ReadMode.Made or ReadMode.Defined && character.UsesFormerClasses && !character.HasDormantClasses())
             {
                 Error("$.uses_former_classes", $"{character.Name} has no class waiting for its new class to pass it, so it can't call on one. Leave the field out.");
             }
@@ -1238,13 +1247,21 @@ public static class CharacterFile
             ReadLook(root, character);
             ReadPerception(root, character);
 
-            if (mode == ReadMode.Made)
+            if (mode == ReadMode.Made || mode == ReadMode.Defined && WasAdvanced(character))
             {
                 CheckLegal(character);
             }
 
             return _errors > 0 ? null : character;
         }
+
+        /// <summary>
+        /// Whether a definition's character has levels it took, and scores to check them with: without levels nothing
+        /// limits its gear and spells, and a score left to dice isn't known until someone is made.
+        /// </summary>
+        private bool WasAdvanced(Character character) =>
+            character.Template!.TryGet("progression", out _)
+            && _rules.OfType(DefinitionTypes.Attribute).All(attribute => character.Attributes.ContainsKey(attribute.Id) || attribute.Json.TryGetProperty("default", out _));
 
         public bool FindsLegal(Character character)
         {
@@ -1255,9 +1272,7 @@ public static class CharacterFile
         private Definition? ReadTemplate(JsonElement root)
         {
             string id = Text(root, "definition") ?? "";
-            return _rules.Find(DefinitionTypes.Npc, id, out _)
-                ?? _rules.Find(DefinitionTypes.Monster, id, out _)
-                ?? Resolve(id, "$.definition", DefinitionTypes.Npc);
+            return Resolve(id, "$.definition", DefinitionTypes.Character);
         }
 
         private void ReadActsAs(JsonElement root, Character character)
@@ -1874,8 +1889,8 @@ public static class CharacterFile
                 }
             }
 
-            // What a definition's own stats don't give a creature is the attribute's default, so it needn't have every score.
-            foreach (Definition missing in attributes.Where(attribute => character.Template?.Type != DefinitionTypes.Monster && !given.TryGetProperty(attribute.Id, out _)))
+            // Without levels, what a definition's stats leave out is the attribute's default.
+            foreach (Definition missing in attributes.Where(attribute => !given.TryGetProperty(attribute.Id, out _) && !LeavesOut(character.Template, attribute)))
             {
                 Error("$.attributes", $"Missing attribute {missing.Id}.");
             }
@@ -1886,10 +1901,13 @@ public static class CharacterFile
             }
         }
 
+        private static bool LeavesOut(Definition? definition, Definition attribute) =>
+            definition is not null && (!definition.TryGet("progression", out _) || definition.TryGet($"stats.{attribute.Id}", out _));
+
         /// <summary>Reads the tracks, conditions and their timers through the combatant state codec.</summary>
         private void ReadTracks(JsonElement root, Character character)
         {
-            DurableCombatantState.Read(root, "$", _rules, Error, gone is null ? null : Gone).CopyInto(character.Durable);
+            DurableCombatantState.Read(root, "$", _rules, Error, mode == ReadMode.Defined ? (_, _) => { } : gone is null ? null : Gone).CopyInto(character.Durable);
             if (_rules.LevelTrack is Definition levelTrack && character.Tracks.TryGetValue(levelTrack.Id, out TrackValue? level) && level.Max is null)
             {
                 Error($"$.tracks.{levelTrack.Id}", $"{levelTrack.Id} is built from level gains, so it needs \"max\".");

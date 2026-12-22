@@ -11,7 +11,7 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
-/// <summary>An NPC present on an area map now, with its active schedule slot resolved.</summary>
+/// <summary>A character present on an area map now, with its active schedule slot resolved.</summary>
 public sealed record ActiveActor(
     string Id,
     string Name,
@@ -42,7 +42,7 @@ public sealed record ActiveActor(
     string? HomeAreaId = null);
 
 /// <summary>
-/// An area's NPC actors (<see cref="ActorsDomain"/>) over the runner: who is
+/// An area's character actors (<see cref="ActorsDomain"/>) over the runner: who is
 /// present and where, their steps (schedules, wandering, patrols, chasing),
 /// <c>on_contact</c>, <c>talk</c>, <c>tick</c> and <c>move_actor</c>.
 /// </summary>
@@ -60,7 +60,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
         area.Json.TryGetProperty("actors", out JsonElement actors)
         && actors.EnumerateArray().Any(actor => actor.GetProperty("id").GetString() == actorId);
 
-    /// <summary>Returns the owning continuous 3D pose of an active <c>area.actors</c> NPC (matching targeting and emissions).</summary>
+    /// <summary>Returns the owning continuous 3D pose of an active <c>area.actors</c> character (matching targeting and emissions).</summary>
     public (double X, double Y, double Z) ResolveContinuousPose(Definition area, ActiveActor actor) =>
         Systemic.CoreTargetHelpers.ResolveActorWorldPose(runner, area, actor.Id, actor.X, actor.Y);
 
@@ -942,7 +942,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
                 if ((targetX, targetY) != (curX, curY))
                 {
-                    GridExploration.CommitNpcMovement(
+                    GridExploration.CommitMoverMovement(
                         runner,
                         $"actor:{liveActor.Id}",
                         startArea,
@@ -1364,7 +1364,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             if (present is not null && (x, y) != (startX, startY))
             {
                 double distance = Math.Abs(x - startX) + Math.Abs(y - startY);
-                GridExploration.CommitNpcMovement(
+                GridExploration.CommitMoverMovement(
                     runner,
                     $"actor:{actorId}",
                     targetArea,
@@ -1467,7 +1467,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             if ((tx, ty) != (startX, startY))
             {
                 double distance = Math.Abs(tx - startX) + Math.Abs(ty - startY);
-                GridExploration.CommitNpcMovement(
+                GridExploration.CommitMoverMovement(
                     runner,
                     $"actor:{actorId}",
                     area,
@@ -1601,7 +1601,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
         }
 
         Places.SetPosition(area, actorId, cx, cy);
-        GridExploration.CommitNpcMovement(
+        GridExploration.CommitMoverMovement(
             runner,
             $"actor:{actorId}",
             area,

@@ -242,7 +242,7 @@ dotnet run --project src/RustyTales.Cli -- schema kits
 # Scaffold a complete workspace (scoped ruleset, starter art, campaign, smoke script, kit guide)
 dotnet run --project src/RustyTales.Cli -- workspace new my-tale --kit classic-jrpg --id my-tale --title "My Tale"
 
-# Inspect only this campaign's active stats, actions, items, spells, monsters, and asset slots
+# Inspect only this campaign's active stats, actions, items, spells, characters, and asset slots
 dotnet run --project src/RustyTales.Cli -- schema --module my-tale/modules/my-tale
 ```
 

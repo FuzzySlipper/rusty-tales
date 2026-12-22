@@ -51,7 +51,7 @@ public sealed class EquipmentDomain : ITalesDomain
             new("item", new TextKind(), true, "Item ID, pack cell, or canonical EntityPlace handle."),
             new("target", new TextKind(), false, "Optional target member token or target argument."),
             new("power", new NumberKind(), false, "Optional positive cast power level (for device_spell or item.use hooks)."),
-            new("context", new TextKind(), false, "Optional context name (default \"field\"; e.g. \"field\", \"menu\", \"npc\", \"combat\", or custom)."),
+            new("context", new TextKind(), false, "Optional context name (default \"field\"; e.g. \"field\", \"menu\", \"character\", \"combat\", or custom)."),
             new("allow_equipped", new BooleanKind(), false, "When true, allows targeting an equipped item by ID."),
         ],
         """{ "op": "use_item", "member": "ada.1", "item": "rules:wand_fire", "target": "borin.2", "power": 3, "context": "field" }""");

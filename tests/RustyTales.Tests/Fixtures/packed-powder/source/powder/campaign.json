@@ -50,14 +50,14 @@
   {
     "type": "figure",
     "id": "guard_fig",
-    "monster": "powder-rules:crypt_guard",
+    "character": "powder-rules:crypt_guard",
     "sprite": "powder-art:foe",
     "icon": "powder-art:foe_icon"
   },
   {
     "type": "figure",
     "id": "captain_fig",
-    "monster": "powder-rules:crypt_captain",
+    "character": "powder-rules:crypt_captain",
     "sprite": "powder-art:foe",
     "icon": "powder-art:foe_icon"
   },
@@ -72,9 +72,9 @@
     "type": "encounter",
     "id": "outer_patrol",
     "name": "Crypt Guard Patrol",
-    "monsters": [
+    "members": [
       {
-        "monster": "powder-rules:crypt_guard",
+        "character": "powder-rules:crypt_guard",
         "count": "2"
       }
     ],
@@ -89,9 +89,9 @@
     "type": "encounter",
     "id": "vault_captain",
     "name": "Vault Captain",
-    "monsters": [
+    "members": [
       {
-        "monster": "powder-rules:crypt_captain",
+        "character": "powder-rules:crypt_captain",
         "count": "1"
       }
     ],

@@ -11,14 +11,14 @@ public static partial class GenreKits
         [
             "6x4 tactical combat grid with impassable sight-blocking pillars ('#')",
             "d20 ascending AC ruleset with 4 stats (str, dex, con, wis), fighter and cleric classes",
-            "Starter monster variant using \"extends\" (crypt_captain extends crypt_guard)",
+            "Starter character variant using \"extends\" (crypt_captain extends crypt_guard)",
             "Reusable camp hub menu (outfitter shop, camp rest, quest giver) + 2-area crypt",
         ],
         [
             "hub_menu: reusable town/camp service menu with shop, rest, quest status and dungeon entry",
             "locked_door_key: DD door unlocked by a quest/loot key item",
             "boss_flag_victory: combat encounter setting a campaign variable and completing the quest",
-            "monster_variant: deriving tougher foes via \"extends\" without copy-paste",
+            "character_variant: deriving tougher foes via \"extends\" without copy-paste",
         ]);
 
     private static void ScaffoldTacticalDungeon(
@@ -257,28 +257,28 @@ public static partial class GenreKits
                 "always": [ { "op": "heal", "amount": "use.amount" } ]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "crypt_guard",
                 "name": "Crypt Guard",
-                "class": "fighter",
-                "level": 1,
-                "tracks": { "hit_points": "6" },
+                "vitals": { "tracks": { "hit_points": "6" } },
                 "stats": { "ac": "10" },
-                "actions": [
-                  { "action": "melee_attack", "name": "spear", "damage": "1d4" },
-                  { "action": "step" }
-                ],
-                "xp": 35
+                "combat": {
+                  "acts_as": { "class": "fighter", "level": 1 },
+                  "actions": [
+                    { "action": "melee_attack", "name": "spear", "damage": "1d4" },
+                    { "action": "step" }
+                  ],
+                  "xp": 35
+                }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "crypt_captain",
                 "extends": "crypt_guard",
                 "name": "Crypt Captain",
-                "level": 2,
-                "tracks": { "hit_points": "11" },
+                "vitals": { "tracks": { "hit_points": "11" } },
                 "stats": { "ac": "12" },
-                "xp": 75
+                "combat": { "acts_as": { "level": 2 }, "xp": 75 }
               }
             ]
             """);
@@ -337,14 +337,14 @@ public static partial class GenreKits
               { "type": "variable", "id": "captain_defeated", "value_type": "boolean", "initial": "false", "description": "True after the Crypt Captain is defeated." },
               { "type": "figure", "id": "fighter_fig", "class": "{{rulesId}}:fighter", "sprite": "{{artId}}:hero_a", "icon": "{{artId}}:hero_icon" },
               { "type": "figure", "id": "cleric_fig", "class": "{{rulesId}}:cleric", "sprite": "{{artId}}:hero_b", "icon": "{{artId}}:hero_icon" },
-              { "type": "figure", "id": "guard_fig", "monster": "{{rulesId}}:crypt_guard", "sprite": "{{artId}}:foe", "icon": "{{artId}}:foe_icon" },
-              { "type": "figure", "id": "captain_fig", "monster": "{{rulesId}}:crypt_captain", "sprite": "{{artId}}:foe", "icon": "{{artId}}:foe_icon" },
+              { "type": "figure", "id": "guard_fig", "character": "{{rulesId}}:crypt_guard", "sprite": "{{artId}}:foe", "icon": "{{artId}}:foe_icon" },
+              { "type": "figure", "id": "captain_fig", "character": "{{rulesId}}:crypt_captain", "sprite": "{{artId}}:foe", "icon": "{{artId}}:foe_icon" },
               { "type": "figure", "id": "pillar_fig", "combat": "{{rulesId}}:tactical", "terrain": "#", "sprite": "{{artId}}:pillar" },
               {
                 "type": "encounter",
                 "id": "outer_patrol",
                 "name": "Crypt Guard Patrol",
-                "monsters": [ { "monster": "{{rulesId}}:crypt_guard", "count": "2" } ],
+                "members": [ { "character": "{{rulesId}}:crypt_guard", "count": "2" } ],
                 "terrain": [
                   "......",
                   "..#...",
@@ -356,7 +356,7 @@ public static partial class GenreKits
                 "type": "encounter",
                 "id": "vault_captain",
                 "name": "Vault Captain",
-                "monsters": [ { "monster": "{{rulesId}}:crypt_captain", "count": "1" } ],
+                "members": [ { "character": "{{rulesId}}:crypt_captain", "count": "1" } ],
                 "terrain": [
                   "......",
                   "..##..",
@@ -367,42 +367,38 @@ public static partial class GenreKits
             ]
             """);
 
-        WriteText(campaignDir, "npcs.json", $$"""
+        WriteText(campaignDir, "characters.json", $$"""
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "brom",
-                "character": {
-                  "name": "Brom",
+                "name": "Brom",
+                "portrait": "{{artId}}:hero_icon",
+                "vitals": { "tracks": { "hit_points": { "current": 14, "max": 14 }, "spells_1": { "current": 0 } } },
+                "stats": { "str": 16, "dex": 12, "con": 14, "wis": 10 },
+                "progression": {
                   "creation": "{{rulesId}}:standard",
                   "levels": [ { "class": "{{rulesId}}:fighter", "gain": 12 } ],
                   "experience": 0,
-                  "class_experience": { "{{rulesId}}:fighter": 0 },
-                  "attributes": { "str": 16, "dex": 12, "con": 14, "wis": 10 },
-                  "tracks": { "hit_points": { "current": 14, "max": 14 }, "spells_1": { "current": 0 } },
-                  "balances": { "gold": 40 },
-                  "equipment": ["{{rulesId}}:longsword", "{{rulesId}}:chain_mail"],
-                  "conditions": [],
-                  "portrait": "{{artId}}:hero_icon"
-                }
+                  "class_experience": { "{{rulesId}}:fighter": 0 }
+                },
+                "belongings": { "balances": { "gold": 40 }, "equipment": ["{{rulesId}}:longsword", "{{rulesId}}:chain_mail"] }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "mira",
-                "character": {
-                  "name": "Mira",
+                "name": "Mira",
+                "portrait": "{{artId}}:hero_icon",
+                "vitals": { "tracks": { "hit_points": { "current": 12, "max": 12 }, "spells_1": { "current": 2 } } },
+                "stats": { "str": 12, "dex": 10, "con": 14, "wis": 16 },
+                "progression": {
                   "creation": "{{rulesId}}:standard",
                   "levels": [ { "class": "{{rulesId}}:cleric", "gain": 10 } ],
                   "experience": 0,
-                  "class_experience": { "{{rulesId}}:cleric": 0 },
-                  "attributes": { "str": 12, "dex": 10, "con": 14, "wis": 16 },
-                  "tracks": { "hit_points": { "current": 12, "max": 12 }, "spells_1": { "current": 2 } },
-                  "balances": { "gold": 30 },
-                  "equipment": ["{{rulesId}}:mace", "{{rulesId}}:chain_mail"],
-                  "spells": ["{{rulesId}}:mend_wounds"],
-                  "conditions": [],
-                  "portrait": "{{artId}}:hero_icon"
-                }
+                  "class_experience": { "{{rulesId}}:cleric": 0 }
+                },
+                "belongings": { "balances": { "gold": 30 }, "equipment": ["{{rulesId}}:mace", "{{rulesId}}:chain_mail"] },
+                "spells": { "known": ["{{rulesId}}:mend_wounds"] }
               }
             ]
             """);
@@ -549,7 +545,7 @@ public static partial class GenreKits
 
             ## Included patterns
             - **Multi-definition files:** definitions are grouped into `stats.json`, `classes.json`, `combat.json`, `events.json`, etc.
-            - **Monster inheritance (`extends`):** `crypt_captain` extends `crypt_guard` in `modules/{{rulesId}}/combat.json`.
+            - **Character inheritance (`extends`):** `crypt_captain` extends `crypt_guard` in `modules/{{rulesId}}/combat.json`.
             - **Hub services (`hub_menu`):** reusable shop + camp rest + quest-completion menu + dungeon teleport.
             - **Locked door (`vault_door`):** `D` edge in `areas.json` unlocked by `{{rulesId}}:iron_key`.
             - **Custom party creation:** remove `"starting_party"` from `modules/{{campaignId}}/campaign.json` to let players roll custom characters.

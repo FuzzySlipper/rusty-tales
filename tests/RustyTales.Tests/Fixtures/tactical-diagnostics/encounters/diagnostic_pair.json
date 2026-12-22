@@ -2,9 +2,9 @@
   "type": "encounter",
   "id": "diagnostic_pair",
   "name": "Diagnostic pair",
-  "monsters": [
+  "members": [
     {
-      "monster": "tactical-diagnostics:diagnostic_enemy",
+      "character": "tactical-diagnostics:diagnostic_enemy",
       "count": "1"
     }
   ]

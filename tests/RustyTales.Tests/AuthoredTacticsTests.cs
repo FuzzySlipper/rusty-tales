@@ -33,30 +33,30 @@ public sealed class AuthoredTacticsTests
 
         Assert.Equal(
             ["dusklark", "glasswing", "mossward", "phase_watcher"],
-            rules.OfType(DefinitionTypes.Monster)
+            rules.OfType(DefinitionTypes.Character)
                 .Where(definition => definition.Module == "tactical-bestiaire")
                 .Select(definition => definition.Id)
                 .Order());
 
-        foreach (Definition monster in rules.OfType(DefinitionTypes.Monster).Where(definition => definition.Module == "tactical-bestiaire"))
+        foreach (Definition creature in rules.OfType(DefinitionTypes.Character).Where(definition => definition.Module == "tactical-bestiaire"))
         {
-            Definition behavior = rules.Reference(monster, "$.behavior");
+            Definition behavior = rules.Reference(creature, "$.combat.behavior");
             Assert.Equal(DefinitionTypes.CombatBehavior, behavior.Type);
             Assert.NotNull(rules.CombatBehaviorOf(behavior));
-            Assert.True(rules.Figures.ContainsKey(monster), $"{monster.QualifiedId} needs a logical figure.");
-            Assert.True(rules.Icons.ContainsKey(monster), $"{monster.QualifiedId} needs a presentation icon.");
+            Assert.True(rules.Figures.ContainsKey(creature), $"{creature.QualifiedId} needs a logical figure.");
+            Assert.True(rules.Icons.ContainsKey(creature), $"{creature.QualifiedId} needs a presentation icon.");
         }
 
-        Definition glasswing = rules.Find(DefinitionTypes.Monster, "tactical-bestiaire:glasswing", out _)!;
-        Definition dusklark = rules.Find(DefinitionTypes.Monster, "tactical-bestiaire:dusklark", out _)!;
+        Definition glasswing = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:glasswing", out _)!;
+        Definition dusklark = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:dusklark", out _)!;
         Assert.Equal(
             "three-action:creature_ranged",
-            glasswing.Json.GetProperty("actions").EnumerateArray()
+            glasswing.Json.GetProperty("combat").GetProperty("actions").EnumerateArray()
                 .Single(use => use.GetProperty("action").GetString() == "three-action:creature_ranged")
                 .GetProperty("action").GetString());
         Assert.Equal(
             "three-action:creature_ranged",
-            dusklark.Json.GetProperty("actions").EnumerateArray()
+            dusklark.Json.GetProperty("combat").GetProperty("actions").EnumerateArray()
                 .Single(use => use.GetProperty("action").GetString() == "three-action:creature_ranged")
                 .GetProperty("action").GetString());
 
@@ -69,9 +69,9 @@ public sealed class AuthoredTacticsTests
         Assert.Equal("target.hit_points", glasswingPolicy.Rules[0].Steps[1].TargetScore!.Text);
         Assert.Equal("0 - target.hit_points", dusklarkPolicy.Rules[0].Steps[0].TargetScore!.Text);
 
-        Definition ivy = rules.Find(DefinitionTypes.Npc, "tactical-expedition:ivy", out _)!;
-        Assert.Equal("tactical-bestiaire:warder", rules.Reference(ivy, "$.behavior").QualifiedId);
-        Assert.Equal("automatic", ivy.Json.GetProperty("control").GetString());
+        Definition ivy = rules.Find(DefinitionTypes.Character, "tactical-expedition:ivy", out _)!;
+        Assert.Equal("tactical-bestiaire:warder", rules.Reference(ivy, "$.combat.behavior").QualifiedId);
+        Assert.Equal("automatic", ivy.Json.GetProperty("combat").GetProperty("control").GetString());
 
         CombatBehaviorProfile warderPolicy = Profile(rules, "tactical-bestiaire:warder");
         Assert.Equal("tactical-bestiaire:approach_ally", warderPolicy.Rules[0].Steps[0].Action.QualifiedId);
@@ -79,7 +79,7 @@ public sealed class AuthoredTacticsTests
         Assert.Equal("three-action:heal_wounds", warderPolicy.Rules[0].Steps[1].Spell!.QualifiedId);
         Assert.Equal(CombatBehaviorTarget.HurtAlly, warderPolicy.Rules[0].Steps[0].Target);
         Assert.Contains(
-            rules.Reference(ivy, "$.character.milestone_features[0]").QualifiedId,
+            rules.Reference(ivy, "$.progression.milestone_features[0]").QualifiedId,
             "tactical-bestiaire:warder_training",
             StringComparison.Ordinal);
     }
@@ -107,7 +107,7 @@ public sealed class AuthoredTacticsTests
             Combatant ally = Combatant.FromCharacter(set.Rules!, allyCharacter);
             Combatant enemy = Combatant.FromDefinition(
                 set.Rules!,
-                set.Rules!.Find(DefinitionTypes.Monster, "tactical-bestiaire:dusklark", out _)!,
+                set.Rules!.Find(DefinitionTypes.Character, "tactical-bestiaire:dusklark", out _)!,
                 "Dusklark",
                 new Evaluator(set.Rules!, new DiceRoller(new EngineRandom(engine.Random), new EngineRandom(engine.Random).CreateScoped(9344, "warder-companion"))));
             Assert.Contains(ivyCombatant.Uses, use => use.Action.QualifiedId == "tactical-bestiaire:approach_ally");
@@ -175,8 +175,8 @@ public sealed class AuthoredTacticsTests
         RuleSet rules = set.Rules!;
         Definition combat = rules.Find(DefinitionTypes.Combat, "tactical-bestiaire:tactical_grid", out _)!;
         Definition encounter = rules.Find(DefinitionTypes.Encounter, "tactical-expedition:gallery", out _)!;
-        Definition watcherDefinition = rules.Find(DefinitionTypes.Monster, "tactical-bestiaire:phase_watcher", out _)!;
-        Definition targetDefinition = rules.Find(DefinitionTypes.Monster, "tactical-bestiaire:mossward", out _)!;
+        Definition watcherDefinition = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:phase_watcher", out _)!;
+        Definition targetDefinition = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:mossward", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -290,8 +290,8 @@ public sealed class AuthoredTacticsTests
             Assert.Equal(CombatBehaviorTarget.Enemy, step.Target);
         });
 
-        Definition duelist = rules.Find(DefinitionTypes.Monster, "tactical-zones:zone_duelist", out _)!;
-        Assert.Equal("tactical-zones:three_beats", rules.Reference(duelist, "$.behavior").QualifiedId);
+        Definition duelist = rules.Find(DefinitionTypes.Character, "tactical-zones:zone_duelist", out _)!;
+        Assert.Equal("tactical-zones:three_beats", rules.Reference(duelist, "$.combat.behavior").QualifiedId);
     }
 
     [Theory]
@@ -306,7 +306,7 @@ public sealed class AuthoredTacticsTests
         RuleSet rules = set.Rules!;
         Definition combat = rules.Find(DefinitionTypes.Combat, "tactical-zones:zones", out _)!;
         Definition feature = rules.Find(DefinitionTypes.Feature, "tactical-zones:brace_guard", out _)!;
-        Definition striker = rules.Find(DefinitionTypes.Monster, "tactical-zones:zone_striker", out _)!;
+        Definition striker = rules.Find(DefinitionTypes.Character, "tactical-zones:zone_striker", out _)!;
         Assert.Equal("combat feat", feature.Json.GetProperty("kind").GetString());
         Assert.Equal(
             1,
@@ -398,8 +398,8 @@ public sealed class AuthoredTacticsTests
         RuleSet rules = set.Rules!;
         Definition combat = rules.Find(DefinitionTypes.Combat, "tactical-bestiaire:tactical_grid", out _)!;
         Definition encounter = rules.Find(DefinitionTypes.Encounter, "tactical-expedition:gallery", out _)!;
-        Definition glasswingDefinition = rules.Find(DefinitionTypes.Monster, "tactical-bestiaire:glasswing", out _)!;
-        Definition dusklarkDefinition = rules.Find(DefinitionTypes.Monster, "tactical-bestiaire:dusklark", out _)!;
+        Definition glasswingDefinition = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:glasswing", out _)!;
+        Definition dusklarkDefinition = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:dusklark", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -473,8 +473,8 @@ public sealed class AuthoredTacticsTests
         RuleSet rules = set.Rules!;
         Definition combat = rules.Find(DefinitionTypes.Combat, "tactical-bestiaire:tactical_grid", out _)!;
         Definition encounter = rules.Find(DefinitionTypes.Encounter, "tactical-expedition:gallery", out _)!;
-        Definition glasswingDefinition = rules.Find(DefinitionTypes.Monster, "tactical-bestiaire:glasswing", out _)!;
-        Definition dusklarkDefinition = rules.Find(DefinitionTypes.Monster, "tactical-bestiaire:dusklark", out _)!;
+        Definition glasswingDefinition = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:glasswing", out _)!;
+        Definition dusklarkDefinition = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:dusklark", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -512,8 +512,8 @@ public sealed class AuthoredTacticsTests
         RuleSet rules = set.Rules!;
         Definition combat = rules.Find(DefinitionTypes.Combat, "tactical-bestiaire:tactical_grid", out _)!;
         Definition encounter = rules.Find(DefinitionTypes.Encounter, "tactical-expedition:gallery", out _)!;
-        Definition glasswingDefinition = rules.Find(DefinitionTypes.Monster, "tactical-bestiaire:glasswing", out _)!;
-        Definition dusklarkDefinition = rules.Find(DefinitionTypes.Monster, "tactical-bestiaire:dusklark", out _)!;
+        Definition glasswingDefinition = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:glasswing", out _)!;
+        Definition dusklarkDefinition = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:dusklark", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -561,7 +561,7 @@ public sealed class AuthoredTacticsTests
         RuleSet rules = set.Rules!;
         Definition combat = rules.Find(DefinitionTypes.Combat, "tactical-zones:zones", out _)!;
         Definition encounter = rules.Find(DefinitionTypes.Encounter, "tactical-zones:zones", out _)!;
-        Definition monster = rules.Find(DefinitionTypes.Monster, "tactical-zones:zone_duelist", out _)!;
+        Definition monster = rules.Find(DefinitionTypes.Character, "tactical-zones:zone_duelist", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -622,7 +622,7 @@ public sealed class AuthoredTacticsTests
         RuleSet rules = set.Rules!;
         Definition combat = rules.Find(DefinitionTypes.Combat, "tactical-zones:zones", out _)!;
         Definition encounter = rules.Find(DefinitionTypes.Encounter, "tactical-zones:zones", out _)!;
-        Definition monster = rules.Find(DefinitionTypes.Monster, "tactical-zones:zone_duelist", out _)!;
+        Definition monster = rules.Find(DefinitionTypes.Character, "tactical-zones:zone_duelist", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -735,7 +735,7 @@ public sealed class AuthoredTacticsTests
         RuleSet rules = set.Rules!;
         Definition combat = rules.Find(DefinitionTypes.Combat, "tactical-zones:zones", out _)!;
         Definition encounter = rules.Find(DefinitionTypes.Encounter, "tactical-zones:zones", out _)!;
-        Definition monster = rules.Find(DefinitionTypes.Monster, "tactical-zones:zone_duelist", out _)!;
+        Definition monster = rules.Find(DefinitionTypes.Character, "tactical-zones:zone_duelist", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>

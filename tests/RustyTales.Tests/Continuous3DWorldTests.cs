@@ -338,19 +338,12 @@ public sealed class Continuous3DWorldTests
           { "type": "variable", "id": "can_fly", "value_type": "boolean", "initial": "false" },
           { "type": "variable", "id": "last_fall", "value_type": "number", "initial": "0" },
           {
-            "type": "npc",
+            "type": "character",
             "id": "ari",
-            "character": {
-              "name": "Ari",
-              "creation": "cont-rules:c",
-              "levels": [{ "class": "cont-rules:scout", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 10 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
-              "balances": {},
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Ari",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 10 },
+            "progression": { "creation": "cont-rules:c", "levels": [{ "class": "cont-rules:scout", "gain": 10 }], "experience": 0 }
           },
           { "type": "event", "id": "splash_evt", "kind": "text", "text": "Cold water splashes around your boots!" },
           { "type": "event", "id": "hard_landing", "kind": "text", "text": "Ouch! Hard landing!" },

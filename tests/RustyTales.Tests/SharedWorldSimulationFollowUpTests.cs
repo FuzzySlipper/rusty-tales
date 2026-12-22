@@ -98,48 +98,35 @@ public sealed class SharedWorldSimulationFollowUpTests
                 ]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "id": "hero",
-                  "name": "Hero",
-                  "race": "sw-rules:human",
-                  "creation": "sw-rules:std",
-                  "levels": [ { "class": "sw-rules:explorer", "gain": 20 } ],
-                  "experience": 0,
-                  "attributes": { "body": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 0 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Hero",
+                "race": "sw-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "body": 10 },
+                "progression": { "creation": "sw-rules:std", "levels": [ { "class": "sw-rules:explorer", "gain": 20 } ], "experience": 0 },
+                "belongings": { "balances": { "gp": 0 } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "singed_guide",
-                "character": {
-                  "id": "singed_guide",
-                  "name": "Singed Guide",
-                  "race": "sw-rules:human",
-                  "creation": "sw-rules:std",
-                  "levels": [ { "class": "sw-rules:explorer", "gain": 20 } ],
-                  "experience": 0,
-                  "attributes": { "body": 10 },
+                "name": "Singed Guide",
+                "race": "sw-rules:human",
+                "vitals": {
                   "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 0 },
-                  "equipment": [],
-                  "pack": [],
                   "conditions": ["sw-rules:burning"],
                   "condition_expiry_ms": { "sw-rules:burning": 5000 },
                   "condition_next_emit_ms": { "sw-rules:burning": 2000 }
-                }
+                },
+                "stats": { "body": 10 },
+                "progression": { "creation": "sw-rules:std", "levels": [ { "class": "sw-rules:explorer", "gain": 20 } ], "experience": 0 },
+                "belongings": { "balances": { "gp": 0 } }
               }{{extraNpc}},
               {
                 "type": "event",
                 "id": "join_guide",
                 "kind": "join",
-                "npc": "sw-camp:singed_guide"
+                "character": "sw-camp:singed_guide"
               },
               {
                 "type": "campaign",
@@ -284,23 +271,18 @@ public sealed class SharedWorldSimulationFollowUpTests
         using TempModules badScratch = new();
         (_, string badCampDir) = WritePendingEmitFixture(badScratch, """
               {
-                "type": "npc",
+                "type": "character",
                 "id": "bad_npc",
-                "character": {
-                  "id": "bad_npc",
-                  "name": "Bad NPC",
-                  "race": "sw-rules:human",
-                  "creation": "sw-rules:std",
-                  "levels": [ { "class": "sw-rules:explorer", "gain": 20 } ],
-                  "experience": 0,
-                  "attributes": { "body": 10 },
+                "name": "Bad NPC",
+                "race": "sw-rules:human",
+                "vitals": {
                   "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 0 },
-                  "equipment": [],
-                  "pack": [],
                   "conditions": ["sw-rules:burning"],
                   "condition_next_emit_ms": { "sw-rules:not_real": 2000 }
-                }
+                },
+                "stats": { "body": 10 },
+                "progression": { "creation": "sw-rules:std", "levels": [ { "class": "sw-rules:explorer", "gain": 20 } ], "experience": 0 },
+                "belongings": { "balances": { "gp": 0 } }
               }
             """);
         ModuleSet badSet = ModuleLoader.Load(badCampDir, [badScratch.Root], domains: TalesDomains.Default);
@@ -368,12 +350,10 @@ public sealed class SharedWorldSimulationFollowUpTests
                 }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "goblin",
                 "name": "Goblin",
-                "tracks": { "hp": "12" },
-                "actions": [],
-                "xp": 0
+                "vitals": { "tracks": { "hp": "12" } }
               },
               { "type": "body", "id": "walker", "name": "Walker", "step_ms": 300 }
             ]
@@ -425,27 +405,19 @@ public sealed class SharedWorldSimulationFollowUpTests
                     "name": "Goblin",
                     "at": [2, 1],
                     "facing": "west",
-                    "members": [ { "id": "gob", "monster": "tc-rules:goblin", "name": "Goblin" } ]
+                    "members": [ { "id": "gob", "character": "tc-rules:goblin", "name": "Goblin" } ]
                   }
                 ]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "id": "hero",
-                  "name": "Hero",
-                  "race": "tc-rules:human",
-                  "creation": "tc-rules:std",
-                  "levels": [ { "class": "tc-rules:explorer", "gain": 20 } ],
-                  "experience": 0,
-                  "attributes": { "body": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 0 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Hero",
+                "race": "tc-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "body": 10 },
+                "progression": { "creation": "tc-rules:std", "levels": [ { "class": "tc-rules:explorer", "gain": 20 } ], "experience": 0 },
+                "belongings": { "balances": { "gp": 0 } }
               },
               {
                 "type": "campaign",
@@ -644,12 +616,10 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "combat_action": "self_siren_hit"
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "goblin",
                 "name": "Goblin",
-                "tracks": { "hp": "12" },
-                "actions": [],
-                "xp": 0
+                "vitals": { "tracks": { "hp": "12" } }
               },
               { "type": "body", "id": "walker", "name": "Walker", "faction": "party", "step_ms": 300 },
               { "type": "body", "id": "gob_walker", "name": "Gob Walker", "faction": "enemy", "step_ms": 300, "actions": ["gob_poke"] }
@@ -738,45 +708,29 @@ public sealed class SharedWorldSimulationFollowUpTests
                     "name": "Goblin",
                     "at": [2, 1],
                     "facing": "west",
-                    "members": [ { "id": "gob", "monster": "tc2-rules:goblin", "name": "Goblin" } ]
+                    "members": [ { "id": "gob", "character": "tc2-rules:goblin", "name": "Goblin" } ]
                   }
                 ]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "id": "hero",
-                  "name": "Hero",
-                  "race": "tc2-rules:human",
-                  "creation": "tc2-rules:std",
-                  "levels": [ { "class": "tc2-rules:explorer", "gain": 20 } ],
-                  "experience": 0,
-                  "attributes": { "body": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 0 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Hero",
+                "race": "tc2-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "body": 10 },
+                "progression": { "creation": "tc2-rules:std", "levels": [ { "class": "tc2-rules:explorer", "gain": 20 } ], "experience": 0 },
+                "belongings": { "balances": { "gp": 0 } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "ally",
-                "character": {
-                  "id": "ally",
-                  "name": "Ally",
-                  "race": "tc2-rules:human",
-                  "creation": "tc2-rules:std",
-                  "levels": [ { "class": "tc2-rules:explorer", "gain": 20 } ],
-                  "experience": 0,
-                  "attributes": { "body": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 0 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Ally",
+                "race": "tc2-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "body": 10 },
+                "progression": { "creation": "tc2-rules:std", "levels": [ { "class": "tc2-rules:explorer", "gain": 20 } ], "experience": 0 },
+                "belongings": { "balances": { "gp": 0 } }
               },
               {
                 "type": "campaign",
@@ -1143,22 +1097,14 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "value": "true"
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "id": "hero",
-                  "name": "Hero",
-                  "race": "ag-rules:human",
-                  "creation": "ag-rules:std",
-                  "levels": [ { "class": "ag-rules:explorer", "gain": 20 } ],
-                  "experience": 0,
-                  "attributes": { "body": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 0 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Hero",
+                "race": "ag-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "body": 10 },
+                "progression": { "creation": "ag-rules:std", "levels": [ { "class": "ag-rules:explorer", "gain": 20 } ], "experience": 0 },
+                "belongings": { "balances": { "gp": 0 } }
               },
               {
                 "type": "campaign",
@@ -1310,20 +1256,18 @@ public sealed class SharedWorldSimulationFollowUpTests
               },
               { "type": "condition", "id": "pained", "name": "Pained" },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "goblin",
                 "name": "Goblin",
-                "tracks": { "hp": "2" },
-                "actions": [],
-                "xp": 25
+                "vitals": { "tracks": { "hp": "2" } },
+                "combat": { "xp": 25 }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "tough_goblin",
                 "name": "Tough Goblin",
-                "tracks": { "hp": "10" },
-                "actions": [],
-                "xp": 25
+                "vitals": { "tracks": { "hp": "10" } },
+                "combat": { "xp": 25 }
               },
               { "type": "body", "id": "party_body", "name": "Party", "faction": "party", "step_ms": 300 },
               {
@@ -1411,7 +1355,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                         "name": "Goblin",
                         "at": [3, 0],
                         "facing": "west",
-                        "members": [ { "id": "gob", "monster": "{{gobMonsterRef}}", "name": "Goblin" } ]
+                        "members": [ { "id": "gob", "character": "{{gobMonsterRef}}", "name": "Goblin" } ]
                       }
                     ]
                   },
@@ -1435,58 +1379,46 @@ public sealed class SharedWorldSimulationFollowUpTests
                     "entry": "start"
                   },
                   {
-                    "type": "npc",
+                    "type": "character",
                     "id": "hero2",
-                    "character": {
-                      "id": "hero2",
-                      "name": "Hero",
-                      "race": "pd-rules:human",
+                    "name": "Hero",
+                    "race": "pd-rules:human",
+                    "vitals": { "tracks": { "hp": { "current": 2, "max": 10 } } },
+                    "stats": { "body": 10 },
+                    "progression": {
                       "creation": "pd-rules:std",
                       "levels": [ { "class": "pd-rules:explorer", "gain": 10 } ],
-                      "experience": 0,
-                      "attributes": { "body": 10 },
-                      "tracks": { "hp": { "current": 2, "max": 10 } },
-                      "balances": { "gp": 0 },
-                      "equipment": [],
-                      "pack": [],
-                      "conditions": []
-                    }
+                      "experience": 0
+                    },
+                    "belongings": { "balances": { "gp": 0 } }
                   },
                   {
-                    "type": "npc",
+                    "type": "character",
                     "id": "hero10",
-                    "character": {
-                      "id": "hero10",
-                      "name": "Hero",
-                      "race": "pd-rules:human",
+                    "name": "Hero",
+                    "race": "pd-rules:human",
+                    "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                    "stats": { "body": 10 },
+                    "progression": {
                       "creation": "pd-rules:std",
                       "levels": [ { "class": "pd-rules:explorer", "gain": 10 } ],
-                      "experience": 0,
-                      "attributes": { "body": 10 },
-                      "tracks": { "hp": { "current": 10, "max": 10 } },
-                      "balances": { "gp": 0 },
-                      "equipment": [],
-                      "pack": [],
-                      "conditions": []
-                    }
+                      "experience": 0
+                    },
+                    "belongings": { "balances": { "gp": 0 } }
                   },
                   {
-                    "type": "npc",
+                    "type": "character",
                     "id": "ally10",
-                    "character": {
-                      "id": "ally10",
-                      "name": "Ally",
-                      "race": "pd-rules:human",
+                    "name": "Ally",
+                    "race": "pd-rules:human",
+                    "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                    "stats": { "body": 10 },
+                    "progression": {
                       "creation": "pd-rules:std",
                       "levels": [ { "class": "pd-rules:explorer", "gain": 10 } ],
-                      "experience": 0,
-                      "attributes": { "body": 10 },
-                      "tracks": { "hp": { "current": 10, "max": 10 } },
-                      "balances": { "gp": 0 },
-                      "equipment": [],
-                      "pack": [],
-                      "conditions": []
-                    }
+                      "experience": 0
+                    },
+                    "belongings": { "balances": { "gp": 0 } }
                   },
                   {
                     "type": "campaign",
@@ -1856,7 +1788,7 @@ public sealed class SharedWorldSimulationFollowUpTests
               { "type": "character-creation", "id": "std", "name": "Std", "default": true, "attributes": ["body"], "attribute_roll": "10" },
               { "type": "combat", "id": "std_combat", "name": "Combat", "initiative_mode": "elective", "round_seconds": 6, "budget": [ { "id": "action", "per_turn": "1" } ], "track": "hp", "defeated": "self.hp <= 0" },
               { "type": "item", "id": "ration", "name": "Ration", "kind": "consumable", "cost": 1, "currency": "gp", "weight": 1, "tags": ["food"] },
-              { "type": "monster", "id": "scout", "name": "Scout", "tracks": { "hp": "10" }, "actions": [], "xp": 5 },
+              { "type": "character", "id": "scout", "name": "Scout", "vitals": { "tracks": { "hp": "10" } }, "combat": { "xp": 5 } },
               { "type": "body", "id": "party_body", "name": "Party", "faction": "party", "step_ms": 300 },
               { "type": "body", "id": "npc_body", "name": "NPC Body", "faction": "enemy", "step_ms": 300 },
               {
@@ -1879,7 +1811,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "start": "go",
                 "states": { "go": { "do": "chase" } }
               },
-              { "type": "encounter", "id": "stray", "name": "Stray", "monsters": [ { "monster": "scout", "count": "1" } ] }
+              { "type": "encounter", "id": "stray", "name": "Stray", "members": [ { "character": "scout", "count": "1" } ] }
             ]
             """);
 
@@ -2016,7 +1948,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                     "facing": "west",
                     "route": [ [3, 0], [2, 0] ],
                     "behavior": "nm-rules:patrol_beh",
-                    "members": [ { "id": "orc", "monster": "nm-rules:scout", "name": "Orc" } ]
+                    "members": [ { "id": "orc", "character": "nm-rules:scout", "name": "Orc" } ]
                   }
                 ]
               },
@@ -2050,7 +1982,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                     "pos": [3.5, 1.5, 0],
                     "facing": "west",
                     "behavior": "nm-rules:chase_beh",
-                    "members": [ { "id": "r1", "monster": "nm-rules:scout", "name": "Runner" } ]
+                    "members": [ { "id": "r1", "character": "nm-rules:scout", "name": "Runner" } ]
                   },
                   {
                     "id": "runner2",
@@ -2060,27 +1992,19 @@ public sealed class SharedWorldSimulationFollowUpTests
                     "pos": [3.5, 0.5, 0],
                     "facing": "west",
                     "behavior": "nm-rules:chase_beh",
-                    "members": [ { "id": "r2", "monster": "nm-rules:scout", "name": "Runner Two" } ]
+                    "members": [ { "id": "r2", "character": "nm-rules:scout", "name": "Runner Two" } ]
                   }
                 ]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "id": "hero",
-                  "name": "Hero",
-                  "race": "nm-rules:human",
-                  "creation": "nm-rules:std",
-                  "levels": [ { "class": "nm-rules:explorer", "gain": 10 } ],
-                  "experience": 0,
-                  "attributes": { "body": 10 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": { "gp": 0 },
-                  "equipment": [],
-                  "pack": [ "nm-rules:ration", "nm-rules:ration", "nm-rules:ration" ],
-                  "conditions": []
-                }
+                "name": "Hero",
+                "race": "nm-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "body": 10 },
+                "progression": { "creation": "nm-rules:std", "levels": [ { "class": "nm-rules:explorer", "gain": 10 } ], "experience": 0 },
+                "belongings": { "balances": { "gp": 0 }, "pack": [ "nm-rules:ration", "nm-rules:ration", "nm-rules:ration" ] }
               },
               {
                 "type": "campaign",
@@ -2193,7 +2117,7 @@ public sealed class SharedWorldSimulationFollowUpTests
         runner.Execute("row-north", DeterministicRandom.Shared);
         string afterOne = Diag(runner);
         Assert.Contains("n=1|ferry=5,3", afterOne, StringComparison.Ordinal);
-        Assert.Contains("actor:ferryman|npc|nm-camp:dock|5,4->5,3|live=5,3|d=1|s=0|c=5,3|i=false", afterOne, StringComparison.Ordinal);
+        Assert.Contains("actor:ferryman|character|nm-camp:dock|5,4->5,3|live=5,3|d=1|s=0|c=5,3|i=false", afterOne, StringComparison.Ordinal);
         Assert.Equal(0, runner.State.ElapsedSteps);
         Assert.Equal(3, runner.State.Party[0].Pack.Count);
         Assert.Null(runner.State.PendingCombat);
@@ -2203,7 +2127,7 @@ public sealed class SharedWorldSimulationFollowUpTests
         runner.Execute("row-north2", DeterministicRandom.Shared);
         string afterTwo = Diag(runner);
         Assert.Contains("n=1|ferry=5,1", afterTwo, StringComparison.Ordinal);
-        Assert.Contains("actor:ferryman|npc|nm-camp:dock|5,3->5,1|live=5,1|d=2|s=0|c=5,2;5,1|i=false", afterTwo, StringComparison.Ordinal);
+        Assert.Contains("actor:ferryman|character|nm-camp:dock|5,3->5,1|live=5,1|d=2|s=0|c=5,2;5,1|i=false", afterTwo, StringComparison.Ordinal);
 
         // Move one more north to (5,0), then blocked north into wall, zero-displacement explicit at, and roaming party move_actor MUST emit ZERO events:
         runner.Execute("clear-log", DeterministicRandom.Shared);
@@ -2222,8 +2146,8 @@ public sealed class SharedWorldSimulationFollowUpTests
         runner.Execute("tick 1", DeterministicRandom.Shared);
         string afterPatrol = Diag(runner);
         Assert.Contains("n=2|ferry=5,0", afterPatrol, StringComparison.Ordinal);
-        Assert.Contains("actor:guard|npc|nm-camp:dock|2,2->2,1|live=2,1|d=1|s=0|c=2,1|i=false", afterPatrol, StringComparison.Ordinal);
-        Assert.Contains("actor:guard2|npc|nm-camp:dock|4,2->4,1|live=4,1|d=1|s=0|c=4,1|i=false", afterPatrol, StringComparison.Ordinal);
+        Assert.Contains("actor:guard|character|nm-camp:dock|2,2->2,1|live=2,1|d=1|s=0|c=2,1|i=false", afterPatrol, StringComparison.Ordinal);
+        Assert.Contains("actor:guard2|character|nm-camp:dock|4,2->4,1|live=4,1|d=1|s=0|c=4,1|i=false", afterPatrol, StringComparison.Ordinal);
         Assert.Equal(0, runner.State.ElapsedSteps);
         Assert.Equal(3, runner.State.Party[0].Pack.Count);
         Assert.Null(runner.State.PendingCombat);
@@ -2252,7 +2176,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             dismissRunner.Execute("tick 1", DeterministicRandom.Shared);
             string afterDismiss = Diag(dismissRunner);
             Assert.Contains("n=1|", afterDismiss, StringComparison.Ordinal);
-            Assert.Contains("actor:guard|npc|nm-camp:dock|2,2->2,1|live=2,1|", afterDismiss, StringComparison.Ordinal);
+            Assert.Contains("actor:guard|character|nm-camp:dock|2,2->2,1|live=2,1|", afterDismiss, StringComparison.Ordinal);
             Assert.DoesNotContain("actor:guard2", afterDismiss, StringComparison.Ordinal);
             Assert.False(RustyTales.Core.Domains.ActorsDomain.StateOf(dismissRunner.State.Domains).Positions.TryGetValue("nm-camp:dock", out var dPos) && dPos.ContainsKey("guard2"));
 
@@ -2281,7 +2205,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             emptyPartyRunner.Execute("clear-log", DeterministicRandom.Shared);
             emptyPartyRunner.Execute("wait 400ms", DeterministicRandom.Shared);
             string emptyPartyLog = Diag(emptyPartyRunner);
-            Assert.Contains("body:patrol_orc|npc|nm-camp:yard|3,0->2,0|live=|d=1|s=0|c=2,0|i=false", emptyPartyLog, StringComparison.Ordinal);
+            Assert.Contains("body:patrol_orc|character|nm-camp:yard|3,0->2,0|live=|d=1|s=0|c=2,0|i=false", emptyPartyLog, StringComparison.Ordinal);
         }
 
         // 3c. R12016-1: Patrol movement.committed listener teleporting party to `yard` stops remaining `dock` actor (`guard2`) from stepping into `yard`!
@@ -2290,7 +2214,7 @@ public sealed class SharedWorldSimulationFollowUpTests
         runner.Execute("tick 1", DeterministicRandom.Shared);
         string afterTpPatrol = Diag(runner);
         Assert.Equal("nm-camp:yard", runner.State.Area.QualifiedId);
-        Assert.Contains("actor:guard|npc|nm-camp:dock|2,1->3,1|live=3,1|d=1|s=0|c=3,1|i=false", afterTpPatrol, StringComparison.Ordinal);
+        Assert.Contains("actor:guard|character|nm-camp:dock|2,1->3,1|live=3,1|d=1|s=0|c=3,1|i=false", afterTpPatrol, StringComparison.Ordinal);
         Assert.DoesNotContain("actor:guard2", afterTpPatrol, StringComparison.Ordinal);
         Assert.False(RustyTales.Core.Domains.ActorsDomain.StateOf(runner.State.Domains).Positions.TryGetValue("nm-camp:yard", out var yardPos) && yardPos.ContainsKey("guard2"));
 
@@ -2298,7 +2222,7 @@ public sealed class SharedWorldSimulationFollowUpTests
         runner.Execute("clear-log", DeterministicRandom.Shared);
         runner.Execute("wait 400ms", DeterministicRandom.Shared);
         string afterTactics = Diag(runner);
-        Assert.Contains("body:patrol_orc|npc|nm-camp:yard|3,0->2,0|live=|d=1|s=0|c=2,0|i=false", afterTactics, StringComparison.Ordinal);
+        Assert.Contains("body:patrol_orc|character|nm-camp:yard|3,0->2,0|live=|d=1|s=0|c=2,0|i=false", afterTactics, StringComparison.Ordinal);
         Assert.Equal(0, runner.State.ElapsedSteps);
         Assert.Equal(3, runner.State.Party[0].Pack.Count);
         Assert.Null(runner.State.PendingCombat);
@@ -2315,7 +2239,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             runner.Execute("wait 500ms", DeterministicRandom.Shared);
             string afterCont = Diag(runner);
             Assert.True(runner.IsAwaitingInput());
-            Assert.Contains("body:runner|npc|nm-camp:meadow|", afterCont, StringComparison.Ordinal);
+            Assert.Contains("body:runner|character|nm-camp:meadow|", afterCont, StringComparison.Ordinal);
             Assert.DoesNotContain("body:runner2|", afterCont, StringComparison.Ordinal);
             Assert.Contains("|s=0|", afterCont, StringComparison.Ordinal);
             Assert.Equal(0, runner.State.ElapsedSteps);

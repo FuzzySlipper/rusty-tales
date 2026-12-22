@@ -248,19 +248,13 @@ public sealed class OptionsAndMovementTests
         scratch.Write("opts-camp/world.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Hero",
-                  "creation": "rules:c",
-                  "levels": [{ "class": "rules:warrior", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hit_points": { "current": 10, "max": 10 } },
-                  "balances": { "gold": 10 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                "name": "Hero",
+                "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 10 } }
               },
               {
                 "type": "variable",

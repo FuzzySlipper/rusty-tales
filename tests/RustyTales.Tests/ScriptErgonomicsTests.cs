@@ -470,7 +470,7 @@ public sealed class ScriptErgonomicsTests
             campJs: """
                 on("combat.ended", (ev, state) => {
                     set("n", state.n + 1);
-                    say("ended=" + ev.outcome + " enc=" + ev.encounter + " defeated=" + ev.defeated_monsters.join(","));
+                    say("ended=" + ev.outcome + " enc=" + ev.encounter + " defeated=" + ev.defeated_enemies.join(","));
                 });
                 hook("spell.field_cast", (q, state) => {
                     if (q.spell === "ergo-rules:gate_spell") {
@@ -490,7 +490,7 @@ public sealed class ScriptErgonomicsTests
                 """,
             extraCampDefs: """
               ,
-              { "type": "encounter", "id": "pot_fight", "name": "Pot Fight", "monsters": [{ "monster": "ergo-rules:pot", "count": 1 }] }
+              { "type": "encounter", "id": "pot_fight", "name": "Pot Fight", "members": [{ "character": "ergo-rules:pot", "count": 1 }] }
             """,
             extraCampaignFields: """
                 ,
@@ -904,7 +904,7 @@ public sealed class ScriptErgonomicsTests
                 "initiative_each": "combat",
                 "defeated": "self.hp <= 0"
               },
-              { "type": "monster", "id": "pot", "name": "Clay Pot", "xp": 1, "stats": { "str": 1 }, "tracks": { "hp": 1 }, "actions": [{ "action": "strike" }] },
+              { "type": "character", "id": "pot", "name": "Clay Pot", "vitals": { "tracks": { "hp": 1 } }, "stats": { "str": 1 }, "combat": { "xp": 1, "actions": [{ "action": "strike" }] } },
               { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 200 },
               { "type": "body", "id": "pot_body", "name": "Clay Pot", "faction": "dungeon", "step_ms": 999 },
               {
@@ -959,7 +959,7 @@ public sealed class ScriptErgonomicsTests
                 "area": "room",
                 "bodies": [
                   { "id": "party", "body": "ergo-rules:hero_body", "party": true },
-                  { "id": "pot", "body": "ergo-rules:pot_body", "at": [2, 0], "members": [{ "monster": "ergo-rules:pot" }] }
+                  { "id": "pot", "body": "ergo-rules:pot_body", "at": [2, 0], "members": [{ "character": "ergo-rules:pot" }] }
                 ]
               },
               {

@@ -358,16 +358,13 @@ public sealed class MaterialExposureAndContainmentTests
                 "entries": { "start": { "at": [2, 3], "facing": "east" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
-                  "levels": [{ "class": "exp-rules:delver", "gain": 20 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "equipment": ["exp-rules:pitch_torch", "ext-rules:tinder_wand", "ext-rules:tinder_wand"],
-                  "pack": []
-                }
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "exp-rules:delver", "gain": 20 }] },
+                "belongings": { "equipment": ["exp-rules:pitch_torch", "ext-rules:tinder_wand", "ext-rules:tinder_wand"] }
               },
               {
                 "type": "campaign",
@@ -622,16 +619,13 @@ public sealed class MaterialExposureAndContainmentTests
                 "entries": { "start": { "at": [0, 0], "facing": "east" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
-                  "levels": [{ "class": "exp-rules:delver", "gain": 20 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "equipment": ["rev-rules:tinder_wand", "rev-rules:tinder_wand"],
-                  "pack": []
-                }
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "exp-rules:delver", "gain": 20 }] },
+                "belongings": { "equipment": ["rev-rules:tinder_wand", "rev-rules:tinder_wand"] }
               },
               {
                 "type": "campaign",
@@ -957,13 +951,13 @@ public sealed class MaterialExposureAndContainmentTests
                 "entries": { "start": { "at": [2, 3], "facing": "east" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
-                  "levels": [{ "class": "exp-rules:delver", "gain": 20 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "exp-rules:delver", "gain": 20 }] },
+                "belongings": {
                   "equipment": ["exp-rules:pitch_torch", "exp-rules:damp_cloak"],
                   "pack": ["exp-rules:pitch_torch", "exp-rules:fire_ward_ring"]
                 }

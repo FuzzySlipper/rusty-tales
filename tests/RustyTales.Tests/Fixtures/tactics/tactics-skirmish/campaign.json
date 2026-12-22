@@ -1,9 +1,20 @@
 [
   {
-    "type": "npc",
+    "type": "character",
     "id": "hale",
-    "character": {
-      "name": "Hale",
+    "name": "Hale",
+    "vitals": {
+      "tracks": {
+        "hp": {
+          "current": 20,
+          "max": 20
+        }
+      }
+    },
+    "stats": {
+      "might": 13
+    },
+    "progression": {
       "creation": "tactics-rules:standard",
       "levels": [
         {
@@ -11,32 +22,33 @@
           "gain": 20
         }
       ],
-      "experience": 0,
-      "attributes": {
-        "might": 13
-      },
-      "tracks": {
-        "hp": {
-          "current": 20,
-          "max": 20
-        }
-      },
+      "experience": 0
+    },
+    "belongings": {
       "balances": {
         "gold": 0
       },
       "equipment": [
         "tactics-rules:musket"
-      ],
-      "pack": [],
-      "spells": [],
-      "conditions": []
+      ]
     }
   },
   {
-    "type": "npc",
+    "type": "character",
     "id": "pike",
-    "character": {
-      "name": "Pike",
+    "name": "Pike",
+    "vitals": {
+      "tracks": {
+        "hp": {
+          "current": 20,
+          "max": 20
+        }
+      }
+    },
+    "stats": {
+      "might": 12
+    },
+    "progression": {
       "creation": "tactics-rules:standard",
       "levels": [
         {
@@ -44,32 +56,33 @@
           "gain": 20
         }
       ],
-      "experience": 0,
-      "attributes": {
-        "might": 12
-      },
-      "tracks": {
-        "hp": {
-          "current": 20,
-          "max": 20
-        }
-      },
+      "experience": 0
+    },
+    "belongings": {
       "balances": {
         "gold": 0
       },
       "equipment": [
         "tactics-rules:musket"
-      ],
-      "pack": [],
-      "spells": [],
-      "conditions": []
+      ]
     }
   },
   {
-    "type": "npc",
+    "type": "character",
     "id": "rook",
-    "character": {
-      "name": "Rook",
+    "name": "Rook",
+    "vitals": {
+      "tracks": {
+        "hp": {
+          "current": 20,
+          "max": 20
+        }
+      }
+    },
+    "stats": {
+      "might": 11
+    },
+    "progression": {
       "creation": "tactics-rules:standard",
       "levels": [
         {
@@ -77,25 +90,15 @@
           "gain": 20
         }
       ],
-      "experience": 0,
-      "attributes": {
-        "might": 11
-      },
-      "tracks": {
-        "hp": {
-          "current": 20,
-          "max": 20
-        }
-      },
+      "experience": 0
+    },
+    "belongings": {
       "balances": {
         "gold": 0
       },
       "equipment": [
         "tactics-rules:musket"
-      ],
-      "pack": [],
-      "spells": [],
-      "conditions": []
+      ]
     }
   },
   {

@@ -1,20 +1,24 @@
 {
-  "type": "monster",
+  "type": "character",
   "id": "thug",
   "name": "Thug",
-  "tracks": {
-    "health": "7"
+  "vitals": {
+    "tracks": {
+      "health": "7"
+    }
   },
   "stats": {
     "attack_pool": "4",
     "defence": "1"
   },
-  "xp": 10,
-  "actions": [
-    {
-      "action": "strike",
-      "name": "Knife",
-      "damage": "2"
-    }
-  ]
+  "combat": {
+    "xp": 10,
+    "actions": [
+      {
+        "action": "strike",
+        "name": "Knife",
+        "damage": "2"
+      }
+    ]
+  }
 }

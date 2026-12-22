@@ -1,3 +1,4 @@
+using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 
@@ -13,6 +14,14 @@ internal static class Rules
     public static RuleSet Classic()
     {
         return LoadValid(ClassicPath);
+    }
+
+    /// <summary>A creature of <paramref name="definition"/>, with the tags its characters are made with.</summary>
+    public static Creature CreatureOf(RuleSet rules, Definition definition, string label)
+    {
+        Creature creature = new(label) { Template = definition };
+        creature.Tags.UnionWith(rules.TagsOf(definition));
+        return creature;
     }
 
     /// <summary>A ruleset module "rules" with str (default 10), a strength table and a few derived values.</summary>

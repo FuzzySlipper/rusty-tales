@@ -122,20 +122,12 @@ public sealed class BoardGroupsAndActorTurnTests
         scratch.Write("grp-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "lyra",
-                "character": {
-                  "name": "Lyra",
-                  "creation": "grp-rules:std",
-                  "levels": [{ "class": "grp-rules:ranger", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 30, "max": 30 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Lyra",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "grp-rules:std", "levels": [{ "class": "grp-rules:ranger", "gain": 30 }], "experience": 0 }
               },
               { "type": "variable", "id": "has3", "value_type": "boolean", "initial": "false" },
               { "type": "variable", "id": "largest", "value_type": "number", "initial": "0" },
@@ -421,20 +413,12 @@ public sealed class BoardGroupsAndActorTurnTests
         scratch.Write("act-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "tarin",
-                "character": {
-                  "name": "Tarin",
-                  "creation": "act-rules:std",
-                  "levels": [{ "class": "act-rules:ranger", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 30, "max": 30 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Tarin",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "act-rules:std", "levels": [{ "class": "act-rules:ranger", "gain": 30 }], "experience": 0 }
               },
               { "type": "variable", "id": "mutator_stage", "value_type": "text", "initial": "''" },
               {

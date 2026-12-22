@@ -650,7 +650,7 @@ public sealed class ClockJumpDeathTests
                 "initiative": "1d10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "budget": [{ "id": "action", "per_turn": 1 }]
               },
-              { "type": "monster", "id": "dummy", "name": "Dummy", "xp": 0, "stats": { "might": 10 }, "tracks": { "hp": "10" }, "actions": [{ "action": "poke", "name": "Poke" }] },
+              { "type": "character", "id": "dummy", "name": "Dummy", "vitals": { "tracks": { "hp": "10" } }, "stats": { "might": 10 }, "combat": { "actions": [{ "action": "poke", "name": "Poke" }] } },
               { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 500, "turn_ms": 250, "actions": [] },
               { "type": "body", "id": "dummy_body", "name": "Dummy", "faction": "dummies", "step_ms": 500, "turn_ms": 250, "actions": [] }
             ]
@@ -659,12 +659,11 @@ public sealed class ClockJumpDeathTests
             [
               CALENDAR
               {
-                "type": "npc", "id": "hero",
-                "character": {
-                  "name": "Hero", "creation": "jr-rules:start", "race": "jr-rules:human", "levels": [{ "class": "jr-rules:hero", "gain": 20 }],
-                  "experience": 0, "attributes": { "might": 10 }, "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {}, "equipment": [], "pack": [], "spells": [], "conditions": []
-                }
+                "type": "character", "id": "hero",
+                "name": "Hero", "race": "jr-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "might": 10 },
+                "progression": { "creation": "jr-rules:start", "levels": [{ "class": "jr-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "campaign", "id": "camp", "name": "Jump", "clock": { "mode": "stepped", "step_ms": 500 },
@@ -688,7 +687,7 @@ public sealed class ClockJumpDeathTests
                 "type": "tactics", "id": "room_tactics", "area": "room", "corpse_ttl_ms": 50000, "factions": { "party": {}, "dummies": {} },
                 "bodies": [
                   { "id": "party", "body": "jr-rules:hero_body", "party": true },
-                  { "id": "dummy", "body": "jr-rules:dummy_body", "name": "Dummy", "at": [3, 2], "facing": "south", "members": [{ "monster": "jr-rules:dummy" }] }
+                  { "id": "dummy", "body": "jr-rules:dummy_body", "name": "Dummy", "at": [3, 2], "facing": "south", "members": [{ "character": "jr-rules:dummy" }] }
                 ]
               }
             ]

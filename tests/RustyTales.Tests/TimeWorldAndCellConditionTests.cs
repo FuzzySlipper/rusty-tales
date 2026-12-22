@@ -56,18 +56,15 @@ public sealed class TimeWorldAndCellConditionTests
                 "defeated": "self.life <= 0"
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "pilgrim",
-                "character": {
-                  "name": "Lyra",
+                "name": "Lyra",
+                "vitals": { "tracks": { "life": { "current": 16, "max": 16 } } },
+                "stats": { "will": 10 },
+                "progression": {
                   "creation": "moon-rules:standard",
                   "levels": [{ "class": "moon-rules:wanderer", "gain": 16 }],
-                  "experience": 0,
-                  "attributes": { "will": 10 },
-                  "tracks": { "life": { "current": 16, "max": 16 } },
-                  "balances": {},
-                  "equipment": [],
-                  "conditions": []
+                  "experience": 0
                 }
               }
             ]

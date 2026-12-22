@@ -1,0 +1,29 @@
+{
+  "type": "character",
+  "id": "guard",
+  "name": "Security guard",
+  "vitals": {
+    "tracks": {
+      "strength": "8",
+      "dexterity": "7",
+      "endurance": "8"
+    }
+  },
+  "stats": {
+    "gun_combat": "0",
+    "melee_combat": "1",
+    "armour": "5"
+  },
+  "combat": {
+    "actions": [
+      {
+        "action": "shoot",
+        "name": "Revolver",
+        "damage": "2d6"
+      }
+    ],
+    "reactions": [
+      "dodge"
+    ]
+  }
+}

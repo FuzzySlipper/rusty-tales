@@ -636,8 +636,8 @@ public sealed class ContinuousOverworldTravelTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "action", "id": "strike", "name": "Strike", "cost": { "action": 1 }, "target": "enemy", "parameters": ["damage"], "always": [{ "op": "damage", "to": "target", "amount": "use.damage" }] },
               { "type": "class", "id": "traveler", "name": "Traveler", "levels": [{ "xp": 0, "hp": "20" }], "actions": [{ "action": "strike", "damage": "4" }] },
-              { "type": "monster", "id": "brigand", "name": "Brigand", "xp": 10, "tracks": { "hp": "8" }, "stats": { "str": 10 }, "actions": [{ "action": "strike", "damage": "1" }] },
-              { "type": "monster", "id": "serpent", "name": "Serpent", "xp": 14, "tracks": { "hp": "10" }, "stats": { "str": 10 }, "actions": [{ "action": "strike", "damage": "1" }] },
+              { "type": "character", "id": "brigand", "name": "Brigand", "vitals": { "tracks": { "hp": "8" } }, "stats": { "str": 10 }, "combat": { "xp": 10, "actions": [{ "action": "strike", "damage": "1" }] } },
+              { "type": "character", "id": "serpent", "name": "Serpent", "vitals": { "tracks": { "hp": "10" } }, "stats": { "str": 10 }, "combat": { "xp": 14, "actions": [{ "action": "strike", "damage": "1" }] } },
               { "type": "combat", "id": "skirmish", "name": "Skirmish", "track": "hp", "defeated": "self.hp <= 0", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] }
             ]
             """);
@@ -668,8 +668,8 @@ public sealed class ContinuousOverworldTravelTests
               { "type": "variable", "id": "balloon_drifts", "value_type": "number", "initial": "0" },
               { "type": "variable", "id": "wilds_active", "value_type": "boolean", "initial": "false" },
               { "type": "variable", "id": "after_interrupt_trap", "value_type": "number", "initial": "0" },
-              { "type": "encounter", "id": "land_patrol", "name": "Land Patrol", "monsters": [{ "monster": "ow-rules:brigand", "count": "1" }] },
-              { "type": "encounter", "id": "sea_serpent", "name": "Sea Serpent", "monsters": [{ "monster": "ow-rules:serpent", "count": "1" }] },
+              { "type": "encounter", "id": "land_patrol", "name": "Land Patrol", "members": [{ "character": "ow-rules:brigand", "count": "1" }] },
+              { "type": "encounter", "id": "sea_serpent", "name": "Sea Serpent", "members": [{ "character": "ow-rules:serpent", "count": "1" }] },
               { "type": "event", "id": "move_tick", "kind": "set", "variable": "moves", "value": "campaign.var.moves + 1" },
               { "type": "event", "id": "food_upkeep", "kind": "set", "variable": "food_eaten", "value": "campaign.var.food_eaten + 1" },
               { "type": "event", "id": "moon_tick", "kind": "set", "variable": "moon_phase", "value": "(campaign.var.moon_phase + 1) % 24" },
@@ -732,14 +732,12 @@ public sealed class ContinuousOverworldTravelTests
                 "entries": { "dock": { "at": [2, 2], "pos": [2.0, 2.0, 0.0], "facing": "north", "yaw": 0 } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "avatar",
-                "character": {
-                  "name": "Avatar",
-                  "levels": [{ "class": "ow-rules:traveler", "gain": 20 }],
-                  "attributes": { "str": 14 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } }
-                }
+                "name": "Avatar",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 14 },
+                "progression": { "levels": [{ "class": "ow-rules:traveler", "gain": 20 }] }
               },
               {
                 "type": "campaign",
@@ -889,15 +887,13 @@ public sealed class ContinuousOverworldTravelTests
                 "entries": { "start": { "at": [4, 4], "pos": [4.5, 4.5, 0.0], "facing": "south", "yaw": 180 } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "avatar",
-                "character": {
-                  "name": "Avatar",
-                  "levels": [{ "class": "ow2-rules:traveler", "gain": 20 }],
-                  "attributes": { "str": 14 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "pack": [ {{foodPack}} ]
-                }
+                "name": "Avatar",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 14 },
+                "progression": { "levels": [{ "class": "ow2-rules:traveler", "gain": 20 }] },
+                "belongings": { "pack": [ {{foodPack}} ] }
               },
               {
                 "type": "campaign",

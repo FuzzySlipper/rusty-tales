@@ -6,7 +6,7 @@ namespace RustyTales.Core.Definitions;
 /// <summary>An expression found in a definition, checked once the whole module set is known.</summary>
 public sealed record ExpressionSite(string JsonPath, string Text, ExpressionKind Kind, string? SourceModule = null);
 
-/// <summary>A reference found in a definition: a <see cref="ReferenceKind"/> or a <see cref="StatKind"/>.</summary>
+/// <summary>A reference found in a definition: a <see cref="ReferenceKind"/>, a <see cref="StatKind"/> or a <see cref="SharedIdKind"/>.</summary>
 public sealed record ReferenceSite(string JsonPath, string Text, FieldKind Kind, string? SourceModule = null, bool IsMapKey = false);
 
 /// <summary>Where a field of a composed or lowered definition came from (its authoring module and diagnostic source).</summary>
@@ -79,6 +79,21 @@ public sealed class Definition(
 
     public string Name => Json.TryGetProperty("name", out JsonElement name) ? name.GetString()! : Id;
 
+    /// <summary>The value at a dotted path of field names, such as <c>combat.actions</c>.</summary>
+    public bool TryGet(string fields, out JsonElement value)
+    {
+        value = Json;
+        foreach (string field in fields.Split('.'))
+        {
+            if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(field, out value))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public string ModuleOf(string topLevelField) =>
         FieldOrigins is not null && FieldOrigins.TryGetValue(topLevelField, out FieldOrigin? origin)
             ? origin.Module
@@ -108,9 +123,18 @@ public sealed class Definition(
             return exact;
         }
 
-        if (TopLevelField(localPath) is string field && origins.TryGetValue(field, out FieldOrigin? top))
+        // A block's fields can each come from somewhere else, so the innermost field with an origin has it.
+        string fields = "";
+        FieldOrigin? innermost = null;
+        for (string rest = localPath; TopLevelField(rest) is string field; rest = $"${rest[(2 + field.Length)..]}")
         {
-            return top;
+            fields = fields.Length == 0 ? field : $"{fields}.{field}";
+            innermost = origins.TryGetValue(fields, out FieldOrigin? own) ? own : innermost;
+        }
+
+        if (innermost is not null)
+        {
+            return innermost;
         }
 
         return origins.TryGetValue("$", out FieldOrigin? root) ? root : null;

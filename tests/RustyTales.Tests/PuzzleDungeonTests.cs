@@ -142,13 +142,12 @@ public sealed class PuzzleDungeonTests
                 "actions": [{ "action": "weapon_strike", "from_item": "weapon" }]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "slime",
                 "name": "Sewer Slime",
-                "xp": 10,
-                "tracks": { "hp": "10" },
+                "vitals": { "tracks": { "hp": "10" } },
                 "stats": { "might": 10, "defense": 10, "move_speed": 2 },
-                "actions": [{ "action": "monster_attack", "name": "Pseudopod" }]
+                "combat": { "xp": 10, "actions": [{ "action": "monster_attack", "name": "Pseudopod" }] }
               },
               {
                 "type": "combat",
@@ -230,38 +229,30 @@ public sealed class PuzzleDungeonTests
               { "type": "variable", "id": "pit_open", "scope": "area", "value_type": "boolean", "initial": "true" },
               { "type": "variable", "id": "lower_plate_pressed", "scope": "campaign", "value_type": "boolean", "initial": "false" },{{extraDefs}}
               {
-                "type": "npc",
+                "type": "character",
                 "id": "h1",
-                "character": {
-                  "name": "Alden",
+                "name": "Alden",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
+                "stats": { "might": 15 },
+                "progression": {
                   "creation": "puz-rules:standard",
                   "levels": [{ "class": "puz-rules:fighter", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "might": 15 },
-                  "tracks": { "hp": { "current": 30, "max": 30 } },
-                  "balances": { "gold": 10 },
-                  "equipment": [],
-                  "pack": {{packJson}},
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 10 }, "pack": {{packJson}} }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "h2",
-                "character": {
-                  "name": "Bryn",
+                "name": "Bryn",
+                "vitals": { "tracks": { "hp": { "current": 28, "max": 28 } } },
+                "stats": { "might": 14 },
+                "progression": {
                   "creation": "puz-rules:standard",
                   "levels": [{ "class": "puz-rules:fighter", "gain": 28 }],
-                  "experience": 0,
-                  "attributes": { "might": 14 },
-                  "tracks": { "hp": { "current": 28, "max": 28 } },
-                  "balances": { "gold": 10 },
-                  "equipment": [],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 10 } }
               },
               {
                 "type": "campaign",
@@ -692,21 +683,17 @@ public sealed class PuzzleDungeonTests
                 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "h1",
-                "character": {
-                  "name": "Alden",
+                "name": "Alden",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
+                "stats": { "might": 15 },
+                "progression": {
                   "creation": "puz-rules:standard",
                   "levels": [{ "class": "puz-rules:fighter", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "might": 15 },
-                  "tracks": { "hp": { "current": 30, "max": 30 } },
-                  "balances": { "gold": 10 },
-                  "equipment": [],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 10 } }
               },
               {
                 "type": "campaign",

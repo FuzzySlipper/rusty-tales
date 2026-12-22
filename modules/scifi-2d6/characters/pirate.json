@@ -1,0 +1,34 @@
+{
+  "type": "character",
+  "id": "pirate",
+  "name": "Pirate",
+  "vitals": {
+    "tracks": {
+      "strength": "7",
+      "dexterity": "8",
+      "endurance": "7"
+    }
+  },
+  "stats": {
+    "gun_combat": "1",
+    "melee_combat": "0",
+    "armour": "1"
+  },
+  "combat": {
+    "actions": [
+      {
+        "action": "shoot",
+        "name": "Auto pistol",
+        "damage": "2d6"
+      },
+      {
+        "action": "melee_attack",
+        "name": "Blade",
+        "damage": "2d6"
+      }
+    ],
+    "reactions": [
+      "dodge"
+    ]
+  }
+}

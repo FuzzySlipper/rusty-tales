@@ -48,7 +48,7 @@ public sealed class GenreKitTests
             Assert.True(root.GetProperty("hasStartingParty").GetBoolean());
             Assert.True(root.GetProperty("attributes").GetArrayLength() >= 4);
             Assert.True(root.GetProperty("actions").GetArrayLength() >= 3);
-            Assert.True(root.GetProperty("monsters").GetArrayLength() >= 2);
+            Assert.True(root.GetProperty("characters").GetArrayLength() >= 2);
             Assert.True(root.GetProperty("assets").GetArrayLength() >= 5);
             Assert.Single(root.GetProperty("skins").EnumerateArray());
         }

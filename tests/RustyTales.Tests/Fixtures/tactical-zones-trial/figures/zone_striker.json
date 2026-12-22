@@ -1,6 +1,6 @@
 {
   "type": "figure",
   "id": "zone_striker",
-  "monster": "tactical-zones:zone_striker",
+  "character": "tactical-zones:zone_striker",
   "sprite": "placeholder-art:skeleton"
 }

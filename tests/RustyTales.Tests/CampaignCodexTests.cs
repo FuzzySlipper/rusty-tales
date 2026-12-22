@@ -84,19 +84,15 @@ public sealed class CampaignCodexTests
               { "type": "variable", "id": "found_despise_word", "value_type": "boolean", "initial": "false" },
               { "type": "variable", "id": "heard_shadow_name", "value_type": "boolean", "initial": "false" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "investigator",
-                "character": {
-                  "name": "Lyra",
+                "name": "Lyra",
+                "vitals": { "tracks": { "vitality": { "current": 16, "max": 16 } } },
+                "stats": { "wit": 14 },
+                "progression": {
                   "creation": "lore-rules:standard",
                   "levels": [{ "class": "lore-rules:scribe", "gain": 16 }],
-                  "experience": 0,
-                  "attributes": { "wit": 14 },
-                  "tracks": { "vitality": { "current": 16, "max": 16 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
+                  "experience": 0
                 }
               },
               {
@@ -281,15 +277,11 @@ public sealed class CampaignCodexTests
         File.WriteAllText(Path.Combine(classicDir, "campaign.json"), """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "delver",
-                "character": {
-                  "name": "Delver",
-                  "race": "classic:human",
-                  "creation": "classic:standard",
-                  "levels": [{ "class": "classic:fighter", "gain": 8 }],
-                  "experience": 0,
-                  "attributes": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "name": "Delver",
+                "race": "classic:human",
+                "vitals": {
                   "tracks": {
                     "hit_points": { "current": 8, "max": 8 },
                     "spells_1": { "current": 0, "max": 0 },
@@ -297,12 +289,10 @@ public sealed class CampaignCodexTests
                     "spells_3": { "current": 0, "max": 0 },
                     "spells_4": { "current": 0, "max": 0 },
                     "spells_5": { "current": 0, "max": 0 }
-                  },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                  }
+                },
+                "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -493,15 +483,11 @@ public sealed class CampaignCodexTests
               { "type": "variable", "id": "reported", "value_type": "boolean", "initial": "false" },
               { "type": "variable", "id": "rescued_scout", "value_type": "boolean", "initial": "false" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "vael",
-                "character": {
-                  "name": "Vael",
-                  "race": "classic:human",
-                  "creation": "classic:standard",
-                  "levels": [{ "class": "classic:fighter", "gain": 8 }],
-                  "experience": 0,
-                  "attributes": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "name": "Vael",
+                "race": "classic:human",
+                "vitals": {
                   "tracks": {
                     "hit_points": { "current": 8, "max": 8 },
                     "spells_1": { "current": 0, "max": 0 },
@@ -509,12 +495,10 @@ public sealed class CampaignCodexTests
                     "spells_3": { "current": 0, "max": 0 },
                     "spells_4": { "current": 0, "max": 0 },
                     "spells_5": { "current": 0, "max": 0 }
-                  },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                  }
+                },
+                "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 }
               },
               {
                 "type": "area",

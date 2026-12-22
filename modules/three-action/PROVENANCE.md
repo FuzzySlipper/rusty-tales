@@ -55,8 +55,8 @@ None.
 | `spells/` and their actions (Ignition, Divine Lance, Shield, Force Barrage, Bless, Heal, Blazing Bolt, Spiritual Armament, Fireball, Heroism) | Player Core: Spells |
 | `items/`, `tracks/shield_points` (weapons with damage dice, agile, deadly and categories; armor with AC bonus and Dexterity cap; wooden shields with Hardness 3, HP 12 and BT 6; steel shields with Hardness 5, HP 20 and BT 10) | Player Core: Equipment |
 | `currencies/gold` | Player Core: Equipment prices |
-| `monsters/wolf`, `zombie_shambler`, `giant_centipede`, `boar` | Monster Core |
-| `monsters/bandit`, `ruffian` | NPC Core |
+| `characters/wolf`, `zombie_shambler`, `giant_centipede`, `boar` | Monster Core |
+| `characters/bandit`, `ruffian` | NPC Core |
 | Creature XP (party level −2 is 20 XP, party level 40, +1 is 60) | GM Core: Building Encounters |
 
 Heritages, backgrounds and feats without a combat effect here are listed with a

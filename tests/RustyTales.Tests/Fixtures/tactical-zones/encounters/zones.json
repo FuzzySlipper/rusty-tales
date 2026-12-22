@@ -2,9 +2,9 @@
   "type": "encounter",
   "id": "zones",
   "name": "Shared-zone duelists",
-  "monsters": [
+  "members": [
     {
-      "monster": "tactical-zones:zone_duelist",
+      "character": "tactical-zones:zone_duelist",
       "count": "2"
     }
   ],

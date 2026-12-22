@@ -2,9 +2,9 @@
   "type": "encounter",
   "id": "centipede_nest",
   "name": "Centipede nest",
-  "monsters": [
+  "members": [
     {
-      "monster": "giant_centipede",
+      "character": "giant_centipede",
       "count": "4"
     }
   ]

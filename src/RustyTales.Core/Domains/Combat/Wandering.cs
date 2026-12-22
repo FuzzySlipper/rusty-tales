@@ -191,7 +191,7 @@ public sealed class Wandering(CampaignRunner runner)
 
     /// <summary>
     /// Interprets a script-supplied encounter selection: <c>"none"</c>, a qualified encounter ID,
-    /// or a JSON object <c>{ name?, combat?, event?, encounter?, groups?: [{ monster, count, row?, group?, level?, identified? }] }</c>.
+    /// or a JSON object <c>{ name?, combat?, event?, encounter?, groups?: [{ character, count, row?, group?, level?, identified? }] }</c>.
     /// </summary>
     internal bool TryStartDynamicEncounter(string rawSelection, Definition? defaultCombat, DiceRoller dice, List<PlayFact> facts)
     {
@@ -261,7 +261,7 @@ public sealed class Wandering(CampaignRunner runner)
 
             JsonElement groupsEl = root.TryGetProperty("groups", out JsonElement gEl) && gEl.ValueKind == JsonValueKind.Array
                 ? gEl
-                : (root.TryGetProperty("monsters", out JsonElement mEl) && mEl.ValueKind == JsonValueKind.Array ? mEl : default);
+                : default;
             if (groupsEl.ValueKind != JsonValueKind.Array || groupsEl.GetArrayLength() == 0)
             {
                 return false;
@@ -295,18 +295,18 @@ public sealed class Wandering(CampaignRunner runner)
         List<string> entries = [];
         foreach (JsonElement g in groupsEl.EnumerateArray())
         {
-            if (g.ValueKind != JsonValueKind.Object || !g.TryGetProperty("monster", out JsonElement mEl) || mEl.ValueKind != JsonValueKind.String)
+            if (g.ValueKind != JsonValueKind.Object || !g.TryGetProperty("character", out JsonElement mEl) || mEl.ValueKind != JsonValueKind.String)
             {
                 continue;
             }
 
-            string monsterId = mEl.GetString()!;
+            string definitionId = mEl.GetString()!;
             string countExpr = g.TryGetProperty("count", out JsonElement cEl)
                 ? (cEl.ValueKind == JsonValueKind.String ? cEl.GetString()! : cEl.GetRawText())
                 : "1";
             List<string> fields =
             [
-                $"\"monster\":{JsonSerializer.Serialize(monsterId, CoreJsonContext.Default.String)}",
+                $"\"character\":{JsonSerializer.Serialize(definitionId, CoreJsonContext.Default.String)}",
                 $"\"count\":{JsonSerializer.Serialize(countExpr, CoreJsonContext.Default.String)}",
             ];
             if (g.TryGetProperty("group", out JsonElement grpEl) && grpEl.ValueKind == JsonValueKind.Number)
@@ -334,11 +334,11 @@ public sealed class Wandering(CampaignRunner runner)
 
         if (entries.Count == 0)
         {
-            error = "no valid monster groups were supplied.";
+            error = "no valid groups were supplied.";
             return null;
         }
 
-        string encJson = $"{{\"type\":\"encounter\",\"id\":\"dynamic_encounter\",\"name\":{JsonSerializer.Serialize(name, CoreJsonContext.Default.String)},\"monsters\":[{string.Join(",", entries)}]}}";
+        string encJson = $"{{\"type\":\"encounter\",\"id\":\"dynamic_encounter\",\"name\":{JsonSerializer.Serialize(name, CoreJsonContext.Default.String)},\"members\":[{string.Join(",", entries)}]}}";
         return Rules.CompileInlineDefinition("encounter", encJson, out error);
     }
 }

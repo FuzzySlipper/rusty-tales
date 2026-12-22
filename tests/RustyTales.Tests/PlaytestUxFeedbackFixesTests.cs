@@ -57,7 +57,7 @@ public sealed class PlaytestUxFeedbackFixesTests
               { "type": "class", "id": "delver", "name": "Delver", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "item", "id": "fused_bomb", "name": "Fused Bomb", "kind": "consumable", "cost": 5, "currency": "coin", "weight": 1 },
               { "type": "item", "id": "rock", "name": "Rock", "kind": "trinket", "cost": 0, "currency": "coin", "weight": 1 },
-              { "type": "monster", "id": "rat", "name": "Cave Rat", "tracks": { "hp": 6 }, "actions": [], "xp": 10 },
+              { "type": "character", "id": "rat", "name": "Cave Rat", "vitals": { "tracks": { "hp": 6 } }, "combat": { "xp": 10 } },
               { "type": "body", "id": "hero", "name": "Delver", "faction": "party", "step_ms": 200, "actions": [] },
               { "type": "body", "id": "rat_body", "name": "Cave Rat", "faction": "foes", "step_ms": 300, "actions": [] }
             ]
@@ -70,20 +70,13 @@ public sealed class PlaytestUxFeedbackFixesTests
             ("campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
-                  "creation": "throw-rules:std",
-                  "levels": [{ "class": "throw-rules:delver", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": ["throw-rules:fused_bomb"],
-                  "conditions": []
-                }
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "throw-rules:std", "levels": [{ "class": "throw-rules:delver", "gain": 20 }], "experience": 0 },
+                "belongings": { "pack": ["throw-rules:fused_bomb"] }
               },
               {
                 "type": "area",
@@ -166,20 +159,12 @@ public sealed class PlaytestUxFeedbackFixesTests
             ("campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "scout",
-                "character": {
-                  "name": "Scout",
-                  "creation": "door-rules:std",
-                  "levels": [{ "class": "door-rules:scout", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Scout",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "door-rules:std", "levels": [{ "class": "door-rules:scout", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -271,20 +256,12 @@ public sealed class PlaytestUxFeedbackFixesTests
             ("campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "alden",
-                "character": {
-                  "name": "Alden",
-                  "creation": "tac-rules:std",
-                  "levels": [{ "class": "tac-rules:rifleman", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Alden",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "tac-rules:std", "levels": [{ "class": "tac-rules:rifleman", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",

@@ -290,8 +290,8 @@ export function scanModuleVocabulary(moduleId: string, dirs: string[]): ModuleVo
             });
           }
           for (const a of d.actors || []) {
-            if (!a || !(a.id || a.npc)) continue;
-            const id = stripModulePrefix(a.id || a.npc);
+            if (!a?.id) continue;
+            const id = stripModulePrefix(a.id);
             actorMap.set(id, {
               id,
               name: a.name || id,

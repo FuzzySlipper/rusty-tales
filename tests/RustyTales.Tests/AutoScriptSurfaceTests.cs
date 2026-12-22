@@ -68,13 +68,12 @@ public sealed class AutoScriptSurfaceTests
                 "always": [{ "op": "damage", "track": "hp", "amount": "5" }]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "slime",
                 "name": "Slime",
-                "tracks": { "hp": "10" },
+                "vitals": { "tracks": { "hp": "10" } },
                 "stats": { "might": 8 },
-                "actions": [{ "action": "strike" }],
-                "xp": 10
+                "combat": { "actions": [{ "action": "strike" }], "xp": 10 }
               },
               {
                 "type": "combat",
@@ -121,27 +120,20 @@ public sealed class AutoScriptSurfaceTests
             [
               { "type": "variable", "id": "wind_dir", "value_type": "text", "initial": "'calm'" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "ada",
-                "character": {
-                  "name": "Ada",
-                  "creation": "auto-rules:std",
-                  "levels": [{ "class": "auto-rules:mage", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "might": 10 },
-                  "tracks": { "hp": { "current": 30, "max": 30 }, "mp": { "current": 20, "max": 20 } },
-                  "balances": { "gold": 50 },
-                  "equipment": [],
-                  "pack": ["auto-rules:pure_might", "auto-rules:garlic", "auto-rules:garlic"],
-                  "spells": ["auto-rules:create_food"],
-                  "conditions": []
-                }
+                "name": "Ada",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 }, "mp": { "current": 20, "max": 20 } } },
+                "stats": { "might": 10 },
+                "progression": { "creation": "auto-rules:std", "levels": [{ "class": "auto-rules:mage", "gain": 30 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 50 }, "pack": ["auto-rules:pure_might", "auto-rules:garlic", "auto-rules:garlic"] },
+                "spells": { "known": ["auto-rules:create_food"] }
               },
               {
                 "type": "encounter",
                 "id": "arena_bout",
                 "name": "Arena Slime",
-                "monsters": [{ "monster": "auto-rules:slime", "count": 1 }]
+                "members": [{ "character": "auto-rules:slime", "count": 1 }]
               },
               {
                 "type": "event",

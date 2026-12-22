@@ -32,6 +32,6 @@
     "levels": [{ "xp": 0, "hp": "6" }],
     "actions": [{ "action": "strike", "damage": "1" }, { "action": "brace" }]
   },
-  { "type": "monster", "id": "raider", "name": "Raider", "tracks": { "hp": "4" }, "actions": [{ "action": "brace" }], "xp": 10 },
-  { "type": "monster", "id": "slinger", "name": "Slinger", "tracks": { "hp": "4" }, "actions": [{ "action": "brace" }], "xp": 10 }
+  { "type": "character", "id": "raider", "name": "Raider", "vitals": { "tracks": { "hp": "4" } }, "combat": { "actions": [{ "action": "brace" }], "xp": 10 } },
+  { "type": "character", "id": "slinger", "name": "Slinger", "vitals": { "tracks": { "hp": "4" } }, "combat": { "actions": [{ "action": "brace" }], "xp": 10 } }
 ]

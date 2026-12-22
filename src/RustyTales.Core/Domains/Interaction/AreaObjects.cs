@@ -780,10 +780,10 @@ public sealed class AreaObjects(CampaignRunner runner)
     }
 
     /// <summary>
-    /// Handles natural one-shot or in-conversation <c>ask &lt;npc&gt; about &lt;topic&gt;</c>
-    /// and <c>tell &lt;npc&gt; about &lt;topic&gt;</c> phrases.
+    /// Handles natural one-shot or in-conversation <c>ask &lt;name&gt; about &lt;topic&gt;</c>
+    /// and <c>tell &lt;name&gt; about &lt;topic&gt;</c> phrases.
     /// </summary>
-    internal bool TryAskNpcAbout(string parsedRest, DiceRoller dice, List<PlayFact> facts, string? rawRest = null)
+    internal bool TryAskAbout(string parsedRest, DiceRoller dice, List<PlayFact> facts, string? rawRest = null)
     {
         int aboutIdx = parsedRest.IndexOf(" about ", StringComparison.OrdinalIgnoreCase);
         if (aboutIdx <= 0)
@@ -791,9 +791,9 @@ public sealed class AreaObjects(CampaignRunner runner)
             return false;
         }
 
-        string npcToken = StripLeadingArticles(parsedRest[..aboutIdx].Trim());
+        string nameToken = StripLeadingArticles(parsedRest[..aboutIdx].Trim());
         string topicToken = parsedRest[(aboutIdx + " about ".Length)..].Trim();
-        if (npcToken.Length == 0 || topicToken.Length == 0)
+        if (nameToken.Length == 0 || topicToken.Length == 0)
         {
             return false;
         }
@@ -816,7 +816,7 @@ public sealed class AreaObjects(CampaignRunner runner)
         if (wasInAsk && State.PendingAsk is Definition currentAsk)
         {
             string? speaker = currentAsk.Json.TryGetProperty("speaker", out JsonElement spk) ? spk.GetString() : null;
-            if (speaker is not null && MatchesActorName(npcToken, speaker, speaker))
+            if (speaker is not null && MatchesActorName(nameToken, speaker, speaker))
             {
                 runner.Asking.AskTopic(rawTopicToken, dice, facts, parsedKeyword: topicToken);
                 return true;
@@ -854,12 +854,12 @@ public sealed class AreaObjects(CampaignRunner runner)
         }
 
         ActiveActor? target = areaActors
-            .Where(actor => IsActorInTalkReach(actor) && MatchesActorName(npcToken, actor.Id, actor.Name))
+            .Where(actor => IsActorInTalkReach(actor) && MatchesActorName(nameToken, actor.Id, actor.Name))
             .OrderBy(actor => Math.Pow((actor.X + 0.5) - contX, 2) + Math.Pow((actor.Y + 0.5) - contY, 2))
             .FirstOrDefault();
         if (target is null)
         {
-            ActiveActor? distant = areaActors.FirstOrDefault(actor => MatchesActorName(npcToken, actor.Id, actor.Name));
+            ActiveActor? distant = areaActors.FirstOrDefault(actor => MatchesActorName(nameToken, actor.Id, actor.Name));
             if (distant is not null)
             {
                 facts.Add(new RefusedFact($"{distant.Name} is too far away; move closer to talk."));
@@ -871,7 +871,7 @@ public sealed class AreaObjects(CampaignRunner runner)
                 return false;
             }
 
-            facts.Add(new RefusedFact($"there is no one named '{npcToken}' nearby."));
+            facts.Add(new RefusedFact($"there is no one named '{nameToken}' nearby."));
             return true;
         }
 
@@ -892,7 +892,7 @@ public sealed class AreaObjects(CampaignRunner runner)
                 : (deltaY > 0 ? Facing.South : Facing.North);
         }
 
-        // Open the NPC's conversation quietly (preserving any greeting text if not already asked),
+        // Open the character's conversation quietly (preserving any greeting text if not already asked),
         // then immediately answer the requested topic.
         List<PlayFact> openFacts = [];
         runner.Chain.Run(target.Event, dice, openFacts);
@@ -906,7 +906,7 @@ public sealed class AreaObjects(CampaignRunner runner)
         Definition openedAsk = State.PendingAsk;
         runner.Asking.AskTopic(rawTopicToken, dice, facts, parsedKeyword: topicToken);
 
-        // One-shot `ask <npc> about <topic>` from exploration should not trap the player in a modal ask prompt,
+        // One-shot `ask <name> about <topic>` from exploration should not trap the player in a modal ask prompt,
         // unless the topic itself handed off to a menu, shop, combat, or a different ask prompt.
         if (!wasInAsk && State.PendingAsk == openedAsk)
         {

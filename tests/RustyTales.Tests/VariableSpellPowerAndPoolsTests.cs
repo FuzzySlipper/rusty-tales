@@ -310,12 +310,11 @@ public sealed class VariableSpellPowerAndPoolsTests
             "actions": [ { "action": "poke" } ]
           },
           {
-            "type": "monster",
+            "type": "character",
             "id": "goblin",
             "name": "Goblin",
-            "tracks": { "hp": "30" },
-            "actions": [ { "action": "poke" } ],
-            "xp": 50
+            "vitals": { "tracks": { "hp": "30" } },
+            "combat": { "actions": [ { "action": "poke" } ], "xp": 50 }
           },
           {
             "type": "combat",
@@ -375,13 +374,16 @@ public sealed class VariableSpellPowerAndPoolsTests
             "starting_party": ["lyra"]
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "lyra",
-            "control": "manual",
-            "character": {
-              "id": "lyra",
-              "name": "Lyra",
-              "race": "mag-rules:elf",
+            "name": "Lyra",
+            "race": "mag-rules:elf",
+            "vitals": {
+              "tracks": { "hp": { "current": 20, "max": 40 }, "stamina": { "current": 30, "max": 30 } },
+              "pools": { "fire": { "current": 40, "max": 40 } }
+            },
+            "stats": { "int": 16 },
+            "progression": {
               "creation": "mag-rules:standard",
               "levels": [
                 { "class": "mag-rules:mage", "gain": 10 },
@@ -389,21 +391,17 @@ public sealed class VariableSpellPowerAndPoolsTests
                 { "class": "mag-rules:mage", "gain": 10 },
                 { "class": "mag-rules:mage", "gain": 10 }
               ],
-              "experience": 300,
-              "attributes": { "int": 16 },
-              "tracks": { "hp": { "current": 20, "max": 40 }, "stamina": { "current": 30, "max": 30 } },
-              "pools": { "fire": { "current": 40, "max": 40 } },
-              "spells": ["mag-rules:flame_mend", "mag-rules:arcane_eye"],
-              "balances": { "gold": 50 },
-              "equipment": [],
-              "conditions": []
-            }
+              "experience": 300
+            },
+            "belongings": { "balances": { "gold": 50 } },
+            "spells": { "known": ["mag-rules:flame_mend", "mag-rules:arcane_eye"] },
+            "combat": { "control": "manual" }
           },
           {
             "type": "encounter",
             "id": "goblin_bout",
             "name": "Goblin Bout",
-            "monsters": [ { "monster": "mag-rules:goblin", "count": 1 } ]
+            "members": [ { "character": "mag-rules:goblin", "count": 1 } ]
           },
           {
             "type": "event",
@@ -611,12 +609,11 @@ public sealed class VariableSpellPowerAndPoolsTests
             "description": "Two-step max_targets spell with rolled pool cost."
           },
           {
-            "type": "monster",
+            "type": "character",
             "id": "imp",
             "name": "Imp",
-            "tracks": { "hp": "40" },
-            "actions": [ { "action": "poke" } ],
-            "xp": 10
+            "vitals": { "tracks": { "hp": "40" } },
+            "combat": { "actions": [ { "action": "poke" } ], "xp": 10 }
           },
           {
             "type": "combat",
@@ -673,30 +670,31 @@ public sealed class VariableSpellPowerAndPoolsTests
             "starting_party": ["vera"]
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "vera",
-            "control": "manual",
-            "character": {
-              "id": "vera",
-              "name": "Vera",
-              "race": "mag2-rules:elf",
+            "name": "Vera",
+            "race": "mag2-rules:elf",
+            "vitals": {
+              "tracks": { "hp": { "current": 15, "max": 30 }, "mp": { "current": 30, "max": 30 } },
+              "pools": { "fire": { "current": 10, "max": 20 } }
+            },
+            "stats": { "int": 16 },
+            "progression": {
               "creation": "mag2-rules:standard",
               "levels": [ { "class": "mag2-rules:mage", "gain": 20 }, { "class": "mag2-rules:mage", "gain": 10 } ],
-              "experience": 100,
-              "attributes": { "int": 16 },
-              "tracks": { "hp": { "current": 15, "max": 30 }, "mp": { "current": 30, "max": 30 } },
-              "pools": { "fire": { "current": 10, "max": 20 } },
-              "spells": ["mag2-rules:nested_heal", "mag2-rules:hook_curse", "mag2-rules:volatile_blast", "mag2-rules:chain_spark"],
-              "balances": { "gold": 10 },
-              "equipment": [],
-              "conditions": []
-            }
+              "experience": 100
+            },
+            "belongings": { "balances": { "gold": 10 } },
+            "spells": {
+              "known": ["mag2-rules:nested_heal", "mag2-rules:hook_curse", "mag2-rules:volatile_blast", "mag2-rules:chain_spark"]
+            },
+            "combat": { "control": "manual" }
           },
           {
             "type": "encounter",
             "id": "two_imps",
             "name": "Two Imps",
-            "monsters": [ { "monster": "mag2-rules:imp", "count": 2 } ]
+            "members": [ { "character": "mag2-rules:imp", "count": 2 } ]
           },
           {
             "type": "event",
@@ -1003,12 +1001,11 @@ public sealed class VariableSpellPowerAndPoolsTests
             "description": "Power-scaled self movement spell."
           },
           {
-            "type": "monster",
+            "type": "character",
             "id": "dummy",
             "name": "Dummy",
-            "tracks": { "hp": "40" },
-            "actions": [ { "action": "poke_b1" }, { "action": "poke_b2" } ],
-            "xp": 100
+            "vitals": { "tracks": { "hp": "40" } },
+            "combat": { "actions": [ { "action": "poke_b1" }, { "action": "poke_b2" } ], "xp": 100 }
           },
           {
             "type": "combat",
@@ -1079,50 +1076,36 @@ public sealed class VariableSpellPowerAndPoolsTests
             "starting_party": ["ada", "ben"]
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "ada",
-            "control": "manual",
-            "character": {
-              "id": "ada",
-              "name": "Ada",
-              "race": "mag3-rules:elf",
-              "creation": "mag3-rules:standard",
-              "levels": [ { "class": "mag3-rules:mage", "gain": 30 } ],
-              "experience": 0,
-              "attributes": { "int": 18 },
-              "tracks": { "hp": { "current": 20, "max": 30 } },
-              "pools": { "fire": { "current": 10, "max": 20 } },
-              "spells": ["mag3-rules:low_power_field", "mag3-rules:rebate_hex", "mag3-rules:dice_price_bolt", "mag3-rules:blink_spell"],
-              "balances": { "gold": 10 },
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Ada",
+            "race": "mag3-rules:elf",
+            "vitals": { "tracks": { "hp": { "current": 20, "max": 30 } }, "pools": { "fire": { "current": 10, "max": 20 } } },
+            "stats": { "int": 18 },
+            "progression": { "creation": "mag3-rules:standard", "levels": [ { "class": "mag3-rules:mage", "gain": 30 } ], "experience": 0 },
+            "belongings": { "balances": { "gold": 10 } },
+            "spells": {
+              "known": ["mag3-rules:low_power_field", "mag3-rules:rebate_hex", "mag3-rules:dice_price_bolt", "mag3-rules:blink_spell"]
+            },
+            "combat": { "control": "manual" }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "ben",
-            "control": "manual",
-            "character": {
-              "id": "ben",
-              "name": "Ben",
-              "race": "mag3-rules:elf",
-              "creation": "mag3-rules:standard",
-              "levels": [ { "class": "mag3-rules:mage", "gain": 30 } ],
-              "experience": 0,
-              "attributes": { "int": 14 },
-              "tracks": { "hp": { "current": 30, "max": 30 } },
-              "pools": { "fire": { "current": 10, "max": 20 } },
-              "spells": ["mag3-rules:rebate_hex"],
-              "balances": { "gold": 10 },
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Ben",
+            "race": "mag3-rules:elf",
+            "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } }, "pools": { "fire": { "current": 10, "max": 20 } } },
+            "stats": { "int": 14 },
+            "progression": { "creation": "mag3-rules:standard", "levels": [ { "class": "mag3-rules:mage", "gain": 30 } ], "experience": 0 },
+            "belongings": { "balances": { "gold": 10 } },
+            "spells": { "known": ["mag3-rules:rebate_hex"] },
+            "combat": { "control": "manual" }
           },
           {
             "type": "encounter",
             "id": "dummy_enc",
             "name": "Dummy",
-            "monsters": [ { "monster": "mag3-rules:dummy", "count": 1 } ]
+            "members": [ { "character": "mag3-rules:dummy", "count": 1 } ]
           },
           {
             "type": "event",

@@ -179,7 +179,7 @@ internal static class UafDatabaseConverter
         JsonArray monstersJson = ConvertMonsters(monsterRecords, profile, monsterIcons, warnings, todos);
         if (monstersJson.Count > 0)
         {
-            files["monsters.json"] = monstersJson;
+            files["characters.json"] = monstersJson;
         }
 
         return new UafDatabaseResult
@@ -367,7 +367,7 @@ internal static class UafDatabaseConverter
         }
 
         Dictionary<string, string> knownMonsters = new(StringComparer.OrdinalIgnoreCase);
-        foreach (Definition monster in OfType(DefinitionTypes.Monster))
+        foreach (Definition monster in OfType(DefinitionTypes.Character))
         {
             RegisterLookup(knownMonsters, monster.Id, DefName(monster), monster.QualifiedId);
         }
@@ -1675,21 +1675,9 @@ internal static class UafDatabaseConverter
                 });
             }
 
-            JsonObject def = new()
-            {
-                ["type"] = "monster",
-                ["id"] = localId,
-                ["name"] = displayName,
-                ["class"] = FormatClassRef(profile.DefaultClass, profile),
-                ["level"] = level,
-                ["tracks"] = new JsonObject
-                {
-                    [FormatRulesetRef(profile.HitPointsTrack, profile)] = hpExpr,
-                },
-                ["stats"] = stats,
-                ["actions"] = actions,
-                ["xp"] = xp,
-            };
+            JsonObject def = ImportedCharacters.Creature(displayName, FormatClassRef(profile.DefaultClass, profile), level, profile.HitPointsTrack, hpExpr, stats, actions, xp);
+            def["type"] = "character";
+            def["id"] = localId;
 
             List<string> tags = [];
             if (isUndead)
@@ -1757,7 +1745,7 @@ internal static class UafDatabaseConverter
             RegisterLookup(profile.KnownMonstersByKey, localId, displayName, qualified);
             RegisterLookup(profile.KnownMonstersByKey, UafTextParser.ToDefinitionId(rawName, "monster"), rawName, qualified);
 
-            RecordScriptTodos(rec, $"{profile.ContentModuleId}/monsters.json#{localId}", todos);
+            RecordScriptTodos(rec, $"{profile.ContentModuleId}/characters.json#{localId}", todos);
         }
 
         _ = warnings;

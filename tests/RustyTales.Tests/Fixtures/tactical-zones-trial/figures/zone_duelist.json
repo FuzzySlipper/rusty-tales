@@ -1,6 +1,6 @@
 {
   "type": "figure",
   "id": "zone_duelist",
-  "monster": "tactical-zones:zone_duelist",
+  "character": "tactical-zones:zone_duelist",
   "sprite": "placeholder-art:skeleton"
 }

@@ -33,7 +33,7 @@ adapted into data; no text was copied beyond skill names and short game terms.
 | `conditions/mild`, `moderate`, `severe`, `physical_hit`, `mental_hit`, `taken_out` (stress absorbs one shift a box; consequences absorb 2, 4 and 6; a hit that can't be absorbed takes you out) | Taking Harm, Stress, Consequences, Getting Taken Out |
 | `checks/` (4dF plus a skill against the defender's 4dF plus a skill; fail, tie, success, success with style at three shifts or more) | Taking Action, Rolling the Dice; Outcomes |
 | `actions/` (attack with Fight, Shoot or Provoke; create an advantage) | The Four Actions |
-| `monsters/` (minor NPCs with a few stress boxes and no consequences; a supporting NPC with consequences) | Running the Game: NPCs |
+| `characters/` (minor NPCs with a few stress boxes and no consequences; a supporting NPC with consequences) | Running the Game: NPCs |
 | `features/` (stunts: +2 to an action with a skill, or an extra stress box) | Stunts |
 | `combat/conflict` (three shared zones, adjacent-zone movement, and elective/popcorn turn order) | [Challenges, Conflicts, and Contests](https://fate-srd.com/fate-condensed/challenges-conflicts-and-contests), “Zones” and “Turn Order” |
 

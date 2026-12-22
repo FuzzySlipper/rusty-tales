@@ -2,7 +2,7 @@
   "type": "event",
   "id": "recruit_guide",
   "kind": "join",
-  "npc": "guide",
+  "character": "guide",
   "next": "guide_joined",
   "on_refused": "services_done"
 }

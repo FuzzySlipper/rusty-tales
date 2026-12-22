@@ -71,20 +71,12 @@ public sealed class ContinuousActorsAndProcgenBlocksTests
             ("campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "stranger",
-                "character": {
-                  "name": "Stranger",
-                  "creation": "cont-rules:std",
-                  "levels": [{ "class": "cont-rules:avatar", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Stranger",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "cont-rules:std", "levels": [{ "class": "cont-rules:avatar", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "event",

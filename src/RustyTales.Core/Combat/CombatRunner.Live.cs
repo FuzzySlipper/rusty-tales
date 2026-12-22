@@ -178,7 +178,7 @@ public sealed partial class CombatRunner
                 member.Group,
                 member.Row,
                 member.Identified,
-                member.Creature.Monster?.QualifiedId,
+                member.Creature.Template?.QualifiedId,
                 member.Summoned,
                 member.Creature.Conditions.Count == 0
                     ? null
@@ -1726,7 +1726,7 @@ public sealed partial class CombatRunner
         {
             Class = source.Class,
             Race = source.Race,
-            Monster = source.Monster,
+            Template = source.Template,
             Level = source.Level,
             Position = source.Position,
             Row = source.Row,

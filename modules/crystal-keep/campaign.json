@@ -17,32 +17,32 @@
   { "type": "figure", "id": "whitemage_fig", "class": "jrpg-rules:white_mage", "sprite": "jrpg-art:hero_whitemage", "icon": "jrpg-art:whitemage_portrait" },
   { "type": "figure", "id": "blackmage_fig", "class": "jrpg-rules:black_mage", "sprite": "jrpg-art:hero_blackmage", "icon": "jrpg-art:blackmage_portrait" },
   { "type": "figure", "id": "ranger_fig", "class": "jrpg-rules:ranger", "sprite": "jrpg-art:hero_ranger", "icon": "jrpg-art:ranger_portrait" },
-  { "type": "figure", "id": "slime_fig", "monster": "jrpg-rules:crystal_slime", "sprite": "jrpg-art:monster_slime", "icon": "jrpg-art:gem_icon" },
-  { "type": "figure", "id": "golem_fig", "monster": "jrpg-rules:rune_golem", "sprite": "jrpg-art:monster_golem", "icon": "jrpg-art:gem_icon" },
-  { "type": "figure", "id": "drake_fig", "monster": "jrpg-rules:crimson_drake", "sprite": "jrpg-art:monster_drake", "icon": "jrpg-art:gem_icon" },
+  { "type": "figure", "id": "slime_fig", "character": "jrpg-rules:crystal_slime", "sprite": "jrpg-art:monster_slime", "icon": "jrpg-art:gem_icon" },
+  { "type": "figure", "id": "golem_fig", "character": "jrpg-rules:rune_golem", "sprite": "jrpg-art:monster_golem", "icon": "jrpg-art:gem_icon" },
+  { "type": "figure", "id": "drake_fig", "character": "jrpg-rules:crimson_drake", "sprite": "jrpg-art:monster_drake", "icon": "jrpg-art:gem_icon" },
   {
     "type": "encounter",
     "id": "slime_ambush",
     "name": "Crystal Slimes",
-    "monsters": [
-      { "monster": "jrpg-rules:crystal_slime", "count": "2" }
+    "members": [
+      { "character": "jrpg-rules:crystal_slime", "count": "2" }
     ]
   },
   {
     "type": "encounter",
     "id": "golem_patrol",
     "name": "Citadel Sentinel",
-    "monsters": [
-      { "monster": "jrpg-rules:rune_golem", "count": "1" },
-      { "monster": "jrpg-rules:crystal_slime", "count": "1" }
+    "members": [
+      { "character": "jrpg-rules:rune_golem", "count": "1" },
+      { "character": "jrpg-rules:crystal_slime", "count": "1" }
     ]
   },
   {
     "type": "encounter",
     "id": "drake_finale",
     "name": "The Crimson Drake",
-    "monsters": [
-      { "monster": "jrpg-rules:crimson_drake", "count": "1" }
+    "members": [
+      { "character": "jrpg-rules:crimson_drake", "count": "1" }
     ]
   }
 ]

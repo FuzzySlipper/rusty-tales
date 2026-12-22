@@ -359,20 +359,13 @@ public sealed class NonRpgErgonomicsAndTagsTests
         scratch.Write(Path.Combine("solo-camp", "world.json"), """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "pilot",
-                "tags": ["eva_suit"],
-                "character": {
-                  "name": "Pilot Vega",
-                  "levels": [],
-                  "experience": 0,
-                  "attributes": {},
-                  "tracks": { "suit_integrity": { "current": 100, "max": 100 } },
-                  "balances": {},
-                  "equipment": [],
-                  "conditions": [],
-                  "tags": ["crew"]
-                }
+                "name": "Pilot Vega",
+                "tags": ["eva_suit", "crew"],
+                "vitals": { "tracks": { "suit_integrity": { "current": 100, "max": 100 } } },
+                "stats": {},
+                "progression": { "levels": [], "experience": 0 }
               },
               {
                 "type": "area",
@@ -556,37 +549,31 @@ public sealed class NonRpgErgonomicsAndTagsTests
         scratch.Write(Path.Combine("rpg-camp", "world.json"), """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "aria",
                 "tags": ["vanguard"],
-                "character": {
-                  "name": "Aria",
+                "name": "Aria",
+                "race": "rpg-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 14 },
+                "progression": {
                   "creation": "rpg-rules:standard",
-                  "race": "rpg-rules:human",
                   "levels": [{ "class": "rpg-rules:fighter", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 14 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": {},
-                  "equipment": [],
-                  "conditions": []
+                  "experience": 0
                 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "bram",
-                "character": {
-                  "name": "Bram",
+                "name": "Bram",
+                "race": "rpg-rules:human",
+                "tags": ["scout_ally"],
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 12 },
+                "progression": {
                   "creation": "rpg-rules:standard",
-                  "race": "rpg-rules:human",
                   "levels": [{ "class": "rpg-rules:fighter", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": {},
-                  "equipment": [],
-                  "conditions": [],
-                  "tags": ["scout_ally"]
+                  "experience": 0
                 }
               },
               {

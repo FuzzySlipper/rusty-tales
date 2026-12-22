@@ -471,7 +471,7 @@ public sealed class FormationSection : StateSection<FormationState>
 
 /// <summary>
 /// A blow's cast through a group standing on a formation board, and the tactics.screen hooks'
-/// answer to it: the same for the party and for a monster group. Holders are keyed by
+/// answer to it: the same for the party and for a group. Holders are keyed by
 /// position (x,y) and named by their actor ID (a party character's ID).
 /// </summary>
 internal static class FormationCast

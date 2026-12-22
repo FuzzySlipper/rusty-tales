@@ -66,20 +66,12 @@ public sealed class TilemapOneWayDoorTests
                 "starting_party": ["avatar"]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "avatar",
-                "character": {
-                  "name": "Avatar",
-                  "creation": "u6-rules:std",
-                  "levels": [ { "class": "u6-rules:fighter", "gain": 20 } ],
-                  "experience": 0,
-                  "attributes": { "str": 14 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Avatar",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 14 },
+                "progression": { "creation": "u6-rules:std", "levels": [ { "class": "u6-rules:fighter", "gain": 20 } ], "experience": 0 }
               },
               {
                 "type": "event",

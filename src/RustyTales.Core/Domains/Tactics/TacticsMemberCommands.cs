@@ -13,7 +13,7 @@ internal static partial class TacticsCommands
 
         public override IReadOnlyList<string> Syntax => ["members"];
 
-        public override string Description => "In a tactical area, lists each body's members (the party's and every other body's monsters) with their tracks and conditions and whether each is down, and the bodies defeated here.";
+        public override string Description => "In a tactical area, lists each body's members (the party's and every other body's characters) with their tracks and conditions and whether each is down, and the bodies defeated here.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
         {

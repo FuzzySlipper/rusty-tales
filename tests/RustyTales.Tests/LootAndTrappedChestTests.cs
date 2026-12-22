@@ -244,13 +244,11 @@ public sealed class LootAndTrappedChestTests
             ]
           },
           {
-            "type": "monster",
+            "type": "character",
             "id": "goblin",
             "name": "Goblin",
-            "xp": 20,
-            "loot_table": "goblin_pouch",
-            "tracks": { "hit_points": "5" },
-            "actions": [{ "action": "wait" }]
+            "vitals": { "tracks": { "hit_points": "5" } },
+            "combat": { "xp": 20, "loot_table": "goblin_pouch", "actions": [{ "action": "wait" }] }
           }
         ]
         """);
@@ -273,53 +271,35 @@ public sealed class LootAndTrappedChestTests
         modules.Write("camp/npcs.json", """
         [
           {
-            "type": "npc",
+            "type": "character",
             "id": "bram",
-            "character": {
-              "name": "Bram",
-              "race": "rules:human",
-              "creation": "rules:standard",
-              "levels": [{ "class": "rules:fighter", "gain": 20 }],
-              "experience": 0,
-              "attributes": { "dex": 10, "wis": 10 },
-              "tracks": { "hit_points": { "current": 20, "max": 20 }, "divine_2": { "current": 0 } },
-              "balances": { "gold": 0 },
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Bram",
+            "race": "rules:human",
+            "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 }, "divine_2": { "current": 0 } } },
+            "stats": { "dex": 10, "wis": 10 },
+            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:fighter", "gain": 20 }], "experience": 0 },
+            "belongings": { "balances": { "gold": 0 } }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "pip",
-            "character": {
-              "name": "Pip",
-              "race": "rules:human",
-              "creation": "rules:standard",
-              "levels": [{ "class": "rules:rogue", "gain": 16 }],
-              "experience": 0,
-              "attributes": { "dex": 16, "wis": 10 },
-              "tracks": { "hit_points": { "current": 16, "max": 16 }, "divine_2": { "current": 0 } },
-              "balances": { "gold": 0 },
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Pip",
+            "race": "rules:human",
+            "vitals": { "tracks": { "hit_points": { "current": 16, "max": 16 }, "divine_2": { "current": 0 } } },
+            "stats": { "dex": 16, "wis": 10 },
+            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:rogue", "gain": 16 }], "experience": 0 },
+            "belongings": { "balances": { "gold": 0 } }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "mira",
-            "character": {
-              "name": "Mira",
-              "race": "rules:human",
-              "creation": "rules:standard",
-              "levels": [{ "class": "rules:cleric", "gain": 18 }],
-              "experience": 0,
-              "attributes": { "dex": 10, "wis": 16 },
-              "tracks": { "hit_points": { "current": 18, "max": 18 }, "divine_2": { "current": 2 } },
-              "balances": { "gold": 0 },
-              "spells": ["rules:reveal_trap"],
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Mira",
+            "race": "rules:human",
+            "vitals": { "tracks": { "hit_points": { "current": 18, "max": 18 }, "divine_2": { "current": 2 } } },
+            "stats": { "dex": 10, "wis": 16 },
+            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:cleric", "gain": 18 }], "experience": 0 },
+            "belongings": { "balances": { "gold": 0 } },
+            "spells": { "known": ["rules:reveal_trap"] }
           }
         ]
         """);
@@ -703,8 +683,8 @@ public sealed class LootAndTrappedChestTests
             "id": "goblin_ambush",
             "name": "Goblin Ambush",
             "loot_table": "camp:encounter_chest",
-            "monsters": [
-              { "monster": "rules:goblin", "count": "2" }
+            "members": [
+              { "character": "rules:goblin", "count": "2" }
             ]
           }
         ]
@@ -787,36 +767,28 @@ public sealed class LootAndTrappedChestTests
         temp.Write("classic-chest/npcs.json", """
         [
           {
-            "type": "npc",
+            "type": "character",
             "id": "alden",
-            "character": {
-              "name": "Alden",
-              "race": "classic:human",
-              "creation": "classic:standard",
-              "levels": [{ "class": "classic:fighter", "gain": 8 }],
-              "experience": 0,
-              "attributes": { "str": 15, "dex": 10, "con": 14, "int": 10, "wis": 10, "cha": 10 },
-              "tracks": { "hit_points": { "current": 8, "max": 8 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } },
-              "balances": { "gold": 0 },
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Alden",
+            "race": "classic:human",
+            "vitals": {
+              "tracks": { "hit_points": { "current": 8, "max": 8 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } }
+            },
+            "stats": { "str": 15, "dex": 10, "con": 14, "int": 10, "wis": 10, "cha": 10 },
+            "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 },
+            "belongings": { "balances": { "gold": 0 } }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "lyra",
-            "character": {
-              "name": "Lyra",
-              "race": "classic:elf",
-              "creation": "classic:standard",
-              "levels": [{ "class": "classic:thief", "gain": 4 }],
-              "experience": 0,
-              "attributes": { "str": 10, "dex": 17, "con": 12, "int": 12, "wis": 10, "cha": 10 },
-              "tracks": { "hit_points": { "current": 4, "max": 4 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } },
-              "balances": { "gold": 0 },
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Lyra",
+            "race": "classic:elf",
+            "vitals": {
+              "tracks": { "hit_points": { "current": 4, "max": 4 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } }
+            },
+            "stats": { "str": 10, "dex": 17, "con": 12, "int": 12, "wis": 10, "cha": 10 },
+            "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:thief", "gain": 4 }], "experience": 0 },
+            "belongings": { "balances": { "gold": 0 } }
           }
         ]
         """);
@@ -1019,25 +991,24 @@ public sealed class LootAndTrappedChestTests
             """
             [
               {
-                "type": "monster",
+                "type": "character",
                 "id": "alarm_rat",
                 "name": "Alarm Rat",
-                "xp": 10,
-                "tracks": { "rules:hit_points": "4" },
-                "actions": [{ "action": "rules:wait" }]
+                "vitals": { "tracks": { "hit_points": "4" } },
+                "combat": { "xp": 10, "actions": [{ "action": "rules:wait" }] }
               },
               {
                 "type": "encounter",
                 "id": "enc_a",
                 "name": "Vault Guard",
                 "loot_table": "rules:gem_subtable",
-                "monsters": [{ "monster": "camp:alarm_rat", "count": "1" }]
+                "members": [{ "character": "camp:alarm_rat", "count": "1" }]
               },
               {
                 "type": "encounter",
                 "id": "enc_alarm",
                 "name": "Alarm Patrol",
-                "monsters": [{ "monster": "camp:alarm_rat", "count": "1" }]
+                "members": [{ "character": "camp:alarm_rat", "count": "1" }]
               }
             ]
             """);

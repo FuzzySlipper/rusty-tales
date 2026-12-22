@@ -2,9 +2,9 @@
   "type": "encounter",
   "id": "shambling_dead",
   "name": "Shambling dead",
-  "monsters": [
+  "members": [
     {
-      "monster": "zombie_shambler",
+      "character": "zombie_shambler",
       "count": "4"
     }
   ]

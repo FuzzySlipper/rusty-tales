@@ -18,7 +18,7 @@ namespace RustyTales.Core.Domains;
 /// <summary>
 /// 3D world-space reticle targeting, perception-gated secret discovery, and
 /// world interaction resolution over surfaces/fixtures, 3D doors, locked/trapped
-/// containers/chests, corpses, and 3D NPCs.
+/// containers/chests, corpses, and 3D characters.
 /// </summary>
 public static class WorldInteraction
 {
@@ -42,7 +42,7 @@ public static class WorldInteraction
         JsonElement Json = default,
         bool IsCorpse = false,
         bool IsAutoDoor = false,
-        bool IsTacticalNpc = false,
+        bool IsTacticalBody = false,
         IDefinition? TacticalInteractEvent = null,
         AreaEdge? MapDoorEdge = null,
         Character? DownedCompanion = null,
@@ -873,7 +873,7 @@ public static class WorldInteraction
                         _ => -90.0,
                     };
                     var directional = all
-                        .Where(c => c.Kind == "npc")
+                        .Where(c => c.Kind == "character")
                         .Select(c => (Candidate: c, Summary: Measure(runner, area, c, eye, dirYaw, 0.0, reticle, session, focused: false)))
                         .Where(e => e.Summary.InReach && e.Summary.YawDelta <= 60.0)
                         .OrderByDescending(e => e.Summary.InSight)
@@ -940,23 +940,23 @@ public static class WorldInteraction
                 if (target is null && verb == "talk")
                 {
                     // Bare `talk` in a continuous 3D area uses the same 3D reach & LOS eligibility (no 2D grid cell bypass).
-                    var nearbyNpcs = all
-                        .Where(c => c.Kind == "npc")
+                    var nearbyTalkers = all
+                        .Where(c => c.Kind == "character")
                         .Select(c => (Candidate: c, Summary: Measure(runner, area, c, eye, pose.Yaw, pose.Pitch, reticle, session, focused: false)))
                         .Where(e => e.Summary.InReach)
                         .OrderByDescending(e => e.Summary.InSight)
                         .ThenBy(e => e.Summary.Distance)
                         .ThenBy(e => e.Candidate.Id, StringComparer.Ordinal)
                         .ToList();
-                    var visibleNpc = nearbyNpcs.FirstOrDefault(e => e.Summary.InSight);
-                    if (visibleNpc.Candidate is not null)
+                    var visibleTalker = nearbyTalkers.FirstOrDefault(e => e.Summary.InSight);
+                    if (visibleTalker.Candidate is not null)
                     {
-                        target = visibleNpc.Candidate;
-                        summary = visibleNpc.Summary;
+                        target = visibleTalker.Candidate;
+                        summary = visibleTalker.Summary;
                     }
-                    else if (nearbyNpcs.Count > 0)
+                    else if (nearbyTalkers.Count > 0)
                     {
-                        Candidate blocked = nearbyNpcs[0].Candidate;
+                        Candidate blocked = nearbyTalkers[0].Candidate;
                         facts.Add(new RefusedFact($"{blocked.Name} ({blocked.Id}) is blocked from view."));
                         return;
                     }
@@ -1088,7 +1088,7 @@ public static class WorldInteraction
             && target.SwitchId is null
             && target.MapDoorEdge is null
             && target.AreaActor is null
-            && !target.IsTacticalNpc
+            && !target.IsTacticalBody
             && !target.IsCorpse
             && target.FloorPickup is null
             && target.DroppedPickup is null
@@ -1155,7 +1155,7 @@ public static class WorldInteraction
             return;
         }
 
-        // 1b-actors. Standard area.actors NPCs in continuous 3D areas (e.g. towns/overworlds).
+        // 1b-actors. Standard area.actors characters in continuous 3D areas (e.g. towns/overworlds).
         if (target.AreaActor is ActiveActor areaActor)
         {
             string normalizedActorVerb = verb.ToLowerInvariant();
@@ -1175,11 +1175,11 @@ public static class WorldInteraction
             return;
         }
 
-        // 1b. Interactive non-hostile tactical bodies (wandering/patrolling townsfolk & NPCs).
-        if (target.IsTacticalNpc)
+        // 1b. Interactive non-hostile tactical bodies (wandering/patrolling townsfolk & characters).
+        if (target.IsTacticalBody)
         {
-            string normalizedNpcVerb = verb.ToLowerInvariant();
-            if (normalizedNpcVerb is not ("talk" or "use"))
+            string normalizedTalkVerb = verb.ToLowerInvariant();
+            if (normalizedTalkVerb is not ("talk" or "use"))
             {
                 facts.Add(new RefusedFact($"you can't {verb} {target.Name} ({target.Id}); try `talk` or `use`."));
                 return;
@@ -1187,20 +1187,20 @@ public static class WorldInteraction
 
             if (runner.State.Domains.Find(TacticsDomain.Section) is TacticsState tState
                 && tState.Areas.TryGetValue(area.QualifiedId, out SortedDictionary<string, TacticalBody>? areaBodies)
-                && areaBodies.TryGetValue(target.Id, out TacticalBody? npcBody))
+                && areaBodies.TryGetValue(target.Id, out TacticalBody? spokenTo))
             {
-                double bx = npcBody.WorldX ?? (npcBody.X + 0.5);
-                double by = npcBody.WorldY ?? (npcBody.Y + 0.5);
-                double bz = npcBody.WorldZ ?? runner.Grid.GroundAt(area, bx, by);
+                double bx = spokenTo.WorldX ?? (spokenTo.X + 0.5);
+                double by = spokenTo.WorldY ?? (spokenTo.Y + 0.5);
+                double bz = spokenTo.WorldZ ?? runner.Grid.GroundAt(area, bx, by);
                 double dx = pose.X - bx;
                 double dy = pose.Y - by;
                 if ((dx * dx) + (dy * dy) > 1e-6)
                 {
                     double faceYaw = ContinuousAreaConfig.NormalizeYaw(Math.Atan2(dx, -dy) * (180.0 / Math.PI));
-                    npcBody.SetWorldPose(bx, by, bz, faceYaw);
+                    spokenTo.SetWorldPose(bx, by, bz, faceYaw);
                 }
 
-                if (npcBody.Mind is BehaviorMind mind)
+                if (spokenTo.Mind is BehaviorMind mind)
                 {
                     long pauseEnd = runner.State.Clock.PresentMs + 2500L;
                     mind.WanderGoal = null;
@@ -1212,7 +1212,7 @@ public static class WorldInteraction
                 }
             }
 
-            facts.Add(new WorldInteractionFact(area.QualifiedId, target.Id, target.Name, "npc", normalizedNpcVerb, target.Label));
+            facts.Add(new WorldInteractionFact(area.QualifiedId, target.Id, target.Name, "character", normalizedTalkVerb, target.Label));
             if (target.TacticalInteractEvent is Definition evtDef)
             {
                 runner.Chain.Run(evtDef, dice, facts);
@@ -1226,7 +1226,7 @@ public static class WorldInteraction
         // 2. Talk verb!
         if (normalizedVerb == "talk")
         {
-            if (!target.Kind.Equals("npc", StringComparison.OrdinalIgnoreCase))
+            if (!target.Kind.Equals("character", StringComparison.OrdinalIgnoreCase))
             {
                 facts.Add(new RefusedFact($"{target.Name} ({target.Id}) is not someone you can talk to."));
                 return;
@@ -1311,7 +1311,7 @@ public static class WorldInteraction
         }
 
         // 5. Open / Use!
-        if (target.Kind.Equals("npc", StringComparison.OrdinalIgnoreCase))
+        if (target.Kind.Equals("character", StringComparison.OrdinalIgnoreCase))
         {
             RunEventOrText(runner, area, target, "talk", dice, facts);
             return;
@@ -1488,7 +1488,7 @@ public static class WorldInteraction
         {
             if (!target.Concealed && actors.TryGetValue(target.LocalId ?? "", out ActiveActor? actor) && seen.Add(actor.Id))
             {
-                result.Add(new Candidate(actor.Id, actor.Name, "npc", actorReach, $"Talk to {actor.Name}", target, AreaActor: actor));
+                result.Add(new Candidate(actor.Id, actor.Name, "character", actorReach, $"Talk to {actor.Name}", target, AreaActor: actor));
             }
         }
 
@@ -1701,11 +1701,11 @@ public static class WorldInteraction
             result.Add(new Candidate(
                 body.Id,
                 placement.Name,
-                "npc",
+                "character",
                 placement.InteractReach ?? reticle.Reach,
                 string.IsNullOrWhiteSpace(placement.InteractLabel) ? $"Talk to {placement.Name}" : placement.InteractLabel,
                 target,
-                IsTacticalNpc: true,
+                IsTacticalBody: true,
                 TacticalInteractEvent: placement.InteractEvent));
         }
     }
@@ -1832,7 +1832,7 @@ public static class WorldInteraction
             return 0.25;
         }
 
-        // Non-solid interactables (chests, pickups, fixtures, corpses, NPCs) have no collision mesh of
+        // Non-solid interactables (chests, pickups, fixtures, corpses, characters) have no collision mesh of
         // their own in the spatial session, so allow only a tiny floor/surface epsilon around their center
         // and never pull back across an intervening closed door or wall slab.
         return 0.12;
@@ -2173,7 +2173,7 @@ public static class WorldInteraction
     {
         "door" => $"Open {name}",
         "chest" or "container" => $"Open {name}",
-        "npc" => $"Talk to {name}",
+        "character" => $"Talk to {name}",
         "lever" => $"Pull {name}",
         "sign" => $"Read {name}",
         "well" or "fountain" => $"Drink from {name}",

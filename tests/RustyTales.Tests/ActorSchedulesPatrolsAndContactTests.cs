@@ -76,20 +76,12 @@ public sealed class ActorSchedulesPatrolsAndContactTests
 
     private static string ScoutNpcJson(string id, string name) => $$"""
         {
-          "type": "npc",
+          "type": "character",
           "id": "{{id}}",
-          "character": {
-            "name": "{{name}}",
-            "creation": "watch-rules:standard",
-            "levels": [{ "class": "watch-rules:scout", "gain": 20 }],
-            "experience": 0,
-            "attributes": { "grit": 12 },
-            "tracks": { "vitality": { "current": 20, "max": 20 } },
-            "balances": {},
-            "equipment": [],
-            "pack": [],
-            "conditions": []
-          }
+          "name": "{{name}}",
+          "vitals": { "tracks": { "vitality": { "current": 20, "max": 20 } } },
+          "stats": { "grit": 12 },
+          "progression": { "creation": "watch-rules:standard", "levels": [{ "class": "watch-rules:scout", "gain": 20 }], "experience": 0 }
         }
         """;
 
@@ -846,15 +838,11 @@ public sealed class ActorSchedulesPatrolsAndContactTests
             [
               { "type": "variable", "id": "night", "value_type": "boolean", "initial": "true" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "delver",
-                "character": {
-                  "name": "Delver",
-                  "race": "classic:human",
-                  "creation": "classic:standard",
-                  "levels": [{ "class": "classic:fighter", "gain": 8 }],
-                  "experience": 0,
-                  "attributes": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "name": "Delver",
+                "race": "classic:human",
+                "vitals": {
                   "tracks": {
                     "hit_points": { "current": 8, "max": 8 },
                     "spells_1": { "current": 0, "max": 0 },
@@ -862,12 +850,10 @@ public sealed class ActorSchedulesPatrolsAndContactTests
                     "spells_3": { "current": 0, "max": 0 },
                     "spells_4": { "current": 0, "max": 0 },
                     "spells_5": { "current": 0, "max": 0 }
-                  },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                  }
+                },
+                "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 }
               },
               { "type": "event", "id": "watch_day", "kind": "text", "text": "Good day." },
               { "type": "event", "id": "watch_halt", "kind": "text", "text": "Halt! Who goes there?" },

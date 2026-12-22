@@ -111,20 +111,13 @@ public sealed class ShortcutsWidescreenAndWorkspaceTests
         scratch.Write("ow-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Rifleman",
-                  "creation": "ow-rules:standard",
-                  "levels": [{ "class": "ow-rules:scout", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gold": 0 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Rifleman",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "ow-rules:standard", "levels": [{ "class": "ow-rules:scout", "gain": 20 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 0 } }
               },
               {
                 "type": "generator",
@@ -467,20 +460,13 @@ public sealed class ShortcutsWidescreenAndWorkspaceTests
                 ]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "mage1",
-                "character": {
-                  "name": "Sorcerer",
-                  "creation": "ws-rules:standard",
-                  "levels": [{ "class": "ws-rules:mage", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "int": 12 },
-                  "tracks": { "hp": { "current": 30, "max": 30 } },
-                  "balances": { "gold": 0 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Sorcerer",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
+                "stats": { "int": 12 },
+                "progression": { "creation": "ws-rules:standard", "levels": [{ "class": "ws-rules:mage", "gain": 30 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 0 } }
               },
               {
                 "type": "area",

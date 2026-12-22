@@ -143,22 +143,20 @@ public sealed class RealTimeClockTests
                 "actions": [{ "action": "weapon_strike", "from_item": "weapon" }]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "goblin",
                 "name": "Goblin",
-                "xp": 15,
-                "tracks": { "hp": "20", "mp": "0" },
+                "vitals": { "tracks": { "hp": "20", "mp": "0" } },
                 "stats": { "might": 10, "defense": 10, "move_speed": 3 },
-                "actions": [{ "action": "monster_attack", "name": "Dirk", "damage": "3", "range": "1" }]
+                "combat": { "xp": 15, "actions": [{ "action": "monster_attack", "name": "Dirk", "damage": "3", "range": "1" }] }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "archer",
                 "name": "Skeleton Archer",
-                "xp": 25,
-                "tracks": { "hp": "12", "mp": "0" },
+                "vitals": { "tracks": { "hp": "12", "mp": "0" } },
                 "stats": { "might": 10, "defense": 10, "move_speed": 3 },
-                "actions": [{ "action": "monster_attack", "name": "Bone Bow", "damage": "4", "range": "4" }]
+                "combat": { "xp": 25, "actions": [{ "action": "monster_attack", "name": "Bone Bow", "damage": "4", "range": "4" }] }
               },
               {
                 "type": "combat",
@@ -239,7 +237,7 @@ public sealed class RealTimeClockTests
         string areaProps = string.IsNullOrWhiteSpace(areaExtra) ? "" : $"\n    {areaExtra.Trim().TrimEnd(',')},";
         string archerBody = archer
             ? """, { "id": "skel_archer", "body": "phased-rules:archer", "at": [3, 0], "facing": "west", "members": """
-                + (archerMembers ?? """[ { "monster": "phased-rules:archer" } ]""")
+                + (archerMembers ?? """[ { "character": "phased-rules:archer" } ]""")
                 + """, "behavior": "phased-rules:sniper" }"""
             : "";
         string h4ClassRef = h4Class ?? "phased-rules:fighter";
@@ -250,72 +248,57 @@ public sealed class RealTimeClockTests
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "h1",
-                "character": {
-                  "name": "Alden",
+                "name": "Alden",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 }, "mp": { "current": 12, "max": 12 } } },
+                "stats": { "might": 16 },
+                "progression": {
                   "creation": "phased-rules:standard",
                   "levels": [{ "class": "phased-rules:fighter", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "might": 16 },
-                  "tracks": { "hp": { "current": 30, "max": 30 }, "mp": { "current": 12, "max": 12 } },
-                  "balances": { "gold": 50 },
-                  "equipment": ["phased-rules:sword"],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 50 }, "equipment": ["phased-rules:sword"] }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "h2",
-                "character": {
-                  "name": "Bryn",
+                "name": "Bryn",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 }, "mp": { "current": 12, "max": 12 } } },
+                "stats": { "might": 15 },
+                "progression": {
                   "creation": "phased-rules:standard",
                   "levels": [{ "class": "phased-rules:fighter", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "might": 15 },
-                  "tracks": { "hp": { "current": 30, "max": 30 }, "mp": { "current": 12, "max": 12 } },
-                  "balances": { "gold": 50 },
-                  "equipment": ["phased-rules:sword"],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 50 }, "equipment": ["phased-rules:sword"] }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "h3",
-                "character": {
-                  "name": "Cora",
+                "name": "Cora",
+                "vitals": { "tracks": { "hp": { "current": 25, "max": 25 }, "mp": { "current": 12, "max": 12 } } },
+                "stats": { "might": 12 },
+                "progression": {
                   "creation": "phased-rules:standard",
                   "levels": [{ "class": "phased-rules:fighter", "gain": 25 }],
-                  "experience": 0,
-                  "attributes": { "might": 12 },
-                  "tracks": { "hp": { "current": 25, "max": 25 }, "mp": { "current": 12, "max": 12 } },
-                  "balances": { "gold": 50 },
-                  "equipment": ["phased-rules:sword"],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 50 }, "equipment": ["phased-rules:sword"] }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "h4",
-                "character": {
-                  "name": "Dax",
+                "name": "Dax",
+                "vitals": { "tracks": { "hp": { "current": 25, "max": 25 }, "mp": { "current": 12, "max": 12 } } },
+                "stats": { "might": 12 },
+                "progression": {
                   "creation": "phased-rules:standard",
                   "levels": [{ "class": "{{h4ClassRef}}", "gain": 25 }],
-                  "experience": 0,
-                  "attributes": { "might": 12 },
-                  "tracks": { "hp": { "current": 25, "max": 25 }, "mp": { "current": 12, "max": 12 } },
-                  "balances": { "gold": 50 },
-                  "equipment": {{h4Equip}},
-                  "pack": {{h4PackList}},
-                  "spells": {{h4SpellList}},
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 50 }, "equipment": {{h4Equip}}, "pack": {{h4PackList}} },
+                "spells": { "known": {{h4SpellList}} }
               },
               {
                 "type": "campaign",
@@ -409,10 +392,10 @@ public sealed class RealTimeClockTests
 
         // An area actor that would fight is refused in any clock, naming the tactics body to use instead.
         using TempModules hostile = new();
-        WriteFixture(hostile.Root, areaExtra: """ "actors": [ { "id": "gob", "name": "Goblin", "at": [3, 0], "sprite": "phased-art:mob_sprite", "monster": "phased-rules:goblin" } ] """);
+        WriteFixture(hostile.Root, areaExtra: """ "actors": [ { "id": "gob", "name": "Goblin", "at": [3, 0], "sprite": "phased-art:mob_sprite", "character": "phased-rules:goblin" } ] """);
         ModuleSet fights = ModuleLoader.Load(Path.Combine(hostile.Root, "phased-camp"), [hostile.Root]);
         ModuleDiagnostic monster = Assert.Single(fights.Diagnostics, d => d.Rule == "area.actor-hostile");
-        Assert.Equal("$[5].actors[0].monster", monster.JsonPath);
+        Assert.Equal("$[5].actors[0].character", monster.JsonPath);
         Assert.Contains("body of the area's tactics definition", monster.Message, StringComparison.Ordinal);
         Assert.Contains("\"stepped\"", monster.Message, StringComparison.Ordinal);
     }

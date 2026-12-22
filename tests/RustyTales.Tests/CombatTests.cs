@@ -365,8 +365,8 @@ public sealed class CombatTests
         string root = DuelRuleset(modules);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition hexer = rules.Find(DefinitionTypes.Monster, "hexer", out _)!;
-        Definition dummy = rules.Find(DefinitionTypes.Monster, "dummy", out _)!;
+        Definition hexer = rules.Find(DefinitionTypes.Character, "hexer", out _)!;
+        Definition dummy = rules.Find(DefinitionTypes.Character, "dummy", out _)!;
 
         CombatResult result = WithDice(dice =>
         {
@@ -392,8 +392,10 @@ public sealed class CombatTests
         using TempModules modules = new();
         string root = DuelRuleset(modules);
         modules.Write("rules/quick_dummy.json", """
-            { "type": "monster", "id": "quick_dummy", "name": "Quick dummy", "tracks": { "hit_points": "10" }, "stats": { "str": "20" },
-              "actions": [ { "action": "smite", "damage": "1" } ], "xp": 0 }
+            { "type": "character", "id": "quick_dummy", "name": "Quick dummy",
+              "vitals": { "tracks": { "hit_points": "10" } },
+              "stats": { "str": "20" },
+              "combat": { "actions": [ { "action": "smite", "damage": "1" } ] } }
             """);
         RuleSet rules = Rules.LoadValid(root);
 
@@ -416,12 +418,16 @@ public sealed class CombatTests
               "score": "if target.hit_points < 5 then 1 else -1", "always": [ { "op": "heal", "amount": "3" } ] }
             """);
         modules.Write("rules/medic.json", """
-            { "type": "monster", "id": "medic", "name": "Medic", "tracks": { "hit_points": "10" }, "stats": { "str": "15" },
-              "actions": [ { "action": "patch" }, { "action": "smite", "damage": "1" } ], "xp": 0 }
+            { "type": "character", "id": "medic", "name": "Medic",
+              "vitals": { "tracks": { "hit_points": "10" } },
+              "stats": { "str": "15" },
+              "combat": { "actions": [ { "action": "patch" }, { "action": "smite", "damage": "1" } ] } }
             """);
         modules.Write("rules/brute.json", """
-            { "type": "monster", "id": "brute", "name": "Brute", "tracks": { "hit_points": "30" }, "stats": { "str": "5" },
-              "actions": [ { "action": "smite", "damage": "3" } ], "xp": 0 }
+            { "type": "character", "id": "brute", "name": "Brute",
+              "vitals": { "tracks": { "hit_points": "30" } },
+              "stats": { "str": "5" },
+              "combat": { "actions": [ { "action": "smite", "damage": "3" } ] } }
             """);
         RuleSet rules = Rules.LoadValid(root);
 
@@ -446,11 +452,13 @@ public sealed class CombatTests
               "always": [ { "op": "damage", "amount": "10" }, { "op": "apply_condition", "condition": "bleeding" } ] }
             """);
         modules.Write("rules/slasher.json", """
-            { "type": "monster", "id": "slasher", "name": "Slasher", "tracks": { "hit_points": "50" }, "stats": { "str": "15" }, "actions": [ { "action": "slash" } ], "xp": 0 }
+            { "type": "character", "id": "slasher", "name": "Slasher", "vitals": { "tracks": { "hit_points": "50" } }, "stats": { "str": "15" }, "combat": { "actions": [ { "action": "slash" } ] } }
             """);
         modules.Write("rules/bystander.json", """
-            { "type": "monster", "id": "bystander", "name": "Bystander", "tracks": { "hit_points": "50" }, "stats": { "str": "5" },
-              "actions": [ { "action": "smite", "damage": "1" } ], "xp": 0 }
+            { "type": "character", "id": "bystander", "name": "Bystander",
+              "vitals": { "tracks": { "hit_points": "50" } },
+              "stats": { "str": "5" },
+              "combat": { "actions": [ { "action": "smite", "damage": "1" } ] } }
             """);
         modules.Write("rules/bleed_out.json", """
             { "type": "combat", "id": "bleed_out", "name": "Bleed out", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first",
@@ -465,11 +473,11 @@ public sealed class CombatTests
             Evaluator evaluator = new(rules, dice);
             return CombatRunner.Run(rules, combat,
             [
-                new CombatSide("Slashers", [Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Monster, "slasher", out _)!, "Slasher", evaluator)]),
+                new CombatSide("Slashers", [Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Character, "slasher", out _)!, "Slasher", evaluator)]),
                 new CombatSide("Others",
                 [
-                    Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Monster, "dummy", out _)!, "Dummy", evaluator),
-                    Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Monster, "bystander", out _)!, "Bystander", evaluator),
+                    Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Character, "dummy", out _)!, "Dummy", evaluator),
+                    Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Character, "bystander", out _)!, "Bystander", evaluator),
                 ]),
             ], dice, 2);
         });
@@ -550,7 +558,7 @@ public sealed class CombatTests
     {
         RuleSet fate = Rules.LoadValid(Path.Combine(Rules.RepositoryRoot, "modules", "fate-condensed"));
         Definition combat = fate.Find(DefinitionTypes.Combat, "conflict", out _)!;
-        Definition cultist = fate.Find(DefinitionTypes.Monster, "cultist", out _)!;
+        Definition cultist = fate.Find(DefinitionTypes.Character, "cultist", out _)!;
 
         CombatResult Run(Cell foeStart) => WithDice(dice =>
         {
@@ -588,11 +596,11 @@ public sealed class CombatTests
               "always": [ { "op": "move", "distance": "1", "within": "0" }, { "op": "damage", "amount": "1" } ] }
             """);
         modules.Write("rules/walker.json", """
-            { "type": "monster", "id": "walker", "name": "Walker", "tracks": { "hit_points": "20" }, "stats": { "str": "15" }, "actions": [], "xp": 0 }
+            { "type": "character", "id": "walker", "name": "Walker", "vitals": { "tracks": { "hit_points": "20" } }, "stats": { "str": "15" } }
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "zones_move", out _)!;
-        Definition walker = rules.Find(DefinitionTypes.Monster, "walker", out _)!;
+        Definition walker = rules.Find(DefinitionTypes.Character, "walker", out _)!;
         CombatResult result = WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
@@ -618,8 +626,8 @@ public sealed class CombatTests
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "popcorn", out _)!;
-        Definition hexer = rules.Find(DefinitionTypes.Monster, "hexer", out _)!;
-        Definition dummy = rules.Find(DefinitionTypes.Monster, "dummy", out _)!;
+        Definition hexer = rules.Find(DefinitionTypes.Character, "hexer", out _)!;
+        Definition dummy = rules.Find(DefinitionTypes.Character, "dummy", out _)!;
 
         CombatResult result = WithDice(dice =>
         {
@@ -648,7 +656,7 @@ public sealed class CombatTests
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "grid", out _)!;
-        Definition dummy = rules.Find(DefinitionTypes.Monster, "dummy", out _)!;
+        Definition dummy = rules.Find(DefinitionTypes.Character, "dummy", out _)!;
 
         CombatResult result = WithDice(dice =>
         {
@@ -677,17 +685,17 @@ public sealed class CombatTests
             Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"),
         ];
         File.WriteAllText(guards, """
-            { "type": "event", "id": "guards", "kind": "combat", "encounter": "classic:crypt_guard", "party_start": [4, 1], "monsters_start": [4, 4], "on_win": "guards_down", "on_lose": "guards_down", "on_draw": "guards_down" }
+            { "type": "event", "id": "guards", "kind": "combat", "encounter": "classic:crypt_guard", "party_start": [4, 1], "enemies_start": [4, 4], "on_win": "guards_down", "on_lose": "guards_down", "on_draw": "guards_down" }
             """);
         ModuleSet rejected = ModuleLoader.Load(sample, dependencies);
-        Assert.Equal(["$.monsters_start", "$.party_start"], rejected.Diagnostics
+        Assert.Equal(["$.enemies_start", "$.party_start"], rejected.Diagnostics
             .Where(diagnostic => diagnostic.Rule == "event.combat-placement")
             .Select(diagnostic => diagnostic.JsonPath!)
             .Order());
         Assert.All(rejected.Diagnostics.Where(diagnostic => diagnostic.Rule == "event.combat-placement"), diagnostic => Assert.Equal(guards, diagnostic.File));
 
         File.WriteAllText(guards, """
-            { "type": "event", "id": "guards", "kind": "combat", "encounter": "classic:crypt_guard", "party_start": [0, 0], "monsters_start": [9, 5], "on_win": "guards_down", "on_lose": "guards_down", "on_draw": "guards_down" }
+            { "type": "event", "id": "guards", "kind": "combat", "encounter": "classic:crypt_guard", "party_start": [0, 0], "enemies_start": [9, 5], "on_win": "guards_down", "on_lose": "guards_down", "on_draw": "guards_down" }
             """);
         ModuleSet accepted = ModuleLoader.Load(sample, dependencies);
         Assert.DoesNotContain(accepted.Diagnostics, diagnostic => diagnostic.Rule == "event.combat-placement");
@@ -695,13 +703,13 @@ public sealed class CombatTests
         using TempModules fixture = new();
         TerrainRuleset(fixture);
         fixture.Write("rules/walled.json", """
-            { "type": "encounter", "id": "walled", "name": "Walled", "monsters": [ { "monster": "dummy", "count": "1" } ], "terrain": ["..#..", "..#..", "....."] }
+            { "type": "encounter", "id": "walled", "name": "Walled", "members": [ { "character": "dummy", "count": "1" } ], "terrain": ["..#..", "..#..", "....."] }
             """);
         fixture.Module("art", "assets");
         string campaign = fixture.Module("tale", "campaign", requires: $"{Require("rules", "*")}, {Require("art", "*")}");
         fixture.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 1 } }""");
         fixture.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
-        fixture.Write("tale/fight.json", """{ "type": "event", "id": "fight", "kind": "combat", "encounter": "rules:walled", "combat": "rules:maze", "party_start": [0, 0], "monsters_start": [4, 2] }""");
+        fixture.Write("tale/fight.json", """{ "type": "event", "id": "fight", "kind": "combat", "encounter": "rules:walled", "combat": "rules:maze", "party_start": [0, 0], "enemies_start": [4, 2] }""");
         ModuleSet fixtureSet = ModuleLoader.Load(campaign, [fixture.Root]);
         Assert.Empty(fixtureSet.Diagnostics);
     }
@@ -719,12 +727,12 @@ public sealed class CombatTests
             { "type": "action", "id": "run", "name": "Run", "cost": { "turn": 1 }, "target": "self", "always": [ { "op": "flee" } ] }
             """);
         modules.Write("rules/coward.json", """
-            { "type": "monster", "id": "coward", "name": "Coward", "tracks": { "hit_points": "10" }, "stats": { "str": "15" }, "actions": [ { "action": "run" } ], "xp": 0 }
+            { "type": "character", "id": "coward", "name": "Coward", "vitals": { "tracks": { "hit_points": "10" } }, "stats": { "str": "15" }, "combat": { "actions": [ { "action": "run" } ] } }
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "fleeing", out _)!;
-        Definition dummy = rules.Find(DefinitionTypes.Monster, "dummy", out _)!;
-        Definition coward = rules.Find(DefinitionTypes.Monster, "coward", out _)!;
+        Definition dummy = rules.Find(DefinitionTypes.Character, "dummy", out _)!;
+        Definition coward = rules.Find(DefinitionTypes.Character, "coward", out _)!;
 
         CombatResult ruleResult = WithDice(dice =>
         {
@@ -739,12 +747,12 @@ public sealed class CombatTests
         Assert.Contains("Coward flees the field.", ruleResult.Facts.Select(fact => fact.Describe()));
 
         modules.Write("rules/coward.json", """
-            { "type": "monster", "id": "coward", "name": "Coward", "tracks": { "hit_points": "20" }, "stats": { "str": "15" }, "actions": [ { "action": "run" } ], "xp": 0 }
+            { "type": "character", "id": "coward", "name": "Coward", "vitals": { "tracks": { "hit_points": "20" } }, "stats": { "str": "15" }, "combat": { "actions": [ { "action": "run" } ] } }
             """);
         rules = Rules.LoadValid(root);
         combat = rules.Find(DefinitionTypes.Combat, "fleeing", out _)!;
-        dummy = rules.Find(DefinitionTypes.Monster, "dummy", out _)!;
-        coward = rules.Find(DefinitionTypes.Monster, "coward", out _)!;
+        dummy = rules.Find(DefinitionTypes.Character, "dummy", out _)!;
+        coward = rules.Find(DefinitionTypes.Character, "coward", out _)!;
         CombatResult actionResult = WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
@@ -763,10 +771,10 @@ public sealed class CombatTests
         using TempModules modules = new();
         string root = TerrainRuleset(modules);
         modules.Write("rules/walled.json", """
-            { "type": "encounter", "id": "walled", "name": "Walled", "monsters": [ { "monster": "dummy", "count": "1" } ], "terrain": ["..#..", "..#..", "....."] }
+            { "type": "encounter", "id": "walled", "name": "Walled", "members": [ { "character": "dummy", "count": "1" } ], "terrain": ["..#..", "..#..", "....."] }
             """);
         modules.Write("rules/muddy.json", """
-            { "type": "encounter", "id": "muddy", "name": "Muddy", "monsters": [ { "monster": "dummy", "count": "1" } ], "terrain": ["..#..", "..#..", "..~.."] }
+            { "type": "encounter", "id": "muddy", "name": "Muddy", "members": [ { "character": "dummy", "count": "1" } ], "terrain": ["..#..", "..#..", "..~.."] }
             """);
         RuleSet rules = Rules.LoadValid(root);
 
@@ -782,10 +790,10 @@ public sealed class CombatTests
         using TempModules modules = new();
         string root = TerrainRuleset(modules);
         modules.Write("rules/screened.json", """
-            { "type": "encounter", "id": "screened", "name": "Screened", "monsters": [ { "monster": "dummy", "count": "1" } ], "terrain": ["..#..", "..#..", "..#.."] }
+            { "type": "encounter", "id": "screened", "name": "Screened", "members": [ { "character": "dummy", "count": "1" } ], "terrain": ["..#..", "..#..", "..#.."] }
             """);
         modules.Write("rules/fenced.json", """
-            { "type": "encounter", "id": "fenced", "name": "Fenced", "monsters": [ { "monster": "dummy", "count": "1" } ], "terrain": ["..=..", "..=..", "..=.."] }
+            { "type": "encounter", "id": "fenced", "name": "Fenced", "members": [ { "character": "dummy", "count": "1" } ], "terrain": ["..=..", "..=..", "..=.."] }
             """);
         RuleSet rules = Rules.LoadValid(root);
 
@@ -803,9 +811,9 @@ public sealed class CombatTests
     {
         using TempModules modules = new();
         string root = TerrainRuleset(modules);
-        modules.Write("rules/open.json", """{ "type": "encounter", "id": "open", "name": "Open", "monsters": [ { "monster": "dummy", "count": "1" } ] }""");
+        modules.Write("rules/open.json", """{ "type": "encounter", "id": "open", "name": "Open", "members": [ { "character": "dummy", "count": "1" } ] }""");
         modules.Write("rules/pillared.json", """
-            { "type": "encounter", "id": "pillared", "name": "Pillared", "monsters": [ { "monster": "dummy", "count": "1" } ], "terrain": [".....", "...#.", "....."] }
+            { "type": "encounter", "id": "pillared", "name": "Pillared", "members": [ { "character": "dummy", "count": "1" } ], "terrain": [".....", "...#.", "....."] }
             """);
         modules.Write("rules/close_in.json", """
             { "type": "action", "id": "close_in", "name": "Close in", "cost": { "turn": 1 }, "target": "enemy", "valid_target": "combat.distance > 2 or not combat.sight",
@@ -816,11 +824,13 @@ public sealed class CombatTests
               "always": [ { "op": "move", "toward": "away", "distance": "6", "beyond": "3" } ] }
             """);
         modules.Write("rules/spotter.json", """
-            { "type": "monster", "id": "spotter", "name": "Spotter", "tracks": { "hit_points": "50" }, "stats": { "str": "15" }, "actions": [ { "action": "close_in" } ], "xp": 0 }
+            { "type": "character", "id": "spotter", "name": "Spotter", "vitals": { "tracks": { "hit_points": "50" } }, "stats": { "str": "15" }, "combat": { "actions": [ { "action": "close_in" } ] } }
             """);
         modules.Write("rules/skirmisher.json", """
-            { "type": "monster", "id": "skirmisher", "name": "Skirmisher", "tracks": { "hit_points": "50" }, "stats": { "str": "15" },
-              "actions": [ { "action": "back_off" }, { "action": "walk" } ], "xp": 0 }
+            { "type": "character", "id": "skirmisher", "name": "Skirmisher",
+              "vitals": { "tracks": { "hit_points": "50" } },
+              "stats": { "str": "15" },
+              "combat": { "actions": [ { "action": "back_off" }, { "action": "walk" } ] } }
             """);
         RuleSet rules = Rules.LoadValid(root);
 
@@ -838,12 +848,12 @@ public sealed class CombatTests
     {
         using TempModules modules = new();
         string root = TerrainRuleset(modules);
-        modules.Write("rules/pair.json", """{ "type": "encounter", "id": "pair", "name": "Pair", "monsters": [ { "monster": "dummy", "count": "2" } ] }""");
+        modules.Write("rules/pair.json", """{ "type": "encounter", "id": "pair", "name": "Pair", "members": [ { "character": "dummy", "count": "2" } ] }""");
         modules.Write("rules/barrage.json", """
             { "type": "action", "id": "barrage", "name": "Barrage", "cost": { "turn": 1 }, "target": "enemy", "portions": "4", "always": [ { "op": "damage", "amount": "6" } ] }
             """);
         modules.Write("rules/gunner.json", """
-            { "type": "monster", "id": "gunner", "name": "Gunner", "tracks": { "hit_points": "50" }, "stats": { "str": "15" }, "actions": [ { "action": "barrage" } ], "xp": 0 }
+            { "type": "character", "id": "gunner", "name": "Gunner", "vitals": { "tracks": { "hit_points": "50" } }, "stats": { "str": "15" }, "combat": { "actions": [ { "action": "barrage" } ] } }
             """);
         modules.Write("rules/sweep.json", """
             { "type": "action", "id": "sweep", "name": "Sweep", "cost": { "turn": 1 }, "target": "all_enemies", "portions": "2", "always": [ { "op": "damage", "amount": "1" } ] }
@@ -866,13 +876,13 @@ public sealed class CombatTests
     {
         using TempModules modules = new();
         string root = TerrainRuleset(modules);
-        modules.Write("rules/open.json", """{ "type": "encounter", "id": "open", "name": "Open", "monsters": [ { "monster": "coward", "count": "1" } ] }""");
+        modules.Write("rules/open.json", """{ "type": "encounter", "id": "open", "name": "Open", "members": [ { "character": "coward", "count": "1" } ] }""");
         modules.Write("rules/run.json", $$"""
             { "type": "action", "id": "run", "name": "Run", "cost": { "turn": 1 }, "target": "enemy", "valid_target": "combat.distance <= 1",
               "always": [ { "op": "move", "toward": "away", "distance": "6", "escape": true, "provokes": {{(provokes ? "true" : "false")}} } ] }
             """);
         modules.Write("rules/coward.json", """
-            { "type": "monster", "id": "coward", "name": "Coward", "tracks": { "hit_points": "50" }, "stats": { "str": "5" }, "actions": [ { "action": "run" } ], "xp": 0 }
+            { "type": "character", "id": "coward", "name": "Coward", "vitals": { "tracks": { "hit_points": "50" } }, "stats": { "str": "5" }, "combat": { "actions": [ { "action": "run" } ] } }
             """);
         modules.Write("rules/swipe.json", """
             { "type": "action", "id": "swipe", "name": "Swipe", "cost": { "turn": 1 }, "target": "enemy", "check": "always_hits", "check_bonus": "3",
@@ -885,8 +895,10 @@ public sealed class CombatTests
               "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
             """);
         modules.Write("rules/guard.json", """
-            { "type": "monster", "id": "guard", "name": "Guard", "tracks": { "hit_points": "50" }, "stats": { "str": "15" },
-              "actions": [ { "action": "walk" } ], "reactions": ["parting"], "xp": 0 }
+            { "type": "character", "id": "guard", "name": "Guard",
+              "vitals": { "tracks": { "hit_points": "50" } },
+              "stats": { "str": "15" },
+              "combat": { "actions": [ { "action": "walk" } ], "reactions": ["parting"] } }
             """);
         RuleSet rules = Rules.LoadValid(root);
 
@@ -909,10 +921,10 @@ public sealed class CombatTests
               "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
             """);
         modules.Write("rules/short.json", """
-            { "type": "encounter", "id": "short", "name": "Short", "monsters": [ { "monster": "dummy", "count": "1" } ], "terrain": ["....", "....."] }
+            { "type": "encounter", "id": "short", "name": "Short", "members": [ { "character": "dummy", "count": "1" } ], "terrain": ["....", "....."] }
             """);
         modules.Write("rules/odd.json", """
-            { "type": "encounter", "id": "odd", "name": "Odd", "monsters": [ { "monster": "dummy", "count": "1" } ], "terrain": [".....", "..?..", "....."] }
+            { "type": "encounter", "id": "odd", "name": "Odd", "members": [ { "character": "dummy", "count": "1" } ], "terrain": [".....", "..?..", "....."] }
             """);
 
         ModuleSet set = ModuleLoader.Load(root, []);
@@ -951,10 +963,10 @@ public sealed class CombatTests
             { "type": "action", "id": "shoot", "name": "Shoot", "cost": { "turn": 1 }, "target": "enemy", "range": "10", "always": [ { "op": "damage", "amount": "1" } ] }
             """);
         modules.Write("rules/walker.json", """
-            { "type": "monster", "id": "walker", "name": "Walker", "tracks": { "hit_points": "50" }, "stats": { "str": "15" }, "actions": [ { "action": "jab" }, { "action": "walk" } ], "xp": 0 }
+            { "type": "character", "id": "walker", "name": "Walker", "vitals": { "tracks": { "hit_points": "50" } }, "stats": { "str": "15" }, "combat": { "actions": [ { "action": "jab" }, { "action": "walk" } ] } }
             """);
         modules.Write("rules/archer.json", """
-            { "type": "monster", "id": "archer", "name": "Archer", "tracks": { "hit_points": "50" }, "stats": { "str": "15" }, "actions": [ { "action": "shoot" } ], "xp": 0 }
+            { "type": "character", "id": "archer", "name": "Archer", "vitals": { "tracks": { "hit_points": "50" } }, "stats": { "str": "15" }, "combat": { "actions": [ { "action": "shoot" } ] } }
             """);
         return root;
     }
@@ -964,7 +976,7 @@ public sealed class CombatTests
     {
         Definition combat = rules.Find(DefinitionTypes.Combat, "maze", out _)!;
         Definition encounter = rules.Find(DefinitionTypes.Encounter, encounterId, out _)!;
-        Definition fighter = rules.Find(DefinitionTypes.Monster, monster, out _)!;
+        Definition fighter = rules.Find(DefinitionTypes.Character, monster, out _)!;
         CombatResult result = WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
@@ -990,8 +1002,10 @@ public sealed class CombatTests
             { "type": "reaction", "id": "spite", "name": "Spite", "trigger": "damaged", "cost": { "reaction": 1 }, "when": "target.hit_points > 0", "use": { "action": "smite", "damage": "2" } }
             """);
         modules.Write("rules/brawler.json", """
-            { "type": "monster", "id": "brawler", "name": "Brawler", "tracks": { "hit_points": "20" }, "stats": { "str": "15" },
-              "actions": [ { "action": "smite", "damage": "1" } ], "reactions": ["spite"], "xp": 0 }
+            { "type": "character", "id": "brawler", "name": "Brawler",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15" },
+              "combat": { "actions": [ { "action": "smite", "damage": "1" } ], "reactions": ["spite"] } }
             """);
         RuleSet rules = Rules.LoadValid(root);
 
@@ -1027,8 +1041,10 @@ public sealed class CombatTests
             { "type": "reaction", "id": "spite", "name": "Spite", "trigger": "damaged", "cost": { "reaction": 1 }, "counter": true, "use": { "action": "smite", "damage": "2" } }
             """);
         modules.Write("rules/brawler.json", """
-            { "type": "monster", "id": "brawler", "name": "Brawler", "tracks": { "hit_points": "20" }, "stats": { "str": "15" },
-              "actions": [ { "action": "smite", "damage": "1" } ], "reactions": ["spite"], "xp": 0 }
+            { "type": "character", "id": "brawler", "name": "Brawler",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15" },
+              "combat": { "actions": [ { "action": "smite", "damage": "1" } ], "reactions": ["spite"] } }
             """);
         RuleSet rules = Rules.LoadValid(root);
 
@@ -1061,8 +1077,8 @@ public sealed class CombatTests
               "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
             """);
         RuleSet rules = Rules.LoadValid(root);
-        Definition dummy = rules.Find(DefinitionTypes.Monster, "dummy", out _)!;
-        Definition hexer = rules.Find(DefinitionTypes.Monster, "hexer", out _)!;
+        Definition dummy = rules.Find(DefinitionTypes.Character, "dummy", out _)!;
+        Definition hexer = rules.Find(DefinitionTypes.Character, "hexer", out _)!;
 
         // The watch's first member is a dummy, but its lead is the stronger hexer, who out-notices the lone dummy.
         CombatResult result = WithDice(dice =>
@@ -1094,7 +1110,7 @@ public sealed class CombatTests
             { "type": "action", "id": "crush", "name": "Crush", "cost": { "turn": 1 }, "target": "enemy", "always": [ { "op": "apply_condition", "condition": "crushed" } ] }
             """);
         modules.Write("rules/crusher.json", """
-            { "type": "monster", "id": "crusher", "name": "Crusher", "tracks": { "hit_points": "5" }, "stats": { "str": "15" }, "actions": [ { "action": "crush" } ], "xp": 0 }
+            { "type": "character", "id": "crusher", "name": "Crusher", "vitals": { "tracks": { "hit_points": "5" } }, "stats": { "str": "15" }, "combat": { "actions": [ { "action": "crush" } ] } }
             """);
         RuleSet rules = Rules.LoadValid(root);
 
@@ -1200,8 +1216,10 @@ public sealed class CombatTests
               "always": [ { "op": "heal", "track": "ward", "amount": "10" } ] }
             """);
         modules.Write("rules/zapper.json", """
-            { "type": "monster", "id": "zapper", "name": "Zapper", "tracks": { "hit_points": "20" }, "stats": { "str": "15" },
-              "actions": [ { "action": "shield_up" }, { "action": "zap" }, { "action": "smite", "damage": "1" } ], "xp": 0 }
+            { "type": "character", "id": "zapper", "name": "Zapper",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15" },
+              "combat": { "actions": [ { "action": "shield_up" }, { "action": "zap" }, { "action": "smite", "damage": "1" } ] } }
             """);
         RuleSet rules = Rules.LoadValid(root);
 
@@ -1232,8 +1250,10 @@ public sealed class CombatTests
               "always": [ { "op": "damage", "track": "focus", "amount": "3", "to": "self" }, { "op": "heal", "track": "ward", "amount": "3", "to": "self" } ] }
             """);
         modules.Write("rules/strainer.json", """
-            { "type": "monster", "id": "strainer", "name": "Strainer", "tracks": { "hit_points": "20" }, "stats": { "str": "15" },
-              "actions": [ { "action": "strain" } ], "xp": 0 }
+            { "type": "character", "id": "strainer", "name": "Strainer",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15" },
+              "combat": { "actions": [ { "action": "strain" } ] } }
             """);
         RuleSet rules = Rules.LoadValid(root);
 
@@ -1282,8 +1302,12 @@ public sealed class CombatTests
         modules.Write("rules/bad_tier.json", """{ "type": "action", "id": "bad_tier", "name": "Bad tier", "cost": { "turn": 1 }, "target": "enemy", "check": "always_hits", "outcomes": { "critical": [] } }""");
         modules.Write("rules/bad_op.json", """{ "type": "condition", "id": "bad_op", "name": "Bad op", "modifiers": [], "outside_combat": "end", "each_turn": [ { "op": "damage", "amount": "1", "to": "target" }, { "op": "explode" } ] }""");
         modules.Write("rules/user.json", """
-            { "type": "monster", "id": "user", "name": "User", "class": "warrior", "level": 1, "tracks": { "hit_points": "5" },
-              "actions": [ { "action": "smite" }, { "action": "smite", "damage": "1", "colour": "2" } ], "xp": 0 }
+            { "type": "character", "id": "user", "name": "User",
+              "vitals": { "tracks": { "hit_points": "5" } },
+              "combat": {
+                "acts_as": { "class": "warrior", "level": 1 },
+                "actions": [ { "action": "smite" }, { "action": "smite", "damage": "1", "colour": "2" } ]
+              } }
             """);
 
         ModuleSet set = ModuleLoader.Load(root, []);
@@ -1305,8 +1329,8 @@ public sealed class CombatTests
                 ("action.outcomes", "bad_tier.json", "$.outcomes.critical"),
                 ("action.outcomes", "no_check.json", "$"),
                 ("action.outcomes", "no_check.json", "$.outcomes"),
-                ("use.parameter", "user.json", "$.actions[0]"),
-                ("use.parameter", "user.json", "$.actions[1].colour"),
+                ("use.parameter", "user.json", "$.combat.actions[0]"),
+                ("use.parameter", "user.json", "$.combat.actions[1].colour"),
             ],
             again.Diagnostics.Select(diagnostic => (diagnostic.Rule, Path.GetFileName(diagnostic.File!), diagnostic.JsonPath!)).Order());
     }
@@ -1336,12 +1360,19 @@ public sealed class CombatTests
               "always": [ { "op": "damage", "amount": "use.damage" } ] }
             """);
         modules.Write("rules/hexer.json", """
-            { "type": "monster", "id": "hexer", "name": "Hexer", "class": "warrior", "level": 1, "tracks": { "hit_points": "20" }, "stats": { "str": "15" },
-              "actions": [ { "action": "hex" }, { "action": "smite", "damage": "1" } ], "xp": 0 }
+            { "type": "character", "id": "hexer", "name": "Hexer",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15" },
+              "combat": {
+                "acts_as": { "class": "warrior", "level": 1 },
+                "actions": [ { "action": "hex" }, { "action": "smite", "damage": "1" } ]
+              } }
             """);
         modules.Write("rules/dummy.json", """
-            { "type": "monster", "id": "dummy", "name": "Dummy", "class": "warrior", "level": 1, "tracks": { "hit_points": "10" }, "stats": { "str": "5" },
-              "actions": [ { "action": "smite", "damage": "1" } ], "xp": 0 }
+            { "type": "character", "id": "dummy", "name": "Dummy",
+              "vitals": { "tracks": { "hit_points": "10" } },
+              "stats": { "str": "5" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "actions": [ { "action": "smite", "damage": "1" } ] } }
             """);
         return root;
     }
@@ -1349,8 +1380,8 @@ public sealed class CombatTests
     private static List<string> Fight(RuleSet rules, string combatId, string first, string second, int maxRounds)
     {
         Definition combat = rules.Find(DefinitionTypes.Combat, combatId, out _)!;
-        Definition a = rules.Find(DefinitionTypes.Monster, first, out _)!;
-        Definition b = rules.Find(DefinitionTypes.Monster, second, out _)!;
+        Definition a = rules.Find(DefinitionTypes.Character, first, out _)!;
+        Definition b = rules.Find(DefinitionTypes.Character, second, out _)!;
         CombatResult result = WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);

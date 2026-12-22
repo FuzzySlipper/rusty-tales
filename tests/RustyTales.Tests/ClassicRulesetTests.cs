@@ -91,7 +91,7 @@ public sealed class ClassicRulesetTests
         Creature fighter = Character("fighter", 1);
         Creature blessed = Character("fighter", 1);
         blessed.ActiveConditions.Apply(Find(DefinitionTypes.Condition, "blessed"));
-        Creature target = new("target") { Monster = Find(DefinitionTypes.Monster, "skeleton") };
+        Creature target = Rules.CreatureOf(Classic, Find(DefinitionTypes.Character, "skeleton"), "target");
 
         CheckResult plain = Check("attack", fighter, target, seed: 9);
         CheckResult bonus = Check("attack", blessed, target, seed: 9);
@@ -104,9 +104,9 @@ public sealed class ClassicRulesetTests
     [Fact]
     public void MonstersUseTheirStatsAndFighterTables()
     {
-        Creature ogre = new("self") { Monster = Find(DefinitionTypes.Monster, "ogre") };
-        ogre.Class = Classic.Reference(ogre.Monster, "$.class");
-        ogre.Level = ogre.Monster.Json.GetProperty("level").GetInt32();
+        Creature ogre = Rules.CreatureOf(Classic, Find(DefinitionTypes.Character, "ogre"), "self");
+        ogre.Class = Classic.Reference(ogre.Template!, "$.combat.acts_as.class");
+        ogre.Level = ogre.Template!.Json.GetProperty("combat").GetProperty("acts_as").GetProperty("level").GetInt32();
 
         Assert.Equal(5, Evaluate("self.ac", ogre, null));
         Assert.Equal(15, Evaluate("self.thac0", ogre, null));
@@ -120,7 +120,7 @@ public sealed class ClassicRulesetTests
     public void LongSwordsDealMoreDamageToLargeTargets(string monster, int sides)
     {
         Definition sword = Find(DefinitionTypes.Item, "long_sword");
-        Creature target = new("target") { Monster = Find(DefinitionTypes.Monster, monster) };
+        Creature target = Rules.CreatureOf(Classic, Find(DefinitionTypes.Character, monster), "target");
 
         using EngineTestHost host = EngineTestHost.Create();
         List<DiceRoll> rolls = host.Call(engine =>

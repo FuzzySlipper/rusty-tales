@@ -303,7 +303,7 @@ public sealed class ModuleUpdateTests
         CopyDirectory(Path.Combine(scratch.Root, "modules", "classic"), newer);
         string manifest = Path.Combine(newer, "module.json");
         File.WriteAllText(manifest, File.ReadAllText(manifest).Replace("\"0.1.0\"", "\"0.1.1\"", StringComparison.Ordinal));
-        string rat = Path.Combine(newer, "monsters", "giant_rat.json");
+        string rat = Path.Combine(newer, "characters", "giant_rat.json");
         File.WriteAllText(rat, File.ReadAllText(rat).Replace("\"xp\": 7", "\"xp\": 8", StringComparison.Ordinal));
 
         (int loadCode, string loaded) = CampaignTests.Run(scratch, "play", "--campaign", campaign, "--load", "game.json", "--script", CampaignTests.Script("crypt-early-stairs.script"));

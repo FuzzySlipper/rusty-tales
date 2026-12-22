@@ -1,12 +1,11 @@
 {
-  "type": "monster",
+  "type": "character",
   "id": "diagnostic_enemy",
   "name": "Diagnostic enemy",
-  "class": "classic:fighter",
-  "level": 1,
-  "behavior": "tactical-diagnostics:faulty_profile",
-  "tracks": {
-    "classic:hit_points": "100"
+  "vitals": {
+    "tracks": {
+      "hit_points": "100"
+    }
   },
   "stats": {
     "ac": "7",
@@ -15,13 +14,16 @@
     "movement": "60",
     "size": "'medium'"
   },
-  "actions": [
-    {
-      "action": "classic:missile_attack",
-      "name": "Needle volley",
-      "damage": "1d6",
-      "increment": "6"
-    }
-  ],
-  "xp": 0
+  "combat": {
+    "acts_as": { "class": "classic:fighter", "level": 1 },
+    "behavior": "tactical-diagnostics:faulty_profile",
+    "actions": [
+      {
+        "action": "classic:missile_attack",
+        "name": "Needle volley",
+        "damage": "1d6",
+        "increment": "6"
+      }
+    ]
+  }
 }

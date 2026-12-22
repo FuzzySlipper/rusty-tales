@@ -232,7 +232,7 @@ public sealed class WorkbenchGraphTests
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "guards" },
               { "type": "event", "id": "plate", "kind": "text", "text": "Click.", "next": "plate_next" },
               { "type": "event", "id": "plate_next", "kind": "text", "text": "Clunk." },
-              { "type": "encounter", "id": "guards", "name": "Guards", "monsters": [ { "monster": "classic:skeleton", "count": "1" } ],
+              { "type": "encounter", "id": "guards", "name": "Guards", "members": [ { "character": "classic:skeleton", "count": "1" } ],
                 "triggers": [ { "at": [1, 1], "event": "plate" } ] },
               { "type": "campaign", "id": "main", "name": "Pits", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }
             ]
@@ -317,7 +317,7 @@ public sealed class WorkbenchGraphTests
               { "type": "event", "id": "cobwebs", "kind": "text", "text": "E.", "next": "cobwebs_next" },
               { "type": "event", "id": "cobwebs_next", "kind": "text", "text": "F." },
               { "type": "event", "id": "plate", "kind": "text", "text": "G." },
-              { "type": "encounter", "id": "guards", "name": "Guards", "monsters": [ { "monster": "classic:skeleton", "count": "1" } ],
+              { "type": "encounter", "id": "guards", "name": "Guards", "members": [ { "character": "classic:skeleton", "count": "1" } ],
                 "triggers": [ { "at": [1, 1], "event": "plate" } ] }
             ]
             """);

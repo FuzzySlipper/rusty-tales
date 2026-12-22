@@ -221,7 +221,7 @@ public sealed class TilemapTests
                 "type": "encounter",
                 "id": "tiled_ambush",
                 "name": "Roadside Ambush",
-                "monsters": [{ "monster": "classic:skeleton", "count": "1" }],
+                "members": [{ "character": "classic:skeleton", "count": "1" }],
                 "tilemap": {
                   "tileset": "village_ts",
                   "layers": [

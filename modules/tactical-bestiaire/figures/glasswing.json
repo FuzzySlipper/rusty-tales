@@ -1,7 +1,7 @@
 {
   "type": "figure",
   "id": "glasswing",
-  "monster": "tactical-bestiaire:glasswing",
+  "character": "tactical-bestiaire:glasswing",
   "sprite": "placeholder-art:skeleton",
   "icon": "placeholder-art:skull"
 }

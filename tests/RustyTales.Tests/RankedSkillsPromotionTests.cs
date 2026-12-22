@@ -203,26 +203,26 @@ public sealed class RankedSkillsPromotionTests
                 "starting_party": ["sir_roland"]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "sir_roland",
-                "character": {
-                  "name": "Sir Roland",
+                "name": "Sir Roland",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "might": 16 },
+                "progression": {
                   "creation": "mm-rules:standard",
                   "levels": [ { "class": "mm-rules:knight", "gain": 20 } ],
                   "experience": 10000,
-                  "attributes": { "might": 16 },
                   "skill_points": 5,
-                  "ranked_skills": { "sword": { "level": 1, "tier": 1 } },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "ranked_skills": { "sword": { "level": 1, "tier": 1 } }
+                },
+                "belongings": {
                   "balances": { "gold": 5000 },
-                  "equipment": [],
                   "pack": [
                     { "item": "mm-rules:plate_mail" },
                     { "item": "mm-rules:buckler" },
                     { "item": "mm-rules:greatsword" },
                     { "item": "mm-rules:parrying_blade" }
-                  ],
-                  "conditions": []
+                  ]
                 }
               },
               {

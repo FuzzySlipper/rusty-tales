@@ -123,7 +123,7 @@ public sealed class Character
     /// <summary>Optional imported campaign story flags carried from pre-game legacy import to campaign start.</summary>
     public SortedDictionary<string, Value> StoryFlags { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Persistent character-scoped keyed numeric maps (e.g. per-NPC affinity, custom counters) carried across reorders, roster swaps, and saves.</summary>
+    /// <summary>Persistent character-scoped keyed numeric maps (e.g. per-character affinity, custom counters) carried across reorders, roster swaps, and saves.</summary>
     public Dictionary<string, SortedDictionary<string, decimal>> Maps { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Persistent character-scoped integer-indexed bitsets (e.g. action/knowledge flags) carried across reorders, roster swaps, and saves.</summary>
@@ -381,9 +381,9 @@ public sealed class Character
     internal void WriteSheet(Creature creature)
     {
         creature.CharacterId = Id;
-        creature.Monster = Template?.Type == DefinitionTypes.Monster ? Template : null;
+        creature.Template = Template;
         creature.Race = Race;
-        creature.Level = Levels.Count == 0 && creature.Monster is not null ? ActsAs?.Level : Level;
+        creature.Level = Levels.Count == 0 ? ActsAs?.Level ?? Level : Level;
         creature.Age = Age;
         creature.LevelsTaken.Clear();
         creature.ClassLevels.Clear();

@@ -91,12 +91,12 @@ public sealed class TacticsMemberTests
     }
 
     [Theory]
-    [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"count\": 0 } ]", "count is at least 1")]
-    [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"count\": 3, \"id\": \"alpha\" } ]", "A member with an id is one member")]
-    [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"id\": \"alpha\" }, { \"monster\": \"tactics-rules:tomb_rat\", \"id\": \"alpha\" } ]", "This member's ID would be 'alpha', which members[0] already has")]
-    [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"id\": \"rats.2\" }, { \"monster\": \"tactics-rules:tomb_rat\" } ]", "This member's ID would be 'rats.2', which members[0] already has")]
-    [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": []", "leave members out for a body with none")]
-    [InlineData("tactics-crawler/catacomb.json", "\"party\": true }", "\"party\": true, \"members\": [ { \"monster\": \"tactics-rules:ghoul\" } ] }", "The party body's members are the party")]
+    [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"character\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": [ { \"character\": \"tactics-rules:tomb_rat\", \"count\": 0 } ]", "count is at least 1")]
+    [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"character\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": [ { \"character\": \"tactics-rules:tomb_rat\", \"count\": 3, \"id\": \"alpha\" } ]", "A member with an id is one member")]
+    [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"character\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": [ { \"character\": \"tactics-rules:tomb_rat\", \"id\": \"alpha\" }, { \"character\": \"tactics-rules:tomb_rat\", \"id\": \"alpha\" } ]", "This member's ID would be 'alpha', which members[0] already has")]
+    [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"character\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": [ { \"character\": \"tactics-rules:tomb_rat\", \"id\": \"rats.2\" }, { \"character\": \"tactics-rules:tomb_rat\" } ]", "This member's ID would be 'rats.2', which members[0] already has")]
+    [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"character\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": []", "leave members out for a body with none")]
+    [InlineData("tactics-crawler/catacomb.json", "\"party\": true }", "\"party\": true, \"members\": [ { \"character\": \"tactics-rules:ghoul\" } ] }", "The party body's members are the party")]
     [InlineData("tactics-crawler/catacomb.json", "\"party\": true }", "\"party\": true, \"on_defeat\": \"tactics-rules:ghoul_falls\" }", "only other bodies take on_defeat")]
     [InlineData("tactics-crawler/catacomb.json", "\"party\": true }", "\"party\": true, \"formation\": \"tactics-rules:brigand_wedge\" }", "The campaign names the party's formation")]
     [InlineData("tactics-crawler/ossuary.json", "\"behavior\": \"tactics-rules:sniper\" }", "\"behavior\": \"tactics-rules:sniper\", \"formation\": \"tactics-rules:brigand_wedge\" }", "A formation places members")]
@@ -254,7 +254,7 @@ public sealed class TacticsMemberTests
         using TempModules modules = new();
         TacticsMovementTests.CopyFixtures(modules);
         string yard = Path.Combine(modules.Root, "tactics-skirmish", "bandit_yard.json");
-        File.WriteAllText(yard, File.ReadAllText(yard).Replace("{ \"monster\": \"tactics-rules:bandit\" }", "{ \"monster\": \"tactics-rules:bandit\", \"id\": \"Old Tom\" }", StringComparison.Ordinal));
+        File.WriteAllText(yard, File.ReadAllText(yard).Replace("{ \"character\": \"tactics-rules:bandit\" }", "{ \"character\": \"tactics-rules:bandit\", \"id\": \"Old Tom\" }", StringComparison.Ordinal));
         ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tactics-skirmish"), [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
         ModuleDiagnostic problem = Assert.Single(set.Diagnostics, d => d.Rule == "tactics.member_id");
         Assert.Contains("'bandit.Old Tom' can't be part of a character ID", problem.Message, StringComparison.Ordinal);
@@ -307,7 +307,7 @@ public sealed class TacticsMemberTests
         using StringWriter output = new();
         Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "tactics"], output, Rules.RepositoryRoot));
         string tactics = output.ToString();
-        foreach (string field in new[] { "members (optional)", "monster (required)", "count (optional)", "on_defeat (optional)" })
+        foreach (string field in new[] { "members (optional)", "character (required)", "count (optional)", "on_defeat (optional)" })
         {
             Assert.Contains(field, tactics, StringComparison.Ordinal);
         }

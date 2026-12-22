@@ -106,7 +106,7 @@ internal sealed class FightSave(StateReadContext context)
             writer.WriteStartObject();
             writer.WriteString("name", member.Name);
             writer.WriteNumber("side", member.Side);
-            writer.WriteString("monster", member.MonsterId);
+            writer.WriteString("character", member.DefinitionId);
             writer.WriteString("class", member.ClassId);
             writer.WriteNumber("start", member.Start);
             if (member.Max is decimal maximum)
@@ -349,11 +349,11 @@ internal sealed class FightSave(StateReadContext context)
                     Error($"{at}.name", "Fight member names must not be empty.");
                 }
 
-                string? monster = ReadOptionalReference(member, "monster", $"{at}.monster", DefinitionTypes.Monster);
+                string? template = ReadOptionalReference(member, "character", $"{at}.character", DefinitionTypes.Character);
                 string? characterClass = ReadOptionalReference(member, "class", $"{at}.class", DefinitionTypes.Class);
                 decimal? maximum = ReadOptionalDecimal(member, "max", $"{at}.max");
                 Cell? position = ReadPosition(member, $"{at}.position");
-                pending.Members.Add(new PendingFightMember(name.GetString()!, sideNumber, monster, characterClass, startValue, maximum, position));
+                pending.Members.Add(new PendingFightMember(name.GetString()!, sideNumber, template, characterClass, startValue, maximum, position));
                 index++;
             }
         }
@@ -824,7 +824,7 @@ internal sealed class FightSave(StateReadContext context)
 
             if (combatant.Transform is CombatTransformState transform)
             {
-                ResolveReference(transform.FormId, $"{combatantAt}.Transform.FormId", DefinitionTypes.Monster);
+                ResolveReference(transform.FormId, $"{combatantAt}.Transform.FormId", DefinitionTypes.Character);
                 if (transform.RemainingRounds is int tRounds && tRounds < 1)
                 {
                     Error($"{combatantAt}.Transform.RemainingRounds", "Transform RemainingRounds must be at least 1 when set.");

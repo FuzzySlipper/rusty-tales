@@ -854,7 +854,7 @@ public sealed class SharedWorldCompositionProofTests
                   "name": "Vault Goblin",
                   "at": [6, 4],
                   "facing": "north",
-                  "members": [{ "monster": "underworlds-rules:tunnel_goblin" }]
+                  "members": [{ "character": "underworlds-rules:tunnel_goblin" }]
                 }
               ]
             }
@@ -1590,13 +1590,13 @@ public sealed class SharedWorldCompositionProofTests
                 "entries": { "start": { "at": [1, 1], "facing": "east" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
-                  "levels": [{ "class": "edge-rules:delver", "gain": 20 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "edge-rules:delver", "gain": 20 }] },
+                "belongings": {
                   "pack": [
                     "edge-rules:flint_tinder",
                     "edge-rules:outer_bag",
@@ -1822,13 +1822,13 @@ public sealed class SharedWorldCompositionProofTests
                 "entries": { "start": { "at": [1, 3], "pos": [1.5, 3.0, 0.0], "facing": "east", "yaw": 90 } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
-                  "levels": [{ "class": "comp-rules:delver", "gain": 20 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "comp-rules:delver", "gain": 20 }] },
+                "belongings": {
                   "pack": [
                     "comp-rules:flint_tinder",
                     "comp-rules:sealed_chest",
@@ -2048,13 +2048,13 @@ public sealed class SharedWorldCompositionProofTests
                 ]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Ranger",
-                  "levels": [{ "class": "dp-rules:ranger", "gain": 20 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                "name": "Ranger",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "dp-rules:ranger", "gain": 20 }] },
+                "belongings": {
                   "pack": [
                     "dp-rules:flint_tinder",
                     "dp-rules:open_pouch",
@@ -2202,15 +2202,13 @@ public sealed class SharedWorldCompositionProofTests
                 "entries": { "start": { "at": [1, 2], "facing": "east" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
-                  "levels": [{ "class": "tm-rules:delver", "gain": 20 }],
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "pack": ["tm-rules:flint_tinder"]
-                }
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "levels": [{ "class": "tm-rules:delver", "gain": 20 }] },
+                "belongings": { "pack": ["tm-rules:flint_tinder"] }
               },
               {
                 "type": "campaign",
@@ -2290,14 +2288,12 @@ public sealed class SharedWorldCompositionProofTests
                 "entries": { "start": { "at": [1, 1], "facing": "east" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Avatar",
-                  "levels": [{ "class": "cmp-rules:avatar", "gain": 20 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } }
-                }
+                "name": "Avatar",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "cmp-rules:avatar", "gain": 20 }] }
               },
               {
                 "type": "campaign",
@@ -2360,14 +2356,12 @@ public sealed class SharedWorldCompositionProofTests
                 "entries": { "start": { "at": [1, 3], "pos": [1.5, 3.0, 0.0], "facing": "east", "yaw": 90 } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Avatar",
-                  "levels": [{ "class": "cmp-rules:avatar", "gain": 20 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } }
-                }
+                "name": "Avatar",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "cmp-rules:avatar", "gain": 20 }] }
               },
               {
                 "type": "campaign",

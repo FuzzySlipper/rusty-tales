@@ -591,8 +591,8 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
               { "type": "loot-table", "id": "raider_loot", "name": "Raider Loot", "currency": "gold", "amount": "5", "entries": [{ "item": "iron_coin", "count": "1", "weight": 1 }] },
               """
             : "";
-        string monsterLoot = squadLootItem ? """ "loot_table": "raider_loot", """ : "";
-        int monsterXp = squadLootItem ? 15 : 10;
+        string loot = squadLootItem ? """ "loot_table": "raider_loot", """ : "";
+        int xp = squadLootItem ? 15 : 10;
         scratch.Write(Path.Combine("uw-rules", "rules.json"), $$"""
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 },
@@ -665,13 +665,11 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
               { "type": "body", "id": "prop_barrel", "name": "Timber Barrel", "step_ms": 500, "tags": ["wood_short"] },
               {{extraRules}}
               {
-                "type": "monster",
+                "type": "character",
                 "id": "goblin",
                 "name": "Goblin Scout",
-                "tracks": { "hp": "{{scoutHp}}" },
-                "actions": [],
-                {{monsterLoot}}
-                "xp": {{monsterXp}}
+                "vitals": { "tracks": { "hp": "{{scoutHp}}" } },
+                "combat": { {{loot}} "xp": {{xp}} }
               }
             ]
             """);
@@ -702,8 +700,8 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
             ? """
                 { "id": "party", "body": "uw-rules:walker", "name": "Party", "party": true },
                 { "id": "squad_a", "body": "uw-rules:walker", "name": "Goblin Squad", "at": [4, 3], "facing": "west", "members": [
-                  { "id": "bandit_1", "monster": "uw-rules:goblin" },
-                  { "id": "bandit_2", "monster": "uw-rules:goblin" }
+                  { "id": "bandit_1", "character": "uw-rules:goblin" },
+                  { "id": "bandit_2", "character": "uw-rules:goblin" }
                 ] }
               """
             : includePhysicalCompanion
@@ -716,7 +714,7 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
                       """
                     : $$"""
                         { "id": "party", "body": "uw-rules:walker", "name": "Party", "party": true },
-                        { "id": "scout_a", "body": "uw-rules:walker", "name": "Goblin Scout", {{onDefeatProp}} "at": [4, 3], "facing": "west", "members": [{ "id": "scout_a", "monster": "uw-rules:goblin" }] }
+                        { "id": "scout_a", "body": "uw-rules:walker", "name": "Goblin Scout", {{onDefeatProp}} "at": [4, 3], "facing": "west", "members": [{ "id": "scout_a", "character": "uw-rules:goblin" }] }
                       """;
 
         string floorAExtraObjects = """ , { "id": "wax_seal", "name": "Wax Seal", "kind": "prop", "at": [3, 3], "tags": ["wax"] } """;
@@ -817,14 +815,12 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
         string extraNpcs = includePhysicalCompanion
             ? """
               {
-                "type": "npc",
+                "type": "character",
                 "id": "ally",
-                "character": {
-                  "name": "Companion",
-                  "levels": [{ "class": "uw-rules:delver", "gain": 20 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } }
-                }
+                "name": "Companion",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "uw-rules:delver", "gain": 20 }] }
               },
               """
             : "";
@@ -909,20 +905,18 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
                 "area": "floor_b",
                 "bodies": [
                   { "id": "party", "body": "uw-rules:walker", "name": "Party", "party": true },
-                  { "id": "scout_b", "body": "uw-rules:walker", "name": "Floor B Scout", "at": [4, 3], "facing": "west", "members": [{ "id": "scout_b", "monster": "uw-rules:goblin" }] }
+                  { "id": "scout_b", "body": "uw-rules:walker", "name": "Floor B Scout", "at": [4, 3], "facing": "west", "members": [{ "id": "scout_b", "character": "uw-rules:goblin" }] }
                 ]
               },
               { "type": "event", "id": "stairs_evt", "kind": "teleport", "area": "floor_b", "entry": "start" },
               {{extraNpcs}}
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
-                  "levels": [{ "class": "uw-rules:delver", "gain": 20 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } }
-                }
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "uw-rules:delver", "gain": 20 }] }
               },
               {
                 "type": "campaign",

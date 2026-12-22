@@ -923,7 +923,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
 
             if (runner.Asking.AskPrompt() is AskFact ask)
             {
-                string who = string.IsNullOrWhiteSpace(ask.Speaker) ? "NPC" : ask.Speaker;
+                string who = string.IsNullOrWhiteSpace(ask.Speaker) ? "Character" : ask.Speaker;
                 lines.Add($"Ask {who} (ask <topic> | bye): {string.Join(", ", ask.Topics)}");
             }
         }

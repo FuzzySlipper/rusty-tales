@@ -166,19 +166,19 @@ public static class OperationTypes
 
     public static DefinitionType Summon { get; } = new(
         "summon",
-        "Spawns additional monsters into the acting creature's side during combat, with deterministic IDs and initiative.",
+        "Spawns additional characters into the acting creature's side during combat, with deterministic IDs and initiative.",
         [
-            new("monster", new ReferenceKind("monster"), true, "The monster definition to summon."),
+            new("character", new ReferenceKind("character"), true, "The character definition to summon."),
             new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "How many to summon (whole number >= 0); without it, 1."),
             new("chance", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional probability from 0 to 1 that reinforcements answer the call; without it, 1."),
-            new("group", new EnumKind(["same", "new"]), false, "Whether summoned monsters join the summoner's group (\"same\", the default) or form a new group on the same side (\"new\")."),
-            new("row", new IntegerKind(), false, "The line (1 the leading line, at least 1) summoned monsters stand on in a fight on boards (see the combat's board_width); without it, the summoner's line for group \"same\", else a new line behind the side's deepest."),
+            new("group", new EnumKind(["same", "new"]), false, "Whether summoned characters join the summoner's group (\"same\", the default) or form a new group on the same side (\"new\")."),
+            new("row", new IntegerKind(), false, "The line (1 the leading line, at least 1) summoned characters stand on in a fight on boards (see the combat's board_width); without it, the summoner's line for group \"same\", else a new line behind the side's deepest."),
         ],
-        """{ "op": "summon", "monster": "orc", "count": "1d2", "chance": "0.5", "group": "same" }""");
+        """{ "op": "summon", "character": "orc", "count": "1d2", "chance": "0.5", "group": "same" }""");
 
     public static DefinitionType IdentifyEnemies { get; } = new(
         "identify_enemies",
-        "Reveals the true identities and figures of unidentified enemy groups in combat (for example Latumapic or monster lore checks).",
+        "Reveals the true identities and figures of unidentified enemy groups in combat (for example Latumapic or character lore checks).",
         [
             new("scope", new EnumKind(["target", "group", "all"]), false, "Which enemies to reveal: the target's group (\"group\", the default), only the target (\"target\"), or every enemy in the fight (\"all\")."),
         ],
@@ -327,16 +327,16 @@ public static class OperationTypes
 
     public static DefinitionType Transform { get; } = new(
         "transform",
-        "Transforms a combatant into another monster definition (replacing actions, reactions, and stats according to the chosen track mode), optionally reverting after a number of rounds or when revert is true.",
+        "Transforms a combatant into another character definition (replacing actions, reactions, and stats according to the chosen track mode), optionally reverting after a number of rounds or when revert is true.",
         [
-            new("monster", new ReferenceKind("monster"), false, "The monster definition to transform into. Required unless revert is true."),
+            new("character", new ReferenceKind("character"), false, "The character definition to transform into. Required unless revert is true."),
             new("revert", new BooleanKind(), false, "When true, reverts an active transformation back to the combatant's original form (default false)."),
             new("rounds", new ExpressionKind(ExprType.Number, ActionRoots), false, "Number of the target's turns the transformation lasts before reverting; without it, persists for the rest of combat."),
             new("tracks", new EnumKind(["replace", "keep", "scale"]), false, "How tracks (such as hit points) transfer: \"replace\" adopts the new form's tracks (default), \"keep\" keeps current values, \"scale\" preserves the current/max ratio."),
             new("keep_conditions", new BooleanKind(), false, "Whether existing conditions remain on the transformed combatant (default true)."),
             To,
         ],
-        """{ "op": "transform", "monster": "slime", "rounds": "4", "tracks": "replace" }""");
+        """{ "op": "transform", "character": "slime", "rounds": "4", "tracks": "replace" }""");
 
     public static DefinitionType TimeStop { get; } = new(
         "time_stop",
@@ -676,7 +676,7 @@ public static class OperationTypes
             new("key", new ExpressionKind(null, ActionRoots), true, "Expression evaluating to a text or numeric key."),
             new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Signed numeric delta expression."),
         ],
-        """{ "op": "map_add", "scope": "character", "map": "npc_affinity", "key": "12", "amount": "5" }""");
+        """{ "op": "map_add", "scope": "character", "map": "affinity", "key": "12", "amount": "5" }""");
 
     public static DefinitionType MapRemove { get; } = new(
         "map_remove",

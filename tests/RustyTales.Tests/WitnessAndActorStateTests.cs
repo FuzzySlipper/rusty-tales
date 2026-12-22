@@ -133,20 +133,13 @@ public sealed class WitnessAndActorStateTests
               { "type": "variable", "id": "britain_wanted", "value_type": "number", "initial": "0" },
               { "type": "variable", "id": "total_faults", "value_type": "number", "initial": "0" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "avatar",
-                "character": {
-                  "name": "Avatar",
-                  "creation": "wit-rules:standard",
-                  "levels": [{ "class": "wit-rules:scout", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gold": 10 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Avatar",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "wit-rules:standard", "levels": [{ "class": "wit-rules:scout", "gain": 20 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 10 } }
               },
               {
                 "type": "tileset",

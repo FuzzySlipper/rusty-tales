@@ -352,8 +352,10 @@ public sealed class UltimaVisualHooksTests
         string roofIdA = roofRefOverride ?? "building_a";
         string camp = scratch.Module("cut-camp", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("cut-art", "*")}");
         scratch.Write("cut-camp/hero.json", """
-            { "type": "npc", "id": "hero", "character": { "name": "Avatar", "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }],
-              "experience": 0, "attributes": { "str": 12 }, "tracks": { "hit_points": { "current": 10, "max": 10 } }, "balances": {}, "equipment": [], "conditions": [] } }
+            { "type": "character", "id": "hero", "name": "Avatar",
+              "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
+              "stats": { "str": 12 },
+              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
             """);
         scratch.Write("cut-camp/campaign.json", $$"""
             [
@@ -448,8 +450,10 @@ public sealed class UltimaVisualHooksTests
 
         string camp = scratch.Module("tt-camp", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("tt-art", "*")}");
         scratch.Write("tt-camp/hero.json", """
-            { "type": "npc", "id": "hero", "character": { "name": "Avatar", "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }],
-              "experience": 0, "attributes": { "str": 12 }, "tracks": { "hit_points": { "current": 10, "max": 10 } }, "balances": {}, "equipment": [], "conditions": [] } }
+            { "type": "character", "id": "hero", "name": "Avatar",
+              "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
+              "stats": { "str": 12 },
+              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
             """);
         scratch.Write("tt-camp/campaign.json", """
             [
@@ -558,8 +562,10 @@ public sealed class UltimaVisualHooksTests
 
         string camp = scratch.Module("tp-camp", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("tp-art", "*")}");
         scratch.Write("tp-camp/hero.json", """
-            { "type": "npc", "id": "hero", "character": { "name": "Avatar", "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }],
-              "experience": 0, "attributes": { "str": 12 }, "tracks": { "hit_points": { "current": 10, "max": 10 } }, "balances": {}, "equipment": [], "conditions": [] } }
+            { "type": "character", "id": "hero", "name": "Avatar",
+              "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
+              "stats": { "str": 12 },
+              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
             """);
         scratch.Write("tp-camp/campaign.json", """
             [

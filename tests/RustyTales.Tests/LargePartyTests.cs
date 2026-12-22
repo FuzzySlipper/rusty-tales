@@ -130,7 +130,7 @@ public sealed class LargePartyTests
               "type": "encounter",
               "id": "ambush",
               "name": "Ambush",
-              "monsters": [],
+              "members": [],
               "terrain": [ ".." ]
             }
             """);
@@ -213,7 +213,7 @@ public sealed class LargePartyTests
               "type": "encounter",
               "id": "blocked",
               "name": "Blocked encounter",
-              "monsters": [],
+              "members": [],
               "terrain": [ "##" ]
             }
             """);

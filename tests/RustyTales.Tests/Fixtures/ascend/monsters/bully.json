@@ -1,28 +1,31 @@
 {
-  "type": "monster",
+  "type": "character",
   "id": "bully",
   "name": "Bully",
-  "class": "warrior",
-  "level": 2,
-  "tracks": {
-    "hit_points": "2d10 + 6"
+  "vitals": {
+    "tracks": {
+      "hit_points": "2d10 + 6"
+    }
   },
   "stats": {
     "ac": "12",
     "might": "16"
   },
-  "xp": 80,
-  "actions": [
-    {
-      "action": "smash",
-      "name": "Smash",
-      "damage": "1d10"
-    },
-    {
-      "action": "advance"
-    }
-  ],
-  "reactions": [
-    "lash_out"
-  ]
+  "combat": {
+    "acts_as": { "class": "warrior", "level": 2 },
+    "xp": 80,
+    "actions": [
+      {
+        "action": "smash",
+        "name": "Smash",
+        "damage": "1d10"
+      },
+      {
+        "action": "advance"
+      }
+    ],
+    "reactions": [
+      "lash_out"
+    ]
+  }
 }

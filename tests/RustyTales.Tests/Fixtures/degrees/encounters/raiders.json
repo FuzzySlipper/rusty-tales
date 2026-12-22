@@ -2,9 +2,9 @@
   "type": "encounter",
   "id": "raiders",
   "name": "Raiders",
-  "monsters": [
+  "members": [
     {
-      "monster": "raider",
+      "character": "raider",
       "count": "2"
     }
   ]

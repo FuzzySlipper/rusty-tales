@@ -83,17 +83,14 @@ public sealed class CliErgonomicsAndSpriteCombatFeelTests
             [
               { "type": "variable", "id": "flag", "value_type": "boolean", "initial": "false" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Avatar",
-                  "creation": "erg-rules:std",
-                  "levels": [{ "class": "erg-rules:scout", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                "name": "Avatar",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "erg-rules:std", "levels": [{ "class": "erg-rules:scout", "gain": 20 }], "experience": 0 },
+                "belongings": {
                   "balances": { "coin": 50 },
-                  "equipment": [],
                   "pack": [
                     "erg-rules:food",
                     "erg-rules:food",
@@ -102,8 +99,7 @@ public sealed class CliErgonomicsAndSpriteCombatFeelTests
                     "erg-rules:food",
                     "erg-rules:torch",
                     { "item": "erg-rules:torch", "state": { "charges": 1 } }
-                  ],
-                  "conditions": []
+                  ]
                 }
               },
               { "type": "event", "id": "light_evt", "kind": "text", "text": "You light a fresh torch." },
@@ -189,7 +185,7 @@ public sealed class CliErgonomicsAndSpriteCombatFeelTests
               { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "delver", "name": "Delver", "actions": [], "levels": [{ "xp": 0, "hp": "40" }] },
               { "type": "item", "id": "sword", "name": "Iron Sword", "kind": "weapon", "tags": ["weapon"], "cost": 10, "currency": "coin", "weight": 2 },
-              { "type": "monster", "id": "goblin", "name": "Goblin", "tracks": { "hp": "50" }, "actions": [], "xp": 10 },
+              { "type": "character", "id": "goblin", "name": "Goblin", "vitals": { "tracks": { "hp": "50" } }, "combat": { "xp": 10 } },
               {
                 "type": "timed_action",
                 "id": "slash",
@@ -292,20 +288,13 @@ public sealed class CliErgonomicsAndSpriteCombatFeelTests
                 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
-                  "creation": "sf-rules:std",
-                  "levels": [{ "class": "sf-rules:delver", "gain": 40 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 40, "max": 40 } },
-                  "balances": {},
-                  "equipment": ["sf-rules:sword"],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 40, "max": 40 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "sf-rules:std", "levels": [{ "class": "sf-rules:delver", "gain": 40 }], "experience": 0 },
+                "belongings": { "equipment": ["sf-rules:sword"] }
               },
               {
                 "type": "area",
@@ -330,7 +319,7 @@ public sealed class CliErgonomicsAndSpriteCombatFeelTests
                 },
                 "bodies": [
                   { "id": "party", "body": "sf-rules:hero_body", "party": true },
-                  { "id": "foe", "body": "sf-rules:goblin_body", "pos": [5.8, 4.0, 0.0], "yaw": 270, "members": [{ "monster": "sf-rules:goblin", "count": 1 }] }
+                  { "id": "foe", "body": "sf-rules:goblin_body", "pos": [5.8, 4.0, 0.0], "yaw": 270, "members": [{ "character": "sf-rules:goblin", "count": 1 }] }
                 ]
               },
               {

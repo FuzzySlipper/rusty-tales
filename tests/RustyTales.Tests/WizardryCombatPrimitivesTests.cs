@@ -29,7 +29,7 @@ public sealed class WizardryCombatPrimitivesTests
         Definition heroClass = rules.OfType(DefinitionTypes.Class).Single();
         Definition helm = rules.OfType(DefinitionTypes.Item).Single(i => i.Id == "great_helm");
         Definition ring = rules.OfType(DefinitionTypes.Item).Single(i => i.Id == "ward_ring");
-        Definition knightMonster = rules.OfType(DefinitionTypes.Monster).Single(m => m.Id == "armored_dummy");
+        Definition knightMonster = rules.OfType(DefinitionTypes.Character).Single(m => m.Id == "armored_dummy");
 
         // 1. Per-location defense on a character wearing Great Helm (+8 head) + Ward Ring (+1 all) over default defense 2:
         Creature hero = new("self") { Class = heroClass, Level = 1 };
@@ -123,8 +123,8 @@ public sealed class WizardryCombatPrimitivesTests
         RuleSet rules = set.Rules!;
         Definition combat = rules.OfType(DefinitionTypes.Combat).Single();
         Definition fighter = rules.OfType(DefinitionTypes.Class).Single();
-        Definition goblin = rules.OfType(DefinitionTypes.Monster).Single(m => m.Id == "goblin");
-        Definition ogre = rules.OfType(DefinitionTypes.Monster).Single(m => m.Id == "ogre");
+        Definition goblin = rules.OfType(DefinitionTypes.Character).Single(m => m.Id == "goblin");
+        Definition ogre = rules.OfType(DefinitionTypes.Character).Single(m => m.Id == "ogre");
 
         // 1. One tough target (Ogre, 30 HP) receives all 3 swings, each with its own check and 4 damage -> 12 damage!
         {
@@ -434,13 +434,15 @@ public sealed class WizardryCombatPrimitivesTests
             """);
         scratch.Write("hl/monsters.json", """
             {
-              "type": "monster",
+              "type": "character",
               "id": "armored_dummy",
               "name": "Armored Dummy",
-              "xp": 10,
-              "tracks": { "hit_points": "200" },
-              "location_defense": { "head": "15", "body": "4", "legs": "1" },
-              "actions": [{ "action": "loc_strike", "damage": "1" }]
+              "vitals": { "tracks": { "hit_points": "200" } },
+              "combat": {
+                "xp": 10,
+                "location_defense": { "head": "15", "body": "4", "legs": "1" },
+                "actions": [{ "action": "loc_strike", "damage": "1" }]
+              }
             }
             """);
         scratch.Write("hl/combat.json", """
@@ -534,8 +536,8 @@ public sealed class WizardryCombatPrimitivesTests
             """);
         scratch.Write("sw/monsters.json", """
             [
-              { "type": "monster", "id": "goblin", "name": "Goblin", "xp": 5, "tracks": { "hit_points": "6" }, "actions": [{ "action": "poke" }] },
-              { "type": "monster", "id": "ogre", "name": "Ogre", "xp": 20, "tracks": { "hit_points": "30" }, "actions": [{ "action": "poke" }] }
+              { "type": "character", "id": "goblin", "name": "Goblin", "vitals": { "tracks": { "hit_points": "6" } }, "combat": { "xp": 5, "actions": [{ "action": "poke" }] } },
+              { "type": "character", "id": "ogre", "name": "Ogre", "vitals": { "tracks": { "hit_points": "30" } }, "combat": { "xp": 20, "actions": [{ "action": "poke" }] } }
             ]
             """);
         scratch.Write("sw/combat.json", """

@@ -495,9 +495,9 @@ public sealed class CharacterHandleTests
               { "type": "class", "id": "hero", "name": "Hero", "levels": [{ "xp": 0, "hp": "10" }], "actions": [{ "action": "wound" }] },
               { "type": "character-creation", "id": "start", "name": "Start", "default": true, "attributes": ["wit"], "attribute_roll": "10" },
               { "type": "action", "id": "wound", "name": "Wound", "cost": { "action": 1 }, "target": "self", "always": [{ "op": "damage", "track": "hp", "amount": "4" }] },
-              { "type": "monster", "id": "rat", "name": "Rat", "xp": 0, "stats": { "wit": 5 }, "tracks": { "hp": "10" }, "actions": [{ "action": "wound" }] },
-              { "type": "npc", "id": "porter", "character": { "name": "Mira", "attributes": { "wit": 9 }, "tracks": { "hp": { "current": 7, "max": 8 } } } },
-              { "type": "npc", "id": "wolf", "character": { "name": "Grey", "attributes": { "wit": 3 }, "tracks": { "hp": { "current": 5, "max": 5 } } } },
+              { "type": "character", "id": "rat", "name": "Rat", "vitals": { "tracks": { "hp": "10" } }, "stats": { "wit": 5 }, "combat": { "actions": [{ "action": "wound" }] } },
+              { "type": "character", "id": "porter", "name": "Mira", "vitals": { "tracks": { "hp": { "current": 7, "max": 8 } } }, "stats": { "wit": 9 } },
+              { "type": "character", "id": "wolf", "name": "Grey", "vitals": { "tracks": { "hp": { "current": 5, "max": 5 } } }, "stats": { "wit": 3 } },
               {
                 "type": "combat", "id": "fight", "name": "Fight", "round_seconds": 6, "track": "hp", "defeated": "self.hp <= 0",
                 "initiative": "self.wit", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
@@ -513,14 +513,17 @@ public sealed class CharacterHandleTests
             """);
         scratch.Write("hc-camp/scripts/main.ts", campaignTs);
         static string Soldier(string id, int wit) => $$"""
-            { "type": "npc", "id": "{{id}}", "character": { "name": "Sentry", "creation": "hc-rules:start", "levels": [{ "class": "hc-rules:hero", "gain": 10 }],
-              "attributes": { "wit": {{wit}} }, "tracks": { "hp": { "current": 10, "max": 10 } }, "balances": { "gold": 5 } } }
+            { "type": "character", "id": "{{id}}", "name": "Sentry",
+              "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+              "stats": { "wit": {{wit}} },
+              "progression": { "creation": "hc-rules:start", "levels": [{ "class": "hc-rules:hero", "gain": 10 }] },
+              "belongings": { "balances": { "gold": 5 } } }
             """;
         scratch.Write("hc-camp/camp.json", $$"""
             [
               {{Soldier("ann", 18)}}, {{Soldier("bo", 16)}},
               { "type": "campaign", "id": "camp", "name": "Handles", "start": { "area": "room", "entry": "in" }, "party": { "min": 1, "max": 3 }, "starting_party": ["ann", "bo"] },
-              { "type": "encounter", "id": "rats", "name": "Rats", "monsters": [{ "monster": "hc-rules:rat", "count": 1 }] },
+              { "type": "encounter", "id": "rats", "name": "Rats", "members": [{ "character": "hc-rules:rat", "count": 1 }] },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "rats", "combat": "hc-rules:fight" },
               { "type": "area", "id": "room", "name": "Room", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }
             ]

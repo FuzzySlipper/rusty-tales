@@ -267,12 +267,12 @@ public sealed partial class CombatRunner
             return;
         }
 
-        if (!operation.TryGetProperty("monster", out _))
+        if (!operation.TryGetProperty("character", out _))
         {
             return;
         }
 
-        Definition monster = _rules.Reference(owner, $"{path}.monster");
+        Definition template = _rules.Reference(owner, $"{path}.character");
         string tracksMode = operation.TryGetProperty("tracks", out JsonElement tracksEl) && tracksEl.ValueKind == JsonValueKind.String
             ? tracksEl.GetString()!
             : "replace";
@@ -296,9 +296,9 @@ public sealed partial class CombatRunner
 
         string previousDisplayName = who.DisplayName;
 
-        // Swap monster definition and stats.
+        // Take on the form and its stats.
         Dictionary<string, decimal> formValues = [];
-        if (monster.Json.TryGetProperty("stats", out JsonElement statsEl) && statsEl.ValueKind == JsonValueKind.Object)
+        if (template.Json.TryGetProperty("stats", out JsonElement statsEl) && statsEl.ValueKind == JsonValueKind.Object)
         {
             foreach (JsonProperty stat in statsEl.EnumerateObject())
             {
@@ -311,8 +311,8 @@ public sealed partial class CombatRunner
 
         who.ActiveTransform = new CombatTransformRecord
         {
-            Form = monster,
-            DisplayName = monster.Name,
+            Form = template,
+            DisplayName = template.Name,
             FormValues = formValues,
             OriginalTrackMaximums = originalTrackMaximums,
             TracksMode = tracksMode,
@@ -321,15 +321,17 @@ public sealed partial class CombatRunner
         };
         who.RefreshSheet();
 
-        // Apply monster tracks per tracksMode ("replace" | "keep" | "scale").
-        if (monster.Json.TryGetProperty("tracks", out JsonElement tracksJson) && tracksJson.ValueKind == JsonValueKind.Object)
+        // Apply the form's tracks per tracksMode ("replace" | "keep" | "scale").
+        if (template.TryGet("vitals.tracks", out JsonElement tracksJson))
         {
             foreach (JsonProperty entry in tracksJson.EnumerateObject())
             {
-                Definition track = _rules.Reference(monster, $"$.tracks.{entry.Name}");
+                Definition track = _rules.Reference(template, $"$.vitals.tracks.{entry.Name}");
                 decimal oldCurrent = _evaluator.TrackCurrent(who.Creature, track);
                 decimal oldMax = _evaluator.TrackMax(who.Creature, track);
-                decimal newMax = _evaluator.Evaluate(_rules.Expression(monster, $"$.tracks.{entry.Name}"), who.Creature, null).Number;
+                decimal newMax = _rules.TryExpression(template, $"$.vitals.tracks.{entry.Name}", out CompiledExpression? maximum)
+                    ? _evaluator.Evaluate(maximum!, who.Creature, null).Number
+                    : entry.Value.TryGetProperty("max", out JsonElement fixedMax) ? fixedMax.GetDecimal() : oldMax;
                 TrackValue trackVal = who.Creature.Track(track.Id);
                 trackVal.Max = newMax;
                 trackVal.Current = tracksMode switch
@@ -348,7 +350,7 @@ public sealed partial class CombatRunner
 
         who.RefreshUsesAndReactions(_rules, _combat);
 
-        Record(new TransformedFact(previousDisplayName, monster.Name, rounds, Reverted: false), before, actor, [who]);
+        Record(new TransformedFact(previousDisplayName, template.Name, rounds, Reverted: false), before, actor, [who]);
         CheckDefeated(who);
     }
 
@@ -420,15 +422,15 @@ public sealed partial class CombatRunner
 
     private void RestoreTransformForCombatant(Combatant member, CombatTransformState saved)
     {
-        Definition? monster = _rules.Find(DefinitionTypes.Monster, saved.FormId, out _);
-        if (monster is null)
+        Definition? template = _rules.Find(DefinitionTypes.Character, saved.FormId, out _);
+        if (template is null)
         {
             return;
         }
 
         member.ActiveTransform = new CombatTransformRecord
         {
-            Form = monster,
+            Form = template,
             DisplayName = saved.DisplayName,
             FormValues = new Dictionary<string, decimal>(saved.FormValues, StringComparer.Ordinal),
             OriginalTrackMaximums = new Dictionary<string, decimal?>(saved.OriginalTrackMaximums, StringComparer.Ordinal),

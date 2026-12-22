@@ -168,7 +168,7 @@ public sealed class TacticalBody(string id)
     /// <summary>Optional spawner ID that created this body.</summary>
     public string? SpawnerId { get; set; }
 
-    /// <summary>Transient Engine spatial solver continuation for continuous 3D monster movement (not saved).</summary>
+    /// <summary>Transient Engine spatial solver continuation for continuous 3D character movement (not saved).</summary>
     internal SpatialContinuation NavContinuation { get; set; }
 
     internal ulong NavSequence { get; set; }
@@ -298,7 +298,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
 
     public override string Id => "tactics";
 
-    public override int Version => 4;
+    public override int Version => 5;
 
     public override TacticsState Create() => new();
 

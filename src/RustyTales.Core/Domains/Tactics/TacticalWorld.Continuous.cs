@@ -1266,7 +1266,7 @@ internal sealed partial class TacticalWorld
         ISpatialSession session = _context.Runner.Continuous.SyncPlaceCollision(Area, out IReadOnlyList<SpatialMovingMesh> movingMeshes);
         SpatialVec3 steerGoal = new(targetPoint.X, targetPoint.Y, targetPoint.Z);
 
-        // Ground monsters query Engine collision-derived navigation for obstacle-avoiding waypoints.
+        // Ground characters query Engine collision-derived navigation for obstacle-avoiding waypoints.
         if (!placement.Flying && toward && _context.Runner.Continuous.EnsureNavigation(Area))
         {
             SpatialVec3 fromEngineGround = new(fromPos.X, fromPos.Z, fromPos.Y);
@@ -1356,7 +1356,7 @@ internal sealed partial class TacticalWorld
         List<(int X, int Y)> crossed = GridExploration.TraceCrossedCellsWithT(fromPos.X, fromPos.Y, toX, toY)
             .Select(cell => (cell.X, cell.Y))
             .ToList();
-        GridExploration.CommitNpcMovement(
+        GridExploration.CommitMoverMovement(
             _context.Runner,
             $"body:{body.Id}",
             Area,
@@ -1396,7 +1396,7 @@ internal sealed partial class TacticalWorld
         return false;
     }
 
-    /// <summary>Faces a continuous 3D monster body toward <paramref name="targetPoint"/>.</summary>
+    /// <summary>Faces a continuous 3D character body toward <paramref name="targetPoint"/>.</summary>
     internal void FaceContinuous(TacticalBody body, WorldPoint targetPoint)
     {
         SpatialVec3 from = WorldPosOf(body);
@@ -2147,13 +2147,13 @@ internal sealed partial class TacticalWorld
             return false;
         }
 
-        List<Definition> monsters = placement.Members.Select(m => (Definition)m.Monster).ToList();
+        List<Definition> templates = placement.Members.Select(m => (Definition)m.Template).ToList();
         if (IsPartyArea)
         {
-            _context.Runner.PayTacticalXp(monsters, _context.Dice, _context.FactSink);
+            _context.Runner.PayTacticalXp(templates, _context.Dice, _context.FactSink);
         }
 
-        (Dictionary<string, decimal> coins, List<string> items) = _context.Runner.RollTacticalCorpseLoot(monsters, _context.Dice);
+        (Dictionary<string, decimal> coins, List<string> items) = _context.Runner.RollTacticalCorpseLoot(templates, _context.Dice);
 
         SpatialVec3 pos = WorldPosOf(body);
         TacticalCorpse corpse = new()

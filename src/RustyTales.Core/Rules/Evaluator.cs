@@ -317,12 +317,12 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             return Value.Of(given);
         }
 
-        if (creature.Monster is not null && rules.TryExpression(creature.Monster, $"$.stats.{name}", out CompiledExpression? monsterStat))
+        if (creature.Template is not null && rules.TryExpression(creature.Template, $"$.stats.{name}", out CompiledExpression? ownStat))
         {
-            _trail.Add($"monster stat at {creature.Monster.QualifiedId} $.stats.{name} ({creature.Monster.File})");
+            _trail.Add($"character stat at {creature.Template.QualifiedId} $.stats.{name} ({creature.Template.File})");
             try
             {
-                return Evaluate(monsterStat!, creature, null);
+                return Evaluate(ownStat!, creature, null);
             }
             finally
             {
@@ -369,8 +369,8 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             return Add(Evaluate(max!, creature, null).Number, TrackModifiers(creature, track), 1);
         }
 
-        string fix = creature.Monster is not null
-            ? $"Give monster {creature.Monster.QualifiedId} \"tracks\": {{ \"{track.Id}\": <expression> }}"
+        string fix = creature.Template is not null
+            ? $"Give character {creature.Template.QualifiedId} \"vitals\": {{ \"tracks\": {{ \"{track.Id}\": <expression> }} }}"
             : $"Give the track a \"max\", or give {creature.Label} \"max_{track.Id}\"";
         throw new ExpressionException($"{creature.Label} has no maximum {track.Id}, and track '{track.Id}' doesn't compute one. {fix}.", 1);
     }
@@ -396,7 +396,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
 
     /// <summary>
     /// Adjusts incoming typed damage for <paramref name="defender"/> using matching
-    /// <c>damage_type</c> (and <c>"all"</c>) modifiers across its monster, race,
+    /// <c>damage_type</c> (and <c>"all"</c>) modifiers across its character, race,
     /// classes, features, conditions and equipment. Additive <c>value</c> deltas
     /// apply first (clamped at 0), followed by multiplicative <c>multiplier</c>
     /// factors (clamped at 0 and rounded down when any multiplier applies).
@@ -516,17 +516,17 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
 
     /// <summary>
     /// Computes <paramref name="defender"/>'s armor/defense value for hit location <paramref name="locationId"/>
-    /// in <paramref name="combat"/>: monster <c>location_defense</c> override or location <c>defense</c>
+    /// in <paramref name="combat"/>: the defender's own <c>location_defense</c> or location <c>defense</c>
     /// expression or <c>hit_locations.default_defense</c> (else 0), plus matching <c>location</c> (and <c>"all"</c>)
-    /// modifiers from equipment, conditions, race, classes, features, and monster.
+    /// modifiers from equipment, conditions, race, classes, features, and its own definition.
     /// </summary>
     public decimal LocationDefense(Creature defender, Definition combat, string locationId)
     {
         decimal total = 0m;
-        if (defender.Monster is not null
-            && rules.TryExpression(defender.Monster, $"$.location_defense.{locationId}", out CompiledExpression? monsterDef))
+        if (defender.Template is not null
+            && rules.TryExpression(defender.Template, $"$.combat.location_defense.{locationId}", out CompiledExpression? ownDefense))
         {
-            total = Evaluate(monsterDef!, defender, null).Number;
+            total = Evaluate(ownDefense!, defender, null).Number;
         }
         else if (combat.Json.TryGetProperty("hit_locations", out JsonElement hl))
         {
@@ -686,7 +686,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 // A character may have no class, which reads as ""; a creature written out for a test has left it out.
                 return creature.Class is not null || creature.CharacterId is not null
                     ? Value.Of(creature.Class?.Id ?? "")
-                    : throw new ExpressionException($"{creature.Label} has no class. Give {creature.Label} a \"class\" (or a \"monster\").", 1);
+                    : throw new ExpressionException($"{creature.Label} has no class. Give {creature.Label} a \"class\" (or a \"character\" that has one).", 1);
 
             default:
                 return creature.Race is not null || creature.CharacterId is not null

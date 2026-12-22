@@ -173,7 +173,7 @@ public sealed class AdventureParserTests
 
         Character fighter = CreateHero(set, "Garrett", "fighter", climbBonus: 0, throwBonus: 0, magicBonus: 0);
         Definition combatDef = set.Rules!.Find(DefinitionTypes.Combat, "skirmish", out _)!;
-        Definition goblin = set.Rules.Find(DefinitionTypes.Monster, "goblin", out _)!;
+        Definition goblin = set.Rules.Find(DefinitionTypes.Character, "goblin", out _)!;
         ITalesRandom random = DeterministicRandom.Shared;
         using ITalesRandomStream stream = random.CreateScoped(41, "combat-skill-practice");
         DiceRoller dice = new(random, stream);
@@ -303,7 +303,7 @@ public sealed class AdventureParserTests
               { "type": "event", "id": "stay_text", "kind": "text", "text": "You stay." },
               {
                 "type": "encounter", "id": "goblin_ambush", "name": "Goblin Ambush",
-                "monsters": [{ "monster": "rules:goblin", "count": "1" }]
+                "members": [{ "character": "rules:goblin", "count": "1" }]
               },
               {
                 "type": "event", "id": "start_fight", "kind": "combat",
@@ -535,11 +535,10 @@ public sealed class AdventureParserTests
                 "track": "hp", "defeated": "self.hp <= 0"
               },
               {
-                "type": "monster", "id": "goblin", "name": "Goblin",
-                "xp": 10,
+                "type": "character", "id": "goblin", "name": "Goblin",
+                "vitals": { "tracks": { "hp": 12 } },
                 "stats": { "str": 6, "agi": 6, "intel": 6 },
-                "tracks": { "hp": 12 },
-                "actions": [{ "action": "sword_strike" }]
+                "combat": { "xp": 10, "actions": [{ "action": "sword_strike" }] }
               }
             ]
             """);

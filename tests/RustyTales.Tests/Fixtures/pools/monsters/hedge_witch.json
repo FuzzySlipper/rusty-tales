@@ -1,26 +1,30 @@
 {
-  "type": "monster",
+  "type": "character",
   "id": "hedge_witch",
   "name": "Hedge witch",
-  "tracks": {
-    "health": "6",
-    "willpower": "6"
+  "vitals": {
+    "tracks": {
+      "health": "6",
+      "willpower": "6"
+    }
   },
   "stats": {
     "attack_pool": "3",
     "defence": "1"
   },
-  "spells": [
-    {
-      "spell": "bolt"
-    }
-  ],
-  "xp": 20,
-  "actions": [
-    {
-      "action": "strike",
-      "name": "Staff",
-      "damage": "1"
-    }
-  ]
+  "combat": {
+    "spells": [
+      {
+        "spell": "bolt"
+      }
+    ],
+    "xp": 20,
+    "actions": [
+      {
+        "action": "strike",
+        "name": "Staff",
+        "damage": "1"
+      }
+    ]
+  }
 }

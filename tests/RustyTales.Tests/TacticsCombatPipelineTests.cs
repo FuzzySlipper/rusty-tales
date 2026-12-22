@@ -50,7 +50,7 @@ public sealed class TacticsCombatPipelineTests
         Edit(scratch, "tac-camp/campaign.json",
             ("\"target\": { \"shape\": \"line\", \"range\": 5 },\n    \"combat_action\": \"tac-rules:rifle_shot\"", "\"target\": { \"shape\": \"area\", \"range\": 5 },\n    \"on_hit\": \"cry\",\n    \"combat_action\": \"tac-rules:rifle_shot\""),
             ("\"at\": [2, 0],", "\"at\": [2, 0], \"actor\": \"gate_imp\","),
-            ("\"members\": [{ \"id\": \"m1\", \"monster\": \"tac-rules:imp\", \"name\": \"Imp\" }]", "\"members\": [{ \"id\": \"m1\", \"monster\": \"tac-rules:imp\", \"name\": \"Imp\" }, { \"id\": \"m2\", \"monster\": \"tac-rules:imp\", \"name\": \"Second Imp\" }]"),
+            ("\"members\": [{ \"id\": \"m1\", \"character\": \"tac-rules:imp\", \"name\": \"Imp\" }]", "\"members\": [{ \"id\": \"m1\", \"character\": \"tac-rules:imp\", \"name\": \"Imp\" }, { \"id\": \"m2\", \"character\": \"tac-rules:imp\", \"name\": \"Second Imp\" }]"),
             ("\"type\": \"campaign\",", "\"type\": \"event\", \"id\": \"cry\", \"kind\": \"text\", \"text\": \"A howl goes up.\" },\n  { \"type\": \"campaign\","));
         ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.ToString())));
@@ -97,10 +97,10 @@ public sealed class TacticsCombatPipelineTests
         string campDir = WritePipelineFixture(scratch);
         Edit(scratch, "tac-rules/rules.json",
             ("\"levels\": [{ \"xp\": 0, \"hp\": \"100\" }]", "\"levels\": [{ \"xp\": 0, \"hp\": \"100\" }], \"actions\": [{ \"action\": \"imp_claw\" }]"),
-            ("\"id\": \"imp\",", "\"id\": \"post\", \"name\": \"Post\", \"stats\": { \"aim\": 1 }, \"tracks\": { \"hp\": \"1\", \"armor\": \"0\" }, \"actions\": [], \"xp\": 0 },\n  { \"type\": \"monster\", \"id\": \"imp\","));
+            ("\"id\": \"imp\",", "\"id\": \"post\", \"name\": \"Post\", \"stats\": { \"aim\": 1 }, \"vitals\": { \"tracks\": { \"hp\": \"1\", \"armor\": \"0\" } } },\n  { \"type\": \"character\", \"id\": \"imp\","));
         scratch.Write("tac-camp/fight.json", """
             [
-              { "type": "encounter", "id": "posts", "name": "Posts", "monsters": [{ "monster": "tac-rules:post", "count": 1 }] },
+              { "type": "encounter", "id": "posts", "name": "Posts", "members": [{ "character": "tac-rules:post", "count": 1 }] },
               { "type": "event", "id": "spar", "kind": "combat", "encounter": "posts", "combat": "tac-rules:standard_combat" }
             ]
             """);
@@ -258,13 +258,12 @@ public sealed class TacticsCombatPipelineTests
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["aim"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "levels": [{ "xp": 0, "hp": "100" }] },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "imp",
                 "name": "Imp",
+                "vitals": { "tracks": { "hp": "40", "armor": "0" } },
                 "stats": { "aim": 10 },
-                "tracks": { "hp": "40", "armor": "0" },
-                "actions": [{ "action": "imp_claw" }],
-                "xp": 15
+                "combat": { "actions": [{ "action": "imp_claw" }], "xp": 15 }
               },
               {
                 "type": "combat",
@@ -287,20 +286,20 @@ public sealed class TacticsCombatPipelineTests
         scratch.Write("tac-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "marine1",
-                "character": {
-                  "name": "Doomguy",
+                "name": "Doomguy",
+                "vitals": {
+                  "tracks": { "hp": { "current": 100, "max": 100 }, "armor": { "current": 50, "max": 200 } },
+                  "conditions": ["tac-rules:heavy_vest"]
+                },
+                "stats": { "aim": 10 },
+                "progression": {
                   "creation": "tac-rules:standard",
                   "levels": [{ "class": "tac-rules:marine", "gain": 100 }],
-                  "experience": 0,
-                  "attributes": { "aim": 10 },
-                  "tracks": { "hp": { "current": 100, "max": 100 }, "armor": { "current": 50, "max": 200 } },
-                  "balances": { "gold": 0 },
-                  "equipment": ["tac-rules:rifle"],
-                  "pack": [],
-                  "conditions": ["tac-rules:heavy_vest"]
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 0 }, "equipment": ["tac-rules:rifle"] }
               },
               {
                 "type": "timed_action",
@@ -383,7 +382,7 @@ public sealed class TacticsCombatPipelineTests
                     "at": [2, 0],
                     "facing": "west",
                     "behavior": "imp_ai",
-                    "members": [{ "id": "m1", "monster": "tac-rules:imp", "name": "Imp" }]
+                    "members": [{ "id": "m1", "character": "tac-rules:imp", "name": "Imp" }]
                   }
                 ]
               },

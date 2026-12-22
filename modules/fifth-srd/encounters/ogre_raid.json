@@ -2,13 +2,13 @@
   "type": "encounter",
   "id": "ogre_raid",
   "name": "Ogre raid",
-  "monsters": [
+  "members": [
     {
-      "monster": "ogre",
+      "character": "ogre",
       "count": "1"
     },
     {
-      "monster": "goblin_warrior",
+      "character": "goblin_warrior",
       "count": "2"
     }
   ]

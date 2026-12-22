@@ -172,7 +172,7 @@ internal static class EvalCommand
             JsonElement root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                return (null, null, "--context must be an object like {\"self\": {\"class\": \"fighter\", \"level\": 5}, \"target\": {\"monster\": \"skeleton\"}}.");
+                return (null, null, "--context must be an object like {\"self\": {\"class\": \"fighter\", \"level\": 5}, \"target\": {\"character\": \"skeleton\"}}.");
             }
 
             List<string> errors = [];

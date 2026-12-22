@@ -204,7 +204,7 @@ public sealed partial class CampaignRunner
             && journalEl.TryGetProperty("verbose", out JsonElement verboseEl)
             && verboseEl.ValueKind == JsonValueKind.True);
 
-    /// <summary>Clones the campaign's authored <c>starting_party</c> NPCs into a fresh party, or null when the campaign uses party creation.</summary>
+    /// <summary>Clones the campaign's authored <c>starting_party</c> into a fresh party, or null when the campaign uses party creation.</summary>
     public static List<Character>? StartingParty(RuleSet rules, Definition campaign)
     {
         if (!campaign.Json.TryGetProperty("starting_party", out JsonElement entries))
@@ -215,10 +215,7 @@ public sealed partial class CampaignRunner
         List<Character> party = [];
         for (int index = 0; index < entries.GetArrayLength(); index++)
         {
-            Definition npc = rules.Reference(campaign, $"$.starting_party[{index}]");
-            Character member = rules.Npcs[npc].Copy();
-            member.Perception = null;
-            party.Add(member);
+            party.Add(rules.Prototypes[rules.Reference(campaign, $"$.starting_party[{index}]")].Copy());
         }
 
         return party;
@@ -256,6 +253,7 @@ public sealed partial class CampaignRunner
                     campaign.Module, campaign.File));
             }
 
+            CharacterMaker.Finish(rules, character, seed);
             destination.Add(character);
         }
 
@@ -301,16 +299,16 @@ public sealed partial class CampaignRunner
 
         if (campaign.Json.TryGetProperty("starting_roster", out JsonElement startingRoster))
         {
-            HashSet<Definition> activeNpcs = state.Party.Concat(state.Roster).Where(c => c.Template is not null).Select(c => c.Template!).ToHashSet();
+            HashSet<Definition> present = state.Party.Concat(state.Roster).Where(c => c.Template is not null).Select(c => c.Template!).ToHashSet();
             for (int index = 0; index < startingRoster.GetArrayLength(); index++)
             {
-                Definition npc = rules.Reference(campaign, $"$.starting_roster[{index}]");
-                if (activeNpcs.Contains(npc))
+                Definition definition = rules.Reference(campaign, $"$.starting_roster[{index}]");
+                if (present.Contains(definition))
                 {
                     continue;
                 }
 
-                AddStartingCharacter(rules.Npcs[npc], state.Roster);
+                AddStartingCharacter(rules.Prototypes[definition], state.Roster);
             }
         }
 
@@ -1535,9 +1533,9 @@ public sealed partial class CampaignRunner
         if (_state.PendingAsk is not null)
         {
             Add("ask <topic>");
-            Add("ask <npc> about <topic>");
+            Add("ask <name> about <topic>");
             Add("tell <topic>");
-            Add("tell <npc> about <topic>");
+            Add("tell <name> about <topic>");
             Add("topics");
             Add("bye");
             Add("leave");
@@ -1590,7 +1588,7 @@ public sealed partial class CampaignRunner
             ? (rules.OfType(DefinitionTypes.Class).Any()
                 || rules.OfType(DefinitionTypes.Race).Any()
                 || rules.OfType(DefinitionTypes.CharacterCreation).Any()
-                || rules.OfType(DefinitionTypes.Npc).Any())
+                || rules.OfType(DefinitionTypes.Character).Any())
             : PartyDomain.SizeOf(campaign).Max > 0;
         bool multiMemberParty = campaign is null ? hasParty : PartyDomain.SizeOf(campaign).Max > 1;
         bool isContinuous = areas.Any(a => a.Json.TryGetProperty("continuous", out _));
@@ -2264,12 +2262,12 @@ public sealed partial class CampaignRunner
     /// <summary>
     /// Resolves the current expedition's member-specific perception. Results
     /// are stored on the existing Character objects, so duplicate names and
-    /// NPC dismissal/rejoin do not need another identity table.
+    /// character dismissal/rejoin do not need another identity table.
     /// </summary>
     private void ResolvePerception(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
         string scope = evt.Json.GetProperty("scope").GetString()!;
-        List<Character> all = _state.Party.Concat(_state.AbsentNpcs).Distinct().ToList();
+        List<Character> all = _state.Party.Concat(_state.Dismissed).Distinct().ToList();
         bool changedScope = all
             .Select(character => character.Perception?.Scope)
             .Where(existing => existing is not null)

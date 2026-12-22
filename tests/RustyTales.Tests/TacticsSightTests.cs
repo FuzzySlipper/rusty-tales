@@ -47,7 +47,7 @@ public sealed class TacticsSightTests
     public void AGroupShowsHowManyStandAndInspectNamesEachMember()
     {
         using TempModules scratch = new();
-        CampaignRunner runner = Start(scratch.Root, members: """[ { "monster": "phased-rules:archer", "count": 2 } ]""");
+        CampaignRunner runner = Start(scratch.Root, members: """[ { "character": "phased-rules:archer", "count": 2 } ]""");
         runner.Execute("wait 20ms", DeterministicRandom.Shared);
         runner.State.Member(Archers(runner), "skel_archer.1").Tracks["hp"].Current = 0;
 

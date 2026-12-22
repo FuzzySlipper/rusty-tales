@@ -343,22 +343,22 @@ public sealed class RpgScriptsDomain : ITalesDomain
 
     public static DefinitionType StartCombatOp { get; } = new(
         "start_combat",
-        "Starts a turn-based combat from a named encounter OR dynamically composed monster groups (with custom counts, rows, group indices, and level overrides).",
+        "Starts a turn-based combat from a named encounter OR dynamically composed groups (with custom counts, rows, group indices, and level overrides).",
         [
             new("encounter", new ReferenceKind("encounter"), false, "Optional named encounter (module:id). Omit when supplying groups."),
             new("name", new TextKind(), false, "Optional display name for a dynamically composed encounter."),
             new("combat", new ReferenceKind("combat"), false, "Optional combat definition (module:id); defaults to the ruleset's combat."),
             new("groups", new ListKind(new ObjectKind(
             [
-                new("monster", new ReferenceKind("monster"), true, "Monster definition (module:id)."),
-                new("count", new WholeNumberOrExpressionKind(), true, "How many monsters: a whole number, or a number or dice expression as text."),
+                new("character", new ReferenceKind("character"), true, "Character definition (module:id)."),
+                new("count", new WholeNumberOrExpressionKind(), true, "How many characters: a whole number, or a number or dice expression as text."),
                 new("group", new IntegerKind(), false, "Optional non-negative group index."),
                 new("row", new IntegerKind(), false, "Optional formation row (>= 1)."),
-                new("level", new IntegerKind(), false, "Optional level override for monsters in this group."),
+                new("level", new IntegerKind(), false, "Optional level override for characters in this group."),
                 new("identified", new BooleanKind(), false, "Optional initial identified override."),
-            ])), false, "Optional array of dynamic monster groups to compose into an encounter."),
+            ])), false, "Optional array of dynamic groups to compose into an encounter."),
         ],
-        """{ "op": "start_combat", "name": "Ambush", "groups": [ { "monster": "rules:wolf", "count": 3, "level": 4 } ] }""");
+        """{ "op": "start_combat", "name": "Ambush", "groups": [ { "character": "rules:wolf", "count": 3, "level": 4 } ] }""");
 
     public static DefinitionType AdvanceRoamingOp { get; } = new(
         "advance_roaming",

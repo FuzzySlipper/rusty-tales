@@ -154,20 +154,13 @@ public sealed class WorldOwnershipAndContainersTests
               { "type": "variable", "id": "stolen_blades", "value_type": "number", "initial": "0" },
               { "type": "variable", "id": "theft_alarms", "value_type": "number", "initial": "0" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "avatar",
-                "character": {
-                  "name": "Avatar",
-                  "creation": "own-rules:standard",
-                  "levels": [{ "class": "own-rules:scout", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gold": 100 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Avatar",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "own-rules:standard", "levels": [{ "class": "own-rules:scout", "gain": 20 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 100 } }
               },
               {
                 "type": "event",

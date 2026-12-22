@@ -2,9 +2,9 @@
   "type": "encounter",
   "id": "crypt_guard",
   "name": "Crypt guard",
-  "monsters": [
+  "members": [
     {
-      "monster": "skeleton",
+      "character": "skeleton",
       "count": "2"
     }
   ],

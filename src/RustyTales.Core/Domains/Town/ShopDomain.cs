@@ -162,7 +162,7 @@ public sealed class ShopDomain : ITalesDomain
 
     public static ScriptRecord ShopSessionInfo { get; } = new(
         "ShopSessionInfo",
-        "Transient per-interaction merchant state for the currently open shop (cleared when the shop closes; never persisted to NPC records).",
+        "Transient per-interaction merchant state for the currently open shop (cleared when the shop closes; never persisted to character records).",
         [
             new("shop", ExprType.Text, "Qualified ID of the open shop event."),
             new("greeting", ExprType.Text, "Transient greeting override, or null.", Nullable: true),

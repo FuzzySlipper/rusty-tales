@@ -2,9 +2,9 @@
   "type": "encounter",
   "id": "rat_pack",
   "name": "Rat pack",
-  "monsters": [
+  "members": [
     {
-      "monster": "giant_rat",
+      "character": "giant_rat",
       "count": "1d4 + 2"
     }
   ]

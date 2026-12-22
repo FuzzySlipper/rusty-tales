@@ -3054,7 +3054,7 @@ internal sealed class SceneView : IDisposable
             CameraViewports.Full);
     }
 
-    /// <summary>What a monster or class is drawn with, from the set's figures.</summary>
+    /// <summary>What a character or class is drawn with, from the set's figures.</summary>
     private static CombatLook? FigureFor(RuleSet rules, ModuleSet set, Definition kind)
     {
         return rules.Figures.TryGetValue(kind, out Definition? sprite) ? new CombatLook(rules, set, sprite, NoWardrobe) : null;
@@ -3063,15 +3063,15 @@ internal sealed class SceneView : IDisposable
     /// <summary>
     /// How a combatant is drawn: a party member as its character's figure
     /// dresses it (its look and what it has equipped), anyone else by its
-    /// monster's or class's figure.
+    /// character's or class's figure.
     /// </summary>
     private CombatLook? LiveLook(RuleSet rules, ModuleSet set, CampaignState state, PendingCombatState pending, CombatObservation observation, string id)
     {
         CombatantObservation? observed = observation.Combatants.FirstOrDefault(member => member.Id == id);
-        if (observed?.TransformedMonsterId is string transformedId
-            && rules.Find(DefinitionTypes.Monster, transformedId, out _) is Definition transformedMonster)
+        if (observed?.FormId is string transformedId
+            && rules.Find(DefinitionTypes.Character, transformedId, out _) is Definition form)
         {
-            return FigureFor(rules, set, transformedMonster);
+            return FigureFor(rules, set, form);
         }
 
         PendingCombatantSource? source = pending.Participants.FirstOrDefault(participant => participant.Id == id);
@@ -3082,8 +3082,8 @@ internal sealed class SceneView : IDisposable
                 : null;
         }
 
-        Definition? kind = observed?.MonsterId is string summonedMonster
-            ? rules.Find(DefinitionTypes.Monster, summonedMonster, out _)
+        Definition? kind = observed?.DefinitionId is string definitionId
+            ? rules.Find(DefinitionTypes.Character, definitionId, out _)
             : LiveKind(rules, pending, id);
         if (kind is null)
         {
@@ -3109,9 +3109,9 @@ internal sealed class SceneView : IDisposable
             }
 
             PendingFightMember member = pending.Members[index];
-            if (member.MonsterId is string monster)
+            if (member.DefinitionId is string template)
             {
-                return rules.Find(DefinitionTypes.Monster, monster, out _);
+                return rules.Find(DefinitionTypes.Character, template, out _);
             }
 
             if (member.ClassId is string characterClass)

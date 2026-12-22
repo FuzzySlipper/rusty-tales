@@ -234,20 +234,17 @@ public sealed class StagedPlaytestAndWorkspaceMountTests
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "{{prefix}} Hero",
+                "name": "{{prefix}} Hero",
+                "vitals": { "tracks": { "hp": { "current": 12, "max": 12 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "{{prefix}}-rules:standard",
                   "levels": [{ "class": "{{prefix}}-rules:scout", "gain": 12 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 12, "max": 12 } },
-                  "balances": { "gold": 0 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 0 } }
               },
               {
                 "type": "area",

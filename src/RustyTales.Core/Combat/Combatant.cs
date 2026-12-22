@@ -163,9 +163,9 @@ public sealed class Combatant
         ? transform.DisplayName
         : Identified || string.IsNullOrWhiteSpace(UnknownName) ? Name : UnknownName;
 
-    /// <summary>Optional authored unknown name on a monster definition.</summary>
-    public static string? MonsterUnknownName(Definition monster) =>
-        monster.Json.TryGetProperty("unknown_name", out JsonElement unknown) && unknown.ValueKind == JsonValueKind.String
+    /// <summary>Optional authored unknown name on a character definition.</summary>
+    public static string? UnknownNameOf(Definition definition) =>
+        definition.Json.TryGetProperty("unknown_name", out JsonElement unknown) && unknown.ValueKind == JsonValueKind.String
             ? unknown.GetString()
             : null;
 
@@ -282,7 +282,7 @@ public sealed class Combatant
     {
         Combatant combatant = new(character) { SharedPack = sharedPack };
         combatant.RefreshUsesAndReactions(rules, null);
-        if (character.Template?.Json.TryGetProperty("control", out JsonElement control) == true
+        if (character.Template?.TryGet("combat.control", out JsonElement control) == true
             && control.ValueKind == JsonValueKind.String)
         {
             combatant.Controller = control.GetString() switch
@@ -318,7 +318,7 @@ public sealed class Combatant
             return;
         }
 
-        Creature.Monster = active.Form;
+        Creature.Template = active.Form;
         foreach ((string stat, decimal value) in active.FormValues)
         {
             Creature.Values[stat] = value;
@@ -332,7 +332,7 @@ public sealed class Combatant
     internal void RefreshUsesAndReactions(RuleSet rules, Definition? combat)
     {
         // A form it has assumed fights only as that form does.
-        List<UseOption> rebuilt = Creature.Monster is Definition nature ? NaturalUses(rules, nature, combat) : [];
+        List<UseOption> rebuilt = Creature.Template is Definition nature ? NaturalUses(rules, nature, ActiveTransform is null ? Creature.Equipment : [], combat) : [];
         // Acting at a class's level isn't having the class: only one it took gives it anything to do.
         List<Definition> learned = Character.Levels.Count > 0 ? Creature.ClassLevels.Keys.Concat(Creature.Features.Distinct()).ToList() : Creature.Features.Distinct().ToList();
         if (ActiveTransform is null)
@@ -361,30 +361,30 @@ public sealed class Combatant
         Uses.Clear();
         Uses.AddRange(rebuilt);
         Reactions.Clear();
-        if (Creature.Monster is Definition natural)
+        if (Creature.Template is Definition natural)
         {
-            AddReactions(rules, [natural]);
+            AddReactions(rules, [natural], "combat.reactions");
         }
 
         if (ActiveTransform is null)
         {
-            AddReactions(rules, learned);
+            AddReactions(rules, learned, "reactions");
         }
     }
 
     /// <summary>What <paramref name="definition"/> itself gives whoever is made from it, or takes its form: its spells, then its actions.</summary>
-    private static List<UseOption> NaturalUses(RuleSet rules, Definition definition, Definition? combat)
+    private static List<UseOption> NaturalUses(RuleSet rules, Definition definition, IReadOnlyList<Definition> equipment, Definition? combat)
     {
         List<UseOption> uses = [];
-        if (definition.Json.TryGetProperty("spells", out JsonElement spells))
+        if (definition.TryGet("combat.spells", out JsonElement spells))
         {
             for (int index = 0; index < spells.GetArrayLength(); index++)
             {
-                uses.AddRange(ReadSpellCombatUses(rules, rules.Reference(definition, $"$.spells[{index}].spell"), [], combat));
+                uses.AddRange(ReadSpellCombatUses(rules, rules.Reference(definition, $"$.combat.spells[{index}].spell"), equipment, combat));
             }
         }
 
-        uses.AddRange(ReadUses(rules, definition, "$.actions", []));
+        uses.AddRange(ReadUses(rules, definition, "$.combat.actions", equipment));
         return uses;
     }
 
@@ -522,18 +522,18 @@ public sealed class Combatant
     /// Adds the reactions <paramref name="sources"/> list, once each, with the
     /// use each reacts with (the first its equipment allows, for from_item).
     /// </summary>
-    private void AddReactions(RuleSet rules, IEnumerable<Definition> sources)
+    private void AddReactions(RuleSet rules, IEnumerable<Definition> sources, string field)
     {
         foreach (Definition source in sources)
         {
-            if (!source.Json.TryGetProperty("reactions", out JsonElement reactions))
+            if (!source.TryGet(field, out JsonElement reactions))
             {
                 continue;
             }
 
             for (int index = 0; index < reactions.GetArrayLength(); index++)
             {
-                Definition reaction = rules.Reference(source, $"$.reactions[{index}]");
+                Definition reaction = rules.Reference(source, $"$.{field}[{index}]");
                 if (Reactions.Any(entry => entry.Reaction == reaction))
                 {
                     continue;
@@ -550,7 +550,7 @@ public sealed class Combatant
     internal static List<UseOption> ReadUses(RuleSet rules, Definition owner, string path, IReadOnlyList<Definition> equipment)
     {
         List<UseOption> options = [];
-        if (!owner.Json.TryGetProperty(path[2..], out JsonElement uses))
+        if (!owner.TryGet(path[2..], out JsonElement uses))
         {
             return options;
         }

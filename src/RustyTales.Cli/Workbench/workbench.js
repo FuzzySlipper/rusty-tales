@@ -587,8 +587,8 @@
       addFact("Campaign", "none (non-campaign module)");
     }
     addFact("Encounters", g.counts.encounters);
-    addFact("Monsters / Items", `${g.counts.monsters} / ${g.counts.items}`);
-    addFact("NPCs / Vars", `${g.counts.npcs} / ${g.counts.variables}`);
+    addFact("Characters / Items", `${g.counts.characters} / ${g.counts.items}`);
+    addFact("Variables", g.counts.variables);
     addFact("Assets / Figures", `${g.counts.assets} / ${g.counts.figures}`);
 
     const depList = document.getElementById("dependency-list");

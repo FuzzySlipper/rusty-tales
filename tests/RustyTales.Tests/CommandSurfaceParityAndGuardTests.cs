@@ -334,35 +334,27 @@ public sealed class CommandSurfaceParityAndGuardTests
                 "entries": { "start": { "at": [0, 0], "facing": "north" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "aurelia",
-                "character": {
-                  "name": "Aurelia",
+                "name": "Aurelia",
+                "vitals": { "tracks": { "life": { "current": 8, "max": 12 }, "mana": { "current": 0, "max": 10 } } },
+                "stats": { "wit": 12 },
+                "progression": {
                   "creation": "alc-rules:standard",
                   "levels": [{ "class": "alc-rules:alchemist", "gain": 12 }],
-                  "experience": 0,
-                  "attributes": { "wit": 12 },
-                  "tracks": { "life": { "current": 8, "max": 12 }, "mana": { "current": 0, "max": 10 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
+                  "experience": 0
                 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "cyrus",
-                "character": {
-                  "name": "Cyrus",
+                "name": "Cyrus",
+                "vitals": { "tracks": { "life": { "current": 8, "max": 12 }, "mana": { "current": 10, "max": 10 } } },
+                "stats": { "wit": 12 },
+                "progression": {
                   "creation": "alc-rules:standard",
                   "levels": [{ "class": "alc-rules:alchemist", "gain": 12 }],
-                  "experience": 0,
-                  "attributes": { "wit": 12 },
-                  "tracks": { "life": { "current": 8, "max": 12 }, "mana": { "current": 10, "max": 10 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
+                  "experience": 0
                 }
               },
               {

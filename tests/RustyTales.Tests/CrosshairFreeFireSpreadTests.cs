@@ -184,13 +184,12 @@ public sealed class CrosshairFreeFireSpreadTests
                 "always": [{ "op": "damage", "track": "hp", "amount": "5" }]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "target_dummy",
                 "name": "Target Dummy",
+                "vitals": { "tracks": { "hp": "50", "ammo": "0" } },
                 "stats": { "aim": 5 },
-                "tracks": { "hp": "50", "ammo": "0" },
-                "actions": [{ "action": "claw" }],
-                "xp": 10
+                "combat": { "actions": [{ "action": "claw" }], "xp": 10 }
               },
               {
                 "type": "combat",
@@ -213,20 +212,17 @@ public sealed class CrosshairFreeFireSpreadTests
         scratch.Write("fps-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "marine1",
-                "character": {
-                  "name": "Marine",
+                "name": "Marine",
+                "vitals": { "tracks": { "hp": { "current": 100, "max": 100 }, "ammo": { "current": 20, "max": 50 } } },
+                "stats": { "aim": 10 },
+                "progression": {
                   "creation": "fps-rules:standard",
                   "levels": [{ "class": "fps-rules:marine", "gain": 100 }],
-                  "experience": 0,
-                  "attributes": { "aim": 10 },
-                  "tracks": { "hp": { "current": 100, "max": 100 }, "ammo": { "current": 20, "max": 50 } },
-                  "balances": { "gold": 0 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 0 } }
               },
               {
                 "type": "timed_action",
@@ -327,21 +323,21 @@ public sealed class CrosshairFreeFireSpreadTests
                     "body": "dummy_body",
                     "pos": [10.0, 2.5, 3.0],
                     "yaw": 270,
-                    "members": [{ "id": "m1", "monster": "fps-rules:target_dummy", "name": "Ledge Imp" }]
+                    "members": [{ "id": "m1", "character": "fps-rules:target_dummy", "name": "Ledge Imp" }]
                   },
                   {
                     "id": "south_left",
                     "body": "dummy_body",
                     "pos": [1.85, 7.0, 0.0],
                     "yaw": 0,
-                    "members": [{ "id": "m1", "monster": "fps-rules:target_dummy", "name": "Left Dummy" }]
+                    "members": [{ "id": "m1", "character": "fps-rules:target_dummy", "name": "Left Dummy" }]
                   },
                   {
                     "id": "south_right",
                     "body": "dummy_body",
                     "pos": [3.15, 7.0, 0.0],
                     "yaw": 0,
-                    "members": [{ "id": "m1", "monster": "fps-rules:target_dummy", "name": "Right Dummy" }]
+                    "members": [{ "id": "m1", "character": "fps-rules:target_dummy", "name": "Right Dummy" }]
                   }
                 ]
               },

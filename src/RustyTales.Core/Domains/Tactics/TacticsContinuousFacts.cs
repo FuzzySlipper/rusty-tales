@@ -11,7 +11,7 @@ public sealed record BodyProvokedFact(string AreaId, string BodyId, string Name,
     public override string Describe() => $"{Name} ({Faction}) is provoked against {TargetBodyId}!";
 }
 
-/// <summary>Emitted when a defeated monster body leaves a searchable corpse in the world.</summary>
+/// <summary>Emitted when a defeated character body leaves a searchable corpse in the world.</summary>
 public sealed record CorpseDroppedFact(string AreaId, string CorpseId, string Name, double X, double Y, double Z, long ExpiresAtMs) : PlayFact
 {
     public override string Kind => "corpse_dropped";

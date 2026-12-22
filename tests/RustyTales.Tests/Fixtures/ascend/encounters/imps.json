@@ -2,9 +2,9 @@
   "type": "encounter",
   "id": "imps",
   "name": "Cinder imps",
-  "monsters": [
+  "members": [
     {
-      "monster": "cinder_imp",
+      "character": "cinder_imp",
       "count": "2"
     }
   ],

@@ -196,14 +196,12 @@ public sealed class AreaAwareStimulusAndPlaceTests
                 "entries": { "start": { "at": [0, 0], "facing": "north" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "warden",
-                "character": {
-                  "name": "Warden",
-                  "attributes": { "grit": 6 },
-                  "tracks": { "stamina": { "current": 10, "max": 10 } },
-                  "tags": ["responder"]
-                }
+                "name": "Warden",
+                "tags": ["responder"],
+                "vitals": { "tracks": { "stamina": { "current": 10, "max": 10 } } },
+                "stats": { "grit": 6 }
               },
               {
                 "type": "campaign",
@@ -590,14 +588,12 @@ public sealed class AreaAwareStimulusAndPlaceTests
                 "entries": { "start": { "at": [18, 19], "pos": [18, 19, 0], "facing": "south" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
-                  "levels": [{ "class": "cont-rules:delver", "gain": 10 }],
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 2, "max": 10 } }
-                }
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 2, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": { "levels": [{ "class": "cont-rules:delver", "gain": 10 }] }
               },
               {
                 "type": "campaign",
@@ -929,12 +925,11 @@ public sealed class AreaAwareStimulusAndPlaceTests
                 "step_ms": 500
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "goblin",
                 "name": "Goblin Scout",
-                "tracks": { "hp": "10" },
-                "actions": [],
-                "xp": 10
+                "vitals": { "tracks": { "hp": "10" } },
+                "combat": { "xp": 10 }
               }
             ]
             """);
@@ -1012,7 +1007,7 @@ public sealed class AreaAwareStimulusAndPlaceTests
                 "area": "floor_a",
                 "bodies": [
                   { "id": "party", "body": "uw-rules:walker", "name": "Party", "party": true },
-                  { "id": "scout_a", "body": "uw-rules:walker", "name": "Goblin Scout", "at": [4, 3], "facing": "west", "members": [{ "id": "scout_a", "monster": "uw-rules:goblin" }] }
+                  { "id": "scout_a", "body": "uw-rules:walker", "name": "Goblin Scout", "at": [4, 3], "facing": "west", "members": [{ "id": "scout_a", "character": "uw-rules:goblin" }] }
                 ]
               },
               {
@@ -1039,7 +1034,7 @@ public sealed class AreaAwareStimulusAndPlaceTests
                 "area": "floor_b",
                 "bodies": [
                   { "id": "party", "body": "uw-rules:walker", "name": "Party", "party": true },
-                  { "id": "scout_b", "body": "uw-rules:walker", "name": "Floor B Scout", "at": [4, 3], "facing": "west", "members": [{ "id": "scout_b", "monster": "uw-rules:goblin" }] }
+                  { "id": "scout_b", "body": "uw-rules:walker", "name": "Floor B Scout", "at": [4, 3], "facing": "west", "members": [{ "id": "scout_b", "character": "uw-rules:goblin" }] }
                 ]
               },
               {
@@ -1063,16 +1058,13 @@ public sealed class AreaAwareStimulusAndPlaceTests
                 "text": "The Vault."
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
-                  "levels": [{ "class": "uw-rules:delver", "gain": 20 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "equipment": ["uw-rules:pitch_torch"],
-                  "pack": ["uw-rules:pitch_torch"]
-                }
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "uw-rules:delver", "gain": 20 }] },
+                "belongings": { "equipment": ["uw-rules:pitch_torch"], "pack": ["uw-rules:pitch_torch"] }
               },
               {
                 "type": "campaign",

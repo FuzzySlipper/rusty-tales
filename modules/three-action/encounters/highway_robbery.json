@@ -2,13 +2,13 @@
   "type": "encounter",
   "id": "highway_robbery",
   "name": "Highway robbery",
-  "monsters": [
+  "members": [
     {
-      "monster": "bandit",
+      "character": "bandit",
       "count": "1"
     },
     {
-      "monster": "ruffian",
+      "character": "ruffian",
       "count": "1"
     }
   ]

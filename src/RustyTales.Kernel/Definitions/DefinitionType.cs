@@ -10,6 +10,12 @@ public sealed record DefinitionType(
     IReadOnlyList<Field> Fields,
     string Example)
 {
+    /// <summary>
+    /// Fields that are objects whose own fields <c>extends</c> and <c>patch</c> take one at a time, as they take
+    /// a definition's other fields.
+    /// </summary>
+    public IReadOnlyList<string> Blocks { get; init; } = [];
+
     /// <summary>The name of the type that changes another module's definition; it takes no <c>extends</c>.</summary>
     public const string PatchName = "patch";
 
@@ -25,7 +31,7 @@ public sealed record DefinitionType(
         "extends",
         new TextKind(),
         false,
-        "Optional ID (\"id\" or \"module:id\") of another definition of the same type to inherit top-level fields from. Fields set here replace the parent's; set an optional field to null to remove it.");
+        "Optional ID (\"id\" or \"module:id\") of another definition of the same type to inherit top-level fields from. Fields set here replace the parent's; set an optional field to null to remove it. A character's blocks (vitals, combat, ...) are inherited field by field in the same way.");
 
     /// <summary>Optional opaque JSON metadata bag accepted on every non-patch definition.</summary>
     public static Field MetaField { get; } = new(

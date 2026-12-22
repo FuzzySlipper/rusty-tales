@@ -80,9 +80,9 @@ public sealed class RuleSet : IDefinitionLookup
             throw new RuleFailure(diagnostics[0]);
         }
 
-        foreach ((Definition npc, Characters.Character character) in ModuleRules.Npcs)
+        foreach ((Definition definition, Characters.Character character) in ModuleRules.Prototypes)
         {
-            rules.Npcs[npc] = character;
+            rules.Prototypes[definition] = character;
         }
 
         return rules;
@@ -133,10 +133,10 @@ public sealed class RuleSet : IDefinitionLookup
     /// <summary>Named currencies declared by the ruleset. An empty map means the ruleset has no money.</summary>
     public Dictionary<string, Definition> Currencies { get; } = [];
 
-    /// <summary>The sprite asset each monster or class is drawn with, from figure definitions.</summary>
+    /// <summary>The sprite asset each character or class is drawn with, from figure definitions.</summary>
     public Dictionary<Definition, Definition> Figures { get; } = [];
 
-    /// <summary>Optional unidentified sprite asset for monsters before their group is identified.</summary>
+    /// <summary>Optional unidentified sprite asset for characters before their group is identified.</summary>
     public Dictionary<Definition, Definition> UnknownFigures { get; } = [];
 
     /// <summary>The wardrobe choices each item puts on its wearer's figure, from item figures' wears.</summary>
@@ -181,21 +181,21 @@ public sealed class RuleSet : IDefinitionLookup
             ? figure
             : item.Json.TryGetProperty("viewmodel", out _) ? item : null;
 
-    internal Dictionary<Definition, Characters.Character> Npcs { get; } = [];
+    internal Dictionary<Definition, Characters.Character> Prototypes { get; } = [];
 
     /// <summary>The sprite each combat field's terrain key is drawn with, by combat definition and key.</summary>
     public Dictionary<(Definition Combat, char Key), Definition> TerrainFigures { get; } = [];
 
-    /// <summary>The icon asset each monster or class is listed with, from figure definitions that give one.</summary>
+    /// <summary>The icon asset each character or class is listed with, from figure definitions that give one.</summary>
     public Dictionary<Definition, Definition> Icons { get; } = [];
 
-    /// <summary>Optional unidentified icon asset for monsters before their group is identified.</summary>
+    /// <summary>Optional unidentified icon asset for characters before their group is identified.</summary>
     public Dictionary<Definition, Definition> UnknownIcons { get; } = [];
 
-    /// <summary>Optional default portrait asset declared on a class or monster figure.</summary>
+    /// <summary>Optional default portrait asset declared on a class or character figure.</summary>
     public Dictionary<Definition, Definition> FigurePortraits { get; } = [];
 
-    /// <summary>Optional state/condition portrait variant maps declared on a class or monster figure.</summary>
+    /// <summary>Optional state/condition portrait variant maps declared on a class or character figure.</summary>
     public Dictionary<Definition, IReadOnlyDictionary<string, Definition>> FigurePortraitStates { get; } = [];
 
     /// <summary>Optional wardrobe-synced portrait override maps declared on a class figure.</summary>

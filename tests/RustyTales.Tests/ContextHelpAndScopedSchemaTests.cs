@@ -348,38 +348,25 @@ public sealed class ContextHelpAndScopedSchemaTests
         scratch.Write(Path.Combine("rpg-camp", "world.json"), """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "ada",
-                "character": {
-                  "name": "Ada",
-                  "creation": "rpg-rules:std",
-                  "race": "rpg-rules:human",
-                  "levels": [{ "class": "rpg-rules:mage", "gain": 6 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 6, "max": 6 }, "mp": { "current": 5, "max": 10 } },
-                  "balances": { "gold": 50 },
-                  "equipment": [],
-                  "spells": ["rpg-rules:spark"],
-                  "conditions": []
-                }
+                "name": "Ada",
+                "race": "rpg-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 6, "max": 6 }, "mp": { "current": 5, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "rpg-rules:std", "levels": [{ "class": "rpg-rules:mage", "gain": 6 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 50 } },
+                "spells": { "known": ["rpg-rules:spark"] }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "brom",
-                "character": {
-                  "name": "Brom",
-                  "creation": "rpg-rules:std",
-                  "race": "rpg-rules:human",
-                  "levels": [{ "class": "rpg-rules:mage", "gain": 6 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 6, "max": 6 }, "mp": { "current": 5, "max": 10 } },
-                  "balances": { "gold": 50 },
-                  "equipment": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                "name": "Brom",
+                "race": "rpg-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 6, "max": 6 }, "mp": { "current": 5, "max": 10 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "rpg-rules:std", "levels": [{ "class": "rpg-rules:mage", "gain": 6 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 50 } }
               },
               {
                 "type": "event",
@@ -623,7 +610,7 @@ public sealed class ContextHelpAndScopedSchemaTests
             Assert.Contains("board", rel);
         }
 
-        // R11989-1 & R11989-3: exploration help shows `interact <direction>`, direct `ask <npc> about <topic>` (without bare `ask <topic>`), AND gate:"any" `board fast`.
+        // R11989-1 & R11989-3: exploration help shows `interact <direction>`, direct `ask <name> about <topic>` (without bare `ask <topic>`), AND gate:"any" `board fast`.
         ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
         RuleSet rules = set.Rules!;
         Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
@@ -632,7 +619,7 @@ public sealed class ContextHelpAndScopedSchemaTests
 
         string exploreHelp = string.Join("\n", runner.Execute("help", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Contains("interact <direction>", exploreHelp, StringComparison.Ordinal);
-        Assert.Contains("ask <npc> about <topic>", exploreHelp, StringComparison.Ordinal);
+        Assert.Contains("ask <name> about <topic>", exploreHelp, StringComparison.Ordinal);
         Assert.DoesNotContain("ask <topic>", exploreHelp, StringComparison.Ordinal);
         Assert.Contains("board fast (Board the express ferry.)", exploreHelp, StringComparison.Ordinal);
 

@@ -1,6 +1,6 @@
 {
   "type": "figure",
   "id": "brute",
-  "monster": "ascend:brute",
+  "character": "ascend:brute",
   "sprite": "placeholder-art:skeleton"
 }

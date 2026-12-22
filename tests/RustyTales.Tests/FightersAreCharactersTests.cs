@@ -455,25 +455,25 @@ public sealed class FightersAreCharactersTests
               { "type": "action", "id": "drain", "name": "Drain", "cost": { "action": 1 }, "target": "ally",
                 "always": [{ "op": "alter_stat", "stat": "wit", "amount": "-2" }, { "op": "alter_level", "amount": "-1" }] },
               { "type": "action", "id": "sap", "name": "Sap", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "alter_level", "amount": "-1" }] },
-              { "type": "action", "id": "shape", "name": "Shape", "cost": { "action": 1 }, "target": "ally", "always": [{ "op": "transform", "monster": "ogre", "rounds": "5", "tracks": "replace" }] },
-              { "type": "action", "id": "hex_shape", "name": "Hex Shape", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "transform", "monster": "ogre", "rounds": "5", "tracks": "replace" }] },
+              { "type": "action", "id": "shape", "name": "Shape", "cost": { "action": 1 }, "target": "ally", "always": [{ "op": "transform", "character": "ogre", "rounds": "5", "tracks": "replace" }] },
+              { "type": "action", "id": "hex_shape", "name": "Hex Shape", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "transform", "character": "ogre", "rounds": "5", "tracks": "replace" }] },
               { "type": "action", "id": "wreck", "name": "Wreck", "cost": { "action": 1 }, "target": "ally",
                 "always": [
                   { "op": "damage", "track": "hp", "amount": "3" }, { "op": "alter_stat", "stat": "wit", "amount": "-2" }, { "op": "apply_condition", "condition": "dazed", "rounds": "3" },
-                  { "op": "transform", "monster": "ogre", "rounds": "5", "tracks": "replace" }, { "op": "damage", "track": "hp", "amount": "1 / (self.wit - self.wit)" }
+                  { "op": "transform", "character": "ogre", "rounds": "5", "tracks": "replace" }, { "op": "damage", "track": "hp", "amount": "1 / (self.wit - self.wit)" }
                 ] },
               { "type": "action", "id": "ruin", "name": "Ruin", "cost": { "action": 1 }, "target": "ally",
                 "always": [{ "op": "alter_stat", "stat": "wit", "amount": "-2" }, { "op": "alter_level", "amount": "-1" }, { "op": "damage", "track": "hp", "amount": "1 / (self.wit - self.wit)" }] },
               { "type": "action", "id": "dud", "name": "Dud", "cost": { "action": 1 }, "target": "ally",
                 "always": [{ "op": "damage", "track": "hp", "amount": "3" }, { "op": "damage", "track": "hp", "amount": "1 / (self.wit - self.wit)" }] },
-              { "type": "action", "id": "call", "name": "Call", "cost": { "action": 1 }, "target": "self", "always": [{ "op": "summon", "monster": "magpie", "count": "1", "chance": "1" }] },
+              { "type": "action", "id": "call", "name": "Call", "cost": { "action": 1 }, "target": "self", "always": [{ "op": "summon", "character": "magpie", "count": "1", "chance": "1" }] },
               { "type": "action", "id": "botch", "name": "Botch", "cost": { "action": 1 }, "target": "self",
-                "always": [{ "op": "summon", "monster": "magpie", "count": "1", "chance": "1" }, { "op": "damage", "track": "hp", "amount": "1 / (self.wit - self.wit)" }] },
+                "always": [{ "op": "summon", "character": "magpie", "count": "1", "chance": "1" }, { "op": "damage", "track": "hp", "amount": "1 / (self.wit - self.wit)" }] },
               { "type": "action", "id": "squeak", "name": "Squeak", "cost": { "action": 1 }, "target": "self", "always": [] },
               { "type": "action", "id": "pinch", "name": "Pinch", "cost": { "action": 1 }, "target": "all_enemies", "always": [{ "op": "transfer_item", "item": "arrow" }] },
-              { "type": "monster", "id": "rat", "name": "Rat", "unknown_name": "Something", "xp": 0, "class": "hero", "level": 3, "stats": { "wit": 5 }, "tracks": { "hp": "10" }, "actions": [{ "action": "squeak" }] },
-              { "type": "monster", "id": "magpie", "name": "Magpie", "xp": 30, "stats": { "wit": 5 }, "tracks": { "hp": "10" }, "actions": [{ "action": "pinch" }] },
-              { "type": "monster", "id": "ogre", "name": "Ogre", "xp": 0, "stats": { "wit": 3 }, "tracks": { "hp": "60" }, "actions": [{ "action": "slap" }, { "action": "win" }] },
+              { "type": "character", "id": "rat", "name": "Rat", "unknown_name": "Something", "vitals": { "tracks": { "hp": "10" } }, "stats": { "wit": 5 }, "combat": { "acts_as": { "class": "hero", "level": 3 }, "actions": [{ "action": "squeak" }] } },
+              { "type": "character", "id": "magpie", "name": "Magpie", "vitals": { "tracks": { "hp": "10" } }, "stats": { "wit": 5 }, "combat": { "xp": 30, "actions": [{ "action": "pinch" }] } },
+              { "type": "character", "id": "ogre", "name": "Ogre", "vitals": { "tracks": { "hp": "60" } }, "stats": { "wit": 3 }, "combat": { "actions": [{ "action": "slap" }, { "action": "win" }] } },
               {
                 "type": "combat", "id": "fight", "name": "Fight", "round_seconds": 6, "track": "hp", "defeated": "self.hp <= 0",
                 "initiative": "self.wit", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
@@ -483,12 +483,16 @@ public sealed class FightersAreCharactersTests
             """);
         static string Hero(string id, int wit, string pack) => $$"""
             {
-              "type": "npc", "id": "{{id}}",
-              "character": {
-                "name": "{{id}}", "creation": "fc-rules:start", "race": "fc-rules:human", "levels": [{ "class": "fc-rules:hero", "gain": 10 }, { "class": "fc-rules:hero", "gain": 10 }],
-                "experience": 100, "attributes": { "wit": {{wit}} }, "tracks": { "hp": { "current": 20, "max": 20 } },
-                "balances": { "gold": 0 }, "equipment": [], "pack": [{{pack}}], "spells": [], "conditions": []
-              }
+              "type": "character", "id": "{{id}}",
+              "name": "{{id}}", "race": "fc-rules:human",
+              "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+              "stats": { "wit": {{wit}} },
+              "progression": {
+                "creation": "fc-rules:start",
+                "levels": [{ "class": "fc-rules:hero", "gain": 10 }, { "class": "fc-rules:hero", "gain": 10 }],
+                "experience": 100
+              },
+              "belongings": { "balances": { "gold": 0 }, "pack": [{{pack}}] }
             }
             """;
         scratch.Write("fc-camp/camp.json", $$"""
@@ -500,9 +504,9 @@ public sealed class FightersAreCharactersTests
               },
               { "type": "variable", "id": "divisor", "value_type": "number", "initial": "0" },
               { "type": "variable", "id": "seen", "value_type": "number", "initial": "0" },
-              { "type": "encounter", "id": "rats", "name": "Rats", "monsters": [{ "monster": "fc-rules:rat", "count": 2 }] },
-              { "type": "encounter", "id": "thief", "name": "Thief", "monsters": [{ "monster": "fc-rules:magpie", "count": 1 }] },
-              { "type": "encounter", "id": "stranger", "name": "Stranger", "monsters": [{ "monster": "fc-rules:rat", "count": 1, "identified": false }] },
+              { "type": "encounter", "id": "rats", "name": "Rats", "members": [{ "character": "fc-rules:rat", "count": 2 }] },
+              { "type": "encounter", "id": "thief", "name": "Thief", "members": [{ "character": "fc-rules:magpie", "count": 1 }] },
+              { "type": "encounter", "id": "stranger", "name": "Stranger", "members": [{ "character": "fc-rules:rat", "count": 1, "identified": false }] },
               { "type": "event", "id": "stranger", "kind": "combat", "encounter": "stranger", "combat": "fc-rules:fight" },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "rats", "combat": "fc-rules:fight" },
               { "type": "event", "id": "robbery", "kind": "combat", "encounter": "thief", "combat": "fc-rules:fight" },

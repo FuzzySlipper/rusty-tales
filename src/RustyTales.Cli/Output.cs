@@ -1952,7 +1952,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             view = fact is ViewFact view ? new { member = view.Member, who = view.Who, mode = view.Mode, text = view.Text, picture = view.Picture?.QualifiedId } : null,
             search = fact is SearchFact search ? new { direction = Facings.Name(search.Direction), found = search.Found } : null,
             door = fact is DoorFact door ? new { direction = Facings.Name(door.Direction), method = door.Method, opened = door.Opened } : null,
-            party = fact is PartyFact change ? new { npc = change.Npc.QualifiedId, joined = change.Joined, members = change.Members } : null,
+            party = fact is PartyFact change ? new { character = change.Definition.QualifiedId, joined = change.Joined, members = change.Members } : null,
             partyOrder = fact is PartyOrderFact order ? order.Order : null,
             items = fact is ItemsFact transfer ? new { given = transfer.Given, item = transfer.Item.QualifiedId, count = transfer.Count } : null,
             used = fact is ItemUseFact usedItem ? new { member = usedItem.Member, who = usedItem.Who, item = usedItem.Item.QualifiedId } : null,

@@ -142,40 +142,32 @@ public sealed class TypedDialogueAndActionTableTests
                 "entries": { "start": { "at": [0, 0], "facing": "east" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "aria",
-                "character": {
-                  "id": "aria",
-                  "name": "Aria",
-                  "race": "td-rules:human",
+                "name": "Aria",
+                "race": "td-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "td-rules:standard",
                   "levels": [ { "class": "td-rules:fighter", "gain": 20 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 50 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 50 } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "bran",
-                "character": {
-                  "id": "bran",
-                  "name": "Bran",
-                  "race": "td-rules:human",
+                "name": "Bran",
+                "race": "td-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": {
                   "creation": "td-rules:standard",
                   "levels": [ { "class": "td-rules:fighter", "gain": 20 } ],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 50 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 50 } }
               },
               {
                 "type": "campaign",
@@ -546,22 +538,18 @@ public sealed class TypedDialogueAndActionTableTests
                 "entries": { "start": { "at": [0, 0], "facing": "north" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "aria",
-                "character": {
-                  "id": "aria",
-                  "name": "Aria",
-                  "race": "at-rules:human",
+                "name": "Aria",
+                "race": "at-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "at-rules:standard",
                   "levels": [ { "class": "at-rules:fighter", "gain": 20 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 10 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 } }
               },
               {
                 "type": "campaign",
@@ -888,22 +876,18 @@ public sealed class TypedDialogueAndActionTableTests
                 "entries": { "start": { "at": [0, 0], "facing": "north" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "aria",
-                "character": {
-                  "id": "aria",
-                  "name": "Aria",
-                  "race": "guard-rules:human",
+                "name": "Aria",
+                "race": "guard-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "guard-rules:standard",
                   "levels": [ { "class": "guard-rules:fighter", "gain": 20 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 10 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 } }
               },
               {
                 "type": "campaign",

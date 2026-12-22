@@ -1,0 +1,505 @@
+#!/usr/bin/env node
+// Rewrites a module's `monster` and `npc` definitions as `character` definitions, and everything that names one.
+// See docs/migrations/one-character-definition.md.
+//
+//   node scripts/convert-characters.mjs [--write] [--json] <file or folder>...
+//
+// Without --write it only reports. It reads .json files, and JSON written in the strings of .cs, .ts, .js and .mjs
+// files and in .md code blocks, and keeps each file's own layout. What it can't be sure about it lists for you.
+import { readFileSync, writeFileSync, readdirSync, statSync, lstatSync } from "node:fs";
+import { basename, dirname, extname, join, resolve } from "node:path";
+
+const VITALS = [
+  "tracks", "pools", "conditions", "condition_values", "condition_expiry_days", "condition_expiry_steps", "condition_expiry_ms",
+  "condition_expiry_game_ms", "condition_next_emit_ms", "condition_next_turn_ms",
+];
+const PROGRESSION = [
+  "creation", "lifepath", "career_terms", "levels", "class_experience", "left_classes", "experience", "stat_bonuses", "keyed_modifiers",
+  "skill_allocations", "skill_point_options", "skill_points_committed", "skill_marks", "skill_points", "ranked_skills", "promotions",
+  "milestone_features", "uses_former_classes", "forfeits_experience",
+];
+const TOP = [
+  "name", "unknown_name", "race", "age", "tags", "traits", "portrait", "look", "modifiers", "maps", "bitsets", "story_flags", "capabilities", "meta",
+];
+
+/** Where each field of an old definition goes. */
+const place = (fields, block) => fields.map(field => [field, block ? `${block}.${field}` : field]);
+const MONSTER = new Map([
+  ...place(TOP, null),
+  ["tracks", "vitals.tracks"],
+  ["stats", "stats"],
+  ["class", "combat.acts_as.class"],
+  ["level", "combat.acts_as.level"],
+  ...place(["actions", "spells", "reactions", "behavior", "location_defense", "partner", "loot_table", "xp"], "combat"),
+]);
+const NPC = new Map([...place(["tags", "meta"], null), ["behavior", "combat.behavior"], ["control", "combat.control"]]);
+const NPC_DATA = new Map([
+  ...place(TOP, null),
+  ...place(VITALS, "vitals"),
+  ["attributes", "stats"],
+  ...place(PROGRESSION, "progression"),
+  ...place(["equipment", "pack", "balances"], "belongings"),
+  ["spells", "spells.known"],
+  ["memorised", "spells.memorised"],
+  ["prepared", "spells.prepared"],
+  ["retained_spells", "spells.retained"],
+  ["acts_as", "combat.acts_as"],
+  ["combat_control", "combat.control"],
+]);
+/** Fields only a saved character has; a definition's characters get their own. */
+const DROPPED = new Set(["format", "modules", "id", "definition", "perception", "casts_left"]);
+const ORDER = ["vitals", "stats", "progression", "belongings", "spells", "combat"];
+/** An empty one of these says no more than leaving it out. */
+const EMPTY = new Set(["conditions", "equipment", "pack", "balances", "spells", "actions", "reactions", "tags", "xp"]);
+
+/**
+ * A lenient JSON reader that remembers where everything is. `esc` is true inside an ordinary string literal, where
+ * quotes are written \"; `dollars` is the number of $ before an interpolated one, whose holes stand for any text.
+ */
+class Reader {
+  constructor(text, esc = false, dollars = 0) {
+    this.text = text;
+    this.quote = esc ? '\\"' : '"';
+    this.open = dollars === 1 ? "{{" : "{";
+    this.close = dollars === 1 ? "}}" : "}";
+    this.hole = dollars === 0 ? null : "{".repeat(dollars);
+    this.holeEnd = "}".repeat(dollars);
+    this.singleBrace = dollars === 1;
+  }
+
+  space(at) {
+    while (at < this.text.length && /\s/.test(this.text[at])) at++;
+    return at;
+  }
+
+  holeAt(at) {
+    if (this.hole === null || !this.text.startsWith(this.hole, at)) return -1;
+    if (this.singleBrace && this.text.startsWith("{{", at)) return -1;
+    let depth = 0;
+    for (let i = at; i < this.text.length; i++) {
+      if (this.text[i] === "{") depth++;
+      else if (this.text[i] === "}" && --depth === 0) return i + 1;
+    }
+    return -1;
+  }
+
+  string(at) {
+    if (!this.text.startsWith(this.quote, at)) return null;
+    let i = at + this.quote.length;
+    while (i < this.text.length) {
+      const hole = this.holeAt(i);
+      if (hole > 0) { i = hole; continue; }
+      if (this.text.startsWith(this.quote, i)) {
+        return { kind: "string", start: at, end: i + this.quote.length, value: this.text.slice(at + this.quote.length, i) };
+      }
+      if (this.text[i] === "\n") return null;
+      i += this.text[i] === "\\" ? 2 : 1;
+    }
+    return null;
+  }
+
+  value(at) {
+    const hole = this.holeAt(at);
+    if (hole > 0) {
+      // A hole may be only part of a value, as in {{a}}{{b}} or {{count}}00.
+      let end = hole;
+      for (;;) {
+        const next = this.holeAt(end);
+        if (next > 0) end = next;
+        else if (/[\w.]/.test(this.text[end] ?? "")) end++;
+        else break;
+      }
+      return { kind: "hole", start: at, end };
+    }
+    if (this.text.startsWith(this.open, at)) return this.object(at);
+    if (this.text[at] === "[") return this.array(at);
+    const string = this.string(at);
+    if (string) return string;
+    const atom = /^-?[\w.+-]+/.exec(this.text.slice(at, at + 64));
+    if (!atom || !/^(-?\d|true$|false$|null$)/.test(atom[0])) return null;
+    let end = at + atom[0].length;
+    for (let next = this.holeAt(end); next > 0; next = this.holeAt(end)) end = next;
+    return { kind: "atom", start: at, end, value: atom[0] };
+  }
+
+  list(at, close, one) {
+    const items = [];
+    at = this.space(at);
+    while (!this.text.startsWith(close, at)) {
+      const item = one(at);
+      if (!item) return null;
+      items.push(item);
+      at = this.space(item.end);
+      if (this.text[at] === ",") at = this.space(at + 1);
+      else if (item.kind !== "hole" && this.holeAt(at) < 0 && !this.text.startsWith(close, at)) return null;
+    }
+    return { items, end: at + close.length };
+  }
+
+  object(at) {
+    const list = this.list(at + this.open.length, this.close, start => {
+      const key = this.string(start);
+      if (!key) {
+        const hole = this.holeAt(start);
+        return hole > 0 ? { kind: "hole", start, end: hole } : null;
+      }
+      const colon = this.space(key.end);
+      if (this.text[colon] !== ":") return null;
+      const value = this.value(this.space(colon + 1));
+      return value && { kind: "member", key: key.value, start, keyEnd: key.end, value, end: value.end };
+    });
+    return list && { kind: "object", start: at, end: list.end, members: list.items };
+  }
+
+  array(at) {
+    const list = this.list(at + 1, "]", start => this.value(start));
+    return list && { kind: "array", start: at, end: list.end, items: list.items };
+  }
+}
+
+class Converter {
+  constructor(reader, report) {
+    this.reader = reader;
+    this.report = report;
+    this.text = reader.text;
+    this.changes = 0;
+  }
+
+  q(name) {
+    return `${this.reader.quote}${name}${this.reader.quote}`;
+  }
+
+  /** The converted text of a value. */
+  write(node) {
+    if (node.kind === "array") return this.splice(node, node.items.map(item => [item.start, item.end, this.write(item)]));
+    if (node.kind !== "object") return this.text.slice(node.start, node.end);
+    const get = key => node.members.find(member => member.key === key)?.value;
+    const type = get("type")?.value;
+    if (type === "monster" || type === "npc") return this.definition(node, type);
+    if (type === "patch" && ["monster", "npc"].includes(get("target_type")?.value)) return this.patch(node, get("target_type").value);
+    return this.splice(node, node.members.map(member => [member.start, member.end, this.member(member, node)]));
+  }
+
+  splice(node, parts) {
+    let out = "";
+    let at = node.start;
+    for (const [start, end, text] of parts) {
+      out += this.text.slice(at, start) + text;
+      at = end;
+    }
+    return out + this.text.slice(at, node.end);
+  }
+
+  /** One member of an object that isn't an old definition: the references to one, and the sides of a fight. */
+  member(member, parent) {
+    if (member.kind === "hole") return this.text.slice(member.start, member.end);
+    const { key, value } = member;
+    const between = this.text.slice(member.keyEnd, value.start);
+    const renamed = (name, text = this.write(value)) => {
+      this.changes++;
+      return this.q(name) + between + text;
+    };
+    const reference = value.kind === "string" || value.kind === "hole";
+    const type = parent.members.find(other => other.key === "type")?.value.value;
+    if ((key === "monster" || key === "npc") && reference) return renamed("character");
+    if (key === "monsters" && (type === "encounter" || value.kind === "array" && value.items.some(item => item.kind === "object"))) return renamed("members");
+    if (key === "monsters_start") return renamed("enemies_start");
+    if ((key === "side" || key === "surprise") && value.value === "monsters") return renamed(key, this.q("enemies"));
+    if (key === "kind" && value.value === "npc") return renamed("kind", this.q("character"));
+    return this.q(key) + between + this.write(value);
+  }
+
+  patch(node, was) {
+    this.changes++;
+    return this.splice(node, node.members.map(member => {
+      if (member.key === "target_type") return [member.value.start, member.value.end, this.q("character")];
+      if (member.key === "set" && member.value.kind === "object") {
+        const fields = this.placed(member.value, was === "npc" ? NPC : MONSTER, was, member.value);
+        return [member.value.start, member.value.end, this.layout(member.value, fields, false)];
+      }
+      return [member.start, member.end, this.text.slice(member.start, member.end)];
+    }));
+  }
+
+  definition(node, was) {
+    this.changes++;
+    const id = node.members.find(member => member.key === "id")?.value.value;
+    const inherits = node.members.some(member => member.key === "extends");
+    this.report.converted.push({ was, id });
+    const fields = this.placed(node, was === "npc" ? NPC : MONSTER, was, node, inherits);
+    if (!inherits && !fields.some(field => field.path.startsWith("vitals."))) fields.push({ path: "vitals", text: this.reader.open + this.reader.close, from: null });
+    return this.layout(node, fields, true);
+  }
+
+  /** Every field of an old definition with its new path and its text, still as indented where it was. */
+  placed(node, table, was, owner, inherits = true, fields = []) {
+    for (const member of node.members) {
+      if (member.kind === "hole") {
+        fields.push({ path: "", text: this.text.slice(member.start, member.end), from: member });
+        this.report.look.push(`${this.where(member)}: a field written by code, ${this.text.slice(member.start, member.end)}, is left at the top of the definition`);
+        continue;
+      }
+      if (was !== "npc data" && ["type", "id", "extends"].includes(member.key)) {
+        const value = member.key === "type" ? this.q("character") : this.text.slice(member.value.start, member.value.end);
+        fields.push({ path: member.key, text: value, from: member });
+        continue;
+      }
+      if (was === "npc" && member.key === "character") {
+        if (member.value.kind === "object") this.placed(member.value, NPC_DATA, "npc data", owner, inherits, fields);
+        else this.report.look.push(`${this.where(member)}: the character is written by code, so lay it out by hand`);
+        continue;
+      }
+      if (DROPPED.has(member.key) && was === "npc data") {
+        this.report.look.push(`${this.where(member)}: dropped "${member.key}", which only a saved character has`);
+        continue;
+      }
+      const path = table.get(member.key);
+      if (!path) {
+        this.report.look.push(`${this.where(member)}: "${member.key}" isn't a field of the old ${was} definition; left as it was`);
+        fields.push({ path: member.key, text: this.write(member.value), from: member });
+        continue;
+      }
+      const empty = member.value.kind === "object" ? member.value.members.length === 0
+        : member.value.kind === "array" ? member.value.items.length === 0 : member.value.value === "0";
+      if (!inherits && empty && EMPTY.has(member.key)) continue;
+      const earlier = fields.find(field => field.path === path);
+      if (earlier && earlier.list && member.value.kind === "array") {
+        // An NPC could have tags of its own beside its character's.
+        earlier.text = `[${[...earlier.list, ...member.value.items].map(item => this.write(item)).join(", ")}]`;
+        continue;
+      }
+      const text = path === "vitals.tracks" || path === "belongings.balances" ? this.bareKeys(member.value) : this.write(member.value);
+      fields.push({ path, text, from: member, list: member.value.kind === "array" ? member.value.items : null });
+    }
+    return fields;
+  }
+
+  /** Tracks and currencies are named as expressions name them, without their module. */
+  bareKeys(node) {
+    if (node.kind !== "object") return this.write(node);
+    return this.splice(node, node.members.filter(member => member.kind === "member")
+      .map(member => [member.start, member.keyEnd, this.q(member.key.slice(member.key.indexOf(":") + 1))]));
+  }
+
+  where(node) {
+    return `${this.report.file}:${this.report.lineAt(node.start)}`;
+  }
+
+  indentAt(at) {
+    const line = this.text.lastIndexOf("\n", at - 1) + 1;
+    return /^[ \t]*/.exec(this.text.slice(line))[0].length;
+  }
+
+  /** Whether `member` is the first thing on its line. */
+  startsLine(member) {
+    return /\n[ \t]*$/.test(this.text.slice(Math.max(0, member.start - 200), member.start));
+  }
+
+  layout(node, fields, whole) {
+    const { open, close } = this.reader;
+    const source = this.text.slice(node.start, node.end);
+    const lines = source.includes("\n");
+    const root = { fields: [], blocks: new Map() };
+    for (const field of fields) {
+      const names = field.path.split(".");
+      let into = root;
+      for (const name of names.slice(0, -1)) {
+        if (!into.blocks.has(name)) {
+          const block = { fields: [], blocks: new Map(), name };
+          into.blocks.set(name, block);
+          into.fields.push(block);
+        }
+        into = into.blocks.get(name);
+      }
+      into.fields.push({ ...field, name: names.at(-1) });
+    }
+    const rank = field => {
+      if (["type", "id", "extends"].includes(field.name)) return -3 + ["type", "id", "extends"].indexOf(field.name);
+      const at = ORDER.indexOf(field.name);
+      return at < 0 ? 0 : 1 + at;
+    };
+    if (whole) root.fields = root.fields.map((field, at) => [field, at]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([field]) => field);
+    const base = this.indentAt(node.start);
+    const first = node.members.find(member => this.startsLine(member));
+    const step = first ? Math.max(2, this.indentAt(first.start) - base) : 2;
+    const inner = lines ? (first ? this.indentAt(first.start) : base + 2) : base + 2;
+
+    const text = (field, indent) => {
+      if (!field.fields) {
+        if (field.name === "" ) return field.text;
+        // Move the lines after the first by as far as the field itself moves.
+        const was = field.from ? this.indentAt(field.from.start) : indent;
+        const moved = field.text.split("\n").map((line, at) => at === 0 || line.trim() === "" ? line
+          : " ".repeat(Math.max(0, /^ */.exec(line)[0].length + indent - was)) + line.trimStart()).join("\n");
+        return `${this.q(field.name)}: ${moved}`;
+      }
+      const inside = field.fields.map(one => text(one, indent + step));
+      const line = `${this.q(field.name)}: ${open} ${inside.join(", ")} ${close}`;
+      if (!lines || !line.includes("\n") && line.length + indent <= 140) return line;
+      const pad = " ".repeat(indent + step);
+      return `${this.q(field.name)}: ${open}\n${inside.map(one => pad + one).join(",\n")}\n${" ".repeat(indent)}${close}`;
+    };
+
+    const parts = root.fields.map(field => ({ field, text: text(field, inner) }));
+    if (!lines) return `${open} ${parts.map(part => part.text).join(", ")} ${close}`;
+    const opensLine = first && first === node.members[0];
+    let out = opensLine ? `${open}\n${" ".repeat(inner)}` : `${open} `;
+    parts.forEach((part, at) => {
+      if (at > 0) {
+        const own = part.field.from && !parts[at - 1].field.fields && !this.startsLine(part.field.from) && part.field.from.start > node.start;
+        out += part.field.name === "" && !this.text.slice(node.start, part.field.from.start).trimEnd().endsWith(",") ? " "
+          : own && rank(part.field) <= 0 ? ", " : `,\n${" ".repeat(inner)}`;
+      }
+      out += part.text;
+    });
+    const closesLine = /\n[ \t]*$/.test(source.slice(0, -close.length));
+    return out + (closesLine ? `\n${" ".repeat(this.indentAt(node.end - close.length))}` : " ") + close;
+  }
+
+  /** Converts every JSON object or array found in the text. */
+  run() {
+    let out = "";
+    let at = 0;
+    for (let i = 0; i < this.text.length; i++) {
+      const starts = this.text.startsWith(this.reader.open, i) || this.text[i] === "[";
+      if (!starts) continue;
+      const node = this.reader.value(i);
+      if (!node || node.kind === "hole" || node.kind === "string") continue;
+      out += this.text.slice(at, i) + this.write(node);
+      at = node.end;
+      i = node.end - 1;
+    }
+    return out + this.text.slice(at);
+  }
+}
+
+/** The string literals of a C# file: [start, end, escaped, dollars] of what is between the quotes. */
+function* csharpStrings(text) {
+  const literal = /\/\/[^\n]*|(\$*)("""+)|(\$?)"(?!"")|'(?:\\.|[^'\\\n])'/g;
+  for (let match; (match = literal.exec(text)); ) {
+    if (match[2]) {
+      const start = match.index + match[0].length;
+      const end = text.indexOf(match[2], start);
+      if (end < 0) return;
+      yield [start, end, false, match[1].length];
+      literal.lastIndex = end + match[2].length;
+    } else if (match[3] !== undefined && match[0].endsWith('"')) {
+      const start = match.index + match[0].length;
+      let end = start;
+      while (end < text.length && text[end] !== '"' && text[end] !== "\n") end += text[end] === "\\" ? 2 : 1;
+      yield [start, end, true, match[3].length];
+      literal.lastIndex = end + 1;
+    }
+  }
+}
+
+function* scriptStrings(text) {
+  for (const match of text.matchAll(/`((?:\\.|[^`\\])*)`/gs)) yield [match.index + 1, match.index + 1 + match[1].length, false, 0];
+}
+
+function* fences(text) {
+  for (const match of text.matchAll(/```\w*\n(.*?)```/gs)) {
+    const start = match.index + match[0].indexOf("\n") + 1;
+    yield [start, start + match[1].length, false, 0];
+  }
+}
+
+function convertFile(path) {
+  const text = readFileSync(path, "utf8");
+  if (!/monster|npc/.test(text)) return null;
+  const report = { file: path, converted: [], look: [], changes: 0 };
+  const kind = extname(path);
+  const spans = kind === ".json" ? [[0, text.length, false, 0]]
+    : [...(kind === ".cs" ? csharpStrings(text) : kind === ".md" ? fences(text) : scriptStrings(text))];
+  let out = "";
+  let at = 0;
+  for (const [start, end, esc, dollars] of spans) {
+    const inside = text.slice(start, end);
+    if (!/monster|npc/.test(inside)) continue;
+    report.lineAt = offset => text.slice(0, start + offset).split("\n").length;
+    const converter = new Converter(new Reader(inside, esc, dollars), report);
+    out += text.slice(at, start) + converter.run();
+    at = end;
+    report.changes += converter.changes;
+  }
+  out += text.slice(at);
+  delete report.lineAt;
+  if (kind === ".json") {
+    JSON.parse(out);
+  }
+  const leftover = kind === ".json" || kind === ".md" ? DATA_NAMES : SCRIPT_NAMES;
+  if (moduleOf(path) !== null) out.split("\n").forEach((line, index) => {
+    if (leftover.test(line)) report.look.push(`${path}:${index + 1}: still says ${line.trim().slice(0, 140)}`);
+  });
+  return { report, text, out };
+}
+
+function* files(path) {
+  if (!statSync(path).isDirectory()) {
+    yield path;
+    return;
+  }
+  for (const name of readdirSync(path).sort()) {
+    if (name.startsWith(".") || ["node_modules", "obj", "bin", "out", "source"].includes(name)) continue;
+    const inside = join(path, name);
+    const found = lstatSync(inside);
+    if (found.isDirectory()) yield* files(inside);
+    else if (found.isFile() && [".json", ".cs", ".ts", ".js", ".mjs", ".md"].includes(extname(name))) yield inside;
+  }
+}
+
+/** What a field, a type or a script's name that still means a monster or an npc looks like. */
+const DATA_NAMES = /"(type|target_type)"\s*:\s*"(monster|npc)"|"(monster|npc|monsters_start)"\s*:/;
+const SCRIPT_NAMES = /["'.](monsters?|npcs?)\b(?!:)|\bdefeated_monsters\b|\b(monsters?|npc)\s*:/;
+
+const args = process.argv.slice(2);
+const write = args.includes("--write");
+const paths = args.filter(arg => !arg.startsWith("--"));
+if (paths.length === 0) {
+  console.error("Usage: node scripts/convert-characters.mjs [--write] [--json] <file or folder>...");
+  process.exit(2);
+}
+
+const reports = [];
+/** Old definitions by the module they are in: the folder with the nearest module.json. */
+const ids = new Map();
+const moduleOf = file => {
+  for (let folder = dirname(resolve(file)); folder !== dirname(folder); folder = dirname(folder)) {
+    try {
+      statSync(join(folder, "module.json"));
+      return basename(folder);
+    } catch { /* look further up */ }
+  }
+  return null;
+};
+for (const path of paths) {
+  for (const file of files(path)) {
+    let done;
+    try {
+      done = convertFile(file);
+    } catch (problem) {
+      reports.push({ file, converted: [], look: [`${file}: ${problem.message}`], changes: 0 });
+      continue;
+    }
+    if (!done || done.report.changes === 0 && done.report.look.length === 0) continue;
+    const module = extname(file) === ".json" ? moduleOf(file) : null;
+    for (const { was, id } of module ? done.report.converted : []) {
+      const key = `${module}:${id}`;
+      const other = ids.get(key);
+      if (other && other.was !== was) done.report.look.push(`${file}: ${key} is both a monster (or NPC) here and an ${other.was} in ${other.file}; give one another ID`);
+      ids.set(key, { was, file });
+    }
+    if (write && done.out !== done.text) writeFileSync(file, done.out);
+    reports.push(done.report);
+  }
+}
+
+if (args.includes("--json")) {
+  console.log(JSON.stringify({ written: write, files: reports }, null, 2));
+} else {
+  for (const report of reports) {
+    if (report.changes > 0) console.log(`${report.file}: ${report.changes} changes${report.converted.length ? `, ${report.converted.length} definitions` : ""}`);
+    for (const line of report.look) console.log(`  look: ${line}`);
+  }
+  console.log(`${reports.reduce((sum, report) => sum + report.converted.length, 0)} definitions in ${reports.length} files${write ? " converted" : "; add --write to change them"}`);
+}

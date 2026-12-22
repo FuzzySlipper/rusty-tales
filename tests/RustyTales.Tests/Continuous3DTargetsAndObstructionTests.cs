@@ -377,14 +377,12 @@ public sealed class Continuous3DTargetsAndObstructionTests
                 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
-                  "levels": [{ "class": "md-rules:delver", "gain": 10 }],
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } }
-                }
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": { "levels": [{ "class": "md-rules:delver", "gain": 10 }] }
               },
               {
                 "type": "campaign",
@@ -531,13 +529,12 @@ public sealed class Continuous3DTargetsAndObstructionTests
                 "height": 1.5
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "goblin",
                 "name": "Goblin",
                 "tags": ["ears"],
-                "tracks": { "hp": "10" },
-                "xp": 10,
-                "actions": []
+                "vitals": { "tracks": { "hp": "10" } },
+                "combat": { "xp": 10 }
               },
               {
                 "type": "interaction",
@@ -618,7 +615,7 @@ public sealed class Continuous3DTargetsAndObstructionTests
                     "name": "Lower Goblin",
                     "at": [4, 2],
                     "pos": [4.5, 2.0, 0.0],
-                    "members": [{ "id": "m1", "monster": "c3d-rules:goblin", "name": "Lower Goblin" }]
+                    "members": [{ "id": "m1", "character": "c3d-rules:goblin", "name": "Lower Goblin" }]
                   },
                   {
                     "id": "upper_goblin",
@@ -626,7 +623,7 @@ public sealed class Continuous3DTargetsAndObstructionTests
                     "name": "Upper Goblin",
                     "at": [4, 2],
                     "pos": [4.5, 2.0, 3.5],
-                    "members": [{ "id": "m1", "monster": "c3d-rules:goblin", "name": "Upper Goblin" }]
+                    "members": [{ "id": "m1", "character": "c3d-rules:goblin", "name": "Upper Goblin" }]
                   },
                   {
                     "id": "shaft_near",
@@ -634,7 +631,7 @@ public sealed class Continuous3DTargetsAndObstructionTests
                     "name": "Shaft Near",
                     "at": [15, 4],
                     "pos": [15.0, 4.0, 2.8],
-                    "members": [{ "id": "m1", "monster": "c3d-rules:goblin", "name": "Shaft Near" }]
+                    "members": [{ "id": "m1", "character": "c3d-rules:goblin", "name": "Shaft Near" }]
                   },
                   {
                     "id": "shaft_far",
@@ -642,7 +639,7 @@ public sealed class Continuous3DTargetsAndObstructionTests
                     "name": "Shaft Far",
                     "at": [15, 4],
                     "pos": [15.0, 4.0, 7.8],
-                    "members": [{ "id": "m1", "monster": "c3d-rules:goblin", "name": "Shaft Far" }]
+                    "members": [{ "id": "m1", "character": "c3d-rules:goblin", "name": "Shaft Far" }]
                   },
                   {
                     "id": "behind_door_goblin",
@@ -650,7 +647,7 @@ public sealed class Continuous3DTargetsAndObstructionTests
                     "name": "Behind Door Goblin",
                     "at": [7, 8],
                     "pos": [7.2, 8.5, 0.0],
-                    "members": [{ "id": "m1", "monster": "c3d-rules:goblin", "name": "Behind Door Goblin" }]
+                    "members": [{ "id": "m1", "character": "c3d-rules:goblin", "name": "Behind Door Goblin" }]
                   },
                   {
                     "id": "mover_goblin",
@@ -658,7 +655,7 @@ public sealed class Continuous3DTargetsAndObstructionTests
                     "name": "Mover Goblin",
                     "at": [15, 10],
                     "pos": [15.0, 10.5, 0.0],
-                    "members": [{ "id": "m1", "monster": "c3d-rules:goblin", "name": "Mover Goblin" }]
+                    "members": [{ "id": "m1", "character": "c3d-rules:goblin", "name": "Mover Goblin" }]
                   }
                 ]
               },
@@ -739,8 +736,8 @@ public sealed class Continuous3DTargetsAndObstructionTests
                 ],
                 {{extraActors}}
                 "interactables": [
-                  { "id": "town_sage", "name": "Town Sage", "kind": "npc", "pos": [2.2, 3.2, 0.9], "reach": 3.5, "event": "sage_lower_talk" },
-                  { "id": "upper_sage", "name": "Upper Sage", "kind": "npc", "pos": [2.2, 3.2, 4.4], "reach": 3.5, "event": "sage_upper_talk" }{{extraInteractables}}
+                  { "id": "town_sage", "name": "Town Sage", "kind": "character", "pos": [2.2, 3.2, 0.9], "reach": 3.5, "event": "sage_lower_talk" },
+                  { "id": "upper_sage", "name": "Upper Sage", "kind": "character", "pos": [2.2, 3.2, 4.4], "reach": 3.5, "event": "sage_upper_talk" }{{extraInteractables}}
                 ],
                 "entries": {
                   "start": { "at": [2, 2], "pos": [2.0, 2.0, 0.0], "facing": "east", "yaw": 90 }
@@ -748,14 +745,12 @@ public sealed class Continuous3DTargetsAndObstructionTests
               },
               {{tacticsBlock}}
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
-                  "levels": [{ "class": "c3d-rules:delver", "gain": 20 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } }
-                }
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "c3d-rules:delver", "gain": 20 }] }
               },
               {
                 "type": "campaign",

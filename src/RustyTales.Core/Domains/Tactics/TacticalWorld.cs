@@ -502,7 +502,7 @@ internal sealed partial class TacticalWorld
         _context.Emit(new BodyArrivedFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, NowMs));
         if (fromX != body.X || fromY != body.Y)
         {
-            GridExploration.CommitNpcMovement(
+            GridExploration.CommitMoverMovement(
                 _context.Runner,
                 $"body:{body.Id}",
                 Area,

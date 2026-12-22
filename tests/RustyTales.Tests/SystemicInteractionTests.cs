@@ -362,21 +362,14 @@ public sealed class SystemicInteractionTests
 
         modules.Write("tale/hero.json", """
             {
-              "type": "npc",
+              "type": "character",
               "id": "hero",
-              "character": {
-                "name": "Hero",
-                "creation": "rules:c",
-                "levels": [{ "class": "rules:warrior", "gain": 20 }],
-                "experience": 0,
-                "attributes": { "str": 10 },
-                "tracks": { "hit_points": { "current": 20, "max": 20 } },
-                "balances": {},
-                "equipment": [],
-                "pack": ["rules:flint", "rules:waterskin", "rules:raw_dough"],
-                "spells": ["rules:fire_spark"],
-                "conditions": ["rules:soaked"]
-              }
+              "name": "Hero",
+              "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } }, "conditions": ["rules:soaked"] },
+              "stats": { "str": 10 },
+              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 20 }], "experience": 0 },
+              "belongings": { "pack": ["rules:flint", "rules:waterskin", "rules:raw_dough"] },
+              "spells": { "known": ["rules:fire_spark"] }
             }
             """);
 
@@ -1412,24 +1405,19 @@ public sealed class SystemicInteractionTests
         modules.Write("camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "avatar",
-                "character": {
-                  "name": "Avatar",
-                  "creation": "rules:c",
-                  "levels": [{ "class": "rules:warrior", "gain": 12 }],
-                  "experience": 0,
-                  "attributes": { "str": 14 },
-                  "tracks": { "hit_points": { "current": 12, "max": 12 } },
-                  "balances": {},
-                  "equipment": [],
+                "name": "Avatar",
+                "vitals": { "tracks": { "hit_points": { "current": 12, "max": 12 } } },
+                "stats": { "str": 14 },
+                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 },
+                "belongings": {
                   "pack": [
                     { "item": "rules:flint" },
                     { "item": "rules:pitcher" },
                     { "item": "rules:flour" },
                     { "item": "rules:iron_key" }
-                  ],
-                  "conditions": []
+                  ]
                 }
               },
               {

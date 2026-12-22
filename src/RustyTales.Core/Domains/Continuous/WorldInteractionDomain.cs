@@ -15,7 +15,7 @@ namespace RustyTales.Core.Domains;
 /// Built-in 3D world-space reticle interaction domain for continuous areas:
 /// elevation-tolerant forward cone + <c>CastSegment</c> LOS + configurable reach
 /// over clickable world surfaces/fixtures, 3D doors, locked/trapped containers/chests,
-/// perception-gated secrets, corpses, and 3D NPCs, with full CLI equivalents
+/// perception-gated secrets, corpses, and 3D characters, with full CLI equivalents
 /// (<c>targets</c>, <c>focus</c>, <c>use</c>, <c>open</c>, <c>pick</c>, <c>disarm</c>,
 /// <c>talk</c>, <c>search</c>).
 /// </summary>
@@ -26,7 +26,7 @@ public sealed class WorldInteractionDomain : ITalesDomain
     public static IReadOnlyList<string> Kinds { get; } =
     [
         "fixture", "surface", "door", "chest", "container", "secret",
-        "npc", "shrine", "lever", "well", "fountain", "sign", "pickup",
+        "character", "shrine", "lever", "well", "fountain", "sign", "pickup",
     ];
 
     public static ObjectKind ReticleFieldKind { get; } = new(
@@ -63,7 +63,7 @@ public sealed class WorldInteractionDomain : ITalesDomain
         new("name", new TextKind(), true, "Player-facing name."),
         DefinitionTypes.Shared.Tags,
         new("conditions", new ListKind(new ReferenceKind("condition")), false, "Optional initial active conditions on this 3D interactable."),
-        new("kind", new EnumKind(Kinds), false, "Interactable kind: fixture (default), surface, door, chest, container, secret, npc, shrine, lever, well, fountain, or sign."),
+        new("kind", new EnumKind(Kinds), false, "Interactable kind: fixture (default), surface, door, chest, container, secret, character, shrine, lever, well, fountain, or sign."),
         new("pos", new ListKind(new NumberKind(), 3), true, "3D world center [x, y, z] in Tales coordinates (X east, Y south, Z up)."),
         new("radius", new NumberKind(), false, "Surface/cluster half-extent radius in world units (> 0; default 0.5)."),
         new("reach", new NumberKind(), false, "Optional reach override in world units (> 0; defaults to continuous.reticle.reach)."),
@@ -102,7 +102,7 @@ public sealed class WorldInteractionDomain : ITalesDomain
 
     public string Id => "world_interaction";
 
-    public string Description => "3D world-space reticle targeting and interaction over surfaces, fixtures, 3D doors, locked/trapped chests, perception secrets, corpses, and NPCs.";
+    public string Description => "3D world-space reticle targeting and interaction over surfaces, fixtures, 3D doors, locked/trapped chests, perception secrets, corpses, and characters.";
 
     public static WorldInteractionState StateOf(DomainState state) => state.Get(Section);
 
@@ -124,7 +124,7 @@ public sealed class WorldInteractionDomain : ITalesDomain
         domain.Command(new WorldSearchCommand());
 
         domain.Fact("world_targets", "3D reticle candidates around the party's pose, with focus, reach, LOS, and lock/trap state.");
-        domain.Fact("world_interaction", "Outcome of interacting with a 3D world surface, fixture, door, container, or NPC.");
+        domain.Fact("world_interaction", "Outcome of interacting with a 3D world surface, fixture, door, container, or character.");
         domain.Fact("world_secret_found", "A perception-gated 3D secret discovered by passive perception or searching.");
         domain.Fact("world_trap", "An armed trap on a 3D container or fixture was disarmed or triggered.");
 
@@ -312,7 +312,7 @@ public sealed class WorldInteractionDomain : ITalesDomain
 
         public override IReadOnlyList<string> Syntax => ["targets", "targets world"];
 
-        public override string Description => "In a continuous 3D area, lists world reticle targets (fixtures, doors, chests, secrets, corpses, NPCs) with distance, LOS, reach, and focus.";
+        public override string Description => "In a continuous 3D area, lists world reticle targets (fixtures, doors, chests, secrets, corpses, characters) with distance, LOS, reach, and focus.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
         {
@@ -367,7 +367,7 @@ public sealed class WorldInteractionDomain : ITalesDomain
 
         public override IReadOnlyList<string> Syntax => ["use", "use <id>", "use <item> on <id>"];
 
-        public override string Description => "In a continuous 3D area, uses the reticle-focused or named 3D surface, fixture, door, chest, corpse, or NPC.";
+        public override string Description => "In a continuous 3D area, uses the reticle-focused or named 3D surface, fixture, door, chest, corpse, or character.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string? Target, string? Item, int? Member, string? RawArgs) payload)
         {
@@ -542,7 +542,7 @@ public sealed class WorldInteractionDomain : ITalesDomain
 
         public override IReadOnlyList<string> Syntax => ["talk", "talk <id>"];
 
-        public override string Description => "In a continuous 3D area, talks to the reticle-focused or named 3D world NPC.";
+        public override string Description => "In a continuous 3D area, talks to the reticle-focused or named 3D world character.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
         {

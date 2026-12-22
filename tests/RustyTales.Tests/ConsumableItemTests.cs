@@ -170,7 +170,7 @@ public sealed class ConsumableItemTests
             """);
         modules.Write("tale/fight.json", """
             { "type": "event", "id": "fight", "kind": "combat", "encounter": "tale:dummy_encounter",
-              "combat": "tale:cleanse_combat", "party_start": [0, 0], "monsters_start": [1, 0],
+              "combat": "tale:cleanse_combat", "party_start": [0, 0], "enemies_start": [1, 0],
               "on_win": "done", "on_lose": "done", "on_draw": "done" }
             """);
         modules.Write("tale/cleanse_combat.json", """
@@ -182,7 +182,7 @@ public sealed class ConsumableItemTests
             """);
         modules.Write("tale/fight2.json", """
             { "type": "event", "id": "fight2", "kind": "combat", "encounter": "tale:dummy_encounter", "combat": "tale:cleanse_combat",
-              "party_start": [0, 0], "monsters_start": [1, 0], "on_win": "done", "on_lose": "done", "on_draw": "done" }
+              "party_start": [0, 0], "enemies_start": [1, 0], "on_win": "done", "on_lose": "done", "on_draw": "done" }
             """);
         modules.Write("tale/draught.json", """
             { "type": "item", "id": "draught", "name": "Draught", "kind": "consumable", "cost": 1, "currency": "classic:gold", "weight": 1,
@@ -194,9 +194,10 @@ public sealed class ConsumableItemTests
               "always": [{ "op": "remove_condition", "condition": "tale:combat_cleanse" }] }
             """);
         modules.Write("tale/dummy.json", """
-            { "type": "monster", "id": "dummy", "name": "Dummy", "class": "classic:fighter", "level": 1,
-              "tracks": { "classic:hit_points": "10" }, "stats": { "ac": "20", "movement": "120", "str": "100", "size": "'medium'" },
-              "actions": [{ "action": "tale:cleanse" }], "xp": 10 }
+            { "type": "character", "id": "dummy", "name": "Dummy",
+              "vitals": { "tracks": { "hit_points": "10" } },
+              "stats": { "ac": "20", "movement": "120", "str": "100", "size": "'medium'" },
+              "combat": { "acts_as": { "class": "classic:fighter", "level": 1 }, "actions": [{ "action": "tale:cleanse" }], "xp": 10 } }
             """);
         modules.Write("tale/combat_cleanse.json", """
             { "type": "condition", "id": "combat_cleanse", "name": "Combat cleanse", "modifiers": [] }

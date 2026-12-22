@@ -14,9 +14,9 @@ each with its own `module.json`, licence, and `PROVENANCE.md`:
 
 | Kind | Typical ID | Owns | Must NOT contain |
 | --- | --- | --- | --- |
-| `ruleset` | `<game>-rules` | Attributes, derived stats, tracks, classes, races, skills, checks, items, spells, monsters, economy/resting/combat definitions, ruleset-generic TS hooks & commands (`shop.price_multiplier`, `loot.currency_multiplier`, `progression.xp_multiplier`, `shop.theft_resolved`, `rest.completed`, custom rules commands) | Campaign IDs, area/map references, quest flags, NPCs, or art/media files |
+| `ruleset` | `<game>-rules` | Attributes, derived stats, tracks, classes, races, skills, checks, items, spells, creatures, economy/resting/combat definitions, ruleset-generic TS hooks & commands (`shop.price_multiplier`, `loot.currency_multiplier`, `progression.xp_multiplier`, `shop.theft_resolved`, `rest.completed`, custom rules commands) | Campaign IDs, area/map references, quest flags, NPCs, or art/media files |
 | `assets` | `<game>-art` | Runtime sprites, portraits, tilesets, wall sets, meshes, puppets, audio, UI skins, and `source/` (prompts, generator scripts, rig workspaces — excluded from `.rpak` via `.rusty-exclude`) | Ruleset logic or campaign events |
-| `campaign` | `<game>-world` | Areas, maps, encounters, events, scenes, NPCs, shops, quests, campaign variables, campaign HUD panels, and campaign-specific TS scripts | Re-implementations of core ruleset mechanics |
+| `campaign` | `<game>-world` | Areas, maps, encounters, events, scenes, characters, shops, quests, campaign variables, campaign HUD panels, and campaign-specific TS scripts | Re-implementations of core ruleset mechanics |
 
 **Why keep `*-rules` campaign-free?**
 - Characters saved to the stable are bound to the ruleset and can move between
@@ -426,7 +426,7 @@ my-game/
     my-world/
       module.json            kind: "campaign", requires my-rules + my-art
       scripts/               campaign hooks, quests & panels
-      *.json                 areas, events, scenes, NPCs, panels
+      *.json                 areas, events, scenes, characters, panels
   tests/                     deterministic `tales play` scripts & golden transcripts
 ```
 

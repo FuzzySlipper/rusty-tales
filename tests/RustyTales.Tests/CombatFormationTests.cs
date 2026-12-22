@@ -64,7 +64,7 @@ public sealed class CombatFormationTests
               {
                 "type": "action", "id": "call_help", "name": "Call Help",
                 "cost": { "action": 1 }, "target": "self",
-                "always": [{ "op": "summon", "monster": "imp", "count": "2", "chance": "1", "group": "same" }]
+                "always": [{ "op": "summon", "character": "imp", "count": "2", "chance": "1", "group": "same" }]
               },
               {
                 "type": "action", "id": "wait", "name": "Wait",
@@ -100,23 +100,23 @@ public sealed class CombatFormationTests
                 ]
               },
               {
-                "type": "monster", "id": "imp", "name": "Imp", "unknown_name": "Small Shadow",
-                "tracks": { "hp": "6" },
-                "actions": [{ "action": "melee", "damage": "12" }],
-                "xp": 20
+                "type": "character", "id": "imp", "name": "Imp", "unknown_name": "Small Shadow",
+                "vitals": { "tracks": { "hp": "6" } },
+                "combat": { "actions": [{ "action": "melee", "damage": "12" }], "xp": 20 }
               },
               {
-                "type": "monster", "id": "goblin", "name": "Goblin", "unknown_name": "Small Humanoid",
-                "tracks": { "hp": "10" },
-                "actions": [{ "action": "melee", "damage": "1" }],
-                "partner": { "monster": "imp", "count": "2", "chance": 1.0, "row": 2 },
-                "xp": 30
+                "type": "character", "id": "goblin", "name": "Goblin", "unknown_name": "Small Humanoid",
+                "vitals": { "tracks": { "hp": "10" } },
+                "combat": {
+                  "actions": [{ "action": "melee", "damage": "1" }],
+                  "partner": { "character": "imp", "count": "2", "chance": 1.0, "row": 2 },
+                  "xp": 30
+                }
               },
               {
-                "type": "monster", "id": "caller", "name": "Summoner",
-                "tracks": { "hp": "12" },
-                "actions": [{ "action": "call_help" }],
-                "xp": 50
+                "type": "character", "id": "caller", "name": "Summoner",
+                "vitals": { "tracks": { "hp": "12" } },
+                "combat": { "actions": [{ "action": "call_help" }], "xp": 50 }
               }
             ]
             """);
@@ -141,7 +141,7 @@ public sealed class CombatFormationTests
                 "type": "formation", "id": "column", "name": "Column",
                 "positions": [ { "at": [0, -1], "label": "point" }, { "at": [0, 0], "label": "middle" }, { "at": [0, 1], "label": "tail" } ]
               },
-              { "type": "encounter", "id": "imps", "name": "Imps", "monsters": [{ "monster": "rules:imp", "count": "2", "identified": true }] },
+              { "type": "encounter", "id": "imps", "name": "Imps", "members": [{ "character": "rules:imp", "count": "2", "identified": true }] },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "imps", "combat": "rules:battle" },
               {
                 "type": "area", "id": "hall", "name": "Hall",
@@ -278,7 +278,7 @@ public sealed class CombatFormationTests
               { "type": "campaign", "id": "tale", "name": "Row Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 6 } },
               {
                 "type": "encounter", "id": "imps", "name": "Imps",
-                "monsters": [{ "monster": "rules:imp", "count": "1", "identified": true }]
+                "members": [{ "character": "rules:imp", "count": "1", "identified": true }]
               },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "imps", "combat": "rules:battle" },
               {
@@ -382,7 +382,7 @@ public sealed class CombatFormationTests
               { "type": "campaign", "id": "tale", "name": "Group Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 6 } },
               {
                 "type": "encounter", "id": "pack", "name": "Goblin Pack",
-                "monsters": [{ "monster": "rules:goblin", "count": "2", "identified": true }]
+                "members": [{ "character": "rules:goblin", "count": "2", "identified": true }]
               },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "pack", "combat": "rules:battle" },
               {
@@ -403,8 +403,8 @@ public sealed class CombatFormationTests
         // Goblin spawns Group 0 (2 Goblins) AND chains partner Imp into Group 1 (2 Imps, row 2)!
         List<Combatant> enemies = Encounters.Spawn(rules, encounter, new DiceRoller(DeterministicRandom.Shared, 11, "spawn"));
         Assert.Equal(4, enemies.Count);
-        Assert.Equal(2, enemies.Count(e => e.Group == 0 && e.Creature.Monster!.Id == "goblin"));
-        Assert.Equal(2, enemies.Count(e => e.Group == 1 && e.Creature.Monster!.Id == "imp"));
+        Assert.Equal(2, enemies.Count(e => e.Group == 0 && e.Creature.Template!.Id == "goblin"));
+        Assert.Equal(2, enemies.Count(e => e.Group == 1 && e.Creature.Template!.Id == "imp"));
 
         List<ModuleDiagnostic> problems = [];
         Character mage = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Lyra", "rules:mage", null, Attributes: new Dictionary<string, decimal> { ["power"] = 12 }), new DiceRoller(DeterministicRandom.Shared, 5, "lyra"), problems)!;
@@ -456,20 +456,22 @@ public sealed class CombatFormationTests
                 "cost": { "action": 1 }, "target": "self",
                 "available": "combat.round == 1",
                 "score": "50",
-                "always": [{ "op": "summon", "monster": "classic:skeleton", "count": "2", "chance": "1", "group": "same" }]
+                "always": [{ "op": "summon", "character": "classic:skeleton", "count": "2", "chance": "1", "group": "same" }]
               },
               {
-                "type": "monster", "id": "necromancer", "extends": "classic:skeleton", "name": "Necromancer",
-                "tracks": { "classic:hit_points": "8" },
-                "actions": [
-                  { "action": "call_skeletons" },
-                  { "action": "classic:melee_attack", "name": "staff", "damage": "1d4" }
-                ],
-                "xp": 40
+                "type": "character", "id": "necromancer", "extends": "classic:skeleton", "name": "Necromancer",
+                "vitals": { "tracks": { "hit_points": "8" } },
+                "combat": {
+                  "actions": [
+                    { "action": "call_skeletons" },
+                    { "action": "classic:melee_attack", "name": "staff", "damage": "1d4" }
+                  ],
+                  "xp": 40
+                }
               },
               {
                 "type": "encounter", "id": "necro_fight", "name": "Necromancer",
-                "monsters": [{ "monster": "necromancer", "count": "1" }]
+                "members": [{ "character": "necromancer", "count": "1" }]
               },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "necro_fight", "combat": "classic:standard" },
               {
@@ -567,23 +569,26 @@ public sealed class CombatFormationTests
                 "type": "action", "id": "call_two", "name": "Call Two",
                 "cost": { "action": 1 }, "target": "self",
                 "available": "combat.round == 1", "score": "100",
-                "always": [{ "op": "summon", "monster": "goblin", "count": "2", "chance": "1", "group": "same" }]
+                "always": [{ "op": "summon", "character": "goblin", "count": "2", "chance": "1", "group": "same" }]
               },
               {
                 "type": "action", "id": "call_one", "name": "Call One",
                 "cost": { "action": 1 }, "target": "self",
                 "available": "combat.round == 2", "score": "100",
-                "always": [{ "op": "summon", "monster": "goblin", "count": "1", "chance": "1", "group": "same" }]
+                "always": [{ "op": "summon", "character": "goblin", "count": "1", "chance": "1", "group": "same" }]
               },
               {
-                "type": "monster", "id": "tight_caller", "name": "Caller",
-                "tracks": { "hp": "20" }, "stats": { "power": 20 },
-                "actions": [
-                  { "action": "call_two" },
-                  { "action": "call_one" },
-                  { "action": "melee", "damage": "1" }
-                ],
-                "xp": 30
+                "type": "character", "id": "tight_caller", "name": "Caller",
+                "vitals": { "tracks": { "hp": "20" } },
+                "stats": { "power": 20 },
+                "combat": {
+                  "actions": [
+                    { "action": "call_two" },
+                    { "action": "call_one" },
+                    { "action": "melee", "damage": "1" }
+                  ],
+                  "xp": 30
+                }
               }
             ]
             """);
@@ -594,10 +599,10 @@ public sealed class CombatFormationTests
         modules.Write("tale/campaign.json", """
             [
               { "type": "campaign", "id": "tale", "name": "Tight Summon Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 6 } },
-              { "type": "encounter", "id": "caller_pack", "name": "Caller", "monsters": [{ "monster": "rules:tight_caller", "count": "1" }] },
+              { "type": "encounter", "id": "caller_pack", "name": "Caller", "members": [{ "character": "rules:tight_caller", "count": "1" }] },
               {
                 "type": "event", "id": "fight", "kind": "combat", "encounter": "caller_pack", "combat": "rules:tight_grid",
-                "party_start": [0, 0], "monsters_start": [2, 0]
+                "party_start": [0, 0], "enemies_start": [2, 0]
               },
               {
                 "type": "area", "id": "hall", "name": "Hall",
@@ -696,11 +701,9 @@ public sealed class CombatFormationTests
                 "effect": { "action": "self_ward" }
               },
               {
-                "type": "monster", "id": "shaman", "name": "Goblin Shaman", "unknown_name": "Hooded Figure",
-                "tracks": { "hp": "12", "mp": "1" },
-                "spells": [{ "spell": "cast_ward" }],
-                "actions": [{ "action": "melee", "damage": "1" }],
-                "xp": 40
+                "type": "character", "id": "shaman", "name": "Goblin Shaman", "unknown_name": "Hooded Figure",
+                "vitals": { "tracks": { "hp": "12", "mp": "1" } },
+                "combat": { "spells": [{ "spell": "cast_ward" }], "actions": [{ "action": "melee", "damage": "1" }], "xp": 40 }
               }
             ]
             """);
@@ -709,9 +712,9 @@ public sealed class CombatFormationTests
               { "type": "campaign", "id": "tale", "name": "Unknown Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 6 } },
               {
                 "type": "encounter", "id": "ambush", "name": "Unseen Ambush",
-                "monsters": [
-                  { "monster": "rules:goblin", "count": "1" },
-                  { "monster": "rules:shaman", "count": "1" }
+                "members": [
+                  { "character": "rules:goblin", "count": "1" },
+                  { "character": "rules:shaman", "count": "1" }
                 ]
               },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "ambush", "combat": "rules:battle" },
@@ -797,7 +800,7 @@ public sealed class CombatFormationTests
               { "type": "combat", "id": "row_battle", "extends": "jrpg-rules:side_battle", "name": "Row Side Battle", "board_width": 2 },
               {
                 "type": "encounter", "id": "slimes", "name": "Slimes",
-                "monsters": [{ "monster": "jrpg-rules:crystal_slime", "count": "2" }]
+                "members": [{ "character": "jrpg-rules:crystal_slime", "count": "2" }]
               },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "slimes", "combat": "row_battle" },
               {
@@ -855,13 +858,17 @@ public sealed class CombatFormationTests
                 "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }], "track": "rules:hp", "defeated": "self.hp <= 0"
               },
               {
-                "type": "monster", "id": "bad_partner", "name": "Bad Partner",
-                "tracks": { "rules:hp": "4" }, "actions": [{ "action": "rules:wait" }],
-                "partner": { "monster": "rules:imp", "count": "1", "chance": 1.5, "row": 0 }, "xp": 1
+                "type": "character", "id": "bad_partner", "name": "Bad Partner",
+                "vitals": { "tracks": { "hp": "4" } },
+                "combat": {
+                  "actions": [{ "action": "rules:wait" }],
+                  "partner": { "character": "rules:imp", "count": "1", "chance": 1.5, "row": 0 },
+                  "xp": 1
+                }
               },
               {
                 "type": "encounter", "id": "bad_enc", "name": "Bad Enc",
-                "monsters": [{ "monster": "rules:imp", "count": "1", "group": -1, "chance": 1.5, "row": 0 }]
+                "members": [{ "character": "rules:imp", "count": "1", "group": -1, "chance": 1.5, "row": 0 }]
               },
               { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }
             ]
@@ -871,9 +878,9 @@ public sealed class CombatFormationTests
         Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".board_width", StringComparison.Ordinal) == true);
         Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".partner.chance", StringComparison.Ordinal) == true);
         Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".partner.row", StringComparison.Ordinal) == true);
-        Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".monsters[0].group", StringComparison.Ordinal) == true);
-        Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".monsters[0].chance", StringComparison.Ordinal) == true);
-        Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".monsters[0].row", StringComparison.Ordinal) == true);
+        Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".members[0].group", StringComparison.Ordinal) == true);
+        Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".members[0].chance", StringComparison.Ordinal) == true);
+        Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".members[0].row", StringComparison.Ordinal) == true);
 
         modules.Write("bad-summon/module.json", """
             { "format": 1, "id": "bad-summon", "kind": "campaign", "version": "0.1.0", "title": "Bad Summon",
@@ -884,7 +891,7 @@ public sealed class CombatFormationTests
               { "type": "campaign", "id": "bad_summon_camp", "name": "Bad", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 1 } },
               {
                 "type": "action", "id": "bad_summon", "name": "Bad Summon", "cost": { "action": 1 }, "target": "self",
-                "always": [{ "op": "summon", "monster": "rules:imp", "row": 0 }]
+                "always": [{ "op": "summon", "character": "rules:imp", "row": 0 }]
               },
               { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }
             ]

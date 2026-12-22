@@ -312,12 +312,11 @@ public sealed class CombatScheduleAndEffectsTests
                 "always": []
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "dummy",
                 "name": "Dummy",
-                "xp": 5,
-                "tracks": { "hp": "50" },
-                "actions": [ { "action": "wait" } ]
+                "vitals": { "tracks": { "hp": "50" } },
+                "combat": { "xp": 5, "actions": [ { "action": "wait" } ] }
               },
               {
                 "type": "combat",
@@ -387,7 +386,7 @@ public sealed class CombatScheduleAndEffectsTests
                   ".....",
                   "....."
                 ],
-                "monsters": [ { "monster": "la-rules:dummy", "count": 1 } ]
+                "members": [ { "character": "la-rules:dummy", "count": 1 } ]
               },
               {
                 "type": "event",
@@ -396,25 +395,22 @@ public sealed class CombatScheduleAndEffectsTests
                 "encounter": "range_test",
                 "combat": "la-rules:grid_fight",
                 "party_start": [0, 1],
-                "monsters_start": [4, 1]
+                "enemies_start": [4, 1]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "control": "manual",
-                "character": {
-                  "id": "hero",
-                  "name": "Hero",
-                  "race": "la-rules:human",
+                "name": "Hero",
+                "race": "la-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 40, "max": 40 } } },
+                "stats": { "str": 12 },
+                "progression": {
                   "creation": "la-rules:standard",
                   "levels": [ { "class": "la-rules:ranger", "gain": 40 } ],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 40, "max": 40 } },
-                  "balances": { "gp": 10 },
-                  "equipment": [ { "item": "la-rules:charged_bow" } ],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 }, "equipment": [ { "item": "la-rules:charged_bow" } ] },
+                "combat": { "control": "manual" }
               },
               {
                 "type": "campaign",
@@ -578,13 +574,11 @@ public sealed class CombatScheduleAndEffectsTests
                 "always": []
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "warded_golem",
                 "name": "Warded Golem",
-                "xp": 10,
-                "tracks": { "hp": "50", "barrier": "10" },
-                "reactions": ["auto_brace"],
-                "actions": [ { "action": "wait" } ]
+                "vitals": { "tracks": { "hp": "50", "barrier": "10" } },
+                "combat": { "xp": 10, "reactions": ["auto_brace"], "actions": [ { "action": "wait" } ] }
               },
               {
                 "type": "combat",
@@ -648,7 +642,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "type": "encounter",
                 "id": "golem_fight",
                 "name": "Golem Fight",
-                "monsters": [ { "monster": "rs-rules:warded_golem", "count": 1 } ]
+                "members": [ { "character": "rs-rules:warded_golem", "count": 1 } ]
               },
               {
                 "type": "event",
@@ -658,22 +652,15 @@ public sealed class CombatScheduleAndEffectsTests
                 "combat": "rs-rules:standard"
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "caster",
-                "control": "manual",
-                "character": {
-                  "id": "caster",
-                  "name": "Caster",
-                  "race": "rs-rules:human",
-                  "creation": "rs-rules:standard",
-                  "levels": [ { "class": "rs-rules:mage", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 50, "max": 50 }, "barrier": { "current": 10, "max": 20 } },
-                  "balances": { "gp": 10 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                "name": "Caster",
+                "race": "rs-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 }, "barrier": { "current": 10, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "rs-rules:standard", "levels": [ { "class": "rs-rules:mage", "gain": 50 } ], "experience": 0 },
+                "belongings": { "balances": { "gp": 10 } },
+                "combat": { "control": "manual" }
               },
               {
                 "type": "campaign",
@@ -828,12 +815,11 @@ public sealed class CombatScheduleAndEffectsTests
                 ]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "lich",
                 "name": "Lich",
-                "xp": 10,
-                "tracks": { "hp": "80" },
-                "actions": [ { "action": "cast_miasma" }, { "action": "wait" } ]
+                "vitals": { "tracks": { "hp": "80" } },
+                "combat": { "xp": 10, "actions": [ { "action": "cast_miasma" }, { "action": "wait" } ] }
               },
               {
                 "type": "combat",
@@ -892,7 +878,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "type": "encounter",
                 "id": "lich_fight",
                 "name": "Lich Fight",
-                "monsters": [ { "monster": "tp-rules:lich", "count": 1 } ]
+                "members": [ { "character": "tp-rules:lich", "count": 1 } ]
               },
               {
                 "type": "event",
@@ -902,40 +888,34 @@ public sealed class CombatScheduleAndEffectsTests
                 "combat": "tp-rules:timeline"
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero1",
-                "control": "manual",
-                "character": {
-                  "id": "hero1",
-                  "name": "Hero One",
-                  "race": "tp-rules:human",
+                "name": "Hero One",
+                "race": "tp-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "tp-rules:standard",
                   "levels": [ { "class": "tp-rules:fighter", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 50, "max": 50 } },
-                  "balances": { "gp": 10 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 } },
+                "combat": { "control": "manual" }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero2",
-                "control": "manual",
-                "character": {
-                  "id": "hero2",
-                  "name": "Hero Two",
-                  "race": "tp-rules:human",
+                "name": "Hero Two",
+                "race": "tp-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "tp-rules:standard",
                   "levels": [ { "class": "tp-rules:fighter", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 50, "max": 50 } },
-                  "balances": { "gp": 10 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 } },
+                "combat": { "control": "manual" }
               },
               {
                 "type": "campaign",
@@ -1064,7 +1044,7 @@ public sealed class CombatScheduleAndEffectsTests
                   { "op": "apply_combat_effect", "kind": "cloud", "tag": "acid_fog", "name": "Acid Fog", "scope": "side", "power": "2", "rounds": "2", "tick_at": "50" }
                 ]
               },
-              { "type": "monster", "id": "hag", "name": "Hag", "xp": 10, "tracks": { "hp": "60" }, "actions": [ { "action": "cast_fog" }, { "action": "wait" } ] },
+              { "type": "character", "id": "hag", "name": "Hag", "vitals": { "tracks": { "hp": "60" } }, "combat": { "xp": 10, "actions": [ { "action": "cast_fog" }, { "action": "wait" } ] } },
               {
                 "type": "combat",
                 "id": "timeline",
@@ -1100,15 +1080,31 @@ public sealed class CombatScheduleAndEffectsTests
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
             [
               { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
-              { "type": "encounter", "id": "hag_fight", "name": "Hag Fight", "monsters": [ { "monster": "sp-rules:hag", "count": 1 } ] },
+              { "type": "encounter", "id": "hag_fight", "name": "Hag Fight", "members": [ { "character": "sp-rules:hag", "count": 1 } ] },
               { "type": "event", "id": "start_hag", "kind": "combat", "encounter": "hag_fight", "combat": "sp-rules:timeline" },
               {
-                "type": "npc", "id": "hero1", "control": "manual",
-                "character": { "id": "hero1", "name": "Hero One", "race": "sp-rules:human", "creation": "sp-rules:standard", "levels": [ { "class": "sp-rules:fighter", "gain": 50 } ], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 50, "max": 50 } }, "balances": { "gp": 10 }, "equipment": [], "conditions": [] }
+                "type": "character", "id": "hero1", "name": "Hero One", "race": "sp-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
+                "stats": { "str": 10 },
+                "progression": {
+                  "creation": "sp-rules:standard",
+                  "levels": [ { "class": "sp-rules:fighter", "gain": 50 } ],
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 } },
+                "combat": { "control": "manual" }
               },
               {
-                "type": "npc", "id": "hero2", "control": "manual",
-                "character": { "id": "hero2", "name": "Hero Two", "race": "sp-rules:human", "creation": "sp-rules:standard", "levels": [ { "class": "sp-rules:fighter", "gain": 50 } ], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 50, "max": 50 } }, "balances": { "gp": 10 }, "equipment": [], "conditions": [] }
+                "type": "character", "id": "hero2", "name": "Hero Two", "race": "sp-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
+                "stats": { "str": 10 },
+                "progression": {
+                  "creation": "sp-rules:standard",
+                  "levels": [ { "class": "sp-rules:fighter", "gain": 50 } ],
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 } },
+                "combat": { "control": "manual" }
               },
               { "type": "campaign", "id": "main", "name": "SP Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero1", "hero2"] }
             ]
@@ -1224,7 +1220,7 @@ public sealed class CombatScheduleAndEffectsTests
                   { "op": "resist_save", "effect": "arcane", "threshold": "100", "full_threshold": "100", "amount": "2d13", "damage_type": "arcane" }
                 ]
               },
-              { "type": "monster", "id": "immune", "name": "Immune", "xp": 5, "tracks": { "hp": "50" }, "actions": [ { "action": "wait" } ] },
+              { "type": "character", "id": "immune", "name": "Immune", "vitals": { "tracks": { "hp": "50" } }, "combat": { "xp": 5, "actions": [ { "action": "wait" } ] } },
               {
                 "type": "combat", "id": "standard", "name": "Standard",
                 "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
@@ -1243,9 +1239,9 @@ public sealed class CombatScheduleAndEffectsTests
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
             [
               { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
-              { "type": "encounter", "id": "imm_fight", "name": "Imm Fight", "monsters": [ { "monster": "neg-rules:immune", "count": 1 } ] },
+              { "type": "encounter", "id": "imm_fight", "name": "Imm Fight", "members": [ { "character": "neg-rules:immune", "count": 1 } ] },
               { "type": "event", "id": "start_imm", "kind": "combat", "encounter": "imm_fight", "combat": "neg-rules:standard" },
-              { "type": "npc", "id": "hero", "control": "manual", "character": { "id": "hero", "name": "Hero", "race": "neg-rules:human", "creation": "neg-rules:standard", "levels": [ { "class": "neg-rules:mage", "gain": 50 } ], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 50, "max": 50 } }, "balances": { "gp": 10 }, "equipment": [], "conditions": [] } },
+              { "type": "character", "id": "hero", "name": "Hero", "race": "neg-rules:human", "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } }, "stats": { "str": 10 }, "progression": { "creation": "neg-rules:standard", "levels": [ { "class": "neg-rules:mage", "gain": 50 } ], "experience": 0 }, "belongings": { "balances": { "gp": 10 } }, "combat": { "control": "manual" } },
               { "type": "campaign", "id": "main", "name": "Neg Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
             ]
             """);
@@ -1299,7 +1295,7 @@ public sealed class CombatScheduleAndEffectsTests
               { "type": "action", "id": "poke", "name": "Poke", "cost": { "act": 1 }, "target": "enemy", "always": [ { "op": "damage", "track": "hp", "to": "target", "amount": "5" } ] },
               { "type": "action", "id": "ward_block", "name": "Ward Block", "cost": {}, "target": "self", "always": [ { "op": "reduce_damage", "amount": "1" } ] },
               { "type": "reaction", "id": "manual_guard", "name": "Manual Guard", "trigger": "hit", "cost": { "react": 1 }, "use": { "action": "ward_block" } },
-              { "type": "monster", "id": "goblin", "name": "Goblin", "xp": 5, "tracks": { "hp": "50" }, "actions": [ { "action": "poke" }, { "action": "wait" } ] },
+              { "type": "character", "id": "goblin", "name": "Goblin", "vitals": { "tracks": { "hp": "50" } }, "combat": { "xp": 5, "actions": [ { "action": "poke" }, { "action": "wait" } ] } },
               {
                 "type": "combat", "id": "timeline", "name": "Timeline",
                 "schedule": { "mode": "action_slots", "ticks_per_round": 100, "direction": "descending", "max_slots": 4 },
@@ -1321,9 +1317,9 @@ public sealed class CombatScheduleAndEffectsTests
             [
               { "type": "variable", "id": "ticks", "value_type": "text", "initial": "\"\"" },
               { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
-              { "type": "encounter", "id": "gob_fight", "name": "Gob Fight", "monsters": [ { "monster": "sl-rules:goblin", "count": 1 } ] },
+              { "type": "encounter", "id": "gob_fight", "name": "Gob Fight", "members": [ { "character": "sl-rules:goblin", "count": 1 } ] },
               { "type": "event", "id": "start_gob", "kind": "combat", "encounter": "gob_fight", "combat": "sl-rules:timeline" },
-              { "type": "npc", "id": "hero", "control": "manual", "character": { "id": "hero", "name": "Hero", "race": "sl-rules:human", "creation": "sl-rules:standard", "levels": [ { "class": "sl-rules:fighter", "gain": 60 } ], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 60, "max": 60 } }, "balances": { "gp": 10 }, "equipment": [], "conditions": [] } },
+              { "type": "character", "id": "hero", "name": "Hero", "race": "sl-rules:human", "vitals": { "tracks": { "hp": { "current": 60, "max": 60 } } }, "stats": { "str": 10 }, "progression": { "creation": "sl-rules:standard", "levels": [ { "class": "sl-rules:fighter", "gain": 60 } ], "experience": 0 }, "belongings": { "balances": { "gp": 10 } }, "combat": { "control": "manual" } },
               { "type": "campaign", "id": "main", "name": "SL Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
             ]
             """);
@@ -1417,7 +1413,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "type": "item", "id": "spark_wand", "name": "Spark Wand", "kind": "tool", "cost": 20, "currency": "gp", "weight": 1, "charges": 3,
                 "device_spell": { "spell": "spark", "ignore_known": true, "ignore_costs": true, "contexts": ["combat"] }
               },
-              { "type": "monster", "id": "rat", "name": "Rat", "xp": 1, "tracks": { "hp": "20" }, "actions": [ { "action": "wait" } ] },
+              { "type": "character", "id": "rat", "name": "Rat", "vitals": { "tracks": { "hp": "20" } }, "combat": { "xp": 1, "actions": [ { "action": "wait" } ] } },
               {
                 "type": "combat", "id": "standard", "name": "Standard",
                 "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
@@ -1436,9 +1432,9 @@ public sealed class CombatScheduleAndEffectsTests
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
             [
               { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
-              { "type": "encounter", "id": "rat_fight", "name": "Rat Fight", "monsters": [ { "monster": "ds-rules:rat", "count": 1 } ] },
+              { "type": "encounter", "id": "rat_fight", "name": "Rat Fight", "members": [ { "character": "ds-rules:rat", "count": 1 } ] },
               { "type": "event", "id": "start_rat", "kind": "combat", "encounter": "rat_fight", "combat": "ds-rules:standard" },
-              { "type": "npc", "id": "hero", "control": "manual", "character": { "id": "hero", "name": "Hero", "race": "ds-rules:human", "creation": "ds-rules:standard", "levels": [ { "class": "ds-rules:mage", "gain": 50 } ], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 50, "max": 50 } }, "balances": { "gp": 10 }, "equipment": [ { "item": "ds-rules:spark_wand" } ], "conditions": [] } },
+              { "type": "character", "id": "hero", "name": "Hero", "race": "ds-rules:human", "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } }, "stats": { "str": 10 }, "progression": { "creation": "ds-rules:standard", "levels": [ { "class": "ds-rules:mage", "gain": 50 } ], "experience": 0 }, "belongings": { "balances": { "gp": 10 }, "equipment": [ { "item": "ds-rules:spark_wand" } ] }, "combat": { "control": "manual" } },
               { "type": "campaign", "id": "main", "name": "DS Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
             ]
             """);
@@ -1502,7 +1498,7 @@ public sealed class CombatScheduleAndEffectsTests
                   { "op": "apply_combat_effect", "kind": "cloud", "tag": "drain_heal", "name": "Drain Heal", "scope": "actor", "power": "1", "rounds": "2", "tick_at": "50" }
                 ]
               },
-              { "type": "monster", "id": "imp", "name": "Imp", "xp": 5, "tracks": { "hp": "50" }, "actions": [ { "action": "wait" } ] },
+              { "type": "character", "id": "imp", "name": "Imp", "vitals": { "tracks": { "hp": "50" } }, "combat": { "xp": 5, "actions": [ { "action": "wait" } ] } },
               {
                 "type": "combat", "id": "timeline", "name": "Timeline",
                 "schedule": { "mode": "action_slots", "ticks_per_round": 100, "direction": "descending", "max_slots": 2 },
@@ -1523,9 +1519,9 @@ public sealed class CombatScheduleAndEffectsTests
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
             [
               { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
-              { "type": "encounter", "id": "imp_fight", "name": "Imp Fight", "monsters": [ { "monster": "ord-rules:imp", "count": 1 } ] },
+              { "type": "encounter", "id": "imp_fight", "name": "Imp Fight", "members": [ { "character": "ord-rules:imp", "count": 1 } ] },
               { "type": "event", "id": "start_imp", "kind": "combat", "encounter": "imp_fight", "combat": "ord-rules:timeline" },
-              { "type": "npc", "id": "hero", "control": "manual", "character": { "id": "hero", "name": "Hero", "race": "ord-rules:human", "creation": "ord-rules:standard", "levels": [ { "class": "ord-rules:fighter", "gain": 50 } ], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 50, "max": 50 } }, "balances": { "gp": 10 }, "equipment": [], "conditions": [] } },
+              { "type": "character", "id": "hero", "name": "Hero", "race": "ord-rules:human", "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } }, "stats": { "str": 10 }, "progression": { "creation": "ord-rules:standard", "levels": [ { "class": "ord-rules:fighter", "gain": 50 } ], "experience": 0 }, "belongings": { "balances": { "gp": 10 } }, "combat": { "control": "manual" } },
               { "type": "campaign", "id": "main", "name": "Ord Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
             ]
             """);
@@ -1642,12 +1638,11 @@ public sealed class CombatScheduleAndEffectsTests
                 ]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "slime",
                 "name": "Slime",
-                "xp": 5,
-                "tracks": { "hp": "50" },
-                "actions": [ { "action": "wait" } ]
+                "vitals": { "tracks": { "hp": "50" } },
+                "combat": { "xp": 5, "actions": [ { "action": "wait" } ] }
               },
               {
                 "type": "combat",
@@ -1702,7 +1697,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "type": "encounter",
                 "id": "slime_fight",
                 "name": "Slime Fight",
-                "monsters": [ { "monster": "mono-rules:slime", "count": 1 } ]
+                "members": [ { "character": "mono-rules:slime", "count": 1 } ]
               },
               {
                 "type": "event",
@@ -1712,22 +1707,19 @@ public sealed class CombatScheduleAndEffectsTests
                 "combat": "mono-rules:timeline"
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "control": "manual",
-                "character": {
-                  "id": "hero",
-                  "name": "Hero",
-                  "race": "mono-rules:human",
+                "name": "Hero",
+                "race": "mono-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "mono-rules:standard",
                   "levels": [ { "class": "mono-rules:mage", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 50, "max": 50 } },
-                  "balances": { "gp": 10 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 } },
+                "combat": { "control": "manual" }
               },
               {
                 "type": "campaign",
@@ -1854,15 +1846,17 @@ public sealed class CombatScheduleAndEffectsTests
                 "always": []
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "orc",
                 "name": "Orc",
-                "xp": 5,
-                "tracks": { "hp": "50" },
-                "actions": [
-                  { "action": "jab" },
-                  { "action": "heavy_swing" }
-                ]
+                "vitals": { "tracks": { "hp": "50" } },
+                "combat": {
+                  "xp": 5,
+                  "actions": [
+                    { "action": "jab" },
+                    { "action": "heavy_swing" }
+                  ]
+                }
               },
               {
                 "type": "combat",
@@ -1918,7 +1912,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "type": "encounter",
                 "id": "orc_fight",
                 "name": "Orc Fight",
-                "monsters": [ { "monster": "lazy-rules:orc", "count": 1 } ]
+                "members": [ { "character": "lazy-rules:orc", "count": 1 } ]
               },
               {
                 "type": "event",
@@ -1928,22 +1922,19 @@ public sealed class CombatScheduleAndEffectsTests
                 "combat": "lazy-rules:standard"
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "control": "manual",
-                "character": {
-                  "id": "hero",
-                  "name": "Hero",
-                  "race": "lazy-rules:human",
+                "name": "Hero",
+                "race": "lazy-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "lazy-rules:standard",
                   "levels": [ { "class": "lazy-rules:fighter", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 50, "max": 50 } },
-                  "balances": { "gp": 10 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 } },
+                "combat": { "control": "manual" }
               },
               {
                 "type": "campaign",
@@ -2054,12 +2045,11 @@ public sealed class CombatScheduleAndEffectsTests
                 "device_spell": { "spell": "mana_bolt", "ignore_known": true, "ignore_costs": false, "contexts": ["combat"] }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "imp",
                 "name": "Imp",
-                "xp": 5,
-                "tracks": { "hp": "40" },
-                "actions": [ { "action": "wait" } ]
+                "vitals": { "tracks": { "hp": "40" } },
+                "combat": { "xp": 5, "actions": [ { "action": "wait" } ] }
               },
               {
                 "type": "combat",
@@ -2119,7 +2109,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "type": "encounter",
                 "id": "two_imps",
                 "name": "Two Imps",
-                "monsters": [ { "monster": "sa-rules:imp", "count": 2 } ]
+                "members": [ { "character": "sa-rules:imp", "count": 2 } ]
               },
               {
                 "type": "event",
@@ -2129,22 +2119,18 @@ public sealed class CombatScheduleAndEffectsTests
                 "combat": "sa-rules:timeline"
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "control": "manual",
-                "character": {
-                  "id": "hero",
-                  "name": "Hero",
-                  "race": "sa-rules:human",
-                  "creation": "sa-rules:standard",
-                  "levels": [ { "class": "sa-rules:mage", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 50, "max": 50 }, "mana": { "current": 3, "max": 10 } },
+                "name": "Hero",
+                "race": "sa-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 }, "mana": { "current": 3, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "sa-rules:standard", "levels": [ { "class": "sa-rules:mage", "gain": 50 } ], "experience": 0 },
+                "belongings": {
                   "balances": { "gp": 10 },
-                  "equipment": [ { "item": "sa-rules:bolt_wand" }, { "item": "sa-rules:kept_wand" } ],
-                  "conditions": []
-                }
+                  "equipment": [ { "item": "sa-rules:bolt_wand" }, { "item": "sa-rules:kept_wand" } ]
+                },
+                "combat": { "control": "manual" }
               },
               {
                 "type": "campaign",
@@ -2290,7 +2276,7 @@ public sealed class CombatScheduleAndEffectsTests
               { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "50" } ] },
               { "type": "action", "id": "wait", "name": "Wait", "cost": { "act": 1 }, "target": "self", "always": [] },
-              { "type": "monster", "id": "rat", "name": "Rat", "xp": 1, "tracks": { "hp": "10" }, "actions": [ { "action": "wait" } ] },
+              { "type": "character", "id": "rat", "name": "Rat", "vitals": { "tracks": { "hp": "10" } }, "combat": { "xp": 1, "actions": [ { "action": "wait" } ] } },
               {
                 "type": "combat",
                 "id": "no_init",
@@ -2332,25 +2318,22 @@ public sealed class CombatScheduleAndEffectsTests
         File.WriteAllText(Path.Combine(okCampDir, "campaign.json"), """
             [
               { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
-              { "type": "encounter", "id": "rat_fight", "name": "Rat Fight", "monsters": [ { "monster": "ok-init-rules:rat", "count": 1 } ] },
+              { "type": "encounter", "id": "rat_fight", "name": "Rat Fight", "members": [ { "character": "ok-init-rules:rat", "count": 1 } ] },
               { "type": "event", "id": "start_rat", "kind": "combat", "encounter": "rat_fight", "combat": "ok-init-rules:no_init" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "control": "manual",
-                "character": {
-                  "id": "hero",
-                  "name": "Hero",
-                  "race": "ok-init-rules:human",
+                "name": "Hero",
+                "race": "ok-init-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "ok-init-rules:standard",
                   "levels": [ { "class": "ok-init-rules:fighter", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 50, "max": 50 } },
-                  "balances": { "gp": 10 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 } },
+                "combat": { "control": "manual" }
               },
               { "type": "campaign", "id": "main", "name": "OK Init Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
             ]
@@ -2469,13 +2452,12 @@ public sealed class CombatScheduleAndEffectsTests
                 ]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "goblin",
                 "name": "Goblin",
-                "xp": 10,
-                "tracks": { "hp": "100" },
+                "vitals": { "tracks": { "hp": "100" } },
                 "stats": { "resist": 20 },
-                "actions": [ { "action": "wait" } ]
+                "combat": { "xp": 10, "actions": [ { "action": "wait" } ] }
               },
               {
                 "type": "combat",
@@ -2545,7 +2527,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "type": "encounter",
                 "id": "skirmish",
                 "name": "Skirmish",
-                "monsters": [ { "monster": "sched-rules:goblin", "count": 1 } ]
+                "members": [ { "character": "sched-rules:goblin", "count": 1 } ]
               },
               {
                 "type": "event",
@@ -2555,40 +2537,34 @@ public sealed class CombatScheduleAndEffectsTests
                 "combat": "sched-rules:timeline"
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "vanguard",
-                "control": "manual",
-                "character": {
-                  "id": "vanguard",
-                  "name": "Vanguard",
-                  "race": "sched-rules:human",
+                "name": "Vanguard",
+                "race": "sched-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 60, "max": 60 } } },
+                "stats": { "str": 14, "resist": 30 },
+                "progression": {
                   "creation": "sched-rules:standard",
                   "levels": [ { "class": "sched-rules:soldier", "gain": 60 } ],
-                  "experience": 0,
-                  "attributes": { "str": 14, "resist": 30 },
-                  "tracks": { "hp": { "current": 60, "max": 60 } },
-                  "balances": { "gp": 50 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 50 } },
+                "combat": { "control": "manual" }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "archer",
-                "control": "manual",
-                "character": {
-                  "id": "archer",
-                  "name": "Archer",
-                  "race": "sched-rules:human",
+                "name": "Archer",
+                "race": "sched-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 60, "max": 60 } } },
+                "stats": { "str": 10, "resist": 30 },
+                "progression": {
                   "creation": "sched-rules:standard",
                   "levels": [ { "class": "sched-rules:soldier", "gain": 60 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10, "resist": 30 },
-                  "tracks": { "hp": { "current": 60, "max": 60 } },
-                  "balances": { "gp": 50 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 50 } },
+                "combat": { "control": "manual" }
               },
               {
                 "type": "campaign",
@@ -2764,31 +2740,28 @@ public sealed class CombatScheduleAndEffectsTests
                 ]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "low_res",
                 "name": "Low Resist",
-                "xp": 10,
-                "tracks": { "hp": "100" },
+                "vitals": { "tracks": { "hp": "100" } },
                 "stats": { "resist": 20 },
-                "actions": [ { "action": "wait" } ]
+                "combat": { "xp": 10, "actions": [ { "action": "wait" } ] }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "mid_res",
                 "name": "Mid Resist",
-                "xp": 10,
-                "tracks": { "hp": "100" },
+                "vitals": { "tracks": { "hp": "100" } },
                 "stats": { "resist": 60 },
-                "actions": [ { "action": "wait" } ]
+                "combat": { "xp": 10, "actions": [ { "action": "wait" } ] }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "high_res",
                 "name": "High Resist",
-                "xp": 10,
-                "tracks": { "hp": "100" },
+                "vitals": { "tracks": { "hp": "100" } },
                 "stats": { "resist": 120 },
-                "actions": [ { "action": "wait" } ]
+                "combat": { "xp": 10, "actions": [ { "action": "wait" } ] }
               },
               {
                 "type": "combat",
@@ -2854,10 +2827,10 @@ public sealed class CombatScheduleAndEffectsTests
                 "type": "encounter",
                 "id": "trio",
                 "name": "Trio",
-                "monsters": [
-                  { "monster": "res-rules:low_res", "count": 1 },
-                  { "monster": "res-rules:mid_res", "count": 1 },
-                  { "monster": "res-rules:high_res", "count": 1 }
+                "members": [
+                  { "character": "res-rules:low_res", "count": 1 },
+                  { "character": "res-rules:mid_res", "count": 1 },
+                  { "character": "res-rules:high_res", "count": 1 }
                 ]
               },
               {
@@ -2868,22 +2841,19 @@ public sealed class CombatScheduleAndEffectsTests
                 "combat": "res-rules:standard"
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "caster",
-                "control": "manual",
-                "character": {
-                  "id": "caster",
-                  "name": "Caster",
-                  "race": "res-rules:human",
+                "name": "Caster",
+                "race": "res-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
+                "stats": { "str": 10, "resist": 20 },
+                "progression": {
                   "creation": "res-rules:standard",
                   "levels": [ { "class": "res-rules:mage", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10, "resist": 20 },
-                  "tracks": { "hp": { "current": 50, "max": 50 } },
-                  "balances": { "gp": 50 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 50 } },
+                "combat": { "control": "manual" }
               },
               {
                 "type": "campaign",
@@ -2959,10 +2929,9 @@ public sealed class CombatScheduleAndEffectsTests
                 "levels": [ { "xp": 0, "hp": "50" } ]
               },
               {
-                "type": "monster", "id": "auto_imp", "name": "Auto Imp", "xp": 5,
-                "tracks": { "hp": "50" },
-                "actions": [ { "action": "wait" } ],
-                "reactions": [ "hit_guard" ]
+                "type": "character", "id": "auto_imp", "name": "Auto Imp",
+                "vitals": { "tracks": { "hp": "50" } },
+                "combat": { "xp": 5, "actions": [ { "action": "wait" } ], "reactions": [ "hit_guard" ] }
               },
               {
                 "type": "combat", "id": "slotted", "name": "Slotted",
@@ -2987,18 +2956,21 @@ public sealed class CombatScheduleAndEffectsTests
               { "type": "variable", "id": "tick_after_refusal", "value_type": "boolean", "initial": "false" },
               { "type": "variable", "id": "killed_flag", "value_type": "boolean", "initial": "false" },
               { "type": "variable", "id": "manual_pulse_done", "value_type": "boolean", "initial": "false" },
-              { "type": "encounter", "id": "imp_enc", "name": "Imp Enc", "monsters": [ { "monster": "r19-rules:auto_imp", "count": 1 } ] },
+              { "type": "encounter", "id": "imp_enc", "name": "Imp Enc", "members": [ { "character": "r19-rules:auto_imp", "count": 1 } ] },
               { "type": "event", "id": "start_imp", "kind": "combat", "encounter": "imp_enc", "combat": "r19-rules:slotted" },
               { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } },
               {
-                "type": "npc", "id": "hero", "control": "manual",
-                "character": {
-                  "id": "hero", "name": "Hero", "race": "r19-rules:human", "creation": "r19-rules:standard",
+                "type": "character", "id": "hero", "name": "Hero", "race": "r19-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 40, "max": 50 }, "mp": { "current": 0, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": {
+                  "creation": "r19-rules:standard",
                   "levels": [ { "class": "r19-rules:mage", "gain": 50 } ],
-                  "experience": 0, "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 40, "max": 50 }, "mp": { "current": 0, "max": 10 } },
-                  "balances": { "gp": 10 }, "equipment": [], "spells": ["r19-rules:spark"], "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 } },
+                "spells": { "known": ["r19-rules:spark"] },
+                "combat": { "control": "manual" }
               },
               { "type": "campaign", "id": "main", "name": "R19 Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
             ]

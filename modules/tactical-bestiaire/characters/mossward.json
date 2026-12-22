@@ -1,0 +1,70 @@
+{
+  "type": "character",
+  "id": "mossward",
+  "name": "Mossward",
+  "vitals": {
+    "tracks": {
+      "hit_points": "20",
+      "dying": "0",
+      "wounded": "0",
+      "font": "2",
+      "spells_1": "2",
+      "spells_2": "0",
+      "spells_3": "0"
+    }
+  },
+  "stats": {
+    "is_character": "false",
+    "ac": "16",
+    "fortitude": "6",
+    "reflex": "5",
+    "will_save": "8",
+    "perception": "7",
+    "speed": "25",
+    "actions": "3",
+    "save_dc": "16",
+    "fighter_level": "0",
+    "rogue_level": "0",
+    "cleric_level": "1",
+    "sneak_dice": "0",
+    "key_mod": "3",
+    "font_rank": "1",
+    "cantrip_rank": "1",
+    "str": "12",
+    "dex": "10",
+    "con": "14",
+    "int": "10",
+    "wis": "16",
+    "cha": "12"
+  },
+  "combat": {
+    "acts_as": { "level": 1 },
+    "behavior": "tactical-bestiaire:warder",
+    "spells": [
+      {
+        "spell": "three-action:heal_wounds"
+      }
+    ],
+    "actions": [
+      {
+        "action": "tactical-bestiaire:approach_ally"
+      },
+      {
+        "action": "three-action:creature_strike",
+        "name": "Staff",
+        "to_hit": "6",
+        "damage": "1d6 + 2",
+        "deadly": "0",
+        "map": "5",
+        "slashing": "0"
+      },
+      {
+        "action": "three-action:stride"
+      },
+      {
+        "action": "three-action:stand"
+      }
+    ],
+    "xp": 40
+  }
+}

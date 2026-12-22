@@ -83,7 +83,7 @@ internal sealed record CommandHelp(string Name, string Summary, Func<string> Usa
         new("schema", "The format reference: definition types, topics, or one module's scoped summary.", () => SchemaCommand.Usage, """
             The format reference: definition types with fields and examples, genre starter kits,
             or with --module a scoped summary of the active ruleset/campaign's stats, actions,
-            items, spells, monsters, and asset slots.
+            items, spells, characters, and asset slots.
             """)
         {
             Topics = () => SchemaCommand.Topics.Select(topic => topic.Name),
@@ -103,9 +103,9 @@ internal sealed record CommandHelp(string Name, string Summary, Func<string> Usa
             """),
         new("eval", "Evaluates an expression or a check against a module set.", () => EvalCommand.Usage, """
             Evaluates against the module set. Context: {"self": creature, "target": creature};
-            a creature is {"monster": id} or {"class": id, "race": id, "level": n, "<stat>": n,
+            a creature is {"character": id} or {"class": id, "race": id, "level": n, "<stat>": n,
             "conditions": [ids], "equipment": [ids]}, or "@<character file>" for a saved character,
-            for example {"self": "@brom.json", "target": {"monster": "skeleton"}}. Dice use Engine
+            for example {"self": "@brom.json", "target": {"character": "skeleton"}}. Dice use Engine
             Random; the seed defaults to 1.
             """),
         new("interact", "Explains a systemic interaction, or prints the stimulus matrix.", () => InteractCommand.Usage, """
@@ -163,8 +163,8 @@ internal sealed record CommandHelp(string Name, string Summary, Func<string> Usa
               on the old class's abilities anyway (on), or stops (off). While it does, the old
               class works in fights, and in play it earns no experience for the rest of the
               adventure; stopping doesn't give that back.
-            npc:
-              Writes an NPC definition with the character as its fixed data, for a
+            definition:
+              Writes the character as a character definition with fixed data, for a
               campaign's join and dismiss events.
             show:
               Prints the derived sheet.

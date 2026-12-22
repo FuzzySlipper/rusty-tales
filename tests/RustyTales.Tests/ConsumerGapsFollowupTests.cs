@@ -252,8 +252,10 @@ public sealed class ConsumerGapsFollowupTests
               { "type": "combat", "id": "standard", "name": "Standard", "track": "hp", "budget": [{ "id": "action", "per_turn": 1 }], "defeated": "self.hp <= 0", "initiative": "1d10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "round", "round_seconds": 6 },
               { "type": "resting", "id": "camp_hours", "unit": "hours", "restore": [{ "track": "hp", "amount": "5" }] },
               {
-                "type": "monster", "id": "dummy", "name": "Training Dummy",
-                "tracks": { "hp": 50 }, "stats": { "str": 10 }, "xp": 10, "actions": []
+                "type": "character", "id": "dummy", "name": "Training Dummy",
+                "vitals": { "tracks": { "hp": 50 } },
+                "stats": { "str": 10 },
+                "combat": { "xp": 10 }
               },
               {
                 "type": "item", "id": "magic_pack", "name": "Lightened Pack", "kind": "container",
@@ -336,7 +338,7 @@ public sealed class ConsumerGapsFollowupTests
                 "type": "tactics", "id": "arena_tactics", "area": "arena",
                 "bodies": [
                   { "id": "party", "body": "gap-rules:hero_body", "party": true },
-                  { "id": "foe", "name": "Dummy", "body": "gap-rules:dummy_body", "at": [1, 0], "facing": "west", "members": [{ "id": "foe", "name": "Dummy", "monster": "gap-rules:dummy" }] }
+                  { "id": "foe", "name": "Dummy", "body": "gap-rules:dummy_body", "at": [1, 0], "facing": "west", "members": [{ "id": "foe", "name": "Dummy", "character": "gap-rules:dummy" }] }
                 ]
               },
               {

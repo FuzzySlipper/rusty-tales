@@ -249,19 +249,12 @@ public sealed class ContinuousTilemapWorldTests
         scratch.Write("ocean-world/defs.json", $$"""
         [
           {
-            "type": "npc",
+            "type": "character",
             "id": "navigator",
-            "character": {
-              "name": "Nora",
-              "creation": "sail-rules:c",
-              "levels": [{ "class": "sail-rules:scout", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 10 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
-              "balances": {},
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Nora",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 10 },
+            "progression": { "creation": "sail-rules:c", "levels": [{ "class": "sail-rules:scout", "gain": 10 }], "experience": 0 }
           },
           {
             "type": "tileset",
@@ -457,19 +450,12 @@ public sealed class ContinuousTilemapWorldTests
           { "type": "variable", "id": "west_gate_open", "value_type": "boolean", "initial": "false" },
           { "type": "variable", "id": "east_gate_open", "value_type": "boolean", "initial": "false" },
           {
-            "type": "npc",
+            "type": "character",
             "id": "ari",
-            "character": {
-              "name": "Ari",
-              "creation": "w1024-rules:c",
-              "levels": [{ "class": "w1024-rules:scout", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 10 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
-              "balances": {},
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Ari",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 10 },
+            "progression": { "creation": "w1024-rules:c", "levels": [{ "class": "w1024-rules:scout", "gain": 10 }], "experience": 0 }
           },
           {
             "type": "tileset",
@@ -574,19 +560,12 @@ public sealed class ContinuousTilemapWorldTests
         scratch.Write("stream-camp/defs.json", $$"""
         [
           {
-            "type": "npc",
+            "type": "character",
             "id": "ari",
-            "character": {
-              "name": "Ari",
-              "creation": "stream-rules:c",
-              "levels": [{ "class": "stream-rules:scout", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 10 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
-              "balances": {},
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Ari",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 10 },
+            "progression": { "creation": "stream-rules:c", "levels": [{ "class": "stream-rules:scout", "gain": 10 }], "experience": 0 }
           },
           {
             "type": "tileset",

@@ -25,7 +25,7 @@ public sealed class TacticsStartPausedAndFormationViewTests
           { "type": "class", "id": "soldier", "name": "Soldier", "levels": [{ "xp": 0, "hp": "10" }] },
           { "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" },
           { "type": "combat", "id": "skirmish", "name": "Skirmish", "round_seconds": 6, "track": "hp", "budget": [{ "id": "action", "per_turn": 1 }], "initiative": "1d6", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "defeated": "self.hp <= 0" },
-          { "type": "monster", "id": "guard", "name": "Guard", "tracks": { "hp": "10" }, "actions": [], "xp": 10 },
+          { "type": "character", "id": "guard", "name": "Guard", "vitals": { "tracks": { "hp": "10" } }, "combat": { "xp": 10 } },
           { "type": "body", "id": "squad", "name": "Squad", "faction": "party", "step_ms": 200, "turn_ms": 100, "actions": [] },
           { "type": "body", "id": "sentry", "name": "Sentry", "faction": "foe", "step_ms": 200, "turn_ms": 100, "actions": [] }
         ]
@@ -45,19 +45,12 @@ public sealed class TacticsStartPausedAndFormationViewTests
         scratch.Write("pause-camp/defs.json", """
         [
           {
-            "type": "npc",
+            "type": "character",
             "id": "ada",
-            "character": {
-              "name": "Ada",
-              "creation": "pause-rules:c",
-              "levels": [{ "class": "pause-rules:soldier", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 10 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
-              "balances": {},
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Ada",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 10 },
+            "progression": { "creation": "pause-rules:c", "levels": [{ "class": "pause-rules:soldier", "gain": 10 }], "experience": 0 }
           },
           {
             "type": "event",
@@ -91,7 +84,7 @@ public sealed class TacticsStartPausedAndFormationViewTests
             "area": "paused_hall",
             "bodies": [
               { "id": "party", "body": "pause-rules:squad", "party": true },
-              { "id": "patrol", "body": "pause-rules:sentry", "name": "Hall Sentry", "at": [3, 0], "facing": "east", "route": [[3, 0], [4, 0]], "members": [{ "id": "g1", "monster": "pause-rules:guard", "name": "Guard" }] }
+              { "id": "patrol", "body": "pause-rules:sentry", "name": "Hall Sentry", "at": [3, 0], "facing": "east", "route": [[3, 0], [4, 0]], "members": [{ "id": "g1", "character": "pause-rules:guard", "name": "Guard" }] }
             ]
           },
           {

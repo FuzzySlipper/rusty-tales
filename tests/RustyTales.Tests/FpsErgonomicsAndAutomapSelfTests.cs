@@ -67,23 +67,22 @@ public sealed class FpsErgonomicsAndAutomapSelfTests
         scratch.Write("auto-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "marine1",
-                "character": {
-                  "name": "Doomguy",
-                  "creation": "auto-rules:standard",
-                  "levels": [{ "class": "auto-rules:marine", "gain": 100 }],
-                  "experience": 0,
-                  "attributes": { "aim": 10 },
+                "name": "Doomguy",
+                "vitals": {
                   "tracks": {
                     "hp": { "current": 100, "max": 100 },
                     "armor": { "current": 50, "max": 100 }
-                  },
-                  "balances": { "credits": 0 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                  }
+                },
+                "stats": { "aim": 10 },
+                "progression": {
+                  "creation": "auto-rules:standard",
+                  "levels": [{ "class": "auto-rules:marine", "gain": 100 }],
+                  "experience": 0
+                },
+                "belongings": { "balances": { "credits": 0 } }
               },
               {
                 "type": "area",
@@ -320,19 +319,20 @@ public sealed class FpsErgonomicsAndAutomapSelfTests
                 ]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "marine1",
-                "character": {
-                  "name": "Doomguy",
+                "name": "Doomguy",
+                "vitals": { "tracks": { "hp": { "current": 100, "max": 100 } } },
+                "stats": { "aim": 10 },
+                "progression": {
                   "creation": "fps-rules:standard",
                   "levels": [{ "class": "fps-rules:marine", "gain": 100 }],
-                  "experience": 0,
-                  "attributes": { "aim": 10 },
-                  "tracks": { "hp": { "current": 100, "max": 100 } },
+                  "experience": 0
+                },
+                "belongings": {
                   "balances": { "credits": 0 },
                   "equipment": ["fps-rules:pistol"],
-                  "pack": ["fps-rules:fist", "fps-rules:shotgun"],
-                  "conditions": []
+                  "pack": ["fps-rules:fist", "fps-rules:shotgun"]
                 }
               },
               {

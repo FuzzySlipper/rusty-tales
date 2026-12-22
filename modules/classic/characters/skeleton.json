@@ -1,0 +1,38 @@
+{
+  "type": "character",
+  "id": "skeleton",
+  "name": "Skeleton",
+  "vitals": {
+    "tracks": {
+      "hit_points": "1d8"
+    }
+  },
+  "stats": {
+    "ac": "7",
+    "movement": "120",
+    "size": "'medium'",
+    "undead": "true"
+  },
+  "combat": {
+    "acts_as": { "class": "fighter", "level": 2 },
+    "actions": [
+      {
+        "action": "flee"
+      },
+      {
+        "action": "melee_attack",
+        "name": "claw",
+        "damage": "1d6"
+      },
+      {
+        "action": "charge",
+        "name": "claw (charging)",
+        "damage": "1d6"
+      },
+      {
+        "action": "close"
+      }
+    ],
+    "xp": 14
+  }
+}

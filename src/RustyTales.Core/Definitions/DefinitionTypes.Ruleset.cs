@@ -12,7 +12,7 @@ public static partial class DefinitionTypes
             new("name", new TextKind(), true, "Display name."),
             new("min", new IntegerKind(), true, "Lowest possible score."),
             new("max", new IntegerKind(), true, "Highest possible score."),
-            new("default", new IntegerKind(), false, "Score used for creatures that have none, such as monsters. Without it, reading the attribute of such a creature is an error."),
+            new("default", new IntegerKind(), false, "Score used for creatures that have none, such as characters. Without it, reading the attribute of such a creature is an error."),
         ],
         """
         { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18, "default": 10 }
@@ -23,7 +23,7 @@ public static partial class DefinitionTypes
         "A pool that goes down and up in play: hit points, fatigue, magic points, a dying value. Expressions read it as self.<id> (current) and self.max_<id> (maximum).",
         [
             new("name", new TextKind(), true, "Display name, for example \"Hit points\"."),
-            new("max", Shared.SelfNumber, false, "The maximum, for example \"self.ht\". Without it, each creature brings its own: characters from their class levels (with from_levels) and monsters from their tracks."),
+            new("max", Shared.SelfNumber, false, "The maximum, for example \"self.ht\". Without it, each creature brings its own: characters from their class levels (with from_levels) and characters from their tracks."),
             new("min", Shared.SelfNumber, false, "The lowest it can go; damage stops there. Without it, there is no floor."),
             new("restore_cap", Shared.SelfNumber, false, "The highest healing can take it; without it, the maximum."),
             new("start", Shared.SelfNumber, false, "The value a creature starts with; without it, the maximum."),
@@ -171,17 +171,6 @@ public static partial class DefinitionTypes
           "modifiers": [ { "stat": "base_attack", "value": "class.level" } ]
         }
         """);
-
-    public static DefinitionType Npc { get; } = new(
-        "npc",
-        "A predefined character, using character data without format or modules (the loader supplies those). Export with tales character npc; join and dismiss events use its qualified identity.",
-        [
-            new("character", new ObjectKind(Characters.CharacterFile.DataFields), true, "Complete character data, checked by the character reader. References must name this module or its requires. No rolling or creation happens when the NPC joins."),
-            new("behavior", new ReferenceKind("combat-behavior"), false, "The authored combat behavior used when this NPC is under autonomous control; an explicit controller override wins."),
-            new("control", new EnumKind(["manual", "automatic"]), false, "The NPC's default combat controller when it joins a party; a player's explicit controller choice wins and is saved with a live combat."),
-            Shared.Tags,
-        ],
-        """{ "type": "npc", "id": "guide", "behavior": "protective", "control": "automatic", "character": { "name": "Guide", "race": "rules:folk", "creation": "rules:standard", "levels": [{ "class": "rules:scout", "gain": 4 }], "experience": 0, "attributes": { "agility": 10 }, "tracks": { "health": { "current": 4, "max": 4 } }, "balances": { "gold": 0 }, "equipment": [], "conditions": ["rules:burning"], "condition_expiry_ms": { "rules:burning": 5000 }, "condition_next_emit_ms": { "rules:burning": 2000 } } }""");
 
     public static DefinitionType Advancement { get; } = new(
         "advancement",
@@ -454,7 +443,7 @@ public static partial class DefinitionTypes
                 new("min_power", new IntegerKind(), false, "Minimum selectable power when casting from this device (defaults to 1)."),
                 new("max_power", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Item), false, "Optional maximum selectable power when casting from this device."),
                 new("charges_per_cast", new IntegerKind(), false, "Charges consumed per device cast (defaults to 1 when the item carries charges)."),
-                new("contexts", new ListKind(new TextKind()), false, "Optional allowed contexts for this device (for example [\"field\", \"combat\", \"character\", \"npc\"])."),
+                new("contexts", new ListKind(new TextKind()), false, "Optional allowed contexts for this device (for example [\"field\", \"combat\", \"character\", \"character\"])."),
                 new("ignore_known", new BooleanKind(), false, "If true (default), the user does not need to know the spell to cast it from this device."),
                 new("ignore_costs", new BooleanKind(), false, "If true (default), casting from this device does not spend the user's tracks/pools/reagents."),
             ]), false, "Optional device spellcasting configuration routing item use through the shared variable-power spell casting pipeline."),
@@ -560,7 +549,7 @@ public static partial class DefinitionTypes
                 new("text", new TextKind(), false, "Optional narration printed when the spell is cast outside combat."),
                 new("script", new BooleanKind(), false, "If true, documents that this field spell's effect is driven by a spell.field_cast or spell.cast_context script hook."),
             ]), false, "Out-of-combat casting via cast <member> <spell-id> [target] [--power <n>]. Reuses the spell's cost, known list and preparation rules."),
-            new("contexts", new ListKind(new TextKind()), false, "Optional cast contexts supported by this spell (for example [\"combat\", \"field\", \"character\", \"npc\", \"treasure\"]). Enables context-specific spell.cast_context handlers without requiring a static field block."),
+            new("contexts", new ListKind(new TextKind()), false, "Optional cast contexts supported by this spell (for example [\"combat\", \"field\", \"character\", \"treasure\"]). Enables context-specific spell.cast_context handlers without requiring a static field block."),
             new("power", new ObjectKind(
             [
                 new("min", new IntegerKind(), false, "Minimum selectable cast power level (>= 1; defaults to 1)."),

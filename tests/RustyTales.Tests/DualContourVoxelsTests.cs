@@ -65,7 +65,7 @@ public sealed class DualContourVoxelsTests
             """{ "format": 1, "id": "dc-bad-camp", "kind": "campaign", "version": "0.1.0", "title": "DC Bad Camp", "requires": [{ "id": "dc-bad-rules", "version": "^0.1.0" }, { "id": "dc-bad-art", "version": "^0.1.0" }], "provenance": "Test fixture." }""",
             ("campaign.json", """
             [
-              { "type": "npc", "id": "scout", "character": { "name": "Scout", "creation": "dc-bad-rules:std", "levels": [{ "class": "dc-bad-rules:hero", "gain": 10 }], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 10, "max": 10 } }, "balances": {}, "equipment": [], "pack": [], "conditions": [] } },
+              { "type": "character", "id": "scout", "name": "Scout", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "str": 10 }, "progression": { "creation": "dc-bad-rules:std", "levels": [{ "class": "dc-bad-rules:hero", "gain": 10 }], "experience": 0 } },
               {
                 "type": "campaign",
                 "id": "main",
@@ -217,7 +217,7 @@ public sealed class DualContourVoxelsTests
             """,
             ("campaign.json", """
             [
-              { "type": "npc", "id": "delver", "character": { "name": "Delver", "creation": "dc-rules:std", "levels": [{ "class": "dc-rules:hero", "gain": 10 }], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 10, "max": 10 } }, "balances": {}, "equipment": [], "pack": [], "conditions": [] } },
+              { "type": "character", "id": "delver", "name": "Delver", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "str": 10 }, "progression": { "creation": "dc-rules:std", "levels": [{ "class": "dc-rules:hero", "gain": 10 }], "experience": 0 } },
               {
                 "type": "campaign",
                 "id": "main",

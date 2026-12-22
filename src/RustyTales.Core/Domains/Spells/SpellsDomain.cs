@@ -47,13 +47,13 @@ public sealed class SpellsDomain : ITalesDomain
 
     public static DefinitionType CastSpellOp { get; } = new(
         "cast_spell",
-        "Casts a spell through the shared out-of-combat spell pipeline with optional power level and context (field, character, npc, treasure, or custom).",
+        "Casts a spell through the shared out-of-combat spell pipeline with optional power level and context (field, character, treasure, or custom).",
         [
             new("member", new TextKind(), true, "The casting party member's character ID."),
             new("spell", new ReferenceKind("spell"), true, "Spell definition (module:id)."),
             new("target", new TextKind(), false, "Optional target: a party member's character ID, or the target the spell takes (an object, a direction, a cell)."),
             new("power", new IntegerKind(), false, "Optional effective cast power level (>= 1; defaults to spell.power.default or 1)."),
-            new("context", new TextKind(), false, "Optional cast context name (default \"field\"; e.g. \"field\", \"character\", \"npc\", \"treasure\")."),
+            new("context", new TextKind(), false, "Optional cast context name (default \"field\"; e.g. \"field\", \"character\", \"treasure\")."),
             new("ignore_known", new BooleanKind(), false, "If true, skips known-spell and level-gate checks (useful for device/scroll casting; default false)."),
             new("ignore_costs", new BooleanKind(), false, "If true, skips track, pool, preparation, and reagent deductions (default false)."),
         ],

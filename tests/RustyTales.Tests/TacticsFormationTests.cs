@@ -356,8 +356,8 @@ public sealed class TacticsFormationTests
         JsonObject campaign = definitions.OfType<JsonObject>().Single(definition => (string?)definition["type"] == "campaign");
         campaign["starting_party"] = new JsonArray("hale");
         campaign["intro"] = "join_pike";
-        definitions.Add(JsonNode.Parse("""{ "type": "event", "id": "join_pike", "kind": "join", "npc": "pike", "next": "join_rook" }"""));
-        definitions.Add(JsonNode.Parse("""{ "type": "event", "id": "join_rook", "kind": "join", "npc": "rook" }"""));
+        definitions.Add(JsonNode.Parse("""{ "type": "event", "id": "join_pike", "kind": "join", "character": "pike", "next": "join_rook" }"""));
+        definitions.Add(JsonNode.Parse("""{ "type": "event", "id": "join_rook", "kind": "join", "character": "rook" }"""));
         File.WriteAllText(campaignFile, definitions.ToJsonString());
         (_, CampaignRunner runner) = TacticsMovementTests.Start(skirmish, modules.Root);
 

@@ -252,7 +252,7 @@ function renderOverflowBadge(box, overflow) {
 /**
  * Parses the AreaMap.Render ASCII grid, optional 3-state mapFog payload
  * ('u' unseen, 'e' explored, 'v' visible), and FoW-filtered visible actors
- * into a vector SVG minimap with dynamically scaled mob/NPC icons and
+ * into a vector SVG minimap with dynamically scaled character icons and
  * interactive hit targets for visible occupied squares.
  */
 function renderMinimapSvg(svg, ascii, mapFog, actors, pits, plates, floorItems, onHoverCell, onLeaveCell) {

@@ -78,7 +78,7 @@ All standard Gold Box / FRUA / Dungeon Craft event types map onto native Rusty T
 | Shop | `8` | `shop` | Stocked merchant using `economy.sell_fraction` and optional `identify_fraction`. |
 | Temple | `9` | `temple` | Priced healing/restoration services (`serve <service> <member>`). |
 | Question Button / Question List | `10`, `21` | `menu` | Splits `^`-delimited `STRG` button/answer labels and routes each option to its chained event. |
-| Add NPC / Remove NPC | `13`, `32` | `join` / `dismiss` | Auto-scaffolds NPC character definitions in `npcs.json`. |
+| Add NPC / Remove NPC | `13`, `32` | `join` / `dismiss` | Auto-scaffolds character definitions in `characters.json`. |
 | Utilities | `16` | `set` / `text` + TODO | Simple variable ops map to `set`; complex flags log a `TODO` in `conversion-report.json`. |
 | Who Tries | `18` | `check` | Prompts `member: "choose"` and branches on `on_success` / `on_failure`. |
 | Who Pays | `19` | `pay` | Prompts `member: "choose"` for coin payment with `on_success` / `on_failure`. |

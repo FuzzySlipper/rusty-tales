@@ -127,22 +127,18 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         scratch.Write(Path.Combine(campId, "campaign.json"), $$"""
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Hero",
+                "name": "Hero",
+                "race": "{{rulesId}}:human",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 12 },
+                "progression": {
                   "creation": "{{rulesId}}:standard",
-                  "race": "{{rulesId}}:human",
                   "levels": [{ "class": "{{rulesId}}:fighter", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": { "gold": 50 },
-                  "equipment": [],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 50 } }
               },
               {
                 "type": "area",
@@ -835,22 +831,18 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         scratch.Write("own-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Hero",
+                "name": "Hero",
+                "race": "own-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 12 },
+                "progression": {
                   "creation": "own-rules:standard",
-                  "race": "own-rules:human",
                   "levels": [{ "class": "own-rules:fighter", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": { "gold": 100 },
-                  "equipment": [],
-                  "pack": [{ "item": "own-rules:relic", "state": { "identified": false } }],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 100 }, "pack": [{ "item": "own-rules:relic", "state": { "identified": false } }] }
               },
               {
                 "type": "event",
@@ -998,22 +990,18 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         const string CampaignDefsJson = """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Hero",
+                "name": "Hero",
+                "race": "theft-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 12 },
+                "progression": {
                   "creation": "theft-rules:standard",
-                  "race": "theft-rules:human",
                   "levels": [{ "class": "theft-rules:fighter", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": { "gold": 50 },
-                  "equipment": [],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 50 } }
               },
               {
                 "type": "area",
@@ -1255,22 +1243,19 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         const string CampaignDefsJson = """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Hero",
+                "name": "Hero",
+                "race": "spell-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 5, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": {
                   "creation": "spell-rules:standard",
-                  "race": "spell-rules:human",
                   "levels": [{ "class": "spell-rules:cleric", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 5, "max": 20 } },
-                  "balances": { "gold": 50 },
-                  "equipment": [],
-                  "pack": [],
-                  "spells": ["spell-rules:mend"],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 50 } },
+                "spells": { "known": ["spell-rules:mend"] }
               },
               {
                 "type": "area",
@@ -1503,22 +1488,19 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         const string CampaignDefsJson = """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Hero",
+                "name": "Hero",
+                "race": "drop-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 5, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": {
                   "creation": "drop-rules:standard",
-                  "race": "drop-rules:human",
                   "levels": [{ "class": "drop-rules:cleric", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 5, "max": 20 } },
-                  "balances": { "gold": 50 },
-                  "equipment": [],
-                  "pack": [],
-                  "spells": ["drop-rules:mend"],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 50 } },
+                "spells": { "known": ["drop-rules:mend"] }
               },
               {
                 "type": "area",
@@ -1790,22 +1772,18 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
             [
               { "type": "variable", "id": "ring_returned", "scope": "campaign", "value_type": "boolean", "initial": "false" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Hero",
+                "name": "Hero",
+                "race": "give-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 12 },
+                "progression": {
                   "creation": "give-rules:standard",
-                  "race": "give-rules:human",
                   "levels": [{ "class": "give-rules:fighter", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": { "gold": 50 },
-                  "equipment": [],
-                  "pack": [{ "item": "give-rules:gold_ring" }],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 50 }, "pack": [{ "item": "give-rules:gold_ring" }] }
               },
               {
                 "type": "event",
@@ -2091,22 +2069,18 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         scratch.Write("chem-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Hero",
+                "name": "Hero",
+                "race": "chem-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 12 },
+                "progression": {
                   "creation": "chem-rules:standard",
-                  "race": "chem-rules:human",
                   "levels": [{ "class": "chem-rules:fighter", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": { "gold": 50 },
-                  "equipment": [],
-                  "pack": [{ "item": "chem-rules:herb" }, { "item": "chem-rules:spice" }],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 50 }, "pack": [{ "item": "chem-rules:herb" }, { "item": "chem-rules:spice" }] }
               },
               {
                 "type": "interaction",

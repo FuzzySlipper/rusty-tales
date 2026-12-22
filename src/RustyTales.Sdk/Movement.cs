@@ -40,7 +40,7 @@ public enum MovementPhase
     /// <summary>Authored cell events and portals (<c>area.cells</c>).</summary>
     Cell,
 
-    /// <summary>Turn-based area NPC actor cadence and contact checks.</summary>
+    /// <summary>Turn-based area character actor cadence and contact checks.</summary>
     Actors,
 
     /// <summary>Step-based wandering encounter rolls (<c>area.wandering</c>).</summary>
@@ -97,7 +97,7 @@ public sealed class CommittedMovement
     /// <summary>Set when any step returned <see cref="MovementOutcome.Stop"/> or an interruption halted the remaining phases.</summary>
     public bool Interrupted { get; set; }
 
-    /// <summary>True when the party is the mover (as opposed to an NPC or non-party tactical body).</summary>
+    /// <summary>True when the party is the mover (as opposed to a character or non-party tactical body).</summary>
     public bool IsParty => string.Equals(Mover, "party", StringComparison.Ordinal);
 }
 
@@ -130,15 +130,15 @@ public static class MovementHooks
     /// <summary>Raised after a committed movement finishes its ordered consequences (or stops on interruption).</summary>
     public static EventPoint<MovementCommittedRaised> Committed { get; } = new(
         "movement.committed",
-        "A mover committed a resolved move (grid step, stepped tactics step, continuous travel, sector exit, forced move, or NPC move): raised after ordered movement consequences complete or halt on interruption.",
+        "A mover committed a resolved move (grid step, stepped tactics step, continuous travel, sector exit, forced move, or character move): raised after ordered movement consequences complete or halt on interruption.",
         [
             new("mover", ExprType.Text, "Who moved: \"party\", \"body:<id>\", or \"actor:<id>\"."),
-            new("cause", ExprType.Text, "Why the move occurred: \"walk\", \"continuous\", \"tactics\", \"sector_exit\", \"forced\", \"teleport\", or \"npc\"."),
+            new("cause", ExprType.Text, "Why the move occurred: \"walk\", \"continuous\", \"tactics\", \"sector_exit\", \"forced\", \"teleport\", or \"character\"."),
             new("area", ExprType.Text, "The area where the move started (module:id).", "area"),
             ScriptField.RecordOf("from", TacticsHooks.Point3D, "Starting position before the move."),
             ScriptField.RecordOf("to", TacticsHooks.Point3D, "Reached position after collision."),
             new("distance", ExprType.Number, "Actual travel distance covered after collision, rounded to 4 decimal places."),
-            new("steps", ExprType.Number, "Number of discrete travel steps completed by this move (0 for partial continuous travel or NPC motion)."),
+            new("steps", ExprType.Number, "Number of discrete travel steps completed by this move (0 for partial continuous travel or character motion)."),
             ScriptField.RecordOf("crossed_cells", FormationHooks.Point, "Integer cells entered during this move, in traversal order.", list: true),
             new("interrupted", ExprType.Boolean, "True when relocation, pit, blocking choice, combat, or campaign end halted remaining movement consequences."),
         ],

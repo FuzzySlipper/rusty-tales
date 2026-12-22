@@ -82,7 +82,7 @@ public sealed record DynamicBodyRecord(
     string BodyId,
     string Name,
     string Faction,
-    IReadOnlyList<string> MonsterIds,
+    IReadOnlyList<string> DefinitionIdsOfMembers,
     double X,
     double Y,
     double Z,
@@ -331,8 +331,8 @@ public sealed partial class TacticsSection
                     writer.WriteString("body", rec.BodyId);
                     writer.WriteString("name", rec.Name);
                     writer.WriteString("faction", rec.Faction);
-                    writer.WriteStartArray("monsters");
-                    foreach (string m in rec.MonsterIds)
+                    writer.WriteStartArray("members");
+                    foreach (string m in rec.DefinitionIdsOfMembers)
                     {
                         writer.WriteStringValue(m);
                     }
@@ -551,12 +551,12 @@ public sealed partial class TacticsSection
                     if (string.IsNullOrWhiteSpace(bodyDefId)) continue;
                     string name = entry.TryGetProperty("name", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString()! : bp.Name;
                     string faction = entry.TryGetProperty("faction", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String ? fEl.GetString()! : "enemy";
-                    List<string> monsters = [];
-                    if (entry.TryGetProperty("monsters", out JsonElement mArr) && mArr.ValueKind == JsonValueKind.Array)
+                    List<string> members = [];
+                    if (entry.TryGetProperty("members", out JsonElement mArr) && mArr.ValueKind == JsonValueKind.Array)
                     {
                         foreach (JsonElement m in mArr.EnumerateArray())
                         {
-                            if (m.ValueKind == JsonValueKind.String) monsters.Add(m.GetString()!);
+                            if (m.ValueKind == JsonValueKind.String) members.Add(m.GetString()!);
                         }
                     }
 
@@ -577,7 +577,7 @@ public sealed partial class TacticsSection
                     string? onDefeat = entry.TryGetProperty("on_defeat", out JsonElement odEl) && odEl.ValueKind == JsonValueKind.String ? odEl.GetString() : null;
                     int? corpseTtl = entry.TryGetProperty("corpse_ttl_ms", out JsonElement ctEl) && ctEl.ValueKind == JsonValueKind.Number ? ctEl.GetInt32() : null;
                     bool corpse = !entry.TryGetProperty("corpse", out JsonElement cpEl) || cpEl.ValueKind != JsonValueKind.False;
-                    areaBodies[bp.Name] = new DynamicBodyRecord(bodyDefId, name, faction, monsters, x, y, z, yaw, facing, cont, behavior, onDefeat, corpseTtl, corpse);
+                    areaBodies[bp.Name] = new DynamicBodyRecord(bodyDefId, name, faction, members, x, y, z, yaw, facing, cont, behavior, onDefeat, corpseTtl, corpse);
                 }
 
                 if (areaBodies.Count > 0)

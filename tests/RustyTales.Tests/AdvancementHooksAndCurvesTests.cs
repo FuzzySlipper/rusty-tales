@@ -312,12 +312,11 @@ public sealed class AdvancementHooksAndCurvesTests
                 "always": []
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "slime",
                 "name": "Slime",
-                "xp": 200,
-                "tracks": { "hp": "10" },
-                "actions": [{ "action": "idle" }]
+                "vitals": { "tracks": { "hp": "10" } },
+                "combat": { "xp": 200, "actions": [{ "action": "idle" }] }
               },
               {
                 "type": "combat",
@@ -406,7 +405,7 @@ public sealed class AdvancementHooksAndCurvesTests
                 "type": "encounter",
                 "id": "slime_enc",
                 "name": "Slime",
-                "monsters": [{ "monster": "adv-rules:slime", "count": 1 }]
+                "members": [{ "character": "adv-rules:slime", "count": 1 }]
               },
               {
                 "type": "area",
@@ -758,57 +757,44 @@ public sealed class AdvancementHooksAndCurvesTests
             "starting_party": ["aria", "borin", "cinder"]
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "aria",
-            "character": {
-              "id": "aria",
-              "name": "Aria",
-              "race": "adv-rules:human",
+            "name": "Aria",
+            "race": "adv-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "stamina": { "current": 24, "max": 24 } } },
+            "stats": { "str": 12, "int": 12 },
+            "progression": {
               "creation": "adv-rules:standard",
               "levels": [{ "class": "adv-rules:warrior", "gain": 10 }],
               "experience": 0,
-              "attributes": { "str": 12, "int": 12 },
-              "ranked_skills": { "sword": { "level": 1, "tier": 1 } },
-              "tracks": { "hp": { "current": 10, "max": 10 }, "stamina": { "current": 24, "max": 24 } },
-              "balances": { "gold": 50 },
-              "equipment": ["adv-rules:plate_armor"],
-              "conditions": []
-            }
+              "ranked_skills": { "sword": { "level": 1, "tier": 1 } }
+            },
+            "belongings": { "balances": { "gold": 50 }, "equipment": ["adv-rules:plate_armor"] }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "borin",
-            "character": {
-              "id": "borin",
-              "name": "Borin",
-              "race": "adv-rules:human",
+            "name": "Borin",
+            "race": "adv-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "stamina": { "current": 24, "max": 24 } } },
+            "stats": { "str": 12, "int": 10 },
+            "progression": {
               "creation": "adv-rules:standard",
               "levels": [{ "class": "adv-rules:warrior", "gain": 10 }],
               "experience": 0,
-              "attributes": { "str": 12, "int": 10 },
-              "ranked_skills": { "sword": { "level": 1, "tier": 1 } },
-              "tracks": { "hp": { "current": 10, "max": 10 }, "stamina": { "current": 24, "max": 24 } },
-              "balances": { "gold": 50 },
-              "equipment": [],
-              "conditions": []
-            }
+              "ranked_skills": { "sword": { "level": 1, "tier": 1 } }
+            },
+            "belongings": { "balances": { "gold": 50 } }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "cinder",
-            "character": {
-              "id": "cinder",
-              "name": "Cinder",
-              "race": "adv-rules:human",
-              "creation": "adv-rules:standard",
-              "levels": [{ "class": "adv-rules:warrior", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 10, "int": 14 },
-              "tracks": { "hp": { "current": 0, "max": 10 }, "stamina": { "current": 20, "max": 20 } },
-              "balances": { "gold": 50 },
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Cinder",
+            "race": "adv-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 0, "max": 10 }, "stamina": { "current": 20, "max": 20 } } },
+            "stats": { "str": 10, "int": 14 },
+            "progression": { "creation": "adv-rules:standard", "levels": [{ "class": "adv-rules:warrior", "gain": 10 }], "experience": 0 },
+            "belongings": { "balances": { "gold": 50 } }
           },
           {
             "type": "area",
@@ -996,21 +982,18 @@ public sealed class AdvancementHooksAndCurvesTests
             "starting_party": ["hero"]
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "hero",
-            "character": {
-              "id": "hero",
-              "name": "Hero",
-              "race": "prelvl-rules:human",
+            "name": "Hero",
+            "race": "prelvl-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "stamina": { "current": 20 } } },
+            "stats": { "vit": 10 },
+            "progression": {
               "creation": "prelvl-rules:standard",
               "levels": [{ "class": "prelvl-rules:fighter", "gain": 10 }],
-              "experience": 150,
-              "attributes": { "vit": 10 },
-              "tracks": { "hp": { "current": 10, "max": 10 }, "stamina": { "current": 20 } },
-              "balances": { "gold": 0 },
-              "equipment": [],
-              "conditions": []
-            }
+              "experience": 150
+            },
+            "belongings": { "balances": { "gold": 0 } }
           },
           {
             "type": "area",
@@ -1071,21 +1054,18 @@ public sealed class AdvancementHooksAndCurvesTests
             "starting_party": ["warden_hero"]
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "warden_hero",
-            "character": {
-              "id": "warden_hero",
-              "name": "Warden",
-              "race": "prelvl-rules:human",
+            "name": "Warden",
+            "race": "prelvl-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "stamina": { "current": 20 } } },
+            "stats": { "vit": 10 },
+            "progression": {
               "creation": "prelvl-rules:standard",
               "levels": [{ "class": "prelvl-rules:warden", "gain": 10 }],
-              "experience": 150,
-              "attributes": { "vit": 10 },
-              "tracks": { "hp": { "current": 10, "max": 10 }, "stamina": { "current": 20 } },
-              "balances": { "gold": 0 },
-              "equipment": [],
-              "conditions": []
-            }
+              "experience": 150
+            },
+            "belongings": { "balances": { "gold": 0 } }
           },
           {
             "type": "area",
@@ -1295,21 +1275,18 @@ public sealed class AdvancementHooksAndCurvesTests
             "starting_party": ["hero"]
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "hero",
-            "character": {
-              "id": "hero",
-              "name": "Hero",
-              "race": "edge-rules:human",
+            "name": "Hero",
+            "race": "edge-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 5, "max": 10 } } },
+            "stats": { "vit": 12 },
+            "progression": {
               "creation": "edge-rules:standard",
               "levels": [{ "class": "edge-rules:knight", "gain": 10 }],
-              "experience": 150,
-              "attributes": { "vit": 12 },
-              "tracks": { "hp": { "current": 5, "max": 10 } },
-              "balances": { "gold": 0 },
-              "equipment": [],
-              "conditions": []
-            }
+              "experience": 150
+            },
+            "belongings": { "balances": { "gold": 0 } }
           },
           {
             "type": "area",
@@ -1496,44 +1473,44 @@ public sealed class AdvancementHooksAndCurvesTests
             "starting_party": ["default_hero", "w7_hero"]
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "default_hero",
-            "character": {
-              "id": "default_hero",
-              "name": "DefaultHero",
-              "race": "uanc-rules:human",
+            "name": "DefaultHero",
+            "race": "uanc-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 12 },
+            "progression": {
               "creation": "uanc-rules:standard",
               "levels": [{ "class": "uanc-rules:warrior", "gain": 10 }],
-              "experience": 50,
-              "attributes": { "str": 12 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
+              "experience": 50
+            },
+            "belongings": {
               "balances": { "gold": 0 },
               "equipment": [
                 { "item": "uanc-rules:plate", "level": 1 },
                 { "item": "uanc-rules:cloak", "level": 3 }
-              ],
-              "conditions": []
+              ]
             }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "w7_hero",
-            "character": {
-              "id": "w7_hero",
-              "name": "W7Hero",
-              "race": "uanc-rules:human",
+            "name": "W7Hero",
+            "race": "uanc-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 12 },
+            "progression": {
               "creation": "uanc-rules:standard",
               "levels": [{ "class": "uanc-rules:warrior", "gain": 10 }],
-              "experience": 50,
-              "attributes": { "str": 12 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
+              "experience": 50
+            },
+            "belongings": {
               "balances": { "gold": 0 },
               "equipment": [
                 { "item": "uanc-rules:plate", "level": 2 },
                 { "item": "uanc-rules:cloak", "level": 4 },
                 { "item": "uanc-rules:cursed_helm", "cursed": true }
-              ],
-              "conditions": []
+              ]
             }
           },
           {
@@ -1766,55 +1743,46 @@ public sealed class AdvancementHooksAndCurvesTests
             "starting_party": ["hero", "refill_hero", "ally"]
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "hero",
-            "character": {
-              "id": "hero",
-              "name": "Hero",
-              "race": "r9169-rules:human",
+            "name": "Hero",
+            "race": "r9169-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 5, "max": 10 } } },
+            "stats": { "vit": 10 },
+            "progression": {
               "creation": "r9169-rules:standard",
               "levels": [{ "class": "r9169-rules:paladin", "gain": 10 }],
-              "experience": 150,
-              "attributes": { "vit": 10 },
-              "tracks": { "hp": { "current": 5, "max": 10 } },
-              "balances": { "gold": 0 },
-              "equipment": [],
-              "conditions": []
-            }
+              "experience": 150
+            },
+            "belongings": { "balances": { "gold": 0 } }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "refill_hero",
-            "character": {
-              "id": "refill_hero",
-              "name": "RefillHero",
-              "race": "r9169-rules:human",
+            "name": "RefillHero",
+            "race": "r9169-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 5, "max": 10 } } },
+            "stats": { "vit": 10 },
+            "progression": {
               "creation": "r9169-rules:standard",
               "levels": [{ "class": "r9169-rules:paladin", "gain": 10 }],
-              "experience": 150,
-              "attributes": { "vit": 10 },
-              "tracks": { "hp": { "current": 5, "max": 10 } },
-              "balances": { "gold": 0 },
-              "equipment": [],
-              "conditions": []
-            }
+              "experience": 150
+            },
+            "belongings": { "balances": { "gold": 0 } }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "ally",
-            "character": {
-              "id": "ally",
-              "name": "Ally",
-              "race": "r9169-rules:human",
+            "name": "Ally",
+            "race": "r9169-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 4, "max": 10 } } },
+            "stats": { "vit": 10 },
+            "progression": {
               "creation": "r9169-rules:standard",
               "levels": [{ "class": "r9169-rules:paladin", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "vit": 10 },
-              "tracks": { "hp": { "current": 4, "max": 10 } },
-              "balances": { "gold": 0 },
-              "equipment": [],
-              "conditions": []
-            }
+              "experience": 0
+            },
+            "belongings": { "balances": { "gold": 0 } }
           },
           {
             "type": "area",
@@ -1870,21 +1838,18 @@ public sealed class AdvancementHooksAndCurvesTests
             "starting_party": ["brute_hero"]
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "brute_hero",
-            "character": {
-              "id": "brute_hero",
-              "name": "Brute",
-              "race": "r9169-rules:human",
+            "name": "Brute",
+            "race": "r9169-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "vit": 10 },
+            "progression": {
               "creation": "r9169-rules:standard",
               "levels": [{ "class": "r9169-rules:brute", "gain": 10 }],
-              "experience": 150,
-              "attributes": { "vit": 10 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
-              "balances": { "gold": 0 },
-              "equipment": [],
-              "conditions": []
-            }
+              "experience": 150
+            },
+            "belongings": { "balances": { "gold": 0 } }
           },
           {
             "type": "area",

@@ -406,7 +406,7 @@ internal static class SchemaCommand
             currency = def.Json.GetProperty("currency").GetString()!,
         }).ToList();
         var spells = rules.OfType(DefinitionTypes.Spell).Select(def => new { id = def.QualifiedId, name = def.Name }).ToList();
-        var monsters = rules.OfType(DefinitionTypes.Monster).Select(def => new { id = def.QualifiedId, name = def.Name, xp = def.Json.GetProperty("xp").GetInt32() }).ToList();
+        var characters = rules.OfType(DefinitionTypes.Character).Select(def => new { id = def.QualifiedId, name = def.Name, xp = def.TryGet("combat.xp", out System.Text.Json.JsonElement xp) ? xp.GetInt32() : 0 }).ToList();
         var resting = rules.OfType(RestDomain.Policy).Select(def => new { id = def.QualifiedId, unit = def.Json.GetProperty("unit").GetString()! }).ToList();
         var assets = rules.OfType(DefinitionTypes.Asset).Select(def => new
         {
@@ -535,7 +535,7 @@ internal static class SchemaCommand
                 actions,
                 items,
                 spells,
-                monsters,
+                characters,
                 resting,
                 assets,
                 skins,
@@ -555,7 +555,7 @@ internal static class SchemaCommand
                 scriptPrimitives = scopedPrimitives,
                 authoringTips = new[]
                 {
-                    "Group related definitions into JSON arrays in a single .json file (e.g. events.json, monsters.json).",
+                    "Group related definitions into JSON arrays in a single .json file (e.g. events.json, characters.json).",
                     "Use \"extends\": \"<id>\" or \"<module>:<id>\" to derive variants without copying unchanged fields.",
                     "Use \"type\": \"patch\" in an extension or campaign module to override fields on a required module's definition.",
                 },
@@ -572,7 +572,7 @@ internal static class SchemaCommand
         if (campaign is not null)
         {
             string partyMode = campaign.Json.TryGetProperty("starting_party", out JsonElement sp)
-                ? $"fixed starting_party ({sp.GetArrayLength()} NPCs)"
+                ? $"fixed starting_party ({sp.GetArrayLength()} characters)"
                 : campaign.Json.TryGetProperty("party", out _) ? $"custom party ({PartyDomain.SizeOf(campaign).Min}..{PartyDomain.SizeOf(campaign).Max})"
                 : "no party";
             output.Line($"  party mode:          {partyMode}");
@@ -589,7 +589,7 @@ internal static class SchemaCommand
         WriteIdList(output, "actions", actions.Select(a => a.parameters.Count == 0 ? $"{a.id} [{a.target}]" : $"{a.id} [{a.target}; params: {string.Join(", ", a.parameters)}]"));
         WriteIdList(output, "items", items.Select(i => $"{i.id} ({i.kind}, {i.cost} {i.currency})"));
         WriteIdList(output, "spells", spells.Select(s => s.id));
-        WriteIdList(output, "monsters", monsters.Select(m => $"{m.id} ({m.xp} xp)"));
+        WriteIdList(output, "characters", characters.Select(m => $"{m.id} ({m.xp} xp)"));
         WriteIdList(output, "resting", resting.Select(r => $"{r.id} ({r.unit})"));
         WriteIdList(output, "assets", assets.Select(a => $"{a.id} [{a.media}: {string.Join("/", a.slots)}]"));
         WriteIdList(output, "skins", skins.Select(s => s.id));
@@ -663,7 +663,7 @@ internal static class SchemaCommand
 
             if (use.Party)
             {
-                allowed.Add("npc");
+                allowed.Add("character");
             }
 
             if (use.Tactics)
@@ -707,7 +707,7 @@ internal static class SchemaCommand
             {
                 allowed.Add("combat");
                 allowed.Add("action");
-                allowed.Add("monster");
+                allowed.Add("character");
             }
         }
 

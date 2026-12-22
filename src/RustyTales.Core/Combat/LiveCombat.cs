@@ -485,14 +485,14 @@ public sealed record CombatantObservation(
     int Group = 0,
     int Row = 1,
     bool Identified = true,
-    string? MonsterId = null,
+    string? DefinitionId = null,
     bool Summoned = false,
     IReadOnlyList<string>? Conditions = null,
     int Depth = 0,
     (int X, int Y)? Board = null,
     IReadOnlyDictionary<string, decimal>? LocationDefense = null,
     int? OriginalSide = null,
-    string? TransformedMonsterId = null);
+    string? FormId = null);
 
 /// <summary>A command submitted to the one live combat owner.</summary>
 public abstract record CombatCommand

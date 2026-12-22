@@ -53,7 +53,7 @@ public sealed class TacticsAndRenderingTests
                 "initiative_each": "combat",
                 "defeated": "self.hp <= 0"
               },
-              { "type": "monster", "id": "bug", "name": "Bug", "xp": 10, "stats": { "str": 10 }, "tracks": { "hp": 10 }, "actions": [{ "action": "hit" }] }
+              { "type": "character", "id": "bug", "name": "Bug", "vitals": { "tracks": { "hp": 10 } }, "stats": { "str": 10 }, "combat": { "xp": 10, "actions": [{ "action": "hit" }] } }
             ]
             """);
 
@@ -78,36 +78,20 @@ public sealed class TacticsAndRenderingTests
         scratch.Write("tr-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "roderick",
-                "character": {
-                  "name": "Roderick",
-                  "creation": "tr-rules:std",
-                  "levels": [{ "class": "tr-rules:knight", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "str": 14 },
-                  "tracks": { "hp": { "current": 30, "max": 30 }, "sp": { "current": 0, "max": 0 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Roderick",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 }, "sp": { "current": 0, "max": 0 } } },
+                "stats": { "str": 14 },
+                "progression": { "creation": "tr-rules:std", "levels": [{ "class": "tr-rules:knight", "gain": 30 }], "experience": 0 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "zoltan",
-                "character": {
-                  "name": "Zoltan",
-                  "creation": "tr-rules:std",
-                  "levels": [{ "class": "tr-rules:mage", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 }, "sp": { "current": 15, "max": 15 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Zoltan",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 }, "sp": { "current": 15, "max": 15 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "tr-rules:std", "levels": [{ "class": "tr-rules:mage", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "timed_action",
@@ -160,7 +144,7 @@ public sealed class TacticsAndRenderingTests
                 "bodies": [
                   { "id": "party", "body": "party_body", "party": true },
                   { "id": "town_guard", "body": "guard_body", "at": [2, 0] },
-                  { "id": "bug_1", "body": "bug_body", "at": [3, 0], "members": [{ "id": "m1", "monster": "tr-rules:bug" }] }
+                  { "id": "bug_1", "body": "bug_body", "at": [3, 0], "members": [{ "id": "m1", "character": "tr-rules:bug" }] }
                 ]
               },
               {
@@ -245,7 +229,7 @@ public sealed class TacticsAndRenderingTests
                 "initiative_each": "combat",
                 "defeated": "self.hp <= 0"
               },
-              { "type": "monster", "id": "hound", "name": "Hound", "xp": 10, "stats": { "str": 10 }, "tracks": { "hp": 10 }, "actions": [{ "action": "hit" }] }
+              { "type": "character", "id": "hound", "name": "Hound", "vitals": { "tracks": { "hp": 10 } }, "stats": { "str": 10 }, "combat": { "xp": 10, "actions": [{ "action": "hit" }] } }
             ]
             """);
 
@@ -270,20 +254,12 @@ public sealed class TacticsAndRenderingTests
         scratch.Write("lr-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "scout",
-                "character": {
-                  "name": "Scout",
-                  "creation": "lr-rules:std",
-                  "levels": [{ "class": "lr-rules:hero", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "str": 14 },
-                  "tracks": { "hp": { "current": 10, "max": 30 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Scout",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 30 } } },
+                "stats": { "str": 14 },
+                "progression": { "creation": "lr-rules:std", "levels": [{ "class": "lr-rules:hero", "gain": 30 }], "experience": 0 }
               },
               {
                 "type": "tactical_behavior",
@@ -338,7 +314,7 @@ public sealed class TacticsAndRenderingTests
                 "area": "lane",
                 "bodies": [
                   { "id": "party", "body": "party_body", "party": true },
-                  { "id": "hound", "body": "hound_body", "at": [5, 0], "behavior": "leashed_hound", "members": [{ "id": "m1", "monster": "lr-rules:hound" }] }
+                  { "id": "hound", "body": "hound_body", "at": [5, 0], "behavior": "leashed_hound", "members": [{ "id": "m1", "character": "lr-rules:hound" }] }
                 ]
               },
               {
@@ -495,20 +471,12 @@ public sealed class TacticsAndRenderingTests
         scratch.Write("mat-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hiker",
-                "character": {
-                  "name": "Hiker",
-                  "creation": "mat-rules:std",
-                  "levels": [{ "class": "mat-rules:hero", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Hiker",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "mat-rules:std", "levels": [{ "class": "mat-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",

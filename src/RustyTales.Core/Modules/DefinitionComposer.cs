@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
 using RustyTales.Sdk;
 
@@ -240,20 +241,20 @@ internal static class DefinitionComposer
         target.EnsureMutable();
         FieldOrigin patchOrigin = new(patch.Module, patch.File, patch.RootPath, "$.set", AttributeErrorsToOrigin: true);
         List<string> fields = [];
-        foreach (JsonProperty property in patch.Json.GetProperty("set").EnumerateObject())
+        JsonObject set = JsonNode.Parse(patch.Json.GetProperty("set").GetRawText())!.AsObject();
+        foreach ((string field, JsonNode? value) in FieldsOf(set, target.Raw.Type))
         {
-            fields.Add(property.Name);
-            if (property.Value.ValueKind == JsonValueKind.Null)
+            fields.Add(field);
+            if (value is null)
             {
-                target.Json!.Remove(property.Name);
-                target.Origins!.Remove(property.Name);
-                target.Removed![property.Name] = patchOrigin;
+                Remove(target.Json!, target.Origins!, field);
+                target.Removed![field] = patchOrigin;
             }
             else
             {
-                target.Json![property.Name] = JsonNode.Parse(property.Value.GetRawText());
-                target.Origins![property.Name] = patchOrigin;
-                target.Removed!.Remove(property.Name);
+                Set(target.Json!, target.Raw.Type, field, value);
+                target.Origins![field] = patchOrigin;
+                target.Removed!.Remove(field);
             }
         }
 
@@ -391,14 +392,14 @@ internal static class DefinitionComposer
         }
 
         JsonObject parentObject = parent.Json ?? JsonNode.Parse(parent.Raw.Json.GetRawText())!.AsObject();
-        foreach (KeyValuePair<string, JsonNode?> property in parentObject)
+        foreach (KeyValuePair<string, JsonNode?> property in FieldsOf(parentObject, child.Raw.Type))
         {
             if (property.Key is "type" or "id" or "extends")
             {
                 continue;
             }
 
-            merged[property.Key] = property.Value?.DeepClone();
+            Set(merged, child.Raw.Type, property.Key, property.Value);
             FieldOrigin inheritedOrigin = parent.Origins is not null && parent.Origins.TryGetValue(property.Key, out FieldOrigin? parentOrigin)
                 ? parentOrigin with { AttributeErrorsToOrigin = false }
                 : parentDefaultOrigin;
@@ -406,7 +407,7 @@ internal static class DefinitionComposer
         }
 
         JsonObject childObject = child.Json ?? JsonNode.Parse(child.Raw.Json.GetRawText())!.AsObject();
-        foreach (KeyValuePair<string, JsonNode?> property in childObject)
+        foreach (KeyValuePair<string, JsonNode?> property in FieldsOf(childObject, child.Raw.Type))
         {
             if (property.Key is "type" or "id" or "extends")
             {
@@ -418,13 +419,12 @@ internal static class DefinitionComposer
                 : childOrigin;
             if (property.Value is null || property.Value.GetValueKind() == JsonValueKind.Null)
             {
-                merged.Remove(property.Key);
-                origins.Remove(property.Key);
+                Remove(merged, origins, property.Key);
                 removed[property.Key] = ownOrigin;
             }
             else
             {
-                merged[property.Key] = property.Value.DeepClone();
+                Set(merged, child.Raw.Type, property.Key, property.Value);
                 origins[property.Key] = ownOrigin;
             }
         }
@@ -433,8 +433,7 @@ internal static class DefinitionComposer
         {
             foreach ((string key, FieldOrigin remover) in child.Removed)
             {
-                merged.Remove(key);
-                origins.Remove(key);
+                Remove(merged, origins, key);
                 removed[key] = remover;
             }
         }
@@ -442,6 +441,66 @@ internal static class DefinitionComposer
         child.Json = merged;
         child.Origins = origins;
         child.Removed = removed;
+    }
+
+    /// <summary>A definition's fields by path, with each field of a block (<see cref="DefinitionType.Blocks"/>) on its own as <c>block.field</c>.</summary>
+    private static IEnumerable<KeyValuePair<string, JsonNode?>> FieldsOf(JsonObject json, DefinitionType type, string within = "")
+    {
+        foreach (KeyValuePair<string, JsonNode?> property in json)
+        {
+            string path = within + property.Key;
+            if (type.Blocks.Contains(path) && property.Value is JsonObject { Count: > 0 } block)
+            {
+                foreach (KeyValuePair<string, JsonNode?> inner in FieldsOf(block, type, $"{path}."))
+                {
+                    yield return inner;
+                }
+            }
+            else
+            {
+                yield return KeyValuePair.Create(path, property.Value);
+            }
+        }
+    }
+
+    private static void Set(JsonObject json, DefinitionType type, string path, JsonNode? value)
+    {
+        string[] names = path.Split('.');
+        JsonObject into = json;
+        foreach (string block in names[..^1])
+        {
+            if (into[block] is not JsonObject inner)
+            {
+                inner = [];
+                into[block] = inner;
+            }
+
+            into = inner;
+        }
+
+        // An empty block adds nothing to one that is already there.
+        if (type.Blocks.Contains(path) && value is JsonObject { Count: 0 } && into[names[^1]] is JsonObject)
+        {
+            return;
+        }
+
+        into[names[^1]] = value?.DeepClone();
+    }
+
+    private static void Remove(JsonObject json, Dictionary<string, FieldOrigin> origins, string path)
+    {
+        string[] names = path.Split('.');
+        JsonObject? from = json;
+        foreach (string block in names[..^1])
+        {
+            from = from?[block] as JsonObject;
+        }
+
+        from?.Remove(names[^1]);
+        foreach (string gone in origins.Keys.Where(key => key == path || key.StartsWith($"{path}.", StringComparison.Ordinal)).ToList())
+        {
+            origins.Remove(gone);
+        }
     }
 
     private static string Label(Draft draft) =>
@@ -480,7 +539,7 @@ internal static class DefinitionComposer
             Origins = [];
             Removed = [];
             FieldOrigin ownOrigin = new(Raw.Module, Raw.File, Raw.RootPath);
-            foreach (KeyValuePair<string, JsonNode?> property in Json)
+            foreach (KeyValuePair<string, JsonNode?> property in FieldsOf(Json, Raw.Type))
             {
                 Origins[property.Key] = ownOrigin;
             }

@@ -157,20 +157,13 @@ public sealed class ContinuousFpsAndVoxelPolishTests
                 "icon": "{{artId}}:wand_icon"
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
-                  "creation": "{{rulesId}}:std",
-                  "levels": [{ "class": "{{rulesId}}:delver", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 30, "max": 30 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": ["{{rulesId}}:ruby_wand"],
-                  "conditions": []
-                }
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "{{rulesId}}:std", "levels": [{ "class": "{{rulesId}}:delver", "gain": 30 }], "experience": 0 },
+                "belongings": { "pack": ["{{rulesId}}:ruby_wand"] }
               },
               {
                 "type": "area",
@@ -567,36 +560,20 @@ public sealed class ContinuousFpsAndVoxelPolishTests
         scratch.Write("ft-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "leader",
-                "character": {
-                  "name": "Sarge",
-                  "creation": "ft-rules:std",
-                  "levels": [{ "class": "ft-rules:marine", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 30, "max": 30 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Sarge",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "ft-rules:std", "levels": [{ "class": "ft-rules:marine", "gain": 30 }], "experience": 0 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "wingman_npc",
-                "character": {
-                  "name": "Wingman",
-                  "creation": "ft-rules:std",
-                  "levels": [{ "class": "ft-rules:marine", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 30, "max": 30 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Wingman",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "ft-rules:std", "levels": [{ "class": "ft-rules:marine", "gain": 30 }], "experience": 0 }
               },
               {
                 "type": "area",

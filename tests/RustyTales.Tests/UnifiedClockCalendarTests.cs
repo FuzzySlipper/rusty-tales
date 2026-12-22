@@ -100,20 +100,17 @@ public sealed class UnifiedClockCalendarTests
                 ]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "roland",
-                "character": {
-                  "name": "Roland",
+                "name": "Roland",
+                "vitals": { "tracks": { "hp": { "current": 24, "max": 24 } } },
+                "stats": { "str": 14 },
+                "progression": {
                   "creation": "enroth-rules:standard",
                   "levels": [ { "class": "enroth-rules:knight", "gain": 10 } ],
-                  "experience": 0,
-                  "attributes": { "str": 14 },
-                  "tracks": { "hp": { "current": 24, "max": 24 } },
-                  "balances": { "gold": 500 },
-                  "equipment": [],
-                  "pack": [ { "item": "enroth-rules:potion" } ],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 500 }, "pack": [ { "item": "enroth-rules:potion" } ] }
               },
               {
                 "type": "area",

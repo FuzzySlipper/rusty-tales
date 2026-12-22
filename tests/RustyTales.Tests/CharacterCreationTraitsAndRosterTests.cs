@@ -251,23 +251,19 @@ public sealed class CharacterCreationTraitsAndRosterTests
                 "entries": { "start": { "at": [0, 0], "facing": "north" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "starter",
-                "character": {
-                  "id": "starter",
-                  "name": "Starter",
-                  "race": "cc-rules:northfolk",
+                "name": "Starter",
+                "race": "cc-rules:northfolk",
+                "traits": { "gender": "female" },
+                "vitals": { "tracks": { "hp": { "current": 28, "max": 28 } } },
+                "stats": { "str": 10, "pie": 10, "int": 10 },
+                "progression": {
                   "creation": "cc-rules:w7_creation",
-                  "traits": { "gender": "female" },
                   "levels": [ { "class": "cc-rules:fighter", "gain": 28 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10, "pie": 10, "int": 10 },
-                  "tracks": { "hp": { "current": 28, "max": 28 } },
-                  "balances": { "gp": 40 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 40 } }
               },
               {
                 "type": "campaign",
@@ -1999,7 +1995,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
         File.WriteAllText(Path.Combine(campDir, "defs.json"), """
             [
               { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
-              { "type": "npc", "id": "lead", "character": { "name": "Lead", "creation": "pool-rules:standard", "levels": [{ "class": "pool-rules:mage", "gain": 6 }], "attributes": { "pie": 12, "vit": 10 }, "tracks": { "hp": { "current": 6, "max": 6 }, "stamina": { "current": 20 } } } },
+              { "type": "character", "id": "lead", "name": "Lead", "vitals": { "tracks": { "hp": { "current": 6, "max": 6 }, "stamina": { "current": 20 } } }, "stats": { "pie": 12, "vit": 10 }, "progression": { "creation": "pool-rules:standard", "levels": [{ "class": "pool-rules:mage", "gain": 6 }] } },
               { "type": "campaign", "id": "main", "name": "Pool Camp", "start": { "area": "hall", "entry": "start" }, "party": { "min": 1, "max": 6 }, "starting_party": ["lead"] }
             ]
             """);

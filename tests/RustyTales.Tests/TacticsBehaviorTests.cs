@@ -245,7 +245,7 @@ public sealed class TacticsBehaviorTests
           { "type": "class", "id": "rifleman", "name": "Rifleman", "levels": [{ "xp": 0, "hp": "10" }] },
           { "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" },
           { "type": "combat", "id": "skirmish", "name": "Skirmish", "round_seconds": 6, "track": "hp", "budget": [{ "id": "action", "per_turn": 1 }], "initiative": "1d6", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "defeated": "self.hp <= 0" },
-          { "type": "monster", "id": "guard", "name": "Guard", "tracks": { "hp": "10" }, "actions": [], "xp": 10 },
+          { "type": "character", "id": "guard", "name": "Guard", "vitals": { "tracks": { "hp": "10" } }, "combat": { "xp": 10 } },
           {
             "type": "timed_action",
             "id": "whisper",
@@ -329,19 +329,12 @@ public sealed class TacticsBehaviorTests
         scratch.Write("noise-camp/defs.json", """
         [
           {
-            "type": "npc",
+            "type": "character",
             "id": "ada",
-            "character": {
-              "name": "Ada",
-              "creation": "noise-rules:c",
-              "levels": [{ "class": "noise-rules:rifleman", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 12 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
-              "balances": {},
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Ada",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 12 },
+            "progression": { "creation": "noise-rules:c", "levels": [{ "class": "noise-rules:rifleman", "gain": 10 }], "experience": 0 }
           },
           {
             "type": "area",
@@ -361,7 +354,7 @@ public sealed class TacticsBehaviorTests
             "area": "hall",
             "bodies": [
               { "id": "party", "body": "noise-rules:squad", "party": true },
-              { "id": "patrol", "body": "noise-rules:sentry", "name": "Hall Sentry", "at": [7, 0], "facing": "east", "route": [[7, 0], [8, 0]], "behavior": "noise-rules:corridor_patrol", "members": [{ "id": "g1", "monster": "noise-rules:guard", "name": "Guard" }] }
+              { "id": "patrol", "body": "noise-rules:sentry", "name": "Hall Sentry", "at": [7, 0], "facing": "east", "route": [[7, 0], [8, 0]], "behavior": "noise-rules:corridor_patrol", "members": [{ "id": "g1", "character": "noise-rules:guard", "name": "Guard" }] }
             ]
           },
           {

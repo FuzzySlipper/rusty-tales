@@ -26,8 +26,8 @@ public sealed class LiveCombatInterruptTests
         string root = InterruptRuleset(modules);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         WithDice(dice =>
         {
@@ -78,8 +78,8 @@ public sealed class LiveCombatInterruptTests
         string root = InterruptRuleset(modules);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         WithDice(dice =>
         {
@@ -144,8 +144,8 @@ public sealed class LiveCombatInterruptTests
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         WithDice(dice =>
         {
@@ -193,8 +193,8 @@ public sealed class LiveCombatInterruptTests
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         WithDice(dice =>
         {
@@ -236,8 +236,8 @@ public sealed class LiveCombatInterruptTests
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         WithDice(dice =>
         {
@@ -298,8 +298,8 @@ public sealed class LiveCombatInterruptTests
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         WithDice(dice =>
         {
@@ -362,8 +362,8 @@ public sealed class LiveCombatInterruptTests
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         WithDice(dice =>
         {
@@ -417,13 +417,19 @@ public sealed class LiveCombatInterruptTests
               "use": { "action": "counter" } }
             """);
         modules.Write("rules/attacker.json", """
-            { "type": "monster", "id": "attacker", "name": "Attacker", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "15" }, "actions": [ { "action": "strike" } ], "reactions": [ "counter_reaction" ], "xp": 0 }
+            { "type": "character", "id": "attacker", "name": "Attacker",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15" },
+              "combat": {
+                "acts_as": { "class": "warrior", "level": 1 },
+                "actions": [ { "action": "strike" } ],
+                "reactions": [ "counter_reaction" ]
+              } }
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         WithDice(dice =>
         {
@@ -486,13 +492,19 @@ public sealed class LiveCombatInterruptTests
               "use": { "action": "counter" } }
             """);
         modules.Write("rules/attacker.json", """
-            { "type": "monster", "id": "attacker", "name": "Attacker", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "15" }, "actions": [ { "action": "strike" } ], "reactions": [ "counter_reaction" ], "xp": 0 }
+            { "type": "character", "id": "attacker", "name": "Attacker",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15" },
+              "combat": {
+                "acts_as": { "class": "warrior", "level": 1 },
+                "actions": [ { "action": "strike" } ],
+                "reactions": [ "counter_reaction" ]
+              } }
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         WithDice(dice =>
         {
@@ -550,8 +562,10 @@ public sealed class LiveCombatInterruptTests
               "use": { "action": "guard" } }
             """);
         modules.Write("rules/quiet_guard.json", """
-            { "type": "monster", "id": "quiet_guard", "name": "Quiet guard", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "5" }, "actions": [], "xp": 0 }
+            { "type": "character", "id": "quiet_guard", "name": "Quiet guard",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "5" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 } } }
             """);
         modules.Write("rules/counter.json", """
             { "type": "action", "id": "counter", "name": "Counter", "cost": { "reaction": 0 }, "target": "enemy",
@@ -562,14 +576,20 @@ public sealed class LiveCombatInterruptTests
               "use": { "action": "counter" } }
             """);
         modules.Write("rules/attacker.json", """
-            { "type": "monster", "id": "attacker", "name": "Attacker", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "15" }, "actions": [ { "action": "strike" } ], "reactions": [ "counter_reaction" ], "xp": 0 }
+            { "type": "character", "id": "attacker", "name": "Attacker",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15" },
+              "combat": {
+                "acts_as": { "class": "warrior", "level": 1 },
+                "actions": [ { "action": "strike" } ],
+                "reactions": [ "counter_reaction" ]
+              } }
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
-        Definition quietGuardDefinition = rules.Find(DefinitionTypes.Monster, "quiet_guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
+        Definition quietGuardDefinition = rules.Find(DefinitionTypes.Character, "quiet_guard", out _)!;
 
         WithDice(dice =>
         {
@@ -634,8 +654,8 @@ public sealed class LiveCombatInterruptTests
         string root = InterruptRuleset(modules);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         WithDice(dice =>
         {
@@ -687,8 +707,8 @@ public sealed class LiveCombatInterruptTests
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "elective", out _)!;
-        Definition attackerDefinition = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guardDefinition = rules.Find(DefinitionTypes.Monster, "guard", out _)!;
+        Definition attackerDefinition = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guardDefinition = rules.Find(DefinitionTypes.Character, "guard", out _)!;
 
         WithDice(dice =>
         {
@@ -739,8 +759,8 @@ public sealed class LiveCombatInterruptTests
         string root = MovementInterruptRuleset(modules);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "movement_duel", out _)!;
-        Definition moverDefinition = rules.Find(DefinitionTypes.Monster, "mover", out _)!;
-        Definition watcherDefinition = rules.Find(DefinitionTypes.Monster, "watcher", out _)!;
+        Definition moverDefinition = rules.Find(DefinitionTypes.Character, "mover", out _)!;
+        Definition watcherDefinition = rules.Find(DefinitionTypes.Character, "watcher", out _)!;
 
         WithDice(dice =>
         {
@@ -813,12 +833,16 @@ public sealed class LiveCombatInterruptTests
               "use": { "action": "guard" } }
             """);
         modules.Write("rules/attacker.json", """
-            { "type": "monster", "id": "attacker", "name": "Attacker", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "15" }, "actions": [ { "action": "strike" } ], "xp": 0 }
+            { "type": "character", "id": "attacker", "name": "Attacker",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "actions": [ { "action": "strike" } ] } }
             """);
         modules.Write("rules/guard_monster.json", """
-            { "type": "monster", "id": "guard", "name": "Guard", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "5" }, "actions": [], "reactions": [ "guard_reaction" ], "xp": 0 }
+            { "type": "character", "id": "guard", "name": "Guard",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "5" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "reactions": [ "guard_reaction" ] } }
             """);
         return root;
     }
@@ -846,12 +870,16 @@ public sealed class LiveCombatInterruptTests
               "use": { "action": "parting" } }
             """);
         modules.Write("rules/mover.json", """
-            { "type": "monster", "id": "mover", "name": "Mover", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "15", "movement": "3" }, "actions": [ { "action": "advance" } ], "xp": 0 }
+            { "type": "character", "id": "mover", "name": "Mover",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15", "movement": "3" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "actions": [ { "action": "advance" } ] } }
             """);
         modules.Write("rules/watcher.json", """
-            { "type": "monster", "id": "watcher", "name": "Watcher", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "5", "movement": "3" }, "actions": [], "reactions": [ "parting_reaction" ], "xp": 0 }
+            { "type": "character", "id": "watcher", "name": "Watcher",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "5", "movement": "3" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "reactions": [ "parting_reaction" ] } }
             """);
         return root;
     }
@@ -881,14 +909,19 @@ public sealed class LiveCombatInterruptTests
               "use": { "action": "counter" } }
             """);
         modules.Write("rules/mover.json", """
-            { "type": "monster", "id": "mover", "name": "Mover", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "15", "movement": "3" },
-              "actions": [ { "action": "advance" } ], "reactions": [ "counter_reaction" ], "xp": 0 }
+            { "type": "character", "id": "mover", "name": "Mover",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15", "movement": "3" },
+              "combat": {
+                "acts_as": { "class": "warrior", "level": 1 },
+                "actions": [ { "action": "advance" } ],
+                "reactions": [ "counter_reaction" ]
+              } }
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "movement_duel", out _)!;
-        Definition moverDefinition = rules.Find(DefinitionTypes.Monster, "mover", out _)!;
-        Definition watcherDefinition = rules.Find(DefinitionTypes.Monster, "watcher", out _)!;
+        Definition moverDefinition = rules.Find(DefinitionTypes.Character, "mover", out _)!;
+        Definition watcherDefinition = rules.Find(DefinitionTypes.Character, "watcher", out _)!;
 
         WithDice(dice =>
         {

@@ -81,9 +81,9 @@ internal sealed class ScriptCharacters : ICharacterDirectory
 
     public static DefinitionType CreateCharacter { get; } = new(
         "create_character",
-        "Creates a character from an npc definition. Its ID is the one character_id(definition, key) gives, so it is known in advance; a key can be used once per definition. It starts in no party and on no map, with this module's data already attached. An ID that was ever used is refused.",
+        "Creates a character from a character definition. Its ID is the one character_id(definition, key) gives, so it is known in advance; a key can be used once per definition. It starts in no party and on no map, with this module's data already attached. An ID that was ever used is refused.",
         [
-            new("definition", new ReferenceKind("npc"), true, "The definition to create it from."),
+            new("definition", new ReferenceKind("character"), true, "The definition to create it from."),
             new("key", new TextKind(), true, "What tells it from others made from the same definition: lowercase letters, digits, underscores and hyphens, starting with a letter."),
             new("data", new CharacterDataKind(), false, "This module's data to attach, by name, as set_character_data takes it. Every value is checked before anyone is created."),
             new("behaviors", BehaviorAttachmentKinds.List, false, "Module behaviors attached to it, whose owners include \"character\": [{ \"id\": \"<module>:<behavior>\", \"config\": { ... } }]. Their start handlers run at once."),
@@ -160,7 +160,7 @@ internal sealed class ScriptCharacters : ICharacterDirectory
         domain.Fact("character_created", "A script created a character: its ID, name and definition.");
     }
 
-    public string DefinitionType => DefinitionTypes.Npc.Name;
+    public string DefinitionType => DefinitionTypes.Character.Name;
 
     public IReadOnlyList<CharacterField> Fields { get; } =
     [
@@ -284,7 +284,7 @@ internal sealed class ScriptCharacters : ICharacterDirectory
         ("facing", TextOrNull(facing)));
 
     private static Definition DefinitionNamed(CampaignContext campaign, string id, string call) =>
-        campaign.Rules.Find(DefinitionTypes.Npc, id, out string? problem) ?? throw new ScriptValueException($"{call}: {problem}");
+        campaign.Rules.Find(DefinitionTypes.Character, id, out string? problem) ?? throw new ScriptValueException($"{call}: {problem}");
 
     private static BehaviorOwnerView? OwnerView(DomainContext context, string id)
     {
@@ -339,14 +339,14 @@ internal sealed class ScriptCharacters : ICharacterDirectory
             throw new ScriptValueException($"create_character: {string.Join(" ", problems)}");
         }
 
-        Character character = campaign.Rules.Npcs[definition].Copy();
-        character.Perception = null;
+        Character character = campaign.Rules.Prototypes[definition].Copy();
         CharacterSource source = new(definition.QualifiedId, KeyedBy: module, Key: json.GetProperty("key").GetString());
         if (!campaign.Campaign.Characters.AllCharacters.AddNamed(character, source, out string problem))
         {
             throw new ScriptRefusedException(problem);
         }
 
+        CharacterMaker.Finish(campaign.Rules, character, campaign.Campaign.Seed);
         ScriptState state = context.State.Get(ScriptsSection.Instance);
         foreach ((string name, JsonElement value) in data)
         {

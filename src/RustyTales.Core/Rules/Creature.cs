@@ -15,7 +15,7 @@ public sealed class TrackValue
 
 /// <summary>
 /// A creature expressions can read: a character (classes, race, level and
-/// attributes) or a monster, plus any conditions and equipment it has.
+/// attributes) or a character definition, plus any conditions and equipment it has.
 /// </summary>
 public sealed class Creature
 {
@@ -38,14 +38,14 @@ public sealed class Creature
     /// <summary>Stable character identity when this creature represents a <see cref="Characters.Character"/> (readable as <c>self.id</c>).</summary>
     public string? CharacterId { get; set; }
 
-    /// <summary>What expressions read as class: a character's first class, or a monster's.</summary>
+    /// <summary>What expressions read as class: its first class, or the one it acts as.</summary>
     public Definition? Class { get; set; }
 
     public Definition? Race { get; set; }
 
-    public Definition? Monster { get; set; }
+    public Definition? Template { get; set; }
 
-    /// <summary>What expressions read as level: a character's total over its classes, or a monster's.</summary>
+    /// <summary>What expressions read as level: its total over its classes, or the one it acts at.</summary>
     public int? Level { get; set; }
 
     /// <summary>The creature's level in each of its classes, in the order taken; each class's modifiers apply at that level.</summary>
@@ -72,7 +72,7 @@ public sealed class Creature
     /// <summary>Character age in years (0 when unset); read as self.age / target.age.</summary>
     public int Age { get; set; }
 
-    /// <summary>Total weight of unequipped pack items carried by this creature (0 for monsters or empty packs); read as self.pack_weight.</summary>
+    /// <summary>Total weight of unequipped pack items carried by this creature (0 for an empty pack); read as self.pack_weight.</summary>
     public decimal PackWeight { get; set; }
 
     /// <summary>Total weight of equipped items (including container contents) on this creature; read as self.equipped_weight.</summary>
@@ -105,7 +105,7 @@ public sealed class Creature
     /// <summary>
     /// A character's levels as (class, level in that class): each one's
     /// hp_bonus adds to the level track's own maximum, as the creature is now.
-    /// Monsters bring their maximum whole, so they have none.
+    /// Characters bring their maximum whole, so they have none.
     /// </summary>
     public List<(Definition Class, int ClassLevel)> LevelsTaken { get; } = [];
 
@@ -148,7 +148,7 @@ public sealed class Creature
     /// <summary>Equipped item copies; equipped() reads each copy's state.</summary>
     public Characters.ItemList Equipment { get; } = new();
 
-    /// <summary>The monster, race, classes, features, conditions and equipment whose modifiers and tags apply to this creature.</summary>
+    /// <summary>The definition, race, classes, features, conditions and equipment whose modifiers and tags apply to this creature.</summary>
     public IEnumerable<Definition> ModifierSources()
     {
         foreach ((Definition source, _) in ModifierEntries())
@@ -163,9 +163,9 @@ public sealed class Creature
     /// </summary>
     public IEnumerable<(Definition Source, Characters.ItemCopy? Item)> ModifierEntries()
     {
-        if (Monster is not null)
+        if (Template is not null)
         {
-            yield return (Monster, null);
+            yield return (Template, null);
         }
 
         if (Race is not null)
@@ -197,7 +197,7 @@ public sealed class Creature
     /// <summary>General-purpose string tags carried directly on this creature (for example from <see cref="Characters.Character.Tags"/>).</summary>
     public HashSet<string> Tags { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Whether this creature carries <paramref name="tag"/> directly or through its monster, race, classes, features, conditions or equipped items (including <c>wearer_tags</c>).</summary>
+    /// <summary>Whether this creature carries <paramref name="tag"/> directly or through its race, classes, features, conditions or equipped items (including <c>wearer_tags</c>).</summary>
     public bool HasTag(RuleSet rules, string tag)
     {
         if (Tags.Contains(tag))
@@ -207,7 +207,8 @@ public sealed class Creature
 
         foreach (Definition source in ModifierSources())
         {
-            if (rules.HasTag(source, tag))
+            // A character has its definition's tags as its own from when it was made, and may have lost some since.
+            if (source != Template && rules.HasTag(source, tag))
             {
                 return true;
             }
@@ -242,23 +243,9 @@ public sealed class Creature
         return false;
     }
 
-    public void Become(RuleSet rules, Definition monster, int? levelOverride = null)
-    {
-        Monster = monster;
-        Class = monster.Json.TryGetProperty("class", out _) ? rules.Reference(monster, "$.class") : null;
-        Level = levelOverride is int overrideLvl && overrideLvl > 0
-            ? overrideLvl
-            : (monster.Json.TryGetProperty("level", out JsonElement level) ? level.GetInt32() : null);
-        ClassLevels.Clear();
-        if (Class is not null && Level is int classLevel)
-        {
-            ClassLevels[Class] = classLevel;
-        }
-    }
-
     /// <summary>
     /// Reads a creature description:
-    /// <c>{ "monster": "skeleton" }</c>,
+    /// <c>{ "character": "skeleton" }</c>,
     /// <c>{ "class": "fighter", "race": "dwarf", "level": 5, "str": 17, "conditions": [...], "equipment": [...] }</c> or
     /// <c>{ "classes": { "fighter": 3, "thief": 2 }, ... }</c> for several classes.
     /// Any other key is a stat value. Problems are added to <paramref name="errors"/>.
@@ -272,11 +259,11 @@ public sealed class Creature
             return creature;
         }
 
-        if (json.TryGetProperty("monster", out JsonElement monster))
+        if (json.TryGetProperty("character", out JsonElement template))
         {
-            if (Find(rules, DefinitionTypes.Monster, monster, $"{label}.monster", errors) is Definition found)
+            if (Find(rules, DefinitionTypes.Character, template, $"{label}.character", errors) is Definition found)
             {
-                creature.Become(rules, found);
+                rules.Prototypes[found].WriteSheet(creature);
             }
         }
 
@@ -291,7 +278,7 @@ public sealed class Creature
             string at = $"{label}.{property.Name}";
             switch (property.Name)
             {
-                case "monster":
+                case "character":
                     break;
                 case "classes":
                     ReadClasses(rules, property.Value, at, creature, errors);
@@ -423,7 +410,7 @@ public sealed class Creature
         {
             string stats = string.Join(", ", rules.Stats.Keys.Order(StringComparer.Ordinal));
             string tracks = string.Join(", ", rules.Tracks.Keys.SelectMany(id => new[] { id, $"max_{id}" }));
-            errors.Add($"{at}: '{property.Name}' is not a stat, track or creature field. Fields: monster, class, classes, race, level, features, conditions, equipment. Tracks: {tracks}. Stats: {stats}.");
+            errors.Add($"{at}: '{property.Name}' is not a stat, track or creature field. Fields: character, class, classes, race, level, features, conditions, equipment. Tracks: {tracks}. Stats: {stats}.");
         }
         else if (stat.Type != Kernel.Expressions.ExprType.Number)
         {

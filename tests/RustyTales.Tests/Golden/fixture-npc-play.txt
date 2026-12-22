@@ -9,15 +9,15 @@ Saved to a.json.
   seed 1: 1d10: 6 = 6
 [exit 0]
 
-$ tales character npc a.json --module tale --modules . --id exported --out exported.json --json
+$ tales character definition a.json --module tale --modules . --id exported --out exported.json --json
 {
   "ok": true,
-  "npc": "exported",
+  "character": "exported",
   "path": "exported.json"
 }
 [exit 0]
 
-$ tales play --campaign tale --modules . --party a.json --seed 1 --script npc.script
+$ tales play --campaign tale --modules . --party a.json --seed 1 --script guide.script
 seed 1
   The party is in Hall at [0, 0], facing east.
   Company? [1] Recruit  [2] Dismiss

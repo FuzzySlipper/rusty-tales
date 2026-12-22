@@ -264,7 +264,7 @@ public sealed record ReturnedFact(string Who) : CombatFact
 }
 
 /// <summary>A creature summoned reinforcements into the fight (or called and received no answer).</summary>
-public sealed record SummonFact(string Who, string Monster, int Count, IReadOnlyList<string> SpawnedNames) : CombatFact
+public sealed record SummonFact(string Who, string Template, int Count, IReadOnlyList<string> SpawnedNames) : CombatFact
 {
     public override string Kind => "summon";
 
@@ -403,7 +403,7 @@ public sealed record SideSwitchedFact(string Who, int NewSide, int? Rounds, bool
             : $"{Who} switches to side {NewSide}.";
 }
 
-/// <summary>A combatant transformed into another monster definition or reverted to its original form.</summary>
+/// <summary>A combatant transformed into another character definition or reverted to its original form.</summary>
 public sealed record TransformedFact(string Who, string FormName, int? Rounds, bool Reverted) : CombatFact
 {
     public override string Kind => "transformed";

@@ -77,7 +77,7 @@ internal sealed partial class TacticalWorld
     private Character Rolled(string body, MemberPlacement member)
     {
         DiceRoller dice = _context.Dice.Keyed(Campaign.Seed, $"tactics.member:{Area.QualifiedId}:{body}:{member.Id}");
-        return CharacterMaker.Make(_context.Rules, (Definition)member.Monster, member.Name, new Evaluator(_context.Rules, dice));
+        return CharacterMaker.Make(_context.Rules, (Definition)member.Template, member.Name, new Evaluator(_context.Rules, dice));
     }
 
     /// <summary>The area respawns: everyone written here is as they started, though still who they were.</summary>
@@ -512,15 +512,15 @@ internal sealed partial class TacticalWorld
         }
         if (!TryDropCorpse(body, placement))
         {
-            List<Definition> monsters = placement.Members.Select(member => (Definition)member.Monster).ToList();
+            List<Definition> templates = placement.Members.Select(member => (Definition)member.Template).ToList();
             if (IsContinuous && placement.DropPickups && WorldInteractionDomain.Find(Campaign.Domains) is WorldInteractionState wiState)
             {
                 if (partyInArea)
                 {
-                    _context.Runner.PayTacticalXp(monsters, _context.Dice, _context.FactSink);
+                    _context.Runner.PayTacticalXp(templates, _context.Dice, _context.FactSink);
                 }
 
-                (Dictionary<string, decimal> coins, List<string> items) = _context.Runner.RollTacticalCorpseLoot(monsters, _context.Dice);
+                (Dictionary<string, decimal> coins, List<string> items) = _context.Runner.RollTacticalCorpseLoot(templates, _context.Dice);
                 if (partyInArea && coins.Count > 0)
                 {
                     _context.Runner.DeliverCorpseLoot(coins, [], _context.FactSink);
@@ -549,7 +549,7 @@ internal sealed partial class TacticalWorld
             }
             else if (partyInArea)
             {
-                _context.PaySpoils(monsters);
+                _context.PaySpoils(templates);
             }
         }
         if (partyInArea && placement.OnDefeat is IDefinition onDefeat)
@@ -575,7 +575,7 @@ internal sealed partial class TacticalWorld
             Area.QualifiedId,
             body.Id,
             placement.Faction,
-            placement.Members.Select(member => member.Monster.QualifiedId).ToList(),
+            placement.Members.Select(member => member.Template.QualifiedId).ToList(),
             NowMs,
             defeatedPos.X,
             defeatedPos.Y,

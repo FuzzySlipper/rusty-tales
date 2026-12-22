@@ -828,7 +828,7 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
     ).filter((c: any) => c && c.in_sight !== false && !(c.kind === "door" && c.opened === true));
     if (wiCandidates.length > 0) {
       const wiParts = wiCandidates.slice(0, 6).map((c: any) => {
-        const defaultVerb = c.kind === "door" ? "open" : c.kind === "npc" ? "talk" : c.kind === "corpse" ? "search" : "use";
+        const defaultVerb = c.kind === "door" ? "open" : c.kind === "character" ? "talk" : c.kind === "corpse" ? "search" : "use";
         const verbs = Array.isArray(c.verbs) ? c.verbs.join("/") : (c.verb || defaultVerb);
         const dStr = typeof c.distance === "number" ? ` d=${c.distance.toFixed(1)}u` : "";
         const reachTag = c.in_reach === true ? " in-reach" : "";
@@ -4062,7 +4062,7 @@ export function buildPorterPlayCandidates(
     : []
   ).filter((c: any) => c && c.id && c.in_reach !== false && c.in_sight !== false && !(c.kind === "door" && c.opened === true));
   for (const c of wiCandidates.slice(0, 3)) {
-    const defaultVerb = c.kind === "door" ? "open" : c.kind === "npc" ? "talk" : c.kind === "corpse" ? "search" : "use";
+    const defaultVerb = c.kind === "door" ? "open" : c.kind === "character" ? "talk" : c.kind === "corpse" ? "search" : "use";
     const verbs: string[] = Array.isArray(c.verbs)
       ? c.verbs.map((v: any) => String(v).toLowerCase()).filter((v: string) => v && v !== "look")
       : (typeof c.verb === "string" && c.verb.toLowerCase() !== "look" ? [c.verb.toLowerCase()] : [defaultVerb]);

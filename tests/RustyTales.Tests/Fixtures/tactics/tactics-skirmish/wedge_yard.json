@@ -24,7 +24,7 @@
     "area": "wedge_yard",
     "bodies": [
       { "id": "spears", "body": "tactics-rules:spear_line", "party": true },
-      { "id": "brigands", "body": "tactics-rules:brigands", "at": [2, 1], "facing": "south", "control": "player", "members": [ { "monster": "tactics-rules:brigand", "count": 3 } ], "formation": "tactics-rules:brigand_wedge" }
+      { "id": "brigands", "body": "tactics-rules:brigands", "at": [2, 1], "facing": "south", "control": "player", "members": [ { "character": "tactics-rules:brigand", "count": 3 } ], "formation": "tactics-rules:brigand_wedge" }
     ]
   }
 ]

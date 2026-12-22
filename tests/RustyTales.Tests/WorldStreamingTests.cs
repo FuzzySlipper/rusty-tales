@@ -459,7 +459,7 @@ public sealed class WorldStreamingTests
             ["campaign.json"] = """
             [
               { "type": "event", "id": "greet", "kind": "text", "text": "Hail, Avatar." },
-              { "type": "npc", "id": "avatar", "character": { "name": "Avatar", "race": "sr:human", "creation": "sr:c", "levels": [{ "class": "sr:hero", "gain": 10 }], "experience": 0, "attributes": { "hp_stat": 12 }, "tracks": { "hp": { "current": 10, "max": 10 } }, "balances": {}, "equipment": [], "conditions": [] } },
+              { "type": "character", "id": "avatar", "name": "Avatar", "race": "sr:human", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "hp_stat": 12 }, "progression": { "creation": "sr:c", "levels": [{ "class": "sr:hero", "gain": 10 }], "experience": 0 } },
               {
                 "type": "campaign",
                 "id": "world_campaign",
@@ -517,7 +517,7 @@ public sealed class WorldStreamingTests
             ["campaign.json"] = """
             [
               { "type": "event", "id": "greet", "kind": "text", "text": "Hail, Avatar." },
-              { "type": "npc", "id": "avatar", "character": { "name": "Avatar", "race": "sr:human", "creation": "sr:c", "levels": [{ "class": "sr:hero", "gain": 10 }], "experience": 0, "attributes": { "hp_stat": 12 }, "tracks": { "hp": { "current": 10, "max": 10 } }, "balances": {}, "equipment": [], "conditions": [] } },
+              { "type": "character", "id": "avatar", "name": "Avatar", "race": "sr:human", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "hp_stat": 12 }, "progression": { "creation": "sr:c", "levels": [{ "class": "sr:hero", "gain": 10 }], "experience": 0 } },
               {
                 "type": "campaign",
                 "id": "world_campaign",
@@ -626,7 +626,7 @@ public sealed class WorldStreamingTests
             ["campaign.json"] = """
             [
               { "type": "event", "id": "greet", "kind": "text", "text": "Hail, Avatar." },
-              { "type": "npc", "id": "avatar", "character": { "name": "Avatar", "race": "sr:human", "creation": "sr:c", "levels": [{ "class": "sr:hero", "gain": 10 }], "experience": 0, "attributes": { "hp_stat": 12 }, "tracks": { "hp": { "current": 10, "max": 10 } }, "balances": {}, "equipment": [], "conditions": [] } },
+              { "type": "character", "id": "avatar", "name": "Avatar", "race": "sr:human", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "hp_stat": 12 }, "progression": { "creation": "sr:c", "levels": [{ "class": "sr:hero", "gain": 10 }], "experience": 0 } },
               {
                 "type": "campaign",
                 "id": "world_campaign",
@@ -745,7 +745,7 @@ public sealed class WorldStreamingTests
             """,
             ["campaign.json"] = """
             [
-              { "type": "npc", "id": "scout", "character": { "name": "Scout", "race": "tr:human", "creation": "tr:c", "levels": [{ "class": "tr:hero", "gain": 10 }], "experience": 0, "attributes": { "hp_stat": 12 }, "tracks": { "hp": { "current": 10, "max": 10 } }, "balances": {}, "equipment": [], "conditions": [] } },
+              { "type": "character", "id": "scout", "name": "Scout", "race": "tr:human", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "hp_stat": 12 }, "progression": { "creation": "tr:c", "levels": [{ "class": "tr:hero", "gain": 10 }], "experience": 0 } },
               {
                 "type": "campaign",
                 "id": "biomes_camp",

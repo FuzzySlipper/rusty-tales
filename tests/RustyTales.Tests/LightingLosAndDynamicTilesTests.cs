@@ -118,20 +118,17 @@ public sealed class LightingLosAndDynamicTilesTests
             [
               { "type": "variable", "id": "time_of_day", "value_type": "text", "initial": "'day'" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "ranger",
-                "character": {
-                  "name": "Aric",
+                "name": "Aric",
+                "vitals": { "tracks": { "vitality": { "current": 20, "max": 20 } } },
+                "stats": { "grit": 12 },
+                "progression": {
                   "creation": "lantern-rules:standard",
                   "levels": [{ "class": "lantern-rules:ranger", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "grit": 12 },
-                  "tracks": { "vitality": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": ["lantern-rules:pitch_torch"],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "pack": ["lantern-rules:pitch_torch"] }
               },
               {
                 "type": "tileset",
@@ -317,19 +314,15 @@ public sealed class LightingLosAndDynamicTilesTests
             [
               { "type": "variable", "id": "bridge_down", "value_type": "boolean", "initial": "false" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "ranger",
-                "character": {
-                  "name": "Aric",
+                "name": "Aric",
+                "vitals": { "tracks": { "vitality": { "current": 20, "max": 20 } } },
+                "stats": { "grit": 12 },
+                "progression": {
                   "creation": "lantern-rules:standard",
                   "levels": [{ "class": "lantern-rules:ranger", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "grit": 12 },
-                  "tracks": { "vitality": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
+                  "experience": 0
                 }
               },
               {
@@ -476,19 +469,15 @@ public sealed class LightingLosAndDynamicTilesTests
             [
               { "type": "variable", "id": "bridge_down", "value_type": "boolean", "initial": "false" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "ranger",
-                "character": {
-                  "name": "Aric",
+                "name": "Aric",
+                "vitals": { "tracks": { "vitality": { "current": 20, "max": 20 } } },
+                "stats": { "grit": 12 },
+                "progression": {
                   "creation": "lantern-rules:standard",
                   "levels": [{ "class": "lantern-rules:ranger", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "grit": 12 },
-                  "tracks": { "vitality": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
+                  "experience": 0
                 }
               },
               {
@@ -618,15 +607,11 @@ public sealed class LightingLosAndDynamicTilesTests
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "delver",
-                "character": {
-                  "name": "Delver",
-                  "race": "classic:human",
-                  "creation": "classic:standard",
-                  "levels": [{ "class": "classic:fighter", "gain": 8 }],
-                  "experience": 0,
-                  "attributes": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "name": "Delver",
+                "race": "classic:human",
+                "vitals": {
                   "tracks": {
                     "hit_points": { "current": 8, "max": 8 },
                     "spells_1": { "current": 0, "max": 0 },
@@ -634,12 +619,10 @@ public sealed class LightingLosAndDynamicTilesTests
                     "spells_3": { "current": 0, "max": 0 },
                     "spells_4": { "current": 0, "max": 0 },
                     "spells_5": { "current": 0, "max": 0 }
-                  },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                  }
+                },
+                "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 }
               },
               {
                 "type": "tileset",

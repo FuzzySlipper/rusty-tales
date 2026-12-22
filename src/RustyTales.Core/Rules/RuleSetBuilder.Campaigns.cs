@@ -161,7 +161,7 @@ public sealed partial class RuleSetBuilder
             else if (definition.Type == DefinitionTypes.Campaign)
             {
                 CheckEntry(definition, "$.start.area", definition.Json.GetProperty("start").GetProperty("entry").GetString()!, "$.start.entry");
-                HashSet<Definition> startingNpcs = [];
+                HashSet<Definition> starting = [];
                 bool hasParty = RustyTales.Core.Domains.PartyDomain.IsIn(_rules.Domains);
                 if (definition.Json.TryGetProperty("party", out JsonElement party))
                 {
@@ -194,28 +194,28 @@ public sealed partial class RuleSetBuilder
                     for (int index = 0; index < count; index++)
                     {
                         string path = $"$.starting_party[{index}]";
-                        if (_rules.References.TryGetValue((definition, path), out Definition? npc) && !startingNpcs.Add(npc))
+                        if (_rules.References.TryGetValue((definition, path), out Definition? member) && !starting.Add(member))
                         {
-                            Error(definition, "campaign.starting-party", path, $"Duplicate starting_party NPC '{npc.QualifiedId}'. Each starting member must be distinct.");
+                            Error(definition, "campaign.starting-party", path, $"Duplicate starting_party character '{member.QualifiedId}'. Each starting member must be distinct.");
                         }
                     }
                 }
 
                 if (definition.Json.TryGetProperty("starting_roster", out JsonElement startingRoster))
                 {
-                    HashSet<Definition> rosterNpcs = [];
+                    HashSet<Definition> reserves = [];
                     for (int index = 0; index < startingRoster.GetArrayLength(); index++)
                     {
                         string path = $"$.starting_roster[{index}]";
-                        if (_rules.References.TryGetValue((definition, path), out Definition? npc))
+                        if (_rules.References.TryGetValue((definition, path), out Definition? member))
                         {
-                            if (!rosterNpcs.Add(npc))
+                            if (!reserves.Add(member))
                             {
-                                Error(definition, "campaign.starting-roster", path, $"Duplicate starting_roster NPC '{npc.QualifiedId}'. Each reserve member must be distinct.");
+                                Error(definition, "campaign.starting-roster", path, $"Duplicate starting_roster character '{member.QualifiedId}'. Each reserve member must be distinct.");
                             }
-                            else if (startingNpcs.Contains(npc))
+                            else if (starting.Contains(member))
                             {
-                                Error(definition, "campaign.starting-roster", path, $"NPC '{npc.QualifiedId}' is already in starting_party; list each NPC in either starting_party or starting_roster.");
+                                Error(definition, "campaign.starting-roster", path, $"character '{member.QualifiedId}' is already in starting_party; list each character in either starting_party or starting_roster.");
                             }
                         }
                     }
@@ -1437,7 +1437,7 @@ public sealed partial class RuleSetBuilder
     /// <summary>A figure draws or icons exactly one subject, and nothing has two figures.</summary>
     private void CheckFigure(Definition figure)
     {
-        bool monster = figure.Json.TryGetProperty("monster", out _);
+        bool template = figure.Json.TryGetProperty("character", out _);
         bool characterClass = figure.Json.TryGetProperty("class", out _);
         bool body = figure.Json.TryGetProperty("body", out _);
         bool item = figure.Json.TryGetProperty("item", out _);
@@ -1448,11 +1448,11 @@ public sealed partial class RuleSetBuilder
         bool track = figure.Json.TryGetProperty("track", out _);
         bool currency = figure.Json.TryGetProperty("currency", out _);
         bool evt = figure.Json.TryGetProperty("event", out _);
-        int subjects = (monster ? 1 : 0) + (characterClass ? 1 : 0) + (body ? 1 : 0) + (item ? 1 : 0) + (terrain ? 1 : 0)
+        int subjects = (template ? 1 : 0) + (characterClass ? 1 : 0) + (body ? 1 : 0) + (item ? 1 : 0) + (terrain ? 1 : 0)
             + (spell ? 1 : 0) + (condition ? 1 : 0) + (action ? 1 : 0) + (track ? 1 : 0) + (currency ? 1 : 0) + (evt ? 1 : 0);
         if (subjects != 1)
         {
-            Error(figure, "figure.subject", "$", "A figure binds exactly one subject: give one of \"monster\", \"class\", \"body\", \"item\", \"terrain\" (with \"combat\"), \"spell\", \"condition\", \"action\", \"track\", \"currency\" or \"event\".");
+            Error(figure, "figure.subject", "$", "A figure binds exactly one subject: give one of \"character\", \"class\", \"body\", \"item\", \"terrain\" (with \"combat\"), \"spell\", \"condition\", \"action\", \"track\", \"currency\" or \"event\".");
             return;
         }
 
@@ -1491,7 +1491,7 @@ public sealed partial class RuleSetBuilder
 
         if (!figure.Json.TryGetProperty("sprite", out _))
         {
-            Error(figure, "figure.sprite", "$.sprite", "A monster, class, body or terrain figure needs the \"sprite\" that draws it.");
+            Error(figure, "figure.sprite", "$.sprite", "A character, class, body or terrain figure needs the \"sprite\" that draws it.");
             return;
         }
 
@@ -1501,7 +1501,7 @@ public sealed partial class RuleSetBuilder
             return;
         }
 
-        string path = monster ? "$.monster" : body ? "$.body" : "$.class";
+        string path = template ? "$.character" : body ? "$.body" : "$.class";
         if (!_rules.References.TryGetValue((figure, path), out Definition? subject) || !_rules.References.TryGetValue((figure, "$.sprite"), out Definition? sprite))
         {
             return;
@@ -1512,7 +1512,7 @@ public sealed partial class RuleSetBuilder
             .FirstOrDefault(other => _rules.References.TryGetValue((other, path), out Definition? drawn) && drawn == subject);
         if (earlier is not null)
         {
-            Error(figure, "figure.duplicate", path, $"{subject.QualifiedId} already has a figure ({earlier.QualifiedId}); a module set has one figure for each monster, class or body.");
+            Error(figure, "figure.duplicate", path, $"{subject.QualifiedId} already has a figure ({earlier.QualifiedId}); a module set has one figure for each character, class or body.");
             return;
         }
 
@@ -1524,11 +1524,11 @@ public sealed partial class RuleSetBuilder
 
         CheckFigurePortraits(figure, subject);
 
-        if (!monster && (figure.Json.TryGetProperty("unknown_sprite", out _) || figure.Json.TryGetProperty("unknown_icon", out _)))
+        if (!template && (figure.Json.TryGetProperty("unknown_sprite", out _) || figure.Json.TryGetProperty("unknown_icon", out _)))
         {
-            Error(figure, "figure.unknown", figure.Json.TryGetProperty("unknown_sprite", out _) ? "$.unknown_sprite" : "$.unknown_icon", "Only a monster figure may set \"unknown_sprite\" or \"unknown_icon\".");
+            Error(figure, "figure.unknown", figure.Json.TryGetProperty("unknown_sprite", out _) ? "$.unknown_sprite" : "$.unknown_icon", "Only a character figure may set \"unknown_sprite\" or \"unknown_icon\".");
         }
-        else if (monster)
+        else if (template)
         {
             if (_rules.References.TryGetValue((figure, "$.unknown_sprite"), out Definition? unknownSprite))
             {
@@ -1597,7 +1597,7 @@ public sealed partial class RuleSetBuilder
 
         if (figure.Json.TryGetProperty("unknown_sprite", out _) || figure.Json.TryGetProperty("unknown_icon", out _))
         {
-            Error(figure, "figure.unknown", figure.Json.TryGetProperty("unknown_sprite", out _) ? "$.unknown_sprite" : "$.unknown_icon", "Only a monster figure may set \"unknown_sprite\" or \"unknown_icon\".");
+            Error(figure, "figure.unknown", figure.Json.TryGetProperty("unknown_sprite", out _) ? "$.unknown_sprite" : "$.unknown_icon", "Only a character figure may set \"unknown_sprite\" or \"unknown_icon\".");
         }
 
         bool icon = figure.Json.TryGetProperty("icon", out _);
@@ -2662,7 +2662,7 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    /// <summary>A real-time or stepped area's creatures are its tactics bodies, which act on the clock; area actors are NPCs who move only in turns.</summary>
+    /// <summary>A real-time or stepped area's creatures are its tactics bodies, which act on the clock; area actors are characters who move only in turns.</summary>
     private void CheckRealTimeAreaHasNoActors(Definition area)
     {
         if (!area.Json.TryGetProperty("actors", out JsonElement actors) || actors.GetArrayLength() == 0)
@@ -2680,7 +2680,7 @@ public sealed partial class RuleSetBuilder
 
         if (hasClock && clock.TryGetProperty("mode", out JsonElement mode) && mode.GetString() is AreaClock.RealTime or AreaClock.Stepped or AreaClock.Superhot)
         {
-            Error(area, "area.real-time-actors", "$.actors", $"This area's clock is {mode.GetString()}, where creatures are tactics bodies that act on the clock; area actors are NPCs who move only in turns. Stage these creatures as bodies of a tactics definition for this area (see `tales schema tactics`), or give the area \"clock\": {{ \"mode\": \"turn\" }}.");
+            Error(area, "area.real-time-actors", "$.actors", $"This area's clock is {mode.GetString()}, where creatures are tactics bodies that act on the clock; area actors are characters who move only in turns. Stage these creatures as bodies of a tactics definition for this area (see `tales schema tactics`), or give the area \"clock\": {{ \"mode\": \"turn\" }}.");
         }
     }
 
@@ -2740,7 +2740,7 @@ public sealed partial class RuleSetBuilder
                         }
                     }
 
-                    AreaMap? targetMap = hasArea ? AutoTiler.MapOf(_rules, targetArea!) : null;
+                    AreaMap? targetMap = hasArea && HasMap(targetArea!) ? AutoTiler.MapOf(_rules, targetArea!) : null;
                     ResolvedTilemap? targetTilemap = !targetArea!.Json.TryGetProperty("map", out _) && _rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? tMap)
                         ? tMap
                         : null;

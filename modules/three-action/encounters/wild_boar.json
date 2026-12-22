@@ -2,9 +2,9 @@
   "type": "encounter",
   "id": "wild_boar",
   "name": "Wild boar",
-  "monsters": [
+  "members": [
     {
-      "monster": "boar",
+      "character": "boar",
       "count": "1"
     }
   ]

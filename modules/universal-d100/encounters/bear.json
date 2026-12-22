@@ -2,9 +2,9 @@
   "type": "encounter",
   "id": "bear",
   "name": "Bear",
-  "monsters": [
+  "members": [
     {
-      "monster": "bear",
+      "character": "bear",
       "count": "1"
     }
   ]

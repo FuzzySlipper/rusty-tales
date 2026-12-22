@@ -1,9 +1,11 @@
 {
-  "type": "monster",
+  "type": "character",
   "id": "quickened_raider",
   "name": "Quickened raider",
-  "tracks": {
-    "hit_points": "100"
+  "vitals": {
+    "tracks": {
+      "hit_points": "100"
+    }
   },
   "stats": {
     "ac": "10",
@@ -12,13 +14,14 @@
     "reflex": "5",
     "insight_mod": "10"
   },
-  "actions": [
-    {
-      "action": "quickened"
-    },
-    {
-      "action": "poke"
-    }
-  ],
-  "xp": 0
+  "combat": {
+    "actions": [
+      {
+        "action": "quickened"
+      },
+      {
+        "action": "poke"
+      }
+    ]
+  }
 }

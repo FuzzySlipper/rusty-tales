@@ -2,17 +2,17 @@
   "type": "encounter",
   "id": "gallery",
   "name": "Gallery sentries",
-  "monsters": [
+  "members": [
     {
-      "monster": "tactical-bestiaire:glasswing",
+      "character": "tactical-bestiaire:glasswing",
       "count": "1"
     },
     {
-      "monster": "tactical-bestiaire:dusklark",
+      "character": "tactical-bestiaire:dusklark",
       "count": "1"
     },
     {
-      "monster": "tactical-bestiaire:mossward",
+      "character": "tactical-bestiaire:mossward",
       "count": "1"
     }
   ],

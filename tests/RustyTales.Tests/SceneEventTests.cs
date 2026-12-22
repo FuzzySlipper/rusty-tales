@@ -126,7 +126,7 @@ public sealed class SceneEventTests
         host.Call(engine =>
         {
             Character template = CreateOriginal(firstSet, new EngineRandom(engine.Random), "Guide");
-            modules.Write("tale/guide.json", NpcFile.ToJson(template, "guide"));
+            modules.Write("tale/guide.json", CharacterDefinitions.ToJson(template, "guide"));
             WriteOriginalPartyEvents(modules);
             ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, fixtures, repositoryModules]);
             Assert.Empty(set.Diagnostics);
@@ -367,7 +367,7 @@ public sealed class SceneEventTests
             { "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 3 }, "intro": "recruit" }
             """);
         modules.Write("tale/recruit.json", """
-            { "type": "event", "id": "recruit", "kind": "join", "npc": "guide", "next": "after_join" }
+            { "type": "event", "id": "recruit", "kind": "join", "character": "guide", "next": "after_join" }
             """);
         modules.Write("tale/after_join.json", """
             { "type": "event", "id": "after_join", "kind": "branch", "branches": [
@@ -375,7 +375,7 @@ public sealed class SceneEventTests
             ], "otherwise": "safe" }
             """);
         modules.Write("tale/dismiss.json", """
-            { "type": "event", "id": "dismiss", "kind": "dismiss", "npc": "guide", "next": "after_dismiss" }
+            { "type": "event", "id": "dismiss", "kind": "dismiss", "character": "guide", "next": "after_dismiss" }
             """);
         modules.Write("tale/after_dismiss.json", """
             { "type": "event", "id": "after_dismiss", "kind": "branch", "branches": [

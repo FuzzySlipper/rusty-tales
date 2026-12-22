@@ -212,7 +212,7 @@ public sealed class FightConditionTimingTests
                 ]
               },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }], "actions": [{ "action": "strike" }] },
-              { "type": "monster", "id": "rat", "name": "Rat", "tracks": { "hp": "1" }, "stats": { "wit": 1 }, "actions": [{ "action": "strike" }], "xp": 1 },
+              { "type": "character", "id": "rat", "name": "Rat", "vitals": { "tracks": { "hp": "1" } }, "stats": { "wit": 1 }, "combat": { "actions": [{ "action": "strike" }], "xp": 1 } },
               {
                 "type": "combat", "id": "standard", "name": "Standard", "track": "hp", "defeated": "self.hp <= 0",
                 "initiative": "self.wit", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
@@ -222,7 +222,7 @@ public sealed class FightConditionTimingTests
             ]
             """.Replace("/*calendar*/", calendar, StringComparison.Ordinal)
             .Replace("\"cost\": { \"action\": 1 }, \"target\": \"enemy\",", "\"cost\": { \"action\": 1 }, \"target\": \"enemy\"," + (caster ? "\"available\": \"self.mana == 0\"," : ""), StringComparison.Ordinal)
-            .Replace("\"stats\": { \"wit\": 1 }, \"actions\": [{ \"action\": \"strike\" }]", "\"stats\": { \"wit\": 1 }, \"actions\": [" + (caster ? "" : "{ \"action\": \"strike\" }") + "]", StringComparison.Ordinal));
+            .Replace("\"combat\": { \"actions\": [{ \"action\": \"strike\" }]", "\"combat\": { \"actions\": [" + (caster ? "" : "{ \"action\": \"strike\" }") + "]", StringComparison.Ordinal));
         scratch.Manifest("timing-camp", """
             { "format": 1, "id": "timing-camp", "kind": "campaign", "version": "1.0.0", "title": "Timing", "requires": [{ "id": "timing", "version": ">=1.0.0" }, { "id": "timing-art", "version": ">=0.1.0" }], "provenance": "Test." }
             """);
@@ -230,14 +230,15 @@ public sealed class FightConditionTimingTests
             [
               { "type": "campaign", "id": "main", "name": "Main", "start": { "area": "hall", "entry": "start" }, "party": { "min": 1, "max": 1 }, "starting_party": ["ada"] },
               {
-                "type": "npc", "id": "ada", "control": "/*control*/",
-                "character": {
-                  "id": "ada", "name": "Ada", "race": "timing:human", "creation": "timing:standard",
-                  "levels": [{ "class": "timing:fighter", "gain": 10 }], "experience": 0, "attributes": { "wit": 12 },
-                  "tracks": { "hp": { "current": 10, "max": 10 }, "mana": { "current": 1 } }, "spells": [/*spells*/], "balances": { "gold": 0 }, "equipment": [], "conditions": []
-                }
+                "type": "character", "id": "ada", "name": "Ada", "race": "timing:human",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "mana": { "current": 1 } } },
+                "stats": { "wit": 12 },
+                "progression": { "creation": "timing:standard", "levels": [{ "class": "timing:fighter", "gain": 10 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 0 } },
+                "spells": { "known": [/*spells*/] },
+                "combat": { "control": "/*control*/" }
               },
-              { "type": "encounter", "id": "rat", "name": "Rat", "monsters": [{ "monster": "timing:rat", "count": 1 }] },
+              { "type": "encounter", "id": "rat", "name": "Rat", "members": [{ "character": "timing:rat", "count": 1 }] },
               { "type": "event", "id": "chill", "kind": "effect", "member": 1, "operations": [{ "op": "apply_condition", "condition": "timing:chilled" }] },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "rat", "combat": "timing:standard" },
               { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+--+--+", "|           |", "+--+--+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } }

@@ -14,7 +14,7 @@ using RustyTales.Sdk.Scripts;
 namespace RustyTales.Core.Domains;
 
 /// <summary>
-/// The campaign's characters: the party in its marching order, the NPCs who
+/// The campaign's characters: the party in its marching order, the characters who
 /// left it, the reserve roster waiting at a tavern, the characters stranded
 /// where a wiped party fell, and the member a scene or payment last chose.
 /// </summary>
@@ -24,7 +24,7 @@ public sealed class CampaignParty
     {
         Id = Ids.Numbered("party");
         Members = new CharacterList(AllCharacters);
-        AbsentNpcs = new CharacterList(AllCharacters);
+        Dismissed = new CharacterList(AllCharacters);
         Roster = new CharacterList(AllCharacters);
         Stranded = new StrandedCharacters(AllCharacters);
     }
@@ -40,8 +40,8 @@ public sealed class CampaignParty
 
     public CharacterList Members { get; }
 
-    /// <summary>NPCs currently outside the party; the same character moves between these and <see cref="Members"/>.</summary>
-    public CharacterList AbsentNpcs { get; }
+    /// <summary>characters currently outside the party; the same character moves between these and <see cref="Members"/>.</summary>
+    public CharacterList Dismissed { get; }
 
     /// <summary>Reserve adventurers waiting at the campaign's town tavern, available to add or swap into the active party.</summary>
     public CharacterList Roster { get; }
@@ -73,19 +73,19 @@ public sealed class PartyDomain : ITalesDomain
     /// <summary>The campaign's characters, saved.</summary>
     public static PartySection Section { get; } = new();
 
-    /// <summary>The join event kind: an NPC joins the party.</summary>
+    /// <summary>The join event kind: a character joins the party.</summary>
     public static DefinitionType Join { get; } = new(
         "join",
-        "Adds a predefined NPC to the party, within the campaign maximum. An absent NPC rejoins with its existing state; one already present is refused.",
-        [new("npc", new ReferenceKind("npc"), true, "The NPC."), EventTypes.Next, new("on_refused", new ReferenceKind("event"), false, "Fallback when the party is full or the NPC already present; without it the chain ends.")],
-        """{ "type": "event", "id": "recruit", "kind": "join", "npc": "guide", "next": "gate", "on_refused": "gate" }""");
+        "Adds a predefined character to the party, within the campaign maximum. An absent character rejoins with its existing state; one already present is refused.",
+        [new("character", new ReferenceKind("character"), true, "The character."), EventTypes.Next, new("on_refused", new ReferenceKind("event"), false, "Fallback when the party is full or the character already present; without it the chain ends.")],
+        """{ "type": "event", "id": "recruit", "kind": "join", "character": "guide", "next": "gate", "on_refused": "gate" }""");
 
-    /// <summary>The dismiss event kind: an NPC leaves the party.</summary>
+    /// <summary>The dismiss event kind: a character leaves the party.</summary>
     public static DefinitionType Dismiss { get; } = new(
         "dismiss",
-        "Moves an NPC out of the party, preserving it for later rejoining and saves. The party cannot fall below its campaign minimum.",
-        [new("npc", new ReferenceKind("npc"), true, "The NPC to remove; player characters are unaffected."), EventTypes.Next, new("on_refused", new ReferenceKind("event"), false, "Fallback when absent or at the minimum; without it the chain ends.")],
-        """{ "type": "event", "id": "dismiss_guide", "kind": "dismiss", "npc": "guide", "next": "gate" }""");
+        "Moves a character out of the party, preserving it for later rejoining and saves. The party cannot fall below its campaign minimum.",
+        [new("character", new ReferenceKind("character"), true, "The character to remove; player characters are unaffected."), EventTypes.Next, new("on_refused", new ReferenceKind("event"), false, "Fallback when absent or at the minimum; without it the chain ends.")],
+        """{ "type": "event", "id": "dismiss_guide", "kind": "dismiss", "character": "guide", "next": "gate" }""");
 
     /// <summary>The experience event kind: the party is awarded experience.</summary>
     public static DefinitionType Experience { get; } = new(
@@ -197,8 +197,8 @@ public sealed class PartyDomain : ITalesDomain
         domain.Command(new MilestoneCommand());
         domain.Command(new ImproveCommand());
         domain.Command(new FormerCommand());
-        domain.Fact("joined", "An NPC joins the party.");
-        domain.Fact("dismissed", "An NPC leaves the party, kept for rejoining.");
+        domain.Fact("joined", "A character joins the party.");
+        domain.Fact("dismissed", "A character leaves the party, kept for rejoining.");
         domain.Fact("party_order", "The party's new marching order.");
         domain.Fact("view", "What a member perceives of the current event's view.");
         domain.Fact("experience", "Experience shared out to the party.");
@@ -529,7 +529,7 @@ public sealed class PartyDomain : ITalesDomain
                 }
 
                 state.Roster.Remove(target);
-                state.Characters.AbsentNpcs.Remove(target);
+                state.Characters.Dismissed.Remove(target);
                 if (state.Stranded.FirstOrDefault(entry => entry.Character.Id == target.Id) is StrandedCharacter left)
                 {
                     state.Stranded.Remove(left);

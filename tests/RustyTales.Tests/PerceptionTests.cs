@@ -120,8 +120,8 @@ public sealed class PerceptionTests
         host.Call(engine =>
         {
             Character npcTemplate = Create(set, engine.Random, "Guide", 18);
-            modules.Write("tale/guide.json", NpcFile.ToJson(npcTemplate, "guide"));
-            modules.Write("tale/recruit.json", """{ "type": "event", "id": "recruit", "kind": "join", "npc": "guide" }""");
+            modules.Write("tale/guide.json", CharacterDefinitions.ToJson(npcTemplate, "guide"));
+            modules.Write("tale/recruit.json", """{ "type": "event", "id": "recruit", "kind": "join", "character": "guide" }""");
             modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 }, "intro": "recruit" }""");
             set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
             Assert.Empty(set.Diagnostics);
@@ -144,7 +144,7 @@ public sealed class PerceptionTests
             Character absentGuide = restored.Party[1];
             Assert.NotNull(absentGuide.Template);
             restored.Party.Remove(absentGuide);
-            restored.AbsentNpcs.Add(absentGuide);
+            restored.Dismissed.Add(absentGuide);
 
             CampaignRunner resumed = new(set.Rules, restored);
             resumed.Execute("back", new EngineRandom(engine.Random));

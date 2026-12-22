@@ -84,13 +84,13 @@
   {
     "type": "figure",
     "id": "skeleton_fig",
-    "monster": "classic:skeleton",
+    "character": "classic:skeleton",
     "sprite": "placeholder-art:skeleton"
   },
   {
     "type": "figure",
     "id": "acolyte_fig",
-    "monster": "classic:acolyte",
+    "character": "classic:acolyte",
     "sprite": "goblin_axe"
   }
 ]

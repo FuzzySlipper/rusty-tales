@@ -176,42 +176,30 @@ public sealed class EquipmentAndSpellScriptOpsTests
             "starting_party": ["ada", "borin"]
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "ada",
-            "character": {
-              "id": "ada",
-              "name": "Ada",
-              "race": "eqsp-rules:human",
-              "creation": "eqsp-rules:standard",
-              "levels": [{ "class": "eqsp-rules:cleric", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 10 },
-              "tracks": { "hp": { "current": 10, "max": 10 }, "slots": { "current": 2, "max": 2 } },
+            "name": "Ada",
+            "race": "eqsp-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "slots": { "current": 2, "max": 2 } } },
+            "stats": { "str": 10 },
+            "progression": { "creation": "eqsp-rules:standard", "levels": [{ "class": "eqsp-rules:cleric", "gain": 10 }], "experience": 0 },
+            "belongings": {
               "balances": { "gold": 0 },
-              "spells": ["eqsp-rules:mend", "eqsp-rules:ward"],
-              "memorised": ["eqsp-rules:mend"],
               "equipment": [
                 { "item": "eqsp-rules:hex_band", "cursed": true }
-              ],
-              "conditions": []
-            }
+              ]
+            },
+            "spells": { "known": ["eqsp-rules:mend", "eqsp-rules:ward"], "memorised": ["eqsp-rules:mend"] }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "borin",
-            "character": {
-              "id": "borin",
-              "name": "Borin",
-              "race": "eqsp-rules:human",
-              "creation": "eqsp-rules:standard",
-              "levels": [{ "class": "eqsp-rules:cleric", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 10 },
-              "tracks": { "hp": { "current": 3, "max": 10 }, "slots": { "current": 2, "max": 2 } },
-              "balances": { "gold": 0 },
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Borin",
+            "race": "eqsp-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 3, "max": 10 }, "slots": { "current": 2, "max": 2 } } },
+            "stats": { "str": 10 },
+            "progression": { "creation": "eqsp-rules:standard", "levels": [{ "class": "eqsp-rules:cleric", "gain": 10 }], "experience": 0 },
+            "belongings": { "balances": { "gold": 0 } }
           },
           {
             "type": "area",
@@ -439,12 +427,11 @@ public sealed class EquipmentAndSpellScriptOpsTests
             ]
           },
           {
-            "type": "monster",
+            "type": "character",
             "id": "slime",
             "name": "Slime",
-            "xp": 10,
-            "tracks": { "hp": 5 },
-            "actions": [{ "action": "slash" }]
+            "vitals": { "tracks": { "hp": 5 } },
+            "combat": { "xp": 10, "actions": [{ "action": "slash" }] }
           },
           {
             "type": "combat",
@@ -499,27 +486,24 @@ public sealed class EquipmentAndSpellScriptOpsTests
             "inventory": { "shared": true, "spaces": 4, "columns": 2 }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "hero",
-            "character": {
-              "id": "hero",
-              "name": "Hero",
-              "race": "eqedge-rules:human",
+            "name": "Hero",
+            "race": "eqedge-rules:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 12 },
+            "progression": {
               "creation": "eqedge-rules:standard",
               "levels": [{ "class": "eqedge-rules:fighter", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 12 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
-              "balances": { "gold": 0 },
-              "equipment": ["eqedge-rules:greatsword"],
-              "conditions": []
-            }
+              "experience": 0
+            },
+            "belongings": { "balances": { "gold": 0 }, "equipment": ["eqedge-rules:greatsword"] }
           },
           {
             "type": "encounter",
             "id": "slime_fight",
             "name": "Slime Fight",
-            "monsters": [{ "monster": "eqedge-rules:slime", "count": "1" }]
+            "members": [{ "character": "eqedge-rules:slime", "count": "1" }]
           },
           {
             "type": "area",

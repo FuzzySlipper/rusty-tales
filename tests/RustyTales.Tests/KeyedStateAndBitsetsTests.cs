@@ -299,12 +299,11 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
                 ]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "alarm_hound",
                 "name": "Alarm Hound",
-                "xp": 5,
-                "tracks": { "hp": "100" },
-                "actions": [{ "action": "alarm_bite" }]
+                "vitals": { "tracks": { "hp": "100" } },
+                "combat": { "xp": 5, "actions": [{ "action": "alarm_bite" }] }
               }
             ]
             """);
@@ -316,22 +315,19 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
         world = world[..^1] + """
             ,
               {
-                "type": "npc",
+                "type": "character",
                 "id": "ada_clone",
-                "character": {
-                  "id": "ks-camp:ada",
-                  "name": "Ada Twin",
-                  "levels": [{ "class": "ks-rules:scout", "gain": 15 }],
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 15, "max": 15 } }
-                }
+                "name": "Ada Twin",
+                "vitals": { "tracks": { "hp": { "current": 15, "max": 15 } } },
+                "stats": { "str": 10 },
+                "progression": { "levels": [{ "class": "ks-rules:scout", "gain": 15 }] }
               },
-              { "type": "event", "id": "join_clone", "kind": "join", "npc": "ada_clone" },
+              { "type": "event", "id": "join_clone", "kind": "join", "character": "ada_clone" },
               {
                 "type": "encounter",
                 "id": "hound_enc",
                 "name": "Hound",
-                "monsters": [{ "monster": "ks-rules:alarm_hound", "count": 1 }]
+                "members": [{ "character": "ks-rules:alarm_hound", "count": 1 }]
               },
               {
                 "type": "event",
@@ -482,12 +478,11 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
                 }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "dummy",
                 "name": "Dummy",
-                "xp": 10,
-                "tracks": { "hp": "100" },
-                "actions": [{ "action": "wait" }]
+                "vitals": { "tracks": { "hp": "100" } },
+                "combat": { "xp": 10, "actions": [{ "action": "wait" }] }
               },
               {
                 "type": "combat",
@@ -569,7 +564,7 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
                 "type": "encounter",
                 "id": "dummy_enc",
                 "name": "Dummy",
-                "monsters": [{ "monster": "ks-rules:dummy", "count": 1 }]
+                "members": [{ "character": "ks-rules:dummy", "count": 1 }]
               },
               {
                 "type": "event",
@@ -593,26 +588,22 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
               { "type": "event", "id": "gate_ok", "kind": "text", "text": "Expression gate passed!" },
               { "type": "event", "id": "gate_fail", "kind": "text", "text": "Expression gate failed." },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "ada",
-                "character": {
-                  "name": "Ada",
-                  "levels": [{ "class": "ks-rules:scout", "gain": 15 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 15, "max": 15 } }
-                }
+                "name": "Ada",
+                "vitals": { "tracks": { "hp": { "current": 15, "max": 15 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "ks-rules:scout", "gain": 15 }] }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "bram",
-                "control": "manual",
-                "character": {
-                  "name": "Bram",
-                  "levels": [{ "class": "ks-rules:scout", "gain": 15 }],
-                  "attributes": { "str": 11 },
-                  "tracks": { "hp": { "current": 15, "max": 15 } },
-                  "spells": ["ks-rules:affinity_pulse"]
-                }
+                "name": "Bram",
+                "vitals": { "tracks": { "hp": { "current": 15, "max": 15 } } },
+                "stats": { "str": 11 },
+                "progression": { "levels": [{ "class": "ks-rules:scout", "gain": 15 }] },
+                "spells": { "known": ["ks-rules:affinity_pulse"] },
+                "combat": { "control": "manual" }
               },
               {
                 "type": "campaign",

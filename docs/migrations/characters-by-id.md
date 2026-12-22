@@ -12,7 +12,7 @@ old forms below, then play it. A script that still uses a name is refused, and t
 
 | Character | ID | Example |
 | --- | --- | --- |
-| An NPC definition | `<module>.<id>` | `tale.guide` |
+| Someone who joins the party from a `character` definition | `<module>.<id>` | `tale.guide` |
 | Made by a player, or imported | `<name>.<number>` | `kara.3` |
 | An enemy or a summons in a fight on its own screen | `<module>.<id>.<number>` | `tale.goblin.17` |
 | The only member of a body written in an area's tactics | `<module>.<area>.<body>` | `tale.cave.ogre` |
@@ -21,7 +21,7 @@ old forms below, then play it. A script that still uses a name is refused, and t
 
 Take an ID from what the game gives you, and don't build one for a player's character: `party().members[i].id`,
 `roster_members()[i].id`, or `character_id`, `actor_id` and `caster_id` in hooks and events. To
-write an NPC's ID, use a dot where its definition has a colon: `tale:guide` is `tale.guide`.
+write such a person's ID, use a dot where the definition has a colon: `tale:guide` is `tale.guide`.
 
 **Players still type names and numbers.** `equip 2 sword` and `equip Kara sword` work as before. A command that a
 script registers gets the words as typed, so turn a number into an ID yourself: `party().members[Number(words[1]) - 1]?.id`.
@@ -134,18 +134,18 @@ haven't changed.
 
 ## Templates, residents and references
 
-- **A resident** is an `npc` definition. It joins as one person, once per campaign. Naming it in several places names
+- **A resident** is a `character` definition someone joins from. It joins as one person, once per campaign. Naming it in several places names
   the same person.
-- **A template** is a definition used to make people. Having the definition creates nobody. Monsters are still made
-  this way, by encounters and bodies.
-- **A reference** is a qualified definition ID in data (`"npc": "tale:guide"`), or the character ID in a script.
+- **A template** is the same kind of definition, used by encounters and bodies to make as many people as they need.
+  Having the definition creates nobody.
+- **A reference** is a qualified definition ID in data (`"character": "tale:guide"`), or the character ID in a script.
 
 So one recruit named from an area, a schedule and a conversation is written once:
 
 ```json
 [
-  { "type": "npc", "id": "guide", "character": { "name": "Mira", "race": "rules:folk", "...": "..." } },
-  { "type": "event", "id": "recruit", "kind": "join", "npc": "guide", "on_refused": "already_left" },
+  { "type": "character", "id": "guide", "name": "Mira", "race": "rules:folk", "vitals": { "tracks": { "hit_points": { "current": 6, "max": 6 } } } },
+  { "type": "event", "id": "recruit", "kind": "join", "character": "guide", "on_refused": "already_left" },
   { "type": "area", "id": "hall", "actors": [
       { "id": "mira", "name": "Mira", "at": [2, 1], "event": "recruit", "when": "not vars.mira_joined",
         "schedule": [ { "when": "campaign.hour >= 20", "at": [5, 3] } ] } ] }
@@ -160,19 +160,19 @@ if (character_exists("tale.guide")) { op({ op: "set_character_trait", member: "t
 For now the figure standing in the hall is still an area actor (`actor:tale:hall@mira`) and separate from the
 character who joins, so the module hides it with the actor's `when`. A later step makes them one.
 
-Two modules may each have an `npc` called `porter`: they are `town.porter` and `inn.porter`. If two characters would
+Two modules may each have a `character` called `porter`: they are `town.porter` and `inn.porter`. If two characters would
 get the same ID, the second is refused with a message that names both, so rename one.
 
 ## Class and race
 
-An NPC in a ruleset with classes and races may now leave out `race`, and `levels` or the class of every level. A
+A character definition in a ruleset with classes and races may now leave out `race`, and `levels` or the class of every level. A
 character's levels all have a class or all have none. `self.class` and `self.race` read `""` for a character without
 one. A character that names a `creation` still needs both.
 
 ## Saves and packed modules
 
 Old saves don't load: the `party`, `formation`, `tactics`, `hotbar` and `combat` sections changed. In a saved character
-`definition` replaces `npc`, and names the monster or NPC definition it was made from. Hotbars and figure changes
+`definition` replaces `npc`, and names the definition it was made from. Hotbars and figure changes
 now follow the character, not the position.
 
 A packed module whose script names a creature by its name needs the change above and a new release. That includes

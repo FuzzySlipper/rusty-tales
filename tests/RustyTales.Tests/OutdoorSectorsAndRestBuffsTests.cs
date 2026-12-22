@@ -88,13 +88,12 @@ public sealed class OutdoorSectorsAndRestBuffsTests
                 "always": [{ "op": "damage", "track": "hp", "amount": "2", "damage_type": "physical" }]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "wolf",
                 "name": "Meadow Wolf",
-                "xp": 10,
-                "tracks": { "hp": "8" },
+                "vitals": { "tracks": { "hp": "8" } },
                 "stats": { "might": 10, "defense": 10, "move_speed": 3 },
-                "actions": [{ "action": "claw" }]
+                "combat": { "xp": 10, "actions": [{ "action": "claw" }] }
               },
               {
                 "type": "combat",
@@ -149,21 +148,17 @@ public sealed class OutdoorSectorsAndRestBuffsTests
               { "type": "variable", "id": "sign_read", "value_type": "boolean", "initial": "false" },
               { "type": "variable", "id": "arch_entered", "value_type": "boolean", "initial": "false" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Roland",
+                "name": "Roland",
+                "vitals": { "tracks": { "hp": { "current": 24, "max": 24 } } },
+                "stats": { "might": 12 },
+                "progression": {
                   "creation": "sky-rules:standard",
                   "levels": [{ "class": "sky-rules:knight", "gain": 24 }],
-                  "experience": 0,
-                  "attributes": { "might": 12 },
-                  "tracks": { "hp": { "current": 24, "max": 24 } },
-                  "balances": { "coin": 50 },
-                  "equipment": [],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "coin": 50 } }
               },
               {
                 "type": "tileset",
@@ -181,7 +176,7 @@ public sealed class OutdoorSectorsAndRestBuffsTests
                 "type": "encounter",
                 "id": "wolf_ambush",
                 "name": "Camp Wolves",
-                "monsters": [{ "monster": "sky-rules:wolf", "count": 1 }]
+                "members": [{ "character": "sky-rules:wolf", "count": 1 }]
               },
               {
                 "type": "event",
@@ -643,21 +638,17 @@ public sealed class OutdoorSectorsAndRestBuffsTests
               { "type": "variable", "id": "gate_open", "value_type": "boolean", "initial": "false" },
               { "type": "variable", "id": "ward_dispelled", "value_type": "boolean", "initial": "false" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Ari",
+                "name": "Ari",
+                "vitals": { "tracks": { "hp": { "current": 24, "max": 24 } } },
+                "stats": { "might": 12 },
+                "progression": {
                   "creation": "sky-rules:standard",
                   "levels": [{ "class": "sky-rules:knight", "gain": 24 }],
-                  "experience": 0,
-                  "attributes": { "might": 12 },
-                  "tracks": { "hp": { "current": 24, "max": 24 } },
-                  "balances": { "coin": 50 },
-                  "equipment": [],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "coin": 50 } }
               },
               {
                 "type": "tileset",
@@ -790,21 +781,17 @@ public sealed class OutdoorSectorsAndRestBuffsTests
               { "type": "variable", "id": "guard_acted", "value_type": "boolean", "initial": "false" },
               { "type": "variable", "id": "wandering_fired", "value_type": "boolean", "initial": "false" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Ari",
+                "name": "Ari",
+                "vitals": { "tracks": { "hp": { "current": 24, "max": 24 } } },
+                "stats": { "might": 12 },
+                "progression": {
                   "creation": "sky-rules:standard",
                   "levels": [{ "class": "sky-rules:knight", "gain": 24 }],
-                  "experience": 0,
-                  "attributes": { "might": 12 },
-                  "tracks": { "hp": { "current": 24, "max": 24 } },
-                  "balances": { "coin": 50 },
-                  "equipment": [],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "coin": 50 } }
               },
               {
                 "type": "tileset",
@@ -833,7 +820,7 @@ public sealed class OutdoorSectorsAndRestBuffsTests
                 "type": "encounter",
                 "id": "wild_wolves",
                 "name": "Wild Wolves",
-                "monsters": [{ "monster": "sky-rules:wolf", "count": 1 }]
+                "members": [{ "character": "sky-rules:wolf", "count": 1 }]
               },
               {
                 "type": "event",
@@ -1036,21 +1023,18 @@ public sealed class OutdoorSectorsAndRestBuffsTests
                 "description": "Lets the party cross shallow water for 2 steps."
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Ari",
+                "name": "Ari",
+                "vitals": { "tracks": { "hp": { "current": 24, "max": 24 } } },
+                "stats": { "might": 12 },
+                "progression": {
                   "creation": "sky-rules:standard",
                   "levels": [{ "class": "sky-rules:knight", "gain": 24 }],
-                  "experience": 0,
-                  "attributes": { "might": 12 },
-                  "tracks": { "hp": { "current": 24, "max": 24 } },
-                  "balances": { "coin": 50 },
-                  "equipment": [],
-                  "pack": [],
-                  "spells": ["river_walk"],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "coin": 50 } },
+                "spells": { "known": ["river_walk"] }
               },
               {
                 "type": "tileset",

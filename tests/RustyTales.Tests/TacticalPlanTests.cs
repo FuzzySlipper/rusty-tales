@@ -282,7 +282,7 @@ public sealed class TacticalPlanTests
               "type": "encounter",
               "id": "screened",
               "name": "Screened",
-              "monsters": [ { "monster": "classic:skeleton", "count": "1" } ],
+              "members": [ { "character": "classic:skeleton", "count": "1" } ],
               "terrain": [
                 "..........",
                 "..#.......",
@@ -409,7 +409,7 @@ public sealed class TacticalPlanTests
               "type": "encounter",
               "id": "screened",
               "name": "Screened",
-              "monsters": [ { "monster": "classic:skeleton", "count": "1" } ],
+              "members": [ { "character": "classic:skeleton", "count": "1" } ],
               "terrain": [
                 "..........",
                 "..#.......",
@@ -445,7 +445,7 @@ public sealed class TacticalPlanTests
         CombatBehaviorProfile profile = Assert.Single(rules.CombatBehaviors.Values);
         Definition combat = rules.Find(DefinitionTypes.Combat, "tactics:grid", out _)!;
         Definition encounter = rules.Find(DefinitionTypes.Encounter, "tactics:screened", out _)!;
-        Definition monster = rules.Find(DefinitionTypes.Monster, "classic:skeleton", out _)!;
+        Definition monster = rules.Find(DefinitionTypes.Character, "classic:skeleton", out _)!;
         Definition close = rules.Find(DefinitionTypes.Action, "classic:close", out _)!;
         Definition missile = rules.Find(DefinitionTypes.Action, "classic:missile_attack", out _)!;
         Definition track = rules.Find(DefinitionTypes.Track, "classic:hit_points", out _)!;
@@ -836,7 +836,7 @@ public sealed class TacticalPlanTests
               "type": "encounter",
               "id": "screened",
               "name": "Screened",
-              "monsters": [ { "monster": "classic:skeleton", "count": "1" } ],
+              "members": [ { "character": "classic:skeleton", "count": "1" } ],
               "terrain": [
                 "..........",
                 "..#.......",

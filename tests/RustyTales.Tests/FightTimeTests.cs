@@ -527,7 +527,7 @@ public sealed class FightTimeTests
               { "type": "action", "id": "hex", "name": "Hex", "cost": { "action": 1 }, "target": "ally", "always": [{ "op": "apply_condition", "condition": "hexed", "rounds": "1" }] },
               { "type": "action", "id": "fumble", "name": "Fumble", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "damage", "track": "hp", "amount": "1 / (self.wit - self.wit)" }] },
               { "type": "action", "id": "squeak", "name": "Squeak", "cost": { "action": 1 }, "target": "self", "always": [] },
-              { "type": "monster", "id": "rat", "name": "Rat", "xp": 0, "stats": { "wit": 5 }, "tracks": { "hp": "10" }, "actions": [{ "action": "squeak" }] },
+              { "type": "character", "id": "rat", "name": "Rat", "vitals": { "tracks": { "hp": "10" } }, "stats": { "wit": 5 }, "combat": { "actions": [{ "action": "squeak" }] } },
               {
                 "type": "combat", "id": "fight", "name": "Fight", "round_seconds": 6, "track": "hp", "defeated": "self.hp <= 0",
                 "initiative": "self.wit", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
@@ -537,12 +537,12 @@ public sealed class FightTimeTests
             """);
         static string Hero(string id, int wit) => $$"""
             {
-              "type": "npc", "id": "{{id}}",
-              "character": {
-                "name": "{{id}}", "creation": "ft-rules:start", "race": "ft-rules:human", "levels": [{ "class": "ft-rules:hero", "gain": 10 }],
-                "experience": 0, "attributes": { "wit": {{wit}} }, "tracks": { "hp": { "current": 10, "max": 10 } },
-                "balances": { "gold": 0 }, "equipment": [], "pack": [], "spells": [], "conditions": []
-              }
+              "type": "character", "id": "{{id}}",
+              "name": "{{id}}", "race": "ft-rules:human",
+              "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+              "stats": { "wit": {{wit}} },
+              "progression": { "creation": "ft-rules:start", "levels": [{ "class": "ft-rules:hero", "gain": 10 }], "experience": 0 },
+              "belongings": { "balances": { "gold": 0 } }
             }
             """;
         scratch.Write("ft-camp/camp.json", $$"""
@@ -553,7 +553,7 @@ public sealed class FightTimeTests
                 "start": { "area": "room", "entry": "start" }, "party": { "min": 1, "max": 3 }, "starting_party": ["ann", "bo", "cy"]
               },
               { "type": "variable", "id": "divisor", "value_type": "number", "initial": "0" },
-              { "type": "encounter", "id": "rats", "name": "Rats", "monsters": [{ "monster": "ft-rules:rat", "count": 4 }] },
+              { "type": "encounter", "id": "rats", "name": "Rats", "members": [{ "character": "ft-rules:rat", "count": 4 }] },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "rats", "combat": "ft-rules:fight" },
               { "type": "event", "id": "poison", "kind": "effect", "member": 2, "operations": [{ "op": "damage", "track": "ft-rules:hp", "amount": "50" }] },
               { "type": "event", "id": "broken", "kind": "effect", "member": 1, "operations": [{ "op": "damage", "track": "ft-rules:hp", "amount": "1 / campaign.var.divisor" }] },

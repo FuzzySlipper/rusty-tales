@@ -39,8 +39,10 @@ public sealed class DomainContractTests
         string clockField = clock is null ? "" : $", \"clock\": {clock}";
         modules.Write("tale/campaign.json", $$"""{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 }, "starting_party": ["keeper"]{{clockField}} }""");
         modules.Write("tale/keeper.json", """
-            { "type": "npc", "id": "keeper", "character": { "name": "Keeper", "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 8 }], "experience": 0,
-              "attributes": { "str": 10 }, "tracks": { "hit_points": { "current": 8, "max": 8 } }, "balances": {}, "equipment": [], "conditions": [] } }
+            { "type": "character", "id": "keeper", "name": "Keeper",
+              "vitals": { "tracks": { "hit_points": { "current": 8, "max": 8 } } },
+              "stats": { "str": 10 },
+              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 8 }], "experience": 0 } }
             """);
         modules.Write("tale/beacons.json", beacons);
         return campaign;

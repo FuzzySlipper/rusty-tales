@@ -33,7 +33,7 @@ public sealed partial class Asking(CampaignRunner runner)
         || State.PendingCheck is not null
         || State.PendingPay is not null;
 
-    /// <summary>True while an active NPC/roaming speaker interaction is running or waiting on a speaker-bound prompt/menu/check/pay/ask (R12009-3, R12009-8, R12008-5).</summary>
+    /// <summary>True while an active character/roaming speaker interaction is running or waiting on a speaker-bound prompt/menu/check/pay/ask (R12009-3, R12009-8, R12008-5).</summary>
     internal bool IsInSpeakerInteraction =>
         _speakerInteractionDepth > 0
         || State.PendingAsk is not null

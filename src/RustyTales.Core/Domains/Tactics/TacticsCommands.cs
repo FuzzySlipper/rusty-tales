@@ -590,7 +590,7 @@ internal static partial class TacticsCommands
 
         public override IReadOnlyList<string> Syntax => ["loot [corpse]"];
 
-        public override string Description => "Searches and loots a nearby defeated monster corpse in a tactical area.";
+        public override string Description => "Searches and loots a nearby defeated character corpse in a tactical area.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
         {

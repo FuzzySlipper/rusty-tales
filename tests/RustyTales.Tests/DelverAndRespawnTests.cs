@@ -77,7 +77,7 @@ public sealed class DelverAndRespawnTests
                 "initiative_each": "combat",
                 "defeated": "self.hp <= 0"
               },
-              { "type": "monster", "id": "goblin", "name": "Goblin", "xp": 10, "stats": { "str": 10 }, "tracks": { "hp": 12 }, "actions": [{ "action": "strike" }] }{{suffix}}
+              { "type": "character", "id": "goblin", "name": "Goblin", "vitals": { "tracks": { "hp": 12 } }, "stats": { "str": 10 }, "combat": { "xp": 10, "actions": [{ "action": "strike" }] } }{{suffix}}
             ]
             """);
     }
@@ -387,19 +387,12 @@ public sealed class DelverAndRespawnTests
         scratch.Write("hold-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "delver_npc",
-                "character": {
-                  "name": "Delver",
-                  "creation": "hold-rules:std",
-                  "levels": [{ "class": "hold-rules:delver", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": {},
-                  "equipment": [],
-                  "conditions": []
-                }
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "hold-rules:std", "levels": [{ "class": "hold-rules:delver", "gain": 10 }], "experience": 0 }
               },
               {
                 "type": "campaign",
@@ -674,7 +667,7 @@ public sealed class DelverAndRespawnTests
               op({
                 op: "spawn_body",
                 body: "spn-rules:goblin_body",
-                monster: "spn-rules:goblin",
+                character: "spn-rules:goblin",
                 pos: [4.5, 4.5, 0],
                 yaw: 180,
                 id: "ambusher",
@@ -930,7 +923,7 @@ public sealed class DelverAndRespawnTests
                   "tactics": {
                     "party": { "body": "vox-rules:hero_body" },
                     "bodies": {
-                      "foe": { "body": "vox-rules:goblin_body", "members": [{ "monster": "vox-rules:goblin" }] }
+                      "foe": { "body": "vox-rules:goblin_body", "members": [{ "character": "vox-rules:goblin" }] }
                     }
                   }
                 }

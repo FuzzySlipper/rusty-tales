@@ -184,16 +184,11 @@ public sealed class SoloPlayPolishTests
                 "entries": { "start": { "at": [0, 0], "facing": "north" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "aria",
-                "character": {
-                  "name": "Aria",
-                  "race": "classic:human",
-                  "creation": "classic:standard",
-                  "levels": [{ "class": "classic:fighter", "gain": 8 }],
-                  "experience": 0,
-                  "class_experience": { "classic:fighter": 0 },
-                  "attributes": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "name": "Aria",
+                "race": "classic:human",
+                "vitals": {
                   "tracks": {
                     "hit_points": { "current": 8, "max": 8 },
                     "spells_1": { "current": 0 },
@@ -201,13 +196,16 @@ public sealed class SoloPlayPolishTests
                     "spells_3": { "current": 0 },
                     "spells_4": { "current": 0 },
                     "spells_5": { "current": 0 }
-                  },
-                  "balances": { "gold": 10 },
-                  "equipment": [],
-                  "pack": [{ "item": "quest_rune" }],
-                  "spells": [],
-                  "conditions": []
-                }
+                  }
+                },
+                "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "progression": {
+                  "creation": "classic:standard",
+                  "levels": [{ "class": "classic:fighter", "gain": 8 }],
+                  "experience": 0,
+                  "class_experience": { "classic:fighter": 0 }
+                },
+                "belongings": { "balances": { "gold": 10 }, "pack": [{ "item": "quest_rune" }] }
               },
               {
                 "type": "campaign",

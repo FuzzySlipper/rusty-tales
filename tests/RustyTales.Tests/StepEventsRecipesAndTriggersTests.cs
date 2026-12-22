@@ -99,13 +99,12 @@ public sealed class StepEventsRecipesAndTriggersTests
                 }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "golem",
                 "name": "Room Golem",
-                "xp": 25,
-                "tracks": { "life": 4 },
+                "vitals": { "tracks": { "life": 4 } },
                 "stats": { "wit": 8 },
-                "actions": [{ "action": "strike" }]
+                "combat": { "xp": 25, "actions": [{ "action": "strike" }] }
               },
               {
                 "type": "recipe",
@@ -264,20 +263,22 @@ public sealed class StepEventsRecipesAndTriggersTests
                 ]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "aurelia",
-                "character": {
-                  "name": "Aurelia",
-                  "creation": "alchemy-rules:standard",
-                  "levels": [{ "class": "alchemy-rules:alchemist", "gain": 16 }],
-                  "experience": 0,
-                  "attributes": { "wit": 12 },
+                "name": "Aurelia",
+                "vitals": {
                   "tracks": {
                     "life": { "current": 16, "max": 16 },
                     "mana": { "current": 10, "max": 10 }
-                  },
-                  "balances": {},
-                  "equipment": [],
+                  }
+                },
+                "stats": { "wit": 12 },
+                "progression": {
+                  "creation": "alchemy-rules:standard",
+                  "levels": [{ "class": "alchemy-rules:alchemist", "gain": 16 }],
+                  "experience": 0
+                },
+                "belongings": {
                   "pack": [
                     "alchemy-rules:ash",
                     "alchemy-rules:ash",
@@ -285,21 +286,20 @@ public sealed class StepEventsRecipesAndTriggersTests
                     "alchemy-rules:ash",
                     "alchemy-rules:pearl",
                     "alchemy-rules:pearl"
-                  ],
-                  "conditions": []
+                  ]
                 }
               },
               {
                 "type": "encounter",
                 "id": "wandering_golem",
                 "name": "Wandering Golem",
-                "monsters": [{ "monster": "alchemy-rules:golem", "count": 1 }]
+                "members": [{ "character": "alchemy-rules:golem", "count": 1 }]
               },
               {
                 "type": "encounter",
                 "id": "puzzle_room_fight",
                 "name": "Puzzle Chamber Golem",
-                "monsters": [{ "monster": "alchemy-rules:golem", "count": 1 }],
+                "members": [{ "character": "alchemy-rules:golem", "count": 1 }],
                 "terrain": [
                   "..#..",
                   "..#..",
@@ -369,7 +369,7 @@ public sealed class StepEventsRecipesAndTriggersTests
                 "combat": "alchemy-rules:skirmish",
                 "encounter": "puzzle_room_fight",
                 "party_start": [0, 1],
-                "monsters_start": [4, 1]
+                "enemies_start": [4, 1]
               },
               {
                 "type": "event",
@@ -749,7 +749,7 @@ public sealed class StepEventsRecipesAndTriggersTests
                 "type": "encounter",
                 "id": "bad_enc",
                 "name": "Bad Encounter",
-                "monsters": [{ "monster": "alchemy-rules:golem", "count": 1 }],
+                "members": [{ "character": "alchemy-rules:golem", "count": 1 }],
                 "triggers": [
                   { "at": [1, 1] },
                   { "at": [1, 1], "set": { "flag": "42" } }
@@ -816,7 +816,7 @@ public sealed class StepEventsRecipesAndTriggersTests
                 "type": "encounter",
                 "id": "bad_enc_type",
                 "name": "Bad Encounter Type",
-                "monsters": [{ "monster": "alchemy-rules:golem", "count": 1 }],
+                "members": [{ "character": "alchemy-rules:golem", "count": 1 }],
                 "triggers": [
                   { "at": [1, 1], "set": { "flag": "42" } }
                 ]
@@ -1002,22 +1002,20 @@ public sealed class StepEventsRecipesAndTriggersTests
             """,
             """
               {
-                "type": "npc",
+                "type": "character",
                 "id": "cyrus",
-                "character": {
-                  "name": "Cyrus",
-                  "creation": "alchemy-rules:standard",
-                  "levels": [{ "class": "alchemy-rules:alchemist", "gain": 16 }],
-                  "experience": 0,
-                  "attributes": { "wit": 12 },
+                "name": "Cyrus",
+                "vitals": {
                   "tracks": {
                     "life": { "current": 10, "max": 16 },
                     "mana": { "current": 10, "max": 10 }
-                  },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
+                  }
+                },
+                "stats": { "wit": 12 },
+                "progression": {
+                  "creation": "alchemy-rules:standard",
+                  "levels": [{ "class": "alchemy-rules:alchemist", "gain": 16 }],
+                  "experience": 0
                 }
               },
               {
@@ -1227,7 +1225,7 @@ public sealed class StepEventsRecipesAndTriggersTests
                 "combat": "alchemy-rules:skirmish",
                 "encounter": "puzzle_room_fight",
                 "party_start": [0, 1],
-                "monsters_start": [4, 1]
+                "enemies_start": [4, 1]
               },
             """,
             """
@@ -1268,7 +1266,7 @@ public sealed class StepEventsRecipesAndTriggersTests
                 "combat": "alchemy-rules:skirmish",
                 "encounter": "puzzle_room_fight",
                 "party_start": [0, 1],
-                "monsters_start": [4, 1],
+                "enemies_start": [4, 1],
                 "on_win": "win_reward_evt"
               },
             """);

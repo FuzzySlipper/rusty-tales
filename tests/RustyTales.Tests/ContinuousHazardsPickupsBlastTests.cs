@@ -195,22 +195,20 @@ public sealed class ContinuousHazardsPickupsBlastTests
                 "always": [{ "op": "damage", "track": "hp", "amount": "5" }]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "barrel_mon",
                 "name": "Explosive Barrel",
+                "vitals": { "tracks": { "hp": "20" } },
                 "stats": { "aim": 1 },
-                "tracks": { "hp": "20" },
-                "actions": [{ "action": "claw" }],
-                "xp": 0
+                "combat": { "actions": [{ "action": "claw" }] }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "imp_mon",
                 "name": "Imp",
+                "vitals": { "tracks": { "hp": "100" } },
                 "stats": { "aim": 5 },
-                "tracks": { "hp": "100" },
-                "actions": [{ "action": "claw" }],
-                "xp": 10
+                "combat": { "actions": [{ "action": "claw" }], "xp": 10 }
               },
               {
                 "type": "combat",
@@ -233,20 +231,17 @@ public sealed class ContinuousHazardsPickupsBlastTests
         scratch.Write("haz-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "marine1",
-                "character": {
-                  "name": "Marine",
+                "name": "Marine",
+                "vitals": { "tracks": { "hp": { "current": 100, "max": 100 } } },
+                "stats": { "aim": 10 },
+                "progression": {
                   "creation": "haz-rules:standard",
                   "levels": [{ "class": "haz-rules:marine", "gain": 100 }],
-                  "experience": 0,
-                  "attributes": { "aim": 10 },
-                  "tracks": { "hp": { "current": 100, "max": 100 } },
-                  "balances": { "gold": 0 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 0 } }
               },
               {
                 "type": "event",
@@ -371,26 +366,26 @@ public sealed class ContinuousHazardsPickupsBlastTests
                     "body": "barrel_body",
                     "pos": [6.0, 2.5, 0.0],
                     "on_defeat": "barrel_boom",
-                    "members": [{ "id": "m1", "monster": "haz-rules:barrel_mon", "name": "Barrel 1" }]
+                    "members": [{ "id": "m1", "character": "haz-rules:barrel_mon", "name": "Barrel 1" }]
                   },
                   {
                     "id": "barrel_2",
                     "body": "barrel_body",
                     "pos": [7.5, 2.5, 0.0],
                     "on_defeat": "barrel_boom",
-                    "members": [{ "id": "m1", "monster": "haz-rules:barrel_mon", "name": "Barrel 2" }]
+                    "members": [{ "id": "m1", "character": "haz-rules:barrel_mon", "name": "Barrel 2" }]
                   },
                   {
                     "id": "exposed_imp",
                     "body": "imp_body",
                     "pos": [9.0, 2.5, 0.0],
-                    "members": [{ "id": "m1", "monster": "haz-rules:imp_mon", "name": "Exposed Imp" }]
+                    "members": [{ "id": "m1", "character": "haz-rules:imp_mon", "name": "Exposed Imp" }]
                   },
                   {
                     "id": "shielded_imp",
                     "body": "imp_body",
                     "pos": [6.0, 6.0, 0.0],
-                    "members": [{ "id": "m1", "monster": "haz-rules:imp_mon", "name": "Shielded Imp" }]
+                    "members": [{ "id": "m1", "character": "haz-rules:imp_mon", "name": "Shielded Imp" }]
                   }
                 ]
               },

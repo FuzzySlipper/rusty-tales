@@ -121,21 +121,14 @@ public sealed class MapFogOfWarTests
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Ari",
-                  "creation": "fow-rules:standard",
-                  "levels": [{ "class": "fow-rules:scout", "gain": 24 }],
-                  "experience": 0,
-                  "attributes": { "might": 12 },
-                  "tracks": { "hp": { "current": 24, "max": 24 }, "mp": { "current": 10, "max": 10 } },
-                  "balances": { "gold": 50 },
-                  "equipment": [],
-                  "pack": ["fow-rules:iron_key"],
-                  "spells": ["fow-rules:light"],
-                  "conditions": []
-                }
+                "name": "Ari",
+                "vitals": { "tracks": { "hp": { "current": 24, "max": 24 }, "mp": { "current": 10, "max": 10 } } },
+                "stats": { "might": 12 },
+                "progression": { "creation": "fow-rules:standard", "levels": [{ "class": "fow-rules:scout", "gain": 24 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 50 }, "pack": ["fow-rules:iron_key"] },
+                "spells": { "known": ["fow-rules:light"] }
               },
               {
                 "type": "tileset",

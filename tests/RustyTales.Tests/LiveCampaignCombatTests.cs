@@ -1091,15 +1091,12 @@ public sealed class LiveCampaignCombatTests
         string behavior = withBehavior ? ",\n              \"behavior\": \"behavior-rules:dummy_behavior\"" : "";
         modules.Write("tale/dummy.json", $$"""
             {
-              "type": "monster",
+              "type": "character",
               "id": "dummy",
               "name": "Dummy",
-              "class": "classic:fighter",
-              "level": 1,
-              "tracks": { "classic:hit_points": "10" },
-              "stats": { "ac": "20", "movement": "120", "str": "1", "size": "'medium'" }{{reactions}}{{behavior}},
-              "actions": [],
-              "xp": 10
+              "vitals": { "tracks": { "hit_points": "10" } },
+              "stats": { "ac": "20", "movement": "120", "str": "1", "size": "'medium'" },
+              "combat": { "acts_as": { "class": "classic:fighter", "level": 1 }, "xp": 10{{reactions}}{{behavior}} }
             }
             """);
         if (withBehavior)
@@ -1138,7 +1135,7 @@ public sealed class LiveCampaignCombatTests
               "type": "encounter",
               "id": "dummy_encounter",
               "name": "Dummy encounter",
-              "monsters": [ { "monster": "dummy", "count": "1" } ]
+              "members": [ { "character": "dummy", "count": "1" } ]
             }
             """);
         modules.Write("tale/fight.json", """
@@ -1148,7 +1145,7 @@ public sealed class LiveCampaignCombatTests
               "kind": "combat",
               "encounter": "tale:dummy_encounter",
               "party_start": [0, 0],
-              "monsters_start": [1, 0],
+              "enemies_start": [1, 0],
               "on_win": "reward",
               "on_lose": "done",
               "on_draw": "done"
@@ -1171,7 +1168,7 @@ public sealed class LiveCampaignCombatTests
               "kind": "combat",
               "encounter": "tale:dummy_encounter",
               "party_start": [0, 0],
-              "monsters_start": [1, 0],
+              "enemies_start": [1, 0],
               "on_win": "done",
               "on_lose": "done",
               "on_draw": "done"

@@ -30,7 +30,7 @@ public sealed class CombatFieldsTests
         RuleSet rules = set.Rules!;
         Definition combat = rules.OfType(DefinitionTypes.Combat).Single();
         Definition heroClass = rules.OfType(DefinitionTypes.Class).Single();
-        Definition goblinDef = rules.OfType(DefinitionTypes.Monster).Single(m => m.Id == "goblin");
+        Definition goblinDef = rules.OfType(DefinitionTypes.Character).Single(m => m.Id == "goblin");
 
         using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(43, "fields.entry");
         DiceRoller dice = new(DeterministicRandom.Shared, stream);
@@ -130,7 +130,7 @@ public sealed class CombatFieldsTests
         RuleSet rules = set.Rules!;
         Definition combat = rules.OfType(DefinitionTypes.Combat).Single();
         Definition heroClass = rules.OfType(DefinitionTypes.Class).Single();
-        Definition goblinDef = rules.OfType(DefinitionTypes.Monster).Single(m => m.Id == "goblin");
+        Definition goblinDef = rules.OfType(DefinitionTypes.Character).Single(m => m.Id == "goblin");
 
         using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(44, "fields.dispel");
         DiceRoller dice = new(DeterministicRandom.Shared, stream);
@@ -188,7 +188,7 @@ public sealed class CombatFieldsTests
         RuleSet rules = set.Rules!;
         Definition combat = rules.OfType(DefinitionTypes.Combat).Single();
         Definition heroClass = rules.OfType(DefinitionTypes.Class).Single();
-        Definition goblinDef = rules.OfType(DefinitionTypes.Monster).Single(m => m.Id == "goblin");
+        Definition goblinDef = rules.OfType(DefinitionTypes.Character).Single(m => m.Id == "goblin");
 
         using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(45, "fields.barrier");
         DiceRoller dice = new(DeterministicRandom.Shared, stream);
@@ -355,16 +355,18 @@ public sealed class CombatFieldsTests
         scratch.Write("field-rules/monsters.json", """
             [
               {
-                "type": "monster",
+                "type": "character",
                 "id": "goblin",
                 "name": "Goblin",
+                "vitals": { "tracks": { "hit_points": "30" } },
                 "stats": { "dex": 8 },
-                "tracks": { "hit_points": "30" },
-                "xp": 10,
-                "actions": [
-                  { "action": "bolt", "name": "Bolt" },
-                  { "action": "step", "name": "Step" }
-                ]
+                "combat": {
+                  "xp": 10,
+                  "actions": [
+                    { "action": "bolt", "name": "Bolt" },
+                    { "action": "step", "name": "Step" }
+                  ]
+                }
               }
             ]
             """);
@@ -475,7 +477,7 @@ public sealed class CombatFieldsTests
                 "type": "encounter",
                 "id": "goblin_ambush",
                 "name": "Goblin Ambush",
-                "monsters": [ { "monster": "goblin", "count": "1" } ]
+                "members": [ { "character": "goblin", "count": "1" } ]
               }
             ]
             """);

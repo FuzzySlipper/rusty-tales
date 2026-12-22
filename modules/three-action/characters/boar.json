@@ -1,0 +1,61 @@
+{
+  "type": "character",
+  "id": "boar",
+  "name": "Boar",
+  "vitals": {
+    "tracks": {
+      "hit_points": "40",
+      "dying": "0",
+      "wounded": "0",
+      "font": "0",
+      "spells_1": "0",
+      "spells_2": "0",
+      "spells_3": "0"
+    }
+  },
+  "stats": {
+    "is_character": "false",
+    "ac": "15",
+    "fortitude": "10",
+    "reflex": "5",
+    "will_save": "8",
+    "perception": "8",
+    "speed": "40",
+    "actions": "3",
+    "save_dc": "10",
+    "fighter_level": "0",
+    "rogue_level": "0",
+    "cleric_level": "0",
+    "sneak_dice": "0",
+    "key_mod": "0",
+    "font_rank": "0",
+    "cantrip_rank": "0",
+    "str": "18",
+    "dex": "12",
+    "con": "18",
+    "int": "2",
+    "wis": "14",
+    "cha": "4"
+  },
+  "combat": {
+    "acts_as": { "level": 2 },
+    "actions": [
+      {
+        "action": "creature_strike",
+        "name": "Tusk",
+        "to_hit": "10",
+        "damage": "2d6 + 4",
+        "deadly": "0",
+        "map": "5",
+        "slashing": "0"
+      },
+      {
+        "action": "stride"
+      },
+      {
+        "action": "stand"
+      }
+    ],
+    "xp": 60
+  }
+}

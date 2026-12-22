@@ -23,7 +23,7 @@ internal static class CharacterCommand
         + "       tales character mark <file> --module <path> --skill <id>\n"
         + "       tales character improve <file> --module <path> [--seed <n>]\n"
         + "       tales character former <file> --module <path> on|off\n"
-        + "       tales character npc <file> --module <path> --id <id> --out <npc.json>\n"
+        + "       tales character definition <file> --module <path> --id <id> --out <character.json>\n"
         + "       tales character import <file> --module <path> [--format <id>] [--seed <n>] [--allow-higher-level] [--max-level <n>] [--out <file>]  (legacy --format defaults --seed to 1)\n"
         + "       tales character roster list|create|add|inspect|rename|delete|activate|deactivate|import --store <dir> [...]  (roster import defaults --seed to 1)\n"
         + "       tales character show <file> --module <path>\n"
@@ -46,11 +46,11 @@ internal static class CharacterCommand
             "improve" => Improve(args.Skip(1), output, workingDirectory, domains),
             "show" => Show(args.Skip(1), output, workingDirectory, domains),
             "spells" => Spells(args.Skip(1), output, workingDirectory, domains),
-            "npc" => Npc(args.Skip(1), output, workingDirectory, domains),
+            "definition" => WriteDefinition(args.Skip(1), output, workingDirectory, domains),
             "import" => Import(args.Skip(1), output, workingDirectory, domains),
             "roster" => Roster(args.Skip(1), output, workingDirectory, domains),
             "former" => Former(args.Skip(1), output, workingDirectory, domains),
-            _ => output.UsageError($"Unknown command 'character {args[0]}'. Character commands are new, skills, level, milestone, mark, improve, spells, former, npc, import, roster and show.\n{Usage}"),
+            _ => output.UsageError($"Unknown command 'character {args[0]}'. Character commands are new, skills, level, milestone, mark, improve, spells, former, definition, import, roster and show.\n{Usage}"),
         };
     }
 
@@ -182,7 +182,7 @@ internal static class CharacterCommand
         return TalesCli.Ok;
     }
 
-    private static int Npc(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
+    private static int WriteDefinition(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--id", "--out"], []);
         if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null || parsed.Single("--out") is null || !RustyTales.Kernel.Definitions.DefinitionIds.IsValid(parsed.Single("--id") ?? "")))
@@ -204,20 +204,20 @@ internal static class CharacterCommand
         string path = Path.GetFullPath(parsed.Single("--out")!, workingDirectory);
         try
         {
-            File.WriteAllText(path, NpcFile.ToJson(loaded.Character!, parsed.Single("--id")!));
+            File.WriteAllText(path, CharacterDefinitions.ToJson(loaded.Character!, parsed.Single("--id")!));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return output.Problems([new ModuleDiagnostic("npc.write", $"Can't write the NPC definition: {exception.Message}", File: path)]);
+            return output.Problems([new ModuleDiagnostic("character.write", $"Can't write the character definition: {exception.Message}", File: path)]);
         }
 
         if (output.Json)
         {
-            output.WriteJson(new { ok = true, npc = parsed.Single("--id"), path });
+            output.WriteJson(new { ok = true, character = parsed.Single("--id"), path });
         }
         else
         {
-            output.Line($"NPC {parsed.Single("--id")} saved to {path}.");
+            output.Line($"Character definition {parsed.Single("--id")} saved to {path}.");
         }
 
         return TalesCli.Ok;

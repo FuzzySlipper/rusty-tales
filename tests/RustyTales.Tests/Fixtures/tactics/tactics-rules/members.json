@@ -1,8 +1,8 @@
 [
-  { "type": "monster", "id": "bandit", "name": "Bandit", "tracks": { "hp": "4" }, "actions": [], "xp": 10 },
-  { "type": "monster", "id": "brigand", "name": "Brigand", "tracks": { "hp": "2" }, "actions": [], "xp": 5 },
-  { "type": "monster", "id": "ghoul", "name": "Ghoul", "tracks": { "hp": "6" }, "actions": [], "xp": 15 },
-  { "type": "monster", "id": "tomb_rat", "name": "Tomb rat", "tracks": { "hp": "2" }, "actions": [], "xp": 2 },
+  { "type": "character", "id": "bandit", "name": "Bandit", "vitals": { "tracks": { "hp": "4" } }, "combat": { "xp": 10 } },
+  { "type": "character", "id": "brigand", "name": "Brigand", "vitals": { "tracks": { "hp": "2" } }, "combat": { "xp": 5 } },
+  { "type": "character", "id": "ghoul", "name": "Ghoul", "vitals": { "tracks": { "hp": "6" } }, "combat": { "xp": 15 } },
+  { "type": "character", "id": "tomb_rat", "name": "Tomb rat", "vitals": { "tracks": { "hp": "2" } }, "combat": { "xp": 2 } },
   { "type": "body", "id": "spear_line", "name": "The spear line", "size": 4, "faction": "party", "step_ms": 500, "turn_ms": 250, "actions": ["javelin", "spear"] },
   { "type": "body", "id": "lantern_crew", "name": "The lantern crew", "size": 4, "faction": "party", "step_ms": 400, "turn_ms": 200, "actions": ["javelin", "spear"] },
   { "type": "body", "id": "bandit", "name": "Bandit", "size": 1, "faction": "raiders", "step_ms": 450, "turn_ms": 150 },

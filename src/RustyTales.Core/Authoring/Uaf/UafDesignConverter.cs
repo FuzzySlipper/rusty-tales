@@ -854,7 +854,7 @@ public static class UafImporter
             {
                 ["type"] = "figure",
                 ["id"] = figId,
-                ["monster"] = qualifiedMonster,
+                ["character"] = qualifiedMonster,
                 ["sprite"] = spriteRef,
                 ["icon"] = spriteRef == $"{artModuleId}:foe" ? $"{artModuleId}:foe_icon" : spriteRef,
             });
@@ -948,7 +948,7 @@ public static class UafImporter
 
         if (npcs.Count > 0)
         {
-            WriteJson(campaignDir, "npcs.json", npcs);
+            WriteJson(campaignDir, "characters.json", npcs);
         }
 
         if (figures.Count > 0)
@@ -1693,7 +1693,7 @@ public static class UafImporter
             {
                 monstersArray.Add((JsonNode?)new JsonObject
                 {
-                    ["monster"] = resolved,
+                    ["character"] = resolved,
                     ["count"] = countExpr,
                 });
             }
@@ -1710,7 +1710,7 @@ public static class UafImporter
             {
                 monstersArray.Add((JsonNode?)new JsonObject
                 {
-                    ["monster"] = anyMonster,
+                    ["character"] = anyMonster,
                     ["count"] = "1",
                 });
             }
@@ -1721,7 +1721,7 @@ public static class UafImporter
             ["type"] = "encounter",
             ["id"] = encounterId,
             ["name"] = UafTextParser.DisplayName(rec.First("name") ?? ToDisplayTitle(baseName)),
-            ["monsters"] = monstersArray,
+            ["members"] = monstersArray,
         });
 
         return encounterId;
@@ -2386,7 +2386,7 @@ public static class UafImporter
             ["type"] = "event",
             ["id"] = eventId,
             ["kind"] = "join",
-            ["npc"] = npcId,
+            ["character"] = npcId,
         };
         if (nextRef is not null)
         {
@@ -2423,7 +2423,7 @@ public static class UafImporter
             ["type"] = "event",
             ["id"] = eventId,
             ["kind"] = "dismiss",
-            ["npc"] = npcId,
+            ["character"] = npcId,
         };
         if (nextRef is not null)
         {
@@ -2549,27 +2549,7 @@ public static class UafImporter
             balancesObj[currencyLocal] = gold;
         }
 
-        return new JsonObject
-        {
-            ["type"] = "npc",
-            ["id"] = npcId,
-            ["character"] = new JsonObject
-            {
-                ["name"] = name,
-                ["race"] = raceRef,
-                ["creation"] = profile.Creation,
-                ["levels"] = new JsonArray
-                {
-                    (JsonNode?)new JsonObject { ["class"] = classRef, ["gain"] = hp },
-                },
-                ["experience"] = 0,
-                ["attributes"] = attrs,
-                ["tracks"] = tracksObj,
-                ["balances"] = balancesObj,
-                ["equipment"] = equipment,
-                ["conditions"] = new JsonArray(),
-            },
-        };
+        return ImportedCharacters.Person(npcId, name, raceRef, profile.Creation, classRef, hp, attrs, tracksObj, balancesObj, equipment);
     }
 
     private static string InferVariableType(string rawValue, out string initial, out string exprValue)

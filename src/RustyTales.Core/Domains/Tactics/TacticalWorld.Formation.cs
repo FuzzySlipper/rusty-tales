@@ -124,7 +124,7 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>
-    /// The board a monster group stands on: the formation its placement names, with who holds
+    /// The board a group stands on: the formation its placement names, with who holds
     /// each position (by x,y) as its actor ID and whether they can be struck (still standing,
     /// and the formation's strikeable read over the member's own creature). Null for the party
     /// body, whose board is the campaign's (<see cref="PartyFormation"/>), and for a body whose

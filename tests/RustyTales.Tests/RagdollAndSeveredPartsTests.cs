@@ -68,12 +68,11 @@ public sealed class RagdollAndSeveredPartsTests
               { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "sentinel",
                 "name": "Clockwork Sentinel",
-                "tracks": { "hp": 10 },
-                "actions": [],
-                "xp": 10
+                "vitals": { "tracks": { "hp": 10 } },
+                "combat": { "xp": 10 }
               },
               {
                 "type": "timed_action",
@@ -112,7 +111,7 @@ public sealed class RagdollAndSeveredPartsTests
             ("campaign.json", """
             [
               { "type": "figure", "id": "bot_fig", "body": "rag-rules:bot_body", "sprite": "rag-art:bot_model" },
-              { "type": "npc", "id": "vance", "character": { "name": "Vance", "creation": "rag-rules:std", "levels": [{ "class": "rag-rules:hero", "gain": 20 }], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 20, "max": 20 } }, "balances": {}, "equipment": [], "pack": [], "conditions": [] } },
+              { "type": "character", "id": "vance", "name": "Vance", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "creation": "rag-rules:std", "levels": [{ "class": "rag-rules:hero", "gain": 20 }], "experience": 0 } },
               {
                 "type": "campaign",
                 "id": "main",
@@ -143,8 +142,8 @@ public sealed class RagdollAndSeveredPartsTests
                 "factions": { "party": { "hostile_to": ["enemy"] }, "enemy": { "hostile_to": ["party"] } },
                 "bodies": [
                   { "id": "party", "body": "rag-rules:party_body", "party": true },
-                  { "id": "bot_1", "body": "rag-rules:bot_body", "at": [2, 0], "facing": "west", "members": [{ "monster": "rag-rules:sentinel" }] },
-                  { "id": "bot_2", "body": "rag-rules:bot_body", "at": [2, 1], "facing": "west", "members": [{ "monster": "rag-rules:sentinel" }] }
+                  { "id": "bot_1", "body": "rag-rules:bot_body", "at": [2, 0], "facing": "west", "members": [{ "character": "rag-rules:sentinel" }] },
+                  { "id": "bot_2", "body": "rag-rules:bot_body", "at": [2, 1], "facing": "west", "members": [{ "character": "rag-rules:sentinel" }] }
                 ]
               }
             ]

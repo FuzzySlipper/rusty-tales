@@ -2,13 +2,13 @@
   "type": "encounter",
   "id": "cult_cell",
   "name": "Cult cell",
-  "monsters": [
+  "members": [
     {
-      "monster": "cultist",
+      "character": "cultist",
       "count": "3"
     },
     {
-      "monster": "thug",
+      "character": "thug",
       "count": "1"
     }
   ]

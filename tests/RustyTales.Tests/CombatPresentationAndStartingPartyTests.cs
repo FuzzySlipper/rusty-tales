@@ -121,7 +121,7 @@ public sealed class CombatPresentationAndStartingPartyTests
             output,
             scratch.Root);
         Assert.Equal(TalesCli.Ok, created);
-        int exported = TalesCli.Run(["character", "npc", charPath, "--module", classic, "--id", npcId, "--out", npcPath], output, scratch.Root);
+        int exported = TalesCli.Run(["character", "definition", charPath, "--module", classic, "--id", npcId, "--out", npcPath], output, scratch.Root);
         Assert.Equal(TalesCli.Ok, exported);
         return File.ReadAllText(npcPath);
     }

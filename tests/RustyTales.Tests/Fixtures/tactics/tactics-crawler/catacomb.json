@@ -19,8 +19,8 @@
     "area": "catacomb",
     "bodies": [
       { "id": "crew", "body": "tactics-rules:lantern_crew", "party": true },
-      { "id": "ghoul", "body": "tactics-rules:ghoul", "at": [4, 0], "facing": "west", "members": [ { "monster": "tactics-rules:ghoul" } ], "on_defeat": "tactics-rules:ghoul_falls" },
-      { "id": "rats", "body": "tactics-rules:rat_pack", "at": [6, 1], "facing": "west", "members": [ { "monster": "tactics-rules:tomb_rat", "count": 3 } ], "behavior": "tactics-rules:swarm" }
+      { "id": "ghoul", "body": "tactics-rules:ghoul", "at": [4, 0], "facing": "west", "members": [ { "character": "tactics-rules:ghoul" } ], "on_defeat": "tactics-rules:ghoul_falls" },
+      { "id": "rats", "body": "tactics-rules:rat_pack", "at": [6, 1], "facing": "west", "members": [ { "character": "tactics-rules:tomb_rat", "count": 3 } ], "behavior": "tactics-rules:swarm" }
     ]
   },
   {

@@ -2,9 +2,9 @@
   "type": "encounter",
   "id": "boarders",
   "name": "Boarding party",
-  "monsters": [
+  "members": [
     {
-      "monster": "pirate",
+      "character": "pirate",
       "count": "3"
     }
   ]

@@ -176,7 +176,7 @@ public sealed class ScriptReadsTests
               { "type": "combat", "id": "skirmish", "name": "Skirmish", "round_seconds": 6, "track": "hp", "budget": [{ "id": "action", "per_turn": 1 }], "initiative": "1d6", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "defeated": "self.hp <= 0" },
               { "type": "item_state", "id": "loaded", "value_type": "boolean", "initial": "true" },
               { "type": "item", "id": "musket", "name": "Musket", "kind": "weapon", "cost": 10, "currency": "gold", "weight": 3, "tags": ["musket"], "state": { "loaded": "true" } },
-              { "type": "monster", "id": "goblin", "name": "Goblin", "tracks": { "hp": "6" }, "actions": [], "xp": 10 },
+              { "type": "character", "id": "goblin", "name": "Goblin", "vitals": { "tracks": { "hp": "6" } }, "combat": { "xp": 10 } },
               {
                 "type": "timed_action",
                 "id": "fire",
@@ -241,34 +241,22 @@ public sealed class ScriptReadsTests
               { "type": "variable", "id": "discipline", "value_type": "number", "initial": "80" },
               { "type": "variable", "id": "smoke", "scope": "area", "value_type": "boolean", "initial": "false" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "ada",
-                "character": {
-                  "name": "Ada",
-                  "creation": "rules:c",
-                  "levels": [{ "class": "rules:soldier", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": {},
-                  "equipment": [{ "item": "rules:musket", "state": { "loaded": true } }],
-                  "conditions": []
-                }
+                "name": "Ada",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:soldier", "gain": 10 }], "experience": 0 },
+                "belongings": { "equipment": [{ "item": "rules:musket", "state": { "loaded": true } }] }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "brom",
-                "character": {
-                  "name": "Brom",
-                  "creation": "rules:c",
-                  "levels": [{ "class": "rules:soldier", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": {},
-                  "equipment": [{ "item": "rules:musket", "state": { "loaded": false } }],
-                  "conditions": []
-                }
+                "name": "Brom",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:soldier", "gain": 10 }], "experience": 0 },
+                "belongings": { "equipment": [{ "item": "rules:musket", "state": { "loaded": false } }] }
               },
               {
                 "type": "area",
@@ -293,7 +281,7 @@ public sealed class ScriptReadsTests
                     "body": "rules:goblin_body",
                     "at": [2, 0],
                     "facing": "west",
-                    "members": [{ "id": "g1", "monster": "rules:goblin", "name": "Goblin" }]
+                    "members": [{ "id": "g1", "character": "rules:goblin", "name": "Goblin" }]
                   }
                 ]
               },

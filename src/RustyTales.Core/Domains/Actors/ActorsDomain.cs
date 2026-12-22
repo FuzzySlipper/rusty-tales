@@ -67,7 +67,7 @@ public sealed record PartyPushedFact(
 }
 
 /// <summary>
-/// An area's NPC actors: where each stands, how it wanders, patrols, chases
+/// An area's character actors: where each stands, how it wanders, patrols, chases
 /// or keeps its schedule, talking to it, its <c>on_contact</c> event and the
 /// <c>move_actor</c> event kind. Its section saves the places actors have
 /// moved to. Without it a module set declares no area actors.
@@ -99,7 +99,7 @@ public sealed class ActorsDomain : ITalesDomain
         [
             new("fault", new EnumKind(["theft", "trespass", "door_force", "pickpocket", "attack", "kill", "custom"]), true, "The category of fault being observed."),
             new("owner", new TextKind(), false, "Optional owner string of the affected property or victim (for example \"faction:britain\" or \"actor:smith\")."),
-            new("actor", new TextKind(), false, "Optional subject actor ID (for example the pickpocketed or attacked NPC)."),
+            new("actor", new TextKind(), false, "Optional subject actor ID (for example the pickpocketed or attacked character)."),
             new("radius", new IntegerKind(), false, "Maximum witness distance in Manhattan cells (default 8; each actor's awareness_radius caps its own perception)."),
             new("los", new BooleanKind(), false, "Whether unobstructed line of sight is required to witness the act (default true)."),
             new("at", new ListKind(new IntegerKind(), 2), false, "Optional [x, y] cell where the act happened; defaults to the party's current cell."),
@@ -151,7 +151,7 @@ public sealed class ActorsDomain : ITalesDomain
 
     public string Id => "actors";
 
-    public string Description => "Area actors (NPCs): where they stand, wandering, patrols, chasing and schedules, talking to them, on_contact, move_actor, witness observation, and per-actor memory.";
+    public string Description => "Area actors (characters): where they stand, wandering, patrols, chasing and schedules, talking to them, on_contact, move_actor, witness observation, and per-actor memory.";
 
     /// <summary>Where the area actors of a running campaign stand.</summary>
     public static ActorPlaces StateOf(DomainState state) => state.Get(Section);
@@ -436,7 +436,7 @@ public sealed class ActorPlaces
     /// <summary>Persistent log of witnessed faults across the campaign.</summary>
     public List<FaultRecord> Faults { get; } = [];
 
-    /// <summary>Persistent state of campaign-level roaming NPC parties keyed by roaming party ID.</summary>
+    /// <summary>Persistent state of campaign-level roaming character parties keyed by roaming party ID.</summary>
     public Dictionary<string, RoamingPartyState> RoamingParties { get; } = new(StringComparer.Ordinal);
 
     /// <summary>If a live combat was started against a roaming party, its ID so victory marks it defeated.</summary>

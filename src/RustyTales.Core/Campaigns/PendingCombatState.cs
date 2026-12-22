@@ -52,7 +52,7 @@ public sealed record PendingCombatantSource(string Id, int Side, string Name)
 public sealed record PendingFightMember(
     string Name,
     int Side,
-    string? MonsterId,
+    string? DefinitionId,
     string? ClassId,
     decimal Start,
     decimal? Max,

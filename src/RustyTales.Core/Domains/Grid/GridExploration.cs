@@ -427,8 +427,8 @@ public sealed class GridExploration(CampaignRunner runner)
             move.Interrupted));
     }
 
-    /// <summary>Runs the shared movement pipeline for a non-party NPC or tactical body move (plates + <c>movement.committed</c>; never ticks party upkeep, periodic steps, or wandering).</summary>
-    internal static void CommitNpcMovement(
+    /// <summary>Runs the shared movement pipeline for a non-party character or tactical body move (plates + <c>movement.committed</c>; never ticks party upkeep, periodic steps, or wandering).</summary>
+    internal static void CommitMoverMovement(
         CampaignRunner runner,
         string mover,
         Definition area,
@@ -443,7 +443,7 @@ public sealed class GridExploration(CampaignRunner runner)
         CommittedMovement move = new()
         {
             Mover = mover,
-            Cause = "npc",
+            Cause = "character",
             AreaId = area.QualifiedId,
             Start = start,
             End = end,
@@ -1417,7 +1417,7 @@ public sealed class GridExploration(CampaignRunner runner)
         {
             if (actor.Event is not null)
             {
-                entries.Add($"{actor.Name} [{actor.Id}] (NPC)");
+                entries.Add($"{actor.Name} [{actor.Id}] (actor)");
             }
             else
             {

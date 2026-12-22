@@ -18,7 +18,7 @@ public static partial class GenreKits
             "fixed_party_start: starting_party skips character creation straight into the story",
             "village_hub: shop + inn rest + elder quest flag check + area travel",
             "jrpg_damage_formula: max(1, attack_power + weapon_power - target.defense) with MP skills",
-            "monster_variant: deriving boss foes from base enemies via \"extends\"",
+            "character_variant: deriving boss foes from base enemies via \"extends\"",
         ]);
 
     private static void ScaffoldClassicJrpg(
@@ -258,25 +258,25 @@ public static partial class GenreKits
                 "always": [ { "op": "heal", "amount": "self.magic_power + use.power" } ]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "wild_imp",
                 "name": "Wild Imp",
-                "class": "blade",
-                "level": 1,
-                "tracks": { "hp": "14" },
+                "vitals": { "tracks": { "hp": "14" } },
                 "stats": { "attack_power": "7", "defense": "2", "spd": "5" },
-                "actions": [ { "action": "attack", "name": "claw", "power": "3" } ],
-                "xp": 35
+                "combat": {
+                  "acts_as": { "class": "blade", "level": 1 },
+                  "actions": [ { "action": "attack", "name": "claw", "power": "3" } ],
+                  "xp": 35
+                }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "marsh_fiend",
                 "extends": "wild_imp",
                 "name": "Marsh Fiend",
-                "level": 2,
-                "tracks": { "hp": "24" },
+                "vitals": { "tracks": { "hp": "24" } },
                 "stats": { "attack_power": "10", "defense": "4", "spd": "7" },
-                "xp": 80
+                "combat": { "acts_as": { "level": 2 }, "xp": 80 }
               }
             ]
             """);
@@ -335,57 +335,53 @@ public static partial class GenreKits
               { "type": "variable", "id": "fiend_defeated", "value_type": "boolean", "initial": "false" },
               { "type": "figure", "id": "blade_fig", "class": "{{rulesId}}:blade", "sprite": "{{artId}}:hero_a", "icon": "{{artId}}:hero_icon" },
               { "type": "figure", "id": "sage_fig", "class": "{{rulesId}}:sage", "sprite": "{{artId}}:hero_b", "icon": "{{artId}}:hero_icon" },
-              { "type": "figure", "id": "imp_fig", "monster": "{{rulesId}}:wild_imp", "sprite": "{{artId}}:foe", "icon": "{{artId}}:foe_icon" },
-              { "type": "figure", "id": "fiend_fig", "monster": "{{rulesId}}:marsh_fiend", "sprite": "{{artId}}:foe", "icon": "{{artId}}:foe_icon" },
+              { "type": "figure", "id": "imp_fig", "character": "{{rulesId}}:wild_imp", "sprite": "{{artId}}:foe", "icon": "{{artId}}:foe_icon" },
+              { "type": "figure", "id": "fiend_fig", "character": "{{rulesId}}:marsh_fiend", "sprite": "{{artId}}:foe", "icon": "{{artId}}:foe_icon" },
               {
                 "type": "encounter",
                 "id": "imp_scouts",
                 "name": "Wild Imps",
-                "monsters": [ { "monster": "{{rulesId}}:wild_imp", "count": "2" } ]
+                "members": [ { "character": "{{rulesId}}:wild_imp", "count": "2" } ]
               },
               {
                 "type": "encounter",
                 "id": "marsh_boss",
                 "name": "Marsh Fiend",
-                "monsters": [ { "monster": "{{rulesId}}:marsh_fiend", "count": "1" } ]
+                "members": [ { "character": "{{rulesId}}:marsh_fiend", "count": "1" } ]
               }
             ]
             """);
 
-        WriteText(campaignDir, "npcs.json", $$"""
+        WriteText(campaignDir, "characters.json", $$"""
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "kestrel",
-                "character": {
-                  "name": "Kestrel",
+                "name": "Kestrel",
+                "portrait": "{{artId}}:hero_icon",
+                "vitals": { "tracks": { "hp": { "current": 24, "max": 24 }, "mp": { "current": 16 } } },
+                "stats": { "atk": 10, "def": 9, "mag": 8, "spd": 8 },
+                "progression": {
                   "creation": "{{rulesId}}:standard",
                   "levels": [ { "class": "{{rulesId}}:blade", "gain": 24 } ],
-                  "experience": 0,
-                  "attributes": { "atk": 10, "def": 9, "mag": 8, "spd": 8 },
-                  "tracks": { "hp": { "current": 24, "max": 24 }, "mp": { "current": 16 } },
-                  "balances": { "coins": 50 },
-                  "equipment": ["{{rulesId}}:iron_blade", "{{rulesId}}:travel_vest"],
-                  "conditions": [],
-                  "portrait": "{{artId}}:hero_icon"
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "coins": 50 }, "equipment": ["{{rulesId}}:iron_blade", "{{rulesId}}:travel_vest"] }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "lyra",
-                "character": {
-                  "name": "Lyra",
+                "name": "Lyra",
+                "portrait": "{{artId}}:hero_icon",
+                "vitals": { "tracks": { "hp": { "current": 18, "max": 18 }, "mp": { "current": 18 } } },
+                "stats": { "atk": 8, "def": 8, "mag": 10, "spd": 9 },
+                "progression": {
                   "creation": "{{rulesId}}:standard",
                   "levels": [ { "class": "{{rulesId}}:sage", "gain": 18 } ],
-                  "experience": 0,
-                  "attributes": { "atk": 8, "def": 8, "mag": 10, "spd": 9 },
-                  "tracks": { "hp": { "current": 18, "max": 18 }, "mp": { "current": 18 } },
-                  "balances": { "coins": 50 },
-                  "equipment": ["{{rulesId}}:ash_rod"],
-                  "spells": ["{{rulesId}}:spark", "{{rulesId}}:restore"],
-                  "conditions": [],
-                  "portrait": "{{artId}}:hero_icon"
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "coins": 50 }, "equipment": ["{{rulesId}}:ash_rod"] },
+                "spells": { "known": ["{{rulesId}}:spark", "{{rulesId}}:restore"] }
               }
             ]
             """);
@@ -532,7 +528,7 @@ public static partial class GenreKits
             ## Included patterns
             - **Fixed starting party:** `starting_party: ["kestrel", "lyra"]` skips character creation so players enter straight into the adventure.
             - **JRPG leveling & math:** character-level XP (`experience_to: "each"`), high-hit-rate `accuracy` check, MP spells `spark` and `restore`.
-            - **Monster inheritance (`extends`):** `marsh_fiend` extends `wild_imp` in `modules/{{rulesId}}/combat.json`.
+            - **Character inheritance (`extends`):** `marsh_fiend` extends `wild_imp` in `modules/{{rulesId}}/combat.json`.
             - **Village hub (`village_hub`):** reusable item shop + inn rest + elder quest check + dungeon travel.
             """);
     }

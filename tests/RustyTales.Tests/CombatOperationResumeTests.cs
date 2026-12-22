@@ -25,8 +25,8 @@ public sealed class CombatOperationResumeTests
         string root = WriteTailRuleset(modules);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attacker = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guard = rules.Find(DefinitionTypes.Monster, "guard_monster", out _)!;
+        Definition attacker = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guard = rules.Find(DefinitionTypes.Character, "guard_monster", out _)!;
 
         ScenarioResult uninterrupted = RunTailAction(rules, combat, attacker, guard, restore: false);
         ScenarioResult restored = RunTailAction(rules, combat, attacker, guard, restore: true);
@@ -50,8 +50,8 @@ public sealed class CombatOperationResumeTests
         string root = WriteNestedTailRuleset(modules);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attacker = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guard = rules.Find(DefinitionTypes.Monster, "guard_monster", out _)!;
+        Definition attacker = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guard = rules.Find(DefinitionTypes.Character, "guard_monster", out _)!;
 
         ScenarioResult uninterrupted = RunNestedTail(rules, combat, attacker, guard, restore: false);
         ScenarioResult restored = RunNestedTail(rules, combat, attacker, guard, restore: true);
@@ -78,8 +78,8 @@ public sealed class CombatOperationResumeTests
         string root = WriteMovementTailRuleset(modules);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "movement_duel", out _)!;
-        Definition mover = rules.Find(DefinitionTypes.Monster, "mover", out _)!;
-        Definition watcher = rules.Find(DefinitionTypes.Monster, "watcher", out _)!;
+        Definition mover = rules.Find(DefinitionTypes.Character, "mover", out _)!;
+        Definition watcher = rules.Find(DefinitionTypes.Character, "watcher", out _)!;
         CombatSetup setup = new([new Cell(1, 0), new Cell(2, 0)], SurprisedSide: -1);
 
         ScenarioResult uninterrupted = RunMovementTail(rules, combat, mover, watcher, setup, restore: false);
@@ -103,8 +103,8 @@ public sealed class CombatOperationResumeTests
         string root = WriteNestedPostRollRuleset(modules);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attacker = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
-        Definition guard = rules.Find(DefinitionTypes.Monster, "guard_monster", out _)!;
+        Definition attacker = rules.Find(DefinitionTypes.Character, "attacker", out _)!;
+        Definition guard = rules.Find(DefinitionTypes.Character, "guard_monster", out _)!;
 
         PostRollResult uninterrupted = RunNestedPostRoll(rules, combat, attacker, guard, restore: false);
         PostRollResult restored = RunNestedPostRoll(rules, combat, attacker, guard, restore: true);
@@ -136,8 +136,8 @@ public sealed class CombatOperationResumeTests
         string root = WriteConditionPostRollRuleset(modules);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attacker = rules.Find(DefinitionTypes.Monster, "conditioned", out _)!;
-        Definition guard = rules.Find(DefinitionTypes.Monster, "guard_monster", out _)!;
+        Definition attacker = rules.Find(DefinitionTypes.Character, "conditioned", out _)!;
+        Definition guard = rules.Find(DefinitionTypes.Character, "guard_monster", out _)!;
 
         PostRollResult uninterrupted = RunConditionPostRoll(rules, combat, attacker, guard, restore: false);
         PostRollResult restored = RunConditionPostRoll(rules, combat, attacker, guard, restore: true);
@@ -170,7 +170,7 @@ public sealed class CombatOperationResumeTests
         Assert.Empty(set.Diagnostics);
         RuleSet rules = set.Rules!;
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition guard = rules.Find(DefinitionTypes.Monster, "guard_monster", out _)!;
+        Definition guard = rules.Find(DefinitionTypes.Character, "guard_monster", out _)!;
 
         SkillMarkResult? declined = null;
         foreach (bool accept in new[] { false, true })
@@ -394,13 +394,16 @@ public sealed class CombatOperationResumeTests
               ] }
             """);
         modules.Write("rules/conditioned.json", """
-            { "type": "monster", "id": "conditioned", "name": "Conditioned", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "15" },
-              "actions": [ { "action": "wait" } ], "xp": 0 }
+            { "type": "character", "id": "conditioned", "name": "Conditioned",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "actions": [ { "action": "wait" } ] } }
             """);
         modules.Write("rules/guard_monster.json", """
-            { "type": "monster", "id": "guard_monster", "name": "Guard", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "5" }, "actions": [], "xp": 0 }
+            { "type": "character", "id": "guard_monster", "name": "Guard",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "5" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 } } }
             """);
         return root;
     }
@@ -804,14 +807,16 @@ public sealed class CombatOperationResumeTests
               "use": { "action": "parting" } }
             """);
         modules.Write("rules/mover.json", """
-            { "type": "monster", "id": "mover", "name": "Mover", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "15", "movement": "3" },
-              "actions": [ { "action": "advance" } ], "xp": 0 }
+            { "type": "character", "id": "mover", "name": "Mover",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15", "movement": "3" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "actions": [ { "action": "advance" } ] } }
             """);
         modules.Write("rules/watcher.json", """
-            { "type": "monster", "id": "watcher", "name": "Watcher", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "5", "movement": "3" },
-              "actions": [], "reactions": [ "parting_reaction" ], "xp": 0 }
+            { "type": "character", "id": "watcher", "name": "Watcher",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "5", "movement": "3" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "reactions": [ "parting_reaction" ] } }
             """);
         return root;
     }
@@ -845,9 +850,10 @@ public sealed class CombatOperationResumeTests
             ? "[]"
             : $"[ {string.Join(", ", reactions.Select(reaction => $"\"{reaction}\""))} ]";
         modules.Write($"rules/{id}.json", $$"""
-            { "type": "monster", "id": "{{id}}", "name": "{{name}}", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "{{(id == "attacker" ? "15" : "5")}}" },
-              "actions": {{actions}}, "reactions": {{reactionJson}}, "xp": 0 }
+            { "type": "character", "id": "{{id}}", "name": "{{name}}",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "{{(id == "attacker" ? "15" : "5")}}" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "actions": {{actions}}, "reactions": {{reactionJson}} } }
             """);
     }
 }

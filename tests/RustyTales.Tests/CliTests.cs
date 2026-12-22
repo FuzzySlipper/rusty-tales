@@ -92,7 +92,7 @@ public sealed class CliTests
     public void EvalRunsChecksWithSeededRolls()
     {
         string[] args = ["eval", "--check", "attack", "--module", "modules/classic", "--seed", "7", "--json",
-            "--context", """{"self": {"class": "fighter", "level": 5, "str": 17}, "target": {"monster": "ogre"}}"""];
+            "--context", """{"self": {"class": "fighter", "level": 5, "str": 17}, "target": {"character": "ogre"}}"""];
 
         (int code, string output) = RunInRepository(args);
         (_, string again) = RunInRepository(args);
@@ -177,7 +177,7 @@ public sealed class CliTests
         string transcript = CliTranscript.Run(scratch.Root,
             ["character", "new", "--module", Rules.ClassicPath, "--class", "fighter", "--race", "dwarf", "--name", "Brom", "--attributes", "str=17,dex=10,con=14,int=9,wis=15,cha=10", "--out", "brom.json"],
             ["eval", "self.thac0 + self.str_to_hit", "--module", Rules.ClassicPath, "--context", """{"self": "@brom.json"}"""],
-            ["eval", "--check", "save_spell", "--module", Rules.ClassicPath, "--context", """{"self": "@brom.json", "target": {"monster": "skeleton"}}""", "--seed", "2"],
+            ["eval", "--check", "save_spell", "--module", Rules.ClassicPath, "--context", """{"self": "@brom.json", "target": {"character": "skeleton"}}""", "--seed", "2"],
             ["eval", "self.level", "--module", Rules.ClassicPath, "--context", """{"self": "@missing.json"}"""]);
 
         Assert.Contains("self.thac0 + self.str_to_hit = 21 (number)", transcript, StringComparison.Ordinal);

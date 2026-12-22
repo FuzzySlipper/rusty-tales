@@ -101,7 +101,9 @@ public static partial class DefinitionReader
         {
             diagnostics.Add(new ModuleDiagnostic(
                 "definition.type-unknown",
-                $"'{typeName}' is not a definition type. Types: {TypeList(domains)}. Run `tales schema <type>` for a type's fields.",
+                typeName is "monster" or "npc"
+                    ? $"'{typeName}' is no longer a definition type: everyone is a character. Run `node scripts/convert-characters.mjs --write <module folder>` from the Tales repository; docs/migrations/one-character-definition.md says what it changes."
+                    : $"'{typeName}' is not a definition type. Types: {TypeList(domains)}. Run `tales schema <type>` for a type's fields.",
                 module,
                 file,
                 Definition.CombinePath(rootPath, "$.type")));
@@ -111,14 +113,14 @@ public static partial class DefinitionReader
         return type;
     }
 
-    /// <summary>The fields a hostile area actor had; area actors are NPCs now, and creatures that fight are tactics bodies.</summary>
-    private static readonly string[] HostileActorFields = ["monster", "count", "combat", "aggro_range", "on_defeat"];
+    /// <summary>The fields a hostile area actor had; area actors are characters now, and creatures that fight are tactics bodies.</summary>
+    private static readonly string[] HostileActorFields = ["character", "count", "combat", "aggro_range", "on_defeat"];
 
     [GeneratedRegex(@"^\$\.actors\[\d+\]$")]
     private static partial Regex AreaActorPath();
 
     private static string HostileActorMessage(string field) =>
-        $"Area actors are NPCs and don't fight, so an actor has no \"{field}\". Make the creature a body of the area's tactics definition instead: a \"bodies\" entry with \"id\", \"body\" and \"at\", its monsters in \"members\" and \"on_defeat\" there (run `tales schema tactics`), with the area's clock {{ \"mode\": \"stepped\" }} to fight turn by turn, or \"real_time\".";
+        $"Area actors don't fight, so an actor has no \"{field}\". Make the creature a body of the area's tactics definition instead: a \"bodies\" entry with \"id\", \"body\" and \"at\", its characters in \"members\" and \"on_defeat\" there (run `tales schema tactics`), with the area's clock {{ \"mode\": \"stepped\" }} to fight turn by turn, or \"real_time\".";
 
     private static string TypeList(DomainRegistry domains) => string.Join(", ", AllTypes(domains).Select(type => type.Name));
 
@@ -488,7 +490,7 @@ public static partial class DefinitionReader
                 case ExpressionKind expression:
                     ReadExpression(value, expression, path);
                     break;
-                case ReferenceKind or StatKind:
+                case ReferenceKind or StatKind or SharedIdKind:
                     if (ExpectKind(value, JsonValueKind.String, path, kind))
                     {
                         _references.Add(new ReferenceSite(path, value.GetString()!, kind, SourceModuleFor(path)));
@@ -501,6 +503,9 @@ public static partial class DefinitionReader
                         ReadValue(value, orNull.Inner, path);
                     }
 
+                    break;
+                case TrackEntryKind:
+                    ReadValue(value, value.ValueKind == JsonValueKind.Object ? TrackEntryKind.Reading : TrackEntryKind.Maximum, path);
                     break;
                 case ItemEntryKind:
                     if (value.ValueKind == JsonValueKind.String)

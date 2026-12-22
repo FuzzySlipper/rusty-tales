@@ -15,11 +15,11 @@
   { "type": "variable", "id": "spoke_warden", "value_type": "boolean", "initial": "false" },
   { "type": "variable", "id": "shrine_blessed", "value_type": "boolean", "initial": "false" },
   { "type": "variable", "id": "dread_slain", "value_type": "boolean", "initial": "false" },
-  { "type": "figure", "id": "bone_guard_fig", "monster": "wizardry-rules:bone_guard", "sprite": "wizardry-art:bone_guard", "icon": "wizardry-art:skull_icon" },
-  { "type": "figure", "id": "gargoyle_fig", "monster": "wizardry-rules:crypt_gargoyle", "sprite": "wizardry-art:gargoyle", "icon": "wizardry-art:skull_icon" },
-  { "type": "figure", "id": "cultist_fig", "monster": "wizardry-rules:shadow_cultist", "sprite": "wizardry-art:cultist", "icon": "wizardry-art:skull_icon" },
-  { "type": "figure", "id": "ghoul_fig", "monster": "wizardry-rules:ghoul", "sprite": "wizardry-art:ghoul", "icon": "wizardry-art:skull_icon" },
-  { "type": "figure", "id": "dread_knight_fig", "monster": "wizardry-rules:dread_knight", "sprite": "wizardry-art:dread_knight", "icon": "wizardry-art:skull_icon" },
+  { "type": "figure", "id": "bone_guard_fig", "character": "wizardry-rules:bone_guard", "sprite": "wizardry-art:bone_guard", "icon": "wizardry-art:skull_icon" },
+  { "type": "figure", "id": "gargoyle_fig", "character": "wizardry-rules:crypt_gargoyle", "sprite": "wizardry-art:gargoyle", "icon": "wizardry-art:skull_icon" },
+  { "type": "figure", "id": "cultist_fig", "character": "wizardry-rules:shadow_cultist", "sprite": "wizardry-art:cultist", "icon": "wizardry-art:skull_icon" },
+  { "type": "figure", "id": "ghoul_fig", "character": "wizardry-rules:ghoul", "sprite": "wizardry-art:ghoul", "icon": "wizardry-art:skull_icon" },
+  { "type": "figure", "id": "dread_knight_fig", "character": "wizardry-rules:dread_knight", "sprite": "wizardry-art:dread_knight", "icon": "wizardry-art:skull_icon" },
   { "type": "figure", "id": "plate_worn", "item": "wizardry-rules:scale_mail", "icon": "wizardry-art:scale_mail_icon", "wears": { "outfit": "plate" } },
   { "type": "figure", "id": "jerkin_worn", "item": "wizardry-rules:studded_jerkin", "icon": "wizardry-art:studded_jerkin_icon", "wears": { "outfit": "leather" } },
   { "type": "figure", "id": "vestments_worn", "item": "wizardry-rules:lantern_vestments", "icon": "wizardry-art:lantern_vestments_icon", "wears": { "outfit": "vestments" } },
@@ -35,34 +35,34 @@
     "type": "encounter",
     "id": "catacomb_patrol",
     "name": "Catacomb Patrol",
-    "monsters": [
-      { "monster": "wizardry-rules:bone_guard", "count": "1" },
-      { "monster": "wizardry-rules:shadow_cultist", "count": "1" }
+    "members": [
+      { "character": "wizardry-rules:bone_guard", "count": "1" },
+      { "character": "wizardry-rules:shadow_cultist", "count": "1" }
     ]
   },
   {
     "type": "encounter",
     "id": "gargoyle_roost",
     "name": "Stone Gargoyles",
-    "monsters": [
-      { "monster": "wizardry-rules:crypt_gargoyle", "count": "2" }
+    "members": [
+      { "character": "wizardry-rules:crypt_gargoyle", "count": "2" }
     ]
   },
   {
     "type": "encounter",
     "id": "ghoul_warren",
     "name": "Ghoul Warren",
-    "monsters": [
-      { "monster": "wizardry-rules:ghoul", "count": "2" }
+    "members": [
+      { "character": "wizardry-rules:ghoul", "count": "2" }
     ]
   },
   {
     "type": "encounter",
     "id": "sanctum_boss",
     "name": "The Dread Knight",
-    "monsters": [
-      { "monster": "wizardry-rules:dread_knight", "count": "1" },
-      { "monster": "wizardry-rules:shadow_cultist", "count": "1" }
+    "members": [
+      { "character": "wizardry-rules:dread_knight", "count": "1" },
+      { "character": "wizardry-rules:shadow_cultist", "count": "1" }
     ]
   }
 ]

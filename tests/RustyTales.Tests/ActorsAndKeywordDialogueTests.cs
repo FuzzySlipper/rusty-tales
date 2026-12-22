@@ -61,18 +61,15 @@ public sealed class ActorsAndKeywordDialogueTests
                 "defeated": "self.life <= 0"
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Rowan",
+                "name": "Rowan",
+                "vitals": { "tracks": { "life": { "current": 16, "max": 16 } } },
+                "stats": { "charm": 10 },
+                "progression": {
                   "creation": "town-rules:standard",
                   "levels": [{ "class": "town-rules:seeker", "gain": 16 }],
-                  "experience": 0,
-                  "attributes": { "charm": 10 },
-                  "tracks": { "life": { "current": 16, "max": 16 } },
-                  "balances": {},
-                  "equipment": [],
-                  "conditions": []
+                  "experience": 0
                 }
               }
             ]

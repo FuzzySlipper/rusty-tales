@@ -377,12 +377,11 @@ public sealed class FireteamCompanionTests
                 "hit": [{ "op": "damage", "track": "hp", "amount": "15" }]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "imp",
                 "name": "Imp",
-                "tracks": { "hp": "60" },
-                "actions": [],
-                "xp": 50
+                "vitals": { "tracks": { "hp": "60" } },
+                "combat": { "xp": 50 }
               },
               {
                 "type": "body",
@@ -462,7 +461,7 @@ public sealed class FireteamCompanionTests
                     "pos": [12.0, 6.0, 0.0],
                     "yaw": 270,
                     "behavior": "ft-rules:imp_ai",
-                    "members": [{ "monster": "ft-rules:imp", "count": 1 }]
+                    "members": [{ "character": "ft-rules:imp", "count": 1 }]
                   }
             """
             : "";
@@ -471,52 +470,43 @@ public sealed class FireteamCompanionTests
             $$"""
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "alpha",
-                "character": {
-                  "name": "Alpha",
+                "name": "Alpha",
+                "vitals": { "tracks": { "hp": { "current": 100, "max": 100 }, "armor": { "current": 50, "max": 100 } } },
+                "stats": { "aim": 14 },
+                "progression": {
                   "creation": "ft-rules:standard",
                   "levels": [{ "class": "ft-rules:trooper", "gain": 100 }],
-                  "experience": 0,
-                  "attributes": { "aim": 14 },
-                  "tracks": { "hp": { "current": 100, "max": 100 }, "armor": { "current": 50, "max": 100 } },
-                  "balances": { "credits": 0 },
-                  "equipment": ["ft-rules:pistol"],
-                  "pack": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "credits": 0 }, "equipment": ["ft-rules:pistol"] }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "bravo",
-                "character": {
-                  "name": "Bravo",
+                "name": "Bravo",
+                "vitals": { "tracks": { "hp": { "current": 100, "max": 100 }, "armor": { "current": 50, "max": 100 } } },
+                "stats": { "aim": 14 },
+                "progression": {
                   "creation": "ft-rules:standard",
                   "levels": [{ "class": "ft-rules:trooper", "gain": 100 }],
-                  "experience": 0,
-                  "attributes": { "aim": 14 },
-                  "tracks": { "hp": { "current": 100, "max": 100 }, "armor": { "current": 50, "max": 100 } },
-                  "balances": { "credits": 0 },
-                  "equipment": ["ft-rules:shotgun"],
-                  "pack": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "credits": 0 }, "equipment": ["ft-rules:shotgun"] }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "charlie",
-                "character": {
-                  "name": "Charlie",
+                "name": "Charlie",
+                "vitals": { "tracks": { "hp": { "current": 100, "max": 100 }, "armor": { "current": 50, "max": 100 } } },
+                "stats": { "aim": 14 },
+                "progression": {
                   "creation": "ft-rules:standard",
                   "levels": [{ "class": "ft-rules:trooper", "gain": 100 }],
-                  "experience": 0,
-                  "attributes": { "aim": 14 },
-                  "tracks": { "hp": { "current": 100, "max": 100 }, "armor": { "current": 50, "max": 100 } },
-                  "balances": { "credits": 0 },
-                  "equipment": ["ft-rules:plasma"],
-                  "pack": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "credits": 0 }, "equipment": ["ft-rules:plasma"] }
               },
               {
                 "type": "area",

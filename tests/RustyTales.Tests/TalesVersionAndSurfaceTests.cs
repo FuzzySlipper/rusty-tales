@@ -299,7 +299,7 @@ public sealed class TalesVersionAndSurfaceTests
             ("event", "surface-sample:intro"),
             ("fx", "surface-sample:spark"),
             ("item", "surface-sample:dagger"),
-            ("monster", "surface-sample:goblin"),
+            ("character", "surface-sample:goblin"),
             ("operations", "surface-sample:scald"),
             ("skill", "surface-sample:stealth"),
             ("spell", "surface-sample:flare"),

@@ -57,12 +57,12 @@ internal sealed class ModuleUse
 
         Party = campaign is not null
             ? PartyDomain.SizeOf(campaign).Max > 0
-            : rules.OfType(DefinitionTypes.Class).Any() || rules.OfType(DefinitionTypes.Race).Any() || rules.OfType(DefinitionTypes.Npc).Any();
+            : rules.OfType(DefinitionTypes.Class).Any() || rules.OfType(DefinitionTypes.Race).Any() || rules.OfType(DefinitionTypes.Character).Any();
         Items = rules.OfType(DefinitionTypes.Item).Any();
         Currencies = rules.OfType(DefinitionTypes.Currency).Any();
         Spells = rules.OfType(DefinitionTypes.Spell).Any();
         Recipes = rules.OfType(CraftingDomain.Recipe).Any();
-        Combats = rules.OfType(DefinitionTypes.Combat).Any() || rules.OfType(DefinitionTypes.Monster).Any();
+        Combats = rules.OfType(DefinitionTypes.Combat).Any() || rules.OfType(DefinitionTypes.Character).Any();
         Tactics = rules.OfType(TacticsTypes.Tactics).Any();
         PlaceMesh = AnyArea("place_mesh");
         Tilemaps = AnyArea("tilemap");

@@ -256,20 +256,13 @@ public sealed class AnimatedDirectionalAndViewmodelTests
         scratch.Write("vm-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "marine1",
-                "character": {
-                  "name": "Doomguy",
-                  "creation": "vm-rules:standard",
-                  "levels": [{ "class": "vm-rules:marine", "gain": 100 }],
-                  "experience": 0,
-                  "attributes": { "aim": 10 },
-                  "tracks": { "hp": { "current": 100, "max": 100 } },
-                  "balances": { "credits": 0 },
-                  "equipment": ["vm-rules:shotgun"],
-                  "pack": ["vm-rules:pistol"],
-                  "conditions": []
-                }
+                "name": "Doomguy",
+                "vitals": { "tracks": { "hp": { "current": 100, "max": 100 } } },
+                "stats": { "aim": 10 },
+                "progression": { "creation": "vm-rules:standard", "levels": [{ "class": "vm-rules:marine", "gain": 100 }], "experience": 0 },
+                "belongings": { "balances": { "credits": 0 }, "equipment": ["vm-rules:shotgun"], "pack": ["vm-rules:pistol"] }
               },
               {
                 "type": "timed_action",

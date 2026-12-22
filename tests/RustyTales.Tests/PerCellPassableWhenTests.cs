@@ -153,19 +153,12 @@ public sealed class PerCellPassableWhenTests
           { "type": "variable", "id": "global_gate", "value_type": "boolean", "initial": "false" },
           { "type": "variable", "id": "cell_override", "value_type": "boolean", "initial": "true" },
           {
-            "type": "npc",
+            "type": "character",
             "id": "ari",
-            "character": {
-              "name": "Ari",
-              "creation": "door-rules:c",
-              "levels": [{ "class": "door-rules:scout", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 10 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
-              "balances": {},
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Ari",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 10 },
+            "progression": { "creation": "door-rules:c", "levels": [{ "class": "door-rules:scout", "gain": 10 }], "experience": 0 }
           },
           {
             "type": "tileset",
@@ -345,19 +338,12 @@ public sealed class PerCellPassableWhenTests
           { "type": "variable", "id": "door_a", "value_type": "boolean", "initial": "false" },
           { "type": "variable", "id": "door_b", "value_type": "boolean", "initial": "false" },
           {
-            "type": "npc",
+            "type": "character",
             "id": "ari",
-            "character": {
-              "name": "Ari",
-              "creation": "door-rules:c",
-              "levels": [{ "class": "door-rules:scout", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "str": 10 },
-              "tracks": { "hp": { "current": 10, "max": 10 } },
-              "balances": {},
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Ari",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": 10 },
+            "progression": { "creation": "door-rules:c", "levels": [{ "class": "door-rules:scout", "gain": 10 }], "experience": 0 }
           },
           {
             "type": "tileset",

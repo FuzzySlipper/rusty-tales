@@ -435,20 +435,20 @@ internal static class TacticsPacing
                 return;
             }
 
-            // Execute this monster actor's turn on the live tactical world, then advance to the next turn.
-            ExecuteMonsterTurn(world, runner, best.Value.Actor, bestKey);
+            // Execute this character actor's turn on the live tactical world, then advance to the next turn.
+            ExecuteTurn(world, runner, best.Value.Actor, bestKey);
             p.ActedAtMoment.Add(bestKey);
             p.WaitingThisRound.Remove(bestKey);
             p.CurrentActor = null;
         }
     }
 
-    private static void ExecuteMonsterTurn(TacticalWorld world, CampaignRunner runner, TacticalWorld.Actor actor, string key)
+    private static void ExecuteTurn(TacticalWorld world, CampaignRunner runner, TacticalWorld.Actor actor, string key)
     {
         long nowMs = runner.State.Clock.PresentMs;
         world.ThinkSingleBody(actor.Body, nowMs);
 
-        // Ensure the monster owes at least one action/turn recovery so it doesn't spin infinitely at 0ms.
+        // Ensure the character owes at least one action/turn recovery so it doesn't spin infinitely at 0ms.
         if (RemainingRecoveryMs(actor, nowMs) == 0)
         {
             if (!actor.Body.Actors.TryGetValue(actor.Id, out ActorState? st))

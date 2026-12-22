@@ -2,9 +2,9 @@
   "type": "encounter",
   "id": "goblin_ambush",
   "name": "Goblin ambush",
-  "monsters": [
+  "members": [
     {
-      "monster": "goblin_warrior",
+      "character": "goblin_warrior",
       "count": "4"
     }
   ]

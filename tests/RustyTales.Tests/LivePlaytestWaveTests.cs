@@ -119,25 +119,20 @@ public sealed class LivePlaytestWaveTests
               { "type": "figure", "id": "carbine_fig", "item": "slot-rules:carbine", "viewmodel": { "sheet": "slot-art:rifle_vm" } },
               { "type": "figure", "id": "pistol_fig", "item": "slot-rules:pistol", "viewmodel": { "sheet": "slot-art:pistol_vm" } },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "vega",
-                "character": {
-                  "name": "Vega",
-                  "creation": "slot-rules:std",
-                  "levels": [{ "class": "slot-rules:trooper", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "grit": 10 },
-                  "tracks": { "hp": { "current": 12, "max": 20 } },
-                  "balances": {},
+                "name": "Vega",
+                "vitals": { "tracks": { "hp": { "current": 12, "max": 20 } } },
+                "stats": { "grit": 10 },
+                "progression": { "creation": "slot-rules:std", "levels": [{ "class": "slot-rules:trooper", "gain": 20 }], "experience": 0 },
+                "belongings": {
                   "equipment": [
                     "slot-rules:carbine",
                     "slot-rules:pistol",
                     "slot-rules:knife",
                     "slot-rules:frag",
                     "slot-rules:medstim"
-                  ],
-                  "pack": [],
-                  "conditions": []
+                  ]
                 }
               },
               {
@@ -292,20 +287,12 @@ public sealed class LivePlaytestWaveTests
             [
               { "type": "variable", "id": "lost_log", "value_type": "text", "initial": "'none'" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "nora",
-                "character": {
-                  "name": "Nora",
-                  "creation": "wm-rules:std",
-                  "levels": [{ "class": "wm-rules:fighter", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Nora",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "wm-rules:std", "levels": [{ "class": "wm-rules:fighter", "gain": 10 }], "experience": 0 }
               },
               { "type": "campaign", "id": "main", "name": "WM Test", "party": { "min": 1, "max": 1 }, "start": { "area": "room", "entry": "start" }, "starting_party": ["nora"] },
               {
@@ -496,20 +483,12 @@ public sealed class LivePlaytestWaveTests
                 "hit": { "fx": "bill-art:spark_hit", "sound": "bill-art:hit_sfx", "decal_duration": 4.0 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "bram",
-                "character": {
-                  "name": "Bram",
-                  "creation": "bill-rules:std",
-                  "levels": [{ "class": "bill-rules:archer", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Bram",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "bill-rules:std", "levels": [{ "class": "bill-rules:archer", "gain": 10 }], "experience": 0 }
               },
               { "type": "campaign", "id": "main", "name": "Bill Test", "party": { "min": 1, "max": 1 }, "clock": { "step_ms": 50, "mode": "real_time" }, "start": { "area": "hall", "entry": "start" }, "starting_party": ["bram"] },
               {
@@ -651,20 +630,12 @@ public sealed class LivePlaytestWaveTests
             ("campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "rolf",
-                "character": {
-                  "name": "Rolf",
-                  "creation": "ux-rules:std",
-                  "levels": [{ "class": "ux-rules:fighter", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Rolf",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "ux-rules:std", "levels": [{ "class": "ux-rules:fighter", "gain": 20 }], "experience": 0 }
               },
               { "type": "campaign", "id": "main", "name": "UX Test", "party": { "min": 1, "max": 1 }, "clock": { "step_ms": 50, "mode": "real_time" }, "start": { "area": "arena", "entry": "start" }, "starting_party": ["rolf"] },
               {
@@ -871,8 +842,8 @@ public sealed class LivePlaytestWaveTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "fighter", "name": "Fighter", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
-              { "type": "monster", "id": "urn_core", "name": "Volatile Urn", "tracks": { "hp": "1" }, "actions": [], "xp": 0 },
-              { "type": "monster", "id": "goblin", "name": "Goblin", "tracks": { "hp": "12" }, "actions": [], "xp": 10 },
+              { "type": "character", "id": "urn_core", "name": "Volatile Urn", "vitals": { "tracks": { "hp": "1" } } },
+              { "type": "character", "id": "goblin", "name": "Goblin", "vitals": { "tracks": { "hp": "12" } }, "combat": { "xp": 10 } },
               {
                 "type": "timed_action",
                 "id": "smack",
@@ -905,19 +876,15 @@ public sealed class LivePlaytestWaveTests
               { "type": "figure", "id": "urn_fig", "body": "blast-rules:urn_body", "sprite": "blast-art:urn_sheet" },
               { "type": "figure", "id": "gob_fig", "body": "blast-rules:goblin_body", "sprite": "blast-art:urn_sheet" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "kael",
-                "character": {
-                  "name": "Kael",
+                "name": "Kael",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "blast-rules:std",
                   "levels": [{ "class": "blast-rules:fighter", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
+                  "experience": 0
                 }
               },
               { "type": "campaign", "id": "main", "name": "Blast Test", "party": { "min": 1, "max": 1 }, "clock": { "step_ms": 50, "mode": "real_time" }, "start": { "area": "vault", "entry": "start" }, "starting_party": ["kael"] },
@@ -945,8 +912,8 @@ public sealed class LivePlaytestWaveTests
                 "factions": { "party": { "hostile_to": ["foes"] }, "foes": { "hostile_to": ["party"] } },
                 "bodies": [
                   { "id": "party", "body": "blast-rules:hero", "party": true },
-                  { "id": "urn_1", "body": "blast-rules:urn_body", "at": [1, 0], "pos": [1.5, 0.5, 0.0], "members": [{ "monster": "blast-rules:urn_core", "count": 1 }] },
-                  { "id": "gob_1", "body": "blast-rules:goblin_body", "at": [2, 0], "pos": [2.2, 0.6, 0.0], "members": [{ "monster": "blast-rules:goblin", "count": 1 }] }
+                  { "id": "urn_1", "body": "blast-rules:urn_body", "at": [1, 0], "pos": [1.5, 0.5, 0.0], "members": [{ "character": "blast-rules:urn_core", "count": 1 }] },
+                  { "id": "gob_1", "body": "blast-rules:goblin_body", "at": [2, 0], "pos": [2.2, 0.6, 0.0], "members": [{ "character": "blast-rules:goblin", "count": 1 }] }
                 ]
               }
             ]

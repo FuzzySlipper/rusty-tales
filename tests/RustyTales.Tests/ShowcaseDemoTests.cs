@@ -36,7 +36,7 @@ public sealed class ShowcaseDemoTests
         ModuleSet set = ModuleLoader.Load(Path.Combine(modulesRoot, "wizardry-delve"), [modulesRoot]);
         Assert.Empty(set.Diagnostics);
         List<Definition> enemies = set.Rules!.OfType(DefinitionTypes.Figure)
-            .Where(figure => figure.Json.TryGetProperty("monster", out _))
+            .Where(figure => figure.Json.TryGetProperty("character", out _))
             .Select(figure => set.Rules.Reference(figure, "$.sprite"))
             .ToList();
         Assert.Equal(5, enemies.Count);

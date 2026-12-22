@@ -161,10 +161,10 @@ when there are two copies.
 
 | Kind | Contains | May require |
 | --- | --- | --- |
-| `ruleset` | Attributes, derived values, races, classes and level tables, checks, conditions, item types, spells and abilities, monsters, the combat procedure and character creation | assets modules only; usually nothing |
-| `extension` | Additions to a ruleset (classes, spells, monsters) and declared patches to its definitions (house rules) | exactly one ruleset, plus extensions and assets |
+| `ruleset` | Attributes, derived values, races, classes and level tables, checks, conditions, item types, spells and abilities, creatures, the combat procedure and character creation | assets modules only; usually nothing |
+| `extension` | Additions to a ruleset (classes, spells, creatures) and declared patches to its definitions (house rules) | exactly one ruleset, plus extensions and assets |
 | `assets` | Logical asset IDs mapped to media files (images, frame sheets, WebM videos and audio), used for wall sets, backdrops, portraits, icons, figures, event pictures/cutscenes, sounds and music | other assets modules only |
-| `campaign` | Areas, maps, events, encounters, NPCs, shops, variables, the starting party rules and the start location | exactly one ruleset, one or more assets modules, any extensions |
+| `campaign` | Areas, maps, events, encounters, characters, shops, variables, the starting party rules and the start location | exactly one ruleset, one or more assets modules, any extensions |
 
 No module may require a campaign, and a resolved module set contains at most
 one ruleset. A kind tells the validator what is allowed. It does not
@@ -213,7 +213,7 @@ class needs no patch to the ruleset's character creation.
   setting them to `null`. Inherited and patched fields keep their authoring
   module for unqualified references and table lookups, and patch errors point
   back to the patch file and `$.set.<field>`.
-- Multi-step NPC conversations and town hubs may be written as compact
+- Multi-step conversations and town hubs may be written as compact
   `"type": "scene"` definitions (`start`, `nodes`, optional `speaker` and
   `picture`), with inline `branch`, `say`, `set`/`give`/`take`/`open`/`xp`/`treasure`,
   `choices` (with inline choice responses/effects), `check`, `combat`, `teleport`,
@@ -243,7 +243,7 @@ class needs no patch to the ruleset's character creation.
   presenter. Optional `tags` (such as `portrait`) tell pickers what art is
   meant for without limiting where it can be used. A `figure` definition (in a
   campaign or extension, since rulesets carry no art) says which sheet draws a
-  monster or a class, and optionally the picture that lists it. A character
+  character or a class, and optionally the picture that lists it. A character
   may have a portrait, chosen at creation and kept in its file and saves.
 - **Wardrobes.** A figure sheet whose puppet is a puppet-studio wardrobe (one
   base body rig holding swappable outfit and head layers) declares its
@@ -309,21 +309,43 @@ and starting value, and is read as `self.<id>` and `self.max_<id>`. No pool is
 built in; a ruleset declares its own, and one may be built from class level
 gains. Stat IDs form one namespace across the module
 set. **Tags** (`tags: [...]`) are optional lowercase identifier labels on
-monsters, items, races, classes, features and conditions; a creature's tags are
-the union of its monster, race, active classes, features, conditions and
-equipped items (`self.tag.<tag>` / `target.tag.<tag>`), and equipment rules or
+characters, items, races, classes, features and conditions; a character's tags are
+its own (its definition's, as changed in play) and those of its race, active classes,
+features, conditions and equipped items (`self.tag.<tag>` / `target.tag.<tag>`), and equipment rules or
 item counters test an item's tags with `item.tag.<tag>`. **Modifiers** from
-monsters, races, classes, features, conditions and equipped items add to a stat,
+characters, races, classes, features, conditions and equipped items add to a stat,
 a track maximum or a check's roll, or adjust incoming typed damage
 (`damage_type`, or `"all"`) via flat `value` adjustments and multiplicative
 `multiplier` factors (such as `0.5` resistance, `0` immunity, or `2`
 vulnerability, rounded down); a check or `damage_type` modifier with `against`
 applies only when its expression, which may read the target/attacker, holds (+2
 against a shaken foe, or half damage from dragons). A **check** compares a roll,
-plus its modifiers, with a target. A **monster** names the class and level whose
-tables it uses, its `stats` replace derived values, and its `tags` and
-`modifiers` declare traits and resistances. Attributes may declare a `default`
+plus its modifiers, with a target. A **character** definition describes anyone:
+a rat, a guard, a companion (see [Characters](#characters)). Attributes may declare a `default`
 for creatures that have none.
+
+#### Characters
+
+There is one definition type for anyone, `character`: a rat, a shopkeeper, a
+companion, the wolf a druid turns into. What sets them apart is which parts
+they have. Only `name` is required. Identity is at the top (`race`, `age`,
+`tags`, `traits`, `portrait`, `look`, `modifiers`), and the rest is in blocks:
+
+| Block | Holds | Without it |
+| --- | --- | --- |
+| `vitals` | `tracks`, each an expression for the maximum or `{ "current", "max" }`; conditions | can't fight or join the party |
+| `stats` | attributes and derived values, as numbers or expressions | the ruleset's defaults |
+| `progression` | creation, levels, experience, skills | doesn't advance |
+| `belongings` | `equipment`, `pack`, `balances` | carries nothing |
+| `spells` | known, memorised, prepared | knows no spells |
+| `combat` | `acts_as` (the class and level whose tables it uses), `actions`, `reactions`, `spells`, `behavior`, `control`, `partner`, `loot_table`, `xp` | has only the actions its class and gear give |
+
+An encounter's member, a body's member, a recruit, a starting party member and
+a script's `create_character` all name such a definition, and each makes the
+same thing: a character of the campaign, which starts as its definition says
+and from then on is its own. Dice in a definition are rolled when the character
+is made. `extends` and `patch` reach into a block field by field, so changing
+`combat.xp` keeps the inherited actions.
 
 A derived definition may set `show_on_sheet: true` to include its evaluated
 name and value in the ordinary member sheet. The Game projection computes
@@ -367,7 +389,7 @@ for each defence after the first).
 Races and classes are optional. A ruleset without any (Fate) makes characters
 from creation alone, with one classless level holding its choices and no
 levels to gain. In a ruleset that has them, only character creation asks for
-them: an NPC may leave out `race`, and may leave out `levels` or the class of
+them: a character written as data may leave out `race`, and may leave out `levels` or the class of
 every level, so one ruleset can hold a level 3 fighter and a wolf with no
 class. A character's levels all have a class or all have none. `self.class`
 and `self.race` read `""` for a character without one. A partial `--priority` ranks only the top attributes; the rest
@@ -561,9 +583,9 @@ have distance 0. A move between zone cells remains an operation owned by an
 action, so a ruleset can combine movement with its action budget.
 
 An encounter event can override the field's default deployment with
-`party_start` and `monsters_start` `[x, y]` anchors; each side's members deploy
+`party_start` and `enemies_start` `[x, y]` anchors; each side's members deploy
 from its anchor in deterministic distance, row and column order. It can also
-set `surprise` to `party` or `monsters` and optionally `surprise_rounds` to
+set `surprise` to `party` or `enemies` and optionally `surprise_rounds` to
 force the opening surprise instead of rolling the combat definition's rule.
 The event validator checks that these coordinates belong to the combat field.
 
@@ -589,7 +611,7 @@ branch. Other combat outcomes keep their existing `on_win`, `on_lose` and
 leaving its reach, an enemy's action about to resolve against it, an
 enemy's operation wounding it, or an enemy felling one of its allies), spends a combat budget (usually a `reaction`
 budget refilled each turn) and resolves its use against whoever triggered it.
-Classes, monsters and features list the reactions they give. A `targeted`
+Classes, characters and features list the reactions they give. A `targeted`
 reaction is an interrupt: it resolves before the action's check (a raised
 shield), and an attacker it defeats doesn't act. Reactions don't set off
 further reactions, except that a reaction marked `counter` may answer an
@@ -621,7 +643,7 @@ is to express rule systems. The repository distributes rulesets adapted from
 open-licensed sources (the OGL, the ORC License, Creative Commons BY), each in
 its own module directory with that licence's text, its required notices and a
 provenance file (such as `modules/classic`, from OGL content). Rules are often
-open while particular classes, monsters and settings are not, so a ruleset
+open while particular classes, creatures and settings are not, so a ruleset
 keeps to what its licence covers and leaves the rest to extensions a user
 supplies for their own copy. Other systems, including current commercial
 editions, must be writable as ruleset data with no new code. Original fixture
@@ -691,7 +713,7 @@ Combat is built so that no die convention is assumed:
   actions), picks a target, may make a check, and runs operations for the
   check's outcome. Attacks, spells, heals and aimed shots are all actions.
   Creatures list the actions they can take as *uses* that supply the action's
-  parameters (a monster's bite damage) or take them from equipment (a
+  parameters (a wolf's bite damage) or take them from equipment (a
   weapon's damage); a spell names the use its casting performs and what
   casting spends from the caster's tracks. Per-day resources are tracks: spell
   slots of each level (whose maximum `spell_slots(level)` reads from the
@@ -702,8 +724,8 @@ Combat is built so that no die convention is assumed:
   character holds a day's copies (one per casting, all payable together), each
   cast once, and a `rest` with `prepare` readies them again; without a chosen
   list it memorises its known spells in order as far as its slots go.
-  Monsters list spells too, cast before their actions: paid from their own
-  tracks (a monster's slots or power points are just tracks it is given) or
+  A character definition's `combat.spells` are cast before its actions: paid from its own
+  tracks (slots or power points are just tracks it is given) or
   a number of times a day, as innate powers. A spell may also declare a
   `field` block for out-of-combat casting via `cast <member> <spell-id> [target]`,
   reusing the same known list, tracks, and preparation rules: `target` picks
@@ -1108,14 +1130,14 @@ shop does.
   drives hemisphere ambient/tint, an overhead party torch point light, and a
   batched per-tile shadow mask mesh.
 - **Area actors (`actors`, `schedule`, `talk`, and `move_actor`).** Turn-based areas may declare named interactive
-  NPCs, patrolling guards, stalking callers, or parked vehicles under `actors` (`id`, `name`, `at`, `sprite`,
+  people, patrolling guards, stalking callers, or parked vehicles under `actors` (`id`, `name`, `at`, `sprite`,
   `movement: "still" | "wander" | "patrol" | "chase"`, optional `radius`, `waypoints`, `chase_range`,
   `chase_sight`, `on_contact`, `when`, `event` or `scene`, and optional `schedule`). Active actors render on
   the map, block stepping onto their cell (or trigger their event directly when `on_contact: true`), respond
   to `talk [direction|name]` (plus clickable `Talk` controls in the Game UI), and persist where they stand,
-  patrol progress and settled stations in the actors domain's `actors` section. Area actors are NPCs and
+  patrol progress and settled stations in the actors domain's `actors` section. Area actors
   never fight: a creature that fights is a body of the area's tactics definition, and an actor that sets
-  `monster`, `count`, `combat`, `aggro_range` or `on_defeat` is refused (`area.actor-hostile`), naming the
+  `character`, `count`, `combat`, `aggro_range` or `on_defeat` is refused (`area.actor-hostile`), naming the
   body to use instead. A real-time or stepped area lists no actors (`area.real-time-actors`): its creatures
   are all tactics bodies. Optional `schedule` entries
   (`{ "when": expr, "present"?, "at"?, "movement"?, "radius"?, "waypoints"?, "chase_range"?, "chase_sight"?, "sprite"?, "event"?|"scene"?, "on_contact"? }`)
@@ -1124,7 +1146,7 @@ shop does.
   toward their new station or patrol/chase goal via `GridSearch` while the party is present, live-swapping
   their rendered sprite when overridden. A `move_actor` event (`actor`, optional `area`, optional `at: [x, y]`,
   `next`?) moves or parks a declared actor at explicit coordinates or at the party's current cell, enabling
-  park-anywhere ships, mounts, or mobile NPCs purely in data.
+  park-anywhere ships, mounts, or people on the move purely in data.
 - **Declarative campaign HUD, actions, and Codex (`hud`, `actions`, `codex`).** Campaigns may
   declare `hud` readouts (`id`?, `label`, `value` expression, `when`?, `slot`:
   `"context" | "top"`) evaluated live against campaign and area variables and
@@ -1154,7 +1176,7 @@ shop does.
   declare floor `triggers` (`id`?, `at`, `when`?, `once`?, `text`?, `set`?,
   `event`?, plus `open` door / `open_cells` / `close_cells` / `toggle_cells`
   wall coords on `area` and `side`:
-  `"party"|"monsters"|"any"` + `open` terrain coords on `encounter`). Stepping
+  `"party"|"enemies"|"any"` + `open` terrain coords on `encounter`). Stepping
   onto a trigger in an area opens, closes or toggles doors and tilemap/wall cells
   (persisted in the `features` save section as `opened_cells` and `closed_cells`, and updating
   overhead LOS sight-blocking immediately), mutates variables, or runs an event;
@@ -1175,7 +1197,7 @@ shop does.
   `on_success`?, `on_failure`?). Players interact through natural phrases in
   `tales play`, `tales live play`, the `>_` console, and clickable UI Context
   chips: `look at <obj>`, `climb <obj>`, `throw <item> at <obj>`, `use <item> on <obj>`,
-  `give <item> to <obj>`, `cast <spell> at <obj>`, `ask <npc> about <topic>`,
+  `give <item> to <obj>`, `cast <spell> at <obj>`, `ask <name> about <topic>`,
   and any author-declared `<verb> <obj>`. Check-gated `once: true` rules stay
   repeatable on failure so players can practice skills and retry; `look` and
   `SessionProjection.objects` surface active reachable objects and verbs.
@@ -1192,7 +1214,7 @@ shop does.
   supporting `ask <keyword>`, `bye`/`leave`, guarded/aliased topics, automatic
   clickable chip discovery from `[bracketed]` highlights and mentioned topic
   keywords, and mid-conversation persistence in the `ask` save section), combat, treasure, experience, give/take item,
-  `spell_reward`, shop, temple, training, rest, NPC join/leave, set/test variable, teleport, a
+  `spell_reward`, shop, temple, training, rest, join/dismiss, set/test variable, teleport, a
   conditional branch, door open, chain-to, and end adventure. Each event names its
   successors through outcome branches (`onYes`, `onWin`, `onFlee` …). Any
   branch can be guarded by an expression. Text, menu, shop and combat events may
@@ -1202,8 +1224,8 @@ shop does.
 - **Member perception.** A `perception` event names a check, a scope and its
   success/failure modes, with an optional check modifier. Each active character
   owns one persisted scope/mode result. Repeating the same scope keeps that
-  result; changing scope or authoring `reset: true` clears active and absent NPC
-  results before resolving active members through the normal evaluator and
+  result; changing scope or authoring `reset: true` clears the results of members,
+  present and dismissed, before resolving active members through the normal evaluator and
   Engine dice. A text event may supply `views` with distinct mode, text and
   optional picture fields. `view <member>` selects that member's presentation;
   the area, routes, variables and consequences remain shared. Saves retain the
@@ -1238,10 +1260,10 @@ shop does.
   definition rolls optional `currency` + `amount` and `rolls` weighted draws
   from `entries` (each granting an `item` with optional `count` and
   `unidentified`, rolling a nested `table` with static cycle validation, or
-  `nothing: true`, with optional `when` campaign guards). Monsters
-  (`monster.loot_table`), encounters (`encounter.loot_table`) and `treasure`
+  `nothing: true`, with optional `when` campaign guards). Characters
+  (`combat.loot_table`), encounters (`encounter.loot_table`) and `treasure`
   events (`treasure.loot_table`) may reference a `loot-table`. On combat
-  victory, encounter and defeated-monster loot tables roll automatically unless
+  victory, encounter and defeated enemies' loot tables roll automatically unless
   the `combat` event sets `defer_loot: true`, which queues those tables in the
   loot domain's `loot` save section (`pending`) until a downstream `treasure` event
   with `from_combat: true` (for example after inspecting or disarming a trapped
@@ -1282,7 +1304,7 @@ shop does.
   diagnostics point to `$.items[i].stock`, `$.buying.fraction`,
   `$.buying.balance`, `$.buying.max_value`, `$.identify_fraction` or
   `$.uncurse_fraction` when those inputs violate their type or range.
-- **Experience** comes from felled monsters and experience events, shared
+- **Experience** comes from felled enemies and experience events, shared
   among the survivors (or the whole party, or given whole to each character,
   as the ruleset says). A level that
   needs no choice is taken at once; one that does (a feat, a boost, the class
@@ -1303,7 +1325,7 @@ characters (`--` wall, two spaces open, `DD` door, `SS` secret door) and
 vertical edges of one (`|`, space, `D`, `S`). Cell features and entry points
 are listed by `[x, y]`, x running east and y south from 0. Each event is a
 definition whose `kind` picks its fields (`tales schema events`).
-- **Encounters** reference ruleset monsters, with counts, placements and
+- **Encounters** reference characters, with counts, placements and
   surprise rules. A combat event can choose starting anchors and a forced
   surprised side; its outcome branches include `on_flee`, and `flee_on_draw`
   can route an otherwise undecided round-limit fight there. A combat definition's
@@ -1318,9 +1340,9 @@ definition whose `kind` picks its fields (`tales schema events`).
   corridors/doorways or a 2D overhead tilemap slice onto the combat field
   (`AreaCombatProjector`, persisted via `PendingCombatState.AreaOrigin`).
 - **Fixed starting parties & town roster.** A campaign may declare `starting_party` as a list
-  of distinct NPC definition references satisfying `party.min`..`party.max` (so single-player Game
+  of distinct character definition references satisfying `party.min`..`party.max` (so single-player Game
   sessions skip party creation and `tales play` needs no `--party` files), an optional
-  `starting_roster` of reserve NPCs waiting at the town tavern, and an optional `wipe` policy
+  `starting_roster` of reserve characters waiting at the town tavern, and an optional `wipe` policy
   (`area`, `entry`, optional `event` and `text`) for non-fatal party wipes: defeated characters
   remain persisted as `stranded` entries at their dungeon cell while control returns to the town
   hub so a rescue party assembled at a `tavern` event (`add`, `remove`, `swap`, `pool`, `divvy`)
@@ -1341,7 +1363,7 @@ There is one on-map combat system: tactics bodies in a tactical area, on the
 campaign's game clock, in either of two clock modes. In real time the clock
 runs on its own; stepped, it runs only after each of the party's commands, so
 the fight goes turn by turn. Turn-based exploration (the default clock mode)
-has no on-map fighting; its area actors are NPCs, and a fight there is a
+has no on-map fighting; its area actors never fight, and a fight there is a
 turn-based combat event.
 
 Time is separate from commands. A turn-based area (the default) passes time
@@ -1371,11 +1393,11 @@ request waits for its end.
 In a tactical area every body that fights has members, and a hit lands on one
 of them. The party body's members are the party. Any other body names its
 members in its placement (`members`). Each is a character of the campaign, as
-a party member is, made from its monster, and the body holds its ID. Someone
+a party member is, made from its definition, and the body holds its ID. Someone
 written in the area's tactics is one character for good: who they are survives
 a save, their defeat and the area's respawn, which puts them back as they
 started. A spawned body's members are made with it and leave the campaign when
-it is gone. A lone monster is a body of one member; a group that moves and
+it is gone. A lone creature is a body of one member; a group that moves and
 fights as one is a body of several, each its own actor with its own timeline,
 and a body with no members (a thicket, a cart) acts as itself and has nothing
 a hit can hurt.
@@ -1383,7 +1405,7 @@ Everyone has one out-of-the-fight state, the combat's defeated rule read live
 from their tracks: every fight reads it the same way, and a potion, a spell or
 rest that lifts it stands them up. When
 the last is down the body is defeated: it leaves the area for good, the party
-is paid each member's monster's `xp` (shared among the members standing, as a
+is paid each member's `combat.xp` (shared among the members standing, as a
 won fight's is) and its `loot_table` (rolled once per member), and its
 `on_defeat` event runs. When the last party member is down the party is
 defeated as in any fight: the campaign's `wipe` policy strands it and sends it
@@ -1416,7 +1438,7 @@ world axes, are a different thing), but every member has a point in one
 space finer than cells: by default the board spans its cell, 2r + 1
 positions to a cell for a board reaching r from its origin. A turn of the
 group then needs no special handling anywhere. The party's board is the
-campaign's formation, re-formed through the formation commands; a monster
+campaign's formation, re-formed through the formation commands; another
 group's is the formation its placement names, its members taking positions
 in fill order, and the same casts, depth and hook serve both.
 
@@ -1453,7 +1475,7 @@ separate display name.
 A turn-based fight stands its sides on boards of the same kind. A combat
 definition's `board_width` is the one thing it says: fights of this kind are
 on boards, and a side with no authored board stands in lines of that many,
-front line first, in the order it lists its members (each further monster
+front line first, in the order it lists its members (each further
 group starts a line, and an encounter's, partner's or summon's `row` names
 the line). The party stands at its formation's positions when the campaign
 has one. A ruleset's combat definition serves every campaign built on it,
@@ -1498,7 +1520,7 @@ the party's board when a `combat` sets `board_width` (`self.row` /
 `target.row`, the line counted back from the front; `self.depth` /
 `target.depth`, how many still in the fight stand straight ahead). Encounters preserve per-group identity (`self.group` /
 `target.group`), support optional `chance`, `group`, `row`, `identified`, and
-chained `monster.partner` spawns, and pair with `enemy_group` / `ally_group`
+chained `combat.partner` spawns, and pair with `enemy_group` / `ally_group`
 targeting, mid-combat `summon` reinforcements, and `unknown_name` /
 `unknown_sprite` / `unknown_icon` enemy presentation revealed via
 `identify_enemies`.
@@ -1539,8 +1561,9 @@ sources.
 Saves are temporary development data until Tales has players: a format change
 raises the section's version, old saves are refused, and nothing migrates them.
 
-Every character in a campaign has one permanent ID. An `npc` definition gives
-`<module>.<id>` and is one person, who enters a campaign at most once; a
+Every character in a campaign has one permanent ID. A `character` definition
+that joins the party gives `<module>.<id>` and is one person, who joins a campaign at most once;
+everyone met from it (an encounter's, a body's) gets `<module>.<id>.<number>`; a
 player's or imported character gets `<name>.<number>` from a counter that only
 goes up. A character written inside another definition gets
 `<module>.<definition>.<id>`, and one a script makes with a key gets
@@ -1559,7 +1582,7 @@ stores nothing for it. `tales schema character-capabilities` lists what is
 registered.
 
 The `party` section writes each campaign character once in `characters`.
-Its party, reserve and absent lists contain character IDs; stranded entries
+Its party, reserve and dismissed lists contain character IDs; stranded entries
 pair an ID with a location, and the selected member is also an ID. The saved
 counter and the record of what each named ID was given to keep a removed
 character's ID from being given to someone else. Character-scoped maps and bitsets address this
@@ -1573,7 +1596,7 @@ The `pack` and `balances` script slices key `by_member` by character ID.
 
 A creature's durable combat state (its tracks, conditions with their bound
 values, turns left in a fight, timers in exploration steps, campaign days and clock
-milliseconds, casts left and, for a monster, defeat) has one saved form, written with each
+milliseconds, casts left and defeat) has one saved form, written with each
 party character and, for a tactics body's members, in the `tactics` state
 section with the body. The tactics domain acts on that state itself, so a
 game saved between any two steps resumes the fight with nothing lost. Turn state that belongs to tactical play (action timelines,

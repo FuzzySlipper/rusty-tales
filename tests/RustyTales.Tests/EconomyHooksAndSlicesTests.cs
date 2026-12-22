@@ -138,21 +138,13 @@ public sealed class EconomyHooksAndSlicesTests
         scratch.Write("econ-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "roland",
-                "character": {
-                  "name": "Roland",
-                  "creation": "econ-rules:std",
-                  "levels": [{ "class": "econ-rules:knight", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "might": 14 },
-                  "tracks": { "hp": { "current": 30, "max": 30 } },
-                  "balances": { "gold": 0 },
-                  "equipment": [],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                "name": "Roland",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
+                "stats": { "might": 14 },
+                "progression": { "creation": "econ-rules:std", "levels": [{ "class": "econ-rules:knight", "gain": 30 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 0 } }
               },
               {
                 "type": "area",

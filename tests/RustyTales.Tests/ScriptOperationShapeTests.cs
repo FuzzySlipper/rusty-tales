@@ -21,7 +21,7 @@ public sealed class ScriptOperationShapeTests
     [InlineData("""{ op: "spawn_fx", fx: "rules:puff", duration: "long" }""", "op spawn_fx: $.duration must be number, not \"long\"")]
     [InlineData("""{ op: "move_object", id: "tree", direction: "east", steps: 1.5 }""", "op move_object: $.steps must be whole number, or a number expression as text, not 1.5")]
     [InlineData("""{ op: "move_object", id: "tree", direction: "east", steps: true }""", "op move_object: $.steps must be whole number, or a number expression as text, not true")]
-    [InlineData("""{ op: "start_combat", groups: [{ monster: "rules:wolf", count: 2.5 }] }""", "op start_combat: $.groups[0].count must be whole number, or a number expression as text, not 2.5")]
+    [InlineData("""{ op: "start_combat", groups: [{ character: "rules:wolf", count: 2.5 }] }""", "op start_combat: $.groups[0].count must be whole number, or a number expression as text, not 2.5")]
     [InlineData("""{ op: "destroy_object", id: "tree", now: true }""", "op destroy_object: $.now: 'now' isn't a field here")]
     public void AMistakenField_IsAScriptError_AndPlayGoesOn(string operation, string message)
     {

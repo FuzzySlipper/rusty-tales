@@ -101,13 +101,13 @@ public static class TacticsTypes
                 new("duration_ms", new IntegerKind(), false, "Optional duration in game milliseconds before the pain condition expires."),
             ]), false, "Optional damage-triggered pain/stagger rule evaluated when a member of this body takes damage and survives."),
             new("on_damaged", new ReferenceKind("event"), false, "Optional event run when a member of this body takes damage and survives (with target naming this body)."),
-            new("drop_pickups", new BooleanKind(), false, "In continuous 3D areas: when true and corpse_ttl_ms is 0, spawns defeated monster loot items as walk-over ground pickups at the defeated body's world position."),
+            new("drop_pickups", new BooleanKind(), false, "In continuous 3D areas: when true and corpse_ttl_ms is 0, spawns defeated character loot items as walk-over ground pickups at the defeated body's world position."),
         ],
         """{ "type": "body", "id": "skeleton", "name": "Skeleton", "faction": "dead", "step_ms": 600, "turn_ms": 300 }""");
 
     public static DefinitionType Tactics { get; } = new(
         "tactics",
-        "Turns an area with a real-time clock into a tactical area: the bodies in it, where each starts, and which the player moves. Its party body stands where the party stands and the movement verbs (forward, back, left, right, strafe, step, turn, dodge) drive it with timed moves; a single avatar is a party of one. Other bodies stand still, walk a route, or act on their own with a behavior; a body's members (monsters) are what a hit lands on, and when all of them are down the body is defeated.",
+        "Turns an area with a real-time clock into a tactical area: the bodies in it, where each starts, and which the player moves. Its party body stands where the party stands and the movement verbs (forward, back, left, right, strafe, step, turn, dodge) drive it with timed moves; a single avatar is a party of one. Other bodies stand still, walk a route, or act on their own with a behavior; a body's members (characters) are what a hit lands on, and when all of them are down the body is defeated.",
         [
             new("area", new ReferenceKind("area"), true, "The area, which needs a real-time or stepped clock."),
             new("bodies", new ListKind(new ObjectKind(
@@ -139,7 +139,7 @@ public static class TacticsTypes
             ])), true, "The bodies, in the order they are placed."),
             new("factions", new MapKind(new TextKind(), FactionMatrixEntryKind), false, "Optional data-driven faction hostility & ally matrix (faction -> { hostile_to, allies })."),
             new("provocation_radius", new NumberKind(), false, "Optional default world-unit radius for proximity faction provocation when a body is attacked (default 0)."),
-            new("corpse_ttl_ms", new IntegerKind(), false, "Optional default searchable corpse lifetime in ms when monster bodies are defeated (0 = immediate spoils)."),
+            new("corpse_ttl_ms", new IntegerKind(), false, "Optional default searchable corpse lifetime in ms when character bodies are defeated (0 = immediate spoils)."),
             new("ragdoll_on_death", new BooleanKind(), false, "Optional area default: when true, defeated rigged_glb or parahuman bodies automatically transition into physics ragdolls."),
             new("respawn_days", new NumberKind(), false, "Optional fictional campaign days after area entry before defeated bodies and seeded spawners respawn."),
             new("turn_movement_ms", new IntegerKind(), false, "Optional party movement-budget duration in ms at the end of each turn-based round (default 2000)."),
@@ -564,13 +564,13 @@ public sealed class TacticsArea
 
         int stepMs = body.Json.GetProperty("step_ms").GetInt32();
         List<MemberPlacement> members = [];
-        for (int i = 0; i < dyn.MonsterIds.Count; i++)
+        for (int i = 0; i < dyn.DefinitionIdsOfMembers.Count; i++)
         {
-            if (_definitions.Find("monster", dyn.MonsterIds[i]) is IDefinition monster)
+            if (_definitions.Find("character", dyn.DefinitionIdsOfMembers[i]) is IDefinition template)
             {
-                string baseName = monster.Json.TryGetProperty("name", out JsonElement mn) ? mn.GetString()! : monster.Id;
-                string mName = dyn.MonsterIds.Count == 1 ? baseName : $"{baseName} {i + 1}";
-                members.Add(new MemberPlacement($"{id}.{i + 1}", mName, monster));
+                string baseName = template.Json.TryGetProperty("name", out JsonElement mn) ? mn.GetString()! : template.Id;
+                string mName = dyn.DefinitionIdsOfMembers.Count == 1 ? baseName : $"{baseName} {i + 1}";
+                members.Add(new MemberPlacement($"{id}.{i + 1}", mName, template));
             }
         }
 
@@ -900,13 +900,13 @@ public sealed class TacticsArea
         int mIdx = 0;
         foreach (JsonElement entry in membersEl.EnumerateArray())
         {
-            IDefinition monster = definitions.Reference(tactics, $"$.spawns[{spawnerIndex}].members[{mIdx}].monster");
-            string name = entry.TryGetProperty("name", out JsonElement nEl) ? nEl.GetString()! : monster.Json.GetProperty("name").GetString()!;
+            IDefinition template = definitions.Reference(tactics, $"$.spawns[{spawnerIndex}].members[{mIdx}].character");
+            string name = entry.TryGetProperty("name", out JsonElement nEl) ? nEl.GetString()! : template.Json.GetProperty("name").GetString()!;
             int count = entry.TryGetProperty("count", out JsonElement cEl) ? cEl.GetInt32() : 1;
             for (int k = 0; k < count; k++)
             {
                 int slot = list.Count + 1;
-                list.Add(new MemberPlacement($"{spawnerId}.{slot}", count > 1 ? $"{name} {k + 1}" : name, monster));
+                list.Add(new MemberPlacement($"{spawnerId}.{slot}", count > 1 ? $"{name} {k + 1}" : name, template));
             }
 
             mIdx++;

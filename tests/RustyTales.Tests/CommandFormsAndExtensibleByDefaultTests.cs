@@ -103,21 +103,16 @@ public sealed class CommandFormsAndExtensibleByDefaultTests
         scratch.Write(Path.Combine(campId, "campaign.json"), """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Hero",
-                  "creation": "cf-rules:standard",
-                  "race": "cf-rules:human",
-                  "levels": [{ "class": "cf-rules:fighter", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
+                "name": "Hero",
+                "race": "cf-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "cf-rules:standard", "levels": [{ "class": "cf-rules:fighter", "gain": 10 }], "experience": 0 },
+                "belongings": {
                   "balances": { "gold": 50 },
-                  "equipment": [],
-                  "pack": ["cf-rules:monkey_wrench", { "item": "cf-rules:mystery_key", "state": { "identified": false } }],
-                  "spells": [],
-                  "conditions": []
+                  "pack": ["cf-rules:monkey_wrench", { "item": "cf-rules:mystery_key", "state": { "identified": false } }]
                 }
               },
               {

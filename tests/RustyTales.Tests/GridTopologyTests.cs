@@ -144,7 +144,7 @@ public sealed class GridTopologyTests
               "type": "encounter",
               "id": "bridge",
               "name": "Bridge",
-              "monsters": [],
+              "members": [],
               "terrain": [
                 "......",
                 ".#....",

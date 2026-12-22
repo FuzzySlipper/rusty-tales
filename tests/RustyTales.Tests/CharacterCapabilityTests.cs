@@ -28,7 +28,7 @@ public sealed class CharacterCapabilityTests
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics));
         RuleSet rules = set.Rules!;
         Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
-        Definition definition = rules.OfType(DefinitionTypes.Npc).Single();
+        Definition definition = rules.OfType(DefinitionTypes.Character).Single();
         TemperatureCapability temperature = TemperatureDomain.Temperature;
 
         using JsonDocument block = JsonDocument.Parse("""{ "minimum": 10, "maximum": 20 }""");

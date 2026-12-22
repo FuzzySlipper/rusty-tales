@@ -47,23 +47,21 @@ public sealed class TagsAndDamageTypeTests
               { "type": "class", "id": "frost_mage", "name": "Frost Mage",
                 "levels": [{ "xp": 0, "hp": "20" }],
                 "actions": [ { "action": "frost_shard", "damage": "5" } ] },
-              { "type": "monster", "id": "fire_elemental", "name": "Fire Elemental",
+              { "type": "character", "id": "fire_elemental", "name": "Fire Elemental",
                 "tags": ["elemental", "dragon"],
-                "tracks": { "hp": "20" },
                 "modifiers": [
                   { "damage_type": "fire", "multiplier": "0" },
                   { "damage_type": "cold", "multiplier": "2" }
                 ],
-                "actions": [ { "action": "flame_bolt", "damage": "8" } ],
-                "xp": 50 },
-              { "type": "monster", "id": "iron_golem", "name": "Iron Golem",
+                "vitals": { "tracks": { "hp": "20" } },
+                "combat": { "actions": [ { "action": "flame_bolt", "damage": "8" } ], "xp": 50 } },
+              { "type": "character", "id": "iron_golem", "name": "Iron Golem",
                 "tags": ["construct"],
-                "tracks": { "hp": "20" },
                 "modifiers": [
                   { "damage_type": "physical", "value": "-2" }
                 ],
-                "actions": [ { "action": "raw_hit", "damage": "4" } ],
-                "xp": 60 },
+                "vitals": { "tracks": { "hp": "20" } },
+                "combat": { "actions": [ { "action": "raw_hit", "damage": "4" } ], "xp": 60 } },
               { "type": "combat", "id": "skirmish", "name": "Skirmish",
                 "initiative": "1", "initiative_by": "side", "initiative_order": "highest-first", "initiative_each": "combat",
                 "round_seconds": 6, "round_limit": 1,
@@ -95,24 +93,21 @@ public sealed class TagsAndDamageTypeTests
         Assert.Empty(set.Diagnostics);
         RuleSet rules = set.Rules!;
         Definition combat = rules.Find(DefinitionTypes.Combat, "rules:skirmish", out _)!;
-        Definition fireElemental = rules.Find(DefinitionTypes.Monster, "rules:fire_elemental", out _)!;
-        Definition ironGolem = rules.Find(DefinitionTypes.Monster, "rules:iron_golem", out _)!;
+        Definition fireElemental = rules.Find(DefinitionTypes.Character, "rules:fire_elemental", out _)!;
+        Definition ironGolem = rules.Find(DefinitionTypes.Character, "rules:iron_golem", out _)!;
         Definition stoneForm = rules.Find(DefinitionTypes.Condition, "rules:stone_form", out _)!;
         Definition fireCloak = rules.Find(DefinitionTypes.Item, "rules:fire_cloak", out _)!;
         Definition wyrmTalisman = rules.Find(DefinitionTypes.Item, "rules:wyrm_talisman", out _)!;
 
         // 1. Direct Evaluator.AdjustDamage checks (DR + universal resistance + conditional against).
         Evaluator eval = new(rules, null);
-        Creature golem = new("golem");
-        golem.Become(rules, ironGolem);
+        Creature golem = Rules.CreatureOf(rules, ironGolem, "golem");
         golem.ActiveConditions.Apply(stoneForm);
         // 11 physical: -2 flat DR -> 9, * 0.5 stone_form -> floor(4.5) = 4.
         Assert.Equal(4m, eval.AdjustDamage(golem, null, "physical", 11m));
 
-        Creature dragonAttacker = new("dragon");
-        dragonAttacker.Become(rules, fireElemental); // has tag "dragon"
-        Creature plainAttacker = new("golem");
-        plainAttacker.Become(rules, ironGolem);
+        Creature dragonAttacker = Rules.CreatureOf(rules, fireElemental, "dragon"); // has tag "dragon"
+        Creature plainAttacker = Rules.CreatureOf(rules, ironGolem, "golem");
 
         Creature wardedHero = new("hero");
         wardedHero.Equipment.Add(wyrmTalisman);
@@ -209,10 +204,12 @@ public sealed class TagsAndDamageTypeTests
                 "levels": [{ "xp": 0, "hp": "20" }],
                 "equipment": "not item.tag.evil or self.tag.evil",
                 "actions": [ { "action": "strike", "from_item": "weapon" } ] },
-              { "type": "monster", "id": "red_wyrm", "name": "Red Wyrm", "tags": ["dragon"],
-                "tracks": { "hp": "30" }, "actions": [ { "action": "strike", "damage": "1" } ], "xp": 100 },
-              { "type": "monster", "id": "goblin", "name": "Goblin", "tags": ["humanoid"],
-                "tracks": { "hp": "30" }, "actions": [ { "action": "strike", "damage": "1" } ], "xp": 10 },
+              { "type": "character", "id": "red_wyrm", "name": "Red Wyrm", "tags": ["dragon"],
+                "vitals": { "tracks": { "hp": "30" } },
+                "combat": { "actions": [ { "action": "strike", "damage": "1" } ], "xp": 100 } },
+              { "type": "character", "id": "goblin", "name": "Goblin", "tags": ["humanoid"],
+                "vitals": { "tracks": { "hp": "30" } },
+                "combat": { "actions": [ { "action": "strike", "damage": "1" } ], "xp": 10 } },
               { "type": "combat", "id": "duel", "name": "Duel",
                 "initiative": "1", "initiative_by": "side", "initiative_order": "highest-first", "initiative_each": "combat",
                 "round_seconds": 6, "round_limit": 1,
@@ -228,8 +225,8 @@ public sealed class TagsAndDamageTypeTests
         RuleSet rules = set.Rules!;
         Definition dragonSlayer = rules.Find(DefinitionTypes.Item, "rules:dragon_slayer", out _)!;
         Definition helmEvil = rules.Find(DefinitionTypes.Item, "rules:helm_evil", out _)!;
-        Definition redWyrm = rules.Find(DefinitionTypes.Monster, "rules:red_wyrm", out _)!;
-        Definition goblin = rules.Find(DefinitionTypes.Monster, "rules:goblin", out _)!;
+        Definition redWyrm = rules.Find(DefinitionTypes.Character, "rules:red_wyrm", out _)!;
+        Definition goblin = rules.Find(DefinitionTypes.Character, "rules:goblin", out _)!;
         Definition combat = rules.Find(DefinitionTypes.Combat, "rules:duel", out _)!;
 
         List<ModuleDiagnostic> problems = [];
@@ -301,10 +298,9 @@ public sealed class TagsAndDamageTypeTests
                 "modifiers": [ { "damage_type": "fire", "multiplier": "0.5" } ],
                 "reactions": ["ward_reaction"],
                 "actions": [] },
-              { "type": "monster", "id": "imp", "name": "Imp",
-                "tracks": { "hp": "10" },
-                "actions": [ { "action": "flame_wave", "damage": "10" } ],
-                "xp": 10 },
+              { "type": "character", "id": "imp", "name": "Imp",
+                "vitals": { "tracks": { "hp": "10" } },
+                "combat": { "actions": [ { "action": "flame_wave", "damage": "10" } ], "xp": 10 } },
               { "type": "combat", "id": "arena", "name": "Arena",
                 "initiative": "if self.hp == 10 then 20 else 1", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "round_seconds": 6, "round_limit": 1,
@@ -318,7 +314,7 @@ public sealed class TagsAndDamageTypeTests
         Assert.Empty(set.Diagnostics);
         RuleSet rules = set.Rules!;
         Definition combat = rules.Find(DefinitionTypes.Combat, "rules:arena", out _)!;
-        Definition imp = rules.Find(DefinitionTypes.Monster, "rules:imp", out _)!;
+        Definition imp = rules.Find(DefinitionTypes.Character, "rules:imp", out _)!;
 
         List<ModuleDiagnostic> problems = [];
         Character hero = CharacterRules.Create(

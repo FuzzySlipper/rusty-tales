@@ -147,12 +147,11 @@ public sealed class GoldBoxParityTests
             "weight": 0
           },
           {
-            "type": "monster",
+            "type": "character",
             "id": "wolf",
             "name": "Timber Wolf",
-            "xp": 15,
-            "tracks": { "hit_points": "4" },
-            "actions": [{ "action": "wait" }]
+            "vitals": { "tracks": { "hit_points": "4" } },
+            "combat": { "xp": 15, "actions": [{ "action": "wait" }] }
           }
         ]
         """);
@@ -175,37 +174,26 @@ public sealed class GoldBoxParityTests
         modules.Write("camp/npcs.json", npcsJson ?? """
         [
           {
-            "type": "npc",
+            "type": "character",
             "id": "alden",
-            "character": {
-              "name": "Alden",
-              "race": "rules:human",
-              "creation": "rules:standard",
-              "levels": [{ "class": "rules:fighter", "gain": 20 }],
-              "experience": 0,
-              "attributes": { "str": 16 },
-              "tracks": { "hit_points": { "current": 10, "max": 20 } },
-              "balances": { "cp": 0, "sp": 0, "gp": 0, "pp": 0 },
-              "equipment": [],
-              "pack": [],
-              "conditions": []
-            }
+            "name": "Alden",
+            "race": "rules:human",
+            "vitals": { "tracks": { "hit_points": { "current": 10, "max": 20 } } },
+            "stats": { "str": 16 },
+            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:fighter", "gain": 20 }], "experience": 0 },
+            "belongings": { "balances": { "cp": 0, "sp": 0, "gp": 0, "pp": 0 } }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "bryn",
-            "character": {
-              "name": "Bryn",
-              "race": "rules:human",
-              "creation": "rules:standard",
-              "levels": [{ "class": "rules:fighter", "gain": 20 }],
-              "experience": 0,
-              "attributes": { "str": 14 },
-              "tracks": { "hit_points": { "current": 20, "max": 20 } },
+            "name": "Bryn",
+            "race": "rules:human",
+            "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
+            "stats": { "str": 14 },
+            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:fighter", "gain": 20 }], "experience": 0 },
+            "belongings": {
               "balances": { "cp": 0, "sp": 0, "gp": 50, "pp": 0 },
-              "equipment": [],
-              "pack": [{ "item": "rules:relic", "state": { "identified": false } }, "rules:token"],
-              "conditions": []
+              "pack": [{ "item": "rules:relic", "state": { "identified": false } }, "rules:token"]
             }
           }
         ]
@@ -433,38 +421,24 @@ public sealed class GoldBoxParityTests
         npcsJson: """
         [
           {
-            "type": "npc",
+            "type": "character",
             "id": "alden",
-            "character": {
-              "name": "Alden",
-              "race": "rules:human",
-              "creation": "rules:standard",
-              "levels": [{ "class": "rules:fighter", "gain": 20 }],
-              "experience": 0,
-              "attributes": { "str": 16 },
-              "tracks": { "hit_points": { "current": 10, "max": 20 } },
-              "balances": { "cp": 0, "sp": 0, "gp": 0, "pp": 1 },
-              "equipment": [],
-              "pack": [],
-              "conditions": []
-            }
+            "name": "Alden",
+            "race": "rules:human",
+            "vitals": { "tracks": { "hit_points": { "current": 10, "max": 20 } } },
+            "stats": { "str": 16 },
+            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:fighter", "gain": 20 }], "experience": 0 },
+            "belongings": { "balances": { "cp": 0, "sp": 0, "gp": 0, "pp": 1 } }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "bryn",
-            "character": {
-              "name": "Bryn",
-              "race": "rules:human",
-              "creation": "rules:standard",
-              "levels": [{ "class": "rules:fighter", "gain": 20 }],
-              "experience": 0,
-              "attributes": { "str": 14 },
-              "tracks": { "hit_points": { "current": 20, "max": 20 } },
-              "balances": { "cp": 0, "sp": 0, "gp": 0, "pp": 0 },
-              "equipment": [],
-              "pack": [],
-              "conditions": []
-            }
+            "name": "Bryn",
+            "race": "rules:human",
+            "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
+            "stats": { "str": 14 },
+            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:fighter", "gain": 20 }], "experience": 0 },
+            "belongings": { "balances": { "cp": 0, "sp": 0, "gp": 0, "pp": 0 } }
           }
         ]
         """);
@@ -548,7 +522,7 @@ public sealed class GoldBoxParityTests
             "type": "encounter",
             "id": "wolf_pack",
             "name": "Camp Wolves",
-            "monsters": [{ "monster": "rules:wolf", "count": "1" }]
+            "members": [{ "character": "rules:wolf", "count": "1" }]
           }
         ]
         """);
@@ -602,21 +576,16 @@ public sealed class GoldBoxParityTests
         temp.Write("classic-gb/npcs.json", """
         [
           {
-            "type": "npc",
+            "type": "character",
             "id": "alden",
-            "character": {
-              "name": "Alden",
-              "race": "classic:human",
-              "creation": "classic:standard",
-              "levels": [{ "class": "classic:fighter", "gain": 8 }],
-              "experience": 0,
-              "attributes": { "str": 15, "dex": 10, "con": 14, "int": 10, "wis": 10, "cha": 10 },
-              "tracks": { "hit_points": { "current": 8, "max": 8 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } },
-              "balances": { "gold": 50 },
-              "equipment": [],
-              "pack": ["classic:dagger"],
-              "conditions": []
-            }
+            "name": "Alden",
+            "race": "classic:human",
+            "vitals": {
+              "tracks": { "hit_points": { "current": 8, "max": 8 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } }
+            },
+            "stats": { "str": 15, "dex": 10, "con": 14, "int": 10, "wis": 10, "cha": 10 },
+            "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 },
+            "belongings": { "balances": { "gold": 50 }, "pack": ["classic:dagger"] }
           }
         ]
         """);
@@ -710,7 +679,7 @@ public sealed class GoldBoxParityTests
             "type": "encounter",
             "id": "wolves",
             "name": "Wolves",
-            "monsters": [{ "monster": "rules:wolf", "count": "1" }]
+            "members": [{ "character": "rules:wolf", "count": "1" }]
           },
           {
             "type": "event",
@@ -754,7 +723,7 @@ public sealed class GoldBoxParityTests
         [
           { "type": "campaign", "id": "main", "name": "Camp", "start": { "area": "camp", "entry": "start" }, "party": { "min": 1, "max": 6 } },
           { "type": "area", "id": "camp", "name": "Camp", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
-          { "type": "encounter", "id": "wolves", "name": "Wolves", "monsters": [{ "monster": "rules:wolf", "count": "1" }] },
+          { "type": "encounter", "id": "wolves", "name": "Wolves", "members": [{ "character": "rules:wolf", "count": "1" }] },
           {
             "type": "event",
             "id": "bad_rest_ambush",

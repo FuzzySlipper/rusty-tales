@@ -1441,7 +1441,7 @@ public sealed class TacticalFigures : IDisposable
         /// <summary>Clock ms until which a continuous moving body holds its looping walk clip between think_ms ticks.</summary>
         public long WalkHoldUntilMs { get; set; }
 
-        /// <summary>Remaining world-clock seconds to hold the looping walk clip so paused NPCs transition cleanly to idle.</summary>
+        /// <summary>Remaining world-clock seconds to hold the looping walk clip so paused characters transition cleanly to idle.</summary>
         public float WalkHoldRemaining { get; set; }
 
         /// <summary>Whether this figure is playing/holding its death clip as a defeated corpse.</summary>
@@ -1508,7 +1508,7 @@ public sealed class TacticalFigures : IDisposable
 
 /// <summary>
 /// Proximity-ring GPU figure pooling policy shared by <see cref="TacticalFigures"/> and <c>SceneView.ShowActors</c>.
-/// Keeps Core CPU schedule/AI simulation running for every continent NPC while realizing GPU figures only inside
+/// Keeps Core CPU schedule/AI simulation running for every continent character while realizing GPU figures only inside
 /// <see cref="ActiveRadius"/> and retiring them beyond <see cref="EvictRadius"/>.
 /// </summary>
 internal readonly record struct FigureStreamingRing(bool Enabled, float ActiveRadius, float EvictRadius)

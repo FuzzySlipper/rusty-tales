@@ -1,0 +1,37 @@
+{
+  "type": "character",
+  "id": "giant_rat",
+  "name": "Giant rat",
+  "vitals": {
+    "tracks": {
+      "hit_points": "1d4"
+    }
+  },
+  "stats": {
+    "ac": "7",
+    "movement": "120",
+    "size": "'small'"
+  },
+  "combat": {
+    "acts_as": { "class": "fighter", "level": 0 },
+    "actions": [
+      {
+        "action": "flee"
+      },
+      {
+        "action": "melee_attack",
+        "name": "bite",
+        "damage": "1d3"
+      },
+      {
+        "action": "charge",
+        "name": "bite (charging)",
+        "damage": "1d3"
+      },
+      {
+        "action": "close"
+      }
+    ],
+    "xp": 7
+  }
+}

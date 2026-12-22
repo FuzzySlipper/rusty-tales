@@ -23,14 +23,16 @@ public sealed class TacticsSpoilsTests
           "entries": [ { "item": "bow", "count": "1", "weight": 1 } ]
         },
         {
-          "type": "monster",
+          "type": "character",
           "id": "scout",
           "name": "Scout",
-          "xp": 10,
-          "loot_table": "scout_purse",
-          "tracks": { "hp": "1", "mp": "0" },
+          "vitals": { "tracks": { "hp": "1", "mp": "0" } },
           "stats": { "might": 10, "defense": 10, "move_speed": 3 },
-          "actions": [{ "action": "monster_attack", "name": "Knife", "damage": "1", "range": "1" }]
+          "combat": {
+            "xp": 10,
+            "loot_table": "scout_purse",
+            "actions": [{ "action": "monster_attack", "name": "Knife", "damage": "1", "range": "1" }]
+          }
         }
         """;
 
@@ -42,7 +44,7 @@ public sealed class TacticsSpoilsTests
             scratch.Root,
             campaignExtra: """ "clock": { "mode": "real_time" } """,
             archer: true,
-            archerMembers: """[ { "monster": "phased-rules:scout", "count": 2 } ]""",
+            archerMembers: """[ { "character": "phased-rules:scout", "count": 2 } ]""",
             extraRulesJson: Scouts);
         ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "phased-camp"), [scratch.Root]);
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));

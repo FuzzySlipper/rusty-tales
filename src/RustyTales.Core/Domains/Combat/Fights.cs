@@ -486,7 +486,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 Creature creature = member.Creature;
                 decimal start = evaluator.TrackCurrent(creature, track);
                 decimal? max = evaluator.KnownTrackMax(creature, track);
-                members.Add(new FightMember(member.Name, side, creature.Monster, creature.Monster is null ? creature.Class : null, start, max, creature.Position, member.Id));
+                members.Add(new FightMember(member.Name, side, creature.Template, creature.Template is null ? creature.Class : null, start, max, creature.Position, member.Id));
             }
         }
 
@@ -679,7 +679,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             return preference;
         }
 
-        if (character?.Template?.Json.TryGetProperty("control", out JsonElement control) == true
+        if (character?.Template?.TryGet("combat.control", out JsonElement control) == true
             && control.ValueKind == JsonValueKind.String)
         {
             return control.GetString() switch
@@ -710,7 +710,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
     private static PendingFightMember ToPendingMember(FightMember member) => new(
         member.Name,
         member.Side,
-        member.Monster?.QualifiedId,
+        member.Template?.QualifiedId,
         member.Class?.QualifiedId,
         member.Start,
         member.Max,
@@ -764,12 +764,12 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         }
 
         // An enemy pays as who it is, whatever shape it fell in.
-        List<(Definition Monster, bool Felled)> enemies = result.Sides.Skip(1).Take(1).SelectMany(side => side.Members)
-            .Where(member => member.Character.Template?.Type == DefinitionTypes.Monster)
+        List<(Definition Template, bool Felled)> enemies = result.Sides.Skip(1).Take(1).SelectMany(side => side.Members)
+            .Where(member => member.Character.Template?.Type == DefinitionTypes.Character)
             .Select(member => (member.Character.Template!, member.Defeated && !member.Escaped))
             .ToList();
-        List<Definition> felled = enemies.Where(enemy => enemy.Felled).Select(enemy => enemy.Monster).ToList();
-        decimal earned = felled.Sum(monster => monster.Json.GetProperty("xp").GetDecimal());
+        List<Definition> felled = enemies.Where(enemy => enemy.Felled).Select(enemy => enemy.Template).ToList();
+        decimal earned = felled.Sum(CharacterDefinitions.ExperienceFor);
         if (earned > 0)
         {
             runner.Advancement.Award(pending.Event ?? pending.Encounter, pending.Event is null ? "$" : "$.encounter", earned, false, result.Sides[0].Members.Select(member => !member.Defeated).ToList(), dice, facts, distributionSource: "combat");
@@ -783,10 +783,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 lootTables.Add(Rules.Reference(pending.Encounter, "$.loot_table"));
             }
 
-            foreach (Definition monster in felled.Where(monster => monster.Json.TryGetProperty("loot_table", out _)))
-            {
-                lootTables.Add(Rules.Reference(monster, "$.loot_table"));
-            }
+            lootTables.AddRange(CharacterDefinitions.LootTables(Rules, felled));
 
             bool deferLoot = pending.Event?.Json.TryGetProperty("defer_loot", out JsonElement deferEl) == true && deferEl.GetBoolean();
             if (deferLoot)
@@ -836,8 +833,8 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             Systemic.SystemicDomain.SyncClockIndex(State, character);
         }
 
-        List<string> allMonsters = enemies.Select(enemy => enemy.Monster.QualifiedId).ToList();
-        List<string> defeatedMonsters = felled.Select(monster => monster.QualifiedId).ToList();
+        List<string> present = enemies.Select(enemy => enemy.Template.QualifiedId).ToList();
+        List<string> defeated = felled.Select(template => template.QualifiedId).ToList();
         string outcomeText = outcome switch
         {
             FightOutcome.Won => "win",
@@ -847,7 +844,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         };
         runner.Context(dice, facts).Raise(
             Sdk.RpgHooks.CombatEnded,
-            new Sdk.CombatEndedRaised(State.Area.QualifiedId, pending.Encounter.QualifiedId, outcomeText, result.Rounds, allMonsters, defeatedMonsters));
+            new Sdk.CombatEndedRaised(State.Area.QualifiedId, pending.Encounter.QualifiedId, outcomeText, result.Rounds, present, defeated));
 
         if (outcome != FightOutcome.Lost && result.TriggerEventIds is { Count: > 0 } triggerEventIds)
         {
@@ -986,9 +983,9 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
     private FightMember ToFightMember(PendingFightMember member, string? id)
     {
-        Definition? monster = member.MonsterId is string monsterId ? Rules.Find(DefinitionTypes.Monster, monsterId, out _) : null;
+        Definition? template = member.DefinitionId is string definitionId ? Rules.Find(DefinitionTypes.Character, definitionId, out _) : null;
         Definition? characterClass = member.ClassId is string classId ? Rules.Find(DefinitionTypes.Class, classId, out _) : null;
-        return new FightMember(member.Name, member.Side, monster, characterClass, member.Start, member.Max, member.Position, id);
+        return new FightMember(member.Name, member.Side, template, characterClass, member.Start, member.Max, member.Position, id);
     }
 
     private CombatSetup Setup(Definition? evt)
@@ -1002,11 +999,11 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
         List<Cell?> starts = [];
         Cell? party = GridExploration.Coordinate(evt, "$.party_start");
-        Cell? monsters = GridExploration.Coordinate(evt, "$.monsters_start");
-        if (party is not null || monsters is not null)
+        Cell? enemies = GridExploration.Coordinate(evt, "$.enemies_start");
+        if (party is not null || enemies is not null)
         {
             starts.Add(party);
-            starts.Add(monsters);
+            starts.Add(enemies);
         }
 
         if (!evt.Json.TryGetProperty("surprise", out JsonElement surprise))

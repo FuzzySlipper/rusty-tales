@@ -33,7 +33,7 @@ internal static class ReplayCommand
 
         Recorded sessions live in $TALES_SESSION_LOG_DIR or .runtime/sessions/ by default.
         By default, skipped refused play commands are replaced with `status` so per-command
-        RNG scopes stay aligned for wandering NPCs and encounters under --fail-on-refusal
+        RNG scopes stay aligned for wandering characters and encounters under --fail-on-refusal
         (pass --no-preserve-rng to omit them completely).
         `tales replay watch` fast-forwards steps 0..--from headlessly in Core (milliseconds,
         even for multi-hour runs), loads the checkpoint into a graphical host, and optionally

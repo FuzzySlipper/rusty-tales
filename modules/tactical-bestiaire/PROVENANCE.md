@@ -18,7 +18,7 @@ plans:
 - `features/warder_training.json` gives the original Ivy companion the
   authored approach action; her healing spell and weapon use remain the
   ordinary Three-Action Fantasy class, spell and item definitions;
-- the `monsters/` definitions supply original tracks, stats, equipment-like
+- the `characters/` definitions supply original tracks, stats, equipment-like
   action parameters and profile attachments; and
 - `figures/` maps each logical creature to a figure or icon in the required
   `placeholder-art` assets module.

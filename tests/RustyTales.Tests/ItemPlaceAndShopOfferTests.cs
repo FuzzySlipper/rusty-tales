@@ -158,22 +158,18 @@ public sealed class ItemPlaceAndShopOfferTests
             [
               { "type": "variable", "id": "tools", "value_type": "number", "initial": "1" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "ada",
-                "character": {
-                  "name": "Ada",
+                "name": "Ada",
+                "race": "place-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "might": 10 },
+                "progression": {
                   "creation": "place-rules:standard",
-                  "race": "place-rules:human",
                   "levels": [{ "class": "place-rules:delver", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "might": 10 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": { "gold": 40 },
-                  "equipment": [],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 40 } }
               },
               {
                 "type": "event",
@@ -340,7 +336,7 @@ public sealed class ItemPlaceAndShopOfferTests
         var hall = campaignDefinitions.Single(node => node!["type"]!.GetValue<string>() == "area")!;
         hall["clock"] = new System.Text.Json.Nodes.JsonObject { ["mode"] = "real_time" };
         hall.AsObject().Remove("actors");
-        campaignDefinitions.Add(System.Text.Json.Nodes.JsonNode.Parse("""{ "type": "event", "id": "dismiss_ada", "kind": "dismiss", "npc": "ada" }"""));
+        campaignDefinitions.Add(System.Text.Json.Nodes.JsonNode.Parse("""{ "type": "event", "id": "dismiss_ada", "kind": "dismiss", "character": "ada" }"""));
         File.WriteAllText(campaignPath, campaignDefinitions.ToJsonString());
 
         (ModuleSet set, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
@@ -391,7 +387,7 @@ public sealed class ItemPlaceAndShopOfferTests
         Exec(runner, "leave");
 
         CampaignRunner reloaded = SaveAndReload(set, runner);
-        Character savedFirst = reloaded.State.AbsentNpcs.Single(character => character.Id == firstId);
+        Character savedFirst = reloaded.State.Dismissed.Single(character => character.Id == firstId);
         Assert.Equal("first", StimulusEngine.Resolve(reloaded, firstPack)!.ItemCopy!.State["engraving"].Text);
         Assert.Equal("first", StimulusEngine.Resolve(reloaded, firstWorn)!.ItemCopy!.State["engraving"].Text);
         Assert.Contains(marked, savedFirst.Conditions);
@@ -400,7 +396,7 @@ public sealed class ItemPlaceAndShopOfferTests
         Assert.DoesNotContain(marked, savedFirst.Conditions);
         Assert.DoesNotContain(marked, reloaded.State.Party[0].Conditions);
 
-        reloaded.State.AbsentNpcs.Remove(savedFirst);
+        reloaded.State.Dismissed.Remove(savedFirst);
         Assert.True(reloaded.State.Characters.AllCharacters.Remove(savedFirst));
         Assert.Null(StimulusEngine.Resolve(reloaded, firstPack));
         Assert.Null(StimulusEngine.Resolve(reloaded, firstWorn));
@@ -441,7 +437,7 @@ public sealed class ItemPlaceAndShopOfferTests
             """);
         string path = Path.Combine(campDir, "campaign.json");
         var definitions = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsArray();
-        definitions.Add(System.Text.Json.Nodes.JsonNode.Parse("""{ "type": "event", "id": "dismiss_ada", "kind": "dismiss", "npc": "ada" }"""));
+        definitions.Add(System.Text.Json.Nodes.JsonNode.Parse("""{ "type": "event", "id": "dismiss_ada", "kind": "dismiss", "character": "ada" }"""));
         File.WriteAllText(path, definitions.ToJsonString());
 
         (ModuleSet set, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
@@ -467,7 +463,7 @@ public sealed class ItemPlaceAndShopOfferTests
         Assert.Equal(stash, EntityPlace.StashItem(reloaded.State.Characters.Id, 0).Key);
         Assert.Equal("stash", StimulusEngine.Resolve(reloaded, stash)!.ItemCopy!.State["engraving"].Text);
         Assert.Equal("worn", StimulusEngine.Resolve(reloaded, worn)!.ItemCopy!.State["engraving"].Text);
-        Assert.Equal(ada.Id, reloaded.State.AbsentNpcs.Single().Id);
+        Assert.Equal(ada.Id, reloaded.State.Dismissed.Single().Id);
     }
 
     [Fact]

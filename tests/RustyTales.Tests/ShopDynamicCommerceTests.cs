@@ -78,40 +78,28 @@ public sealed class ShopDynamicCommerceTests
                 "entries": { "start": { "at": [0, 0], "facing": "east" } }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "aria",
-                "character": {
-                  "id": "aria",
-                  "name": "Aria",
-                  "race": "sh-rules:human",
-                  "creation": "sh-rules:standard",
-                  "levels": [ { "class": "sh-rules:mage", "gain": 20 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 100 },
-                  "equipment": [],
-                  "pack": ["sh-rules:trinket", "sh-rules:trinket"],
-                  "conditions": []
-                }
+                "name": "Aria",
+                "race": "sh-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "sh-rules:standard", "levels": [ { "class": "sh-rules:mage", "gain": 20 } ], "experience": 0 },
+                "belongings": { "balances": { "gp": 100 }, "pack": ["sh-rules:trinket", "sh-rules:trinket"] }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "borin",
-                "character": {
-                  "id": "borin",
-                  "name": "Borin",
-                  "race": "sh-rules:human",
+                "name": "Borin",
+                "race": "sh-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
+                "stats": { "str": 14 },
+                "progression": {
                   "creation": "sh-rules:standard",
                   "levels": [ { "class": "sh-rules:fighter", "gain": 30 } ],
-                  "experience": 0,
-                  "attributes": { "str": 14 },
-                  "tracks": { "hp": { "current": 30, "max": 30 } },
-                  "balances": { "gp": 60 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 60 } }
               },
               {
                 "type": "campaign",
@@ -405,13 +393,15 @@ public sealed class ShopDynamicCommerceTests
               { "type": "event", "id": "auth_shop", "kind": "shop", "text": "Authored.", "items": [ { "item": "bt-rules:gem", "stock": "gem_stock" } ] },
               { "type": "area", "id": "town", "name": "Town", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
               {
-                "type": "npc", "id": "aria",
-                "character": {
-                  "id": "aria", "name": "Aria", "race": "bt-rules:human", "creation": "bt-rules:standard",
-                  "levels": [ { "class": "bt-rules:fighter", "gain": 20 } ], "experience": 0,
-                  "attributes": { "str": 10 }, "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 100 }, "equipment": [], "pack": [], "conditions": []
-                }
+                "type": "character", "id": "aria", "name": "Aria", "race": "bt-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": {
+                  "creation": "bt-rules:standard",
+                  "levels": [ { "class": "bt-rules:fighter", "gain": 20 } ],
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 100 } }
               },
               {
                 "type": "campaign", "id": "main", "name": "BT",
@@ -530,13 +520,15 @@ public sealed class ShopDynamicCommerceTests
               { "type": "event", "id": "shop", "kind": "shop", "text": "Shop.", "items": [] },
               { "type": "area", "id": "town", "name": "Town", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
               {
-                "type": "npc", "id": "aria",
-                "character": {
-                  "id": "aria", "name": "Aria", "race": "rj-rules:human", "creation": "rj-rules:standard",
-                  "levels": [ { "class": "rj-rules:fighter", "gain": 20 } ], "experience": 0,
-                  "attributes": { "str": 10 }, "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 5 }, "equipment": [], "pack": ["rj-rules:trinket"], "conditions": []
-                }
+                "type": "character", "id": "aria", "name": "Aria", "race": "rj-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": {
+                  "creation": "rj-rules:standard",
+                  "levels": [ { "class": "rj-rules:fighter", "gain": 20 } ],
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 5 }, "pack": ["rj-rules:trinket"] }
               },
               {
                 "type": "campaign", "id": "main", "name": "RJ",
@@ -655,13 +647,15 @@ public sealed class ShopDynamicCommerceTests
                 "entries": { "start": { "at": [0, 0], "facing": "east" } }
               },
               {
-                "type": "npc", "id": "aria",
-                "character": {
-                  "id": "aria", "name": "Aria", "race": "sp-rules:human", "creation": "sp-rules:standard",
-                  "levels": [ { "class": "sp-rules:fighter", "gain": 20 } ], "experience": 0,
-                  "attributes": { "str": 10 }, "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 50 }, "equipment": [], "pack": [], "conditions": []
-                }
+                "type": "character", "id": "aria", "name": "Aria", "race": "sp-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": {
+                  "creation": "sp-rules:standard",
+                  "levels": [ { "class": "sp-rules:fighter", "gain": 20 } ],
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 50 } }
               },
               {
                 "type": "campaign", "id": "main", "name": "SP",
@@ -771,22 +765,18 @@ public sealed class ShopDynamicCommerceTests
                 "triggers": [ { "at": [1, 0], "event": "shop" } ]
               },
               {
-                "type": "npc", "id": "aria",
-                "character": {
-                  "id": "aria", "name": "Aria", "race": "th-rules:human", "creation": "th-rules:standard",
-                  "levels": [ { "class": "th-rules:rogue", "gain": 20 } ], "experience": 0,
-                  "attributes": { "dex": 16 }, "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 10 }, "equipment": [], "pack": ["th-rules:rock"], "conditions": []
-                }
+                "type": "character", "id": "aria", "name": "Aria", "race": "th-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "dex": 16 },
+                "progression": { "creation": "th-rules:standard", "levels": [ { "class": "th-rules:rogue", "gain": 20 } ], "experience": 0 },
+                "belongings": { "balances": { "gp": 10 }, "pack": ["th-rules:rock"] }
               },
               {
-                "type": "npc", "id": "borin",
-                "character": {
-                  "id": "borin", "name": "Borin", "race": "th-rules:human", "creation": "th-rules:standard",
-                  "levels": [ { "class": "th-rules:rogue", "gain": 20 } ], "experience": 0,
-                  "attributes": { "dex": 10 }, "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 10 }, "equipment": [], "pack": [], "conditions": []
-                }
+                "type": "character", "id": "borin", "name": "Borin", "race": "th-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "dex": 10 },
+                "progression": { "creation": "th-rules:standard", "levels": [ { "class": "th-rules:rogue", "gain": 20 } ], "experience": 0 },
+                "belongings": { "balances": { "gp": 10 } }
               },
               {
                 "type": "campaign", "id": "main", "name": "TH",
@@ -855,13 +845,15 @@ public sealed class ShopDynamicCommerceTests
               },
               { "type": "area", "id": "town", "name": "Town", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
               {
-                "type": "npc", "id": "aria",
-                "character": {
-                  "id": "aria", "name": "Aria", "race": "rs-rules:human", "creation": "rs-rules:standard",
-                  "levels": [ { "class": "rs-rules:fighter", "gain": 20 } ], "experience": 0,
-                  "attributes": { "str": 10 }, "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 10 }, "equipment": [], "pack": ["rs-rules:bauble", "rs-rules:crown"], "conditions": []
-                }
+                "type": "character", "id": "aria", "name": "Aria", "race": "rs-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": {
+                  "creation": "rs-rules:standard",
+                  "levels": [ { "class": "rs-rules:fighter", "gain": 20 } ],
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 }, "pack": ["rs-rules:bauble", "rs-rules:crown"] }
               },
               {
                 "type": "campaign", "id": "main", "name": "RS",
@@ -955,13 +947,15 @@ public sealed class ShopDynamicCommerceTests
               { "type": "event", "id": "bazaar", "kind": "shop", "text": "Static.", "items": [] },
               { "type": "area", "id": "town", "name": "Town", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
               {
-                "type": "npc", "id": "aria",
-                "character": {
-                  "id": "aria", "name": "Aria", "race": "sv-rules:human", "creation": "sv-rules:standard",
-                  "levels": [ { "class": "sv-rules:fighter", "gain": 20 } ], "experience": 0,
-                  "attributes": { "str": 10 }, "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 100 }, "equipment": [], "pack": [], "conditions": []
-                }
+                "type": "character", "id": "aria", "name": "Aria", "race": "sv-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": {
+                  "creation": "sv-rules:standard",
+                  "levels": [ { "class": "sv-rules:fighter", "gain": 20 } ],
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 100 } }
               },
               {
                 "type": "campaign", "id": "main", "name": "SV",
@@ -1083,13 +1077,15 @@ public sealed class ShopDynamicCommerceTests
               { "type": "event", "id": "auth_shop", "kind": "shop", "text": "Auth.", "items": [ { "item": "pu-rules:gem", "stock": "gem_stock" } ] },
               { "type": "area", "id": "town", "name": "Town", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
               {
-                "type": "npc", "id": "aria",
-                "character": {
-                  "id": "aria", "name": "Aria", "race": "pu-rules:human", "creation": "pu-rules:standard",
-                  "levels": [ { "class": "pu-rules:fighter", "gain": 20 } ], "experience": 0,
-                  "attributes": { "str": 10 }, "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 100 }, "equipment": [], "pack": [], "conditions": []
-                }
+                "type": "character", "id": "aria", "name": "Aria", "race": "pu-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": {
+                  "creation": "pu-rules:standard",
+                  "levels": [ { "class": "pu-rules:fighter", "gain": 20 } ],
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 100 } }
               },
               {
                 "type": "campaign", "id": "main", "name": "PU",
@@ -1215,13 +1211,15 @@ public sealed class ShopDynamicCommerceTests
                 "entries": { "start": { "at": [0, 0], "facing": "east" } }
               },
               {
-                "type": "npc", "id": "aria",
-                "character": {
-                  "id": "aria", "name": "Aria", "race": "pm-rules:human", "creation": "pm-rules:standard",
-                  "levels": [ { "class": "pm-rules:fighter", "gain": 20 } ], "experience": 0,
-                  "attributes": { "str": 10 }, "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gp": 50 }, "equipment": [], "pack": [], "conditions": []
-                }
+                "type": "character", "id": "aria", "name": "Aria", "race": "pm-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": {
+                  "creation": "pm-rules:standard",
+                  "levels": [ { "class": "pm-rules:fighter", "gain": 20 } ],
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 50 } }
               },
               {
                 "type": "campaign", "id": "main", "name": "PM",

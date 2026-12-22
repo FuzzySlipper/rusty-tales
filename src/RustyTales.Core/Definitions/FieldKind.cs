@@ -178,6 +178,19 @@ public sealed record StatKind(bool AttributesOnly) : FieldKind
 }
 
 /// <summary>
+/// The ID of a track or currency on a character. As with a <see cref="StatKind"/>, the whole module set shares these
+/// IDs, so they are written without a module, the way expressions read them.
+/// </summary>
+public sealed record SharedIdKind(string DefinitionType) : FieldKind
+{
+    public override string? ShapeError(JsonElement value, string path) => Unless(value.ValueKind == JsonValueKind.String, value, path);
+
+    public override string Describe() => $"{DefinitionType} ID (without a module)";
+
+    public override string ScriptType(Func<string, bool> hasType) => "string";
+}
+
+/// <summary>
 /// One item entry in equipment, a pack, or a starting kit: either an item reference string
 /// (<c>"module:id"</c>) or an object <c>{ "item": ref, "level"?: int, "charges"?: int, "count"?: int, "identified"?: bool, "cursed"?: bool, "state"?: { key: value } }</c> for a copy not in its start state.
 /// </summary>
@@ -192,6 +205,29 @@ public sealed record ItemEntryKind : FieldKind
         hasType("item")
             ? "Ids[\"item\"] | { item: Ids[\"item\"]; level?: number; count?: number; identified?: boolean; cursed?: boolean; charges?: number; state?: Record<string, number | boolean | string> }"
             : "never";
+}
+
+/// <summary>
+/// A track of a character definition: its maximum as an expression worked out for each character made, or
+/// <c>{ "current"?: number, "max"?: number }</c> as a character that has been played has it.
+/// </summary>
+public sealed record TrackEntryKind : FieldKind
+{
+    /// <summary>The maximum given as an expression.</summary>
+    public static ExpressionKind Maximum { get; } = new(ExprType.Number, Roots.Self);
+
+    public static ObjectKind Reading { get; } = new(
+    [
+        new("current", new NumberKind(), false, "Current value; without it, the track's start."),
+        new("max", new NumberKind(), false, "Own maximum; needed for the level track of a character with levels, and left out where the ruleset computes it."),
+    ]);
+
+    public override string? ShapeError(JsonElement value, string path) =>
+        Unless(value.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.Object, value, path);
+
+    public override string Describe() => "the track's maximum as a number expression rolled for each character (\"2d8\"), or { \"current\"?: number, \"max\"?: number } for one that is always the same";
+
+    public override string ScriptType(Func<string, bool> hasType) => "string | number | { current?: number; max?: number }";
 }
 
 /// <summary>

@@ -124,10 +124,16 @@ public sealed class HotbarAndDragDropTests
             """);
         modules.Write("tale/party.json", """
             [
-              { "type": "npc", "id": "ada", "character": { "name": "Ada", "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0,
-                "attributes": { "str": 10 }, "tracks": { "hit_points": { "current": 8, "max": 12 } }, "balances": {}, "equipment": [], "pack": ["rules:flint", "rules:tonic"], "spells": ["rules:mend"], "conditions": [] } },
-              { "type": "npc", "id": "brom", "character": { "name": "Brom", "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0,
-                "attributes": { "str": 10 }, "tracks": { "hit_points": { "current": 6, "max": 12 } }, "balances": {}, "equipment": [], "pack": [], "conditions": [] } }
+              { "type": "character", "id": "ada", "name": "Ada",
+                "vitals": { "tracks": { "hit_points": { "current": 8, "max": 12 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 },
+                "belongings": { "pack": ["rules:flint", "rules:tonic"] },
+                "spells": { "known": ["rules:mend"] } },
+              { "type": "character", "id": "brom", "name": "Brom",
+                "vitals": { "tracks": { "hit_points": { "current": 6, "max": 12 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 } }
             ]
             """);
         return campaign;

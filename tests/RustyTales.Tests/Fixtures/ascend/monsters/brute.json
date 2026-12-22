@@ -1,29 +1,32 @@
 {
-  "type": "monster",
+  "type": "character",
   "id": "brute",
   "name": "Brute",
-  "class": "warrior",
-  "level": 2,
-  "tracks": {
-    "hit_points": "2d10 + 4"
+  "vitals": {
+    "tracks": {
+      "hit_points": "2d10 + 4"
+    }
   },
   "stats": {
     "ac": "13",
     "might": "16"
   },
-  "xp": 100,
-  "actions": [
-    {
-      "action": "melee_attack",
-      "name": "Club",
-      "damage": "1d8"
-    },
-    {
-      "action": "advance"
-    }
-  ],
-  "reactions": [
-    "lash_out",
-    "fury"
-  ]
+  "combat": {
+    "acts_as": { "class": "warrior", "level": 2 },
+    "xp": 100,
+    "actions": [
+      {
+        "action": "melee_attack",
+        "name": "Club",
+        "damage": "1d8"
+      },
+      {
+        "action": "advance"
+      }
+    ],
+    "reactions": [
+      "lash_out",
+      "fury"
+    ]
+  }
 }

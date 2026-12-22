@@ -392,7 +392,7 @@ public sealed record TradeFact(bool Bought, string Item, Definition Currency, de
     public override string Describe() => $"The party {(Bought ? "buys" : "sells")} {Item} for {N(Amount)} {Currency.Name.ToLowerInvariant()}.";
 }
 
-public sealed record PartyFact(bool Joined, Definition Npc, string Name, int Members) : PlayFact
+public sealed record PartyFact(bool Joined, Definition Definition, string Name, int Members) : PlayFact
 {
     public override string Kind => Joined ? "joined" : "dismissed";
 
@@ -416,14 +416,14 @@ public enum FightOutcome
 }
 
 /// <summary>
-/// One combatant as the fight began: its side (0 is the party), the monster or
+/// One combatant as the fight began: its side (0 is the party), the character or
 /// class it is, and its value on the combat's track (its maximum when the
 /// ruleset gives one).
 /// </summary>
 public sealed record FightMember(
     string Name,
     int Side,
-    Definition? Monster,
+    Definition? Template,
     Definition? Class,
     decimal Start,
     decimal? Max,
@@ -443,7 +443,7 @@ public sealed record FightFact(string Encounter, Definition Track, IReadOnlyList
         FightOutcome.Won => $"Combat with {Encounter}: the party wins.",
         FightOutcome.Lost => $"Combat with {Encounter}: the party loses.",
         FightOutcome.Fled when FledSide == 0 => $"Combat with {Encounter}: the party flees.",
-        FightOutcome.Fled when FledSide == 1 => $"Combat with {Encounter}: the monsters flee.",
+        FightOutcome.Fled when FledSide == 1 => $"Combat with {Encounter}: the enemies flee.",
         FightOutcome.Fled => $"Combat with {Encounter}: the fight ends by flight.",
         _ => $"Combat with {Encounter}: neither side wins before the round limit.",
     };

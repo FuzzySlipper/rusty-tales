@@ -234,20 +234,12 @@ public sealed class WorldCameraTests
             """);
         modules.Write("iso-demo/hero.json", """
             {
-              "type": "npc",
+              "type": "character",
               "id": "hero",
-              "character": {
-                "name": "Hero",
-                "creation": "rules:c",
-                "levels": [{ "class": "rules:warrior", "gain": 12 }],
-                "experience": 0,
-                "attributes": { "str": 10 },
-                "tracks": { "hit_points": { "current": 12, "max": 12 } },
-                "balances": {},
-                "equipment": [],
-                "pack": [],
-                "conditions": []
-              }
+              "name": "Hero",
+              "vitals": { "tracks": { "hit_points": { "current": 12, "max": 12 } } },
+              "stats": { "str": 10 },
+              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 }
             }
             """);
         // Edge-wall area inheriting campaign isometric camera (no tilemap needed!).

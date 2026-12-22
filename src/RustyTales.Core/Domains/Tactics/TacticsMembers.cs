@@ -9,7 +9,7 @@ namespace RustyTales.Core.Domains.Tactics;
 
 /// <summary>
 /// A tactical body's members. The party body's members are the campaign's party. Any other
-/// body names its members with <c>members</c>: each a monster, so it has tracks, conditions
+/// body names its members with <c>members</c>: each a character, so it has tracks, conditions
 /// and casts (it is a <see cref="Character"/>), acts as its own actor, and can fall. A body with no members (a thicket, a
 /// cart) acts as itself and a hit on it has no operations to run. When every member of a
 /// body is down the body is defeated: it leaves the area for good, and its placement's
@@ -21,13 +21,13 @@ internal static class TacticsMembers
         "members",
         new ListKind(new ObjectKind(
         [
-            new("monster", new ReferenceKind("monster"), true, "What the member is: its tracks, conditions and casts come from this monster."),
+            new("character", new ReferenceKind("character"), true, "What the member is: its tracks, conditions and casts come from this character."),
             new("id", new TextKind(), false, "The member's ID in its body, which a player may type in commands; its character ID is <module>.<area>.<body>.<id>, or <module>.<area>.<body> for a body's only member (default the body's ID for a body's only member, else <body>.<n> counting from 1 down the list). Only with count 1."),
-            new("name", new TextKind(), false, "Its name in facts (default the monster's; members sharing a name are numbered)."),
-            new("count", new IntegerKind(), false, "How many of this monster (default 1)."),
+            new("name", new TextKind(), false, "Its name in facts (default the character's; members sharing a name are numbered)."),
+            new("count", new IntegerKind(), false, "How many of this character (default 1)."),
         ])),
         false,
-        "The creatures the body is: one for a lone monster, several for a group that moves and fights as one body. Each is its own actor, and a hit lands on one of them. Not for the party body, whose members are the party.");
+        "The creatures the body is: one for a lone character, several for a group that moves and fights as one body. Each is its own actor, and a hit lands on one of them. Not for the party body, whose members are the party.");
 
     public static Field PlacementOnDefeat { get; } = new(
         "on_defeat",
@@ -238,30 +238,30 @@ internal static class TacticsMembers
             return [];
         }
 
-        List<(string Id, string Name, IDefinition Monster)> listed = [];
+        List<(string Id, string Name, IDefinition Template)> listed = [];
         foreach ((string id, int listedAt) in IdsOf(members, bodyId))
         {
             JsonElement member = members[listedAt];
-            IDefinition monster = definitions.Reference(tactics, $"$.bodies[{index}].members[{listedAt}].monster");
-            string name = member.TryGetProperty("name", out JsonElement nameEl) ? nameEl.GetString()! : monster.Json.GetProperty("name").GetString()!;
-            listed.Add((id, name, monster));
+            IDefinition template = definitions.Reference(tactics, $"$.bodies[{index}].members[{listedAt}].character");
+            string name = member.TryGetProperty("name", out JsonElement nameEl) ? nameEl.GetString()! : template.Json.GetProperty("name").GetString()!;
+            listed.Add((id, name, template));
         }
 
         List<MemberPlacement> placed = [];
         for (int n = 0; n < listed.Count; n++)
         {
-            (string id, string name, IDefinition monster) = listed[n];
+            (string id, string name, IDefinition template) = listed[n];
             int sharing = listed.Count(other => other.Name == name);
             int ordinal = listed.Take(n + 1).Count(other => other.Name == name);
-            placed.Add(new MemberPlacement(id, sharing > 1 ? $"{name} {ordinal}" : name, monster));
+            placed.Add(new MemberPlacement(id, sharing > 1 ? $"{name} {ordinal}" : name, template));
         }
 
         return placed;
     }
 }
 
-/// <summary>One member of a body that isn't the party: its ID, its name and the monster it is.</summary>
-public sealed record MemberPlacement(string Id, string Name, IDefinition Monster);
+/// <summary>One member of a body that isn't the party: its ID, its name and the character it is.</summary>
+public sealed record MemberPlacement(string Id, string Name, IDefinition Template);
 
 /// <summary>Members' lasting state and the bodies defeated for good, in the tactics section.</summary>
 public sealed partial class TacticsSection

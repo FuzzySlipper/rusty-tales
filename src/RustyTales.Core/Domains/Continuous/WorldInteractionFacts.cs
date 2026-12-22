@@ -63,7 +63,7 @@ public sealed record WorldTargetsFact(
     }
 }
 
-/// <summary>Play fact emitted when the party interacts with a 3D world surface, fixture, door, container, or NPC.</summary>
+/// <summary>Play fact emitted when the party interacts with a 3D world surface, fixture, door, container, or character.</summary>
 public sealed record WorldInteractionFact(
     string AreaId,
     string TargetId,

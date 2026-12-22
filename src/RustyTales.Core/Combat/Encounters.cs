@@ -11,17 +11,17 @@ public static class Encounters
 {
     private const int MaxPartnerChainDepth = 3;
 
-    /// <summary>Rolls an encounter's monster counts, optional group/row/chance/partner chains, and hit points into combatants, numbering repeats.</summary>
+    /// <summary>Rolls an encounter's member counts, optional group/row/chance/partner chains, and hit points into combatants, numbering repeats.</summary>
     /// <exception cref="RuleFailure">A count or hit point expression failed or isn't a usable number.</exception>
     public static List<Combatant> Spawn(RuleSet rules, Definition encounter, DiceRoller dice)
     {
         Evaluator evaluator = new(rules, dice);
-        List<Combatant> monsters = [];
+        List<Combatant> members = [];
         int nextGroup = 0;
         int index = 0;
-        foreach (JsonElement entry in encounter.Json.GetProperty("monsters").EnumerateArray())
+        foreach (JsonElement entry in encounter.Json.GetProperty("members").EnumerateArray())
         {
-            string path = $"$.monsters[{index}]";
+            string path = $"$.members[{index}]";
             if (entry.TryGetProperty("chance", out JsonElement chanceEl))
             {
                 decimal chance = chanceEl.GetDecimal();
@@ -32,7 +32,7 @@ public static class Encounters
                 }
             }
 
-            Definition monster = rules.Reference(encounter, $"{path}.monster");
+            Definition template = rules.Reference(encounter, $"{path}.character");
             int group = entry.TryGetProperty("group", out JsonElement groupEl) ? groupEl.GetInt32() : nextGroup;
             nextGroup = Math.Max(nextGroup, group + 1);
             int? explicitRow = entry.TryGetProperty("row", out JsonElement rowEl) ? rowEl.GetInt32() : null;
@@ -46,22 +46,22 @@ public static class Encounters
             }
 
             int spawnedCount = (int)count;
-            SpawnGroup(rules, monster, spawnedCount, group, explicitRow, explicitLevel, explicitIdentified, evaluator, monsters);
+            SpawnGroup(rules, template, spawnedCount, group, explicitRow, explicitLevel, explicitIdentified, evaluator, members);
 
             if (spawnedCount > 0)
             {
-                SpawnPartners(rules, monster, ref nextGroup, evaluator, dice, monsters, depth: 0);
+                SpawnPartners(rules, template, ref nextGroup, evaluator, dice, members, depth: 0);
             }
 
             index++;
         }
 
-        return monsters;
+        return members;
     }
 
     private static void SpawnGroup(
         RuleSet rules,
-        Definition monster,
+        Definition template,
         int count,
         int group,
         int? explicitRow,
@@ -70,12 +70,12 @@ public static class Encounters
         Evaluator evaluator,
         List<Combatant> output)
     {
-        string? unknownBase = Combatant.MonsterUnknownName(monster);
+        string? unknownBase = Combatant.UnknownNameOf(template);
         bool identified = explicitIdentified ?? (unknownBase is null);
         for (int i = 1; i <= count; i++)
         {
-            string name = count == 1 ? monster.Name : $"{monster.Name} {i}";
-            Combatant combatant = Evaluate(rules, monster, "$.tracks", () => Combatant.FromDefinition(rules, monster, name, evaluator, explicitLevel));
+            string name = count == 1 ? template.Name : $"{template.Name} {i}";
+            Combatant combatant = Evaluate(rules, template, "$.vitals", () => Combatant.FromDefinition(rules, template, name, evaluator, explicitLevel));
             combatant.Group = group;
             combatant.ExplicitRow = explicitRow;
             if (explicitRow is int row)
@@ -95,14 +95,14 @@ public static class Encounters
 
     private static void SpawnPartners(
         RuleSet rules,
-        Definition sourceMonster,
+        Definition sourceTemplate,
         ref int nextGroup,
         Evaluator evaluator,
         DiceRoller dice,
         List<Combatant> output,
         int depth)
     {
-        if (depth >= MaxPartnerChainDepth || !sourceMonster.Json.TryGetProperty("partner", out JsonElement partner))
+        if (depth >= MaxPartnerChainDepth || !sourceTemplate.TryGet("combat.partner", out JsonElement partner))
         {
             return;
         }
@@ -113,11 +113,11 @@ public static class Encounters
             return;
         }
 
-        Definition partnerMonster = rules.Reference(sourceMonster, "$.partner.monster");
-        decimal count = Evaluate(rules, sourceMonster, "$.partner.count", () => evaluator.Evaluate(rules.Expression(sourceMonster, "$.partner.count"), null, null).Number);
+        Definition partnerTemplate = rules.Reference(sourceTemplate, "$.combat.partner.character");
+        decimal count = Evaluate(rules, sourceTemplate, "$.combat.partner.count", () => evaluator.Evaluate(rules.Expression(sourceTemplate, "$.combat.partner.count"), null, null).Number);
         if (count < 0 || count != decimal.Truncate(count) || count > int.MaxValue)
         {
-            throw new RuleFailure(new ModuleDiagnostic("combat.evaluate", $"The partner count came to {count}; it must be a whole number from 0 to {int.MaxValue}.", sourceMonster.Module, sourceMonster.File, "$.partner.count"));
+            throw new RuleFailure(new ModuleDiagnostic("combat.evaluate", $"The partner count came to {count}; it must be a whole number from 0 to {int.MaxValue}.", sourceTemplate.Module, sourceTemplate.File, "$.combat.partner.count"));
         }
 
         int spawnedCount = (int)count;
@@ -128,8 +128,8 @@ public static class Encounters
 
         int group = nextGroup++;
         int? explicitRow = partner.TryGetProperty("row", out JsonElement rowEl) ? rowEl.GetInt32() : null;
-        SpawnGroup(rules, partnerMonster, spawnedCount, group, explicitRow, explicitLevel: null, explicitIdentified: null, evaluator, output);
-        SpawnPartners(rules, partnerMonster, ref nextGroup, evaluator, dice, output, depth + 1);
+        SpawnGroup(rules, partnerTemplate, spawnedCount, group, explicitRow, explicitLevel: null, explicitIdentified: null, evaluator, output);
+        SpawnPartners(rules, partnerTemplate, ref nextGroup, evaluator, dice, output, depth + 1);
     }
 
     /// <summary>

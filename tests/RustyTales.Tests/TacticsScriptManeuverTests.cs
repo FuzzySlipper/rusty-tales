@@ -239,7 +239,7 @@ public sealed class TacticsScriptManeuverTests
               { "type": "class", "id": "soldier", "name": "Soldier", "levels": [{ "xp": 0, "hp": "10" }] },
               { "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" },
               { "type": "combat", "id": "skirmish", "name": "Skirmish", "round_seconds": 6, "track": "hp", "budget": [{ "id": "action", "per_turn": 1 }], "initiative": "1d6", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "defeated": "self.hp <= 0" },
-              { "type": "monster", "id": "goblin", "name": "Goblin", "tracks": { "hp": "20" }, "actions": [], "xp": 10 },
+              { "type": "character", "id": "goblin", "name": "Goblin", "vitals": { "tracks": { "hp": "20" } }, "combat": { "xp": 10 } },
               { "type": "operations", "id": "mortal_blow", "operations": [{ "op": "damage", "track": "hp", "amount": "50" }] },
               {
                 "type": "timed_action",
@@ -308,34 +308,20 @@ public sealed class TacticsScriptManeuverTests
         modules.Write("tale/defs.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "ada",
-                "character": {
-                  "name": "Ada",
-                  "creation": "rules:c",
-                  "levels": [{ "class": "rules:soldier", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": {},
-                  "equipment": [],
-                  "conditions": []
-                }
+                "name": "Ada",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:soldier", "gain": 10 }], "experience": 0 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "brom",
-                "character": {
-                  "name": "Brom",
-                  "creation": "rules:c",
-                  "levels": [{ "class": "rules:soldier", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": {},
-                  "equipment": [],
-                  "conditions": []
-                }
+                "name": "Brom",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:soldier", "gain": 10 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -360,7 +346,7 @@ public sealed class TacticsScriptManeuverTests
                     "body": "rules:goblin_body",
                     "at": [3, 0],
                     "facing": "west",
-                    "members": [{ "id": "g1", "monster": "rules:goblin", "name": "Goblin" }]
+                    "members": [{ "id": "g1", "character": "rules:goblin", "name": "Goblin" }]
                   }
                 ]
               },

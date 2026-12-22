@@ -28,7 +28,7 @@ English SRD 5.2.1 PDF from https://media.dndbeyond.com/compendium-images/srd/5.2
 | `items/` (weapons, armor and the shield, with their damage and Armor Class) | Equipment |
 | `currencies/gold` | Equipment: gold piece prices |
 | `economy/standard` (equipment resale at half price) | Equipment: Selling Equipment |
-| `monsters/` (Goblin Warrior, Bandit, Skeleton, Zombie with Undead Fortitude, Wolf with Pack Tactics, Ogre) | Monsters; Animals |
+| `characters/` (Goblin Warrior, Bandit, Skeleton, Zombie with Undead Fortitude, Wolf with Pack Tactics, Ogre) | Monsters; Animals |
 
 The encounters are original groupings of SRD creatures.
 

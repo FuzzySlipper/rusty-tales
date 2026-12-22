@@ -364,7 +364,7 @@ internal sealed class TurnWake : IDisposable
                 else if (runner.Asking.AskPrompt() is AskFact ask)
                 {
                     kind = "ask";
-                    string speaker = string.IsNullOrWhiteSpace(ask.Speaker) ? "NPC" : ask.Speaker;
+                    string speaker = string.IsNullOrWhiteSpace(ask.Speaker) ? "Character" : ask.Speaker;
                     summary = $"Talking to {speaker} (topics: {string.Join(", ", ask.Topics.Take(5))})";
                 }
                 else if (runner.Rules.Domains.OpenGate(state.Domains) is ({ } gate, _))

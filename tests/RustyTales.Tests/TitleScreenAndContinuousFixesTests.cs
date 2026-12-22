@@ -462,20 +462,17 @@ public sealed class TitleScreenAndContinuousFixesTests
             $$"""
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Hero",
+                "name": "Hero",
+                "vitals": { "tracks": { "hp": { "current": 100, "max": 100 } } },
+                "stats": { "aim": 12 },
+                "progression": {
                   "creation": "cont-rules:standard",
                   "levels": [{ "class": "cont-rules:delver", "gain": 100 }],
-                  "experience": 0,
-                  "attributes": { "aim": 12 },
-                  "tracks": { "hp": { "current": 100, "max": 100 } },
-                  "balances": { "gold": 0 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 0 } }
               },
               {
                 "type": "area",
@@ -578,20 +575,13 @@ public sealed class TitleScreenAndContinuousFixesTests
               { "type": "variable", "id": "banner", "value_type": "text", "initial": "'Wanderers'" },
               { "type": "variable", "id": "intro_saw_nightmare", "value_type": "boolean", "initial": "false" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Bram",
-                  "creation": "ts-rules:std",
-                  "levels": [{ "class": "ts-rules:fighter", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 14 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gold": 0 },
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Bram",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 14 },
+                "progression": { "creation": "ts-rules:std", "levels": [{ "class": "ts-rules:fighter", "gain": 20 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 0 } }
               },
               {
                 "type": "event",

@@ -78,7 +78,7 @@ public sealed class MinimapMobIconsTests
               },
               {
                 "type": "action",
-                "id": "monster_bite",
+                "id": "bite",
                 "name": "Bite",
                 "cost": { "action": 1 },
                 "target": "enemy",
@@ -107,22 +107,20 @@ public sealed class MinimapMobIconsTests
                 "actions": [{ "action": "slash", "from_item": "weapon" }]
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "goblin",
                 "name": "Goblin",
-                "xp": 10,
-                "tracks": { "hp": "8", "mp": "0" },
+                "vitals": { "tracks": { "hp": "8", "mp": "0" } },
                 "stats": { "might": 10, "defense": 10, "move_speed": 3 },
-                "actions": [{ "action": "monster_bite", "name": "Dirk", "damage": "1", "range": "1" }]
+                "combat": { "xp": 10, "actions": [{ "action": "bite", "name": "Dirk", "damage": "1", "range": "1" }] }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "orc",
                 "name": "Orc",
-                "xp": 20,
-                "tracks": { "hp": "15", "mp": "0" },
+                "vitals": { "tracks": { "hp": "15", "mp": "0" } },
                 "stats": { "might": 14, "defense": 10, "move_speed": 3 },
-                "actions": [{ "action": "monster_bite", "name": "Cleaver", "damage": "1", "range": "1" }]
+                "combat": { "xp": 20, "actions": [{ "action": "bite", "name": "Cleaver", "damage": "1", "range": "1" }] }
               },
               {
                 "type": "combat",
@@ -188,21 +186,17 @@ public sealed class MinimapMobIconsTests
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Aric",
+                "name": "Aric",
+                "vitals": { "tracks": { "hp": { "current": 40, "max": 40 }, "mp": { "current": 10, "max": 10 } } },
+                "stats": { "might": 16 },
+                "progression": {
                   "creation": "icon-rules:standard",
                   "levels": [{ "class": "icon-rules:warrior", "gain": 40 }],
-                  "experience": 0,
-                  "attributes": { "might": 16 },
-                  "tracks": { "hp": { "current": 40, "max": 40 }, "mp": { "current": 10, "max": 10 } },
-                  "balances": { "gold": 50 },
-                  "equipment": ["icon-rules:blade"],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 50 }, "equipment": ["icon-rules:blade"] }
               },
               {
                 "type": "event",
@@ -293,9 +287,9 @@ public sealed class MinimapMobIconsTests
             TextFact fact = Assert.Single(runner.Execute(cmd, DeterministicRandom.Shared).OfType<TextFact>());
             Assert.Contains("[1, 0]", fact.Text, StringComparison.Ordinal);
             Assert.Contains("3 occupants", fact.Text, StringComparison.Ordinal);
-            Assert.Contains("Goblin Raiders [goblin_pack] (NPC)", fact.Text, StringComparison.Ordinal);
-            Assert.Contains("Orc Guard [orc_guard] (NPC)", fact.Text, StringComparison.Ordinal);
-            Assert.Contains("Scout Mira [guide] (NPC)", fact.Text, StringComparison.Ordinal);
+            Assert.Contains("Goblin Raiders [goblin_pack] (actor)", fact.Text, StringComparison.Ordinal);
+            Assert.Contains("Orc Guard [orc_guard] (actor)", fact.Text, StringComparison.Ordinal);
+            Assert.Contains("Scout Mira [guide] (actor)", fact.Text, StringComparison.Ordinal);
         }
 
         // Own cell, clear visible cell, and out-of-bounds cell.
@@ -383,21 +377,17 @@ public sealed class MinimapMobIconsTests
         File.WriteAllText(campPath, """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Aric",
+                "name": "Aric",
+                "vitals": { "tracks": { "hp": { "current": 40, "max": 40 }, "mp": { "current": 10, "max": 10 } } },
+                "stats": { "might": 16 },
+                "progression": {
                   "creation": "icon-rules:standard",
                   "levels": [{ "class": "icon-rules:warrior", "gain": 40 }],
-                  "experience": 0,
-                  "attributes": { "might": 16 },
-                  "tracks": { "hp": { "current": 40, "max": 40 }, "mp": { "current": 10, "max": 10 } },
-                  "balances": { "gold": 50 },
-                  "equipment": ["icon-rules:blade"],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 50 }, "equipment": ["icon-rules:blade"] }
               },
               {
                 "type": "event",
@@ -500,7 +490,7 @@ public sealed class MinimapMobIconsTests
         IReadOnlyList<PlayFact> duringMenu = runner.Execute("inspect 2 0", DeterministicRandom.Shared);
         Assert.DoesNotContain(duringMenu, f => f is RefusedFact);
         TextFact sageFact = Assert.Single(duringMenu.OfType<TextFact>());
-        Assert.Contains("Distant Sage [distant_sage] (NPC)", sageFact.Text, StringComparison.Ordinal);
+        Assert.Contains("Distant Sage [distant_sage] (actor)", sageFact.Text, StringComparison.Ordinal);
         Assert.Equal(2, runner.Choices.Options().Count);
 
         // Inspecting unseen [3, 0] during the pending menu still obeys FoW.
@@ -512,7 +502,7 @@ public sealed class MinimapMobIconsTests
         runner.Execute("choose 1", DeterministicRandom.Shared);
         Assert.NotNull(runner.Asking.AskPrompt());
         TextFact duringAsk = Assert.Single(runner.Execute("inspect 2 0", DeterministicRandom.Shared).OfType<TextFact>());
-        Assert.Contains("Distant Sage [distant_sage] (NPC)", duringAsk.Text, StringComparison.Ordinal);
+        Assert.Contains("Distant Sage [distant_sage] (actor)", duringAsk.Text, StringComparison.Ordinal);
         Assert.NotNull(runner.Asking.AskPrompt());
 
         // Pending conversation still resolves normally afterwards.

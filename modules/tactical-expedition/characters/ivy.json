@@ -1,0 +1,83 @@
+{
+  "type": "character",
+  "id": "ivy",
+  "name": "Ivy",
+  "race": "three-action:human",
+  "vitals": {
+    "tracks": {
+      "hit_points": {
+        "current": 18,
+        "max": 18
+      },
+      "dying": {
+        "current": 0
+      },
+      "wounded": {
+        "current": 0
+      },
+      "font": {
+        "current": 3
+      },
+      "spells_1": {
+        "current": 2
+      },
+      "spells_2": {
+        "current": 0
+      },
+      "spells_3": {
+        "current": 0
+      },
+      "shield_points": {
+        "current": 20
+      }
+    }
+  },
+  "stats": {
+    "str": 14,
+    "dex": 10,
+    "con": 14,
+    "int": 10,
+    "wis": 18,
+    "cha": 12
+  },
+  "progression": {
+    "creation": "three-action:standard",
+    "levels": [
+      {
+        "class": "three-action:cleric",
+        "gain": 16,
+        "features": [
+          "three-action:versatile_human",
+          "three-action:acolyte",
+          "three-action:warpriest"
+        ]
+      }
+    ],
+    "milestone_features": [
+      "tactical-bestiaire:warder_training"
+    ],
+    "experience": 0
+  },
+  "belongings": {
+    "balances": {
+      "gold": 0
+    },
+    "equipment": [
+      "three-action:mace",
+      "three-action:scale_mail",
+      "three-action:steel_shield"
+    ]
+  },
+  "spells": {
+    "known": [
+      "three-action:heal_wounds",
+      "three-action:heal",
+      "three-action:bless"
+    ],
+    "memorised": [
+      "three-action:heal_wounds",
+      "three-action:heal"
+    ]
+  },
+  "combat": { "behavior": "tactical-bestiaire:warder", "control": "automatic" }
+}

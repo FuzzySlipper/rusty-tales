@@ -280,9 +280,9 @@
     "type": "encounter",
     "id": "meadow_ambush",
     "name": "Bridge Raiders",
-    "monsters": [
-      { "monster": "classic:acolyte", "count": "1" },
-      { "monster": "classic:skeleton", "count": "2" }
+    "members": [
+      { "character": "classic:acolyte", "count": "1" },
+      { "character": "classic:skeleton", "count": "2" }
     ],
     "tilemap": {
       "tileset": "oakvale_tiles",
@@ -422,8 +422,8 @@
     "id": "barrow_guard",
     "name": "Barrow Sentinels",
     "layout": "from_area",
-    "monsters": [
-      { "monster": "classic:skeleton", "count": "3" }
+    "members": [
+      { "character": "classic:skeleton", "count": "3" }
     ]
   },
   {

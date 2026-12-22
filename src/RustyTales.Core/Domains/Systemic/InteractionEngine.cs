@@ -365,7 +365,7 @@ public static class InteractionEngine
 
         CheckOverrideCycles(materials.ToDictionary(m => m.QualifiedId, m => m, StringComparer.Ordinal), materialOverrides, "material.override-cycle", Error);
 
-        // Co-occurring material tag check across all loaded definitions (items, area objects, interactables, tileset tiles, monsters).
+        // Co-occurring material tag check across all loaded definitions (items, area objects, interactables, tileset tiles, characters).
         CheckCoOccurringMaterials(rules, materials, materialOverrides, Error);
 
         // 3. Validate `interaction` definitions (verbs present, overrides targets exist & acyclic, Catala-style overlap check).
@@ -3191,9 +3191,9 @@ public static class InteractionEngine
             entities.Add(("item", item.Id, item.QualifiedId, SystemicDefinitions.ReadTags(item.Json)));
         }
 
-        foreach (Definition monster in rules.OfType(DefinitionTypes.Monster))
+        foreach (Definition template in rules.OfType(DefinitionTypes.Character))
         {
-            entities.Add(("party", monster.Id, monster.QualifiedId, SystemicDefinitions.ReadTags(monster.Json)));
+            entities.Add(("party", template.Id, template.QualifiedId, SystemicDefinitions.ReadTags(template.Json)));
         }
 
         foreach (Definition tileset in rules.OfType(DefinitionTypes.Tileset))
@@ -3362,11 +3362,11 @@ public static class InteractionEngine
             return;
         }
 
-        // Gather every static tag set on loaded items, monsters, area objects, interactables, and tileset tiles.
+        // Gather every static tag set on loaded items, characters, area objects, interactables, and tileset tiles.
         List<(Definition Owner, string Label, HashSet<string> Tags)> tagSets = [];
         foreach (Definition def in rules.Definitions)
         {
-            if (def.Type == DefinitionTypes.Item || def.Type == DefinitionTypes.Monster)
+            if (def.Type == DefinitionTypes.Item || def.Type == DefinitionTypes.Character)
             {
                 HashSet<string> tags = SystemicDefinitions.ReadTags(def.Json);
                 if (tags.Count >= 2)

@@ -84,20 +84,12 @@ public sealed class PlaytestUxImprovementsTests
         scratch.Write("ux-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Hero",
-                  "creation": "ux-rules:std",
-                  "levels": [{ "class": "ux-rules:fighter", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "str": 14 },
-                  "tracks": { "hp": { "current": 30, "max": 30 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Hero",
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
+                "stats": { "str": 14 },
+                "progression": { "creation": "ux-rules:std", "levels": [{ "class": "ux-rules:fighter", "gain": 30 }], "experience": 0 }
               },
               {
                 "type": "event",

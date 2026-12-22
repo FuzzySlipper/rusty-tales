@@ -612,8 +612,8 @@ public static class RpgHooks
             new("encounter", ExprType.Text, "The encounter definition (module:id).", "encounter"),
             new("outcome", ExprType.Text, "Outcome: \"win\", \"lose\", \"flee\", or \"draw\"."),
             new("rounds", ExprType.Number, "Number of combat rounds elapsed."),
-            new("monsters", ExprType.Text, "Monster definition IDs (module:id) present on the enemy side.", "monster", List: true),
-            new("defeated_monsters", ExprType.Text, "Monster definition IDs (module:id) defeated during combat.", "monster", List: true),
+            new("enemies", ExprType.Text, "Character definition IDs (module:id) present on the enemy side.", "character", List: true),
+            new("defeated_enemies", ExprType.Text, "Character definition IDs (module:id) of the enemies defeated during combat.", "character", List: true),
         ],
         raised =>
         [
@@ -621,8 +621,8 @@ public static class RpgHooks
             ("encounter", ScriptArg.Of(raised.Encounter)),
             ("outcome", ScriptArg.Of(raised.Outcome)),
             ("rounds", ScriptArg.Of(raised.Rounds)),
-            ("monsters", ScriptArg.List(raised.Monsters)),
-            ("defeated_monsters", ScriptArg.List(raised.DefeatedMonsters)),
+            ("enemies", ScriptArg.List(raised.Templates)),
+            ("defeated_enemies", ScriptArg.List(raised.Defeated)),
         ]);
 
     /// <summary>Asked when a party member casts a field spell (after verifying knowledge and paying costs).</summary>
@@ -660,12 +660,12 @@ public static class RpgHooks
         nullPasses: true,
         falsePasses: true);
 
-    /// <summary>Asked when a party member casts a spell in any out-of-combat context (field, character, npc, treasure, or custom) after costs and success/backfire rolls.</summary>
+    /// <summary>Asked when a party member casts a spell in any out-of-combat context (field, character, treasure, or custom) after costs and success/backfire rolls.</summary>
     public static HookPoint<SpellCastContextQuery, SpellCastContextAnswer> SpellCastContext { get; } = new(
         "spell.cast_context",
-        "Asked when a character casts a spell in any out-of-combat context (\"field\", \"character\", \"npc\", \"treasure\", or custom), after power bounds, costs (tracks/pools/reagents), and power.success/backfire rolls resolve. Return true to handle the effect in TypeScript, or false/null/undefined to fall through to spell.field_cast (for context \"field\") and authored field operations.",
+        "Asked when a character casts a spell in any out-of-combat context (\"field\", \"character\", \"treasure\", or custom), after power bounds, costs (tracks/pools/reagents), and power.success/backfire rolls resolve. Return true to handle the effect in TypeScript, or false/null/undefined to fall through to spell.field_cast (for context \"field\") and authored field operations.",
         [
-            new("context", ExprType.Text, "Cast context name (\"field\", \"character\", \"npc\", \"treasure\", or custom)."),
+            new("context", ExprType.Text, "Cast context name (\"field\", \"character\", \"treasure\", or custom)."),
             new("caster", ExprType.Text, "Display name of the casting party member."),
             new("caster_id", ExprType.Text, "Stable character ID of the casting party member."),
             new("spell", ExprType.Text, "Spell definition qualified ID (module:id).", "spell"),
@@ -754,7 +754,7 @@ public static class RpgHooks
             new("y", ExprType.Number, "Party grid Y coordinate."),
             new("facing", ExprType.Text, "Party facing (north, east, south, west)."),
             new("handled_by_script", ExprType.Boolean, "True when a spell.cast_context or spell.field_cast hook handled the effect."),
-            new("context", ExprType.Text, "Cast context name (\"field\", \"character\", \"npc\", \"treasure\", or custom)."),
+            new("context", ExprType.Text, "Cast context name (\"field\", \"character\", \"treasure\", or custom)."),
             new("power", ExprType.Number, "Effective chosen cast power level (>= 1)."),
             new("succeeded", ExprType.Boolean, "True when the cast succeeded; false when power.success failed."),
             new("backfired", ExprType.Boolean, "True when power.backfire triggered."),
@@ -1074,12 +1074,12 @@ public static class RpgHooks
         answer => new RecipesListAnswer(answer?.Text),
         answerMayBeNull: true);
 
-    /// <summary>Asked when an item copy is used in any context (field, combat, menu, npc, or custom).</summary>
+    /// <summary>Asked when an item copy is used in any context (field, combat, menu, or custom).</summary>
     public static HookPoint<ItemUseQuery, ItemUseAnswer> ItemUse { get; } = new(
         "item.use",
-        "Asked when a character uses a carried or equipped item copy in any context (\"field\", \"combat\", \"menu\", \"npc\", or custom). Return true to handle the item use in TypeScript (skipping default device_spell / use / combat_use), or false/null/undefined to fall through.",
+        "Asked when a character uses a carried or equipped item copy in any context (\"field\", \"combat\", \"menu\", \"character\", or custom). Return true to handle the item use in TypeScript (skipping default device_spell / use / combat_use), or false/null/undefined to fall through.",
         [
-            new("context", ExprType.Text, "Use context name (\"field\", \"combat\", \"menu\", \"npc\", or custom)."),
+            new("context", ExprType.Text, "Use context name (\"field\", \"combat\", \"menu\", \"character\", or custom)."),
             new("actor", ExprType.Text, "Display name of the character using the item."),
             new("actor_id", ExprType.Text, "Stable character or combatant ID of the user."),
             new("target", ExprType.Text, "Character ID of the party member it targets, in a fight or out of one. For another target, its combatant ID in a fight, or the target as it was typed; \"\" with no target."),
@@ -1459,10 +1459,10 @@ public static class RpgHooks
         answerMayBeNull: true,
         nullPasses: true);
 
-    /// <summary>Asked when an area wandering encounter check triggers to select an encounter ID or compose dynamic monster groups.</summary>
+    /// <summary>Asked when an area wandering encounter check triggers to select an encounter ID or compose dynamic groups.</summary>
     public static HookPoint<WanderingSelectQuery, WanderingSelectAnswer> WanderingSelectEncounter { get; } = new(
         "wandering.select_encounter",
-        "Asked when an area's wandering encounter check triggers (before static event/encounters selection). Return null/undefined to fall back to the area's static wandering table, \"none\" to suppress an encounter, an encounter qualified ID (module:id), or a JSON object { name?, combat?, event?, encounter?, groups?: [{ monster, count, row?, group? }] } to dynamically compose multi-group encounters with custom scaling and companions.",
+        "Asked when an area's wandering encounter check triggers (before static event/encounters selection). Return null/undefined to fall back to the area's static wandering table, \"none\" to suppress an encounter, an encounter qualified ID (module:id), or a JSON object { name?, combat?, event?, encounter?, groups?: [{ character, count, row?, group? }] } to dynamically compose multi-group encounters with custom scaling and companions.",
         [
             new("area", ExprType.Text, "Current area (module:id).", "area"),
             new("zone", ExprType.Text, "Current cell zone or continuous surface ID (empty when none)."),
@@ -1803,8 +1803,8 @@ public sealed record CombatEndedRaised(
     string Encounter,
     string Outcome,
     int Rounds,
-    IReadOnlyList<string> Monsters,
-    IReadOnlyList<string> DefeatedMonsters);
+    IReadOnlyList<string> Templates,
+    IReadOnlyList<string> Defeated);
 
 /// <summary>Asked when a party member casts a field spell.</summary>
 public sealed record SpellFieldCastQuery(

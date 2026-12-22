@@ -732,16 +732,13 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
                 "bodies": [{ "id": "party", "body": "sd-rules:party_body", "name": "Delver", "party": true }]
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
-                  "levels": [{ "class": "sd-rules:delver", "gain": 20 }],
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "equipment": ["sd-rules:pitch_torch"],
-                  "pack": ["sd-rules:pitch_torch"]
-                }
+                "name": "Delver",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "levels": [{ "class": "sd-rules:delver", "gain": 20 }] },
+                "belongings": { "equipment": ["sd-rules:pitch_torch"], "pack": ["sd-rules:pitch_torch"] }
               },
               {
                 "type": "campaign",

@@ -514,7 +514,7 @@ public static class FruaImporter
                 {
                     ["type"] = "patch",
                     ["id"] = patchId,
-                    ["target_type"] = "monster",
+                    ["target_type"] = "character",
                     ["target"] = exactBase,
                     ["set"] = setFields,
                 });
@@ -531,7 +531,7 @@ public static class FruaImporter
             string? extendsBase = DeriveMonsterBaseMatch(rec.Name, profile.KnownMonstersByKey, profile.UsesBaseRuleset);
             string localId = EnsureUnique(UafTextParser.ToDefinitionId(rec.Name, "monster"), usedMonsterIds);
             JsonObject monObj = BuildMonsterFields(rec, profile, forPatch: false);
-            monObj["type"] = "monster";
+            monObj["type"] = "character";
             monObj["id"] = localId;
 
             if (extendsBase is not null && profile.UsesBaseRuleset)
@@ -555,22 +555,22 @@ public static class FruaImporter
 
         if (!profile.UsesBaseRuleset && monstersJson.Count == 0)
         {
-            monstersJson.Add((JsonNode?)new JsonObject
-            {
-                ["type"] = "monster",
-                ["id"] = "dungeon_foe",
-                ["name"] = "Dungeon Foe",
-                ["class"] = "fighter",
-                ["level"] = 1,
-                ["tracks"] = new JsonObject { ["hit_points"] = "1d8" },
-                ["stats"] = new JsonObject { ["ac"] = "7", ["thac0"] = "19", ["movement"] = "120" },
-                ["actions"] = new JsonArray
+            JsonObject foe = ImportedCharacters.Creature(
+                "Dungeon Foe",
+                "fighter",
+                1,
+                "hit_points",
+                "1d8",
+                new JsonObject { ["ac"] = "7", ["thac0"] = "19", ["movement"] = "120" },
+                new JsonArray
                 {
                     (JsonNode?)new JsonObject { ["action"] = "monster_attack", ["name"] = "attack", ["damage"] = "1d6" },
                     (JsonNode?)new JsonObject { ["action"] = "close" },
                 },
-                ["xp"] = 25,
-            });
+                25);
+            foe["type"] = "character";
+            foe["id"] = "dungeon_foe";
+            monstersJson.Add((JsonNode?)foe);
             string q = profile.QualifyInContent("dungeon_foe");
             profile.KnownMonstersByKey["dungeon_foe"] = q;
         }
@@ -582,7 +582,7 @@ public static class FruaImporter
 
         if (monstersJson.Count > 0)
         {
-            WriteJson(rulesDir, "monsters.json", monstersJson);
+            WriteJson(rulesDir, "characters.json", monstersJson);
         }
 
         if (patchesJson.Count > 0)
@@ -818,23 +818,15 @@ public static class FruaImporter
             actions.Add((JsonNode?)new JsonObject { ["action"] = FormatRulesetRef(profile.MonsterCloseAction, profile) });
         }
 
-        JsonObject obj = new()
-        {
-            ["name"] = rec.Name,
-            ["level"] = level,
-            ["tracks"] = new JsonObject
-            {
-                [FormatRulesetRef(profile.HitPointsTrack, profile)] = hpExpr,
-            },
-            ["stats"] = stats,
-            ["actions"] = actions,
-            ["xp"] = Math.Max(0, rec.XpValue),
-        };
-
-        if (!forPatch)
-        {
-            obj["class"] = FormatClassRef(profile.DefaultClass, profile);
-        }
+        JsonObject obj = ImportedCharacters.Creature(
+            rec.Name,
+            forPatch ? null : FormatClassRef(profile.DefaultClass, profile),
+            level,
+            profile.HitPointsTrack,
+            hpExpr,
+            stats,
+            actions,
+            Math.Max(0, rec.XpValue));
 
         if (rec.Undead)
         {
@@ -1312,7 +1304,7 @@ public static class FruaImporter
             {
                 ["type"] = "figure",
                 ["id"] = figId,
-                ["monster"] = qualifiedMonster,
+                ["character"] = qualifiedMonster,
                 ["sprite"] = spriteRef,
                 ["icon"] = spriteRef == $"{artModuleId}:foe" ? $"{artModuleId}:foe_icon" : spriteRef,
             });
@@ -1379,7 +1371,7 @@ public static class FruaImporter
             WriteJson(campaignDir, "variables.json", vArr);
         }
 
-        WriteJson(campaignDir, "npcs.json", npcs);
+        WriteJson(campaignDir, "characters.json", npcs);
         WriteJson(campaignDir, "figures.json", figures);
 
         return new CampaignSummary(
@@ -2154,7 +2146,7 @@ public static class FruaImporter
                 ?? profile.KnownMonstersByKey.Values.First();
             monsters.Add((JsonNode?)new JsonObject
             {
-                ["monster"] = monRef,
+                ["character"] = monRef,
                 ["count"] = Math.Max((byte)1, group.Count).ToString(CultureInfo.InvariantCulture),
             });
 
@@ -2168,7 +2160,7 @@ public static class FruaImporter
         {
             monsters.Add((JsonNode?)new JsonObject
             {
-                ["monster"] = profile.KnownMonstersByKey.Values.First(),
+                ["character"] = profile.KnownMonstersByKey.Values.First(),
                 ["count"] = "1",
             });
         }
@@ -2179,7 +2171,7 @@ public static class FruaImporter
             ["type"] = "encounter",
             ["id"] = encId,
             ["name"] = $"Encounter {rec.EventIndex}",
-            ["monsters"] = monsters,
+            ["members"] = monsters,
         });
 
         JsonObject ev = new()
@@ -2699,7 +2691,7 @@ public static class FruaImporter
             npcIdByIndex[npcIndex] = npcId;
         }
 
-        JsonObject ev = new() { ["type"] = "event", ["id"] = eventId, ["kind"] = "join", ["npc"] = npcId };
+        JsonObject ev = new() { ["type"] = "event", ["id"] = eventId, ["kind"] = "join", ["character"] = npcId };
         if (nextRef is not null) ev["next"] = nextRef;
         return ev;
     }
@@ -2721,7 +2713,7 @@ public static class FruaImporter
             return BuildTextEvent(eventId, "Your companion departs.", nextRef);
         }
 
-        JsonObject ev = new() { ["type"] = "event", ["id"] = eventId, ["kind"] = "dismiss", ["npc"] = npcId };
+        JsonObject ev = new() { ["type"] = "event", ["id"] = eventId, ["kind"] = "dismiss", ["character"] = npcId };
         if (nextRef is not null) ev["next"] = nextRef;
         return ev;
     }
@@ -2810,27 +2802,7 @@ public static class FruaImporter
             balancesObj[currencyLocal] = gold;
         }
 
-        return new JsonObject
-        {
-            ["type"] = "npc",
-            ["id"] = npcId,
-            ["character"] = new JsonObject
-            {
-                ["name"] = name,
-                ["race"] = profile.DefaultRace,
-                ["creation"] = profile.Creation,
-                ["levels"] = new JsonArray
-                {
-                    (JsonNode?)new JsonObject { ["class"] = profile.DefaultClass, ["gain"] = hp },
-                },
-                ["experience"] = 0,
-                ["attributes"] = attrs,
-                ["tracks"] = tracksObj,
-                ["balances"] = balancesObj,
-                ["equipment"] = new JsonArray(),
-                ["conditions"] = new JsonArray(),
-            },
-        };
+        return ImportedCharacters.Person(npcId, name, profile.DefaultRace, profile.Creation, profile.DefaultClass, hp, attrs, tracksObj, balancesObj, []);
     }
 
     private static string? ResolveExactBaseMatch(string name, Dictionary<string, string> lookup, bool usesBase)

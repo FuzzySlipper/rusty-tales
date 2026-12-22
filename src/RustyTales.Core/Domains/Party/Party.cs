@@ -7,7 +7,7 @@ using RustyTales.Kernel.Facts;
 
 namespace RustyTales.Core.Domains;
 
-/// <summary>Who is in the party and in what order: NPCs joining and leaving, reordering, and a member's sheet or view.</summary>
+/// <summary>Who is in the party and in what order: characters joining and leaving, reordering, and a member's sheet or view.</summary>
 public sealed class PartyMembers(CampaignRunner runner)
 {
     private CampaignState State => runner.State;
@@ -16,16 +16,16 @@ public sealed class PartyMembers(CampaignRunner runner)
 
     internal Definition? Change(Definition evt, List<PlayFact> facts)
     {
-        Definition npc = Rules.Reference(evt, "$.npc");
-        Character? present = State.Party.FirstOrDefault(character => character.Template == npc);
-        StrandedCharacter? stranded = State.Stranded.FirstOrDefault(entry => entry.Character.Template == npc);
+        Definition definition = Rules.Reference(evt, "$.character");
+        Character? present = State.Party.FirstOrDefault(character => character.Template == definition);
+        StrandedCharacter? stranded = State.Stranded.FirstOrDefault(entry => entry.Character.Template == definition);
         bool joining = evt.Json.GetProperty("kind").GetString() == "join";
         (int Min, int Max) size = PartyDomain.SizeOf(State.Campaign);
         string? refused = joining
             ? present is not null ? $"{present.Name} is already in the party."
                 : stranded is not null ? $"{stranded.Character.Name} is stranded in {stranded.Area.Name} and must be rescued before rejoining."
                 : State.Party.Count >= size.Max ? "The party is at its campaign maximum; dismiss a member before recruiting." : null
-            : present is null ? $"{Rules.Npcs[npc].Name} is not in the party."
+            : present is null ? $"{Rules.Prototypes[definition].Name} is not in the party."
                 : State.Party.Count <= size.Min ? "Dismissal would take the party below its campaign minimum." : null;
         if (refused is not null)
         {
@@ -36,8 +36,8 @@ public sealed class PartyMembers(CampaignRunner runner)
         Character character;
         if (joining)
         {
-            Character? inRoster = State.Roster.FirstOrDefault(candidate => candidate.Template == npc);
-            Character? absent = inRoster is null ? State.AbsentNpcs.FirstOrDefault(candidate => candidate.Template == npc) : null;
+            Character? inRoster = State.Roster.FirstOrDefault(candidate => candidate.Template == definition);
+            Character? absent = inRoster is null ? State.Dismissed.FirstOrDefault(candidate => candidate.Template == definition) : null;
             if (inRoster is not null)
             {
                 character = inRoster;
@@ -46,17 +46,18 @@ public sealed class PartyMembers(CampaignRunner runner)
             else if (absent is not null)
             {
                 character = absent;
-                State.AbsentNpcs.Remove(character);
+                State.Dismissed.Remove(character);
             }
             else
             {
-                character = Rules.Npcs[npc].Copy();
-                character.Perception = null;
+                character = Rules.Prototypes[definition].Copy();
                 if (!State.Characters.AllCharacters.AddNew(character, out string problem))
                 {
                     facts.Add(new RefusedFact(problem));
                     return runner.Chain.Next(evt, "$.on_refused");
                 }
+
+                CharacterMaker.Finish(Rules, character, State.Seed);
             }
 
             State.Party.Add(character);
@@ -67,7 +68,7 @@ public sealed class PartyMembers(CampaignRunner runner)
             character = present!;
             State.Party.Remove(character);
             Systemic.SystemicDomain.MarkClockIndexDirty(State);
-            State.AbsentNpcs.Add(character);
+            State.Dismissed.Add(character);
             if (ReferenceEquals(State.ViewedCharacter, character))
             {
                 State.ViewedCharacter = null;
@@ -75,7 +76,7 @@ public sealed class PartyMembers(CampaignRunner runner)
             }
         }
 
-        facts.Add(new PartyFact(joining, npc, character.Name, State.Party.Count));
+        facts.Add(new PartyFact(joining, definition, character.Name, State.Party.Count));
         return runner.Chain.Next(evt, "$.next");
     }
 

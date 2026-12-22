@@ -10,7 +10,7 @@ namespace RustyTales.Presentation.Scene;
 /// renderer registered for its figure kind
 /// (<see cref="RendererKinds.FigureKindOf"/>): a billboard
 /// sheet, a VDTM puppet, a rigged glTF model, or a kind a native domain
-/// registers. Monsters and classes in combat, actors and props in an area,
+/// registers. Characters and classes in combat, actors and props in an area,
 /// the overhead party token and the paperdoll are all made here.
 /// </summary>
 public interface IFigureRenderer

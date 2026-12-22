@@ -146,8 +146,10 @@ public sealed class DefinitionTests
         string root = Rules.WriteSmallRuleset(modules);
         modules.Write("rules/grow.json", """{ "type": "condition", "id": "grow", "name": "Grow", "modifiers": [ { "stat": "str", "value": "floor(self.str / 2)" } ] }""");
         modules.Write("rules/brute.json", """
-            { "type": "monster", "id": "brute", "name": "Brute", "class": "warrior", "level": 1, "tracks": { "hit_points": "1d8" },
-              "stats": { "str": "self.str + 1", "strong": "1" }, "actions": [], "xp": 5 }
+            { "type": "character", "id": "brute", "name": "Brute",
+              "vitals": { "tracks": { "hit_points": "1d8" } },
+              "stats": { "str": "self.str + 1", "strong": "1" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "xp": 5 } }
             """);
 
         ModuleSet set = ModuleLoader.Load(root, []);
@@ -279,8 +281,10 @@ public sealed class DefinitionTests
                 "modifiers": [ { "stat": "hit", "value": "1" } ] },
               { "type": "race", "id": "elf", "name": "Elf", "classes": ["warrior"],
                 "modifiers": [ { "stat": "hit", "value": "table(bonus, self.str)" } ] },
-              { "type": "monster", "id": "goblin", "name": "Goblin", "class": "warrior", "level": 1,
-                "tracks": { "hit_points": "1d6" }, "stats": { "hit": "self.str + 1" }, "actions": [], "xp": 10 }
+              { "type": "character", "id": "goblin", "name": "Goblin",
+                "vitals": { "tracks": { "hit_points": "1d6" } },
+                "stats": { "hit": "self.str + 1" },
+                "combat": { "acts_as": { "class": "warrior", "level": 1 }, "xp": 10 } }
             ]
             """);
 
@@ -289,11 +293,11 @@ public sealed class DefinitionTests
         Assert.Empty(set.Diagnostics);
         Definition dagger = set.Rules!.Find(DefinitionTypes.Item, "rules:dagger", out _)!;
         Definition elf = set.Rules.Find(DefinitionTypes.Race, "rules:elf", out _)!;
-        Definition goblin = set.Rules.Find(DefinitionTypes.Monster, "rules:goblin", out _)!;
+        Definition goblin = set.Rules.Find(DefinitionTypes.Character, "rules:goblin", out _)!;
         Assert.Equal("$[1]", dagger.RootPath);
         Assert.Equal("rules:silver", set.Rules.Reference(dagger, "$.currency").QualifiedId);
         Assert.Equal("rules:warrior", set.Rules.Reference(elf, "$.classes[0]").QualifiedId);
-        Assert.Equal("rules:warrior", set.Rules.Reference(goblin, "$.class").QualifiedId);
+        Assert.Equal("rules:warrior", set.Rules.Reference(goblin, "$.combat.acts_as.class").QualifiedId);
         Assert.True(set.Rules.TryExpression(goblin, "$.stats.hit", out _));
         Assert.True(set.Rules.TryExpression(dagger, "$.modifiers[0].value", out _));
         Assert.True(set.Rules.TryExpression(elf, "$.modifiers[0].value", out _));
@@ -346,28 +350,22 @@ public sealed class DefinitionTests
     }
 
     [Fact]
-    public void MultiDefinitionNpcDiagnosticsReportArrayIndices()
+    public void MultiDefinitionCharacterDiagnosticsReportArrayIndices()
     {
         using TempModules modules = new();
         string root = Rules.WriteSmallRuleset(modules);
-        modules.Write("rules/npcs.json", """
+        modules.Write("rules/characters.json", """
             [
               { "type": "currency", "id": "silver", "name": "Silver" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "broken_guide",
-                "character": {
-                  "name": "Guide",
-                  "race": "rules:missing_race",
-                  "creation": "rules:standard",
-                  "levels": [ { "class": "rules:warrior", "gain": 4 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hit_points": { "current": 4, "max": 4 } },
-                  "balances": { "gold": 0 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                "name": "Guide",
+                "race": "rules:missing_race",
+                "vitals": { "tracks": { "hit_points": { "current": 4, "max": 4 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "rules:standard", "levels": [ { "class": "rules:warrior", "gain": 4 } ], "experience": 0 },
+                "belongings": { "balances": { "gold": 0 } }
               }
             ]
             """);
@@ -376,7 +374,7 @@ public sealed class DefinitionTests
 
         Assert.Contains(set.Diagnostics, diagnostic =>
             diagnostic.JsonPath is not null
-            && diagnostic.JsonPath.StartsWith("$[1].character", StringComparison.Ordinal));
+            && diagnostic.JsonPath.StartsWith("$[1].race", StringComparison.Ordinal));
     }
 
     private static string Message(ModuleSet set, string rule) => set.Diagnostics.First(diagnostic => diagnostic.Rule == rule).Message;

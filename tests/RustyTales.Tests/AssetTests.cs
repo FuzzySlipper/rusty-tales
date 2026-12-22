@@ -416,7 +416,7 @@ public sealed class AssetTests
         modules.Write("art/rat.json", """{ "type": "asset", "id": "rat", "media": "sheet", "file": "a.png", "frame_size": [32, 48], "faces": "left", "height": 0.4 }""");
         modules.Write("art/picture.json", """{ "type": "asset", "id": "picture", "media": "image", "file": "a.png" }""");
         string house = modules.Module("house", "extension", requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("art", "*")}");
-        modules.Write("house/rat.json", """{ "type": "figure", "id": "rat", "monster": "classic:giant_rat", "sprite": "art:rat" }""");
+        modules.Write("house/rat.json", """{ "type": "figure", "id": "rat", "character": "classic:giant_rat", "sprite": "art:rat" }""");
         string[] search = [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")];
 
         ModuleSet set = ModuleLoader.Load(house, search);
@@ -426,10 +426,10 @@ public sealed class AssetTests
 
         File.Copy(Image("rgba-32x96.png"), Path.Combine(art, "i.png"));
         modules.Write("art/badge.json", """{ "type": "asset", "id": "badge", "media": "image", "file": "i.png" }""");
-        modules.Write("house/rat.json", """{ "type": "figure", "id": "rat", "monster": "classic:giant_rat", "sprite": "art:rat", "icon": "art:badge" }""");
+        modules.Write("house/rat.json", """{ "type": "figure", "id": "rat", "character": "classic:giant_rat", "sprite": "art:rat", "icon": "art:badge" }""");
         Assert.Equal("art:badge", ModuleLoader.Load(house, search).Rules!.Icons.Single().Value.QualifiedId);
 
-        modules.Write("house/again.json", """{ "type": "figure", "id": "again", "monster": "classic:giant_rat", "sprite": "art:rat" }""");
+        modules.Write("house/again.json", """{ "type": "figure", "id": "again", "character": "classic:giant_rat", "sprite": "art:rat" }""");
         modules.Write("house/nothing.json", """{ "type": "figure", "id": "nothing", "sprite": "art:rat" }""");
         modules.Write("house/portrait.json", """{ "type": "figure", "id": "portrait", "class": "classic:thief", "sprite": "art:picture" }""");
         Assert.Equal(

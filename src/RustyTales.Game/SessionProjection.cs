@@ -578,11 +578,11 @@ internal static partial class SessionProjection
                         }
                     }
 
-                    if (iconAsset is null && placement.Members.Count > 0 && placement.Members[0].Monster is Definition monsterDef)
+                    if (iconAsset is null && placement.Members.Count > 0 && placement.Members[0].Template is Definition ownDefense)
                     {
-                        if (!playRules.Icons.TryGetValue(monsterDef, out iconAsset))
+                        if (!playRules.Icons.TryGetValue(ownDefense, out iconAsset))
                         {
-                            playRules.Figures.TryGetValue(monsterDef, out iconAsset);
+                            playRules.Figures.TryGetValue(ownDefense, out iconAsset);
                         }
                     }
 
@@ -1280,7 +1280,7 @@ internal static partial class SessionProjection
     {
         RuleSet rules = session.Rules!;
         bool hasMeta = metadata.TryGetValue(member.Id, out (PendingCombatantSource Source, PendingFightMember? Member) info);
-        if (!hasMeta && string.IsNullOrEmpty(member.MonsterId))
+        if (!hasMeta && string.IsNullOrEmpty(member.DefinitionId))
         {
             throw new InvalidOperationException($"Live combat observation contains unknown combatant ID '{member.Id}'.");
         }
@@ -1288,9 +1288,9 @@ internal static partial class SessionProjection
         decimal? value = member.Tracks.TryGetValue(track.Id, out decimal? current)
             ? current
             : member.Tracks.TryGetValue(track.QualifiedId, out decimal? qualifiedCurrent) ? qualifiedCurrent : null;
-        string? monsterId = member.TransformedMonsterId ?? member.MonsterId ?? (hasMeta ? info.Member?.MonsterId : null);
-        Definition? kind = monsterId is not null
-            ? rules.Find(DefinitionTypes.Monster, monsterId, out _)
+        string? definitionId = member.FormId ?? member.DefinitionId ?? (hasMeta ? info.Member?.DefinitionId : null);
+        Definition? kind = definitionId is not null
+            ? rules.Find(DefinitionTypes.Character, definitionId, out _)
             : hasMeta && info.Member?.ClassId is string classId ? rules.Find(DefinitionTypes.Class, classId, out _) : null;
         Definition? icon = kind is null
             ? null
@@ -1298,7 +1298,7 @@ internal static partial class SessionProjection
                 ? unknownIcon
                 : rules.Icons.TryGetValue(kind, out Definition? shown) ? shown : null;
         int? partyIndex = hasMeta ? info.Source.PartyIndex(session.Runner!.State) : null;
-        Character? partyCharacter = member.TransformedMonsterId is null && partyIndex is int pi && pi < session.Runner!.State.Party.Count
+        Character? partyCharacter = member.FormId is null && partyIndex is int pi && pi < session.Runner!.State.Party.Count
             ? session.Runner.State.Party[pi]
             : null;
         decimal? maxVital = hasMeta && info.Member?.Max is decimal maxNum ? maxNum : null;
@@ -2778,7 +2778,7 @@ internal static partial class SessionProjection
         JsonObject member = new()
         {
             ["name"] = character.Name,
-            ["npc"] = character.Template?.QualifiedId,
+            ["definition"] = character.Template?.QualifiedId,
             ["race"] = character.Race?.Name,
             ["class"] = character.ClassLevels().Count > 1 ? character.ClassText : character.Class?.Name,
             ["level"] = character.Level,

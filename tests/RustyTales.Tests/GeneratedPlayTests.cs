@@ -209,21 +209,17 @@ public sealed class GeneratedPlayTests
         modules.Write("gen-tactics/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "ada",
-                "character": {
-                  "name": "Ada",
+                "name": "Ada",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "might": 12 },
+                "progression": {
                   "creation": "tactics-rules:standard",
                   "levels": [{ "class": "tactics-rules:fighter", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "might": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": { "gold": 0 },
-                  "equipment": ["tactics-rules:sword"],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 0 }, "equipment": ["tactics-rules:sword"] }
               },
               {
                 "type": "campaign",

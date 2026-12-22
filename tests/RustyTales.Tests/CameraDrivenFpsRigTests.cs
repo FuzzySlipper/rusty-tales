@@ -198,7 +198,7 @@ public sealed class CameraDrivenFpsRigTests
               { "type": "slot", "id": "main_gun", "name": "Main Gun", "kinds": ["primary_weapon"] },
               { "type": "item", "id": "rifle", "name": "Pulse Rifle", "kind": "primary_weapon", "cost": 10, "currency": "coin", "weight": 3 },
               { "type": "class", "id": "marine", "name": "Marine", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
-              { "type": "monster", "id": "target_dummy", "name": "Target Dummy", "tracks": { "hp": "20" }, "actions": [], "xp": 10 },
+              { "type": "character", "id": "target_dummy", "name": "Target Dummy", "vitals": { "tracks": { "hp": "20" } }, "combat": { "xp": 10 } },
               {
                 "type": "timed_action",
                 "id": "shoot",
@@ -255,7 +255,7 @@ public sealed class CameraDrivenFpsRigTests
                 "timed_action": "fpsrig-rules:rally",
                 "windup": { "fx": "fpsrig-art:muzzle_fx", "socket": "hand_r" }
               },
-              { "type": "npc", "id": "lead", "character": { "name": "Doomguy", "creation": "fpsrig-rules:std", "levels": [{ "class": "fpsrig-rules:marine", "gain": 20 }], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 20, "max": 20 } }, "balances": {}, "equipment": ["fpsrig-rules:rifle"], "pack": [], "conditions": [] } },
+              { "type": "character", "id": "lead", "name": "Doomguy", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "creation": "fpsrig-rules:std", "levels": [{ "class": "fpsrig-rules:marine", "gain": 20 }], "experience": 0 }, "belongings": { "equipment": ["fpsrig-rules:rifle"] } },
               {
                 "type": "campaign",
                 "id": "main",
@@ -293,8 +293,8 @@ public sealed class CameraDrivenFpsRigTests
                 "factions": { "party": { "hostile_to": ["foes"] }, "foes": { "hostile_to": ["party"] } },
                 "bodies": [
                   { "id": "party", "body": "fpsrig-rules:marine_body", "party": true },
-                  { "id": "dummy", "body": "fpsrig-rules:dummy_body", "name": "Target Dummy", "at": [25, 22], "pos": [25.0, 22.0, 0.0], "members": [{ "id": "d1", "monster": "fpsrig-rules:target_dummy", "name": "Target Dummy" }] },
-                  { "id": "far_npc", "body": "fpsrig-rules:dummy_body", "name": "Distant Scout", "at": [39, 39], "pos": [39.0, 39.0, 0.0], "members": [{ "id": "f1", "monster": "fpsrig-rules:target_dummy", "name": "Distant Scout" }] }
+                  { "id": "dummy", "body": "fpsrig-rules:dummy_body", "name": "Target Dummy", "at": [25, 22], "pos": [25.0, 22.0, 0.0], "members": [{ "id": "d1", "character": "fpsrig-rules:target_dummy", "name": "Target Dummy" }] },
+                  { "id": "far_npc", "body": "fpsrig-rules:dummy_body", "name": "Distant Scout", "at": [39, 39], "pos": [39.0, 39.0, 0.0], "members": [{ "id": "f1", "character": "fpsrig-rules:target_dummy", "name": "Distant Scout" }] }
                 ]
               }
             ]

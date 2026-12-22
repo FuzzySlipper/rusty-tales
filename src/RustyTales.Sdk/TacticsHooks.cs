@@ -19,7 +19,7 @@ public static class TacticsHooks
             new("body", ExprType.Text, "The member's body."),
             new("member", ExprType.Text, "The member's character ID."),
             new("party", ExprType.Boolean, "Whether it is a party member."),
-            new("monster", ExprType.Text, "The member's monster (module:id); empty for a party member.", "monster"),
+            new("definition", ExprType.Text, "The character definition the member was made from (module:id); empty for a party member.", "character"),
             new("by", ExprType.Text, "The body whose blow struck it; empty when no body struck."),
             new("by_actor", ExprType.Text, "Who in that body struck; empty with by."),
             new("damage", ExprType.Number, "Primary-track damage dealt by the hit."),
@@ -31,7 +31,7 @@ public static class TacticsHooks
             ("body", ScriptArg.Of(raised.Body)),
             ("member", ScriptArg.Of(raised.Member)),
             ("party", ScriptArg.Of(raised.Party)),
-            ("monster", ScriptArg.Of(raised.Monster)),
+            ("definition", ScriptArg.Of(raised.Definition)),
             ("by", ScriptArg.Of(raised.By)),
             ("by_actor", ScriptArg.Of(raised.ByActor)),
             ("damage", ScriptArg.Of(raised.Damage)),
@@ -47,7 +47,7 @@ public static class TacticsHooks
             new("body", ExprType.Text, "The member's body (for a party member, the party body)."),
             new("member", ExprType.Text, "The member's character ID."),
             new("party", ExprType.Boolean, "Whether it is a party member."),
-            new("monster", ExprType.Text, "The member's monster (module:id); empty for a party member.", "monster"),
+            new("definition", ExprType.Text, "The character definition the member was made from (module:id); empty for a party member.", "character"),
             new("by", ExprType.Text, "The body whose blow downed it; empty when no body struck (an event's projectile)."),
             new("by_actor", ExprType.Text, "Who in that body struck: a character ID, or the body's ID when it acts as itself; empty with by."),
             new("now_ms", ExprType.Number, "The game time, in milliseconds."),
@@ -58,7 +58,7 @@ public static class TacticsHooks
             ("body", ScriptArg.Of(raised.Body)),
             ("member", ScriptArg.Of(raised.Member)),
             ("party", ScriptArg.Of(raised.Party)),
-            ("monster", ScriptArg.Of(raised.Monster)),
+            ("definition", ScriptArg.Of(raised.Definition)),
             ("by", ScriptArg.Of(raised.By)),
             ("by_actor", ScriptArg.Of(raised.ByActor)),
             ("now_ms", ScriptArg.Of(raised.NowMs)),
@@ -88,7 +88,7 @@ public static class TacticsHooks
             new("area", ExprType.Text, "The area (module:id).", "area"),
             new("body", ExprType.Text, "The body's ID in the area's tactics."),
             new("faction", ExprType.Text, "The body's faction."),
-            new("monsters", ExprType.Text, "Its members' monsters (module:id), one per member; empty for a body with no members.", "monster", List: true),
+            new("definitions", ExprType.Text, "The character definitions its members were made from (module:id), one per member; empty for a body with no members.", "character", List: true),
             ScriptField.RecordOf("at", FormationHooks.Point, "Grid cell [x, y] where the body was defeated."),
             ScriptField.RecordOf("pos", Point3D, "3D world position { x, y, z } where the body was defeated (cell center in grid areas)."),
             new("now_ms", ExprType.Number, "The game time, in milliseconds."),
@@ -98,7 +98,7 @@ public static class TacticsHooks
             ("area", ScriptArg.Of(raised.Area)),
             ("body", ScriptArg.Of(raised.Body)),
             ("faction", ScriptArg.Of(raised.Faction)),
-            ("monsters", ScriptArg.List(raised.Monsters)),
+            ("definitions", ScriptArg.List(raised.Definitions)),
             ("at", FormationHooks.Arg(new BoardPoint(raised.CellX, raised.CellY))),
             ("pos", Point3DArg(raised.X, raised.Y, raised.Z)),
             ("now_ms", ScriptArg.Of(raised.NowMs)),
@@ -483,20 +483,20 @@ public sealed record BehaviorScoreAnswer(decimal Score);
 
 /// <summary>
 /// <paramref name="Member"/> of <paramref name="Body"/> in <paramref name="Area"/> is down at
-/// <paramref name="NowMs"/>: a party member, or one of <paramref name="Monster"/>; struck by
+/// <paramref name="NowMs"/>: a party member, or one of <paramref name="Character"/>; struck by
 /// <paramref name="ByActor"/> of body <paramref name="By"/> (both empty when no body struck).
 /// </summary>
-public sealed record MemberDownRaised(string Area, string Body, string Member, bool Party, string Monster, string By, string ByActor, long NowMs);
+public sealed record MemberDownRaised(string Area, string Body, string Member, bool Party, string Definition, string By, string ByActor, long NowMs);
 
 /// <summary>Member <paramref name="Member"/> of <paramref name="Body"/> took <paramref name="Damage"/> damage and survived at <paramref name="NowMs"/>.</summary>
-public sealed record MemberDamagedRaised(string Area, string Body, string Member, bool Party, string Monster, string By, string ByActor, decimal Damage, long NowMs);
+public sealed record MemberDamagedRaised(string Area, string Body, string Member, bool Party, string Definition, string By, string ByActor, decimal Damage, long NowMs);
 
-/// <summary>Body <paramref name="Body"/> of <paramref name="Faction"/> in <paramref name="Area"/> is defeated at <paramref name="NowMs"/>, with one monster per member and its last cell/world position.</summary>
+/// <summary>Body <paramref name="Body"/> of <paramref name="Faction"/> in <paramref name="Area"/> is defeated at <paramref name="NowMs"/>, with one character per member and its last cell/world position.</summary>
 public sealed record BodyDefeatedRaised(
     string Area,
     string Body,
     string Faction,
-    IReadOnlyList<string> Monsters,
+    IReadOnlyList<string> Definitions,
     long NowMs,
     double X = 0,
     double Y = 0,

@@ -879,7 +879,7 @@ public sealed class GameTests
 
             Assert.Equal(2, session.Runner!.State.Party.Count);
             JsonObject projection = SessionProjection.Build(session);
-            Assert.Equal("sample-crypt:guide", projection["party"]![1]!["npc"]!.GetValue<string>());
+            Assert.Equal("sample-crypt:guide", projection["party"]![1]!["definition"]!.GetValue<string>());
             var guide = session.Runner.State.Party[1];
             guide.Tracks["hit_points"].Current = 1;
             guide.Equipment.Clear();
@@ -889,7 +889,7 @@ public sealed class GameTests
             Assert.Equal(2, session.Runner!.State.Party.Count);
             Run(session, engine, """{ "action": "play", "command": "choose 3" }""");
             Assert.Single(session.Runner.State.Party);
-            Assert.Single(session.Runner.State.AbsentNpcs);
+            Assert.Single(session.Runner.State.Dismissed);
             Run(session, engine, """{ "action": "save", "slot": "npc-absent" }""");
             session.Quit();
             Run(session, engine, """{ "action": "load", "slot": "npc-absent" }""");

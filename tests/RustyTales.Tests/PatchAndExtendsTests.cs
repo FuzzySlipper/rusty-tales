@@ -27,9 +27,10 @@ public sealed class PatchAndExtendsTests
               "always": [ { "op": "damage", "amount": "1d4" } ] }
             """);
         modules.Write("rules/goblin.json", """
-            { "type": "monster", "id": "goblin", "name": "Goblin", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "1d6" }, "stats": { "hit": "self.str + 1" },
-              "actions": [ { "action": "slash" } ], "xp": 10 }
+            { "type": "character", "id": "goblin", "name": "Goblin",
+              "vitals": { "tracks": { "hit_points": "1d6" } },
+              "stats": { "hit": "self.str + 1" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "actions": [ { "action": "slash" } ], "xp": 10 } }
             """);
 
         string house = modules.Module("house", "extension", requires: Require("rules", "*"));
@@ -41,8 +42,8 @@ public sealed class PatchAndExtendsTests
                 "always": [ { "op": "damage", "amount": "2d4" } ] },
               { "type": "patch", "id": "generous_shops", "target_type": "economy", "target": "rules:standard",
                 "set": { "sell_fraction": 0.8 } },
-              { "type": "patch", "id": "fierce_goblin", "target_type": "monster", "target": "rules:goblin",
-                "set": { "actions": [ { "action": "house_bite" } ], "stats": null, "xp": 25 } },
+              { "type": "patch", "id": "fierce_goblin", "target_type": "character", "target": "rules:goblin",
+                "set": { "combat": { "actions": [ { "action": "house_bite" } ], "xp": 25 }, "stats": null } },
               { "type": "patch", "id": "house_hit", "target_type": "derived", "target": "rules:hit",
                 "set": { "value": "table(house_bonus, self.str)" } }
             ]
@@ -57,11 +58,11 @@ public sealed class PatchAndExtendsTests
         Definition economy = set.Rules!.Find(DefinitionTypes.Economy, "rules:standard", out _)!;
         Assert.Equal(0.8m, economy.Json.GetProperty("sell_fraction").GetDecimal());
 
-        Definition goblin = set.Rules.Find(DefinitionTypes.Monster, "rules:goblin", out _)!;
-        Assert.Equal("rules:warrior", set.Rules.Reference(goblin, "$.class").QualifiedId);
-        Assert.Equal("house:house_bite", set.Rules.Reference(goblin, "$.actions[0].action").QualifiedId);
+        Definition goblin = set.Rules.Find(DefinitionTypes.Character, "rules:goblin", out _)!;
+        Assert.Equal("rules:warrior", set.Rules.Reference(goblin, "$.combat.acts_as.class").QualifiedId);
+        Assert.Equal("house:house_bite", set.Rules.Reference(goblin, "$.combat.actions[0].action").QualifiedId);
         Assert.False(goblin.Json.TryGetProperty("stats", out _));
-        Assert.Equal(25, goblin.Json.GetProperty("xp").GetInt32());
+        Assert.Equal(25, Number(goblin, "combat.xp"));
 
         Evaluator evaluator = new(set.Rules, null);
         Creature hero = new("self");
@@ -107,36 +108,41 @@ public sealed class PatchAndExtendsTests
         using TempModules modules = new();
         Rules.WriteSmallRuleset(modules);
         modules.Write("rules/goblin.json", """
-            { "type": "monster", "id": "goblin", "name": "Goblin", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "1d6" }, "stats": { "hit": "self.str + 1" }, "actions": [], "xp": 10 }
+            { "type": "character", "id": "goblin", "name": "Goblin",
+              "vitals": { "tracks": { "hit_points": "1d6" } },
+              "stats": { "hit": "self.str + 1" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "xp": 10 } }
             """);
 
         string house = modules.Module("house", "extension", requires: Require("rules", "*"));
         modules.Write("house/goblins.json", """
             [
-              { "type": "monster", "id": "goblin_archer", "extends": "rules:goblin",
-                "name": "Goblin Archer", "stats": null, "xp": 20 },
-              { "type": "monster", "id": "goblin_sniper", "extends": "goblin_archer",
-                "name": "Goblin Sniper", "level": 3, "xp": 45 }
+              { "type": "character", "id": "goblin_archer", "extends": "rules:goblin",
+                "name": "Goblin Archer",
+                "stats": null,
+                "combat": { "xp": 20 } },
+              { "type": "character", "id": "goblin_sniper", "extends": "goblin_archer",
+                "name": "Goblin Sniper",
+                "combat": { "acts_as": { "level": 3 }, "xp": 45 } }
             ]
             """);
 
         ModuleSet set = ModuleLoader.Load(house, []);
 
         Assert.Empty(set.Diagnostics);
-        Definition archer = set.Rules!.Find(DefinitionTypes.Monster, "house:goblin_archer", out _)!;
-        Definition sniper = set.Rules.Find(DefinitionTypes.Monster, "house:goblin_sniper", out _)!;
+        Definition archer = set.Rules!.Find(DefinitionTypes.Character, "house:goblin_archer", out _)!;
+        Definition sniper = set.Rules.Find(DefinitionTypes.Character, "house:goblin_sniper", out _)!;
 
         Assert.Equal("Goblin Archer", archer.Name);
-        Assert.Equal("rules:warrior", set.Rules.Reference(archer, "$.class").QualifiedId);
-        Assert.Equal(1, archer.Json.GetProperty("level").GetInt32());
+        Assert.Equal("rules:warrior", set.Rules.Reference(archer, "$.combat.acts_as.class").QualifiedId);
+        Assert.Equal(1, Number(archer, "combat.acts_as.level"));
         Assert.False(archer.Json.TryGetProperty("stats", out _));
         Assert.False(archer.Json.TryGetProperty("extends", out _));
 
         Assert.Equal("Goblin Sniper", sniper.Name);
-        Assert.Equal("rules:warrior", set.Rules.Reference(sniper, "$.class").QualifiedId);
-        Assert.Equal(3, sniper.Json.GetProperty("level").GetInt32());
-        Assert.Equal(45, sniper.Json.GetProperty("xp").GetInt32());
+        Assert.Equal("rules:warrior", set.Rules.Reference(sniper, "$.combat.acts_as.class").QualifiedId);
+        Assert.Equal(3, Number(sniper, "combat.acts_as.level"));
+        Assert.Equal(45, Number(sniper, "combat.xp"));
         Assert.False(sniper.Json.TryGetProperty("stats", out _));
     }
 
@@ -146,17 +152,18 @@ public sealed class PatchAndExtendsTests
         using TempModules modules = new();
         Rules.WriteSmallRuleset(modules);
         modules.Write("rules/goblin.json", """
-            { "type": "monster", "id": "goblin", "name": "Goblin", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "1d6" }, "actions": [], "xp": 10 }
+            { "type": "character", "id": "goblin", "name": "Goblin",
+              "vitals": { "tracks": { "hit_points": "1d6" } },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "xp": 10 } }
             """);
         modules.Module("art", "assets");
 
         modules.Module("house", "extension", requires: Require("rules", "*"));
         modules.Write("house/goblins.json", """
             [
-              { "type": "patch", "id": "buff_goblin", "target_type": "monster", "target": "rules:goblin",
-                "set": { "xp": 15, "level": 2 } },
-              { "type": "monster", "id": "goblin_chief", "extends": "rules:goblin", "name": "Goblin Chief" }
+              { "type": "patch", "id": "buff_goblin", "target_type": "character", "target": "rules:goblin",
+                "set": { "combat": { "xp": 15, "acts_as": { "level": 2 } } } },
+              { "type": "character", "id": "goblin_chief", "extends": "rules:goblin", "name": "Goblin Chief" }
             ]
             """);
 
@@ -166,17 +173,17 @@ public sealed class PatchAndExtendsTests
               { "type": "area", "id": "room", "name": "Room", "map": [ "+--+", "|  |", "+--+" ],
                 "entries": { "start": { "at": [0, 0], "facing": "north" } } },
               { "type": "campaign", "id": "camp", "name": "Camp", "start": { "area": "room", "entry": "start" }, "party": { "min": 1, "max": 4 } },
-              { "type": "patch", "id": "boss_chief", "target_type": "monster", "target": "house:goblin_chief",
-                "set": { "xp": 50 } }
+              { "type": "patch", "id": "boss_chief", "target_type": "character", "target": "house:goblin_chief",
+                "set": { "combat": { "xp": 50 } } }
             ]
             """);
 
         ModuleSet set = ModuleLoader.Load(campaign, []);
 
         Assert.Empty(set.Diagnostics);
-        Definition chief = set.Rules!.Find(DefinitionTypes.Monster, "house:goblin_chief", out _)!;
-        Assert.Equal(2, chief.Json.GetProperty("level").GetInt32());
-        Assert.Equal(50, chief.Json.GetProperty("xp").GetInt32());
+        Definition chief = set.Rules!.Find(DefinitionTypes.Character, "house:goblin_chief", out _)!;
+        Assert.Equal(2, Number(chief, "combat.acts_as.level"));
+        Assert.Equal(50, Number(chief, "combat.xp"));
     }
 
     [Fact]
@@ -186,8 +193,9 @@ public sealed class PatchAndExtendsTests
         string ruleset = Rules.WriteSmallRuleset(modules);
         modules.Write("rules/economy.json", """{ "type": "economy", "id": "standard", "sell_fraction": 0.5 }""");
         modules.Write("rules/goblin.json", """
-            { "type": "monster", "id": "goblin", "name": "Goblin", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "1d6" }, "actions": [], "xp": 10 }
+            { "type": "character", "id": "goblin", "name": "Goblin",
+              "vitals": { "tracks": { "hit_points": "1d6" } },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "xp": 10 } }
             """);
         modules.Write("rules/self_patch.json", """
             { "type": "patch", "id": "illegal", "target_type": "economy", "target": "rules:standard", "set": { "sell_fraction": 0.6 } }
@@ -229,8 +237,8 @@ public sealed class PatchAndExtendsTests
         // Cross-module RuleSetBuilder errors on a patched field also attribute to the patch file.
         modules.Write("house/bad_patches.json", """
             [
-              { "type": "patch", "id": "bad_class", "target_type": "monster", "target": "rules:goblin",
-                "set": { "class": "nonexistent_class" } }
+              { "type": "patch", "id": "bad_class", "target_type": "character", "target": "rules:goblin",
+                "set": { "combat": { "acts_as": { "class": "nonexistent_class" } } } }
             ]
             """);
 
@@ -239,7 +247,7 @@ public sealed class PatchAndExtendsTests
         Assert.Equal("reference.not-found", refError.Rule);
         Assert.Equal("house", refError.Module);
         Assert.Equal("bad_patches.json", Path.GetFileName(refError.File!));
-        Assert.Equal("$[0].set.class", refError.JsonPath);
+        Assert.Equal("$[0].set.combat.acts_as.class", refError.JsonPath);
     }
 
     [Fact]
@@ -251,10 +259,10 @@ public sealed class PatchAndExtendsTests
         string house = modules.Module("house", "extension", requires: Require("rules", "*"));
         modules.Write("house/bad_extends.json", """
             [
-              { "type": "monster", "id": "a", "extends": "b", "name": "A" },
-              { "type": "monster", "id": "b", "extends": "a", "name": "B" },
-              { "type": "monster", "id": "missing_parent", "extends": "rules:nope", "name": "Nope" },
-              { "type": "monster", "id": "unrequired_parent", "extends": "other:nope", "name": "Unrequired" }
+              { "type": "character", "id": "a", "extends": "b", "name": "A" },
+              { "type": "character", "id": "b", "extends": "a", "name": "B" },
+              { "type": "character", "id": "missing_parent", "extends": "rules:nope", "name": "Nope" },
+              { "type": "character", "id": "unrequired_parent", "extends": "other:nope", "name": "Unrequired" }
             ]
             """);
 
@@ -339,14 +347,17 @@ public sealed class PatchAndExtendsTests
             Assert.DoesNotContain("extends", fieldNames);
         }
 
-        (int monsterSchemaCode, string monsterSchema) = Run(modules, "schema", "monster", "--json");
-        Assert.Equal(TalesCli.Ok, monsterSchemaCode);
-        using (JsonDocument doc = JsonDocument.Parse(monsterSchema))
+        (int characterSchemaCode, string characterSchema) = Run(modules, "schema", "character", "--json");
+        Assert.Equal(TalesCli.Ok, characterSchemaCode);
+        using (JsonDocument doc = JsonDocument.Parse(characterSchema))
         {
             List<string> fieldNames = doc.RootElement.GetProperty("fields").EnumerateArray().Select(f => f.GetProperty("name").GetString()!).ToList();
             Assert.Contains("extends", fieldNames);
         }
     }
+
+    private static int Number(Definition definition, string path) =>
+        definition.TryGet(path, out JsonElement value) ? value.GetInt32() : throw new InvalidOperationException($"{definition.QualifiedId} has no {path}.");
 
     private static (int Code, string Output) Run(TempModules modules, params string[] args)
     {

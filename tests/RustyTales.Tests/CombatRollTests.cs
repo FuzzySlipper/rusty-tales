@@ -28,7 +28,7 @@ public sealed class CombatRollTests
         RuleSet rules = set.Rules!;
         Character character = WithDice(dice => CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Ada", "warrior", null), dice, []))!;
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition dummy = rules.Find(DefinitionTypes.Monster, "dummy", out _)!;
+        Definition dummy = rules.Find(DefinitionTypes.Character, "dummy", out _)!;
 
         CombatResult result = WithDice(dice =>
         {
@@ -110,7 +110,7 @@ public sealed class CombatRollTests
     {
         RuleSet rules = Rules.LoadValid(Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "degrees"));
         Definition combat = rules.Find(DefinitionTypes.Combat, "standard", out _)!;
-        Definition monster = rules.Find(DefinitionTypes.Monster, "quickened_raider", out _)!;
+        Definition monster = rules.Find(DefinitionTypes.Character, "quickened_raider", out _)!;
         CombatResult result = WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
@@ -251,12 +251,16 @@ public sealed class CombatRollTests
               "outcomes": { "success": [ { "op": "damage", "amount": "1" } ] } }
             """);
         modules.Write("rules/attacker.json", """
-            { "type": "monster", "id": "attacker", "name": "Attacker", "class": "warrior", "level": 1, "tracks": { "hit_points": "20" }, "stats": { "str": "15" },
-              "actions": [ { "action": "strike" } ], "xp": 0 }
+            { "type": "character", "id": "attacker", "name": "Attacker",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "actions": [ { "action": "strike" } ] } }
             """);
         modules.Write("rules/dummy.json", """
-            { "type": "monster", "id": "dummy", "name": "Dummy", "class": "warrior", "level": 1, "tracks": { "hit_points": "20" }, "stats": { "str": "5" },
-              "actions": [], "xp": 0 }
+            { "type": "character", "id": "dummy", "name": "Dummy",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "5" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 } } }
             """);
         return root;
     }
@@ -290,12 +294,16 @@ public sealed class CombatRollTests
             { "type": "reaction", "id": "guard_reaction", "name": "Guard", "trigger": "hit", "physical": true, "cost": { "reaction": 1 }, "use": { "action": "block" } }
             """);
         modules.Write("rules/attacker.json", """
-            { "type": "monster", "id": "attacker", "name": "Attacker", "class": "warrior", "level": 1, "tracks": { "hit_points": "20" }, "stats": { "str": "15" },
-              "actions": [ { "action": "strike" } ], "xp": 0 }
+            { "type": "character", "id": "attacker", "name": "Attacker",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "actions": [ { "action": "strike" } ] } }
             """);
         modules.Write("rules/guard.json", """
-            { "type": "monster", "id": "guard", "name": "Guard", "class": "warrior", "level": 1, "tracks": { "hit_points": "20" }, "stats": { "str": "5" },
-              "actions": [], "reactions": [ "guard_reaction" ], "xp": 0 }
+            { "type": "character", "id": "guard", "name": "Guard",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "5" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "reactions": [ "guard_reaction" ] } }
             """);
         return root;
     }
@@ -303,8 +311,8 @@ public sealed class CombatRollTests
     private static CombatResult Fight(RuleSet rules, string first, string second, Definition? firstCondition = null)
     {
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition one = rules.Find(DefinitionTypes.Monster, first, out _)!;
-        Definition two = rules.Find(DefinitionTypes.Monster, second, out _)!;
+        Definition one = rules.Find(DefinitionTypes.Character, first, out _)!;
+        Definition two = rules.Find(DefinitionTypes.Character, second, out _)!;
         return WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
@@ -331,15 +339,16 @@ public sealed class CombatRollTests
               "round_seconds": 6, "budget": [ { "id": "action", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ], "track": "fifth-srd:hit_points", "defeated": "self.hit_points <= 0" }
             """);
         modules.Write("probe/rogue.json", """
-            { "type": "monster", "id": "rogue", "name": "Shield bearer", "class": "fifth-srd:rogue", "level": 5,
-              "tracks": { "fifth-srd:hit_points": "20" },
+            { "type": "character", "id": "rogue", "name": "Shield bearer",
+              "vitals": { "tracks": { "hit_points": "20" } },
               "stats": { "initiative_bonus": "1", "ac": "10", "dex_save": "-10", "str": "10", "dex": "10" },
-              "actions": [], "reactions": [ "fifth-srd:uncanny_dodge" ], "xp": 0 }
+              "combat": { "acts_as": { "class": "fifth-srd:rogue", "level": 5 }, "reactions": [ "fifth-srd:uncanny_dodge" ] } }
             """);
         modules.Write("probe/attacker.json", $$"""
-            { "type": "monster", "id": "attacker", "name": "Attacker", "class": "fifth-srd:fighter", "level": 1, "tracks": { "fifth-srd:hit_points": "20" },
+            { "type": "character", "id": "attacker", "name": "Attacker",
+              "vitals": { "tracks": { "hit_points": "20" } },
               "stats": { "initiative_bonus": "2", "ac": "10", "spell_dc": "100", "spell_mod": "20", "proficiency": "0", "dex_save": "0", "str": "10", "dex": "10" },
-              "actions": [ {{attackerUse}} ], "xp": 0 }
+              "combat": { "acts_as": { "class": "fifth-srd:fighter", "level": 1 }, "actions": [ {{attackerUse}} ] } }
             """);
 
         ModuleSet set = ModuleLoader.Load(root, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
@@ -348,8 +357,8 @@ public sealed class CombatRollTests
         return WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Monster, "attacker", out _ )!, "Attacker", evaluator);
-            Combatant rogue = Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Monster, "rogue", out _ )!, "Rogue", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Character, "attacker", out _ )!, "Attacker", evaluator);
+            Combatant rogue = Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Character, "rogue", out _ )!, "Rogue", evaluator);
             return CombatRunner.Run(rules, rules.Find(DefinitionTypes.Combat, "probe", out _ )!,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -367,14 +376,16 @@ public sealed class CombatRollTests
               "round_seconds": 6, "budget": [ { "id": "action", "per_turn": 3 }, { "id": "reaction", "per_turn": 1 } ], "track": "three-action:hit_points", "defeated": "self.hit_points <= 0" }
             """);
         modules.Write("probe/shield_bearer.json", """
-            { "type": "monster", "id": "shield_bearer", "name": "Shield bearer", "class": "three-action:fighter", "level": 1, "tracks": { "three-action:hit_points": "20" },
+            { "type": "character", "id": "shield_bearer", "name": "Shield bearer",
+              "vitals": { "tracks": { "hit_points": "20" } },
               "stats": { "perception": "1", "ac": "10", "reflex": "-10", "save_dc": "10", "str": "10", "dex": "10" },
-              "actions": [], "reactions": [ "three-action:spell_shield_block" ], "xp": 0 }
+              "combat": { "acts_as": { "class": "three-action:fighter", "level": 1 }, "reactions": [ "three-action:spell_shield_block" ] } }
             """);
         modules.Write("probe/attacker.json", $$"""
-            { "type": "monster", "id": "attacker", "name": "Attacker", "class": "three-action:fighter", "level": 1, "tracks": { "three-action:hit_points": "20" },
+            { "type": "character", "id": "attacker", "name": "Attacker",
+              "vitals": { "tracks": { "hit_points": "20" } },
               "stats": { "perception": "2", "ac": "10", "reflex": "0", "save_dc": "100", "status_attack": "20", "spell_attack": "20", "str_mod": "0", "dex_mod": "0", "prone_penalty": "0", "martial_prof": "0", "simple_prof": "0", "str": "10", "dex": "10" },
-              "actions": [ {{attackerUse}} ], "xp": 0 }
+              "combat": { "acts_as": { "class": "three-action:fighter", "level": 1 }, "actions": [ {{attackerUse}} ] } }
             """);
 
         ModuleSet set = ModuleLoader.Load(root, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
@@ -383,8 +394,8 @@ public sealed class CombatRollTests
         return WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Monster, "attacker", out _ )!, "Attacker", evaluator);
-            Combatant defender = Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Monster, "shield_bearer", out _ )!, "Shield bearer", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Character, "attacker", out _ )!, "Attacker", evaluator);
+            Combatant defender = Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Character, "shield_bearer", out _ )!, "Shield bearer", evaluator);
             defender.ActiveConditions.Apply(rules.Find(DefinitionTypes.Condition, "shield_spell", out _ )!);
             return CombatRunner.Run(rules, rules.Find(DefinitionTypes.Combat, "probe", out _ )!,
             [

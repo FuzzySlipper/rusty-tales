@@ -103,36 +103,31 @@ public sealed class OverheadTerrainAndTransportTests
                 "defeated": "self.vigor <= 0"
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "captain",
-                "character": {
-                  "name": "Captain Orin",
-                  "race": "voyage-rules:wayfarer",
+                "name": "Captain Orin",
+                "race": "voyage-rules:wayfarer",
+                "vitals": { "tracks": { "vigor": { "current": 20, "max": 20 } } },
+                "stats": { "grit": 10 },
+                "progression": {
                   "creation": "voyage-rules:standard",
                   "levels": [{ "class": "voyage-rules:scout", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "grit": 10 },
-                  "tracks": { "vigor": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "conditions": []
+                  "experience": 0
                 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "navigator",
-                "character": {
-                  "name": "Navigator Sera",
-                  "race": "voyage-rules:wayfarer",
+                "name": "Navigator Sera",
+                "race": "voyage-rules:wayfarer",
+                "vitals": { "tracks": { "vigor": { "current": 20, "max": 20 } } },
+                "stats": { "grit": 10 },
+                "progression": {
                   "creation": "voyage-rules:standard",
                   "levels": [{ "class": "voyage-rules:scout", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "grit": 10 },
-                  "tracks": { "vigor": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": ["voyage-rules:marsh_boots"],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "equipment": ["voyage-rules:marsh_boots"] }
               }
             ]
             """);
@@ -794,19 +789,11 @@ public sealed class OverheadTerrainAndTransportTests
               },
               { "type": "variable", "id": "transport", "value_type": "text", "initial": "'foot'" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "paladin",
-                "character": {
-                  "name": "Dupre",
-                  "race": "classic:human",
-                  "creation": "classic:standard",
-                  "levels": [
-                    { "class": "classic:fighter", "gain": 10 },
-                    { "class": "classic:fighter", "gain": 9 },
-                    { "class": "classic:fighter", "gain": 9 }
-                  ],
-                  "experience": 4000,
-                  "attributes": { "str": 16, "dex": 12, "con": 14, "int": 10, "wis": 12, "cha": 14 },
+                "name": "Dupre",
+                "race": "classic:human",
+                "vitals": {
                   "tracks": {
                     "hit_points": { "current": 28, "max": 28 },
                     "spells_1": { "current": 0, "max": 0 },
@@ -814,10 +801,17 @@ public sealed class OverheadTerrainAndTransportTests
                     "spells_3": { "current": 0, "max": 0 },
                     "spells_4": { "current": 0, "max": 0 },
                     "spells_5": { "current": 0, "max": 0 }
-                  },
-                  "balances": {},
-                  "equipment": [],
-                  "conditions": []
+                  }
+                },
+                "stats": { "str": 16, "dex": 12, "con": 14, "int": 10, "wis": 12, "cha": 14 },
+                "progression": {
+                  "creation": "classic:standard",
+                  "levels": [
+                    { "class": "classic:fighter", "gain": 10 },
+                    { "class": "classic:fighter", "gain": 9 },
+                    { "class": "classic:fighter", "gain": 9 }
+                  ],
+                  "experience": 4000
                 }
               },
               {

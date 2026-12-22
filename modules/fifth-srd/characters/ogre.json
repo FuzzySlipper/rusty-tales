@@ -1,0 +1,63 @@
+{
+  "type": "character",
+  "id": "ogre",
+  "name": "Ogre",
+  "vitals": {
+    "tracks": {
+      "hit_points": "68",
+      "spells_1": "0",
+      "spells_2": "0",
+      "spells_3": "0",
+      "second_wind": "0",
+      "death_successes": "0",
+      "death_failures": "0"
+    }
+  },
+  "stats": {
+    "proficiency": "2",
+    "is_character": "false",
+    "fighter_level": "0",
+    "rogue_level": "0",
+    "engage_range": "1",
+    "spell_mod": "0",
+    "spell_dc": "10",
+    "crit_range": "20",
+    "ac": "11",
+    "initiative_bonus": "-1",
+    "dex_save": "-1",
+    "con_save": "0",
+    "speed": "30",
+    "str": "19",
+    "dex": "8",
+    "con": "16",
+    "int": "5",
+    "wis": "7",
+    "cha": "7"
+  },
+  "combat": {
+    "actions": [
+      {
+        "action": "monster_melee",
+        "name": "Greatclub",
+        "to_hit": "6",
+        "damage": "2d8 + 4",
+        "dice": "2d8"
+      },
+      {
+        "action": "monster_ranged",
+        "name": "Javelin",
+        "to_hit": "6",
+        "damage": "2d6 + 4",
+        "dice": "2d6",
+        "range": "6"
+      },
+      {
+        "action": "move"
+      }
+    ],
+    "xp": 450,
+    "reactions": [
+      "ogre_opportunity"
+    ]
+  }
+}

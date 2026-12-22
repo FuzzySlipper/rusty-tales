@@ -132,38 +132,32 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>
-    /// The spoils of a defeated tactical body, one monster per member it had: each monster's
+    /// The spoils of a defeated tactical body, one character per member it had: each character's
     /// <c>xp</c>, shared among the party members still standing as a won fight's is, then each
     /// one's <c>loot_table</c>, rolled once per member.
     /// </summary>
-    internal void PayTacticalSpoils(IReadOnlyList<Definition> monsters, DiceRoller dice, List<PlayFact> facts)
+    internal void PayTacticalSpoils(IReadOnlyList<Definition> templates, DiceRoller dice, List<PlayFact> facts)
     {
-        PayTacticalXp(monsters, dice, facts);
-        List<Definition> tables = monsters
-            .Where(monster => monster.Json.TryGetProperty("loot_table", out _))
-            .Select(monster => _rules.Reference(monster, "$.loot_table"))
-            .ToList();
+        PayTacticalXp(templates, dice, facts);
+        List<Definition> tables = CharacterDefinitions.LootTables(_rules, templates).ToList();
         Loot.RollLootTables(tables, dice, facts);
     }
 
-    internal void PayTacticalXp(IReadOnlyList<Definition> monsters, DiceRoller dice, List<PlayFact> facts)
+    internal void PayTacticalXp(IReadOnlyList<Definition> templates, DiceRoller dice, List<PlayFact> facts)
     {
         List<bool> standing = _state.Party.Select(member => !DefeatedRule.Holds(_rules, member)).ToList();
-        foreach (IGrouping<Definition, Definition> kind in monsters.GroupBy(monster => monster))
+        foreach (IGrouping<Definition, Definition> kind in templates.GroupBy(template => template))
         {
-            if (kind.Key.Json.TryGetProperty("xp", out System.Text.Json.JsonElement xp) && xp.GetDecimal() * kind.Count() is decimal total && total > 0)
+            if (CharacterDefinitions.ExperienceFor(kind.Key) * kind.Count() is decimal total && total > 0)
             {
-                Advancement.Award(kind.Key, "$.xp", total, false, standing, dice, facts);
+                Advancement.Award(kind.Key, "$.combat.xp", total, false, standing, dice, facts);
             }
         }
     }
 
-    internal (Dictionary<string, decimal> Currencies, List<string> Items) RollTacticalCorpseLoot(IReadOnlyList<Definition> monsters, DiceRoller dice)
+    internal (Dictionary<string, decimal> Currencies, List<string> Items) RollTacticalCorpseLoot(IReadOnlyList<Definition> templates, DiceRoller dice)
     {
-        List<Definition> tables = monsters
-            .Where(monster => monster.Json.TryGetProperty("loot_table", out _))
-            .Select(monster => _rules.Reference(monster, "$.loot_table"))
-            .ToList();
+        List<Definition> tables = CharacterDefinitions.LootTables(_rules, templates).ToList();
         return Loot.RollLootToStash(tables, dice);
     }
 

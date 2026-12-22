@@ -2,9 +2,9 @@
   "type": "encounter",
   "id": "phase",
   "name": "The wounded watcher",
-  "monsters": [
+  "members": [
     {
-      "monster": "tactical-bestiaire:phase_watcher",
+      "character": "tactical-bestiaire:phase_watcher",
       "count": "1"
     }
   ],

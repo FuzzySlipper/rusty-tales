@@ -98,7 +98,7 @@ public sealed class AskWait
 
 /// <summary>
 /// Interacting with the area: its objects and their verbs, the verb-noun
-/// parser, <c>interact</c> and sector exits, and asking NPCs about topics.
+/// parser, <c>interact</c> and sector exits, and asking characters about topics.
 /// </summary>
 public sealed class InteractionDomain : ITalesDomain
 {
@@ -159,7 +159,7 @@ public sealed class InteractionDomain : ITalesDomain
             new("entries", new ListKind(ActionTableEntryKind), false, "Ordered root list of action records (optional when `tables` is provided)."),
             new("tables", new MapKind(new TextKind(), new ListKind(ActionTableEntryKind)), false, "Optional map of named sub-tables of action records for lookup/call redirection."),
         ],
-        """{ "type": "action_table", "id": "npc_actions", "name": "NPC Actions", "entries": [{ "id": "start", "opcode": 10, "args": ["greet"], "chance": 50, "else_next": "alt" }, { "opcode": 20, "args": [50], "stop": true }, { "id": "alt", "opcode": 10, "args": ["busy"] }] }""");
+        """{ "type": "action_table", "id": "broker_actions", "name": "Broker Actions", "entries": [{ "id": "start", "opcode": 10, "args": ["greet"], "chance": 50, "else_next": "alt" }, { "opcode": 20, "args": [50], "stop": true }, { "id": "alt", "opcode": 10, "args": ["busy"] }] }""");
 
     /// <summary>Event kind that executes an <c>action_table</c> definition.</summary>
     public static DefinitionType ActionTableEvent { get; } = new(
@@ -175,11 +175,11 @@ public sealed class InteractionDomain : ITalesDomain
             new("max_steps", new IntegerKind(), false, "Optional maximum executed steps before halting (default 256, max 4096)."),
             new("next", new ReferenceKind("event"), false, "Optional follow-up event after the table completes (when the table did not pause for input or end the game)."),
         ],
-        """{ "type": "event", "id": "run_broker_table", "kind": "action_table", "table": "npc_actions", "start_label": "start" }""");
+        """{ "type": "event", "id": "run_broker_table", "kind": "action_table", "table": "broker_actions", "start_label": "start" }""");
 
     public string Id => "interaction";
 
-    public string Description => "Interacting with the area: objects and their verbs, the verb-noun parser, interact and sector exits, and asking NPCs about topics.";
+    public string Description => "Interacting with the area: objects and their verbs, the verb-noun parser, interact and sector exits, and asking characters about topics.";
 
     /// <summary>The open conversation in <paramref name="state"/>.</summary>
     public static AskWait StateOf(DomainState state) => state.Get(Section);
@@ -272,7 +272,7 @@ public sealed class InteractionDomain : ITalesDomain
             new("state_json", new TextKind(), false, "Optional JSON object string of initial runtime-only state scalars."),
             new("max_steps", new IntegerKind(), false, "Optional maximum executed steps (default 256, max 4096)."),
         ],
-        """{ "op": "run_action_table", "table": "my-camp:npc_actions", "start_label": "start" }""");
+        """{ "op": "run_action_table", "table": "my-camp:broker_actions", "start_label": "start" }""");
 
     private static void ApplySetDialogueState(DomainContext context, JsonElement json)
     {
@@ -348,16 +348,16 @@ public sealed class InteractionDomain : ITalesDomain
         return true;
     }
 
-    /// <summary><c>ask</c>/<c>tell</c>: asks the open conversation, or an NPC here, about a topic.</summary>
+    /// <summary><c>ask</c>/<c>tell</c>: asks the open conversation, or a character here, about a topic.</summary>
     private sealed class AskCommand(string verb) : Command<string>
     {
         public override string Verb => verb;
 
         public override bool Extensible => true;
 
-        public override IReadOnlyList<string> Syntax => [$"{verb} <topic>", $"{verb} <npc> about <topic>"];
+        public override IReadOnlyList<string> Syntax => [$"{verb} <topic>", $"{verb} <name> about <topic>"];
 
-        public override string Description => "Asks the open conversation about a topic, or an NPC beside the party about one.";
+        public override string Description => "Asks the open conversation about a topic, or a character beside the party about one.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
         {
@@ -369,7 +369,7 @@ public sealed class InteractionDomain : ITalesDomain
         {
             CampaignContext campaign = CampaignContext.Of(context);
             string rawPayload = ExtractRawAskPayload(campaign.Runner.CurrentRawCommand, verb, payload);
-            if (!campaign.Runner.AreaObjects.TryAskNpcAbout(payload, context.Dice, campaign.FactSink, rawPayload))
+            if (!campaign.Runner.AreaObjects.TryAskAbout(payload, context.Dice, campaign.FactSink, rawPayload))
             {
                 campaign.Runner.Asking.AskTopic(rawPayload, context.Dice, campaign.FactSink, parsedKeyword: payload);
             }

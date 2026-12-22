@@ -956,9 +956,9 @@ public static class GenEmitter
                         foreach (JsonElement member in prop.Value.EnumerateArray())
                         {
                             JsonObject copy = JsonNode.Parse(member.GetRawText())!.AsObject();
-                            if (copy["monster"]?.GetValue<string>() is string monster)
+                            if (copy["character"]?.GetValue<string>() is string made)
                             {
-                                copy["monster"] = Qualify(monster, generator.Module);
+                                copy["character"] = Qualify(made, generator.Module);
                             }
 
                             members.Add((JsonNode?)copy);

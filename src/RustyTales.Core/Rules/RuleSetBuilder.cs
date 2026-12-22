@@ -92,7 +92,7 @@ public sealed partial class RuleSetBuilder
         builder.CompileTables();
         builder.CheckExpressions();
         builder.CompileModifiers();
-        builder.CheckMonsterStats();
+        builder.CheckCharacters();
         builder.CheckCreationAttributes();
         builder.CheckAdvancement();
         builder.CheckLifepaths();
@@ -110,14 +110,18 @@ public sealed partial class RuleSetBuilder
         builder.CheckRenderers();
         builder.CheckGenerators();
         builder._rules.Modules = modules;
-        builder.RunDomainChecks(referencesClean);
+        builder.RunDomainChecks(referencesClean && builder._rules.OfType(DefinitionTypes.Area).All(builder.HasMap));
         return builder._rules;
     }
 
-    /// <summary>Registered domains' checks across the whole set, once definitions and references are indexed cleanly.</summary>
-    private void RunDomainChecks(bool referencesClean)
+    /// <summary>Whether an area's cells are known; the errors in its tilemap have been reported when they aren't.</summary>
+    private bool HasMap(Definition area) =>
+        area.Json.TryGetProperty("map", out _) || area.Json.TryGetProperty("continuous", out _) || _rules.AreaTilemaps.ContainsKey(area);
+
+    /// <summary>Registered domains' checks across the whole set, which read any reference and any area's map.</summary>
+    private void RunDomainChecks(bool indexed)
     {
-        if (!referencesClean)
+        if (!indexed)
         {
             return;
         }
@@ -222,15 +226,15 @@ public sealed partial class RuleSetBuilder
             Error(track, "track.max", "$", $"Track '{track.Id}' needs a \"max\" expression (or \"from_levels\": true): characters have nothing else to take its maximum from.");
         }
 
-        foreach (Definition monster in _rules.OfType(DefinitionTypes.Monster))
+        foreach (Definition character in _rules.OfType(DefinitionTypes.Character).Where(character => character.TryGet("vitals", out _)))
         {
-            List<string> given = monster.Json.TryGetProperty("tracks", out JsonElement monsterTracks)
-                ? monsterTracks.EnumerateObject().Select(entry => entry.Name[(entry.Name.IndexOf(':', StringComparison.Ordinal) + 1)..]).ToList()
+            List<string> given = character.TryGet("vitals.tracks", out JsonElement tracks)
+                ? tracks.EnumerateObject().Select(entry => entry.Name).ToList()
                 : [];
             foreach (Definition track in _rules.Tracks.Values.Where(track => !track.Json.TryGetProperty("max", out _) && !given.Contains(track.Id)))
             {
-                Error(monster, "track.max", "$.tracks",
-                    $"Track '{track.Id}' doesn't compute a maximum, so the monster must give one: \"tracks\": {{ \"{track.Id}\": \"2d8\" }}.");
+                Error(character, "track.max", "$.vitals",
+                    $"Track '{track.Id}' doesn't compute a maximum, so the character must give one: \"vitals\": {{ \"tracks\": {{ \"{track.Id}\": \"2d8\" }} }}.");
             }
         }
 
@@ -320,10 +324,25 @@ public sealed partial class RuleSetBuilder
                     case StatKind stat:
                         CheckStat(definition, site, stat);
                         break;
+                    case SharedIdKind shared:
+                        if (Shared(shared.DefinitionType).TryGetValue(site.Text, out Definition? named))
+                        {
+                            _rules.References[(definition, site.JsonPath)] = named;
+                        }
+                        else
+                        {
+                            string known = string.Join(", ", Shared(shared.DefinitionType).Keys);
+                            Error(definition, "reference.not-found", site.JsonPath,
+                                $"'{site.Text}' is not a {shared.DefinitionType}. {(known.Length == 0 ? $"This module set has no {shared.DefinitionType} definitions." : $"IDs, written without a module: {known}.")}");
+                        }
+
+                        break;
                 }
             }
         }
     }
+
+    private Dictionary<string, Definition> Shared(string type) => type == DefinitionTypes.Track.Name ? _rules.Tracks : _rules.Currencies;
 
     private void CheckStat(Definition definition, ReferenceSite site, StatKind kind)
     {

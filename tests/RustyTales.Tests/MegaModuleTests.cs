@@ -373,18 +373,15 @@ public sealed class MegaModuleTests
             """);
         File.WriteAllText(Path.Combine(dir, "hero.json"), """
             {
-              "type": "npc",
+              "type": "character",
               "id": "hero",
-              "character": {
-                "name": "Tester",
+              "name": "Tester",
+              "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+              "stats": { "str": 12 },
+              "progression": {
                 "creation": "tiny-rules:standard",
                 "levels": [{ "class": "tiny-rules:fighter", "gain": 10 }],
-                "experience": 0,
-                "attributes": { "str": 12 },
-                "tracks": { "hp": { "current": 10, "max": 10 } },
-                "balances": {},
-                "equipment": [],
-                "conditions": []
+                "experience": 0
               }
             }
             """);
@@ -440,18 +437,15 @@ public sealed class MegaModuleTests
             """);
         File.WriteAllText(Path.Combine(dir, "hero.json"), """
             {
-              "type": "npc",
+              "type": "character",
               "id": "hero",
-              "character": {
-                "name": "Tester",
+              "name": "Tester",
+              "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+              "stats": { "str": 12 },
+              "progression": {
                 "creation": "tiny-rules:standard",
                 "levels": [{ "class": "tiny-rules:fighter", "gain": 10 }],
-                "experience": 0,
-                "attributes": { "str": 12 },
-                "tracks": { "hp": { "current": 10, "max": 10 } },
-                "balances": {},
-                "equipment": [],
-                "conditions": []
+                "experience": 0
               }
             }
             """);

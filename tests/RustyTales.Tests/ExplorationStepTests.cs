@@ -119,7 +119,7 @@ public sealed class ExplorationStepTests
             """);
         modules.Write("tale/maze.json", """
             [
-              { "type": "encounter", "id": "slime_enc", "name": "Slime", "monsters": [{ "monster": "rules:slime", "count": "1" }] },
+              { "type": "encounter", "id": "slime_enc", "name": "Slime", "members": [{ "character": "rules:slime", "count": "1" }] },
               { "type": "event", "id": "am_fight", "kind": "combat", "encounter": "slime_enc", "combat": "rules:standard" },
               {
                 "type": "area", "id": "maze", "name": "Hazard Maze",
@@ -328,8 +328,8 @@ public sealed class ExplorationStepTests
             """);
         modules.Write("tale/crypt.json", """
             [
-              { "type": "encounter", "id": "rats", "name": "Giant Rats", "monsters": [{ "monster": "classic:giant_rat", "count": "1" }] },
-              { "type": "encounter", "id": "skeletons", "name": "Skeletons", "monsters": [{ "monster": "classic:skeleton", "count": "1" }] },
+              { "type": "encounter", "id": "rats", "name": "Giant Rats", "members": [{ "character": "classic:giant_rat", "count": "1" }] },
+              { "type": "encounter", "id": "skeletons", "name": "Skeletons", "members": [{ "character": "classic:skeleton", "count": "1" }] },
               {
                 "type": "area", "id": "crypt", "name": "Crypt",
                 "map": [
@@ -423,7 +423,7 @@ public sealed class ExplorationStepTests
         modules.Write("bad/campaign.json", """
             [
               { "type": "campaign", "id": "bad", "name": "Bad", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 1 } },
-              { "type": "encounter", "id": "e1", "name": "E1", "monsters": [{ "monster": "rules:slime", "count": "1" }] },
+              { "type": "encounter", "id": "e1", "name": "E1", "members": [{ "character": "rules:slime", "count": "1" }] },
               {
                 "type": "area", "id": "hall", "name": "Hall",
                 "map": ["+--+", "|  |", "+--+"],
@@ -441,7 +441,7 @@ public sealed class ExplorationStepTests
         modules.Write("bad/campaign.json", """
             [
               { "type": "campaign", "id": "bad", "name": "Bad", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 1 } },
-              { "type": "encounter", "id": "e1", "name": "E1", "monsters": [{ "monster": "rules:slime", "count": "1" }] },
+              { "type": "encounter", "id": "e1", "name": "E1", "members": [{ "character": "rules:slime", "count": "1" }] },
               { "type": "event", "id": "txt", "kind": "text", "text": "Not combat" },
               {
                 "type": "area", "id": "hall", "name": "Hall",
@@ -578,9 +578,10 @@ public sealed class ExplorationStepTests
                 "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }]
               },
               {
-                "type": "monster", "id": "bat", "name": "Cave Bat", "xp": 15, "tracks": { "hp": "4" },
+                "type": "character", "id": "bat", "name": "Cave Bat",
+                "vitals": { "tracks": { "hp": "4" } },
                 "stats": { "mind": 6 },
-                "actions": [{ "action": "strike", "damage": "1" }]
+                "combat": { "xp": 15, "actions": [{ "action": "strike", "damage": "1" }] }
               }
             ]
             """);
@@ -593,8 +594,8 @@ public sealed class ExplorationStepTests
         modules.Write("zone/campaign.json", """
             [
               { "type": "campaign", "id": "zone", "name": "Zone Inherit", "start": { "area": "cave", "entry": "in" }, "party": { "min": 1, "max": 1 } },
-              { "type": "encounter", "id": "slimes", "name": "Slime Patrol", "monsters": [{ "monster": "rules:slime", "count": "1" }] },
-              { "type": "encounter", "id": "bats", "name": "Bat Lair", "monsters": [{ "monster": "rules:bat", "count": "1" }] },
+              { "type": "encounter", "id": "slimes", "name": "Slime Patrol", "members": [{ "character": "rules:slime", "count": "1" }] },
+              { "type": "encounter", "id": "bats", "name": "Bat Lair", "members": [{ "character": "rules:bat", "count": "1" }] },
               {
                 "type": "area", "id": "cave", "name": "Cave",
                 "map": [
@@ -667,9 +668,10 @@ public sealed class ExplorationStepTests
                 "levels": [{ "xp": 0, "hp": "20" }],
                 "actions": [{ "action": "strike", "damage": "2" }] },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["mind"], "attribute_roll": "3d6", "assignment": "in-order" },
-              { "type": "monster", "id": "slime", "name": "Slime", "xp": 10, "tracks": { "hp": "10" },
+              { "type": "character", "id": "slime", "name": "Slime",
+                "vitals": { "tracks": { "hp": "10" } },
                 "stats": { "mind": 5 },
-                "actions": [{ "action": "strike", "damage": "1" }] },
+                "combat": { "xp": 10, "actions": [{ "action": "strike", "damage": "1" }] } },
               { "type": "combat", "id": "standard", "name": "Standard", "track": "hp", "defeated": "self.hp <= 0",
                 "initiative": "self.mind", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] }

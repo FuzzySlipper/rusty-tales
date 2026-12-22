@@ -142,22 +142,18 @@ public sealed class ScriptProjectViewAndShopProofTests
         scratch.Write(Path.Combine(campId, "campaign.json"), $$"""
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Delver",
+                "name": "Delver",
+                "race": "{{rulesId}}:human",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 12 },
+                "progression": {
                   "creation": "{{rulesId}}:standard",
-                  "race": "{{rulesId}}:human",
                   "levels": [{ "class": "{{rulesId}}:fighter", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": { "gold": 50 },
-                  "equipment": [],
-                  "pack": [],
-                  "spells": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 50 } }
               },
               {
                 "type": "area",

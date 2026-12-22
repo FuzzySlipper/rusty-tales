@@ -1861,7 +1861,6 @@ public static class StimulusEngine
             }
         }
 
-        AddDefinitionTags(tags, creature.Monster);
         AddDefinitionTags(tags, creature.Race);
         foreach (Definition characterClass in creature.ClassLevels.Keys)
         {

@@ -278,20 +278,18 @@ public sealed class StructuralMutationAndRosterTests
             "actions": [{ "action": "strike", "damage": "12" }]
           },
           {
-            "type": "monster",
+            "type": "character",
             "id": "wight",
             "name": "Wight",
-            "xp": 200,
-            "tracks": { "hit_points": "30" },
-            "actions": [{ "action": "drain_touch" }]
+            "vitals": { "tracks": { "hit_points": "30" } },
+            "combat": { "xp": 200, "actions": [{ "action": "drain_touch" }] }
           },
           {
-            "type": "monster",
+            "type": "character",
             "id": "dragon",
             "name": "Elder Wyrm",
-            "xp": 500,
-            "tracks": { "hit_points": "100" },
-            "actions": [{ "action": "strike", "damage": "50" }]
+            "vitals": { "tracks": { "hit_points": "100" } },
+            "combat": { "xp": 500, "actions": [{ "action": "strike", "damage": "50" }] }
           }
         ]
         """);
@@ -315,83 +313,71 @@ public sealed class StructuralMutationAndRosterTests
         modules.Write("tale/npcs.json", """
         [
           {
-            "type": "npc",
+            "type": "character",
             "id": "hero",
-            "character": {
-              "name": "Alden",
-              "race": "rules:human",
+            "name": "Alden",
+            "race": "rules:human",
+            "age": 20,
+            "vitals": { "tracks": { "hit_points": { "current": 30, "max": 30 }, "mp": { "current": 10 } } },
+            "stats": { "str": 15, "vit": 14, "iq": 12 },
+            "progression": {
               "creation": "rules:standard",
-              "age": 20,
               "levels": [
                 { "class": "rules:fighter", "gain": 10 },
                 { "class": "rules:fighter", "gain": 10 },
                 { "class": "rules:fighter", "gain": 10 }
               ],
-              "experience": 2600,
-              "attributes": { "str": 15, "vit": 14, "iq": 12 },
-              "tracks": { "hit_points": { "current": 30, "max": 30 }, "mp": { "current": 10 } },
-              "balances": { "gold": 500 },
-              "equipment": [],
-              "conditions": []
-            }
+              "experience": 2600
+            },
+            "belongings": { "balances": { "gold": 500 } }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "scholar",
-            "character": {
-              "name": "Mira",
-              "race": "rules:human",
+            "name": "Mira",
+            "race": "rules:human",
+            "age": 22,
+            "vitals": { "tracks": { "hit_points": { "current": 16, "max": 16 }, "mp": { "current": 10 } } },
+            "stats": { "str": 13, "vit": 12, "iq": 16 },
+            "progression": {
               "creation": "rules:standard",
-              "age": 22,
               "levels": [
                 { "class": "rules:mage", "gain": 6 },
                 { "class": "rules:mage", "gain": 5 },
                 { "class": "rules:mage", "gain": 5 }
               ],
-              "experience": 2500,
-              "attributes": { "str": 13, "vit": 12, "iq": 16 },
-              "tracks": { "hit_points": { "current": 16, "max": 16 }, "mp": { "current": 10 } },
-              "balances": { "gold": 250 },
-              "equipment": ["rules:wand_oak"],
-              "spells": ["rules:spark"],
-              "conditions": []
-            }
+              "experience": 2500
+            },
+            "belongings": { "balances": { "gold": 250 }, "equipment": ["rules:wand_oak"] },
+            "spells": { "known": ["rules:spark"] }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "scout",
-            "character": {
-              "name": "Pip",
-              "race": "rules:human",
-              "creation": "rules:standard",
-              "levels": [{ "class": "rules:mage", "gain": 4 }],
-              "experience": 0,
-              "attributes": { "str": 8, "vit": 8, "iq": 12 },
-              "tracks": { "hit_points": { "current": 4, "max": 4 }, "mp": { "current": 10 } },
-              "balances": { "gold": 50 },
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Pip",
+            "race": "rules:human",
+            "vitals": { "tracks": { "hit_points": { "current": 4, "max": 4 }, "mp": { "current": 10 } } },
+            "stats": { "str": 8, "vit": 8, "iq": 12 },
+            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:mage", "gain": 4 }], "experience": 0 },
+            "belongings": { "balances": { "gold": 50 } }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "rescuer",
-            "character": {
-              "name": "Bryn",
-              "race": "rules:human",
+            "name": "Bryn",
+            "race": "rules:human",
+            "vitals": { "tracks": { "hit_points": { "current": 16, "max": 16 }, "mp": { "current": 10 } } },
+            "stats": { "str": 14, "vit": 16, "iq": 12 },
+            "progression": {
               "creation": "rules:standard",
               "levels": [
                 { "class": "rules:priest", "gain": 8 },
                 { "class": "rules:priest", "gain": 8 }
               ],
-              "experience": 1000,
-              "attributes": { "str": 14, "vit": 16, "iq": 12 },
-              "tracks": { "hit_points": { "current": 16, "max": 16 }, "mp": { "current": 10 } },
-              "balances": { "gold": 200 },
-              "equipment": [],
-              "spells": ["rules:kandi"],
-              "conditions": []
-            }
+              "experience": 1000
+            },
+            "belongings": { "balances": { "gold": 200 } },
+            "spells": { "known": ["rules:kandi"] }
           }
         ]
         """);
@@ -401,13 +387,13 @@ public sealed class StructuralMutationAndRosterTests
             "type": "encounter",
             "id": "wight_fight",
             "name": "Crypt Wight",
-            "monsters": [{ "monster": "rules:wight", "count": "1" }]
+            "members": [{ "character": "rules:wight", "count": "1" }]
           },
           {
             "type": "encounter",
             "id": "dragon_fight",
             "name": "Elder Wyrm",
-            "monsters": [{ "monster": "rules:dragon", "count": "1" }]
+            "members": [{ "character": "rules:dragon", "count": "1" }]
           },
           {
             "type": "event",
@@ -916,36 +902,28 @@ public sealed class StructuralMutationAndRosterTests
         temp.Write("classic-tavern/content.json", """
         [
           {
-            "type": "npc",
+            "type": "character",
             "id": "guard",
-            "character": {
-              "name": "Garrick",
-              "race": "classic:human",
-              "creation": "classic:standard",
-              "levels": [{ "class": "classic:fighter", "gain": 8 }],
-              "experience": 0,
-              "attributes": { "str": 15, "dex": 12, "con": 14, "int": 10, "wis": 10, "cha": 10 },
-              "tracks": { "hit_points": { "current": 8, "max": 8 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } },
-              "balances": { "gold": 50 },
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Garrick",
+            "race": "classic:human",
+            "vitals": {
+              "tracks": { "hit_points": { "current": 8, "max": 8 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } }
+            },
+            "stats": { "str": 15, "dex": 12, "con": 14, "int": 10, "wis": 10, "cha": 10 },
+            "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 },
+            "belongings": { "balances": { "gold": 50 } }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "reserve",
-            "character": {
-              "name": "Lyra",
-              "race": "classic:human",
-              "creation": "classic:standard",
-              "levels": [{ "class": "classic:fighter", "gain": 8 }],
-              "experience": 0,
-              "attributes": { "str": 14, "dex": 13, "con": 13, "int": 10, "wis": 10, "cha": 10 },
-              "tracks": { "hit_points": { "current": 8, "max": 8 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } },
-              "balances": { "gold": 30 },
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Lyra",
+            "race": "classic:human",
+            "vitals": {
+              "tracks": { "hit_points": { "current": 8, "max": 8 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } }
+            },
+            "stats": { "str": 14, "dex": 13, "con": 13, "int": 10, "wis": 10, "cha": 10 },
+            "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 },
+            "belongings": { "balances": { "gold": 30 } }
           },
           {
             "type": "event",
@@ -1018,15 +996,13 @@ public sealed class StructuralMutationAndRosterTests
         bad.Write("bad/world.json", """
         [
           {
-            "type": "npc",
+            "type": "character",
             "id": "a",
-            "character": {
-              "name": "A", "race": "rules:human", "creation": "rules:standard",
-              "levels": [{ "class": "rules:fighter", "gain": 10 }],
-              "experience": 0, "attributes": { "str": 14, "vit": 12, "iq": 10 },
-              "tracks": { "hit_points": { "current": 10, "max": 10 }, "mp": { "current": 10 } },
-              "balances": { "gold": 0 }, "equipment": [], "conditions": []
-            }
+            "name": "A", "race": "rules:human",
+            "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 }, "mp": { "current": 10 } } },
+            "stats": { "str": 14, "vit": 12, "iq": 10 },
+            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:fighter", "gain": 10 }], "experience": 0 },
+            "belongings": { "balances": { "gold": 0 } }
           },
           {
             "type": "event",
@@ -1297,14 +1273,16 @@ public sealed class StructuralMutationAndRosterTests
             ]
           },
           {
-            "type": "monster",
+            "type": "character",
             "id": "sapper",
             "name": "Strength Sapper",
-            "xp": 10,
-            "tracks": { "hit_points": "6" },
-            "actions": [
-              { "action": "sap_str" }
-            ]
+            "vitals": { "tracks": { "hit_points": "6" } },
+            "combat": {
+              "xp": 10,
+              "actions": [
+                { "action": "sap_str" }
+              ]
+            }
           }
         ]
         """);
@@ -1320,26 +1298,20 @@ public sealed class StructuralMutationAndRosterTests
         modules.Write("clamp-camp/world.json", """
         [
           {
-            "type": "npc",
+            "type": "character",
             "id": "titan",
-            "character": {
-              "name": "Titan",
-              "race": "rules:human",
-              "creation": "rules:standard",
-              "levels": [{ "class": "rules:fighter", "gain": 30 }],
-              "experience": 0,
-              "attributes": { "str": 18, "vit": 14, "iq": 10 },
-              "tracks": { "hit_points": { "current": 30, "max": 30 }, "mp": { "current": 0 } },
-              "balances": { "gold": 0 },
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Titan",
+            "race": "rules:human",
+            "vitals": { "tracks": { "hit_points": { "current": 30, "max": 30 }, "mp": { "current": 0 } } },
+            "stats": { "str": 18, "vit": 14, "iq": 10 },
+            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:fighter", "gain": 30 }], "experience": 0 },
+            "belongings": { "balances": { "gold": 0 } }
           },
           {
             "type": "encounter",
             "id": "sapper_enc",
             "name": "Sapper",
-            "monsters": [{ "monster": "rules:sapper", "count": "1" }]
+            "members": [{ "character": "rules:sapper", "count": "1" }]
           },
           {
             "type": "event",
@@ -1422,7 +1394,7 @@ public sealed class StructuralMutationAndRosterTests
             "type": "event",
             "id": "join_scholar",
             "kind": "join",
-            "npc": "scholar"
+            "character": "scholar"
           }
         ]
         """;

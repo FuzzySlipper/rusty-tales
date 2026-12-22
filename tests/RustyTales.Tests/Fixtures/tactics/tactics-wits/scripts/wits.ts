@@ -32,7 +32,7 @@ on("tactics.body_defeated", (defeated, state) => {
     }
 
     set("cleared", state.cleared + 1);
-    say(`Objective: ${defeated.body} is beaten (${defeated.monsters.length} ${defeated.monsters.length === 1 ? "member" : "members"}), ${state.cleared + 1} of 2.`);
+    say(`Objective: ${defeated.body} is beaten (${defeated.definitions.length} ${defeated.definitions.length === 1 ? "member" : "members"}), ${state.cleared + 1} of 2.`);
     if (state.cleared + 1 === 2) {
         set("clear", true);
         say(`Objective met at ${defeated.now_ms} ms: the catacomb is clear, ${state.felled} felled.`);

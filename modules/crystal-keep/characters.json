@@ -1,0 +1,44 @@
+[
+  {
+    "type": "character",
+    "id": "kestrel",
+    "name": "Kestrel",
+    "portrait": "jrpg-art:blade_portrait",
+    "vitals": { "tracks": { "hp": { "current": 28, "max": 28 }, "mp": { "current": 14 } } },
+    "stats": { "atk": 11, "def": 9, "mag": 6, "spd": 9 },
+    "progression": { "creation": "jrpg-rules:standard", "levels": [ { "class": "jrpg-rules:blade", "gain": 28 } ], "experience": 0 },
+    "belongings": { "balances": { "coins": 60 }, "equipment": ["jrpg-rules:crystal_blade", "jrpg-rules:azure_mail"] }
+  },
+  {
+    "type": "character",
+    "id": "lyra",
+    "name": "Lyra",
+    "portrait": "jrpg-art:whitemage_portrait",
+    "vitals": { "tracks": { "hp": { "current": 20, "max": 20 }, "mp": { "current": 19 } } },
+    "stats": { "atk": 6, "def": 8, "mag": 11, "spd": 8 },
+    "progression": { "creation": "jrpg-rules:standard", "levels": [ { "class": "jrpg-rules:white_mage", "gain": 20 } ], "experience": 0 },
+    "belongings": { "balances": { "coins": 60 }, "equipment": ["jrpg-rules:seraph_staff"] },
+    "spells": { "known": ["jrpg-rules:curaga", "jrpg-rules:radiance"] }
+  },
+  {
+    "type": "character",
+    "id": "orin",
+    "name": "Orin",
+    "portrait": "jrpg-art:blackmage_portrait",
+    "vitals": { "tracks": { "hp": { "current": 18, "max": 18 }, "mp": { "current": 20 } } },
+    "stats": { "atk": 5, "def": 7, "mag": 12, "spd": 9 },
+    "progression": { "creation": "jrpg-rules:standard", "levels": [ { "class": "jrpg-rules:black_mage", "gain": 18 } ], "experience": 0 },
+    "belongings": { "balances": { "coins": 60 }, "equipment": ["jrpg-rules:flame_rod"] },
+    "spells": { "known": ["jrpg-rules:flare"] }
+  },
+  {
+    "type": "character",
+    "id": "sera",
+    "name": "Sera",
+    "portrait": "jrpg-art:ranger_portrait",
+    "vitals": { "tracks": { "hp": { "current": 24, "max": 24 }, "mp": { "current": 15 } } },
+    "stats": { "atk": 10, "def": 8, "mag": 7, "spd": 11 },
+    "progression": { "creation": "jrpg-rules:standard", "levels": [ { "class": "jrpg-rules:ranger", "gain": 24 } ], "experience": 0 },
+    "belongings": { "balances": { "coins": 60 }, "equipment": ["jrpg-rules:yew_bow"] }
+  }
+]

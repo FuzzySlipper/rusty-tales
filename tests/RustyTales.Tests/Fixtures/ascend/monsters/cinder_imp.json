@@ -1,32 +1,36 @@
 {
-  "type": "monster",
+  "type": "character",
   "id": "cinder_imp",
   "name": "Cinder imp",
-  "level": 1,
-  "tracks": {
-    "hit_points": "9"
+  "vitals": {
+    "tracks": {
+      "hit_points": "9"
+    }
   },
   "stats": {
     "ac": "14",
     "attack_bonus": "3"
   },
-  "xp": 50,
-  "spells": [
-    {
-      "spell": "flare",
-      "per_day": 1
-    }
-  ],
-  "actions": [
-    {
-      "action": "skitter"
-    },
-    {
-      "action": "ember"
-    },
-    {
-      "action": "close_to_range",
-      "range": "6"
-    }
-  ]
+  "combat": {
+    "acts_as": { "level": 1 },
+    "xp": 50,
+    "spells": [
+      {
+        "spell": "flare",
+        "per_day": 1
+      }
+    ],
+    "actions": [
+      {
+        "action": "skitter"
+      },
+      {
+        "action": "ember"
+      },
+      {
+        "action": "close_to_range",
+        "range": "6"
+      }
+    ]
+  }
 }

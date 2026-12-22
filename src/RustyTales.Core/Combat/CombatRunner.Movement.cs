@@ -304,7 +304,7 @@ public sealed partial class CombatRunner
             bool sideMatches = side switch
             {
                 "party" => actor.Side == 0,
-                "monsters" => actor.Side != 0,
+                "enemies" => actor.Side != 0,
                 _ => true,
             };
             if (!sideMatches)

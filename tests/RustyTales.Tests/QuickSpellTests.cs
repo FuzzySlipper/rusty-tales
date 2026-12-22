@@ -167,20 +167,14 @@ public sealed class QuickSpellTests
         scratch.Write("qs-camp/world.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "mage",
-                "character": {
-                  "name": "Serena",
-                  "creation": "rules:c",
-                  "levels": [{ "class": "rules:warrior", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hit_points": { "current": 8, "max": 10 } },
-                  "balances": { "gold": 25 },
-                  "equipment": [],
-                  "spells": ["rules:mend"],
-                  "conditions": []
-                }
+                "name": "Serena",
+                "vitals": { "tracks": { "hit_points": { "current": 8, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 25 } },
+                "spells": { "known": ["rules:mend"] }
               },
               {
                 "type": "area",

@@ -80,7 +80,7 @@ public static partial class DefinitionTypes
 
     public static DefinitionType Reaction { get; } = new(
         "reaction",
-        "Something a creature does out of turn when a trigger happens: an attack of opportunity, a shield raised before a blow lands, a riposte after a wound. It spends a combat budget, usually one refilled each turn (\"reaction\": 1), and resolves its use against the creature that triggered it. Classes, monsters and features list the reactions they give. Reactions don't trigger further reactions, except counter-reactions, one level deep.",
+        "Something a creature does out of turn when a trigger happens: an attack of opportunity, a shield raised before a blow lands, a riposte after a wound. It spends a combat budget, usually one refilled each turn (\"reaction\": 1), and resolves its use against the creature that triggered it. Classes, characters and features list the reactions they give. Reactions don't trigger further reactions, except counter-reactions, one level deep.",
         [
             new("name", new TextKind(), true, "Display name."),
             new("trigger", new EnumKind(["leaves_reach", "targeted", "hit", "damaged", "ally_defeated"]), true, "\"leaves_reach\": an enemy steps from within its reach to outside it (before the step). \"targeted\": an enemy's action is about to resolve against it, before any check (an interrupt). \"hit\": an attack or other damage is known to have landed, before its pending damage is applied. \"damaged\": an enemy's operation lowered its track. \"ally_defeated\": an enemy's operation put one of its allies out of the fight; the enemy is the one it reacts against (avenge), or it acts on itself (rage, rally)."),
@@ -94,51 +94,6 @@ public static partial class DefinitionTypes
         ],
         """
         { "type": "reaction", "id": "attack_of_opportunity", "name": "Attack of opportunity", "trigger": "leaves_reach", "cost": { "reaction": 1 }, "use": { "action": "melee_attack", "from_item": "weapon" } }
-        """);
-
-    public static DefinitionType Monster { get; } = new(
-        "monster",
-        "A monster. It attacks and saves as a class at a level, and its stats replace derived values.",
-        [
-            new("name", new TextKind(), true, "Display name."),
-            new("unknown_name", new TextKind(), false, "Optional vague display name shown in combat until this monster's group is identified (for example \"Small Humanoid\" or \"Unseen Entity\"). Monsters with unknown_name start unidentified unless an encounter sets identified: true."),
-            new("class", new ReferenceKind("class"), false, "Class whose tables the monster uses, if the ruleset works that way; expressions see it as self.class."),
-            new("level", new IntegerKind(), false, "Level the monster acts at, if the ruleset uses levels; expressions see it as self.level."),
-            new("tracks", new MapKind(new ReferenceKind("track"), Shared.SelfNumber), false, "Maximum for each track the ruleset doesn't compute itself, for example { \"hit_points\": \"2d8\" }; rolled when the monster appears."),
-            new("stats", new MapKind(new StatKind(false), new ExpressionKind(null, Roots.Self)), false, "Stat values that replace the derived ones, each of the stat's type, for example { \"ac\": \"6\", \"size\": \"'large'\" }."),
-            new("location_defense", new MapKind(new TextKind(), Shared.SelfNumber), false, "Optional per-hit-location armor/defense overrides keyed by location ID (for example { \"head\": \"4\", \"body\": \"6\" })."),
-            Shared.Tags,
-            new("modifiers", new ListKind(Shared.Modifier), false, "Modifiers this monster has, including damage_type resistances, immunities and vulnerabilities."),
-            new("actions", new ListKind(Shared.Use), true, "Actions the monster takes in combat, in order of preference, for example { \"action\": \"melee_attack\", \"name\": \"bite\", \"damage\": \"1d3\" }."),
-            new("behavior", new ReferenceKind("combat-behavior"), false, "The authored combat behavior used when this monster is under autonomous control; an explicit controller override wins."),
-            new("spells", new ListKind(new ObjectKind(
-            [
-                new("spell", new ReferenceKind("spell"), true, "The spell; it needs an effect."),
-                new("per_day", new IntegerKind(), false, "Casts a day (an innate power), instead of paying the spell's cost from the monster's tracks."),
-            ])), false, "Spells it casts in combat before its actions, while it can: from its own tracks (give them in \"tracks\", for example { \"spells_1\": \"2\" }), or a number of times a day, for example [ { \"spell\": \"bless\" }, { \"spell\": \"sleep\", \"per_day\": 1 } ]."),
-            new("reactions", new ListKind(new ReferenceKind("reaction")), false, "Reactions it gives in combat."),
-            new("partner", new ObjectKind(
-            [
-                new("monster", new ReferenceKind("monster"), true, "The follow-on partner monster that may accompany this monster as an additional group."),
-                new("count", Shared.PlainNumber, true, "How many partner monsters appear when the roll succeeds, for example \"1d4\"."),
-                new("chance", new NumberKind(), true, "Probability from 0 to 1 that the partner group appears."),
-                new("row", new IntegerKind(), false, "The line (1 the leading line, at least 1) the partner group stands on in a fight on boards (see the combat's board_width)."),
-            ]), false, "Optional probabilistic follow-on monster group rolled when this monster spawns in an encounter (chained up to 3 partner groups per entry)."),
-            new("loot_table", new ReferenceKind("loot-table"), false, "Optional reusable weighted loot table rolled when this monster is defeated in combat or as a tactical body's member (or deferred to a post-combat chest when the combat event sets defer_loot: true)."),
-            new("xp", new IntegerKind(), true, "Experience for defeating it."),
-        ],
-        """
-        {
-          "type": "monster",
-          "id": "skeleton",
-          "name": "Skeleton",
-          "class": "fighter",
-          "level": 2,
-          "tracks": { "hit_points": "1d8" },
-          "stats": { "ac": "7" },
-          "actions": [ { "action": "melee_attack", "name": "claw", "damage": "1d6" } ],
-          "xp": 14
-        }
         """);
 
     public static DefinitionType Combat { get; } = new(
@@ -174,7 +129,7 @@ public static partial class DefinitionTypes
             new("defeated", new ExpressionKind(ExprType.Boolean, Roots.Self), true, "When a creature is out of the fight, for example \"self.hit_points <= 0\". Checked after every operation; a creature it no longer holds for (say, after healing) is back in the fight."),
             new("flee", new ListKind(new ObjectKind(
             [
-                new("side", new EnumKind(["party", "monsters"]), true, "The side whose creature checks this rule; side 0 is the party and side 1 is the encounter."),
+                new("side", new EnumKind(["party", "enemies"]), true, "The side whose creature checks this rule; side 0 is the party and side 1 is the encounter."),
                 new("when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Combat), true, "When true at the start of that creature's turn, it flees without taking an action."),
             ])), false, "Rules that make a creature flee at the start of its turn. A side leaves only when all its creatures have fled; its combat event then follows on_flee."),
             new("field", new ObjectKind(
@@ -192,10 +147,10 @@ public static partial class DefinitionTypes
                 ])), false, "Kinds of ground an encounter's terrain rows may use, each by a one-character key other than \".\" (open ground), for example { \"#\": { \"name\": \"Pillar\", \"passable\": false, \"blocks_sight\": true }, \"~\": { \"name\": \"Mud\", \"cost\": 2 } }."),
             ]), false, "A grid the fight is on: creatures have positions, actions have a range in cells within which they need line of sight to their target, and the move operation moves them, round obstacles. In zones mode, cells are shared zones and several creatures may stand together; without a field, fights have no positions and everyone is in reach (combat.distance is 1)."),
             new("rolled", new EnumKind(["turn", "round"]), false, "What self.rolled.<check> counts: checks made since the creature's own turn began (\"turn\", the default; a multiple attack penalty) or since the round began (\"round\"; a penalty for each defence after the first in a round)."),
-            new("actions", new ListKind(Shared.Use), false, "Actions every creature in these fights can take, after its own, such as attacking with any skill where a system lets anyone try anything; uses as in classes and monsters."),
+            new("actions", new ListKind(Shared.Use), false, "Actions every creature in these fights can take, after its own, such as attacking with any skill where a system lets anyone try anything; uses as in classes and characters."),
             new("downed_conditions", new BooleanKind(), false, "If true, a creature out of the fight still runs its conditions' start- and end-of-turn operations and counts their durations down each round, though it takes no actions (bleeding out, a save to stabilise). It does so at its place in the turn order; with initiative each round a defeated creature isn't rolled for, so it does so at the round's end, as does one out of the fight from the start. Without it, a defeated creature's conditions wait."),
             new("presentation", new EnumKind(["tactical", "first_person", "side_view"]), false, "How the Game frames fights using this combat definition: \"tactical\" (angled 3D floor grid, the default), \"first_person\" (Wizardry / Dragon Quest style: foes arrayed facing the camera over a backdrop), or \"side_view\" (JRPG style: party on the right and foes on the left in fixed formation rows)."),
-            new("board_width", new IntegerKind(), false, "Puts each side of fights of this kind on a board (at least 1): positions at local coordinates, as a tactical formation's (see `tales schema formation`), the two sides facing each other. The party stands at its formation's positions when the campaign has one; any other side, and a party without one, stands in lines of this many, front line first, in the order it lists its members (a group of monsters starts a line of its own, and an encounter's, partner's or summon's row puts it on that line). self.row is the line a combatant stands on, counted back from its side's leading line (1); self.depth is how many of its side still in the fight stand straight ahead of it, so melee that must reach from the front is self.depth == 0 and a foe it can reach is target.depth == 0. Nobody moves up when those ahead fall: their depth drops. Without it, nobody stands on a board: row 1 and depth 0 for all."),
+            new("board_width", new IntegerKind(), false, "Puts each side of fights of this kind on a board (at least 1): positions at local coordinates, as a tactical formation's (see `tales schema formation`), the two sides facing each other. The party stands at its formation's positions when the campaign has one; any other side, and a party without one, stands in lines of this many, front line first, in the order it lists its members (a group of characters starts a line of its own, and an encounter's, partner's or summon's row puts it on that line). self.row is the line a combatant stands on, counted back from its side's leading line (1); self.depth is how many of its side still in the fight stand straight ahead of it, so melee that must reach from the front is self.depth == 0 and a foe it can reach is target.depth == 0. Nobody moves up when those ahead fall: their depth drops. Without it, nobody stands on a board: row 1 and depth 0 for all."),
             new("layout", new EnumKind(["open", "from_area"]), false, "Default battlefield layout source when encounters don't specify one: \"open\" (the default open combat field) or \"from_area\" (Ultima IV-style projection from the surrounding campaign area's walls, doorways, or 2D tilemap)."),
             new("hit_locations", new ObjectKind(
             [
@@ -274,19 +229,19 @@ public static partial class DefinitionTypes
 
     public static DefinitionType Encounter { get; } = new(
         "encounter",
-        "A group of monsters to fight.",
+        "A group of characters to fight.",
         [
             new("name", new TextKind(), true, "Display name."),
-            new("monsters", new ListKind(new ObjectKind(
+            new("members", new ListKind(new ObjectKind(
             [
-                new("monster", new ReferenceKind("monster"), true, "The monster."),
+                new("character", new ReferenceKind("character"), true, "The character."),
                 new("count", Shared.PlainNumber, true, "How many, for example \"2\" or \"1d4 + 1\"."),
                 new("group", new IntegerKind(), false, "Optional non-negative group index for group-targeting actions (\"enemy_group\"); without it, each entry gets its own sequential group index."),
-                new("chance", new NumberKind(), false, "Optional probability from 0 to 1 that this monster group appears; without it, 1."),
+                new("chance", new NumberKind(), false, "Optional probability from 0 to 1 that this group appears; without it, 1."),
                 new("row", new IntegerKind(), false, "The line (1 the leading line, at least 1) this group stands on in a fight on boards (see the combat's board_width)."),
-                new("level", new IntegerKind(), false, "Optional level override applied to monsters spawned in this group."),
-                new("identified", new BooleanKind(), false, "Optional override for whether this group starts identified; without it, monsters with unknown_name start unidentified."),
-            ])), true, "The monsters and how many of each."),
+                new("level", new IntegerKind(), false, "Optional level override applied to characters spawned in this group."),
+                new("identified", new BooleanKind(), false, "Optional override for whether this group starts identified; without it, characters with unknown_name start unidentified."),
+            ])), true, "The characters and how many of each."),
             new("terrain", new ListKind(new TextKind()), false, "On a combat field, the ground it is fought on: one row of text per row of cells, \".\" for open ground and the field's terrain keys elsewhere, for example [\"..#..\", \".....\", \"..~..\"]. Its size must match every field it can be fought on. Without it, open ground."),
             new("tilemap", TilemapFieldKind, false, "Optional multi-layer 2D auto-tiled tilemap for rendering the tactical battlefield floor and driving terrain passability, movement cost, and line of sight; its dimensions must match every combat field the encounter can use."),
             new("layout", new EnumKind(["open", "from_area"]), false, "Optional battlefield layout source: \"open\" (default) or \"from_area\" (project corridors, doorways, or an overhead 2D tilemap slice from the campaign area where the fight starts)."),
@@ -294,7 +249,7 @@ public static partial class DefinitionTypes
             [
                 new("id", new TextKind(), false, "Optional trigger identifier."),
                 new("at", new ListKind(new IntegerKind(), 2), true, "Battlefield cell [x, y] where a combatant stepping activates this trigger."),
-                new("side", new EnumKind(["any", "party", "monsters"]), false, "Which side activates this trigger: \"party\" (default), \"monsters\", or \"any\"."),
+                new("side", new EnumKind(["any", "party", "enemies"]), false, "Which side activates this trigger: \"party\" (default), \"enemies\", or \"any\"."),
                 new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional campaign/area guard expression evaluated when combat runs inside a campaign."),
                 new("once", new BooleanKind(), false, "If true (the default), activates only once per fight."),
                 new("text", new TextKind(), false, "Optional narration emitted into the combat log when activated."),
@@ -305,6 +260,6 @@ public static partial class DefinitionTypes
             new("loot_table", new ReferenceKind("loot-table"), false, "Optional reusable weighted loot table rolled when the party wins this encounter (or deferred to a post-combat chest when the combat event sets defer_loot: true)."),
         ],
         """
-        { "type": "encounter", "id": "crypt_guard", "name": "Crypt guard", "monsters": [ { "monster": "skeleton", "count": "1d4 + 1" } ] }
+        { "type": "encounter", "id": "crypt_guard", "name": "Crypt guard", "members": [ { "character": "skeleton", "count": "1d4 + 1" } ] }
         """);
 }

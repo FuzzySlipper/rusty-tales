@@ -383,9 +383,9 @@ public sealed class Continuous3DTacticsTests
             """);
         scratch.Write("rules/monsters.json", """
             [
-              { "type": "monster", "id": "goblin", "name": "Goblin", "xp": 20, "loot_table": "goblin_loot", "stats": { "str": 8 }, "tracks": { "hit_points": "10" }, "actions": [] },
-              { "type": "monster", "id": "wasp", "name": "Giant Wasp", "xp": 15, "stats": { "str": 6 }, "tracks": { "hit_points": "8" }, "actions": [] },
-              { "type": "monster", "id": "guard", "name": "Town Guard", "xp": 30, "loot_table": "goblin_loot", "stats": { "str": 12 }, "tracks": { "hit_points": "12" }, "actions": [] }
+              { "type": "character", "id": "goblin", "name": "Goblin", "vitals": { "tracks": { "hit_points": "10" } }, "stats": { "str": 8 }, "combat": { "xp": 20, "loot_table": "goblin_loot" } },
+              { "type": "character", "id": "wasp", "name": "Giant Wasp", "vitals": { "tracks": { "hit_points": "8" } }, "stats": { "str": 6 }, "combat": { "xp": 15 } },
+              { "type": "character", "id": "guard", "name": "Town Guard", "vitals": { "tracks": { "hit_points": "12" } }, "stats": { "str": 12 }, "combat": { "xp": 30, "loot_table": "goblin_loot" } }
             ]
             """);
 
@@ -447,10 +447,16 @@ public sealed class Continuous3DTacticsTests
         string campDir = scratch.Module("ct", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
         scratch.Write("ct/heroes.json", """
             [
-              { "type": "npc", "id": "ada", "character": { "name": "Ada", "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 20 }],
-                "experience": 0, "attributes": { "str": 14 }, "tracks": { "hit_points": { "current": 20, "max": 20 } }, "balances": { "gold": 5 }, "equipment": [], "conditions": [] } },
-              { "type": "npc", "id": "brom", "character": { "name": "Brom", "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 24 }],
-                "experience": 0, "attributes": { "str": 16 }, "tracks": { "hit_points": { "current": 24, "max": 24 } }, "balances": { "gold": 0 }, "equipment": [], "conditions": [] } }
+              { "type": "character", "id": "ada", "name": "Ada",
+                "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
+                "stats": { "str": 14 },
+                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 20 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 5 } } },
+              { "type": "character", "id": "brom", "name": "Brom",
+                "vitals": { "tracks": { "hit_points": { "current": 24, "max": 24 } } },
+                "stats": { "str": 16 },
+                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 24 }], "experience": 0 },
+                "belongings": { "balances": { "gold": 0 } } }
             ]
             """);
 
@@ -492,11 +498,11 @@ public sealed class Continuous3DTacticsTests
               },
               "bodies": [
                 { "id": "party", "body": "rules:party_body", "party": true },
-                { "id": "goblin", "body": "rules:goblin_body", "pos": [9.0, 8.0, 0.0], "yaw": 270, "behavior": "rules:chaser", "members": [{ "monster": "rules:goblin" }] },
-                { "id": "wasp", "body": "rules:wasp_body", "pos": [10.0, 9.5, 2.0], "yaw": 270, "behavior": "rules:chaser", "members": [{ "monster": "rules:wasp" }] },
-                { "id": "sniper", "body": "rules:goblin_body", "pos": [10.5, 1.0, 0.0], "yaw": 270, "members": [{ "monster": "rules:goblin" }] },
-                { "id": "guard_a", "body": "rules:guard_body", "pos": [7.0, 12.0, 0.0], "yaw": 270, "behavior": "rules:chaser", "members": [{ "monster": "rules:guard" }] },
-                { "id": "guard_b", "body": "rules:guard_body", "pos": [10.0, 12.0, 0.0], "yaw": 270, "behavior": "rules:chaser", "members": [{ "monster": "rules:guard" }] }
+                { "id": "goblin", "body": "rules:goblin_body", "pos": [9.0, 8.0, 0.0], "yaw": 270, "behavior": "rules:chaser", "members": [{ "character": "rules:goblin" }] },
+                { "id": "wasp", "body": "rules:wasp_body", "pos": [10.0, 9.5, 2.0], "yaw": 270, "behavior": "rules:chaser", "members": [{ "character": "rules:wasp" }] },
+                { "id": "sniper", "body": "rules:goblin_body", "pos": [10.5, 1.0, 0.0], "yaw": 270, "members": [{ "character": "rules:goblin" }] },
+                { "id": "guard_a", "body": "rules:guard_body", "pos": [7.0, 12.0, 0.0], "yaw": 270, "behavior": "rules:chaser", "members": [{ "character": "rules:guard" }] },
+                { "id": "guard_b", "body": "rules:guard_body", "pos": [10.0, 12.0, 0.0], "yaw": 270, "behavior": "rules:chaser", "members": [{ "character": "rules:guard" }] }
               ]
             }
             """);
@@ -520,7 +526,7 @@ public sealed class Continuous3DTacticsTests
     {
         Rules.WriteSmallRuleset(scratch);
         scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
-        scratch.Write("rules/wolf.json", """{ "type": "monster", "id": "wolf", "name": "Wolf", "xp": 10, "stats": { "str": 8 }, "tracks": { "hit_points": "6" }, "actions": [] }""");
+        scratch.Write("rules/wolf.json", """{ "type": "character", "id": "wolf", "name": "Wolf", "vitals": { "tracks": { "hit_points": "6" } }, "stats": { "str": 8 }, "combat": { "xp": 10 } }""");
         scratch.Write("rules/bodies.json", """
             [
               { "type": "body", "id": "party_body", "name": "Party", "faction": "party", "step_ms": 250 },
@@ -530,8 +536,10 @@ public sealed class Continuous3DTacticsTests
         scratch.Module("art", "assets");
         string campDir = scratch.Module("sp", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
         scratch.Write("sp/hero.json", """
-            { "type": "npc", "id": "hero", "character": { "name": "Ada", "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }],
-              "experience": 0, "attributes": { "str": 12 }, "tracks": { "hit_points": { "current": 12, "max": 12 } }, "balances": {}, "equipment": [], "conditions": [] } }
+            { "type": "character", "id": "hero", "name": "Ada",
+              "vitals": { "tracks": { "hit_points": { "current": 12, "max": 12 } } },
+              "stats": { "str": 12 },
+              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 } }
             """);
         scratch.Write("sp/wilds.json", """
             {
@@ -558,7 +566,7 @@ public sealed class Continuous3DTacticsTests
                   "radius": 3.0,
                   "min_count": 2,
                   "max_count": 4,
-                  "members": [{ "monster": "rules:wolf" }]
+                  "members": [{ "character": "rules:wolf" }]
                 }
               ]
             }

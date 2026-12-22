@@ -41,7 +41,7 @@ public static class Media
     [
         new("picture", "A picture shown whole: an event's cutscene or illustration, a cell's backdrop, a character's portrait, an icon in a list.",
             "any visual media: an image, a sheet (which plays its first animation, or shows its first frame), a video (played through Engine video on events, with its optional fallback still where video can't play), or a vignette (layered motion plate with parallax pan/zoom/fade, ambient fx, and optional fallback still)"),
-        new("figure", "Something standing in the 3D view or in combat: a monster's or class's figure, a cell's prop, a terrain feature.",
+        new("figure", "Something standing in the 3D view or in combat: a character's or class's figure, a cell's prop, a terrain feature.",
             "a sheet with faces and height, so it can stand on the floor and be flipped to face either way (drawn as a billboard, or as its VDTM puppet); or a model with a \"figure\" block, drawn by its figure kind (rigged_glb: a skinned glTF turned by yaw)"),
         new("wall_set", "The textures the first-person view builds an area from.",
             "an image with wall and door regions (and optionally floor and ceiling)"),

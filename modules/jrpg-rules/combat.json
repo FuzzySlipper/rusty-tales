@@ -47,36 +47,36 @@
     "always": [ { "op": "heal", "amount": "self.magic_power + use.power" } ]
   },
   {
-    "type": "monster",
+    "type": "character",
     "id": "crystal_slime",
     "name": "Crystal Slime",
-    "class": "blade",
-    "level": 1,
-    "tracks": { "hp": "16" },
+    "vitals": { "tracks": { "hp": "16" } },
     "stats": { "attack_power": "7", "defense": "2", "spd": "6" },
-    "actions": [ { "action": "attack", "name": "shard tackle", "power": "3" } ],
-    "xp": 35
+    "combat": {
+      "acts_as": { "class": "blade", "level": 1 },
+      "actions": [ { "action": "attack", "name": "shard tackle", "power": "3" } ],
+      "xp": 35
+    }
   },
   {
-    "type": "monster",
+    "type": "character",
     "id": "rune_golem",
     "name": "Rune Golem",
-    "class": "blade",
-    "level": 2,
-    "tracks": { "hp": "28" },
+    "vitals": { "tracks": { "hp": "28" } },
     "stats": { "attack_power": "10", "defense": "5", "spd": "4" },
-    "actions": [ { "action": "attack", "name": "granite slam", "power": "5" } ],
-    "xp": 65
+    "combat": {
+      "acts_as": { "class": "blade", "level": 2 },
+      "actions": [ { "action": "attack", "name": "granite slam", "power": "5" } ],
+      "xp": 65
+    }
   },
   {
-    "type": "monster",
+    "type": "character",
     "id": "crimson_drake",
     "extends": "rune_golem",
     "name": "Crimson Drake",
-    "level": 3,
-    "tracks": { "hp": "46" },
+    "vitals": { "tracks": { "hp": "46" } },
     "stats": { "attack_power": "12", "defense": "5", "spd": "8" },
-    "actions": [ { "action": "attack", "name": "ruby flame", "power": "6" } ],
-    "xp": 150
+    "combat": { "acts_as": { "level": 3 }, "actions": [ { "action": "attack", "name": "ruby flame", "power": "6" } ], "xp": 150 }
   }
 ]

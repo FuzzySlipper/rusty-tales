@@ -155,20 +155,12 @@ public sealed class OverheadBoardAndPolishTests
         scratch.Write("rg-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Scout",
-                  "creation": "rg-rules:std",
-                  "levels": [{ "class": "rg-rules:hero", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Scout",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "rg-rules:std", "levels": [{ "class": "rg-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "generator",
@@ -344,20 +336,12 @@ public sealed class OverheadBoardAndPolishTests
         scratch.Write("bd-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Scout",
-                  "creation": "bd-rules:std",
-                  "levels": [{ "class": "bd-rules:hero", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Scout",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "bd-rules:std", "levels": [{ "class": "bd-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -508,20 +492,12 @@ public sealed class OverheadBoardAndPolishTests
         scratch.Write("hid-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Scout",
-                  "creation": "hid-rules:std",
-                  "levels": [{ "class": "hid-rules:hero", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Scout",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "hid-rules:std", "levels": [{ "class": "hid-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -622,20 +598,12 @@ public sealed class OverheadBoardAndPolishTests
         scratch.Write("rf-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Scout",
-                  "creation": "rf-rules:std",
-                  "levels": [{ "class": "rf-rules:hero", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Scout",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "rf-rules:std", "levels": [{ "class": "rf-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -780,20 +748,12 @@ public sealed class OverheadBoardAndPolishTests
         scratch.Write("ac-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Scout",
-                  "creation": "ac-rules:std",
-                  "levels": [{ "class": "ac-rules:hero", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Scout",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "ac-rules:std", "levels": [{ "class": "ac-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",

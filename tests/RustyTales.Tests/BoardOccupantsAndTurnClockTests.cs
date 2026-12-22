@@ -125,20 +125,16 @@ public sealed class BoardOccupantsAndTurnClockTests
         scratch.Write("turn-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Aria",
-                  "creation": "turn-rules:std",
-                  "levels": [{ "class": "turn-rules:ranger", "gain": 30 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
+                "name": "Aria",
+                "vitals": {
                   "tracks": { "hp": { "current": 25, "max": 30 }, "energy": { "current": 10, "max": 100 } },
-                  "balances": {},
-                  "equipment": ["turn-rules:charger_ring"],
-                  "pack": ["turn-rules:tonic"],
                   "conditions": ["turn-rules:chilled"]
-                }
+                },
+                "stats": { "str": 12 },
+                "progression": { "creation": "turn-rules:std", "levels": [{ "class": "turn-rules:ranger", "gain": 30 }], "experience": 0 },
+                "belongings": { "equipment": ["turn-rules:charger_ring"], "pack": ["turn-rules:tonic"] }
               },
               { "type": "event", "id": "scout_hi", "kind": "text", "text": "The scout nods." },
               {
@@ -362,20 +358,13 @@ public sealed class BoardOccupantsAndTurnClockTests
         scratch.Write("pz-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Ranger",
-                  "creation": "pz-rules:std",
-                  "levels": [{ "class": "pz-rules:ranger", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 12 },
-                  "tracks": { "hp": { "current": 20, "max": 20 }, "charge": { "current": 0, "max": 10 } },
-                  "balances": {},
-                  "equipment": ["pz-rules:stride_band"],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Ranger",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 }, "charge": { "current": 0, "max": 10 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "pz-rules:std", "levels": [{ "class": "pz-rules:ranger", "gain": 20 }], "experience": 0 },
+                "belongings": { "equipment": ["pz-rules:stride_band"] }
               },
               {
                 "type": "tileset",

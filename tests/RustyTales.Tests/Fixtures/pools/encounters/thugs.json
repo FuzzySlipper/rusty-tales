@@ -2,13 +2,13 @@
   "type": "encounter",
   "id": "thugs",
   "name": "Thugs",
-  "monsters": [
+  "members": [
     {
-      "monster": "thug",
+      "character": "thug",
       "count": "2"
     },
     {
-      "monster": "hedge_witch",
+      "character": "hedge_witch",
       "count": "1"
     }
   ]

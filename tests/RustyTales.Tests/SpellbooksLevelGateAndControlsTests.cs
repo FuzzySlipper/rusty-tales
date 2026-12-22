@@ -384,36 +384,22 @@ public sealed class SpellbooksLevelGateAndControlsTests
             "entries": { "start": { "at": [0, 0], "facing": "east" } }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "avatar",
-            "character": {
-              "name": "Avatar",
-              "race": "sbr:human",
-              "creation": "sbr:std",
-              "levels": [{ "class": "sbr:mage", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "intel": 14 },
-              "tracks": { "hp": { "current": 10, "max": 10 }, "mp": { "current": 20, "max": 30 } },
-              "balances": {},
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Avatar",
+            "race": "sbr:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "mp": { "current": 20, "max": 30 } } },
+            "stats": { "intel": 14 },
+            "progression": { "creation": "sbr:std", "levels": [{ "class": "sbr:mage", "gain": 10 }], "experience": 0 }
           },
           {
-            "type": "npc",
+            "type": "character",
             "id": "iolo",
-            "character": {
-              "name": "Iolo",
-              "race": "sbr:human",
-              "creation": "sbr:std",
-              "levels": [{ "class": "sbr:mage", "gain": 10 }],
-              "experience": 0,
-              "attributes": { "intel": 14 },
-              "tracks": { "hp": { "current": 10, "max": 10 }, "mp": { "current": 20, "max": 30 } },
-              "balances": {},
-              "equipment": [],
-              "conditions": []
-            }
+            "name": "Iolo",
+            "race": "sbr:human",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "mp": { "current": 20, "max": 30 } } },
+            "stats": { "intel": 14 },
+            "progression": { "creation": "sbr:std", "levels": [{ "class": "sbr:mage", "gain": 10 }], "experience": 0 }
           },
           {
             "type": "campaign",

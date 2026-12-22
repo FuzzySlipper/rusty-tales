@@ -16,8 +16,8 @@ public static partial class DefinitionTypes
         Generator = GeneratorType();
         IReadOnlyList<DefinitionType> targetTypes =
         [
-            Attribute, Track, Currency, Derived, Table, Data, Race, Class, Advancement, Npc, CombatBehavior,
-            Feature, Reaction, Check, Condition, ItemState, Item, Slot, Economy, Spell, Monster, Action, Encounter, Combat,
+            Attribute, Track, Currency, Derived, Table, Data, Race, Class, Advancement, Character, CombatBehavior,
+            Feature, Reaction, Check, Condition, ItemState, Item, Slot, Economy, Spell, Action, Encounter, Combat,
             CharacterCreation, Variable, Asset, ParahumanBundle, SoundBank, SoundCue, Fx, FxCue, Attachment, Prefab, Vignette, Tileset, TopicTable, Transport, Area, Event, Scene, Campaign, Figure, Skin, Lifepath,
             Generator, Fragment,
         ];
@@ -25,7 +25,7 @@ public static partial class DefinitionTypes
             "patch",
             "Replaces or removes top-level fields of an existing definition in a required module. Allowed in extension and campaign modules; patches apply in module load order and validation reports each one.",
             [
-                new("target_type", new EnumKind(targetTypes.Select(type => type.Name).ToList()), true, "The definition type of the target, for example \"economy\", \"combat\" or \"monster\"."),
+                new("target_type", new EnumKind(targetTypes.Select(type => type.Name).ToList()), true, "The definition type of the target, for example \"economy\", \"combat\" or \"character\"."),
                 new("target", new TextKind(), true, "The target definition in a required module, written as \"module:id\"."),
                 new("set", new PatchSetKind(), true, "Top-level fields of target_type to replace (or set to null to remove an optional field). Cannot set \"type\", \"id\" or \"extends\"."),
             ],

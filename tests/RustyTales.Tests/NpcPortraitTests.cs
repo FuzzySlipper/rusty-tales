@@ -16,7 +16,7 @@ namespace RustyTales.Tests;
 public sealed class NpcPortraitTests
 {
     [Fact]
-    public void ClassicNpcPortraitUsesThePictureSlotDuringValidation()
+    public void AnExportedPortraitUsesThePictureSlotDuringValidation()
     {
         using TempModules modules = new();
         string campaign = WriteCampaignShell(modules, "classic");
@@ -30,29 +30,27 @@ public sealed class NpcPortraitTests
         Assert.True(code == TalesCli.Ok, output);
 
         (code, output) = CampaignTests.Run(modules,
-            "character", "npc", "hero.json", "--module", campaign, "--modules", repositoryModules,
+            "character", "definition", "hero.json", "--module", campaign, "--modules", repositoryModules,
             "--id", "guide", "--out", "tale/guide.json");
         Assert.True(code == TalesCli.Ok, output);
 
         ModuleSet set = ModuleLoader.Load(campaign, [repositoryModules]);
         Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(problem => problem.Message)));
         RuleSet rules = set.Rules!;
-        Definition npc = rules.Find(DefinitionTypes.Npc, "tale:guide", out _)
-            ?? throw new InvalidOperationException("NPC fixture missing");
-        Assert.Equal("placeholder-art:fighter_portrait", rules.Reference(npc, "$.character.portrait").QualifiedId);
+        Definition guide = rules.Find(DefinitionTypes.Character, "tale:guide", out _)
+            ?? throw new InvalidOperationException("Character fixture missing");
+        Assert.Equal("placeholder-art:fighter_portrait", rules.Reference(guide, "$.portrait").QualifiedId);
     }
 
     [Fact]
-    public void NpcSchemaDescribesPortraitAsAPictureSlot()
+    public void CharacterSchemaDescribesPortraitAsAPictureSlot()
     {
         using StringWriter output = new();
-        int code = TalesCli.Run(["schema", "npc", "--json"], output, Rules.RepositoryRoot);
+        int code = TalesCli.Run(["schema", "character", "--json"], output, Rules.RepositoryRoot);
 
         Assert.Equal(TalesCli.Ok, code);
         using JsonDocument schema = JsonDocument.Parse(output.ToString());
-        JsonElement character = schema.RootElement.GetProperty("fields").EnumerateArray()
-            .Single(field => field.GetProperty("name").GetString() == "character");
-        JsonElement portrait = character.GetProperty("fields").EnumerateArray()
+        JsonElement portrait = schema.RootElement.GetProperty("fields").EnumerateArray()
             .Single(field => field.GetProperty("name").GetString() == "portrait");
 
         Assert.Equal("reference to an asset for a picture slot (\"id\" or \"module:id\"; see `tales schema media`)", portrait.GetProperty("kind").GetString());
@@ -74,11 +72,11 @@ public sealed class NpcPortraitTests
         Assert.True(code == TalesCli.Ok, output);
 
         (code, output) = CampaignTests.Run(modules,
-            "character", "npc", "hero.json", "--module", campaign, "--modules", repositoryModules,
+            "character", "definition", "hero.json", "--module", campaign, "--modules", repositoryModules,
             "--id", "guide", "--out", "tale/guide.json");
         Assert.True(code == TalesCli.Ok, output);
 
-        modules.Write("tale/join.json", """{ "type": "event", "id": "join", "kind": "join", "npc": "guide", "next": "welcome" }""");
+        modules.Write("tale/join.json", """{ "type": "event", "id": "join", "kind": "join", "character": "guide", "next": "welcome" }""");
         modules.Write("tale/welcome.json", """{ "type": "event", "id": "welcome", "kind": "text", "text": "Welcome." }""");
         modules.Write("tale/campaign.json", """
             {

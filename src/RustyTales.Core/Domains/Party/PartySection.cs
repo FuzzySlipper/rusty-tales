@@ -12,11 +12,11 @@ namespace RustyTales.Core.Domains;
 /// <summary>Writes each character once and stores party memberships by character ID.</summary>
 public sealed class PartySection : StateSection<CampaignParty>
 {
-    private static readonly string[] Fields = ["party_id", "characters", "members", "absent_npcs", "roster", "stranded", "selected", "next_character_number", "used_character_ids"];
+    private static readonly string[] Fields = ["party_id", "characters", "members", "dismissed", "roster", "stranded", "selected", "next_character_number", "used_character_ids"];
 
     public override string Id => "party";
 
-    public override int Version => 6;
+    public override int Version => 7;
 
     public override CampaignParty Create() => new();
 
@@ -52,7 +52,7 @@ public sealed class PartySection : StateSection<CampaignParty>
 
         writer.WriteEndArray();
         WriteIds(writer, "members", state.Members);
-        WriteIds(writer, "absent_npcs", state.AbsentNpcs);
+        WriteIds(writer, "dismissed", state.Dismissed);
         WriteIds(writer, "roster", state.Roster);
         writer.WriteStartArray("stranded");
         foreach (StrandedCharacter entry in state.Stranded)
@@ -136,7 +136,7 @@ public sealed class PartySection : StateSection<CampaignParty>
 
         HashSet<string> memberships = new(StringComparer.Ordinal);
         ReadMembers(json, "members", party.Members, party, memberships, context);
-        ReadMembers(json, "absent_npcs", party.AbsentNpcs, party, memberships, context);
+        ReadMembers(json, "dismissed", party.Dismissed, party, memberships, context);
         ReadMembers(json, "roster", party.Roster, party, memberships, context);
         ReadStranded(json, party, rules, memberships, context);
 

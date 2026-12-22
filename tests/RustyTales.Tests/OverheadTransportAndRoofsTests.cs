@@ -75,20 +75,12 @@ public sealed class OverheadTransportAndRoofsTests
         scratch.Write("transport-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Avatar",
-                  "creation": "ov-rules:std",
-                  "levels": [{ "class": "ov-rules:avatar", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Avatar",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "ov-rules:std", "levels": [{ "class": "ov-rules:avatar", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "tileset",
@@ -333,20 +325,12 @@ public sealed class OverheadTransportAndRoofsTests
         scratch.Write("roof-camp/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Avatar",
-                  "creation": "ov-rules:std",
-                  "levels": [{ "class": "ov-rules:avatar", "gain": 20 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 20 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Avatar",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "ov-rules:std", "levels": [{ "class": "ov-rules:avatar", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "tileset",

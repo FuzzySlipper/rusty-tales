@@ -1,0 +1,84 @@
+[
+  {
+    "type": "character",
+    "id": "roland",
+    "name": "Roland",
+    "portrait": "wizardry-art:knight_portrait",
+    "look": { "sprite": "wizardry-art:adventurer_m", "choices": { "head": "braided" } },
+    "vitals": { "tracks": { "hp": { "current": 18, "max": 18 }, "mp": { "current": 0 } } },
+    "stats": { "might": 15, "mind": 10, "grit": 13, "agility": 12 },
+    "progression": {
+      "creation": "wizardry-rules:standard",
+      "levels": [ { "class": "wizardry-rules:knight", "gain": 18 } ],
+      "experience": 0,
+      "class_experience": { "wizardry-rules:knight": 0 }
+    },
+    "belongings": {
+      "balances": { "gold": 40 },
+      "equipment": ["wizardry-rules:broadsword", "wizardry-rules:scale_mail"],
+      "pack": ["wizardry-rules:kite_shield", "wizardry-rules:war_mace", "wizardry-rules:tonic", "wizardry-rules:tonic"]
+    }
+  },
+  {
+    "type": "character",
+    "id": "seraphina",
+    "name": "Seraphina",
+    "portrait": "wizardry-art:priest_portrait",
+    "look": { "sprite": "wizardry-art:adventurer_f", "choices": { "head": "raven" } },
+    "vitals": { "tracks": { "hp": { "current": 14, "max": 14 }, "mp": { "current": 8 } } },
+    "stats": { "might": 12, "mind": 15, "grit": 13, "agility": 10 },
+    "progression": {
+      "creation": "wizardry-rules:standard",
+      "levels": [ { "class": "wizardry-rules:priest", "gain": 14 } ],
+      "experience": 0,
+      "class_experience": { "wizardry-rules:priest": 0 }
+    },
+    "belongings": {
+      "balances": { "gold": 30 },
+      "equipment": ["wizardry-rules:war_mace", "wizardry-rules:lantern_vestments"],
+      "pack": ["wizardry-rules:tonic"]
+    },
+    "spells": { "known": ["wizardry-rules:mend", "wizardry-rules:smite"] }
+  },
+  {
+    "type": "character",
+    "id": "malakor",
+    "name": "Malakor",
+    "portrait": "wizardry-art:mage_portrait",
+    "look": { "sprite": "wizardry-art:adventurer_m", "choices": { "head": "elder" } },
+    "vitals": { "tracks": { "hp": { "current": 11, "max": 11 }, "mp": { "current": 8 } } },
+    "stats": { "might": 10, "mind": 15, "grit": 12, "agility": 13 },
+    "progression": {
+      "creation": "wizardry-rules:standard",
+      "levels": [ { "class": "wizardry-rules:mage", "gain": 11 } ],
+      "experience": 0,
+      "class_experience": { "wizardry-rules:mage": 0 }
+    },
+    "belongings": {
+      "balances": { "gold": 25 },
+      "equipment": ["wizardry-rules:oak_staff", "wizardry-rules:starwoven_robe"],
+      "pack": ["wizardry-rules:tonic"]
+    },
+    "spells": { "known": ["wizardry-rules:firebolt"] }
+  },
+  {
+    "type": "character",
+    "id": "corvus",
+    "name": "Corvus",
+    "portrait": "wizardry-art:rogue_portrait",
+    "look": { "sprite": "wizardry-art:adventurer_m", "choices": { "head": "redhair" } },
+    "vitals": { "tracks": { "hp": { "current": 13, "max": 13 }, "mp": { "current": 0 } } },
+    "stats": { "might": 13, "mind": 10, "grit": 12, "agility": 15 },
+    "progression": {
+      "creation": "wizardry-rules:standard",
+      "levels": [ { "class": "wizardry-rules:rogue", "gain": 13 } ],
+      "experience": 0,
+      "class_experience": { "wizardry-rules:rogue": 0 }
+    },
+    "belongings": {
+      "balances": { "gold": 35 },
+      "equipment": ["wizardry-rules:iron_dagger", "wizardry-rules:studded_jerkin"],
+      "pack": ["wizardry-rules:tonic", null, "wizardry-rules:iron_dagger"]
+    }
+  }
+]

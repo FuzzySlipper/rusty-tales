@@ -277,7 +277,7 @@ public sealed class ItemInstanceTests
             """);
         modules.Write("tale/fight.json", """
             [
-              { "type": "encounter", "id": "slime_pack", "name": "Slime", "monsters": [{ "monster": "rules:slime", "count": "1" }] },
+              { "type": "encounter", "id": "slime_pack", "name": "Slime", "members": [{ "character": "rules:slime", "count": "1" }] },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "slime_pack", "combat": "rules:standard" }
             ]
             """);
@@ -427,9 +427,9 @@ public sealed class ItemInstanceTests
             """);
         modules.Write("tale/fight.json", """
             [
-              { "type": "encounter", "id": "ogre_pack", "name": "Ogre", "monsters": [{ "monster": "classic:ogre", "count": "1" }] },
+              { "type": "encounter", "id": "ogre_pack", "name": "Ogre", "members": [{ "character": "classic:ogre", "count": "1" }] },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "ogre_pack", "combat": "classic:standard",
-                "party_start": [3, 2], "monsters_start": [6, 2] }
+                "party_start": [3, 2], "enemies_start": [6, 2] }
             ]
             """);
 
@@ -667,11 +667,12 @@ public sealed class ItemInstanceTests
                 "combat_use": { "spell": "rules:spark" }
               },
               {
-                "type": "monster", "id": "troll", "name": "Troll", "xp": 50,
-                "tracks": { "rules:hp": "60" }, "stats": { "mind": 3 },
-                "actions": [{ "action": "rules:strike", "damage": "1" }]
+                "type": "character", "id": "troll", "name": "Troll",
+                "vitals": { "tracks": { "hp": "60" } },
+                "stats": { "mind": 3 },
+                "combat": { "xp": 50, "actions": [{ "action": "rules:strike", "damage": "1" }] }
               },
-              { "type": "encounter", "id": "troll_pack", "name": "Troll", "monsters": [{ "monster": "troll", "count": "1" }] },
+              { "type": "encounter", "id": "troll_pack", "name": "Troll", "members": [{ "character": "troll", "count": "1" }] },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "troll_pack", "combat": "rules:standard" }
             ]
             """);
@@ -819,11 +820,12 @@ public sealed class ItemInstanceTests
                 "combat_use": { "action": { "action": "arc_bolt", "damage": "8" } }
               },
               {
-                "type": "monster", "id": "ogre", "name": "Ogre", "xp": 30,
-                "tracks": { "rules:hp": "30" }, "stats": { "mind": 3 },
-                "actions": [{ "action": "rules:strike", "damage": "1" }]
+                "type": "character", "id": "ogre", "name": "Ogre",
+                "vitals": { "tracks": { "hp": "30" } },
+                "stats": { "mind": 3 },
+                "combat": { "xp": 30, "actions": [{ "action": "rules:strike", "damage": "1" }] }
               },
-              { "type": "encounter", "id": "ogre_pair", "name": "Ogres", "monsters": [{ "monster": "ogre", "count": "2" }] },
+              { "type": "encounter", "id": "ogre_pair", "name": "Ogres", "members": [{ "character": "ogre", "count": "2" }] },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "ogre_pair", "combat": "rules:standard" }
             ]
             """);
@@ -970,9 +972,10 @@ public sealed class ItemInstanceTests
                 "levels": [{ "xp": 0, "hp": "20" }],
                 "actions": [{ "action": "strike", "damage": "1" }] },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["mind"], "attribute_roll": "3d6", "assignment": "in-order" },
-              { "type": "monster", "id": "slime", "name": "Slime", "xp": 10, "tracks": { "hp": "18" },
+              { "type": "character", "id": "slime", "name": "Slime",
+                "vitals": { "tracks": { "hp": "18" } },
                 "stats": { "mind": 5 },
-                "actions": [{ "action": "strike", "damage": "1" }] },
+                "combat": { "xp": 10, "actions": [{ "action": "strike", "damage": "1" }] } },
               { "type": "combat", "id": "standard", "name": "Standard", "track": "hp", "defeated": "self.hp <= 0",
                 "initiative": "self.mind", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] }

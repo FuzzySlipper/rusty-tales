@@ -100,8 +100,8 @@ public sealed class CampaignState
 
     public CharacterList Party => Characters.Members;
 
-    /// <summary>NPCs currently outside the party; the same character moves between these two lists.</summary>
-    public CharacterList AbsentNpcs => Characters.AbsentNpcs;
+    /// <summary>characters currently outside the party; the same character moves between these two lists.</summary>
+    public CharacterList Dismissed => Characters.Dismissed;
 
     /// <summary>Reserve adventurers waiting at the campaign's town tavern, available to add or swap into the active party.</summary>
     public CharacterList Roster => Characters.Roster;

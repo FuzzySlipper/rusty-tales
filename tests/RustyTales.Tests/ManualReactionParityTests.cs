@@ -125,8 +125,10 @@ public sealed class ManualReactionParityTests
               "always": [ { "op": "move", "distance": "self.movement", "toward": "away", "beyond": "4" }, { "op": "damage", "amount": "1", "to": "self" } ] }
             """);
         modules.Write("rules/mover.json", """
-            { "type": "monster", "id": "mover", "name": "Mover", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "15", "movement": "3" }, "actions": [ { "action": "withdraw" } ], "xp": 0 }
+            { "type": "character", "id": "mover", "name": "Mover",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "15", "movement": "3" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "actions": [ { "action": "withdraw" } ] } }
             """);
         modules.Write("rules/answer.json", """
             { "type": "action", "id": "answer", "name": "Answer", "cost": { "reaction": 0 }, "target": "enemy", "always": [ { "op": "damage", "amount": "1" } ] }
@@ -135,7 +137,7 @@ public sealed class ManualReactionParityTests
             { "type": "reaction", "id": "answer_reaction", "name": "Answer", "trigger": "leaves_reach", "cost": { "reaction": 1 }, "use": { "action": "answer" } }
             """);
         modules.Write("rules/ledge.json", """
-            { "type": "encounter", "id": "ledge", "name": "Ledge", "monsters": [ { "monster": "guard", "count": "1" } ],
+            { "type": "encounter", "id": "ledge", "name": "Ledge", "members": [ { "character": "guard", "count": "1" } ],
               "triggers": [ { "at": [3, 0], "text": "The first stone clicks." }, { "at": [3, 1], "text": "The first stone clicks." }, { "at": [2, 0], "text": "The second stone clicks." }, { "at": [2, 1], "text": "The second stone clicks." } ] }
             """);
         RuleSet rules = Rules.LoadValid(root);
@@ -166,8 +168,14 @@ public sealed class ManualReactionParityTests
               "always": [ { "op": "move", "distance": "self.movement" }, { "op": "damage", "amount": "1" } ] }
             """);
         modules.Write("rules/runner.json", """
-            { "type": "monster", "id": "runner", "name": "Runner", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "5", "movement": "4" }, "actions": [ { "action": "charge" } ], "reactions": [ "answer_reaction" ], "xp": 0 }
+            { "type": "character", "id": "runner", "name": "Runner",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "5", "movement": "4" },
+              "combat": {
+                "acts_as": { "class": "warrior", "level": 1 },
+                "actions": [ { "action": "charge" } ],
+                "reactions": [ "answer_reaction" ]
+              } }
             """);
         modules.Write("rules/answer.json", """
             { "type": "action", "id": "answer", "name": "Answer", "cost": { "reaction": 0 }, "target": "self", "always": [ { "op": "reduce_damage", "amount": "1", "to": "self" } ] }
@@ -366,7 +374,7 @@ public sealed class ManualReactionParityTests
 
     private static Combatant Fighter(RuleSet rules, Evaluator evaluator, string id, int index)
     {
-        Definition monster = rules.Find(DefinitionTypes.Monster, id, out _)!;
+        Definition monster = rules.Find(DefinitionTypes.Character, id, out _)!;
         return Combatant.FromDefinition(rules, monster, $"{monster.Name} {index + 1}", evaluator);
     }
 
@@ -395,16 +403,22 @@ public sealed class ManualReactionParityTests
             { "type": "action", "id": "strike", "name": "Strike", "cost": { "turn": 1 }, "target": "enemy", {{strike}} }
             """);
         modules.Write("rules/attacker.json", $$"""
-            { "type": "monster", "id": "attacker", "name": "Attacker", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "30" }, "stats": { "str": "15" }, "actions": [ { "action": "strike" } ]{{attackerExtra}}, "xp": 0 }
+            { "type": "character", "id": "attacker", "name": "Attacker",
+              "vitals": { "tracks": { "hit_points": "30" } },
+              "stats": { "str": "15" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "actions": [ { "action": "strike" } ]{{attackerExtra}} } }
             """);
         modules.Write("rules/bystander.json", """
-            { "type": "monster", "id": "bystander", "name": "Bystander", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "5" }, "actions": [], "xp": 0 }
+            { "type": "character", "id": "bystander", "name": "Bystander",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "5" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 } } }
             """);
         modules.Write("rules/guard.json", """
-            { "type": "monster", "id": "guard", "name": "Guard", "class": "warrior", "level": 1,
-              "tracks": { "hit_points": "20" }, "stats": { "str": "5" }, "actions": [], "reactions": [ "answer_reaction" ], "xp": 0 }
+            { "type": "character", "id": "guard", "name": "Guard",
+              "vitals": { "tracks": { "hit_points": "20" } },
+              "stats": { "str": "5" },
+              "combat": { "acts_as": { "class": "warrior", "level": 1 }, "reactions": [ "answer_reaction" ] } }
             """);
         return root;
     }

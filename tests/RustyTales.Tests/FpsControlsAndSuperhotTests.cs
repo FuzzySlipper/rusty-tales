@@ -241,19 +241,17 @@ public sealed class FpsControlsAndSuperhotTests
         scratch.Write("grid-sh/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "warden",
-                "character": {
-                  "name": "Warden",
+                "name": "Warden",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "grid-sh-rules:std",
                   "levels": [{ "class": "grid-sh-rules:warden_class", "gain": 10 }],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } },
-                  "balances": { "gold": 0 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 0 } }
               },
               {
                 "type": "campaign",
@@ -396,20 +394,17 @@ public sealed class FpsControlsAndSuperhotTests
         scratch.Write("fps-sh/campaign.json", """
             [
               {
-                "type": "npc",
+                "type": "character",
                 "id": "marine1",
-                "character": {
-                  "name": "Marine",
+                "name": "Marine",
+                "vitals": { "tracks": { "hp": { "current": 100, "max": 100 } } },
+                "stats": { "aim": 10 },
+                "progression": {
                   "creation": "fps-sh-rules:standard",
                   "levels": [{ "class": "fps-sh-rules:marine", "gain": 100 }],
-                  "experience": 0,
-                  "attributes": { "aim": 10 },
-                  "tracks": { "hp": { "current": 100, "max": 100 } },
-                  "balances": { "gold": 0 },
-                  "equipment": ["fps-sh-rules:pistol"],
-                  "pack": ["fps-sh-rules:shotgun"],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gold": 0 }, "equipment": ["fps-sh-rules:pistol"], "pack": ["fps-sh-rules:shotgun"] }
               },
               {
                 "type": "timed_action",

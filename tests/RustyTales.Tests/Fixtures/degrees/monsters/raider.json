@@ -1,10 +1,11 @@
 {
-  "type": "monster",
+  "type": "character",
   "id": "raider",
   "name": "Raider",
-  "level": 1,
-  "tracks": {
-    "hit_points": "18"
+  "vitals": {
+    "tracks": {
+      "hit_points": "18"
+    }
   },
   "stats": {
     "ac": "15",
@@ -13,15 +14,18 @@
     "reflex": "5",
     "insight_mod": "1"
   },
-  "xp": 40,
-  "actions": [
-    {
-      "action": "strike",
-      "name": "Spear",
-      "damage": "1d6"
-    }
-  ],
-  "reactions": [
-    "avenge"
-  ]
+  "combat": {
+    "acts_as": { "level": 1 },
+    "xp": 40,
+    "actions": [
+      {
+        "action": "strike",
+        "name": "Spear",
+        "damage": "1d6"
+      }
+    ],
+    "reactions": [
+      "avenge"
+    ]
+  }
 }

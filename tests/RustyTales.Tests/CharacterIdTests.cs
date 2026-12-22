@@ -145,7 +145,7 @@ public sealed class CharacterIdTests
         Assert.Empty(result.Character.Levels);
     }
 
-    private const string Wolf = """{ "name": "Grey", "attributes": { "str": 9 }, "tracks": { "hp": { "current": 5, "max": 5 } } }""";
+    private const string Wolf = """ "name": "Grey", "vitals": { "tracks": { "hp": { "current": 5, "max": 5 } } }, "stats": { "str": 9 } """;
 
     private static Character? Read(ModuleSet set, JsonObject json, out List<ModuleDiagnostic> problems)
     {
@@ -185,8 +185,8 @@ public sealed class CharacterIdTests
         scratch.Write("camp/camp.json", $$"""
             [
               { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } },
-              { "type": "npc", "id": "hero", "character": { "name": "Hero", "race": "rules:folk", "attributes": { "str": 12 }, "levels": [{ "class": "rules:fighter", "gain": 4 }], "tracks": { "hp": { "current": 4, "max": 4 } } } },
-              { "type": "npc", "id": "wolf", "character": {{wolf}} },
+              { "type": "character", "id": "hero", "name": "Hero", "race": "rules:folk", "vitals": { "tracks": { "hp": { "current": 4, "max": 4 } } }, "stats": { "str": 12 }, "progression": { "levels": [{ "class": "rules:fighter", "gain": 4 }] } },
+              { "type": "character", "id": "wolf", {{wolf}} },
               { "type": "campaign", "id": "main", "name": "Main", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero", "wolf"] }
             ]
             """);

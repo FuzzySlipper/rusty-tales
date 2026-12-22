@@ -75,7 +75,7 @@ internal sealed class ShopStockRow
 /// <summary>
 /// Transient per-interaction merchant state (cash, markup, sell rate, greeting, dynamic stock,
 /// and arbitrary scalar session data). Exists only while the shop is open, saved with it, and is
-/// never written back into NPC records.
+/// never written back into character records.
 /// </summary>
 internal sealed class ShopSession
 {

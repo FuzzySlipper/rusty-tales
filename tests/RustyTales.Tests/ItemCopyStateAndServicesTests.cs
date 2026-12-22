@@ -429,12 +429,11 @@ public sealed class ItemCopyStateAndServicesTests
                 }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "dummy",
                 "name": "Training Dummy",
-                "xp": 10,
-                "tracks": { "hp": "100" },
-                "actions": [ { "action": "wait" } ]
+                "vitals": { "tracks": { "hp": "100" } },
+                "combat": { "xp": 10, "actions": [ { "action": "wait" } ] }
               },
               {
                 "type": "combat",
@@ -491,7 +490,7 @@ public sealed class ItemCopyStateAndServicesTests
                 "type": "encounter",
                 "id": "drill",
                 "name": "Drill",
-                "monsters": [ { "monster": "reg-rules:dummy", "count": 1 } ]
+                "members": [ { "character": "reg-rules:dummy", "count": 1 } ]
               },
               {
                 "type": "event",
@@ -529,23 +528,19 @@ public sealed class ItemCopyStateAndServicesTests
                 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "control": "manual",
-                "character": {
-                  "id": "hero",
-                  "name": "Hero",
-                  "race": "reg-rules:human",
+                "name": "Hero",
+                "race": "reg-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 50 } }, "pools": { "mana": { "current": 6, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "reg-rules:standard",
                   "levels": [ { "class": "reg-rules:fighter", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 50 } },
-                  "pools": { "mana": { "current": 6, "max": 10 } },
-                  "balances": { "gp": 50 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 50 } },
+                "combat": { "control": "manual" }
               },
               {
                 "type": "campaign",
@@ -795,12 +790,11 @@ public sealed class ItemCopyStateAndServicesTests
                 "combat_use": { "action": { "action": "tool_act" } }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "dummy",
                 "name": "Dummy",
-                "xp": 10,
-                "tracks": { "hp": "100" },
-                "actions": [ { "action": "wait" } ]
+                "vitals": { "tracks": { "hp": "100" } },
+                "combat": { "xp": 10, "actions": [ { "action": "wait" } ] }
               },
               {
                 "type": "combat",
@@ -862,7 +856,7 @@ public sealed class ItemCopyStateAndServicesTests
                 "type": "encounter",
                 "id": "pair",
                 "name": "Pair",
-                "monsters": [ { "monster": "r3-rules:dummy", "count": 2 } ]
+                "members": [ { "character": "r3-rules:dummy", "count": 2 } ]
               },
               {
                 "type": "event",
@@ -872,42 +866,36 @@ public sealed class ItemCopyStateAndServicesTests
                 "combat": "r3-rules:standard"
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "alice",
-                "control": "manual",
-                "character": {
-                  "id": "alice",
-                  "name": "Alice",
-                  "race": "r3-rules:human",
+                "name": "Alice",
+                "race": "r3-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 40, "max": 50 }, "mana": { "current": 2, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "r3-rules:standard",
                   "levels": [ { "class": "r3-rules:cleric", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 40, "max": 50 }, "mana": { "current": 2, "max": 10 } },
-                  "spells": ["r3-rules:mana_bolt"],
-                  "balances": { "gp": 50 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 50 } },
+                "spells": { "known": ["r3-rules:mana_bolt"] },
+                "combat": { "control": "manual" }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "bob",
-                "control": "manual",
-                "character": {
-                  "id": "bob",
-                  "name": "Bob",
-                  "race": "r3-rules:human",
+                "name": "Bob",
+                "race": "r3-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 50 }, "mana": { "current": 2, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "r3-rules:standard",
                   "levels": [ { "class": "r3-rules:cleric", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 20, "max": 50 }, "mana": { "current": 2, "max": 10 } },
-                  "spells": ["r3-rules:mana_bolt"],
-                  "balances": { "gp": 50 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 50 } },
+                "spells": { "known": ["r3-rules:mana_bolt"] },
+                "combat": { "control": "manual" }
               },
               {
                 "type": "campaign",
@@ -1255,12 +1243,11 @@ public sealed class ItemCopyStateAndServicesTests
                 }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "dummy",
                 "name": "Training Dummy",
-                "xp": 10,
-                "tracks": { "hp": "100" },
-                "actions": [ { "action": "wait" } ]
+                "vitals": { "tracks": { "hp": "100" } },
+                "combat": { "xp": 10, "actions": [ { "action": "wait" } ] }
               },
               {
                 "type": "combat",
@@ -1322,7 +1309,7 @@ public sealed class ItemCopyStateAndServicesTests
                 "type": "encounter",
                 "id": "drill",
                 "name": "Drill",
-                "monsters": [ { "monster": "itm-rules:dummy", "count": 1 } ]
+                "members": [ { "character": "itm-rules:dummy", "count": 1 } ]
               },
               {
                 "type": "event",
@@ -1332,22 +1319,19 @@ public sealed class ItemCopyStateAndServicesTests
                 "combat": "itm-rules:standard"
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "rowan",
-                "control": "manual",
-                "character": {
-                  "id": "rowan",
-                  "name": "Rowan",
-                  "race": "itm-rules:human",
+                "name": "Rowan",
+                "race": "itm-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 15, "max": 50 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "itm-rules:standard",
                   "levels": [ { "class": "itm-rules:explorer", "gain": 50 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 15, "max": 50 } },
-                  "balances": { "gp": 50 },
-                  "equipment": [],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 50 } },
+                "combat": { "control": "manual" }
               },
               {
                 "type": "campaign",
@@ -1489,12 +1473,11 @@ public sealed class ItemCopyStateAndServicesTests
                 }
               },
               {
-                "type": "monster",
+                "type": "character",
                 "id": "slime",
                 "name": "Slime",
-                "xp": 5,
-                "tracks": { "hp": "50" },
-                "actions": [ { "action": "wait" } ]
+                "vitals": { "tracks": { "hp": "50" } },
+                "combat": { "xp": 5, "actions": [ { "action": "wait" } ] }
               },
               {
                 "type": "combat",
@@ -1533,25 +1516,22 @@ public sealed class ItemCopyStateAndServicesTests
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
             [
               { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
-              { "type": "encounter", "id": "slime_fight", "name": "Slime Fight", "monsters": [ { "monster": "dv-rules:slime", "count": 1 } ] },
+              { "type": "encounter", "id": "slime_fight", "name": "Slime Fight", "members": [ { "character": "dv-rules:slime", "count": 1 } ] },
               { "type": "event", "id": "start_slime", "kind": "combat", "encounter": "slime_fight", "combat": "dv-rules:standard" },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "rookie",
-                "control": "manual",
-                "character": {
-                  "id": "rookie",
-                  "name": "Rookie",
-                  "race": "dv-rules:human",
+                "name": "Rookie",
+                "race": "dv-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 40 }, "mana": { "current": 10, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": {
                   "creation": "dv-rules:standard",
                   "levels": [ { "class": "dv-rules:novice", "gain": 40 } ],
-                  "experience": 0,
-                  "attributes": { "str": 10 },
-                  "tracks": { "hp": { "current": 10, "max": 40 }, "mana": { "current": 10, "max": 20 } },
-                  "balances": { "gp": 10 },
-                  "equipment": [ { "item": "dv-rules:high_wand" } ],
-                  "conditions": []
-                }
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 }, "equipment": [ { "item": "dv-rules:high_wand" } ] },
+                "combat": { "control": "manual" }
               },
               { "type": "campaign", "id": "main", "name": "DV Camp", "start": { "area": "yard", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["rookie"] }
             ]
@@ -1647,7 +1627,7 @@ public sealed class ItemCopyStateAndServicesTests
                 "type": "item", "id": "auto_wand", "name": "Auto Wand", "kind": "tool", "cost": 30, "currency": "gp", "weight": 1, "charges": 3,
                 "device_spell": { "spell": "capped_bolt", "ignore_known": true, "ignore_costs": false, "contexts": ["combat"] }
               },
-              { "type": "monster", "id": "imp", "name": "Imp", "xp": 5, "tracks": { "hp": "40" }, "actions": [ { "action": "wait" } ] },
+              { "type": "character", "id": "imp", "name": "Imp", "vitals": { "tracks": { "hp": "40" } }, "combat": { "xp": 5, "actions": [ { "action": "wait" } ] } },
               {
                 "type": "combat", "id": "standard", "name": "Standard",
                 "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
@@ -1668,19 +1648,44 @@ public sealed class ItemCopyStateAndServicesTests
               { "type": "variable", "id": "zero_cap_hook_fired", "value_type": "boolean", "initial": "false" },
               { "type": "variable", "id": "kept_live_charges", "value_type": "number", "initial": "-1" },
               { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
-              { "type": "encounter", "id": "two_imps", "name": "Two Imps", "monsters": [ { "monster": "dp-rules:imp", "count": 2 } ] },
+              { "type": "encounter", "id": "two_imps", "name": "Two Imps", "members": [ { "character": "dp-rules:imp", "count": 2 } ] },
               { "type": "event", "id": "start_imps", "kind": "combat", "encounter": "two_imps", "combat": "dp-rules:standard" },
               {
-                "type": "npc", "id": "zero_mage", "control": "manual",
-                "character": { "id": "zero_mage", "name": "Zero Mage", "race": "dp-rules:human", "creation": "dp-rules:standard", "levels": [ { "class": "dp-rules:spontaneous", "gain": 50 } ], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 50, "max": 50 }, "mana": { "current": 1, "max": 10 } }, "balances": { "gp": 10 }, "equipment": [ { "item": "dp-rules:kept_wand" } ], "conditions": [] }
+                "type": "character", "id": "zero_mage", "name": "Zero Mage", "race": "dp-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 }, "mana": { "current": 1, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": {
+                  "creation": "dp-rules:standard",
+                  "levels": [ { "class": "dp-rules:spontaneous", "gain": 50 } ],
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 }, "equipment": [ { "item": "dp-rules:kept_wand" } ] },
+                "combat": { "control": "manual" }
               },
               {
-                "type": "npc", "id": "prep_mage", "control": "manual",
-                "character": { "id": "prep_mage", "name": "Prep Mage", "race": "dp-rules:human", "creation": "dp-rules:standard", "levels": [ { "class": "dp-rules:vancian", "gain": 50 } ], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 50, "max": 50 }, "mana": { "current": 5, "max": 10 } }, "balances": { "gp": 10 }, "equipment": [ { "item": "dp-rules:vancian_wand" } ], "spells": ["dp-rules:capped_bolt"], "prepared": ["dp-rules:capped_bolt"], "conditions": [] }
+                "type": "character", "id": "prep_mage", "name": "Prep Mage", "race": "dp-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 }, "mana": { "current": 5, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": {
+                  "creation": "dp-rules:standard",
+                  "levels": [ { "class": "dp-rules:vancian", "gain": 50 } ],
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 }, "equipment": [ { "item": "dp-rules:vancian_wand" } ] },
+                "spells": { "known": ["dp-rules:capped_bolt"], "prepared": ["dp-rules:capped_bolt"] },
+                "combat": { "control": "manual" }
               },
               {
-                "type": "npc", "id": "auto_mage", "control": "automatic",
-                "character": { "id": "auto_mage", "name": "Auto Mage", "race": "dp-rules:human", "creation": "dp-rules:standard", "levels": [ { "class": "dp-rules:spontaneous", "gain": 50 } ], "experience": 0, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 50, "max": 50 }, "mana": { "current": 2, "max": 10 } }, "balances": { "gp": 10 }, "equipment": [ { "item": "dp-rules:auto_wand" } ], "conditions": [] }
+                "type": "character", "id": "auto_mage", "name": "Auto Mage", "race": "dp-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 50, "max": 50 }, "mana": { "current": 2, "max": 10 } } },
+                "stats": { "str": 10 },
+                "progression": {
+                  "creation": "dp-rules:standard",
+                  "levels": [ { "class": "dp-rules:spontaneous", "gain": 50 } ],
+                  "experience": 0
+                },
+                "belongings": { "balances": { "gp": 10 }, "equipment": [ { "item": "dp-rules:auto_wand" } ] },
+                "combat": { "control": "automatic" }
               },
               { "type": "campaign", "id": "main", "name": "DP Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["zero_mage", "prep_mage", "auto_mage"] }
             ]

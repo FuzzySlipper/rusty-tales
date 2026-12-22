@@ -224,7 +224,7 @@ public sealed class Upkeep(CampaignRunner runner)
             ExpireCharacterConditions(State.Party[index], index + 1, facts);
         }
 
-        foreach (Character character in State.AbsentNpcs)
+        foreach (Character character in State.Dismissed)
         {
             ExpireCharacterConditions(character, null, facts);
         }
@@ -233,7 +233,7 @@ public sealed class Upkeep(CampaignRunner runner)
     internal ClockDeadline? NextDayDeadline()
     {
         long? earliest = null;
-        foreach (Character character in State.Party.Concat(State.AbsentNpcs))
+        foreach (Character character in State.Party.Concat(State.Dismissed))
         {
             foreach (Conditions.ActiveCondition condition in character.ActiveConditions.Entries)
             {

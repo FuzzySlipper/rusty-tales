@@ -2,9 +2,9 @@
   "type": "encounter",
   "id": "guards",
   "name": "Guard post",
-  "monsters": [
+  "members": [
     {
-      "monster": "guard",
+      "character": "guard",
       "count": "2"
     }
   ]

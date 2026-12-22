@@ -103,20 +103,12 @@ public sealed class RuntimeTileMutationTests
                 }
               },
               {
-                "type": "npc",
+                "type": "character",
                 "id": "hero",
-                "character": {
-                  "name": "Stranger",
-                  "creation": "tm-rules:std",
-                  "levels": [{ "class": "tm-rules:avatar", "gain": 40 }],
-                  "experience": 0,
-                  "attributes": { "str": 14 },
-                  "tracks": { "hp": { "current": 40, "max": 40 } },
-                  "balances": {},
-                  "equipment": [],
-                  "pack": [],
-                  "conditions": []
-                }
+                "name": "Stranger",
+                "vitals": { "tracks": { "hp": { "current": 40, "max": 40 } } },
+                "stats": { "str": 14 },
+                "progression": { "creation": "tm-rules:std", "levels": [{ "class": "tm-rules:avatar", "gain": 40 }], "experience": 0 }
               },
               {
                 "type": "event",

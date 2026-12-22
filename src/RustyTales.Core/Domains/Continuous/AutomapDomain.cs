@@ -280,7 +280,7 @@ public sealed class AutomapDomain : ITalesDomain
         [
             new("id", new TextKind(), true, "Unique landmark ID within this area."),
             new("name", new TextKind(), true, "Player-facing landmark label."),
-            new("kind", new TextKind(), false, "Landmark category (door, building, shrine, fountain, portal, npc, chest, etc.)."),
+            new("kind", new TextKind(), false, "Landmark category (door, building, shrine, fountain, portal, character, chest, etc.)."),
             new("pos", new ListKind(new NumberKind()), true, "World position [x, y] or [x, y, z]."),
             new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional boolean guard."),
             new("always_visible", new BooleanKind(), false, "If true, shown on the automap even before its cell is explored."),
@@ -639,7 +639,7 @@ public sealed class AutomapDomain : ITalesDomain
             {
                 "door" => '+',
                 "chest" or "container" => '$',
-                "npc" => 'N',
+                "character" => 'N',
                 _ => '!',
             };
         }

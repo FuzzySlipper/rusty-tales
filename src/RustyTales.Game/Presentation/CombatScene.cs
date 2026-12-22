@@ -323,7 +323,7 @@ public sealed class CombatScene : IDisposable
         double fov = 34;
         double tanY = Math.Tan(fov * Math.PI / 360);
         double tanX = tanY * Math.Max(0.4, aspect);
-        // Frame both opposing columns tightly so heroes and monsters read large and clear.
+        // Frame both opposing columns tightly so heroes and characters read large and clear.
         double halfWidth = Math.Max(1.85, width * 0.36);
         double distForWidth = halfWidth / (0.90 * tanX);
         double distForHeight = 0.72 / (0.88 * tanY);
@@ -381,7 +381,7 @@ public sealed class CombatScene : IDisposable
         RuleSet? rules = null,
         ModuleSet? set = null)
     {
-        string rosterSignature = string.Join(",", observation.Combatants.Select(member => $"{member.Id}:{(member.Identified ? 1 : 0)}:{member.Row}:{member.Side}:{member.MonsterId ?? ""}"));
+        string rosterSignature = string.Join(",", observation.Combatants.Select(member => $"{member.Id}:{(member.Identified ? 1 : 0)}:{member.Row}:{member.Side}:{member.DefinitionId ?? ""}"));
         string openedSignature = string.Join(",", observation.OpenedCells.OrderBy(c => c.X).ThenBy(c => c.Y).Select(c => $"{c.X}:{c.Y}"));
         string sceneKey = $"{fightKey}@{presentation}#{rosterSignature}@{openedSignature}";
         if (sceneKey != _fightKey)
