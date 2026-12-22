@@ -404,6 +404,7 @@ public static partial class DefinitionTypes
             new("exposed_contents", new BooleanKind(), false, "If true, external stimuli delivered directly to this container object also propagate to its contents (subject to sealed/transmits/blocks_stimuli and systemic.transmit; default false)."),
         ]), false, "Optional container capacity turning this object into a persistent item container."),
         new("items", new ListKind(new ReferenceKind("item")), false, "Optional initial item definitions stored inside this container object."),
+        new("balances", new MapKind(new SharedIdKind("currency"), new NumberKind()), false, "Money in it at the start, by currency, for example { \"gold\": 40 }. A character's service can keep its till here, and give_currency, take_currency and balance_at() reach it."),
         new("trap", new ObjectKind(
         [
             new("damage", new TextKind(), false, "Damage expression rolled when the trap springs (default \"1d6\")."),
@@ -973,7 +974,7 @@ public static partial class DefinitionTypes
             ]), false, "Step-based wandering encounter policy checked after movement when no cell event interrupted."),
             new("step_events", StepEventsFieldKind, false, "Optional periodic exploration step events (for example area-specific upkeep, torch countdowns, or hazards) run every N steps while in this area."),
             new("triggers", AreaTriggersFieldKind, false, "Optional puzzle-room floor triggers (pressure plates, weighted plates, keyhole sockets, switches) that open doors/secret walls, set variables, or run events."),
-            new("objects", AreaObjectsFieldKind, false, "Optional interactive adventure objects at map cells, driven by declarative verb-noun rules (`look at <obj>`, `climb <obj>`, `throw <item> at <obj>`, `use <item> on <obj>`, `give <item> to <obj>`, `cast <spell> at <obj>`). Schedules remain actor-only (`area.actors[].schedule`); objects appear/disappear via `when` guards or move through events (model scheduled vehicles/characters as `area.actors[]`)."),
+            new("objects", AreaObjectsFieldKind, false, "Optional interactive adventure objects at map cells, driven by declarative verb-noun rules (`look at <obj>`, `climb <obj>`, `throw <item> at <obj>`, `use <item> on <obj>`, `give <item> to <obj>`, `cast <spell> at <obj>`). Only characters have schedules; objects appear and disappear with `when` or move through events, so write a vehicle that keeps a schedule as one of the area's characters."),
             new("floor_items", AreaFloorItemsFieldKind, false, "Optional initial item stacks resting on dungeon floor cells (can be picked up, dropped, or thrown onto weighted pressure plates)."),
             new("cells", new ListKind(new ObjectKind(
             [

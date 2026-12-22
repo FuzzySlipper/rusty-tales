@@ -664,6 +664,7 @@ public static class OperationTypes
             new("currency", new ReferenceKind("currency"), true, "The currency definition to grant."),
             new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Amount to grant (>= 0)."),
             To,
+            new("place", new TextKind(), false, "Give it to someone outside the party or put it in an object instead: \"character:<id>\" or \"object:<area>@<id>\"."),
         ],
         """{ "op": "give_currency", "currency": "rules:gold", "amount": "250" }""");
 
@@ -673,6 +674,7 @@ public static class OperationTypes
         [
             new("currency", new ReferenceKind("currency"), true, "The currency definition to spend."),
             new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Amount to deduct (>= 0)."),
+            new("place", new TextKind(), false, "Take it from someone outside the party or from an object instead: \"character:<id>\" or \"object:<area>@<id>\"."),
         ],
         """{ "op": "take_currency", "currency": "rules:gold", "amount": "50" }""");
 
@@ -861,6 +863,18 @@ public static class OperationTypes
         ],
         """{ "op": "set_behavior", "character": "wild.cave.cocoon", "state": "adult" }""");
 
+    public static DefinitionType SetService { get; } = new(
+        "set_service",
+        "Turns one of a character's services on or off, or changes where a shop keeps its goods and money. Its definition's services say what it can offer; nobody else's change.",
+        [
+            new("character", new TextKind(), true, "The character's ID."),
+            new("service", new TextKind(), true, "\"talk\", or the ID of one of its services.offers."),
+            new("on", new BooleanKind(), false, "Whether it offers the service from now on."),
+            new("stock", new TextKind(), false, "Where the shop's goods are kept from now on. " + Domains.Goods.Forms),
+            new("till", new TextKind(), false, "Where the shop's money is kept from now on, in the same forms."),
+        ],
+        """{ "op": "set_service", "character": "camp.forge.apprentice", "service": "trade", "on": true, "stock": "object:forge@counter" }""");
+
     public static DefinitionType SetCharacterTag { get; } = new(
         "set_character_tag",
         "Adds or removes a tag on a character. Expressions read it with self.tag.<tag>, party_count(self.tag.<tag>) and character_has_tag(id, tag), scripts with character(id).tags.",
@@ -1001,6 +1015,7 @@ public static class OperationTypes
         (MoveCharacter, OperationScope.World),
         (PushParty, OperationScope.World),
         (SetBehavior, OperationScope.World),
+        (SetService, OperationScope.World),
         (SetCharacterTag, OperationScope.Creature),
         (InscribeSpell, OperationScope.Creature),
         (SetPalette, OperationScope.World),

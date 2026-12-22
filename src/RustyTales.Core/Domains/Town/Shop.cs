@@ -46,9 +46,8 @@ public sealed partial class Shop(CampaignRunner runner)
             {
                 text += $" Buying cash: {CampaignRunner.Fact(sessionCash)} {currency.Name.ToLowerInvariant()}.";
             }
-            else if (balance is Definition merchantBalance)
+            else if (CashFor(currency, balance, session) is decimal cash)
             {
-                decimal cash = BuyingCash(merchantBalance);
                 effectiveCash = cash;
                 text += $" Buying cash: {CampaignRunner.Fact(cash)} {currency.Name.ToLowerInvariant()}.";
             }
@@ -58,9 +57,9 @@ public sealed partial class Shop(CampaignRunner runner)
                 text += $" Buys items up to {CampaignRunner.Fact(maxValue)} {currency.Name.ToLowerInvariant()}.";
             }
         }
-        else if (session?.Cash is decimal sessionCash)
+        else if (Rules.Currencies.Values.FirstOrDefault() is var firstCurr && (session?.Cash ?? (firstCurr is null ? null : CashFor(firstCurr, null, session))) is decimal sessionCash)
         {
-            Definition? firstCurr = Rules.Currencies.Values.FirstOrDefault();
+            effectiveCash = sessionCash;
             string currSuffix = firstCurr is not null ? $" {firstCurr.Name.ToLowerInvariant()}" : "";
             text += $" Buying cash: {CampaignRunner.Fact(sessionCash)}{currSuffix}.";
         }
@@ -142,6 +141,11 @@ public sealed partial class Shop(CampaignRunner runner)
             return offered;
         }
 
+        foreach (ShopStockRow row in KeptRows(shop, session))
+        {
+            offered.Add((BuildDynamicOffer(shop, session!, row, offered.Count + 1), -1, null, row));
+        }
+
         JsonElement items = shop.Json.GetProperty("items");
         for (int index = 0; index < items.GetArrayLength(); index++)
         {
@@ -153,6 +157,33 @@ public sealed partial class Shop(CampaignRunner runner)
 
         return offered;
     }
+
+    /// <summary>A row for each different thing worth something in the shop's stock.</summary>
+    private IEnumerable<ShopStockRow> KeptRows(Definition shop, ShopSession? session) =>
+        Stock(session) is not Goods stock ? [] : stock.Items.Where(copy => ItemCost(copy.Item) > 0).GroupBy(copy => copy).Select(same =>
+        {
+            ItemCopy copy = same.Key;
+            ShopStockRow row = new()
+            {
+                OfferKey = $"shop:{shop.QualifiedId}:{Goods.HandleOf(copy)}",
+                Item = copy.Item,
+                Currency = Rules.Reference(copy.Item, "$.currency"),
+                Count = copy.Count,
+                Remaining = same.Count(),
+                Charges = copy.Identified ? copy.Charges : null,
+                Identified = copy.Identified,
+                Cursed = copy.Identified && copy.Cursed,
+                Owner = copy.Owner,
+                DisplayName = copy.DisplayName,
+                Kept = copy,
+            };
+            foreach ((string key, Value value) in copy.State)
+            {
+                row.State[key] = value;
+            }
+
+            return row;
+        });
 
     private ShopOffer BuildDynamicOffer(Definition shop, ShopSession session, ShopStockRow row, int displayNumber)
     {
@@ -338,7 +369,7 @@ public sealed partial class Shop(CampaignRunner runner)
                 Owner: copy.Owner,
                 State: new Dictionary<string, Value>(copy.State, StringComparer.Ordinal),
                 Count: copy.Count);
-            string? refusal = SellRefusal(offer, held, buyingCurrency, buyingBalance, maximum, session?.Cash);
+            string? refusal = SellEligibilityRefusal(held, item, currency, buyingCurrency, maximum) ?? RoomRefusal(held.Copy, session) ?? SellCashRefusal(item, currency, price, buyingBalance, session);
             carried.Add((offer with { Sellable = refusal is null, RefusalReason = refusal }, held));
         }
 
@@ -410,6 +441,13 @@ public sealed partial class Shop(CampaignRunner runner)
             }
 
             BuyLine(shop, session, new StockLine(dynIdx + 1, -1, session.DynamicStock[dynIdx]), facts, quantity, actingMember, requestedPayer, recipientOverride, dice);
+            return;
+        }
+
+        int kept = StockEntries(shop).FindIndex(entry => entry.DynamicRow is not null && entry.Offer.OfferKey == offerHandle);
+        if (kept >= 0)
+        {
+            BuyLine(shop, session, new StockLine(kept + 1, -1, StockEntries(shop)[kept].DynamicRow), facts, quantity, actingMember, requestedPayer, recipientOverride, dice);
             return;
         }
 
@@ -489,6 +527,10 @@ public sealed partial class Shop(CampaignRunner runner)
         if (row is not null)
         {
             row.Remaining = Math.Max(0m, remaining - count);
+            for (int taken = 0; row.Kept is not null && taken < count; taken++)
+            {
+                Stock(CurrentSession)!.Take(row.Kept);
+            }
         }
         else if (stockVariable is not null)
         {
@@ -528,7 +570,7 @@ public sealed partial class Shop(CampaignRunner runner)
         bool individualPayer = !string.Equals(effectivePayerSpec, "party", StringComparison.OrdinalIgnoreCase);
         Character? recipient = ResolveRecipient(decision?.Recipient ?? recipientOverride, actingMember ?? (payers.Count == 1 ? payers[0] : null), individualPayer);
         Definition? agreedCurrency = string.IsNullOrWhiteSpace(decision?.Currency) ? null : ResolveCurrency(decision.Currency!);
-        string? owner = shop.Json.TryGetProperty("owner", out _) ? "party" : null;
+        string? owner = shop.Json.TryGetProperty("owner", out _) || line.Row?.Kept?.Owner is not null ? "party" : null;
 
         int perSale = SellsAsOneOrder(decision) ? quantity : 1;
         int bought = 0;
@@ -556,6 +598,7 @@ public sealed partial class Shop(CampaignRunner runner)
             }
 
             CurrencyLedger.Pay(payers, currency.Id, price, Rules.CurrencyExchange);
+            Till(session)?.Pay(currency.Id, price);
             for (int copy = 0; copy < perSale; copy++)
             {
                 runner.Packs.Stow(State, CopyOf(offer, line.Row, owner), recipient);
@@ -673,7 +716,13 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        if (SellCashRefusal(offer.Item, finalCurrency, finalPrice, buyingCurrency, buyingBalance, session.Cash) is string cashRefusal)
+        if (RoomRefusal(held.Copy, session) is string roomRefusal)
+        {
+            facts.Add(new RefusedFact(roomRefusal));
+            return;
+        }
+
+        if (SellCashRefusal(offer.Item, finalCurrency, finalPrice, buyingBalance, session) is string cashRefusal)
         {
             facts.Add(new RefusedFact(cashRefusal));
             return;
@@ -700,6 +749,15 @@ public sealed partial class Shop(CampaignRunner runner)
             {
                 CreditSeller();
                 session.Cash = checked(sCash - finalPrice);
+                return true;
+            });
+        }
+        else if (Till(session) is Goods till)
+        {
+            CampaignRunner.Located(shop, "$", () =>
+            {
+                CreditSeller();
+                till.Pay(finalCurrency.Id, -finalPrice);
                 return true;
             });
         }
@@ -740,6 +798,7 @@ public sealed partial class Shop(CampaignRunner runner)
         }
 
         held.Take();
+        Stock(session)?.Put(held.Copy, runner);
         facts.Add(new TradeFact(false, offer.DisplayName ?? offer.Item.Name, finalCurrency, finalPrice));
         Finish(session, decision, null, facts);
     }
@@ -804,6 +863,7 @@ public sealed partial class Shop(CampaignRunner runner)
         }
 
         CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
+        Till(CurrentSession)?.Pay(currency.Id, price);
         held.Replace(held.Copy.WithIdentified(true));
         facts.Add(new ItemIdentifiedFact("The shop", held.Item, ItemProperties.UnknownName(held.Item)));
         facts.Add(Snapshot()!);
@@ -845,6 +905,7 @@ public sealed partial class Shop(CampaignRunner runner)
         }
 
         CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
+        Till(CurrentSession)?.Pay(currency.Id, price);
         held.Replace(held.Copy.WithCursed(false));
         facts.Add(new ItemUncursedFact(held.Holder ?? "The party", held.Item));
         facts.Add(Snapshot()!);
@@ -887,6 +948,7 @@ public sealed partial class Shop(CampaignRunner runner)
         }
 
         CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
+        Till(CurrentSession)?.Pay(currency.Id, price);
         held.Replace(held.Copy.With(repairKey, repairedValue));
         facts.Add(new ItemRepairedFact(held.Holder ?? "The party", held.Item, price, currency));
         facts.Add(Snapshot()!);
@@ -1151,9 +1213,12 @@ public sealed partial class Shop(CampaignRunner runner)
         return false;
     }
 
-    private string? SellRefusal(ShopOffer offer, Held held, Definition? buyingCurrency, Definition? balance, decimal? maximum, decimal? sessionCash = null) =>
-        SellEligibilityRefusal(held, offer.Item, offer.Currency, buyingCurrency, maximum)
-        ?? SellCashRefusal(offer.Item, offer.Currency, offer.Price, buyingCurrency, balance, sessionCash);
+    /// <summary>What the shop has to pay with in <paramref name="currency"/>: what a script gave it, its till or its variable; null when nobody counts.</summary>
+    private decimal? CashFor(Definition currency, Definition? balance, ShopSession? session) =>
+        session?.Cash ?? Till(session)?.Balances.GetValueOrDefault(currency.Id) ?? (balance is null ? null : BuyingCash(balance));
+
+    private string? RoomRefusal(ItemCopy copy, ShopSession? session) =>
+        Stock(session) is Goods stock && !stock.HasRoomFor(copy) ? $"there is no room for {copy.DisplayName} in {stock.Name}." : null;
 
     private string? SellEligibilityRefusal(Held held, Definition item, Definition currency, Definition? buyingCurrency, decimal? maximum)
     {
@@ -1185,24 +1250,10 @@ public sealed partial class Shop(CampaignRunner runner)
         return null;
     }
 
-    private string? SellCashRefusal(Definition item, Definition currency, decimal price, Definition? buyingCurrency, Definition? balance, decimal? sessionCash)
-    {
-        if (sessionCash is decimal sCash && sCash < price)
-        {
-            return $"this shop has {CampaignRunner.Fact(sCash)} {currency.Name.ToLowerInvariant()} left; it cannot buy {item.Name} for {CampaignRunner.Fact(price)}.";
-        }
-
-        if (sessionCash is null && buyingCurrency is not null && balance is Definition merchantBalance)
-        {
-            decimal cash = BuyingCash(merchantBalance);
-            if (cash < price)
-            {
-                return $"this shop has {CampaignRunner.Fact(cash)} {buyingCurrency.Name.ToLowerInvariant()} left; it cannot buy {item.Name} for {CampaignRunner.Fact(price)}.";
-            }
-        }
-
-        return null;
-    }
+    private string? SellCashRefusal(Definition item, Definition currency, decimal price, Definition? balance, ShopSession? session) =>
+        CashFor(currency, balance, session) is decimal cash && cash < price
+            ? $"this shop has {CampaignRunner.Fact(cash)} {currency.Name.ToLowerInvariant()} left; it cannot buy {item.Name} for {CampaignRunner.Fact(price)}."
+            : null;
 
     private (decimal Fraction, Definition Currency, Definition? Balance, decimal? MaximumValue) BuyingPolicy(Definition shop)
     {

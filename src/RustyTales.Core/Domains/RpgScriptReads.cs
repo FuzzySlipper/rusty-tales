@@ -319,7 +319,7 @@ internal static class RpgScriptReads
 
         domain.ScriptQuery(new ScriptQuery(
             "items_in",
-            "Returns every existing item copy in a holder with its opaque place handle (re-read after moving), 1-based display cell/member/slot/slot_position, and full per-copy item_state. holder: \"pack\" (shared or active party packs), \"shared\", \"member:<character id>\", \"equipment:<character id>\", \"object:<id>\", \"character:<id>\" (what it wears and carries), \"floor:<x>,<y>\", \"vault\", or \"inside:<container_place>\" (or a container item copy's opaque place handle directly) for nested bag/container contents. area defaults to the current area.",
+            "Returns every existing item copy in a holder with its opaque place handle (re-read after moving), 1-based display cell/member/slot/slot_position, and full per-copy item_state. holder: \"pack\" (shared or active party packs), \"shared\", \"member:<character id>\", \"equipment:<character id>\", \"object:<id>\" or \"object:<area>@<id>\", \"character:<id>\" (what it wears and carries), \"floor:<x>,<y>\", \"vault\", or \"inside:<container_place>\" (or a container item copy's opaque place handle directly) for nested bag/container contents. area defaults to the current area.",
             [("holder", ExprType.Text), ("area", ExprType.Text)],
             ScriptField.RecordOf("items", ItemCopyInfo, "Existing item copies in the requested holder.", list: true),
             (context, args) => QueryItemsIn(CampaignContext.Of(context), args),
@@ -771,7 +771,11 @@ internal static class RpgScriptReads
         }
         else if (holder.StartsWith("object:", StringComparison.OrdinalIgnoreCase))
         {
-            copies = ItemPlaceResolver.EnumerateObject(campaign.Runner, area, holder[7..].Trim());
+            // An object in another area is named with it, as a service's stock is.
+            string named = holder[7..].Trim();
+            int at = named.LastIndexOf('@');
+            Definition? within = at < 0 ? area : campaign.Rules.Find(DefinitionTypes.Area, named[..at], out _);
+            copies = within is null ? [] : ItemPlaceResolver.EnumerateObject(campaign.Runner, within, named[(at + 1)..]);
         }
         else if (holder.StartsWith("character:", StringComparison.OrdinalIgnoreCase))
         {

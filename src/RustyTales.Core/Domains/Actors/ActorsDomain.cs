@@ -145,6 +145,7 @@ public sealed class ActorsDomain : ITalesDomain
         domain.StateSection(Section);
         domain.CharacterCapability(Behavior);
         domain.Command(new GridTalkCommand());
+        domain.Command(new ServiceCommand());
         domain.Kind(new DefinitionKind("event", Observe, RunObserve));
         domain.Kind(new DefinitionKind("event", SetMemory, RunSetMemory));
         domain.Kind(new DefinitionKind("event", MoveRoamingParty, RunMoveRoamingParty));
@@ -162,7 +163,10 @@ public sealed class ActorsDomain : ITalesDomain
         domain.Fact("world.fault", "An observable fault (theft, trespass, door-forcing, pickpocketing, attack/kill) with its resolving witness list.");
         domain.Fact("behavior_changed", "What a character is doing, the figure it is drawn with, or how often it acts was changed.");
         domain.Fact("party_pushed", "The party was pushed across grid cells by an actor, hazard, or script operation.");
+        domain.Fact("service_set", "A character's service was turned on or off, or its goods or money are kept somewhere else.");
+        domain.CharacterView(Services.View);
         domain.SetCheck("character.behavior", BehaviorChecks.Check);
+        domain.SetCheck("character.services", Services.Check);
         domain.SetCheck("campaign.roaming-parties", CheckRoamingParties);
         domain.MovementStep(new MovementStep(MovementPhase.Actors, "actors.step", static (context, move) =>
         {
@@ -227,6 +231,28 @@ public sealed class ActorsDomain : ITalesDomain
         {
             CampaignContext campaign = CampaignContext.Of(context);
             campaign.Runner.Actors.Talk(target, campaign.Dice, campaign.FactSink);
+            campaign.EnsureEmptyPartyWipeFallback();
+        }
+    }
+
+    private sealed class ServiceCommand : Command<string?>
+    {
+        public override string Verb => "service";
+
+        public override IReadOnlyList<string> Syntax => ["service [name] [service]"];
+
+        public override string Description => "Uses a service someone nearby offers, such as a trade, or lists what they offer.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
+        {
+            payload = words.Count > 1 ? string.Join(" ", words.Skip(1)) : null;
+            return words.Count > 0 && words[0].Equals(Verb, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public override void Run(DomainContext context, string? asked)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Actors.UseService(asked, campaign.Dice, campaign.FactSink);
             campaign.EnsureEmptyPartyWipeFallback();
         }
     }

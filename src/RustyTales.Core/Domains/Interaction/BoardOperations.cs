@@ -56,6 +56,7 @@ internal static class BoardOperations
                 fields.OptionalText("sprite"),
                 fields.OptionalInt32("acts_every_turns"),
                 campaign.FactSink),
+            "set_service" => Services.Set(campaign.Runner, fields, campaign.FactSink),
             _ => throw new InvalidOperationException($"{name} isn't a board operation."),
         };
     }

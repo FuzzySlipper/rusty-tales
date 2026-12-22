@@ -293,7 +293,7 @@ shortcuts (`tales live cmd`, `tales.goto`, `tales.tp`, `tales.event`,
   party, HUD, active/completed quests, clues — works in menus and combat too),
   `codex [category]`, `inspect [dir | x y]`, `search [dir]`, `open [dir]`,
   `interact [dir]`.
-- **NPCs & choices:** `talk [name|dir]`, `ask <topic>`, `bye`, `choose <n>`,
+- **NPCs & choices:** `talk [name|dir]`, `service [name] [service]`, `ask <topic>`, `bye`, `choose <n>`,
   `act <campaign-action-id>` (e.g. `act camp`, `act disembark`).
 - **Gear, shops & crafting:** `inv [member|close]`, `equip <member> <item|C5>`,
   `unequip <member> <item|slot>`, `move <from> <to>`, `use <member> <item>`,

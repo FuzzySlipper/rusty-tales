@@ -346,6 +346,10 @@ public sealed class AreaObjects(CampaignRunner runner)
             state.Contents = initial;
         }
 
+        state.Balances ??= obj.TryGetProperty("balances", out JsonElement balances)
+            ? balances.EnumerateObject().ToDictionary(money => money.Name[(money.Name.IndexOf(':', StringComparison.Ordinal) + 1)..], money => money.Value.GetDecimal(), StringComparer.Ordinal)
+            : [];
+
         int spaces = 16;
         decimal? maxWeight = null;
         if (obj.TryGetProperty("container", out JsonElement containerEl) && containerEl.ValueKind == JsonValueKind.Object)

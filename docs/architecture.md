@@ -527,9 +527,11 @@ when it is made. `Placing.Settle` makes everyone with a `position` once, at the 
 whose modules have gained someone, and when an area is generated. The domain registers the `behavior` capability
 (`BehaviorCapability`: its `CharacterBehavior` state is what someone is doing, their part of the schedule, waypoint and
 memory, saved with the character), its checks (`BehaviorChecks`, rule `character.behavior`), and the `set_memory`
-event, `move_character` and `set_behavior`. `AreaActors` (`runner.Actors`) works them over the runner: who is present
+event, `move_character` and `set_behavior`. `Services` reads a character's `services` with what `set_service` changed
+(`Character.Services`, saved with them; rule `character.services`), and `Goods` (`Domains/Town/`) is the pack or
+object a shop trades from. `AreaActors` (`runner.Actors`) works them over the runner: who is present
 and where (`InArea`, `At`, `Adjacent`), `Routine` for the part of the schedule that runs, their step after each party
-step or `tick`, and `talk`. Its `actors` save section (version 3) holds what factions remember, faults and roaming
+step or `tick`, `talk` and `service`. Its `actors` save section (version 3) holds what factions remember, faults and roaming
 parties. Without the domain an area may not have `characters`.
 
 There is one on-map combat system: the tactics domain's bodies, in a
@@ -576,7 +578,8 @@ kind (whose `Run` opens it), a gate with the verbs it allows while open
 (`buy`, `sell`, `identify`, `uncurse`, `repair`, `steal`; `serve`; `train`, `reclass`; `add`,
 `remove`, `swap`, `pool`, `divvy`; `board`), its commands, its fact, and a save section
 of the same name (`OpenEventSection`, version 1: `open`, the open event's
-ID, left out when closed; `ShopSection` adds the open shop's `session`). A shop with
+ID, left out when closed; `ShopSection` adds the open shop's `session`). A shop opened with someone who offers it uses
+their service's stock and till: `Shop.StockEntries` lists the items kept there before the event's own. A shop with
 `restock_days` restocks as a group of the distant world. A gate's `Refusal` is a function of the context,
 so the shop's names the open shop's verbs and the trainer's reads the
 ruleset's advancement; its `Leave` runs the event's `next` and the empty-party

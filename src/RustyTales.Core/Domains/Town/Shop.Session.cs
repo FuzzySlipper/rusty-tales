@@ -40,8 +40,16 @@ internal sealed class ShopStockRow
 
     public Dictionary<string, Value> State { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>The copy in the shop's stock that this row sells, where the stock is kept somewhere.</summary>
+    public ItemCopy? Kept { get; init; }
+
     public ItemCopy BuildCopy(string? defaultOwner)
     {
+        if (Kept is ItemCopy kept)
+        {
+            return kept.WithOwner(defaultOwner ?? kept.Owner);
+        }
+
         ItemCopy copy = ItemCopy.Default(Item, identified: Identified);
         if (Cursed)
         {
@@ -134,6 +142,18 @@ public sealed partial class Shop
             ? s
             : null;
 
+    /// <summary>The service that <paramref name="shop"/> is of the character it was opened with, if it is one of theirs.</summary>
+    private (Character Who, Service Service)? ServiceOf(string? speakerId, Definition shop) =>
+        speakerId is not null && State.Characters.AllCharacters.Find(speakerId) is Character who && Services.Opening(Rules, who, shop) is Service service
+            ? (who, service)
+            : null;
+
+    /// <summary>Where the open shop's goods are kept, or null when it has what its event lists.</summary>
+    private Goods? Stock(ShopSession? session) => Goods.At(runner, ServiceOf(session?.SpeakerId, Opened.Open!)?.Service.Stock);
+
+    /// <summary>Where the open shop's money is kept, or null when nobody counts it.</summary>
+    private Goods? Till(ShopSession? session) => Goods.At(runner, ServiceOf(session?.SpeakerId, Opened.Open!)?.Service.Till);
+
     private void Close()
     {
         Opened.Open = null;
@@ -144,6 +164,12 @@ public sealed partial class Shop
     internal void OpenShop(Definition shop, DiceRoller? dice, List<PlayFact> facts)
     {
         bool inSpeakerInteraction = runner.Asking.IsInSpeakerInteraction;
+        if (inSpeakerInteraction && ServiceOf(InteractionDomain.Find(State.Domains)?.ActiveSpeakerId, shop) is (Character busy, { On: false } off))
+        {
+            facts.Add(new RefusedFact($"{busy.Name} doesn't offer {off.Name} now."));
+            return;
+        }
+
         Opened.Open = shop;
         ShopSession session = new() { ShopId = shop.QualifiedId };
         if (inSpeakerInteraction && InteractionDomain.Find(State.Domains) is AskWait ask)

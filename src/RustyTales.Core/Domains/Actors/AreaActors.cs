@@ -149,8 +149,8 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
     /// <summary>What talking to it runs: the running part of its schedule's, else its own.</summary>
     private Definition? TalkOf(Going going) =>
-        (going.Slot is RoutineSlot slot ? runner.Rules.TryReference(going.Routine!.Definition, $"{slot.Path}.talk") : null)
-        ?? (going.Character.Template is Definition definition ? runner.Rules.TryReference(definition, "$.services.talk") : null);
+        (going.Slot is RoutineSlot slot && Services.Talks(going.Character) ? runner.Rules.TryReference(going.Routine!.Definition, $"{slot.Path}.talk") : null)
+        ?? Services.TalkOf(runner.Rules, going.Character);
 
     /// <summary>The figure it is drawn with: one it was given, its state's, its schedule's, else its own look.</summary>
     private Definition? SpriteOf(Going going, CharacterBehavior state)
@@ -973,6 +973,65 @@ public sealed partial class AreaActors(CampaignRunner runner)
         }
 
         EngageRoamingActor(actor, dice, facts);
+    }
+
+    /// <summary>
+    /// Uses a service of someone within two cells: <c>[name] [service]</c>. When those words fit several, or none are
+    /// given, it says what there is.
+    /// </summary>
+    internal void UseService(string? asked, DiceRoller dice, List<PlayFact> facts)
+    {
+        List<(ActiveActor Actor, Service Service)> offered =
+        [
+            .. InArea()
+                .Where(actor => !actor.Passable && Math.Max(Math.Abs(actor.X - State.X), Math.Abs(actor.Y - State.Y)) <= 2)
+                .SelectMany(actor => (State.Characters.AllCharacters.Find(actor.Id) is Characters.Character who ? Services.OffersOf(runner.Rules, who) : [])
+                    .Where(service => service.On)
+                    .Select(service => (actor, service))),
+        ];
+        if (offered.Count == 0)
+        {
+            facts.Add(new RefusedFact("nobody nearby offers a service."));
+            return;
+        }
+
+        string words = AreaObjects.StripLeadingArticles((asked ?? "").Trim());
+        List<(ActiveActor Actor, Service Service)> fitting = [.. offered.Where(entry => Fits(words, entry.Actor, entry.Service))];
+        if (words.Length > 0 && fitting.Count == 1)
+        {
+            (ActiveActor actor, Service service) = fitting[0];
+            State.Facing = actor.X == State.X && actor.Y == State.Y ? State.Facing : AreaObjects.DirectionFromTo(State.X, State.Y, actor.X, actor.Y);
+            EngageRoamingActor(actor with { Event = service.Event }, dice, facts);
+            return;
+        }
+
+        string list = string.Join("; ", (fitting.Count > 0 ? fitting : offered)
+            .GroupBy(entry => entry.Actor.Id)
+            .Select(group => $"{group.First().Actor.Name} offers {string.Join(", ", group.Select(entry => entry.Service.Name))}"));
+        facts.Add(words.Length == 0
+            ? new TextFact($"{list}. Use one with `service <name> <service>`.")
+            : new RefusedFact(fitting.Count == 0 ? $"nobody nearby offers '{words}': {list}." : $"which one? {list}. Use `service <name> <service>`."));
+
+        static bool Fits(string words, ActiveActor actor, Service service)
+        {
+            if (Named(words, service) || AreaObjects.MatchesActorName(words, actor.ShortName, actor.Name))
+            {
+                return true;
+            }
+
+            for (int space = words.IndexOf(' ', StringComparison.Ordinal); space > 0; space = words.IndexOf(' ', space + 1))
+            {
+                if (AreaObjects.MatchesActorName(words[..space], actor.ShortName, actor.Name) && Named(words[(space + 1)..], service))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        static bool Named(string words, Service service) =>
+            words.Equals(service.Id, StringComparison.OrdinalIgnoreCase) || words.Equals(service.Name, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Passes <paramref name="count"/> grid turns in a turn-based area (<c>tick [n]</c>): each moves the area's actors as a party step does.</summary>

@@ -1178,11 +1178,21 @@ shop does.
   can join it. `behavior` is what one does by itself: `movement: "still" | "wander" | "patrol" | "chase" | "script"`,
   `on_contact`, `when`, and a `schedule` whose first part with a true `when` runs, with no clock authority of its own.
   Someone scheduled is simply at their place on area entry (no off-screen simulation) and walks there one cell a turn
-  while the party is present. `services.talk` answers `talk [direction|name]`. They block stepping onto their cell.
+  while the party is present. They block stepping onto their cell.
   `set_position` puts anyone anywhere, or where the party stands, which makes ships and mounts data; `set_behavior`
   changes what they are doing and `set_memory` what they remember. In a turn-based area they don't fight on the map: a
   fight there is a combat event. In a real-time or stepped area only tactics bodies move by themselves, so someone who
   lives there can't have `movement` (`character.behavior`).
+- **Services (`services`).** What a character does for others. `services.talk` answers `talk [direction|name]`, and
+  `services.offers` names the rest, each an event such as a shop: `service [name] [service]` lists what people within
+  two cells offer or uses one, and a conversation can lead there too. A shop that someone offers can say where its goods
+  and money are kept (`stock`, `till`): their own pack and purse (`own`), an object such as a counter
+  (`object:forge@counter`, whose `items` and `balances` its area writes) or someone else (`character:<id>`). The shop
+  then sells the very items that are there, above what its event lists; a sale moves the item and pays the till, what
+  the party sells goes there, and the shop can't pay more than the till holds. Because the goods belong to the place,
+  two people can keep one counter. `set_service` turns one character's service on or off or moves its stock or till, and
+  nobody else's changes; what a person remembers stays with them. Scripts read `character(id).services.all`,
+  `items_in(place)` and `balance_at(place, currency)`, and `give_currency` and `take_currency` take a `place`.
 - **Declarative campaign HUD, actions, and Codex (`hud`, `actions`, `codex`).** Campaigns may
   declare `hud` readouts (`id`?, `label`, `value` expression, `when`?, `slot`:
   `"context" | "top"`) evaluated live against campaign and area variables and

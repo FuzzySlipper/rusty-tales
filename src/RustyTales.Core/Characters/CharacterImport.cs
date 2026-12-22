@@ -73,6 +73,7 @@ public static class CharacterImport
         ("perception", "Cleared previous campaign's perception state."),
         ("faction", "Left the previous campaign's faction."),
         ("attitudes", "Cleared attitudes to people of the previous campaign."),
+        ("services", "Cleared what had changed about the services they gave."),
         ("forfeits_experience", "Cleared the previous adventure's forfeited experience."),
         ("prepared", "Refreshed prepared spells to the full memorised list."),
         ("casts_left", "Cleared the casts left in the previous fight."),

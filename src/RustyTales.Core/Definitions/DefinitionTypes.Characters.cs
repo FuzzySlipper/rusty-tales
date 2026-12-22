@@ -23,10 +23,7 @@ public static partial class DefinitionTypes
             new("faction", new ObjectKind([.. CharacterDefinitions.FieldsOf("faction")]), false, "Whose side it is on wherever it goes, and how it feels about particular others, for example { \"id\": \"watch\", \"attitudes\": [ { \"toward\": \"party\", \"attitude\": \"neutral\", \"reason\": \"they freed her\" } ] }. Attitudes go one way. Without it, it has the faction of the tactics body it is in. An area's tactics.factions says how factions feel about each other."),
             new("spells", new ObjectKind([.. CharacterDefinitions.FieldsOf("spells")]), false, "The spells it has learned. For innate powers, see combat.spells."),
             new("position", Domains.Placing.Kind, false, "Where it lives. A campaign starts with this one character there, with the ID <module>.<id>, wherever the party is; without it, the character isn't there until something makes or places it. Give area, and at, entry or pos."),
-            new("services", new ObjectKind(
-            [
-                new("talk", new ReferenceKind("event"), false, "The event or scene that talking to it runs."),
-            ]), false, "What it does for others."),
+            new("services", Domains.Services.Kind, false, "What it does for others: a conversation, a shop, a cure."),
             new("combat", new ObjectKind(
             [
                 new("acts_as", new ObjectKind(
@@ -70,6 +67,6 @@ public static partial class DefinitionTypes
         }
         """)
     {
-        Blocks = ["vitals", "progression", "belongings", "faction", "spells", "position", "services", "combat", "combat.acts_as"],
+        Blocks = ["vitals", "progression", "belongings", "faction", "spells", "position", "services", "services.offers", "combat", "combat.acts_as"],
     };
 }

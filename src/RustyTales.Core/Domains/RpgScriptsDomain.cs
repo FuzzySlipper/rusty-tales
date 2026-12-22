@@ -504,6 +504,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(BoardOperation(OperationTypes.MoveCharacter));
         domain.ScriptOperation(BoardOperation(OperationTypes.PushParty));
         domain.ScriptOperation(BoardOperation(OperationTypes.SetBehavior));
+        domain.ScriptOperation(BoardOperation(OperationTypes.SetService));
         foreach (DefinitionType inlineOp in OperationTypes.CampaignSafe)
         {
             domain.InlineOperation(inlineOp);

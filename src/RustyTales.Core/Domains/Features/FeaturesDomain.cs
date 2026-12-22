@@ -427,6 +427,9 @@ public sealed class WorldObjectState
 
     public List<Characters.ItemCopy>? Contents { get; set; }
 
+    /// <summary>The money it holds, by currency ID, or null while that is what its area says.</summary>
+    public Dictionary<string, decimal>? Balances { get; set; }
+
     public Dictionary<string, string> Values { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -1357,6 +1360,17 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 writer.WriteEndArray();
             }
 
+            if (obj.Balances is Dictionary<string, decimal> balances)
+            {
+                writer.WriteStartObject("balances");
+                foreach ((string currency, decimal amount) in balances.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                {
+                    writer.WriteNumber(currency, amount);
+                }
+
+                writer.WriteEndObject();
+            }
+
             if (obj.Values.Count > 0)
             {
                 writer.WriteStartObject("values");
@@ -1711,6 +1725,27 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 }
 
                 obj.Contents = contents;
+            }
+
+            if (entry.Value.TryGetProperty("balances", out JsonElement balances) && balances.ValueKind == JsonValueKind.Object)
+            {
+                obj.Balances = [];
+                foreach (JsonProperty money in balances.EnumerateObject())
+                {
+                    string at = $"$.object_states.{entry.Name}.balances.{money.Name}";
+                    if (!rules.Currencies.ContainsKey(money.Name))
+                    {
+                        context.Dropped(at, $"'{money.Name}' is no longer a currency.");
+                    }
+                    else if (money.Value.ValueKind != JsonValueKind.Number || !money.Value.TryGetDecimal(out decimal amount))
+                    {
+                        context.Dropped(at, "An amount of money must be a number.");
+                    }
+                    else
+                    {
+                        obj.Balances[money.Name] = amount;
+                    }
+                }
             }
 
             if (entry.Value.TryGetProperty("values", out JsonElement vals) && vals.ValueKind == JsonValueKind.Object)

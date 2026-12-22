@@ -135,6 +135,9 @@ public sealed class Character
     /// <summary>The attitudes it has of its own, by whom they are toward (see <see cref="Characters.Attitudes"/>).</summary>
     public SortedList<string, PersonalAttitude> Attitudes { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>What <c>set_service</c> has changed of its definition's services, by service.</summary>
+    public SortedList<string, Domains.ServiceChange> Services { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Optional imported campaign story flags carried from pre-game legacy import to campaign start.</summary>
     public SortedDictionary<string, Value> StoryFlags { get; } = new(StringComparer.Ordinal);
 
@@ -353,6 +356,7 @@ public sealed class Character
         Replace(into.RankedSkills, RankedSkills);
         Replace(into.Traits, Traits);
         Replace(into.Attitudes, Attitudes);
+        Replace(into.Services, Services);
         Replace(into.StoryFlags, StoryFlags);
         Replace(into.Maps, Maps.Select(map => KeyValuePair.Create(map.Key, new SortedDictionary<string, decimal>(map.Value, StringComparer.Ordinal))));
         Replace(into.Bitsets, Bitsets.Select(bits => KeyValuePair.Create(bits.Key, new SortedSet<int>(bits.Value))));

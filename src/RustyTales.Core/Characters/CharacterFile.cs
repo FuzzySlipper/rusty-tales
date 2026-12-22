@@ -163,6 +163,12 @@ public static class CharacterFile
             new("reason", new RustyTales.Kernel.Definitions.TextKind(), false, "Why, for scripts and people to read."),
             new("until_calm", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Whether it goes once they have given up a chase and are home again."),
         ])), false, "Attitudes of their own, which come before what their party and faction say."),
+        new("services", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.ObjectKind(
+        [
+            new("on", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Whether they offer it."),
+            new("stock", new RustyTales.Kernel.Definitions.TextKind(), false, "Where its goods are kept."),
+            new("till", new RustyTales.Kernel.Definitions.TextKind(), false, "Where its money is kept."),
+        ])), false, "What set_service has changed about the services of their definition, by service."),
         new("pools", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.ObjectKind([new("current", new RustyTales.Kernel.Definitions.NumberKind(), false, "Current pool value."), new("max", new RustyTales.Kernel.Definitions.NumberKind(), false, "Maximum pool value.")])), false, "Persistent character-scoped named resource pools (for example per-realm spell point pools)."),
     ];
 
@@ -309,6 +315,33 @@ public static class CharacterFile
             if (character.Faction is string faction)
             {
                 writer.WriteString("faction", faction);
+            }
+
+            if (character.Services.Count > 0)
+            {
+                writer.WriteStartObject("services");
+                foreach ((string service, Domains.ServiceChange change) in character.Services)
+                {
+                    writer.WriteStartObject(service);
+                    if (change.On is bool on)
+                    {
+                        writer.WriteBoolean("on", on);
+                    }
+
+                    if (change.Stock is string stock)
+                    {
+                        writer.WriteString("stock", stock);
+                    }
+
+                    if (change.Till is string till)
+                    {
+                        writer.WriteString("till", till);
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndObject();
             }
 
             if (character.Attitudes.Count > 0)
@@ -1106,6 +1139,7 @@ public static class CharacterFile
             }
 
             ReadAttitudes(root, character);
+            ReadServices(root, character);
             if (root.TryGetProperty("bitsets", out JsonElement bitsetsEl))
             {
                 if (bitsetsEl.ValueKind != JsonValueKind.Object)
@@ -2023,6 +2057,28 @@ public static class CharacterFile
                 }
 
                 character.StatBonuses[entry.Name] = bonus;
+            }
+        }
+
+        private void ReadServices(JsonElement root, Character character)
+        {
+            if (!root.TryGetProperty("services", out JsonElement services))
+            {
+                return;
+            }
+
+            if (DataFields.First(field => field.Name == "services").Kind.ShapeError(services, "$.services") is string problem)
+            {
+                Error("$.services", problem);
+                return;
+            }
+
+            foreach (JsonProperty service in services.EnumerateObject())
+            {
+                character.Services[service.Name] = new Domains.ServiceChange(
+                    service.Value.TryGetProperty("on", out JsonElement on) ? on.GetBoolean() : null,
+                    service.Value.TryGetProperty("stock", out JsonElement stock) ? stock.GetString() : null,
+                    service.Value.TryGetProperty("till", out JsonElement till) ? till.GetString() : null);
             }
         }
 

@@ -93,6 +93,7 @@ public sealed record Scope(
     Func<string, int, string?, int>? BoardGroupCount = null,
     Func<string, string?, int>? BoardLargestGroup = null,
     Func<string, string>? BehaviorState = null,
+    Func<string, string, decimal>? BalanceAt = null,
     Func<string, string, Value?>? ScriptState = null,
     Func<string, string, string, decimal, string?, decimal>? KeyedMapGet = null,
     Func<string, string, string, string?, bool>? KeyedMapHas = null,
@@ -1468,6 +1469,13 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 Func<string, string> lookup = scope.BehaviorState
                     ?? throw new ExpressionException("behavior_state() needs a running campaign, but no character lookup was given.", call.Column);
                 return Value.Of(lookup(Evaluate(call.Arguments[0]).Text));
+            }
+
+            if (call.Function == "balance_at")
+            {
+                Func<string, string, decimal> lookup = scope.BalanceAt
+                    ?? throw new ExpressionException("balance_at() needs a running campaign, but no money lookup was given.", call.Column);
+                return Value.Of(lookup(Evaluate(call.Arguments[0]).Text, Evaluate(call.Arguments[1]).Text));
             }
 
             if (call.Function == "spell_slots")

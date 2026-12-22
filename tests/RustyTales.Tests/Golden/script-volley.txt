@@ -383,6 +383,7 @@ Records (fields above that are records, or lists of them):
   CombatTimedEffectInfo { id: string, kind: string, tag: string, name: string, scope: string, target_side: number, target_group: number, target_actor: string | null, owner: string, power: number, remaining_rounds: number, tick_at: number | null, tick_phase: string, decay: number }: One active first-class timed combat effect (ward, cloud, barrier, aura, countdown).
   RoamingPartyInfo { id: string, name: string, area: string, x: number, y: number, location: string | null, target_location: string | null, activity: string, status: string, hostile: boolean, passable: boolean, faction: string | null, health: number, route_index: number, wait_remaining: number, next_stop: number, items: string[], currency: string | null, currency_amount: number, log: string[], data: Record<string, string> }: Persisted live state of one campaign roaming party (world-graph location, area/cell, activity, health, items, log, and custom key-value data).
   CharacterPosition { area: string, x: number, y: number, facing: string | null }: Where a character is.
+  CharacterService { id: string, name: string, event: string, on: boolean, stock: string | null, till: string | null }: Something a character does for others.
   CharacterGauge { current: number, max: number }: A track or pool: its value now and at most.
   CharacterSkill { level: number, tier: number }: A ranked skill.
   CharacterClassLevel { id: string, local_id: string, name: string, level: number }: One of a character's classes and the level it has in it.
@@ -508,6 +509,7 @@ Operations:
   { "op": "move_character", "character": "wild.forest.wolf", "direction": "toward_party", "steps": 1 }: Moves someone standing on a map by themselves to a cell of the area they are in, or some steps in a direction. Walls, tiles, the party, other people and blocking objects stop them while check_collision is true. set_position puts anyone anywhere instead.
   { "op": "push_party", "direction": "south", "distance": 1 }: Pushes the party across grid cells in a cardinal or relative direction, respecting walls, closed doors, map bounds, people in the way, blocking board objects, and carried board object attachments.
   { "op": "set_behavior", "character": "wild.cave.cocoon", "state": "adult" }: Changes what a character is doing (for example "larva" to "adult"), the figure it is drawn with, or how often it acts. Its behavior's state_sprites give the figure for each state.
+  { "op": "set_service", "character": "camp.forge.apprentice", "service": "trade", "on": true, "stock": "object:forge@counter" }: Turns one of a character's services on or off, or changes where a shop keeps its goods and money. Its definition's services say what it can offer; nobody else's change.
   { "op": "volley_unload", "firearm": "volley:musket" }: Clears a firearm's loading drill: it must be loaded again from the first step.
 Roots:
   vars.<id>: Campaign variables by local ID (or module:id): read("vars.<id>").
@@ -535,6 +537,7 @@ Characters:
     example: if (person.has("progression")) say(`${person.name} is level ${person.progression.level}`);
   .data<K extends keyof CharacterData>(name: K): CharacterData[K] | null: This module's data on the character, or null when none was attached.
     example: const household = character(state.porter).data("person")?.household;
+  .services (CharacterServices): What it does for others. { all: CharacterService[] }
   .vitals (CharacterVitals): Health, other tracks and pools, and conditions. In a fight these are the fight's current values. { tracks: Record<string, CharacterGauge>, pools: Record<string, CharacterGauge>, conditions: string[], down: boolean, dead: boolean }
   .stats (CharacterStats): Race, age, attributes, derived values and ranked skills. { race_id: string | null, age: number, attributes: Record<string, number>, derived: Record<string, string>, skills: Record<string, CharacterSkill> }
   .progression (CharacterProgression): Classes, level and experience. { class_id: string | null, class_text: string, classes: CharacterClassLevel[], level: number, experience: number }
@@ -571,7 +574,7 @@ Queries:
   area_actors(area: string) => AreaActorInfo[]: Returns active area actors in the current (or named) area with their position, behavior_state, cadence, faction, and persisted tags.
   doors(area: string) => DoorInfo[]: Returns authored map doors in the current (or named) area with their open/locked state, key item, and effective voxel leaf/jamb surfaces.
   lights(area: string) => AreaLightInfo[]: Returns authored and runtime-spawned point lights in the current (or named) area with position, color, intensity, range, animation mode, and on/off state.
-  items_in(holder: string, area: string) => ItemCopyInfo[]: Returns every existing item copy in a holder with its opaque place handle (re-read after moving), 1-based display cell/member/slot/slot_position, and full per-copy item_state. holder: "pack" (shared or active party packs), "shared", "member:<character id>", "equipment:<character id>", "object:<id>", "character:<id>" (what it wears and carries), "floor:<x>,<y>", "vault", or "inside:<container_place>" (or a container item copy's opaque place handle directly) for nested bag/container contents. area defaults to the current area.
+  items_in(holder: string, area: string) => ItemCopyInfo[]: Returns every existing item copy in a holder with its opaque place handle (re-read after moving), 1-based display cell/member/slot/slot_position, and full per-copy item_state. holder: "pack" (shared or active party packs), "shared", "member:<character id>", "equipment:<character id>", "object:<id>" or "object:<area>@<id>", "character:<id>" (what it wears and carries), "floor:<x>,<y>", "vault", or "inside:<container_place>" (or a container item copy's opaque place handle directly) for nested bag/container contents. area defaults to the current area.
   item_at(place: string) => ItemCopyInfo | null: Inspects one existing item copy by its opaque place handle (returned by items_in, shop_offers, slice("pack") or a character's belongings), or returns null if nothing is currently at that place.
   combat_clock() => CombatClockInfo: Returns the active combat's schedule clock state (round, tick, ticks_per_round, direction, schedule_mode, active_actor, active_slot_id, active_slot_index).
   combat_schedule() => CombatScheduleSlotInfo[]: Returns all scheduled action and event slots in the active combat's current round.

@@ -924,7 +924,11 @@ public sealed class SceneOperations(CampaignRunner runner)
                 {
                     Definition currencyDef = Rules.Reference(owner, $"{path}.currency");
                     decimal amount = Math.Max(0m, CampaignRunner.Located(owner, $"{path}.amount", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
-                    if (amount > 0m && State.Party.Count > 0)
+                    if (operation.TryGetProperty("place", out JsonElement kept))
+                    {
+                        PayAt(kept.GetString()!, currencyDef, amount, facts);
+                    }
+                    else if (amount > 0m && State.Party.Count > 0)
                     {
                         Character? recipient = operation.TryGetProperty("to", out _) ? ResolveRecipient(operation).AffectedCharacter : null;
                         if (recipient is not null)
@@ -945,7 +949,11 @@ public sealed class SceneOperations(CampaignRunner runner)
                 {
                     Definition currencyDef = Rules.Reference(owner, $"{path}.currency");
                     decimal amount = Math.Max(0m, CampaignRunner.Located(owner, $"{path}.amount", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
-                    if (amount > 0m)
+                    if (operation.TryGetProperty("place", out JsonElement kept))
+                    {
+                        PayAt(kept.GetString()!, currencyDef, -amount, facts);
+                    }
+                    else if (amount > 0m)
                     {
                         IReadOnlyDictionary<string, decimal> exchange = Rules.CurrencyExchange;
                         if (!CurrencyLedger.CanPay(State.Party, currencyDef.Id, amount, exchange))
@@ -1360,6 +1368,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                 case "move_character":
                 case "push_party":
                 case "set_behavior":
+                case "set_service":
                 case "move_object":
                 case "set_object_state":
                 {
@@ -1608,6 +1617,25 @@ public sealed class SceneOperations(CampaignRunner runner)
         character is not null && State.PendingCombat is null && Domains.Tactics.TacticsArea.Find(Rules, State.Area.QualifiedId) is null;
 
     /// <summary>After an operation: whether it left someone dead by the ruleset's rule. A fighter's own fight says when it dies.</summary>
+    /// <summary>Gives money to someone or something at a place, or takes it when <paramref name="amount"/> is less than 0.</summary>
+    private void PayAt(string place, Definition currency, decimal amount, List<PlayFact> facts)
+    {
+        if (Domains.Goods.PlaceOf(Rules, place, State.Campaign.Module, State.Area, State.Ask.ActiveSpeakerId ?? "", out string? problem) is not string at
+            || Domains.Goods.At(runner, at) is not Domains.Goods goods)
+        {
+            facts.Add(new RefusedFact(problem ?? $"Nobody and nothing is at \"{place}\"."));
+            return;
+        }
+
+        if (goods.Balances.GetValueOrDefault(currency.Id) + amount < 0m)
+        {
+            facts.Add(new RefusedFact($"{goods.Name} doesn't have {-amount} {currency.Name}."));
+            return;
+        }
+
+        goods.Pay(currency.Id, amount);
+    }
+
     private void NoteDeath(Character? character, int member, Creature creature, Evaluator evaluator, List<PlayFact> facts)
     {
         if (character is not null
@@ -1855,6 +1883,7 @@ public sealed class SceneOperations(CampaignRunner runner)
             BoardGroupCount: (filter, minSize, areaFilter) => runner.Board.GroupCount(ResolveBoardArea(activeArea, areaFilter), filter, minSize),
             BoardLargestGroup: (filter, areaFilter) => runner.Board.LargestGroup(ResolveBoardArea(activeArea, areaFilter), filter),
             BehaviorState: runner.Actors.BehaviorStateOf,
+            BalanceAt: (place, currency) => Domains.Goods.At(runner, place)?.Balances.GetValueOrDefault(currency[(currency.IndexOf(':', StringComparison.Ordinal) + 1)..]) ?? 0m,
             ScriptState: ResolveScriptState,
             KeyedMapGet: (scope, map, key, defVal, selfId) => Domains.KeyedState.GetMapValue(Rules, State, scope, map, key, defVal, selfId, activeArea),
             KeyedMapHas: (scope, map, key, selfId) => Domains.KeyedState.HasMapKey(Rules, State, scope, map, key, selfId, activeArea),
