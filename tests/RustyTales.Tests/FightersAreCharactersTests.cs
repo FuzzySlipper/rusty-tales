@@ -369,9 +369,13 @@ public sealed class FightersAreCharactersTests
         Assert.Equal(before, SaveFile.ToJson(runner.State, set));
 
         Definition waste = runner.Rules.Find(DefinitionTypes.Event, "fc-camp:waste", out _)!;
-        (int, decimal, int, int) held = (cy.Level, cy.Attributes["wit"], cy.Pack.Copies.Count(), runner.State.Inventory.Copies.Count());
+        runner.State.Party[1].Balances["gold"] = 5;
+        string held = Party(runner);
         Assert.Throws<RuleFailure>(() => runner.RunEvent(waste, DeterministicRandom.Shared));
-        Assert.Equal(held, (cy.Level, cy.Attributes["wit"], cy.Pack.Copies.Count(), runner.State.Inventory.Copies.Count()));
+        Assert.Equal(held, Party(runner));
+        Assert.Equal(2, Arrows(runner));
+
+        string Party(CampaignRunner campaign) => JsonNode.Parse(SaveFile.ToJson(campaign.State, set))!["sections"]!["party"]!.ToJsonString();
     }
 
     private static int Arrows(CampaignRunner runner) =>
@@ -515,7 +519,7 @@ public sealed class FightersAreCharactersTests
                 { "op": "damage", "track": "fc-rules:hp", "amount": "3" }, { "op": "damage", "track": "fc-rules:hp", "amount": "1 / campaign.var.divisor" }] },
               { "type": "event", "id": "waste", "kind": "effect", "member": 3, "operations": [
                 { "op": "alter_stat", "stat": "wit", "amount": "-2" }, { "op": "alter_level", "amount": "-1" }, { "op": "take_item", "item": "fc-rules:arrow" },
-                { "op": "damage", "track": "fc-rules:hp", "amount": "1 / campaign.var.divisor" }] },
+                { "op": "take_currency", "currency": "fc-rules:gold", "amount": "3" }, { "op": "damage", "track": "fc-rules:hp", "amount": "1 / campaign.var.divisor" }] },
               { "type": "event", "id": "collapse", "kind": "effect", "member": 1, "operations": [
                 { "op": "damage", "track": "fc-rules:hp", "amount": "3" }, { "op": "advance_time", "minutes": "1" },
                 { "op": "damage", "track": "fc-rules:hp", "amount": "2" }, { "op": "damage", "track": "fc-rules:hp", "amount": "1 / campaign.var.divisor" }] },

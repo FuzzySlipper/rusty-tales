@@ -98,29 +98,34 @@ public sealed class SceneOperations(CampaignRunner runner)
     private readonly List<Unsettled> _unsettled = [];
 
     /// <summary>
-    /// Runs operations on characters. When they fail partway, what they did to those characters and to the shared
-    /// pack is taken back, except what stood before time moved in them (<see cref="Settle"/>).
+    /// Runs operations on characters. When they fail partway, what they did to those characters and to the party is
+    /// taken back, except what stood before time moved in them (<see cref="Settle"/>). The party is in it whoever they
+    /// act on, since items and money come from any member and go to any member.
     /// </summary>
     private bool AllOrNothing(IEnumerable<Character> characters, Func<bool> operations)
     {
         int outer = _unsettled.Count;
-        _unsettled.AddRange(characters.Distinct().Select(character => new Unsettled(character, State.Inventory, runner.Fights.FighterOf(character))));
+        _unsettled.AddRange(characters.Concat(State.Party).Distinct().Select(character => new Unsettled(character, State.Inventory, runner.Fights.FighterOf(character))));
         try
         {
-            return operations();
+            bool result = operations();
+
+            // Operations these ran inside can still fail, and take back someone only these reached.
+            List<Unsettled> kept = outer == 0 ? [] : _unsettled.Skip(outer).Where(one => !_unsettled.Take(outer).Any(one.IsFor)).ToList();
+            _unsettled.RemoveRange(outer, _unsettled.Count - outer);
+            _unsettled.AddRange(kept);
+            return result;
         }
         catch
         {
-            foreach (Unsettled one in _unsettled.Skip(outer))
+            // The last first, so that everyone ends as they were earliest.
+            for (int index = _unsettled.Count - 1; index >= outer; index--)
             {
-                one.TakeBack();
+                _unsettled[index].TakeBack();
             }
 
-            throw;
-        }
-        finally
-        {
             _unsettled.RemoveRange(outer, _unsettled.Count - outer);
+            throw;
         }
     }
 
@@ -152,6 +157,8 @@ public sealed class SceneOperations(CampaignRunner runner)
             _fighter = fighter;
             KeepRest();
         }
+
+        public bool IsFor(Unsettled other) => ReferenceEquals(_live, other._live);
 
         public void Settle()
         {
