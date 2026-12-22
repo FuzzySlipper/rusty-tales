@@ -77,6 +77,7 @@ public static class RpgHooks
             new("delta_days", ExprType.Number, "Elapsed fractional campaign days jumped."),
             new("game_ms", ExprType.Number, "New total elapsed game milliseconds."),
             new("date", ExprType.Text, "Formatted calendar date and time after the jump."),
+            new("left_game_ms", ExprType.Number, "Game milliseconds it stopped short by, when something asked for the player on the way; 0 when all of it passed."),
         ],
         raised =>
         [
@@ -85,6 +86,7 @@ public static class RpgHooks
             ("delta_days", ScriptArg.Of(raised.DeltaDays)),
             ("game_ms", ScriptArg.Of(raised.GameMs)),
             ("date", ScriptArg.Of(raised.Date)),
+            ("left_game_ms", ScriptArg.Of(raised.LeftGameMs)),
         ]);
 
     /// <summary>Raised at each calendar periodic boundary (e.g. every 5 game minutes).</summary>
@@ -497,17 +499,19 @@ public static class RpgHooks
     /// <summary>Raised after a rest event finishes or is interrupted by a wandering encounter or camp ambush.</summary>
     public static EventPoint<RestCompletedRaised> RestCompleted { get; } = new(
         "rest.completed",
-        "Raised after a rest event completes recovery (interrupted = false) or is cut short by a wandering encounter or camp ambush (interrupted = true).",
+        "Raised after a rest event completes recovery (interrupted = false) or is cut short (interrupted = true, with the reason). A rest cut short gives only the periods that passed whole.",
         [
             new("area", ExprType.Text, "The area where the party rested (module:id).", "area"),
-            new("hours", ExprType.Number, "Total game hours elapsed during the rest attempt (0 for immediate rest)."),
-            new("interrupted", ExprType.Boolean, "True if a wandering encounter or camp ambush interrupted the rest."),
+            new("hours", ExprType.Number, "Total game hours elapsed during the rest attempt (0 for immediate rest), counting part of a period."),
+            new("interrupted", ExprType.Boolean, "True if something cut the rest short."),
+            new("reason", ExprType.Text, "What cut it short: \"wandering\", \"ambush\", \"rest.tick\", \"held\" when a menu, service or fight opened, or the reason an interrupt operation gave. Empty when nothing did."),
         ],
         raised =>
         [
             ("area", ScriptArg.Of(raised.Area)),
             ("hours", ScriptArg.Of(raised.Hours)),
             ("interrupted", ScriptArg.Of(raised.Interrupted)),
+            ("reason", ScriptArg.Of(raised.Reason)),
         ]);
 
     /// <summary>Raised once after every successful exploration action that consumes a turn.</summary>
@@ -1601,7 +1605,7 @@ public sealed record CombatGuardAnswer(bool Applies);
 public sealed record CombatRankAnswer(decimal Rank);
 
 /// <summary>Raised after a discrete clock jump.</summary>
-public sealed record ClockJumpedRaised(string Reason, long DeltaGameMs, decimal DeltaDays, long GameMs, string Date);
+public sealed record ClockJumpedRaised(string Reason, long DeltaGameMs, decimal DeltaDays, long GameMs, string Date, long LeftGameMs);
 
 /// <summary>Raised when one or more calendar periodic boundaries are crossed.</summary>
 public sealed record ClockPeriodicRaised(long PeriodIndex, long GameMs, string Date);
@@ -1755,7 +1759,7 @@ public sealed record AdvancementClassChangedRaised(
     bool Promotion);
 
 /// <summary>Raised when a rest event completes or is interrupted.</summary>
-public sealed record RestCompletedRaised(string Area, decimal Hours, bool Interrupted);
+public sealed record RestCompletedRaised(string Area, decimal Hours, bool Interrupted, string Reason);
 
 /// <summary>Raised once after every successful exploration action that consumes a turn.</summary>
 public sealed record TurnAfterRaised(long Turn, string Action, string Verb, int Cost, string Area, long Steps);

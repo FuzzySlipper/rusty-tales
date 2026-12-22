@@ -751,7 +751,7 @@ public sealed class SimulationGroupsTests
         Assert.True(code == TalesCli.Ok, text);
         (code, text) = Cli(scratch, "sim", "world", campaign, "--load", "start.json", "--days", "30", "--check-splits");
         Assert.True(code == TalesCli.Ok, text);
-        Assert.Contains("the same as in one jump: smaller jumps, uneven jumps, saves and reloads, clock steps around each wake", text);
+        Assert.Contains("the same as in one jump: smaller jumps, uneven jumps, saves and reloads, pauses for work, each saved and reloaded, clock steps around each wake", text);
 
         // How far the clock has gone in steps since the last jump is what a script may not depend on.
         File.WriteAllText(script, Busy + """

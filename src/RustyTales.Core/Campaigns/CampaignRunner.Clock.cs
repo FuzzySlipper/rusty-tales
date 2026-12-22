@@ -113,7 +113,7 @@ public sealed partial class CampaignRunner
     public ClockStatus GetClockStatus(bool externalHold = false)
     {
         ClockStatus status = StatusBesidesFailure(externalHold);
-        return status with { Holding = status.Holding || TimeStopped };
+        return status with { Holding = status.Holding || TimeStopped || StillPassing };
     }
 
     private ClockStatus StatusBesidesFailure(bool externalHold = false)
@@ -237,7 +237,10 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>
-    /// Jumps the unified game clock forward discretely by <paramref name="deltaGameMs"/> game milliseconds.
+    /// Jumps the unified game clock forward discretely by <paramref name="deltaGameMs"/> game milliseconds. This is
+    /// for time a rule or a script passes, such as <c>advance_time</c>: it can't be interrupted, so what asks for
+    /// the player waits until it has passed. Something the party spends time on, with a result at the end, is an
+    /// <see cref="Activity"/> (<see cref="Undertake"/>).
     /// </summary>
     public void JumpTime(long deltaGameMs, string reason, DiceRoller dice, List<PlayFact> facts, bool emitFact = false)
     {
@@ -256,16 +259,28 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>Passes what is left of a jump, which reports itself when it arrives.</summary>
-    private void Jump(decimal leftGameMs, OwedJump whole, DiceRoller dice, List<PlayFact> facts, Func<string?>? stopReason = null)
+    private JumpEnd Jump(decimal leftGameMs, OwedJump whole, DiceRoller dice, List<PlayFact> facts, Func<string?>? stopReason = null, bool paced = false)
     {
-        ClockAdvanceResult result = Owing(AdvanceCalendar(leftGameMs, dice, facts, discretePassage: true, stopReason), Passing.Jump, whole);
-        if (result.StopReason == FailedWake)
+        Func<string?>? stop = whole.Interruptible ? () => IsAwaitingInput() ? "held" : stopReason?.Invoke() : stopReason;
+        int travelling = whole.Activity is Journey ? 1 : 0;
+        _travelling += travelling;
+        ClockAdvanceResult result;
+        try
         {
-            return;
+            result = Owing(AdvanceCalendar(leftGameMs, dice, facts, discretePassage: true, stop, whole.Interruptible, paced), Passing.Jump, whole);
+        }
+        finally
+        {
+            _travelling -= travelling;
+        }
+
+        if (result.StopReason is FailedWake or WorkPause)
+        {
+            return new JumpEnd(true, result.RemainingGameMs);
         }
 
         CalendarConfig calendar = Calendar;
-        (long fromMs, long fromGameMs, long deltaGameMs, string reason, bool emitFact) = whole;
+        (long fromMs, long fromGameMs, long deltaGameMs, string reason, bool emitFact) = (whole.FromMs, whole.FromGameMs, whole.DeltaGameMs, whole.Reason, whole.EmitFact);
 
         // This jump's own time: one made on the way by a timer has already reported its share.
         long reachedGameMs = deltaGameMs - result.RemainingMs;
@@ -291,8 +306,25 @@ public sealed partial class CampaignRunner
             facts.Add(new ClockJumpedFact(reason, reachedGameMs, reachedDays, now.Formatted));
         }
 
-        context.Raise(RpgHooks.ClockJumped, new ClockJumpedRaised(reason, reachedGameMs, reachedDays, _state.Time.GameMs, now.Formatted));
+        if (whole.Interruptible && result.RemainingGameMs > 0 && !_state.Ended)
+        {
+            facts.Add(Stopped(whole.Activity, reachedGameMs, result.RemainingGameMs));
+        }
+
+        context.Raise(RpgHooks.ClockJumped, new ClockJumpedRaised(reason, reachedGameMs, reachedDays, _state.Time.GameMs, now.Formatted, result.RemainingMs));
+        return new JumpEnd(false, result.RemainingGameMs);
     }
+
+    /// <summary>What the player is told when a wait or an activity stops partway.</summary>
+    private InterruptedFact Stopped(Activity? activity, decimal passedGameMs, decimal leftGameMs) => new(
+        activity?.Kind ?? "wait",
+        activity?.Name ?? "The wait",
+        TellInterruptions(),
+        checked((long)passedGameMs),
+        checked((long)decimal.Ceiling(leftGameMs)),
+        DurationText(passedGameMs),
+        DurationText(leftGameMs),
+        activity is Journey or Lesson);
 
     private void FirePeriodicTicks(CampaignContext context, CalendarConfig calendar)
     {
@@ -419,25 +451,29 @@ public sealed partial class CampaignRunner
 
     /// <summary>
     /// As <see cref="Advance(int, ITalesRandom)"/>, with how much of <paramref name="deltaMs"/> ran before a hold stopped it.
-    /// All of it counts when a failed wake did, since the rest passes once the host has dealt with that.
+    /// All of it counts when a failed wake or a pause for too much work did, since the rest passes later, and when
+    /// a request for the player did, since a replay's own wait stops at that same moment.
     /// </summary>
     public List<PlayFact> Advance(int deltaMs, ITalesRandom random, out long ranMs)
     {
-        ranMs = 0;
         List<PlayFact> facts = [];
-        if (Paused || TimeStopped)
-        {
-            return facts;
-        }
-
-        if (!ClockBlocked() && deltaMs > 0)
-        {
-            // After a failed wake the rest is owed, not dropped, so all of it counts as run.
-            ClockAdvanceResult result = PassSteps(deltaMs * TimelineScale, random, facts);
-            ranMs = result.StopReason == FailedWake ? deltaMs : deltaMs - result.RemainingMs;
-        }
-
+        FinishPassing(random, facts);
+        BeginWork();
+        long ran = 0;
+        Answering(random, facts, () => ran = AdvanceBy(deltaMs, random, facts, paced: true));
+        ranMs = ran;
         return facts;
+    }
+
+    private long AdvanceBy(int deltaMs, ITalesRandom random, List<PlayFact> facts, bool paced)
+    {
+        if (Paused || TimeStopped || ClockBlocked() || deltaMs <= 0)
+        {
+            return 0;
+        }
+
+        ClockAdvanceResult result = PassSteps(deltaMs * TimelineScale, random, facts, paced);
+        return result.StopReason is FailedWake or WorkPause or Interrupted ? deltaMs : deltaMs - result.RemainingMs;
     }
 
     /// <summary>True while turn-based pacing is explicitly advancing the clock to the next actor's turn.</summary>
@@ -482,7 +518,8 @@ public sealed partial class CampaignRunner
         _inExplicitWait = true;
         try
         {
-            facts.AddRange(Advance(clock.SuperhotActionMs, random));
+            AdvanceBy(clock.SuperhotActionMs, random, facts, paced: false);
+            AnswerInterruptions(random, facts);
         }
         finally
         {
@@ -511,7 +548,7 @@ public sealed partial class CampaignRunner
     {
         Definition area = _state.Area;
         while (!_state.Ended
-            && !TimeStopped
+            && !Halted
             && !IsAwaitingInput()
             && !Paused
             && _state.Area == area
@@ -519,10 +556,11 @@ public sealed partial class CampaignRunner
             && Domains.Tactics.TacticsDomain.PartyBusyUntil(new CampaignContext(this, null, [])) is long until)
         {
             long steps = Math.Max(1, (until - _state.Clock.PresentMs + _state.Clock.StepMs - 1) / _state.Clock.StepMs);
-            facts.AddRange(Advance(_state.Clock.MillisecondsUntil(steps), random));
+            AdvanceBy(_state.Clock.MillisecondsUntil(steps), random, facts, paced: false);
+            AnswerInterruptions(random, facts);
         }
 
-        if (TimeStopped)
+        if (Halted)
         {
             Owe(0, Passing.UntilFree);
         }
@@ -680,7 +718,16 @@ public sealed partial class CampaignRunner
         _inExplicitWait = true;
         try
         {
-            return Advance(ms, random);
+            List<PlayFact> facts = [];
+            decimal from = ExactCalendarTime;
+            decimal asked = ms * TimelineScale;
+            AdvanceBy(ms, random, facts, paced: true);
+            if (!Halted && !_state.Ended && _state.Time.Interruptions.Count > 0 && ExactCalendarTime - from < asked)
+            {
+                facts.Add(Stopped(null, ExactCalendarTime - from, asked - (ExactCalendarTime - from)));
+            }
+
+            return facts;
         }
         finally
         {
@@ -696,7 +743,8 @@ public sealed partial class CampaignRunner
         }
 
         List<PlayFact> facts = [];
-        JumpTime(deltaGameMs, "wait", new DiceRoller(random, _state.Seed, "tales.clock.advance"), facts, emitFact: true);
+        OwedJump jump = new(_state.Clock.PresentMs, _state.Time.GameMs, deltaGameMs, "wait", EmitFact: true, Interruptible: CanStopForPlayer());
+        Jump(deltaGameMs, jump, new DiceRoller(random, _state.Seed, "tales.clock.advance"), facts, paced: true);
         return facts;
     }
 

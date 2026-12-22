@@ -734,8 +734,15 @@ public sealed class Advancement(CampaignRunner runner)
                 trained));
     }
 
+    /// <summary>
+    /// Whether a trained level could be taken now with these choices, reporting why not. Nothing changes and no
+    /// hook is asked: they have their say when the level is taken, at the end of the lesson.
+    /// </summary>
+    internal bool CanLevel(int member, string[] options, DiceRoller dice, List<PlayFact> facts) =>
+        Level(member, options, dice.Keyed(State.Seed, "tales.training.check"), facts, trained: true, tryOnly: true);
+
     /// <summary>The level command: takes the levels a character has the experience for, with the choices they need.</summary>
-    internal bool Level(int member, string[] options, DiceRoller dice, List<PlayFact> facts, bool trained = false, bool ignoreTraining = false)
+    internal bool Level(int member, string[] options, DiceRoller dice, List<PlayFact> facts, bool trained = false, bool ignoreTraining = false, bool tryOnly = false)
     {
         if (member < 1 || member > State.Party.Count)
         {
@@ -761,7 +768,7 @@ public sealed class Advancement(CampaignRunner runner)
             given[options[index]] = options[++index];
         }
 
-        Character character = State.Party[member - 1];
+        Character character = tryOnly ? State.Party[member - 1].Copy() : State.Party[member - 1];
         string? nextClass = given.GetValueOrDefault("--class");
         if (nextClass is null && !CharacterRules.ReadyToLevel(Rules, character))
         {
@@ -773,7 +780,7 @@ public sealed class Advancement(CampaignRunner runner)
         List<ModuleDiagnostic> problems = [];
         int before = dice.Rolls.Count;
         (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
-            PreLevelCallbacks(character, trained, dice, facts);
+            tryOnly ? default : PreLevelCallbacks(character, trained, dice, facts);
         if (CharacterRules.AddExperience(
             Rules,
             character,
@@ -785,7 +792,7 @@ public sealed class Advancement(CampaignRunner runner)
             List(given.GetValueOrDefault("--boosts")),
             trained: trained || ignoreTraining,
             oneLevel: trained,
-            onLevelGained: gain => RaiseLevelUp(character, gain, trained, dice, facts),
+            onLevelGained: tryOnly ? null : gain => RaiseLevelUp(character, gain, trained, dice, facts),
             onBeforeLevelUp: beforeHook,
             resolveLevelHp: hpHook,
             beginLevelRollback: rollback) is not List<LevelGain> gains)
@@ -802,7 +809,11 @@ public sealed class Advancement(CampaignRunner runner)
             return false;
         }
 
-        ReportLevels(character, member, gains, before, dice, facts);
+        if (!tryOnly)
+        {
+            ReportLevels(character, member, gains, before, dice, facts);
+        }
+
         if (problems.Count > 0)
         {
             facts.Add(new RefusedFact(string.Join(" ", problems.Select(problem => problem.Message))));

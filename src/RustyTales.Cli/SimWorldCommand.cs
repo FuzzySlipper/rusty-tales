@@ -32,7 +32,11 @@ internal static class SimWorldCommand
     /// Moments to pass in clock steps, as live play does, with jumps between them: thirty days hold
     /// 130 million steps of 20 ms, and what matters is how they meet something that is due.
     /// </param>
-    private sealed record Split(string Name, int Pieces, bool Reload = false, IReadOnlyList<long>? StepAround = null);
+    /// <param name="WorkPerTurn">Pauses after this much scheduled work, and saves and loads the game there, even between two wakes at one moment.</param>
+    private sealed record Split(string Name, int Pieces, bool Reload = false, IReadOnlyList<long>? StepAround = null, int? WorkPerTurn = null);
+
+    /// <summary>About how often the lane that pauses for work does so, however busy the world is: each pause is also a save and a load.</summary>
+    private const int Pauses = 400;
 
     private const int StepsEachSide = 10;
 
@@ -169,17 +173,23 @@ internal static class SimWorldCommand
     private static Ran Pass(ModuleSet set, byte[] start, long gameMs, Split split, Func<GroupTrace?, PlayFact?, bool>? until = null)
     {
         RuleSet rules = set.Rules!;
-        CampaignState state = Loaded(set, start);
-        CampaignRunner runner = new(rules, state);
         List<GroupTrace> wakes = [];
+        CampaignState state = null!;
+        CampaignRunner runner = null!;
+        Load(start);
         List<PlayFact> facts = [];
         string? stopped = null;
         long left = gameMs;
         foreach ((long pass, bool steps) in PiecesOf(split, gameMs, StepsEachSide * (long)(state.Clock.StepMs * runner.Calendar.TimeScale), () => state.Time.GameMs))
         {
             left -= pass;
-            state.Domains.Get(SimulationsSection.Instance).Trace = wakes.Add;
             PlayCommand.Headless(rules, runner, () => runner.PassUnplayed(pass, steps, DeterministicRandom.Shared, facts, until is null ? null : Stop));
+            while (runner.StillPassing)
+            {
+                Load(Encoding.UTF8.GetBytes(SaveFile.ToJson(state, set)));
+                PlayCommand.Headless(rules, runner, () => runner.PassUnplayed(0, steps, DeterministicRandom.Shared, facts));
+            }
+
             if (runner.TimeStopped)
             {
                 stopped = CampaignRunner.FailedWake;
@@ -190,8 +200,7 @@ internal static class SimWorldCommand
             }
             else if (split.Reload && left > 0)
             {
-                state = Loaded(set, Encoding.UTF8.GetBytes(SaveFile.ToJson(state, set)));
-                runner = new CampaignRunner(rules, state);
+                Load(Encoding.UTF8.GetBytes(SaveFile.ToJson(state, set)));
             }
 
             if (stopped is not null)
@@ -201,6 +210,13 @@ internal static class SimWorldCommand
         }
 
         return new Ran(state, runner, wakes, facts, stopped);
+
+        void Load(byte[] save)
+        {
+            state = Loaded(set, save);
+            state.Domains.Get(SimulationsSection.Instance).Trace = wakes.Add;
+            runner = new CampaignRunner(rules, state) { WorkPerTurn = split.WorkPerTurn };
+        }
 
         string? Stop()
         {
@@ -376,6 +392,7 @@ internal static class SimWorldCommand
             new("smaller jumps", hours),
             new("uneven jumps", 7),
             new("saves and reloads", Math.Max(3, hours / 6), Reload: true),
+            new("pauses for work, each saved and reloaded", 1, WorkPerTurn: 1 + (whole.Wakes.Count / Pauses)),
             new("clock steps around each wake", 1, StepAround: whole.Wakes.Select(wake => wake.NowMs).Distinct().ToList()),
         ];
         CalendarConfig calendar = whole.Runner.Calendar;

@@ -84,11 +84,9 @@ public sealed class Trainer(CampaignRunner runner)
         }
 
         Character character = State.Party[member - 1];
-        if (trainer.Json.TryGetProperty("max_level", out JsonElement capEl)
-            && capEl.TryGetInt32(out int maxLevel)
-            && character.Level >= maxLevel)
+        if (IsPastCap(trainer, character))
         {
-            facts.Add(new RefusedFact($"{character.Name} is already level {character.Level}; this trainer only trains up to level {maxLevel}."));
+            facts.Add(new RefusedFact($"{character.Name} is already level {character.Level}; this trainer only trains up to level {trainer.Json.GetProperty("max_level").GetInt32()}."));
             return;
         }
 
@@ -113,17 +111,93 @@ public sealed class Trainer(CampaignRunner runner)
 
             return duration;
         });
-        decimal elapsed = CampaignRunner.Located(daysOwner, daysPath, () => checked(State.ElapsedDays + days));
-        if (!runner.Advancement.Level(member, options, dice, facts, trained: true))
+        CampaignRunner.Located(daysOwner, daysPath, () => checked(State.ElapsedDays + days));
+        bool canStop = trainer.Json.TryGetProperty("interruptible", out JsonElement stops) && stops.GetBoolean();
+        Lesson lesson = new(trainer, State.Area, character.Id, character.Name, options, days, canStop);
+        if (days > 0 && (runner.TimeRefusal ?? runner.UnfinishedRefusal(lesson)) is string refusal)
+        {
+            facts.Add(new RefusedFact(refusal));
+            return;
+        }
+
+        if (!runner.Advancement.CanLevel(member, options, dice, facts))
         {
             return;
         }
 
         CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
-        runner.JumpDays(days, "train", dice, facts, emitFact: false);
-        facts.Add(new TextFact($"{character.Name} trains for {CampaignRunner.Fact(days)} days and {CampaignRunner.Fact(price)} {currency.Name.ToLowerInvariant()}. Campaign time: {CampaignRunner.Fact(State.ElapsedDays)} days.") { Rolls = dice.Rolls.Skip(before).ToList() });
-        facts.Add(Snapshot()!);
+        facts.Add(new TextFact($"{character.Name} trains for {CampaignRunner.Fact(days)} days and {CampaignRunner.Fact(price)} {currency.Name.ToLowerInvariant()}.") { Rolls = dice.Rolls.Skip(before).ToList() });
+        if (canStop)
+        {
+            // Closed for the lesson, so that something else that opens is seen to need the player.
+            Opened.Open = null;
+        }
+
+        runner.UndertakeCommand(lesson, runner.Calendar.DaysToGameMs(days), dice, facts);
     }
+
+    /// <summary>
+    /// The end of a lesson: the level, if the trainee can still take it, and otherwise whatever the trainer
+    /// says happens instead. The trainer is then open again, if the party is still there with nothing else to answer.
+    /// </summary>
+    internal void Conclude(Lesson lesson, decimal leftGameMs, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (leftGameMs > 0)
+        {
+            runner.Suspend(lesson, leftGameMs, lesson.Area);
+            return;
+        }
+
+        int index = State.Party.FindIndex(character => character.Id == lesson.Trainee);
+        Character? trainee = index < 0 ? null : State.Party[index];
+        bool taught = false;
+        if (trainee is not null && !RpgScriptReads.IsMemberDown(new CampaignContext(runner, dice, facts), trainee) && !IsPastCap(lesson.Trainer, trainee))
+        {
+            int before = trainee.Level;
+            taught = runner.Advancement.Level(index + 1, [.. lesson.Options], dice, facts, trained: true) || trainee.Level > before;
+        }
+
+        if (taught)
+        {
+            facts.Add(new TextFact($"{lesson.TraineeName}'s training is done. Campaign time: {CampaignRunner.Fact(State.ElapsedDays)} days."));
+        }
+        else
+        {
+            facts.Add(new TextFact($"{lesson.TraineeName} can't finish the training."));
+            if (lesson.Trainer.Json.TryGetProperty("unfinished_event", out _))
+            {
+                if (Opened.Open == lesson.Trainer)
+                {
+                    Opened.Open = null;
+                }
+
+                runner.Chain.Run(Rules.Reference(lesson.Trainer, "$.unfinished_event"), dice, facts);
+            }
+        }
+
+        if (State.Ended || State.Area != lesson.Area)
+        {
+            if (Opened.Open == lesson.Trainer)
+            {
+                Opened.Open = null;
+            }
+
+            return;
+        }
+
+        if (Opened.Open is null && !runner.IsAwaitingInput() && State.Party.Count > 0)
+        {
+            Opened.Open = lesson.Trainer;
+        }
+
+        if (Opened.Open == lesson.Trainer)
+        {
+            facts.Add(Snapshot()!);
+        }
+    }
+
+    private static bool IsPastCap(Definition trainer, Character character) =>
+        trainer.Json.TryGetProperty("max_level", out JsonElement cap) && cap.TryGetInt32(out int maxLevel) && character.Level >= maxLevel;
 
     internal bool Reclass(int member, string classId, DiceRoller dice, List<PlayFact> facts, IReadOnlyList<string>? features = null)
     {

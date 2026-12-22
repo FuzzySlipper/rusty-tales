@@ -85,6 +85,7 @@ public sealed class RestockAndRoamingGroupsTests
               { "type": "event", "id": "cart_arrives", "kind": "set", "variable": "seen", "value": "campaign.var.seen + 1" },
               { "type": "event", "id": "cart_leaves", "kind": "set", "variable": "left", "value": "campaign.var.left + 1" },
               { "type": "event", "id": "still_nap", "kind": "rest", "text": "You nap.", "resting": "tiny-rules:nap", "periods": 9, "tracks": [], "advance_roaming": false },
+              { "type": "event", "id": "walk", "kind": "travel", "area": "yard", "entry": "start", "days": 1 },
               { "type": "event", "id": "nap", "kind": "rest", "text": "You nap.", "resting": "tiny-rules:nap", "periods": 9, "tracks": [] },
               { "type": "area", "id": "hall", "name": "Hall", {{clock}} "map": ["+--+--+--+", "|        |", "+--+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } },
               { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } },
@@ -377,6 +378,23 @@ public sealed class RestockAndRoamingGroupsTests
         play.Do("leave", "wait 1h");
         Assert.Null(ShopDomain.StateOf(play.Runner.State.Domains).Open);
         Assert.Equal((2, 2), play.Cart);
+    }
+
+    /// <summary>On a journey the player's party is on no map, so nobody comes or goes in front of it (#12120).</summary>
+    [Fact]
+    public void A_party_on_a_journey_sees_no_one_come_or_go()
+    {
+        using TempModules scratch = new();
+        string directory = Write(scratch);
+        Play there = new(scratch, directory);
+        there.Do("wait 1d");
+        Assert.True(there.Var("seen") > 0 && there.Var("left") > 0);
+
+        Play away = new(scratch, directory);
+        away.Do("run walk");
+        Assert.Equal((Day, "yard"), (away.Runner.State.Time.GameMs, away.Runner.State.Area.Id));
+        Assert.Equal((0m, 0m), (away.Var("seen"), away.Var("left")));
+        Assert.Equal(there.Cart, away.Cart);
     }
 
     [Fact]

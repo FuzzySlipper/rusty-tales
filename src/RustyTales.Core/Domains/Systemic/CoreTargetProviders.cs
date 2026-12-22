@@ -232,6 +232,9 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
         }
 
         int memberIndex = state.Party.IndexOf(member);
+
+        // On a journey the party is on no map: its own conditions go on, and what burns where it set out can't reach it.
+        bool here = memberIndex >= 0 && !runner.PartyAway;
         Creature creature = member.ToLiveCreature(member.Name);
         HashSet<string> tags = StimulusEngine.CollectCreatureTags(creature);
         (int cellX, int cellY, double wx, double wy, double wz) = memberIndex >= 0
@@ -250,12 +253,12 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
             Creature = creature,
             Tags = tags,
             Conditions = member.ActiveConditions,
-            AreaId = memberIndex >= 0 ? state.Area.QualifiedId : null,
-            X = memberIndex >= 0 ? cellX : null,
-            Y = memberIndex >= 0 ? cellY : null,
-            WorldX = memberIndex >= 0 ? wx : null,
-            WorldY = memberIndex >= 0 ? wy : null,
-            WorldZ = memberIndex >= 0 ? wz : null,
+            AreaId = here ? state.Area.QualifiedId : null,
+            X = here ? cellX : null,
+            Y = here ? cellY : null,
+            WorldX = here ? wx : null,
+            WorldY = here ? wy : null,
+            WorldZ = here ? wz : null,
             ApplyTrackDamage = memberIndex >= 0 && state.PendingCombat is null
                 && Tactics.TacticsArea.Find(runner.Rules, state.Area.QualifiedId) is Tactics.TacticsArea { Party: not null }
                 ? (r, track, flooredAmount, stimulusId, dice, facts) =>

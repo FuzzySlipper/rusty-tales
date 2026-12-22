@@ -18,9 +18,10 @@ seed 1
 > level 1
   Can't: leave the trainer first, or use train <member> with level choices.
 > train 1
+  A trains for 2 days and 2 gold.
   A reaches level 2 (Warrior 2): +2 hit points.
   A has the experience for a new level; use train 1 at a training event.
-  A trains for 2 days and 2 gold. Campaign time: 2 days.
+  A's training is done. Campaign time: 2 days.
   Train here. [1] A: 4 gold (ready). Commands: train <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], leave.
 > train 1
   Can't: Training costs 4 gold; the party has 3.

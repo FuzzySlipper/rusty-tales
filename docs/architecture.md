@@ -1254,6 +1254,31 @@ was passing time finishes at the frozen moment. The time it still had to pass is
 playing out goes on by itself then, before whatever the turn was part of. `tales sim world`
 (`SimWorldCommand`) runs all this with nobody playing.
 
+**Time that can stop partway.** What the party spends time on, with a result at the end, is an `Activity`
+(`Domains/Clock/Activities.cs`): a `Journey` (every fare route and `travel`, concluded by `Journeys` in
+`Domains/Travel/`), a `Lesson` (`Trainer`) or a `RestPeriod` (`Resting`). `CampaignRunner.Undertake` passes its time as a
+jump and then concludes it. The jump carries the activity when it is owed, so the result comes once, however the
+time was stopped. Costs are paid before, and `CampaignRunner.PartyAway` says the party is on no map meanwhile.
+Three things stop time, and `CampaignRunner.Activities.cs` holds the last two:
+
+| Stopped by | What is left | Who has control |
+| --- | --- | --- |
+| A failed wake | owed, until `simulation retry` or `set_aside` | the host, to deal with the failure |
+| A request for the player (`Interrupt`, the `interrupt` operation) | dropped from a wait or rest; kept as `CampaignTime.Suspended` for a journey or lesson, until `continue` or `abandon` | the player |
+| Too much work (`WorkPerTurn`) | owed, until `ContinuePassing` | nobody: `StillPassing` holds the clock, and the next command finishes it first |
+
+A request stops only time that allows it, once everything due at that moment has run. That is `wait`, a host's
+frames, rest, and a journey or lesson that opted in, unless something was already waiting for the player when it began. Anything else
+(`JumpTime` for `advance_time`, exploration turns, a stepped area's pacing, fights) passes to its end first.
+`AnswerInterruptions` then tells the reason and runs its event, after the activity has wrapped up.
+
+`WorkPerTurn` counts pieces of `ClockWork`, never real time, and is null except in the Game, which passes 64 per
+update. A pause can fall between two groups due at one moment, and is saved like any owed time. Only advances with
+nothing but saved work after them pause: `wait`, frames, `board`, `train` and `continue`. Those three commands start
+their activity after their handler (`UndertakeCommand`), and the rest of the command (queued events,
+`exploration.pass`) is `FinishCommand`, owed as `Passing.Command` if time stopped. A rest, or a journey begun by an
+event, a trigger or a script, has the rest of that event waiting in memory, so it runs whole in one update.
+
 The calendar's `time_scale` relates the two clock bases: calendar time is
 always simulation time multiplied by it. The clock saves the fraction of a
 calendar millisecond, so conversion uses absolute instants and splitting a wait

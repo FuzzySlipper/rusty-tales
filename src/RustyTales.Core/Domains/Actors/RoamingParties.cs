@@ -305,7 +305,7 @@ public sealed partial class AreaActors
             return;
         }
 
-        _playerBusyAtRoamingTurn = runner.IsAwaitingInput();
+        _playerBusyAtRoamingTurn = runner.IsAwaitingInput() || runner.PartyAway;
         try
         {
             if (!HookTakesRoamingTurn(id, party.GetProperty("name").GetString()!, rp, dice, facts)
@@ -352,7 +352,7 @@ public sealed partial class AreaActors
                 State.Area.QualifiedId,
                 State.X,
                 State.Y,
-                string.Equals(rp.AreaId, State.Area.QualifiedId, StringComparison.Ordinal)),
+                PlayerIsIn(rp.AreaId)),
             out RoamingTurnAnswer? answer);
         return answer is null ? claimed : answer.Handled == true;
     }
@@ -387,7 +387,7 @@ public sealed partial class AreaActors
         JsonElement at = nextStop.GetProperty("at");
         int x = at[0].GetInt32();
         int y = at[1].GetInt32();
-        bool meetsPlayer = destination == State.Area && x == State.X && y == State.Y;
+        bool meetsPlayer = PlayerIsIn(destination.QualifiedId) && x == State.X && y == State.Y;
         if (meetsPlayer && FindAdjacentFreeCell(destination, x, y) is (int besideX, int besideY))
         {
             (x, y) = (besideX, besideY);
@@ -406,10 +406,13 @@ public sealed partial class AreaActors
         }
     }
 
+    /// <summary>Whether the player's party is in the area: on a journey it is in none.</summary>
+    private bool PlayerIsIn(string areaId) => !runner.PartyAway && string.Equals(areaId, State.Area.QualifiedId, StringComparison.Ordinal);
+
     /// <summary>Runs a route stop's <c>depart</c> or <c>arrive</c> event if the player is there to see it, once they are free.</summary>
     private void RunStopEvent(string path, RoamingPartyState rp, DiceRoller dice, List<PlayFact> facts)
     {
-        if (rp.AreaId != State.Area.QualifiedId || !runner.Rules.References.TryGetValue((State.Campaign, path), out Definition? evt))
+        if (!PlayerIsIn(rp.AreaId) || !runner.Rules.References.TryGetValue((State.Campaign, path), out Definition? evt))
         {
             return;
         }

@@ -388,13 +388,27 @@ public sealed partial class CampaignRunner
     /// <summary>Begins play: where the party is, then the campaign's intro event. Rolls on scope tales.play.0.</summary>
     public List<PlayFact> Begin(ITalesRandom random)
     {
-        return WithDice(random, Begin);
+        List<PlayFact> facts = [];
+        Answering(random, facts, () => facts.AddRange(WithDice(random, Begin)));
+        return facts;
     }
 
-    /// <summary>Takes the next command, rolling on its own scope.</summary>
+    /// <summary>
+    /// Takes the next command, rolling on its own scope. Time still passing after a pause for too much work
+    /// passes first, and what asked for the player is answered last.
+    /// </summary>
     public List<PlayFact> Execute(string command, ITalesRandom random)
     {
         LastCommandMissedParser = false;
+        List<PlayFact> facts = [];
+        FinishPassing(random, facts);
+        BeginWork();
+        Answering(random, facts, () => facts.AddRange(Take(command, random)));
+        return facts;
+    }
+
+    private List<PlayFact> Take(string command, ITalesRandom random)
+    {
         if (!_state.Ended && SimulationCommand(command, random) is List<PlayFact> simulationFacts)
         {
             return simulationFacts;
@@ -437,9 +451,26 @@ public sealed partial class CampaignRunner
 
         _state.Commands++;
         bool commandCostTime = false;
-        List<PlayFact> facts = WithDice(random, dice => Execute(command, dice, out commandCostTime));
-        if (!facts.Any(fact => fact is RefusedFact))
+        List<PlayFact> facts;
+        _begun = null;
+        _takesActivity = true;
+        try
         {
+            facts = WithDice(random, dice => Execute(command, dice, out commandCostTime));
+        }
+        finally
+        {
+            _takesActivity = false;
+        }
+
+        if (_begun is { } begun)
+        {
+            _begun = null;
+            RunBegun(command, begun, random, facts);
+        }
+        else if (!facts.Any(fact => fact is RefusedFact))
+        {
+            AnswerInterruptions(random, facts);
             RunUntilPartyFree(random, facts);
             AdvanceSuperhotDiscreteAction(commandCostTime, random, facts);
         }
@@ -919,15 +950,19 @@ public sealed partial class CampaignRunner
     /// <summary>Runs an authored event chain directly on its own random scope, for dev console testing.</summary>
     public List<PlayFact> RunEvent(Definition evt, ITalesRandom random)
     {
+        List<PlayFact> facts = [];
+        FinishPassing(random, facts);
+        BeginWork();
         _state.Commands++;
-        return WithDice(random, dice =>
+        Answering(random, facts, () => facts.AddRange(WithDice(random, dice =>
         {
-            List<PlayFact> facts = [];
-            Chain.Run(evt, dice, facts);
+            List<PlayFact> ran = [];
+            Chain.Run(evt, dice, ran);
             Lighting.RecordExploredCells();
             AutomapDomain.SweepExplored(this);
-            return facts;
-        });
+            return ran;
+        })));
+        return facts;
     }
 
     /// <summary>
@@ -1290,7 +1325,7 @@ public sealed partial class CampaignRunner
             costsTime = domainCostsTime;
         }
 
-        if (looksOnly)
+        if (looksOnly || (_nestedCommandDepth == 0 && _begun is not null))
         {
             return facts;
         }

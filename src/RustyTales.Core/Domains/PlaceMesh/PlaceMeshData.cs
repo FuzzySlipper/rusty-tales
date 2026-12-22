@@ -175,7 +175,9 @@ public sealed record PlaceTravelDef(
     string? CostExprPath,
     decimal CostConst,
     string? Text,
-    string? InsufficientEventPath);
+    string? InsufficientEventPath,
+    string Path,
+    JsonElement Json);
 
 /// <summary>One 3D trigger volume (entrance portal, floor pressure plate, or horizontal region border).</summary>
 public sealed record PlaceTriggerDef(
@@ -855,7 +857,9 @@ public sealed class CompiledPlaceMesh
                     CostExprPath: costExpr,
                     CostConst: costConst,
                     Text: trEl.TryGetProperty("text", out JsonElement txEl) ? txEl.GetString() : null,
-                    InsufficientEventPath: trEl.TryGetProperty("insufficient_event", out _) ? $"{trBase}.insufficient_event" : null);
+                    InsufficientEventPath: trEl.TryGetProperty("insufficient_event", out _) ? $"{trBase}.insufficient_event" : null,
+                    Path: trBase,
+                    Json: trEl.Clone());
             }
 
             string? onStayPath = t.TryGetProperty("on_stay", out _) ? $"$.place_mesh.triggers[{i}].on_stay" : null;

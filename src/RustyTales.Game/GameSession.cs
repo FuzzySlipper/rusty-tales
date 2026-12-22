@@ -686,10 +686,17 @@ internal sealed class GameSession(ModuleLibrary library)
     /// </summary>
     public bool AdvanceClock(IEngineContext engine, uint admittedSteps, double stepSeconds)
     {
-        if (Guest
-            || !RunsRealTime
-            || Runner is not CampaignRunner runner
-            || HoldsWorld)
+        if (Guest || Runner is not CampaignRunner runner)
+        {
+            return false;
+        }
+
+        if (runner.StillPassing)
+        {
+            return PassClock(engine, runner, () => runner.ContinuePassing(DeterministicRandom.Shared));
+        }
+
+        if (!RunsRealTime || HoldsWorld)
         {
             return false;
         }
@@ -701,12 +708,40 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         long before = runner.Step;
+        return PassClock(engine, runner, () =>
+        {
+            List<PlayFact> facts = runner.Advance(ms, DeterministicRandom.Shared, out long ranMs);
+            Recorder.AddClockTime(ranMs, before);
+            return facts;
+        });
+    }
+
+    /// <summary>
+    /// Passes the rest of a wait or journey that paused for too much work, for a caller that reports on the
+    /// finished command and draws nothing meanwhile (live debug).
+    /// </summary>
+    public void FinishPassing(IEngineContext engine)
+    {
+        while (!Guest && Runner is { StillPassing: true } runner)
+        {
+            PassClock(engine, runner, () => runner.ContinuePassing(DeterministicRandom.Shared));
+        }
+    }
+
+    /// <summary>Passes time outside any command and shows what came of it; returns whether that changed what the player sees.</summary>
+    private bool PassClock(IEngineContext engine, CampaignRunner runner, Func<List<PlayFact>> pass)
+    {
+        int answered = runner.InterruptionsAnswered;
         long visualBefore = TacticsDomain.StateOf(runner.State.Domains).VisualVersion;
         try
         {
             LastRefusal = null;
-            List<PlayFact> facts = runner.Advance(ms, DeterministicRandom.Shared, out long ranMs);
-            Recorder.AddClockTime(ranMs, before);
+            List<PlayFact> facts = pass();
+            if (runner.InterruptionsAnswered != answered)
+            {
+                // A replayed wait stops where something asked for the player, so the time after it is another wait.
+                Recorder.Flush(this);
+            }
 
             long visualAfter = TacticsDomain.StateOf(runner.State.Domains).VisualVersion;
             bool visualChanged = visualAfter != visualBefore;
@@ -795,7 +830,24 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <summary>The facts the scene shows as motion and choreography (timed moves, action phases), until it takes them.</summary>
     private readonly List<PlayFact> _sceneFacts = [];
 
-    public CampaignRunner? Runner { get; private set; }
+    public CampaignRunner? Runner
+    {
+        get;
+        private set
+        {
+            field = value;
+            if (value is not null)
+            {
+                value.WorkPerTurn = ScheduledWorkPerUpdate;
+            }
+        }
+    }
+
+    /// <summary>
+    /// How much scheduled work one update runs before the rest of a long wait or journey is left for the next,
+    /// so that a busy distant world never holds up drawing. The result is the same however it is split.
+    /// </summary>
+    private const int ScheduledWorkPerUpdate = 64;
 
     /// <summary>
     /// The rules play reads: the running campaign's (the module set's plus the
@@ -2285,6 +2337,7 @@ internal sealed class GameSession(ModuleLibrary library)
             long before = runner.Step;
             long beforePresent = runner.State.Clock.PresentMs;
             long beforeJump = runner.State.Clock.JumpMs;
+            int answered = runner.InterruptionsAnswered;
             List<PlayFact> facts = runner.Execute(command, DeterministicRandom.Shared);
 
             if (runner.LastCommandMissedParser && Helpers.IsSirActive && resolvedCanonical is null)
@@ -2307,6 +2360,7 @@ internal sealed class GameSession(ModuleLibrary library)
                     before = runner.Step;
                     beforePresent = runner.State.Clock.PresentMs;
                     beforeJump = runner.State.Clock.JumpMs;
+                    answered = runner.InterruptionsAnswered;
                     List<PlayFact> routedFacts = runner.Execute(canonical, DeterministicRandom.Shared);
                     if (!runner.LastCommandMissedParser)
                     {
@@ -2328,9 +2382,10 @@ internal sealed class GameSession(ModuleLibrary library)
 
             // A wait's steps are recorded in place of its words. Any other command that
             // moved the clock did so in a stepped area, running it until the party was
-            // free, and its words replay those steps themselves. So do a wait's when a
-            // group's wake failed on the way: they also hold the time it still owes.
-            bool recordedWait = passesTime && !runner.TimeStopped && runner.State.Clock.JumpMs == beforeJump && runner.State.Clock.PresentMs > beforePresent;
+            // free, and its words replay those steps themselves. So do a wait's when it did
+            // not pass whole: a group's wake failed, something asked for the player, or
+            // there was too much work for one update. They also hold the time still to pass.
+            bool recordedWait = passesTime && !runner.TimeStopped && !runner.StillPassing && runner.InterruptionsAnswered == answered && runner.State.Clock.JumpMs == beforeJump && runner.State.Clock.PresentMs > beforePresent;
             if (recordedWait)
             {
                 Recorder.AddClockTime(runner.State.Clock.PresentMs - beforePresent, before);

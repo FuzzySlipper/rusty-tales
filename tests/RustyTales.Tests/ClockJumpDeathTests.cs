@@ -466,6 +466,27 @@ public sealed class ClockJumpDeathTests
         Assert.Contains("stuck.beat", failure.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>Split over many calls, work without end is still found, and is not a game that never comes back (#12120).</summary>
+    [Fact]
+    public void WorkThatNeverClearsItsDeadlineIsFoundAcrossPauses()
+    {
+        using TempModules scratch = new();
+        (_, CampaignRunner runner) = Start(scratch, domains: TalesDomains.Build([new StuckDomain()]));
+        runner.WorkPerTurn = 5_000;
+        runner.Execute("wait 1s", DeterministicRandom.Shared);
+        Assert.True(runner.StillPassing);
+        int turns = 0;
+        RuleFailure failure = Assert.Throws<RuleFailure>(() =>
+        {
+            for (; turns < 100; turns++)
+            {
+                runner.ContinuePassing(DeterministicRandom.Shared);
+            }
+        });
+        Assert.Equal("clock.stuck", failure.Diagnostic.Rule);
+        Assert.InRange(turns, 10, 30);
+    }
+
     private sealed class StuckDomain : ITalesDomain
     {
         public string Id => "stuck_probe";

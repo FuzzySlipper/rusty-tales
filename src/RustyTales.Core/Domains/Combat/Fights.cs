@@ -167,10 +167,11 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         _combat!.Observe(),
         []);
 
-    /// <summary>Why no combat command can run now: there is no fight, or a failed wake has stopped time.</summary>
+    /// <summary>Why no combat command can run now: there is no fight, a failed wake has stopped time, or it is still passing.</summary>
     private CampaignCombatCommandResult? Refused(ITalesRandom random) =>
         State.PendingCombat is null ? NoCombat()
         : runner.TimeStopped ? new CampaignCombatCommandResult(false, runner.StoppedRefusal(), ObserveCombat(random) ?? NoCombatObservation(), [])
+        : runner.StillPassing ? new CampaignCombatCommandResult(false, "Time is still passing; the fight goes on once it has.", ObserveCombat(random) ?? NoCombatObservation(), [])
         : null;
 
     private CampaignCombatCommandResult NoCombat() => new(false, "No combat is waiting for a command.", NoCombatObservation(), []);
@@ -298,6 +299,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 }
 
                 runner.Chain.RunQueued(dice, facts);
+                runner.AnswerAfterFight(dice.Random, facts);
             }
         }
 

@@ -213,6 +213,11 @@ internal static class PlayCommand
                 CampaignTitleScreen.ApplyNewGameCommands(runner, newGameOverrides, random, startFacts);
                 transcript.Add(new PlayStep(null, startFacts));
             }
+            else if (runner.ContinuePassing(random) is { Count: > 0 } passed)
+            {
+                // The save was made while a long wait or journey was still passing.
+                transcript.Add(new PlayStep(null, passed));
+            }
 
             string? pendingSirSuggestion = null;
             foreach (ScriptLine scriptLine in commands)

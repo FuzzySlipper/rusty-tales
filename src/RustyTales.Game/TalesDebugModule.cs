@@ -693,6 +693,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 : [];
 
             GameCommands.Run(_session, _engine, document.RootElement, "live-act");
+            _session.FinishPassing(_engine);
             PublishAndSyncTurn();
 
             if (_session.Notes.Count > 0 && _session.Notes[0].StartsWith("Ignored a tales.command.v1 payload", StringComparison.Ordinal))
@@ -884,6 +885,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         using (JsonDocument consolePayload = JsonDocument.Parse(new JsonObject { ["action"] = "console", ["command"] = command }.ToJsonString()))
         {
             GameCommands.Run(_session, _engine, consolePayload.RootElement, "live-play");
+            _session.FinishPassing(_engine);
         }
 
         PublishAndSyncTurn();
@@ -1529,6 +1531,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             : [];
 
         ActionReply reply = GameCommands.RunFor(_session, _engine, seat.Member, payload, seen, source);
+        _session.FinishPassing(_engine);
         PublishAndSyncTurn();
 
         List<string> logDelta = DiffSuffix(logBefore, _session.Log);

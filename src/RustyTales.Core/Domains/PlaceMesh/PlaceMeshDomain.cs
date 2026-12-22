@@ -225,6 +225,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("cost", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Optional currency amount charged for travel."),
         new("text", new TextKind(), false, "Optional narration text emitted on arrival."),
         new("insufficient_event", new ReferenceKind("event"), false, "Optional event run instead if the party cannot afford the travel cost."),
+        .. Journeys.OnTheWay,
     ]);
 
     private static readonly ObjectKind TriggerFieldKind = new(
@@ -309,6 +310,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
             new("cost", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Optional currency cost amount."),
             new("text", new TextKind(), false, "Optional narration emitted when traveling."),
             new("insufficient_event", new ReferenceKind("event"), false, "Optional event run instead if the party cannot afford the currency cost."),
+            .. Journeys.OnTheWay,
             EventTypes.Next,
         ],
         """{ "type": "event", "id": "cross_pass", "kind": "travel", "area": "valleys:east_road", "entry": "west_gate", "days": "1.5", "currency": "gold", "cost": "25" }""");
@@ -348,7 +350,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
 
     public static DefinitionType TravelOp { get; } = new(
         "travel",
-        "Performs a costed area transition (advancing days and optionally charging currency) from a script.",
+        "Performs a costed area transition (advancing days and optionally charging currency) from a script. The operations after it run once it ends, or at once if a failed wake stops it on the way.",
         [
             new("area", new ReferenceKind("area"), true, "Destination area (module:id)."),
             new("entry", new TextKind(), true, "Entry name in destination area."),
@@ -356,6 +358,13 @@ public sealed class PlaceMeshDomain : ITalesDomain
             new("currency", new TextKind(), false, "Optional currency ID."),
             new("cost", new NumberKind(), false, "Optional currency cost."),
             new("text", new TextKind(), false, "Optional narration text."),
+            new("interrupted_at", new ObjectKind(
+            [
+                new("area", new ReferenceKind("area"), true, "Area where the party is when the journey is interrupted."),
+                new("entry", new TextKind(), true, "Entry in that area."),
+            ]), false, "Lets what asks for the player (the interrupt operation) stop the journey partway, and says where that happens."),
+            new("arrive_when", new TextKind(), false, "Condition for getting in, as an expression. Checked before the fare is paid, and again at the end of the journey."),
+            new("closed_event", new ReferenceKind("event"), false, "Event run instead of the arrival when arrive_when no longer holds."),
         ],
         """{ "op": "travel", "area": "world:harbor", "entry": "dock", "days": 2, "currency": "gold", "cost": 20 }""");
 
@@ -932,11 +941,8 @@ public sealed class PlaceMeshDomain : ITalesDomain
 
             if (trigger.Travel is PlaceTravelDef travel)
             {
-                bool moved = ExecuteTravel(runner, area, travel, dice, facts);
-                if (moved)
+                if (ExecuteTravel(runner, area, travel, null, dice, facts))
                 {
-                    // Party transitioned to a new area; clear transient inside flags for the old area and stop.
-                    areaState.InsideTriggers.Clear();
                     return true;
                 }
             }
@@ -1103,6 +1109,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         CampaignRunner runner,
         Definition owner,
         PlaceTravelDef travel,
+        Definition? next,
         DiceRoller dice,
         List<PlayFact> facts)
     {
@@ -1114,31 +1121,22 @@ public sealed class PlaceMeshDomain : ITalesDomain
             ? Math.Max(0, runner.Evaluate(owner, travel.CostExprPath, dice).Number)
             : Math.Max(0, travel.CostConst);
 
-        return ExecuteTravelCore(runner, destArea, travel.Entry, days, travel.Currency, cost, travel.Text,
-            travel.InsufficientEventPath is not null && runner.Rules.References.TryGetValue((owner, travel.InsufficientEventPath), out Definition? insEvt) ? insEvt : null,
-            dice, facts);
+        (JourneyStop? stop, JourneyGuard? arriveWhen, Definition? closed) = runner.Journeys.ReadOnTheWay(owner, travel.Path, travel.Json);
+        Journey journey = new(runner.State.Area, destArea, travel.Entry, days, travel.Currency, cost, travel.Text, Next: next, Stop: stop, ArriveWhen: arriveWhen, Closed: closed);
+        return SetOut(runner, journey, travel.InsufficientEventPath is not null && runner.Rules.References.TryGetValue((owner, travel.InsufficientEventPath), out Definition? insEvt) ? insEvt : null, dice, facts);
     }
 
-    internal static bool ExecuteTravelCore(
-        CampaignRunner runner,
-        Definition destArea,
-        string entryName,
-        decimal days,
-        string? currency,
-        decimal cost,
-        string? text,
-        Definition? insufficientEvent,
-        DiceRoller dice,
-        List<PlayFact> facts)
+    /// <summary>Takes the fare and begins the journey; false, having said why, when it can't begin.</summary>
+    private static bool SetOut(CampaignRunner runner, Journey journey, Definition? insufficientEvent, DiceRoller dice, List<PlayFact> facts)
     {
         CampaignState state = runner.State;
-        if (days > 0 && runner.TimeRefusal is string refusal)
+        if (runner.Journeys.Refusal(journey) is string refusal)
         {
             facts.Add(new RefusedFact(refusal));
             return false;
         }
 
-        if (!string.IsNullOrEmpty(currency) && cost > 0)
+        if (journey is { Currency: { Length: > 0 } currency, Cost: > 0 and decimal cost })
         {
             if (!CurrencyLedger.CanPay(state.Party, currency, cost, runner.Rules.CurrencyExchange))
             {
@@ -1157,21 +1155,13 @@ public sealed class PlaceMeshDomain : ITalesDomain
             CurrencyLedger.Pay(state.Party, currency, cost, runner.Rules.CurrencyExchange);
         }
 
-        if (days > 0)
-        {
-            runner.JumpDays(days, "travel", dice, facts, emitFact: false);
-        }
-
-        Definition previousArea = state.Area;
-        if (!string.IsNullOrEmpty(text))
-        {
-            facts.Add(new TextFact(text));
-        }
-
-        facts.Add(new PlaceTravelFact(previousArea.QualifiedId, destArea.QualifiedId, entryName, days, currency, cost));
-        runner.MovePartyToArea(destArea, entryName, dice, facts);
+        runner.Undertake(journey, journey.Days > 0 ? runner.Calendar.DaysToGameMs(journey.Days) : 0, dice, facts);
         return true;
     }
+
+    /// <summary>The party has left <paramref name="area"/> without walking out of its triggers, which run again when it comes back.</summary>
+    internal static void ForgetTriggers(CampaignState state, Definition area) =>
+        Find(state.Domains)?.FindArea(area.QualifiedId)?.InsideTriggers.Clear();
 
     private static bool IsInsideTrigger(
         PlaceTriggerDef trigger,
@@ -1404,9 +1394,13 @@ public sealed class PlaceMeshDomain : ITalesDomain
             CostExprPath: json.TryGetProperty("cost", out _) ? "$.cost" : null,
             CostConst: 0,
             Text: json.TryGetProperty("text", out JsonElement tEl) ? tEl.GetString() : null,
-            InsufficientEventPath: json.TryGetProperty("insufficient_event", out _) ? "$.insufficient_event" : null);
-        bool moved = ExecuteTravel(campaign.Runner, evt, travel, campaign.Dice!, campaign.FactSink);
-        return moved && json.TryGetProperty("next", out _) ? campaign.Rules.Reference(evt, "$.next") : null;
+            InsufficientEventPath: json.TryGetProperty("insufficient_event", out _) ? "$.insufficient_event" : null,
+            Path: "$",
+            Json: json);
+
+        // The journey runs what comes next itself, whenever it arrives.
+        ExecuteTravel(campaign.Runner, evt, travel, campaign.Next(evt, "$.next"), campaign.Dice!, campaign.FactSink);
+        return null;
     }
 
     private static void ApplySetPlaceDoorScript(DomainContext context, JsonElement json)
@@ -1456,15 +1450,45 @@ public sealed class PlaceMeshDomain : ITalesDomain
             ?? throw new ScriptValueException($"travel names area \"{areaId}\", which isn't a loaded area.");
         string entry = RequireText(json, "entry");
         decimal days = json.TryGetProperty("days", out JsonElement dEl) && dEl.TryGetDecimal(out decimal d) ? d : 0;
-        if (days > 0 && campaign.Runner.TimeRefusal is string refusal)
+        string? currency = json.TryGetProperty("currency", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.String ? cEl.GetString() : null;
+        decimal cost = json.TryGetProperty("cost", out JsonElement costEl) && costEl.TryGetDecimal(out decimal cv) ? cv : 0;
+        string? text = json.TryGetProperty("text", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() : null;
+        JourneyStop? stop = null;
+        if (json.TryGetProperty("interrupted_at", out JsonElement stopEl) && stopEl.ValueKind == JsonValueKind.Object)
+        {
+            string stopId = RequireText(stopEl, "area");
+            Definition stopArea = campaign.Rules.Find(DefinitionTypes.Area, stopId, out _)
+                ?? throw new ScriptValueException($"travel's interrupted_at names area \"{stopId}\", which isn't a loaded area.");
+            stop = new JourneyStop(stopArea, RequireText(stopEl, "entry"));
+            if (!Journeys.HasEntry(stopArea, stop.Entry))
+            {
+                throw new ScriptValueException($"travel's interrupted_at names entry \"{stop.Entry}\", which {stopArea.QualifiedId} doesn't have.");
+            }
+        }
+
+        Definition? closed = null;
+        if (json.OptionalText("closed_event") is string closedId)
+        {
+            closed = campaign.Rules.Find(DefinitionTypes.Event, closedId, out string? problem) ?? throw new ScriptValueException(problem ?? $"travel's closed_event names \"{closedId}\", which isn't a loaded event.");
+        }
+
+        Journey journey = new(
+            campaign.Campaign.Area,
+            destArea,
+            entry,
+            days,
+            currency,
+            cost,
+            text,
+            Stop: stop,
+            ArriveWhen: json.OptionalText("arrive_when") is string guard ? new JourneyGuard(null, guard) : null,
+            Closed: closed);
+        if (campaign.Runner.Journeys.Refusal(journey) is string refusal)
         {
             throw new ScriptRefusedException(refusal);
         }
 
-        string? currency = json.TryGetProperty("currency", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.String ? cEl.GetString() : null;
-        decimal cost = json.TryGetProperty("cost", out JsonElement costEl) && costEl.TryGetDecimal(out decimal cv) ? cv : 0;
-        string? text = json.TryGetProperty("text", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() : null;
-        if (!ExecuteTravelCore(campaign.Runner, destArea, entry, days, currency, cost, text, null, campaign.Dice!, campaign.FactSink))
+        if (!SetOut(campaign.Runner, journey, null, campaign.Dice!, campaign.FactSink))
         {
             throw new ScriptRefusedException("Cannot afford travel cost.");
         }
@@ -1704,6 +1728,8 @@ public sealed class PlaceMeshDomain : ITalesDomain
                                 Problem($"{path}.travel.entry", $"Destination area '{destArea.QualifiedId}' has no entry named '{entry}'.");
                             }
                         }
+
+                        Journeys.CheckStop(rules, area, $"{path}.travel", trEl, Problem);
                     }
 
                     i++;

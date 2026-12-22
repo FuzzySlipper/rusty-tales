@@ -16,8 +16,8 @@ namespace RustyTales.Core.Domains;
 /// Costed, scheduled fare-route travel services (stables, docks, carriages, airships):
 /// opens a travel service event offering one or more fare routes gated by optional
 /// weekday schedules, campaign guards, and opening hours; <c>board &lt;n|id&gt;</c>
-/// pays the fare, jumps the unified game clock by the route's travel days, and moves
-/// the party to the destination area and entry.
+/// pays the fare and sets out on a <see cref="Journey"/>, which passes the route's travel days
+/// and then moves the party to the destination area and entry.
 /// </summary>
 public sealed class TravelServiceDomain : ITalesDomain
 {
@@ -40,6 +40,7 @@ public sealed class TravelServiceDomain : ITalesDomain
                 new("days_of_week", new ListKind(new TextKind()), false, "Optional weekday names (matching calendar.weekdays, e.g. [\"Monday\", \"Wednesday\", \"Friday\"]) on which this route departs; omit for daily service."),
                 new("when", EventTypes.Guard, false, "Optional campaign condition; route is only offered while it holds."),
                 new("text", new TextKind(), false, "Optional departure narration."),
+                .. Journeys.OnTheWay,
             ])), true, "Scheduled fare routes offered by this travel service."),
             EventTypes.Next,
             EventTypes.Picture,
@@ -120,7 +121,8 @@ public sealed class TravelServiceDomain : ITalesDomain
                 days,
                 schedule,
                 departsToday,
-                narration));
+                narration,
+                i));
         }
 
         IReadOnlyDictionary<Definition, decimal> balances = CampaignRunner.Located(service, "$", () => CurrencyLedger.Snapshot(state.Party, rules));
@@ -199,6 +201,8 @@ public sealed class TravelServiceDomain : ITalesDomain
                         Error(evt, "event.travel_service.entry", $"{routePath}.entry", $"Destination area '{destArea.QualifiedId}' has no entry '{entry}'.");
                     }
                 }
+
+                Journeys.CheckStop(rules, evt, routePath, route, (path, message) => Error(evt, "event.travel_service.entry", path, message));
 
                 if (route.TryGetProperty("days_of_week", out JsonElement dowEl) && dowEl.ValueKind == JsonValueKind.Array)
                 {
@@ -299,6 +303,28 @@ public sealed class TravelServiceDomain : ITalesDomain
                 return;
             }
 
+            string routePath = $"$.routes[{chosen.Index}]";
+            (JourneyStop? stop, JourneyGuard? arriveWhen, Definition? closed) = campaign.Runner.Journeys.ReadOnTheWay(
+                service,
+                routePath,
+                service.Json.GetProperty("routes")[chosen.Index]);
+            Journey journey = new(
+                campaign.Campaign.Area,
+                chosen.DestinationArea,
+                chosen.Entry,
+                chosen.Days,
+                chosen.Currency.QualifiedId,
+                chosen.Cost,
+                Route: (chosen.Id, chosen.Label),
+                Stop: stop,
+                ArriveWhen: arriveWhen,
+                Closed: closed);
+            if (campaign.Runner.Journeys.Refusal(journey) is string refusal)
+            {
+                context.Emit(new RefusedFact(refusal));
+                return;
+            }
+
             if (chosen.Cost > 0 && !campaign.Runner.Temple.CanPay(service, $"Travel to {chosen.Label}", chosen.Currency, chosen.Cost, campaign.FactSink))
             {
                 return;
@@ -315,20 +341,7 @@ public sealed class TravelServiceDomain : ITalesDomain
                 context.Emit(new TextFact(chosen.Narration));
             }
 
-            if (chosen.Days > 0)
-            {
-                campaign.Runner.JumpDays(chosen.Days, "travel", campaign.Dice, campaign.FactSink, emitFact: false);
-            }
-
-            context.Emit(new FareTraveledFact(
-                chosen.Id,
-                chosen.Label,
-                chosen.DestinationArea.QualifiedId,
-                chosen.Entry,
-                chosen.Days,
-                chosen.Cost,
-                chosen.Currency));
-            campaign.Runner.MovePartyToArea(chosen.DestinationArea, chosen.Entry, campaign.Dice, campaign.FactSink);
+            campaign.Runner.UndertakeCommand(journey, campaign.Runner.Calendar.DaysToGameMs(chosen.Days), campaign.Dice, campaign.FactSink);
         }
     }
 }
@@ -344,7 +357,8 @@ public sealed record TravelRouteOffer(
     decimal Days,
     IReadOnlyList<string> DaysOfWeek,
     bool DepartsToday,
-    string? Narration = null);
+    string? Narration = null,
+    int Index = 0);
 
 public sealed record TravelServiceFact(
     string Text,

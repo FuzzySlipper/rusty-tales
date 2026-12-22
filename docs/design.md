@@ -1360,6 +1360,14 @@ advances the clock, as `wait` does, until the party's actors are free again
 party's act takes. `wait <duration>` passes more; the Game never advances it
 between commands, and `hold` and `tick` are refused there.
 
+Rest, travel and training take time and have their result at the end of it. The fare or fee is paid first, and the party
+arrives, or the level comes, once the time has passed, if that is still possible: `arrive_when` can find a harbour closed, and a
+trainee who has died learns nothing. The `interrupt` operation asks for the player, from a timer or a group. It stops `wait` and
+rest at that moment. A journey stops only if it says where that would be (`interrupted_at`), and a lesson only if its trainer is
+`interruptible`; the party then has `continue` for the time left, at no further cost, or `abandon`. A rest cut short gives only
+the periods that passed whole. Time that a rule passes (`advance_time`, a turn, a fight) isn't interrupted, and the
+request waits for its end.
+
 In a tactical area every body that fights has members, and a hit lands on one
 of them. The party body's members are the party. Any other body names its
 members in its placement (`members`): each is a monster, with the tracks,

@@ -32,161 +32,256 @@ public sealed class Resting(CampaignRunner runner)
         }
 
         facts.Add(new TextFact(json.GetProperty("text").GetString()!));
-        decimal elapsedDays = 0m;
-        decimal elapsedHoursTotal = 0m;
         if (json.TryGetProperty("resting", out _))
         {
-            Definition policy = Rules.Reference(evt, "$.resting");
-            string unit = policy.Json.GetProperty("unit").GetString()!;
-            int unitMinutes = unit == "minutes" && policy.Json.TryGetProperty("unit_minutes", out JsonElement unitMinEl)
+            Sleep(new RestPeriod(evt, 0, State.Time.GameMs), dice, facts);
+            return null;
+        }
+
+        if (TryRestAmbush(evt, dice, facts, out Definition? ambushNext))
+        {
+            RaiseRestCompleted(0m, "ambush", dice, facts);
+            return ambushNext;
+        }
+
+        return Complete(evt, 0m, dice, facts);
+    }
+
+    /// <summary>How long a period is, and what a timed rest does at the end of each.</summary>
+    private sealed class Timing
+    {
+        private readonly CalendarConfig _calendar;
+        private readonly long? _tickMs;
+        private readonly decimal _days;
+
+        public Timing(RuleSet rules, Definition evt, Definition policy, CalendarConfig calendar)
+        {
+            JsonElement json = evt.Json;
+            _calendar = calendar;
+            Unit = policy.Json.GetProperty("unit").GetString()!;
+            int unitMinutes = Unit == "minutes" && policy.Json.TryGetProperty("unit_minutes", out JsonElement unitMinEl)
                 ? Math.Max(1, unitMinEl.GetInt32())
                 : 1;
-            CalendarConfig calendar = runner.Calendar;
-            long? tickMs = unit switch
+            _tickMs = Unit switch
             {
                 "minutes" => checked((long)unitMinutes * calendar.MsPerMinute),
                 "hours" when calendar.Declared => calendar.MsPerHour,
-                "rounds" when calendar.Declared => (long)decimal.Round(Rules.Reference(policy, "$.combat").Json.GetProperty("round_seconds").GetDecimal() * 1000m, MidpointRounding.AwayFromZero),
+                "rounds" when calendar.Declared => (long)decimal.Round(rules.Reference(policy, "$.combat").Json.GetProperty("round_seconds").GetDecimal() * 1000m, MidpointRounding.AwayFromZero),
                 _ => null,
             };
-            decimal days = tickMs is long ms
+            _days = _tickMs is long ms
                 ? calendar.GameMsToDays(ms)
-                : unit switch
+                : Unit switch
                 {
                     "hours" => 1m / 24m,
-                    "rounds" => Rules.Reference(policy, "$.combat").Json.GetProperty("round_seconds").GetDecimal() / 86400m,
+                    "rounds" => rules.Reference(policy, "$.combat").Json.GetProperty("round_seconds").GetDecimal() / 86400m,
                     _ => 1m,
                 };
-            int checkEvery = json.TryGetProperty("check_every", out JsonElement evtCheckEl)
+            CheckEvery = json.TryGetProperty("check_every", out JsonElement evtCheckEl)
                 ? Math.Max(1, evtCheckEl.GetInt32())
                 : (policy.Json.TryGetProperty("check_every", out JsonElement polCheckEl)
                     ? Math.Max(1, polCheckEl.GetInt32())
                     : 1);
-            bool advanceRoaming = json.TryGetProperty("advance_roaming", out JsonElement evtRoamEl)
+            AdvanceRoaming = json.TryGetProperty("advance_roaming", out JsonElement evtRoamEl)
                 ? evtRoamEl.GetBoolean()
                 : (!policy.Json.TryGetProperty("advance_roaming", out JsonElement polRoamEl) || polRoamEl.GetBoolean());
-            int periods = json.GetProperty("periods").GetInt32();
-            string unitLabel = unit == "minutes" && unitMinutes > 1 ? $"{unitMinutes} minutes" : unit;
-            long elapsedMs = 0L;
-            long periodEndsMs = State.Time.GameMs;
+            Periods = json.GetProperty("periods").GetInt32();
+            UnitLabel = Unit == "minutes" && unitMinutes > 1 ? $"{unitMinutes} minutes" : Unit;
+        }
+
+        public string Unit { get; }
+
+        public string UnitLabel { get; }
+
+        public int CheckEvery { get; }
+
+        public bool AdvanceRoaming { get; }
+
+        public int Periods { get; }
+
+        public long PeriodMs => _tickMs ?? _calendar.DaysToGameMs(_days);
+
+        /// <summary>The hours that <paramref name="periods"/> whole periods take.</summary>
+        public decimal Hours(int periods)
+        {
+            if (_tickMs is long ms)
+            {
+                return (decimal)checked(ms * periods) / _calendar.MsPerHour;
+            }
+
+            // Added one at a time, as the periods pass.
+            decimal days = 0m;
             for (int period = 0; period < periods; period++)
             {
-                CampaignRunner.Located(evt, "$.periods", () =>
-                {
-                    long periodMs = tickMs ?? calendar.DaysToGameMs(days);
-                    if (!advanceRoaming)
-                    {
-                        // After a failed wake the clock stands still here, and each period's time follows the last one's.
-                        periodEndsMs = Math.Max(periodEndsMs, State.Time.GameMs) + periodMs;
-                        runner.Actors.HoldRoamingTurnsUntil(periodEndsMs);
-                    }
+                days += _days;
+            }
 
-                    runner.JumpTime(periodMs, "rest", dice, facts, emitFact: false);
-                    return true;
-                });
+            return days * _calendar.HoursPerDay;
+        }
+    }
 
-                if (tickMs is long addedMs)
-                {
-                    elapsedMs = checked(elapsedMs + addedMs);
-                    elapsedDays = calendar.GameMsToDays(elapsedMs);
-                }
-                else
-                {
-                    elapsedDays += days;
-                }
+    private Timing TimingOf(Definition evt) => new(Rules, evt, Rules.Reference(evt, "$.resting"), runner.Calendar);
 
-                decimal elapsedHours = tickMs is not null
-                    ? (decimal)elapsedMs / calendar.MsPerHour
-                    : elapsedDays * calendar.HoursPerDay;
-                elapsedHoursTotal = elapsedHours;
-                int tickNum = period + 1;
-                bool isCheckTick = checkEvery <= 1 || tickNum % checkEvery == 0;
-
-                // If a clock jump handler or timer opened combat or a modal interaction, stop rest immediately (R12005-1).
-                if (State.Ended || State.PendingCombat is not null || runner.IsAwaitingInput())
+    /// <summary>Passes the rest's periods from <paramref name="rest"/> on, each with its own checks and recovery, and runs what follows.</summary>
+    private void Sleep(RestPeriod rest, DiceRoller dice, List<PlayFact> facts)
+    {
+        Timing timing = TimingOf(rest.Event);
+        while (true)
+        {
+            RestPeriod period = rest;
+            CampaignRunner.JumpEnd end = CampaignRunner.Located(period.Event, "$.periods", () =>
+            {
+                if (!timing.AdvanceRoaming)
                 {
-                    RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
-                    return null;
+                    runner.Actors.HoldRoamingTurnsUntil(State.Time.GameMs + timing.PeriodMs);
                 }
 
-                // Ask rest.tick hook so rulesets can run custom world turns, roaming ticks,
-                // periodic encounter checks, safe-cell logic, aging, or auto-rest completion.
-                bool tickClaimed = Rules.Domains.TryAsk(
-                    Sdk.RpgHooks.RestTick,
-                    new CampaignContext(runner, dice, facts),
-                    new Sdk.RestTickQuery(
-                        evt.QualifiedId,
-                        policy.QualifiedId,
-                        State.Area.QualifiedId,
-                        State.X,
-                        State.Y,
-                        tickNum,
-                        periods,
-                        unit,
-                        elapsedHours,
-                        isCheckTick),
-                    out Sdk.RestTickAnswer? tickAnswer);
-                if (State.Ended || State.PendingCombat is not null || runner.IsAwaitingInput())
-                {
-                    RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
-                    return null;
-                }
+                return runner.Undergo(period, timing.PeriodMs, dice, facts);
+            });
 
-                if (tickClaimed && tickAnswer is null)
-                {
-                    // The hook failed partway through the tick, so the rest is broken off.
-                    RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
-                    return null;
-                }
+            if (end.Owed || AfterPeriod(period, timing, end.LeftGameMs, dice, facts))
+            {
+                return;
+            }
 
-                if (!string.IsNullOrWhiteSpace(tickAnswer?.Action))
-                {
-                    string directive = tickAnswer.Action.Trim();
-                    if (string.Equals(directive, "interrupt", StringComparison.OrdinalIgnoreCase))
-                    {
-                        RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
-                        return null;
-                    }
+            rest = rest with { Period = rest.Period + 1 };
+        }
+    }
 
-                    if (string.Equals(directive, "complete", StringComparison.OrdinalIgnoreCase))
-                    {
-                        break;
-                    }
+    /// <summary>Goes on with a rest whose time was stopped in <paramref name="rest"/>, now that the period has passed.</summary>
+    internal void Resume(RestPeriod rest, decimal leftGameMs, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (!AfterPeriod(rest, TimingOf(rest.Event), leftGameMs, dice, facts))
+        {
+            Sleep(rest with { Period = rest.Period + 1 }, dice, facts);
+        }
+    }
 
-                    if (!string.Equals(directive, "continue", StringComparison.OrdinalIgnoreCase))
-                    {
-                        RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
-                        return Rules.Find(DefinitionTypes.Event, directive, out _);
-                    }
-                }
+    /// <summary>
+    /// What one period gives, and what may break the rest off. Returns whether the rest is over, having run
+    /// whatever follows it. A period that was cut short gives nothing.
+    /// </summary>
+    private bool AfterPeriod(RestPeriod rest, Timing timing, decimal leftGameMs, DiceRoller dice, List<PlayFact> facts)
+    {
+        Definition evt = rest.Event;
+        JsonElement json = evt.Json;
+        Definition policy = Rules.Reference(evt, "$.resting");
+        int tickNum = rest.Period + 1;
 
-                int before = dice.Rolls.Count;
-                bool interrupted = isCheckTick
-                    && json.TryGetProperty("wandering", out _)
-                    && CampaignRunner.Located(evt, "$.wandering.when", () => runner.Evaluate(evt, "$.wandering.when", dice).Boolean);
-                facts.Add(new TextFact($"Rest period {tickNum}/{periods} ({unitLabel}); campaign time: {CampaignRunner.Fact(Math.Round(State.ElapsedDays, 2))} days{(interrupted ? "; interrupted by a wandering encounter" : "")}.") { Rolls = dice.Rolls.Skip(before).ToList() });
-                if (interrupted)
-                {
-                    RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
-                    // Use the same campaign combat event and outcome chains; the rest's next is not taken.
-                    return Rules.Reference(evt, "$.wandering.event");
-                }
+        // Keyed by the rest and the period, so a rest that a failed wake stopped rolls the same afterwards.
+        dice = dice.Keyed(State.Seed, FormattableString.Invariant($"tales.rest.{evt.QualifiedId}.{rest.StartedMs}.{tickNum}"));
+        decimal elapsedHours = timing.Hours(tickNum) - (leftGameMs / runner.Calendar.MsPerHour);
+        bool isCheckTick = timing.CheckEvery <= 1 || tickNum % timing.CheckEvery == 0;
+        if (leftGameMs > 0 && !timing.AdvanceRoaming)
+        {
+            runner.Actors.HoldRoamingTurnsUntil(State.Time.GameMs);
+        }
 
-                if (isCheckTick && TryRestAmbush(evt, dice, facts, out Definition? ambushNext))
-                {
-                    RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
-                    return ambushNext;
-                }
+        bool BreakOff(string reason, Definition? next = null)
+        {
+            RaiseRestCompleted(elapsedHours, reason, dice, facts);
+            if (next is not null)
+            {
+                runner.Chain.Run(next, dice, facts);
+            }
 
-                Recover(policy, dice, facts);
+            return true;
+        }
+
+        // If a clock jump handler or timer opened combat or a modal interaction, stop rest immediately (R12005-1).
+        if (State.Ended || runner.IsAwaitingInput() || leftGameMs > 0)
+        {
+            return BreakOff(runner.WantsPlayer is string reason ? reason : "held");
+        }
+
+        if (runner.WantsPlayer is string wanted)
+        {
+            // Asked for as the period ended, so the period counts.
+            Recover(policy, dice, facts);
+            return BreakOff(wanted);
+        }
+
+        // Ask rest.tick hook so rulesets can run custom world turns, roaming ticks,
+        // periodic encounter checks, safe-cell logic, aging, or auto-rest completion.
+        bool tickClaimed = Rules.Domains.TryAsk(
+            Sdk.RpgHooks.RestTick,
+            new CampaignContext(runner, dice, facts),
+            new Sdk.RestTickQuery(
+                evt.QualifiedId,
+                policy.QualifiedId,
+                State.Area.QualifiedId,
+                State.X,
+                State.Y,
+                tickNum,
+                timing.Periods,
+                timing.Unit,
+                elapsedHours,
+                isCheckTick),
+            out Sdk.RestTickAnswer? tickAnswer);
+        if (State.Ended || runner.IsAwaitingInput())
+        {
+            return BreakOff("held");
+        }
+
+        if (tickClaimed && tickAnswer is null)
+        {
+            // The hook failed partway through the tick, so the rest is broken off.
+            return BreakOff("rest.tick");
+        }
+
+        bool complete = false;
+        if (!string.IsNullOrWhiteSpace(tickAnswer?.Action))
+        {
+            string directive = tickAnswer.Action.Trim();
+            complete = string.Equals(directive, "complete", StringComparison.OrdinalIgnoreCase);
+            if (string.Equals(directive, "interrupt", StringComparison.OrdinalIgnoreCase))
+            {
+                return BreakOff("rest.tick");
+            }
+
+            if (!complete && !string.Equals(directive, "continue", StringComparison.OrdinalIgnoreCase))
+            {
+                return BreakOff("rest.tick", Rules.Find(DefinitionTypes.Event, directive, out _));
             }
         }
-        else if (TryRestAmbush(evt, dice, facts, out Definition? immediateAmbushNext))
+
+        if (!complete)
         {
-            RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
-            return immediateAmbushNext;
+            int before = dice.Rolls.Count;
+            bool interrupted = isCheckTick
+                && json.TryGetProperty("wandering", out _)
+                && CampaignRunner.Located(evt, "$.wandering.when", () => runner.Evaluate(evt, "$.wandering.when", dice).Boolean);
+            facts.Add(new TextFact($"Rest period {tickNum}/{timing.Periods} ({timing.UnitLabel}); campaign time: {CampaignRunner.Fact(Math.Round(State.ElapsedDays, 2))} days{(interrupted ? "; interrupted by a wandering encounter" : "")}.") { Rolls = dice.Rolls.Skip(before).ToList() });
+            if (interrupted)
+            {
+                // Use the same campaign combat event and outcome chains; the rest's next is not taken.
+                return BreakOff("wandering", Rules.Reference(evt, "$.wandering.event"));
+            }
+
+            if (isCheckTick && TryRestAmbush(evt, dice, facts, out Definition? ambushNext))
+            {
+                return BreakOff("ambush", ambushNext);
+            }
+
+            Recover(policy, dice, facts);
+            if (tickNum < timing.Periods)
+            {
+                return false;
+            }
         }
 
+        if (Complete(evt, elapsedHours, dice, facts) is Definition next)
+        {
+            runner.Chain.Run(next, dice, facts);
+        }
+
+        return true;
+    }
+
+    /// <summary>What a rest gives once all of it has passed; returns the event that follows.</summary>
+    private Definition? Complete(Definition evt, decimal elapsedHours, DiceRoller dice, List<PlayFact> facts)
+    {
+        JsonElement json = evt.Json;
         Evaluator evaluator = new(Rules, null);
         for (int index = 0; index < json.GetProperty("tracks").GetArrayLength(); index++)
         {
@@ -214,7 +309,7 @@ public sealed class Resting(CampaignRunner runner)
         }
 
         ClearRestConditions(facts);
-        RaiseRestCompleted(elapsedHoursTotal, interrupted: false, dice, facts);
+        RaiseRestCompleted(elapsedHours, null, dice, facts);
         return runner.Chain.Next(evt, "$.next");
     }
 
@@ -293,11 +388,12 @@ public sealed class Resting(CampaignRunner runner)
         return false;
     }
 
-    private void RaiseRestCompleted(decimal elapsedHours, bool interrupted, DiceRoller dice, List<PlayFact> facts)
+    /// <param name="brokenOff">Why the rest ended early, or null when all of it passed.</param>
+    private void RaiseRestCompleted(decimal elapsedHours, string? brokenOff, DiceRoller dice, List<PlayFact> facts)
     {
         new CampaignContext(runner, dice, facts).Raise(
             RustyTales.Sdk.RpgHooks.RestCompleted,
-            new RustyTales.Sdk.RestCompletedRaised(State.Area.QualifiedId, elapsedHours, interrupted));
+            new RustyTales.Sdk.RestCompletedRaised(State.Area.QualifiedId, elapsedHours, brokenOff is not null, brokenOff ?? ""));
     }
 
     private void ClearRestConditions(List<PlayFact> facts)
