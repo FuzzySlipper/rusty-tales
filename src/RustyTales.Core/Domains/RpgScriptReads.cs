@@ -59,24 +59,6 @@ internal static class RpgScriptReads
             ScriptField.RecordOf("states", ItemStateEntry, "Per-copy item_state entries with explicit value types.", list: true),
         ]);
 
-    public static ScriptRecord AreaActorInfo { get; } = new(
-        "AreaActorInfo",
-        "One active area actor in the requested (or current) area, with its position, behavior state, cadence, faction, and general-purpose tags.",
-        [
-            new("id", ExprType.Text, "The actor's ID."),
-            new("name", ExprType.Text, "Display name."),
-            new("x", ExprType.Number, "Cell X coordinate."),
-            new("y", ExprType.Number, "Cell Y coordinate."),
-            new("movement", ExprType.Text, "Movement mode (stand, wander, patrol, pursue)."),
-            new("behavior_state", ExprType.Text, "Current persisted behavior state name (default \"default\")."),
-            new("acts_every_turns", ExprType.Number, "Turn cadence (>= 1)."),
-            new("turns_until_act", ExprType.Number, "Turns remaining before the actor next acts."),
-            new("passable", ExprType.Boolean, "True when the party can walk through this actor."),
-            new("faction", ExprType.Text, "Actor faction ID, or null when unset.", Nullable: true),
-            new("hostile", ExprType.Boolean, "True when this actor is currently hostile."),
-            new("tags", ExprType.Text, "General-purpose persisted tags carried by this actor.", List: true),
-        ]);
-
     public static ScriptRecord BoardGroupInfo { get; } = new(
         "BoardGroupInfo",
         "One deterministic 4-connected component of active board objects in the current area (multi-cell footprints count once).",
@@ -287,14 +269,6 @@ internal static class RpgScriptReads
             OptionalCount: 1));
 
         domain.ScriptQuery(new ScriptQuery(
-            "area_actors",
-            "Returns active area actors in the current (or named) area with their position, behavior_state, cadence, faction, and persisted tags.",
-            [("area", ExprType.Text)],
-            ScriptField.RecordOf("actors", AreaActorInfo, "Active area actors in the area.", list: true),
-            (context, args) => QueryAreaActors(CampaignContext.Of(context), args),
-            OptionalCount: 1));
-
-        domain.ScriptQuery(new ScriptQuery(
             "doors",
             "Returns authored map doors in the current (or named) area with their open/locked state, key item, and effective voxel leaf/jamb surfaces.",
             [("area", ExprType.Text)],
@@ -495,32 +469,6 @@ internal static class RpgScriptReads
         }
 
         return campaign.Campaign.Area;
-    }
-
-    private static ScriptArg QueryAreaActors(CampaignContext campaign, IReadOnlyList<Value> args)
-    {
-        Definition area = ResolveQueryArea(campaign, args);
-        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = [];
-        foreach (ActiveActor actor in campaign.Runner.Actors.InArea(area))
-        {
-            records.Add(
-            [
-                ("id", ScriptArg.Of(actor.Id)),
-                ("name", ScriptArg.Of(actor.Name)),
-                ("x", ScriptArg.Of((decimal)actor.X)),
-                ("y", ScriptArg.Of((decimal)actor.Y)),
-                ("movement", ScriptArg.Of(actor.Movement)),
-                ("behavior_state", ScriptArg.Of(actor.BehaviorState)),
-                ("acts_every_turns", ScriptArg.Of((decimal)actor.ActsEveryTurns)),
-                ("turns_until_act", ScriptArg.Of((decimal)actor.TurnsUntilAct)),
-                ("passable", ScriptArg.Of(actor.Passable)),
-                ("faction", actor.Faction is not null ? ScriptArg.Of(actor.Faction) : ScriptArg.Null),
-                ("hostile", ScriptArg.Of(actor.IsHostile)),
-                ("tags", ScriptArg.List(actor.Tags ?? [])),
-            ]);
-        }
-
-        return ScriptArg.Records(records);
     }
 
     private static ScriptArg QueryDoors(CampaignContext campaign, IReadOnlyList<Value> args)

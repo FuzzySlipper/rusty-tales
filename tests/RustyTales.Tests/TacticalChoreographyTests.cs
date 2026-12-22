@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Core.Definitions;
@@ -131,7 +132,10 @@ public sealed class TacticalChoreographyTests
             .Replace("\"hit\": { \"fx\": \"wizardry-art:melee_hit_sparks\" }", "\"hit\": { \"fx\": \"wizardry-art:smite_impact\", \"decal_duration\": 0 }", StringComparison.Ordinal);
         Assert.Contains("\"lunge\": 0.2", gallery);
         Assert.Contains("smite_impact", gallery);
-        File.WriteAllText(Path.Combine(delve, "gallery.json"), gallery);
+        // Nobody lives here: a resident's sprite advances only inside a product update, which this host doesn't run.
+        JsonNode definitions = JsonNode.Parse(gallery)!;
+        Assert.True(definitions.AsArray().Single(definition => (string?)definition!["type"] == "area")!.AsObject().Remove("characters"));
+        File.WriteAllText(Path.Combine(delve, "gallery.json"), definitions.ToJsonString());
         List<string> containers = new[] { Path.Combine(ModulesRoot, "wizardry-rules"), Path.Combine(ModulesRoot, "wizardry-art"), delve }
             .Select(path => EngineContentTests.Pack(path, scratch))
             .ToList();

@@ -39,9 +39,11 @@ seed 7
   party (The party) at [0, 1] facing east in cell: ready
   patrol (Patrolling sentinel) at [2, 0] facing east in cell: ready
   warden (Brass warden) at [3, 1] facing west in cell: ready
+  wizardry-delve.clockwork_gallery.tinker (Oriel the tinker) at [1, 0] facing north in cell: ready
 > forward
   The party steps from [0, 1] to [1, 1] (480000-480400 ms).
 > wait 500ms
+  Oriel the tinker steps from [1, 0] to [0, 0] (480000-480900 ms).
   Patrolling sentinel steps from [2, 0] to [3, 0] (480000-480700 ms).
   The party moves to [1, 1], facing east.
   The party reaches [1, 1] at 480400 ms.
@@ -50,19 +52,25 @@ seed 7
 > wait 400ms
   Patrolling sentinel reaches [3, 0] at 480700 ms.
   Patrolling sentinel steps from [3, 0] to [4, 0] (480700-481400 ms).
+  Oriel the tinker reaches [0, 0] at 480900 ms.
 > interrupt warden
   Brass warden's Smash is cut short in its windup at 480900 ms (order).
 > act smash warden
   Brass warden's Smash: windup (480900-481600 ms).
 > wait 2s
+  Oriel the tinker steps from [0, 0] to [1, 0] (480900-481800 ms).
   Patrolling sentinel reaches [4, 0] at 481400 ms.
   Patrolling sentinel steps from [4, 0] to [4, 1] (481400-482100 ms).
   Brass warden's Smash: commit (481600-481780 ms).
   Brass warden's Smash: effect (481780-482000 ms).
+  Oriel the tinker reaches [1, 0] at 481800 ms.
+  Oriel the tinker steps from [1, 0] to [0, 0] (481800-482700 ms).
   Brass warden's Smash: recovery (482000-482500 ms).
   Patrolling sentinel reaches [4, 1] at 482100 ms.
   Patrolling sentinel steps from [4, 1] to [4, 2] (482100-482800 ms).
   Brass warden finishes Smash at 482500 ms.
+  Oriel the tinker reaches [0, 0] at 482700 ms.
+  Oriel the tinker steps from [0, 0] to [1, 0] (482700-483600 ms).
   Patrolling sentinel reaches [4, 2] at 482800 ms.
   Patrolling sentinel steps from [4, 2] to [3, 2] (482800-483500 ms).
 > act bolt warden
@@ -75,6 +83,8 @@ seed 7
   Brass warden's Brass bolt: recovery (483460-483860 ms).
   Patrolling sentinel reaches [3, 2] at 483500 ms.
   Patrolling sentinel steps from [3, 2] to [2, 2] (483500-484200 ms).
+  Oriel the tinker reaches [1, 0] at 483600 ms.
+  Oriel the tinker steps from [1, 0] to [0, 0] (483600-484500 ms).
   Shot 1 (Brass warden) strikes Roland of The party at [1, 1] at 483760 ms.
   Brass warden finishes Brass bolt at 483860 ms.
   Patrolling sentinel reaches [2, 2] at 484200 ms.
@@ -82,6 +92,8 @@ seed 7
 > turn warden left
   Brass warden turns to face south (484400-484750 ms).
 > wait 400ms
+  Oriel the tinker reaches [0, 0] at 484500 ms.
+  Oriel the tinker steps from [0, 0] to [1, 0] (484500-485400 ms).
   Brass warden faces south at 484750 ms.
 > dodge warden left
   Brass warden dodges from [3, 1] to [4, 1] (484800-485100 ms).
@@ -89,6 +101,8 @@ seed 7
   Patrolling sentinel reaches [2, 1] at 484900 ms.
   Patrolling sentinel steps from [2, 1] to [2, 0] (484900-485600 ms).
   Brass warden reaches [4, 1] at 485100 ms.
+  Oriel the tinker reaches [1, 0] at 485400 ms.
+  Oriel the tinker steps from [1, 0] to [0, 0] (485400-486300 ms).
   Patrolling sentinel reaches [2, 0] at 485600 ms.
   Patrolling sentinel steps from [2, 0] to [3, 0] (485600-486300 ms).
 > act strike Roland
@@ -98,6 +112,8 @@ seed 7
   Roland's Strike: effect (486110-486230 ms).
   Roland's Strike: recovery (486230-486530 ms).
   Patrolling sentinel reaches [3, 0] at 486300 ms.
+  Oriel the tinker reaches [0, 0] at 486300 ms.
+  Oriel the tinker steps from [0, 0] to [1, 0] (486300-487200 ms).
   Patrolling sentinel steps from [3, 0] to [4, 0] (486300-487000 ms).
   Roland finishes Strike at 486530 ms.
 > bodies
@@ -105,5 +121,6 @@ seed 7
   party (The party) at [1, 1] facing east in cell: ready
   patrol (Patrolling sentinel) at [3, 0] facing east in cell: step to [4, 0] facing east until 487000 ms
   warden (Brass warden) at [4, 1] facing south in cell: ready
+  wizardry-delve.clockwork_gallery.tinker (Oriel the tinker) at [0, 0] facing west in cell: step to [1, 0] facing east until 487200 ms
 [exit 0]
 

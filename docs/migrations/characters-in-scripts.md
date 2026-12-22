@@ -118,5 +118,5 @@ that lists both kinds of owner must check `self.owner.kind`.
 
 ## Not changed yet
 
-`area_actors()` and `roaming_parties()` stay until their people become characters too. Old saves
+`roaming_parties()` stays until roaming parties are made of characters too. Old saves
 load, but a packed module that calls `party()` or `slice("party")` needs the changes above and a new release.

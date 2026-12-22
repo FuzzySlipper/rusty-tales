@@ -83,14 +83,14 @@ internal static partial class TacticsCommands
 
             foreach (string id in new[] { fromId, payload.To })
             {
-                if (world.Body(id) is null)
+                if (world.BodyNamed(id) is null)
                 {
                     context.Emit(new RefusedFact($"there is no body '{id}' here."));
                     return;
                 }
             }
 
-            context.Emit(world.Sight(world.Body(fromId)!, world.Body(payload.To)!));
+            context.Emit(world.Sight(world.BodyNamed(fromId)!, world.BodyNamed(payload.To)!));
         }
     }
 }

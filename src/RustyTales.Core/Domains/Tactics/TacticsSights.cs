@@ -111,6 +111,14 @@ internal static class TacticsSights
                 yield return new Seen(placement.Id, X, Y, placement, null);
             }
         }
+
+        foreach (TacticalBody body in bodies?.Values.Where(body => body.IsPerson).ToList() ?? [])
+        {
+            if (context.Campaign.Characters.AllCharacters.Find(body.Id) is Character who && setup.ResolvePlacement(body.Id, state, context.Campaign) is BodyPlacement placement)
+            {
+                yield return new Seen(body.Id, body.X, body.Y, placement, new Dictionary<string, Character>(StringComparer.Ordinal) { [who.Id] = who });
+            }
+        }
     }
 
     /// <summary>Which way the cell [<paramref name="x"/>, <paramref name="y"/>] lies from the party, along the axis it is farther on.</summary>

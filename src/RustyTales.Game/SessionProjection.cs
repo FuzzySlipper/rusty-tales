@@ -484,7 +484,7 @@ internal static partial class SessionProjection
                     && mapVisibility.IsVisible(entry.Actor.X, entry.Actor.Y))
                 .ToDictionary(entry => entry.Actor.Id, entry => entry.Direction, StringComparer.Ordinal);
             List<JsonNode> mapActors = runner.Actors.InArea()
-                .Where(actor => !runner.Grid.IsDarkAtParty()
+                .Where(actor => !actor.HasBody && !runner.Grid.IsDarkAtParty()
                     && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting)
                     && mapVisibility.IsVisible(actor.X, actor.Y))
                 .Select(actor =>
@@ -520,9 +520,10 @@ internal static partial class SessionProjection
                 ContinuousPoseState? activeContPose = ContinuousWorldDomain.Find(state.Domains) is { Active: true } cp && cp.Area == state.Area
                     ? cp
                     : null;
+                Dictionary<string, ActiveActor> people = runner.Actors.InArea().Where(actor => actor.HasBody).ToDictionary(actor => actor.Id, StringComparer.Ordinal);
                 foreach (TacticalBody body in tacticalBodies.Values)
                 {
-                    BodyPlacement? placement = tacticsSetup.ResolvePlacement(body.Id, tacticsState, state.Party);
+                    BodyPlacement? placement = tacticsSetup.ResolvePlacement(body.Id, tacticsState, state);
                     if (placement is null || placement.Party)
                     {
                         continue;
@@ -569,8 +570,10 @@ internal static partial class SessionProjection
                     }
 
                     string disposition = Attitudes.Name(tacticsSetup.TowardParty(body, placement, state));
-                    Definition? iconAsset = null;
-                    if (placement.Body is Definition bodyDef)
+                    ActiveActor? person = body.IsPerson ? people.GetValueOrDefault(body.Id) : null;
+                    Facing? beside = person is not null && adjacentDirections.TryGetValue(body.Id, out Facing toward) ? toward : null;
+                    Definition? iconAsset = person?.Sprite;
+                    if (iconAsset is null && placement.Body is Definition bodyDef)
                     {
                         if (!playRules.Icons.TryGetValue(bodyDef, out iconAsset))
                         {
@@ -599,10 +602,10 @@ internal static partial class SessionProjection
                         ["x"] = body.X,
                         ["y"] = body.Y,
                         ["distance"] = distance,
-                        ["adjacent"] = isAdjacent,
-                        ["direction"] = isAdjacent ? bearing : null,
+                        ["adjacent"] = isAdjacent || beside is not null,
+                        ["direction"] = beside is Facing way ? Facings.Name(way) : isAdjacent ? bearing : null,
                         ["bearing"] = bearing,
-                        ["talkable"] = placement.InteractEvent is not null,
+                        ["talkable"] = placement.InteractEvent is not null || (person?.Event is not null && disposition != "hostile"),
                         ["hostile"] = disposition == "hostile",
                         ["tactical"] = true,
                         ["radar"] = !normallyVisible && radarVisible,

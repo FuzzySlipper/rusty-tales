@@ -311,7 +311,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             occupants.Add(new WorldOccupant(GridWorld.Party, pose.Pose));
         }
 
-        foreach (ActiveActor actor in runner.Actors.InArea(area))
+        foreach (ActiveActor actor in runner.Actors.InArea(area).Where(actor => !actor.HasBody))
         {
             (double ax, double ay, double az) = runner.Actors.PoseOf(area, actor);
             occupants.Add(new WorldOccupant(actor.Id, new WorldPose(new WorldPoint(area.QualifiedId, ax, ay, az), 0)));
@@ -323,7 +323,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         {
             foreach (Tactics.TacticalBody body in bodies.Values)
             {
-                Tactics.BodyPlacement? placement = tacticsArea.ResolvePlacement(body.Id, tactics, state.Party);
+                Tactics.BodyPlacement? placement = tacticsArea.ResolvePlacement(body.Id, tactics, state);
                 if (placement is null || placement.Party)
                 {
                     continue;

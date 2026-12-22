@@ -727,7 +727,7 @@ internal static partial class TacticsCommands
                 TacticalWorld? world = World(context);
                 if (!string.IsNullOrWhiteSpace(payload.Target))
                 {
-                    if (world is not null && world.Body(payload.Target) is TacticalBody explicitBody)
+                    if (world is not null && world.BodyNamed(payload.Target) is TacticalBody explicitBody)
                     {
                         state.SquadFocusTarget = explicitBody.Id;
                         context.Emit(new TextFact($"Squad stance: focus on {world.PlacementOf(explicitBody).Name} ({explicitBody.Id})."));

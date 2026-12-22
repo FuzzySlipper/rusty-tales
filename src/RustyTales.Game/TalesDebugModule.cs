@@ -1007,7 +1007,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             ContinuousPoseState? contPose = ContinuousWorldDomain.Find(runner.State.Domains) is { Active: true } cp && cp.Area == runner.State.Area ? cp : null;
             foreach (TacticalBody body in bodies.Values)
             {
-                BodyPlacement? placement = tacticsSetup.ResolvePlacement(body.Id, tacticsState);
+                BodyPlacement? placement = tacticsSetup.ResolvePlacement(body.Id, tacticsState, runner.State);
                 if (placement is null || placement.Party || string.Equals(placement.Faction, partyFaction, StringComparison.Ordinal) || string.Equals(placement.Faction, "neutral", StringComparison.Ordinal))
                 {
                     continue;

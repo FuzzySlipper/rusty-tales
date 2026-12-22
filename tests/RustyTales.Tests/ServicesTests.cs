@@ -142,13 +142,9 @@ public sealed class ServicesTests
         return new CampaignRunner(set.Rules!, state!);
     }
 
-    private static ModuleSet Load(
-        TempModules scratch,
-        string ruleset,
-        string body,
-        string offers = """{ "trade": { "event": "forge_shop", "name": "Forge goods", "stock": "object:counter" }, "mend": { "event": "mend" } }""")
+    /// <summary>A first-party ruleset with a currency added, since Fate has none and only a ruleset may add one.</summary>
+    internal static void CopyWithCoin(TempModules scratch, string ruleset)
     {
-        // The ruleset with a currency added, since Fate has none and only a ruleset may add one.
         string copy = Path.Combine(scratch.Root, ruleset);
         foreach (string file in Directory.EnumerateFiles(Path.Combine(Rules.RepositoryRoot, "modules", ruleset), "*", SearchOption.AllDirectories))
         {
@@ -162,6 +158,15 @@ public sealed class ServicesTests
         {
             scratch.Write($"{ruleset}/economy.json", """{ "type": "economy", "id": "standard", "sell_fraction": 0.5 }""");
         }
+    }
+
+    private static ModuleSet Load(
+        TempModules scratch,
+        string ruleset,
+        string body,
+        string offers = """{ "trade": { "event": "forge_shop", "name": "Forge goods", "stock": "object:counter" }, "mend": { "event": "mend" } }""")
+    {
+        CopyWithCoin(scratch, ruleset);
 
         scratch.Module("sv-art", "assets");
         string campaignPath = scratch.Module("sv-camp", "campaign", requires: TempModules.Require(ruleset, "^0.1.0") + ", " + TempModules.Require("sv-art", "^0.1.0"));

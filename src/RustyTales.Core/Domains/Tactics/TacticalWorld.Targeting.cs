@@ -111,31 +111,28 @@ internal sealed partial class TacticalWorld
         return blocked ? (false, "wall") : (true, null);
     }
 
-    /// <summary>The bodies <paramref name="shape"/> reaches from <paramref name="actor"/>'s body, nearest first (then nearest straight ahead, then by ID).</summary>
-    internal List<Reach> Reaches(Actor actor, TargetShape shape)
+    /// <summary>
+    /// The bodies <paramref name="shape"/> reaches from <paramref name="actor"/>'s body, nearest first (then nearest
+    /// straight ahead, then by ID). <paramref name="named"/> is a body it was told to aim at, foe or not.
+    /// </summary>
+    internal List<Reach> Reaches(Actor actor, TargetShape shape, string? named = null)
     {
         if (IsContinuous)
         {
-            return ReachesContinuous(actor, shape);
+            return ReachesContinuous(actor, shape, named);
         }
 
         TacticalBody self = actor.Body;
         (int aheadX, int aheadY) = Facings.Step(self.Facing);
         (int rightX, int rightY) = Facings.Step(Facings.Turn(self.Facing, 1));
-        string faction = PlacementOf(self).Faction;
         List<Reach> reaches = [];
         foreach (TacticalBody body in _bodies.Values.Where(body => body != self))
         {
             BodyPlacement placement = PlacementOf(body);
-            if (shape.Foes && placement.Faction == faction)
-            {
-                continue;
-            }
-
             (int dx, int dy) = (body.X - self.X, body.Y - self.Y);
             int ahead = dx * aheadX + dy * aheadY;
             int side = dx * rightX + dy * rightY;
-            if (!shape.Reaches(ahead, side))
+            if (!shape.Reaches(ahead, side) || (shape.Foes && !MayStrike(actor, body, named)))
             {
                 continue;
             }
@@ -153,8 +150,8 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>The bodies the action may aim at now: those its shape reaches that the actor sees, if the shape needs sight.</summary>
-    private List<Reach> Aimable(Actor actor, TargetShape shape) =>
-        Reaches(actor, shape).Where(reach => reach.Seen || !shape.Sight).ToList();
+    private List<Reach> Aimable(Actor actor, TargetShape shape, string? named = null) =>
+        Reaches(actor, shape, named).Where(reach => reach.Seen || !shape.Sight).ToList();
 
     /// <summary>The body the action aims at among <paramref name="aimable"/>: its select policy's pick, as the hooks decide.</summary>
     internal string? Select(Actor actor, TimedAction action, IReadOnlyList<Reach> aimable)
@@ -366,7 +363,12 @@ internal sealed partial class TacticalWorld
             return allies.Any(ally => ally.Id == named.Id) ? (named.Id, null) : (null, $"{named.Name} is down");
         }
 
-        List<Reach> aimable = Aimable(actor, shape);
+        if (at is not null)
+        {
+            at = BodyNamed(at)?.Id ?? at;
+        }
+
+        List<Reach> aimable = Aimable(actor, shape, at);
         if (at is null)
         {
             if (Select(actor, action, aimable) is string chosen)
@@ -394,7 +396,7 @@ internal sealed partial class TacticalWorld
             return (at, null);
         }
 
-        Reach? reached = Reaches(actor, shape).FirstOrDefault(reach => reach.Body.Id == at);
+        Reach? reached = Reaches(actor, shape, at).FirstOrDefault(reach => reach.Body.Id == at);
         TacticalBody targetBody = Body(at)!;
         string name = PlacementOf(targetBody).Name;
         if (reached is not null)
@@ -402,7 +404,7 @@ internal sealed partial class TacticalWorld
             return (null, $"{name} can't be seen past {(reached.BlockedBy == "wall" ? "the wall" : PlacementOf(Body(reached.BlockedBy!)!).Name)}");
         }
 
-        if (shape.Foes && PlacementOf(targetBody).Faction == PlacementOf(actor.Body).Faction)
+        if (shape.Foes && !MayStrike(actor, targetBody, at))
         {
             return (null, $"{name} isn't a foe");
         }
@@ -454,7 +456,7 @@ internal sealed partial class TacticalWorld
             return;
         }
 
-        List<Reach> aimable = Aimable(actor, shape);
+        List<Reach> aimable = Aimable(actor, shape, running.Target);
         if (shape.IsArea)
         {
             if (aimable.Count == 0)
@@ -508,7 +510,7 @@ internal sealed partial class TacticalWorld
             {
                 if (shape.Radius > 0)
                 {
-                    ApplySplashHit(CenterPointOf(target), shape.Radius, self.Id, action.Definition, actor, 0);
+                    ApplySplashHit(CenterPointOf(target), shape.Radius, self.Id, action.Definition, actor, 0, shape.Foes, target.Id);
                 }
                 else
                 {

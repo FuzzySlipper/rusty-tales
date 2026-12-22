@@ -119,6 +119,13 @@ public static class CharacterFigure
         return new FigureDress(sheet, shown, values, attachments, character.Look?.Palette);
     }
 
+    /// <summary>
+    /// How <paramref name="character"/> is dressed while drawn with <paramref name="sheet"/>: as ever when that is the
+    /// figure they have, or null when it is one that a schedule or a script gave them.
+    /// </summary>
+    public static FigureDress? DressIn(RuleSet rules, Character character, Definition sheet) =>
+        SheetOf(rules, character) == sheet ? Dress(rules, character) : null;
+
     /// <summary>A sheet's wardrobe: each param's choices in order (empty when it has none).</summary>
     public static Dictionary<string, IReadOnlyList<string>> Wardrobe(Definition sheet)
     {

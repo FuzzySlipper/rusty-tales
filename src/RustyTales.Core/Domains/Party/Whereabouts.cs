@@ -34,7 +34,7 @@ public readonly record struct Whereabouts(string Area, int CellX, int CellY, dou
                 return new Whereabouts(fallen.Area, (int)Math.Floor(at.X), (int)Math.Floor(at.Y), at.X, at.Y, at.Z, fallen.Body.Facing);
             }
 
-            if (tactics.WhereIs(character.Id) is (string area, TacticalBody body, _))
+            if (tactics.WhereIs(character.Id) is (string area, { IsPerson: false } body, _))
             {
                 return body.HasWorldPose
                     ? new Whereabouts(area, body.X, body.Y, body.WorldX!.Value, body.WorldY!.Value, body.WorldZ!.Value, body.Facing)
@@ -73,8 +73,8 @@ public readonly record struct Whereabouts(string Area, int CellX, int CellY, dou
     }
 
     /// <summary>
-    /// Everyone standing in <paramref name="area"/> by themselves, in ID order: not the party, nor anyone in a tactics
-    /// body. Nobody elsewhere is looked at.
+    /// Everyone standing in <paramref name="area"/> by themselves, in ID order: not the party, nor anyone in an authored
+    /// or spawned tactics body. Nobody elsewhere is looked at.
     /// </summary>
     internal static IEnumerable<Character> StandingIn(CampaignRunner runner, string area) => runner.Actors.GoingAbout(area).Select(going => going.Character);
 
@@ -92,6 +92,7 @@ public readonly record struct Whereabouts(string Area, int CellX, int CellY, dou
         {
             IEnumerable<TacticalBody> bodies = tactics.Areas.TryGetValue(area, out SortedDictionary<string, TacticalBody>? here) ? here.Values : [];
             ids.UnionWith(bodies.Concat(tactics.Fallen.Where(fallen => fallen.Area == area).Select(fallen => fallen.Body))
+                .Where(body => !body.IsPerson)
                 .SelectMany(body => body.Members.Values)
                 .Where(id => state.Characters.AllCharacters.Find(id) is Character member && !state.Party.Contains(member)));
         }

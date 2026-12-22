@@ -2073,7 +2073,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             });
             on("movement.committed", (ev, state) => {
                 const cells = ev.crossed_cells.map(c => `${c.x},${c.y}`).join(";");
-                const liveActor = ev.mover.startsWith("character:") ? area_actors().find(a => `character:${a.id}` === ev.mover) : undefined;
+                const liveActor = ev.mover.startsWith("character:") ? character(ev.mover.slice("character:".length)).position : null;
                 const livePos = liveActor ? `${liveActor.x},${liveActor.y}` : "";
                 const line = `${ev.mover}|${ev.cause}|${ev.area}|${ev.from.x},${ev.from.y}->${ev.to.x},${ev.to.y}|live=${livePos}|d=${ev.distance}|s=${ev.steps}|c=${cells}|i=${ev.interrupted}`;
                 set("log", state.log ? `${state.log}\n${line}` : line);
@@ -2092,7 +2092,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                 }
             });
             project("diag", (state) => {
-                const ferry = area_actors().find(a => a.id === "nm-camp.dock.ferryman");
+                const ferry = character("nm-camp.dock.ferryman").position;
                 const ferryPos = ferry ? `${ferry.x},${ferry.y}` : "none";
                 return `n=${state.count}|ferry=${ferryPos}\n${state.log}`;
             });
@@ -2114,7 +2114,7 @@ public sealed class SharedWorldSimulationFollowUpTests
         CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
         runner.Begin(DeterministicRandom.Shared);
 
-        // 1. Direct move_actor (ferryman (5,4) -> (5,3)): exact 1 post-move event immediately (R12016-4: area_actors()
+        // 1. Direct move_actor (ferryman (5,4) -> (5,3)): exact 1 post-move event immediately (R12016-4: character()
         //    queried INSIDE the handler already observes live=5,3!), zero party steps/upkeep/wandering!
         runner.Execute("row-north", DeterministicRandom.Shared);
         string afterOne = Diag(runner);

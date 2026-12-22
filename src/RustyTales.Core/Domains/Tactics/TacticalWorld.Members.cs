@@ -61,7 +61,7 @@ internal sealed partial class TacticalWorld
     /// <summary>The character for a member that has none yet: the one its place in the area's tactics already made, else a new one.</summary>
     private Character Enlist(TacticalBody body, MemberPlacement member)
     {
-        Character made = CharacterMaker.Start(_context.Rules, (Definition)member.Template, member.Name);
+        Character made = CharacterMaker.Start(_context.Rules, (Definition)member.Template!, member.Name);
         if (Setup.Placement(body.Id) is null)
         {
             Characters.AddNumbered(made);
@@ -96,7 +96,7 @@ internal sealed partial class TacticalWorld
                     continue;
                 }
 
-                Character start = CharacterMaker.Start(_context.Rules, (Definition)member.Template, member.Name);
+                Character start = CharacterMaker.Start(_context.Rules, (Definition)member.Template!, member.Name);
                 start.Id = known.Id;
                 CharacterMaker.Finish(_context.Rules, start, Campaign.Seed);
                 start.Durable.CopyInto(known.Durable);
@@ -115,9 +115,19 @@ internal sealed partial class TacticalWorld
         Systemic.SystemicDomain.MarkClockIndexDirty(Campaign);
     }
 
-    /// <summary>Takes the members of a spawned body that is gone out of the campaign; those written in the area's tactics stay.</summary>
+    /// <summary>Takes the members of a spawned body that is gone out of the campaign; those written in the area's tactics stay, and so does whoever stood here by themselves, though on no map once dead.</summary>
     private void Disband(TacticalBody body)
     {
+        if (body.IsPerson)
+        {
+            if (Characters.Find(body.Id) is Character who && !Campaign.Party.Contains(who))
+            {
+                Depart(who);
+            }
+
+            return;
+        }
+
         if (Setup.Placement(body.Id) is not null)
         {
             return;
@@ -220,9 +230,9 @@ internal sealed partial class TacticalWorld
             _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, memberName, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, projectile, struck.X, struck.Y, NowMs, memberId));
             if (index == 0)
             {
-                if (placement.ActorId is string linkedActor && by is not null && PlacementOf(by.Body).Party)
+                if (struck.IsPerson && by is not null)
                 {
-                    _context.Emit(FaultAt("attack", struck, by.Id, linkedActor));
+                    _context.Emit(FaultAt("attack", struck, by.Id, struck.Id));
                 }
 
                 ProvokeAround(struck, by);
@@ -472,7 +482,7 @@ internal sealed partial class TacticalWorld
             }
             else
             {
-                Defeat(body);
+                Defeat(body, by);
             }
         }
     }
@@ -526,23 +536,30 @@ internal sealed partial class TacticalWorld
     /// tactics.body_defeated is raised, and last a spawned body's members leave the campaign,
     /// unless it can be searched: then it lies there with them (<see cref="Lay"/>).
     /// </summary>
-    private void Defeat(TacticalBody body)
+    private void Defeat(TacticalBody body, Actor? by)
     {
         BodyPlacement placement = PlacementOf(body);
+        SpatialVec3 defeatedPos = WorldPosOf(body);
+        WorldPoint center = CenterPointOf(body);
         _bodies.Remove(body.Id);
-        if (!_state.Defeated.TryGetValue(Area.QualifiedId, out SortedSet<string>? defeated))
+        bool partyInArea = IsPartyArea;
+        if (!body.IsPerson)
         {
-            defeated = new SortedSet<string>(StringComparer.Ordinal);
-            _state.Defeated[Area.QualifiedId] = defeated;
+            if (!_state.Defeated.TryGetValue(Area.QualifiedId, out SortedSet<string>? defeated))
+            {
+                defeated = new SortedSet<string>(StringComparer.Ordinal);
+                _state.Defeated[Area.QualifiedId] = defeated;
+            }
+
+            defeated.Add(body.Id);
         }
 
-        bool partyInArea = IsPartyArea;
-        defeated.Add(body.Id);
         _context.Emit(new BodyDefeatedFact(Area.QualifiedId, body.Id, placement.Name, body.X, body.Y, NowMs));
-        if (partyInArea && placement.ActorId is string defeatedActor)
+        if (body.IsPerson)
         {
-            _context.Emit(FaultAt("kill", body, null, defeatedActor));
+            _context.Emit(FaultAt("kill", body, by?.Id, body.Id));
         }
+
         int ttlMs = placement.CorpseTtlMs ?? Setup.CorpseTtlMs;
         PayFor(body, placement, searchable: ttlMs > 0);
         if (ttlMs > 0)
@@ -554,7 +571,6 @@ internal sealed partial class TacticalWorld
         {
             SpatialVec3? prevPos = _state.LastDefeatedPos;
             string? prevId = _state.LastDefeatedBodyId;
-            WorldPoint center = CenterPointOf(body);
             _state.LastDefeatedPos = new SpatialVec3(center.X, center.Y, center.Z);
             _state.LastDefeatedBodyId = body.Id;
             try
@@ -568,12 +584,11 @@ internal sealed partial class TacticalWorld
             }
         }
 
-        SpatialVec3 defeatedPos = WorldPosOf(body);
         _context.Raise(TacticsHooks.BodyDefeated, new BodyDefeatedRaised(
             Area.QualifiedId,
             body.Id,
             placement.Faction,
-            placement.Members.Select(member => member.Template.QualifiedId).ToList(),
+            placement.Members.Select(member => member.Template?.QualifiedId).OfType<string>().ToList(),
             NowMs,
             defeatedPos.X,
             defeatedPos.Y,

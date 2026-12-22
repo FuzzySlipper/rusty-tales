@@ -1486,7 +1486,7 @@ public static class WorldInteraction
         Dictionary<string, ActiveActor> actors = byPrefix["character"].Any() ? ById(runner.Actors.InArea(area), actor => actor.Id) : [];
         foreach (WorldTarget target in byPrefix["character"])
         {
-            if (!target.Concealed && actors.TryGetValue(target.LocalId ?? "", out ActiveActor? actor) && seen.Add(actor.Id))
+            if (!target.Concealed && actors.TryGetValue(target.LocalId ?? "", out ActiveActor? actor) && !TacticsDomain.IsHostileToParty(runner, actor) && seen.Add(actor.Id))
             {
                 result.Add(new Candidate(actor.Id, actor.Name, "character", actorReach, $"Talk to {actor.Name}", target, AreaActor: actor));
             }
@@ -1668,7 +1668,7 @@ public static class WorldInteraction
         string partyFaction = setup.Party?.Faction ?? "party";
         foreach (TacticalBody body in bodies.Values)
         {
-            if (setup.ResolvePlacement(body.Id, tactics, runner.State.Party) is not BodyPlacement placement || placement.Party)
+            if (setup.ResolvePlacement(body.Id, tactics, runner.State) is not BodyPlacement placement || placement.Party)
             {
                 continue;
             }

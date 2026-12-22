@@ -631,7 +631,7 @@ public sealed class ClockJumpDeathTests
                 timer("first", () => { observe("first"); after(9000, "third"); });
                 timer("second", () => observe("second"));
                 timer("third", () => observe("third"));
-                timer("actor", () => { const actor = area_actors().find(item => item.id === "jr-camp.room.watcher"); say(`actor:${read("campaign.now_ms")}:${actor?.x}:${actor?.y}`); });
+                timer("actor", () => { const actor = character("jr-camp.room.watcher").position; say(`actor:${read("campaign.now_ms")}:${actor?.x}:${actor?.y}`); });
                 timer("pair", () => { say(`pair:${read("campaign.now_ms")}:${slice("calendar").game_ms}`); });
                 """);
         }

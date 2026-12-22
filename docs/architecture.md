@@ -916,8 +916,9 @@ and `TacticalWorld.Projectiles.cs`).
   `line` (straight ahead), `lane` (`lanes` cells either side), `cone`
   (widening a cell each side per cell ahead), `area` (ahead within `range` and
   `lanes` either side, striking every standing member of every reachable body),
-  or `ally` (a member of the actor's own body). Spatial shapes reach foes by
-  default (`hits: "any"` for every body). With `sight`, a body behind a wall or
+  or `ally` (a member of the actor's own body). Spatial shapes reach whom
+  the actor is hostile to by default (`hits: "any"` for every body), and anyone
+  who isn't a friend when the order names them (`act slash at smith`). With `sight`, a body behind a wall or
   a body that `blocks` sight is out of reach.
 - `depth` limits how deep in its group's formation a member may stand and
   take it, counted by the reach cast (`DepthOf`: how many strikeable members
@@ -1111,10 +1112,28 @@ Bodies have members (`TacticsMembers.cs`, `TacticalWorld.Members.cs`).
   formation stays the campaign's.
 - Command: `members`. Facts: `member_down`, `body_defeated` and `members`.
 
+People who stand in the area by themselves (`ActorsDomain`) have bodies too
+(`TacticsPeople.cs`, `TacticalWorld.People.cs`).
+
+- Which body: the character's `behavior.body` and `behavior.tactics`, else the
+  area tactics' `people`. With neither they stand there without one; one who
+  has to walk on a clocked map must have one (`character.behavior`).
+- Such a body has the character's ID and is its own only member. It exists
+  only while the party is in the area. The character's own position stays the
+  one that is kept: the body follows it when a schedule or `set_position`
+  moves them, and writes it back as it walks (`AreaActors.Stand`).
+- `SyncPeople` brings the bodies in line once a game moment, and again after
+  anyone was moved. Without a `tactical_behavior` they walk their day
+  (`WalkPeople`: schedule, wandering, patrol, chase) and start talking on
+  contact; with one, and someone to be hostile to, they fight.
+- Striking or killing one is an `attack` or `kill` fault, whoever does it. One who falls lies
+  where they fell, as any member does, and is not made again.
+- Someone who joins the party leaves their body behind them that moment.
+
 The fixture modules are in `tests/RustyTales.Tests/Fixtures/tactics/`.
 `TacticsMovementTests`, `TacticsActionTests`, `TacticsTargetingTests`,
 `TacticsFormationTests`, `TacticsBehaviorTests` and `TacticsMemberTests`
-cover grid tactics.
+cover grid tactics, `PeopleBodiesTests` people's bodies.
 
 Continuous 3D tactics (`TacticalWorld.Continuous.cs`, `TacticsPacing.cs`,
 `TacticsContinuousState.cs`, `TacticsContinuousFacts.cs`) extend the same

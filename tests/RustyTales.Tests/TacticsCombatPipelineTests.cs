@@ -43,13 +43,13 @@ public sealed class TacticsCombatPipelineTests
     }
 
     [Fact]
-    public void AreaBlow_OnABodyStandingForAnActor_IsOneAttackFaultAndOneOnHitForTheWholeBody()
+    public void AreaBlow_IsOneOnHitForEachBodyAndOneAttackFaultForSomeoneWhoStandsByThemselves()
     {
         using TempModules scratch = new();
         string campDir = WritePipelineFixture(scratch);
         Edit(scratch, "tac-camp/campaign.json",
-            ("\"target\": { \"shape\": \"line\", \"range\": 5 },\n    \"combat_action\": \"tac-rules:rifle_shot\"", "\"target\": { \"shape\": \"area\", \"range\": 5 },\n    \"on_hit\": \"cry\",\n    \"combat_action\": \"tac-rules:rifle_shot\""),
-            ("\"at\": [2, 0],", "\"at\": [2, 0], \"actor\": \"gate_imp\","),
+            ("\"target\": { \"shape\": \"line\", \"range\": 5 },\n    \"combat_action\": \"tac-rules:rifle_shot\"", "\"target\": { \"shape\": \"area\", \"range\": 5, \"sight\": false },\n    \"on_hit\": \"cry\",\n    \"combat_action\": \"tac-rules:rifle_shot\""),
+            ("\"entries\": { \"start\"", "\"characters\": [{ \"id\": \"gate_imp\", \"extends\": \"tac-rules:imp\", \"name\": \"Gate Imp\", \"position\": { \"at\": [3, 0] }, \"behavior\": { \"body\": \"imp_body\" } }],\n    \"entries\": { \"start\""),
             ("\"members\": [{ \"id\": \"m1\", \"character\": \"tac-rules:imp\", \"name\": \"Imp\" }]", "\"members\": [{ \"id\": \"m1\", \"character\": \"tac-rules:imp\", \"name\": \"Imp\" }, { \"id\": \"m2\", \"character\": \"tac-rules:imp\", \"name\": \"Second Imp\" }]"),
             ("\"type\": \"campaign\",", "\"type\": \"event\", \"id\": \"cry\", \"kind\": \"text\", \"text\": \"A howl goes up.\" },\n  { \"type\": \"campaign\","));
         ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
@@ -61,9 +61,9 @@ public sealed class TacticsCombatPipelineTests
 
         List<PlayFact> facts = [.. runner.Execute("act shoot", DeterministicRandom.Shared), .. runner.Execute("wait 200ms", DeterministicRandom.Shared)];
 
-        Assert.Equal(["Imp", "Second Imp"], facts.OfType<BodyHitFact>().Select(hit => hit.Member));
-        Assert.Equal("gate_imp", Assert.Single(facts.OfType<RustyTales.Core.Domains.FaultFact>(), fault => fault.FaultKind == "attack").Subject);
-        Assert.Single(facts, fact => fact.Describe().Contains("A howl goes up.", StringComparison.Ordinal));
+        Assert.Equal(["Imp", "Second Imp", "Gate Imp"], facts.OfType<BodyHitFact>().Select(hit => hit.Member ?? hit.Name));
+        Assert.Equal("tac-camp.arena.gate_imp", Assert.Single(facts.OfType<RustyTales.Core.Domains.FaultFact>(), fault => fault.FaultKind == "attack").Subject);
+        Assert.Equal(2, facts.Count(fact => fact.Describe().Contains("A howl goes up.", StringComparison.Ordinal)));
     }
 
     [Theory]

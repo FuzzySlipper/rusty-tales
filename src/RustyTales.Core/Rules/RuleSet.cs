@@ -17,6 +17,9 @@ public sealed class RuleSet : IDefinitionLookup
 {
     private Definition? _firstCombat;
     private bool _soughtCombat;
+    private TypeIndex? _byType;
+
+    private sealed record TypeIndex(int Count, Dictionary<string, Definition[]> Types);
 
     internal RuleSet()
     {
@@ -35,7 +38,7 @@ public sealed class RuleSet : IDefinitionLookup
         return colon > 0 && ByKey.TryGetValue((type, qualifiedId[..colon], qualifiedId[(colon + 1)..]), out Definition? found) ? found : null;
     }
 
-    IReadOnlyList<IDefinition> IDefinitionLookup.OfType(string type) => Definitions.Where(definition => definition.Type.Name == type).ToList();
+    IReadOnlyList<IDefinition> IDefinitionLookup.OfType(string type) => OfTypeNamed(type);
 
     IDefinition IDefinitionLookup.Reference(IDefinition from, string localPath) => Reference((Definition)from, localPath);
 
@@ -560,7 +563,20 @@ public sealed class RuleSet : IDefinitionLookup
         return CombatBehaviors.TryGetValue(definition, out CombatBehaviorProfile? behavior) ? behavior : null;
     }
 
-    public IEnumerable<Definition> OfType(DefinitionType type) => Definitions.Where(definition => definition.Type == type);
+    public IEnumerable<Definition> OfType(DefinitionType type) => OfTypeNamed(type.Name);
+
+    /// <summary>The definitions of one type, in <see cref="Definitions"/> order. The list only grows, while the rules are being built.</summary>
+    private Definition[] OfTypeNamed(string type)
+    {
+        TypeIndex? sorted = _byType;
+        if (sorted?.Count != Definitions.Count)
+        {
+            sorted = new TypeIndex(Definitions.Count, Definitions.GroupBy(definition => definition.Type.Name, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal));
+            _byType = sorted;
+        }
+
+        return sorted.Types.TryGetValue(type, out Definition[]? found) ? found : [];
+    }
 
     /// <summary>The first combat definition, or null. Whether someone is down is read from it, many times a step on a crowded map.</summary>
     public Definition? FirstCombat

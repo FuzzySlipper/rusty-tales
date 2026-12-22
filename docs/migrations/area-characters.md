@@ -66,7 +66,26 @@ In expressions:
 
 They take a character's ID and no longer an area.
 
+## People on a clocked map
+
+In a real-time or stepped area, someone can stand in a tactics body of their own while the party is there: they walk at
+the body's pace, block the way, can be hit, and fight back when they are hostile to someone.
+
+| Before | Now |
+| --- | --- |
+| a tactics body with `"actor": "guard"` | no body in `bodies`; the person says `"behavior": { "body": "rules:guard_body", "tactics": "rules:guard_ai" }` |
+| every person of an area given such a body | `"people": { "body": ..., "behavior": ... }` in the area's `tactics`, for whoever names no body |
+| `area_actors()` in expressions and scripts | `characters({ area: "town:market" })`, or `character(id)` for one |
+| an event that names `"actor": "guard"` for its body | the person's ID, `town.market.guard`; their body has the same ID |
+
+Without a body, someone stands on the map where they are put and can't be struck there; one who should walk there (`movement`) needs a body, and validation says so. In a turn-based area nobody has one.
+
 ## What plays differently
+
+- Striking or killing someone who stands by themselves is an `attack` or `kill` fault whoever does it, with the attacker
+  in `by` and the victim in `subject`, so a wolf that bites a porter is reported too.
+- An action that hits `foes` now goes by whom its actor is hostile to. It passes over neutral people, who can still be struck by
+  naming them (`act slash at guard`) or with `"hits": "any"`.
 
 - Everyone is in the campaign from its start, not from the first visit to their area. What a script does to someone the
   party has never met stays.

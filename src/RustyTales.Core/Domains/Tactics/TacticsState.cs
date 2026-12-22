@@ -143,6 +143,18 @@ public sealed class TacticalBody(string id)
 {
     public string Id { get; } = id;
 
+    /// <summary>
+    /// Whether this is the body of a character who stands in the area by themselves, whose ID it has. The character's
+    /// own position says where they are and this body follows it, as the party's body follows the party.
+    /// </summary>
+    public bool IsPerson { get; init; }
+
+    /// <summary>For a person's body, its placement as last worked out from them; not saved.</summary>
+    internal BodyPlacement? Person { get; set; }
+
+    /// <summary>For a person's body: when it next takes a step of its daily round.</summary>
+    public long RestsUntilMs { get; set; }
+
     public int X { get; set; }
 
     public int Y { get; set; }
@@ -295,6 +307,11 @@ public sealed partial class TacticsState
     /// <summary>Whether <paramref name="body"/> has nobody left once the character has gone.</summary>
     private bool Leave(string area, TacticalBody body, string id)
     {
+        if (body.IsPerson)
+        {
+            return true;
+        }
+
         string member = body.Members.First(entry => entry.Value == id).Key;
         body.Members.Remove(member);
         body.Places.Remove(id);
@@ -308,6 +325,14 @@ public sealed partial class TacticsState
         places.Add(PlaceIn(body.Id, member));
         return body.Members.Count == 0;
     }
+
+    /// <summary>The area, moment and <see cref="Characters.CharacterCollection.Moves"/> that people's bodies were last brought in line with; not saved.</summary>
+    internal (string Area, long AtMs, long Moves)? PeopleSeen { get; set; }
+
+    /// <summary>Whether the character <paramref name="id"/>, who is in <paramref name="area"/> by themselves, has a body there, standing or fallen.</summary>
+    internal bool HasBody(string area, string id) =>
+        (Areas.TryGetValue(area, out SortedDictionary<string, TacticalBody>? bodies) && bodies.TryGetValue(id, out TacticalBody? body) && body.IsPerson)
+        || Fallen.Any(fallen => fallen.Body.IsPerson && fallen.Body.Id == id && fallen.Area == area);
 
     /// <summary>The next waiting body's place in the queue.</summary>
     public long NextWait { get; set; }
@@ -389,6 +414,16 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
     private static void WriteBody(Utf8JsonWriter writer, TacticalBody body)
     {
         writer.WriteStartObject();
+        if (body.IsPerson)
+        {
+            writer.WriteBoolean("person", true);
+        }
+
+        if (body.RestsUntilMs != 0)
+        {
+            writer.WriteNumber("rests_until_ms", body.RestsUntilMs);
+        }
+
         WriteCell(writer, "at", body.X, body.Y);
         writer.WriteString("facing", Facings.Name(body.Facing));
         WriteSlots(writer, body.Slots);
@@ -459,6 +494,12 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
             foreach (JsonProperty entry in area.Value.EnumerateObject())
             {
                 string path = $"{areaPath}.{entry.Name}";
+                if (ReadPerson(entry.Name, entry.Value, path, context) is TacticalBody person)
+                {
+                    bodies[person.Id] = person;
+                    continue;
+                }
+
                 BodyPlacement? placement = setup.ResolvePlacement(entry.Name, state);
                 if (placement is null)
                 {
@@ -495,6 +536,12 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
             string path = $"$.fallen[{index++}]";
             string area = entry.GetProperty("area").GetString()!;
             string id = entry.GetProperty("id").GetString()!;
+            if (ReadPerson(id, entry.GetProperty("body"), $"{path}.body", context) is TacticalBody person)
+            {
+                state.Fallen.Add(new FallenBody(area, person, entry.GetProperty("name").GetString()!, entry.GetProperty("expires_at_ms").GetInt64()));
+                continue;
+            }
+
             if (TacticsArea.Find(context.Definitions, area)?.ResolvePlacement(id, state) is not BodyPlacement placement)
             {
                 context.Dropped(path, $"The tactics for '{area}' no longer place a body '{id}'; the fallen one is left out.");
@@ -506,6 +553,22 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
                 state.Fallen.Add(new FallenBody(area, body, entry.GetProperty("name").GetString()!, entry.GetProperty("expires_at_ms").GetInt64()));
             }
         }
+    }
+
+    /// <summary>
+    /// Reads the body of someone who stands in the area by themselves, or null when it isn't one. It is brought in line
+    /// with them when the area next runs.
+    /// </summary>
+    private static TacticalBody? ReadPerson(string id, JsonElement json, string path, StateReadContext context)
+    {
+        if (!json.TryGetProperty("person", out JsonElement person) || person.ValueKind != JsonValueKind.True || ReadBody(id, json, path, context) is not TacticalBody body)
+        {
+            return null;
+        }
+
+        body.Members[id] = id;
+        ReadBodyContinuous(body, json);
+        return body;
     }
 
     private static TacticalBody? ReadPlacedBody(string id, JsonElement json, BodyPlacement placement, string path, StateReadContext context)
@@ -523,7 +586,12 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
 
     private static TacticalBody? ReadBody(string id, JsonElement json, string path, StateReadContext context)
     {
-        TacticalBody body = new(id);
+        TacticalBody body = new(id) { IsPerson = json.TryGetProperty("person", out JsonElement person) && person.ValueKind == JsonValueKind.True };
+        if (json.TryGetProperty("rests_until_ms", out JsonElement rests) && rests.TryGetInt64(out long until))
+        {
+            body.RestsUntilMs = until;
+        }
+
         if (!TryCell(json, "at", out int x, out int y) || !TryFacing(json, out Facing facing) || !TrySlots(json, out List<string> slots))
         {
             context.Error(path, "A body has at [x, y], a facing and its slots.");

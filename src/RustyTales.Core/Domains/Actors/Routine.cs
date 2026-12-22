@@ -123,6 +123,12 @@ public sealed partial class AreaActors
             return new Going(character, null, CharacterBehavior.NoSlot, stored, stored);
         }
 
+        // Whoever is down lies where they fell, whatever their day would have had them do.
+        if (routine.Varies && character.HasVitals && Combat.DefeatedRule.Holds(runner.Rules, character))
+        {
+            return new Going(character, routine, CharacterBehavior.NoSlot, stored, stored);
+        }
+
         if (SlotNow(character, routine, stored) is not int index)
         {
             return null;
@@ -231,12 +237,27 @@ public sealed partial class AreaActors
     }
 
     /// <summary>Stands <paramref name="going"/>'s character in a cell of the area it is in, as part of what it is doing.</summary>
-    private void Step(Going going, int x, int y)
+    private void Step(Going going, int x, int y) => Step(going, going.At with { X = x, Y = y, Point = null });
+
+    /// <summary>Its tactics body has taken <paramref name="character"/> to <paramref name="at"/>, as part of what it is doing.</summary>
+    internal void Stand(Character character, CharacterPosition at)
+    {
+        if (GoingOf(character) is { Routine: not null } going)
+        {
+            Step(going, at);
+        }
+        else
+        {
+            State.Characters.AllCharacters.Place(character, at);
+        }
+    }
+
+    private void Step(Going going, CharacterPosition at)
     {
         CharacterBehavior state = BehaviorCapability.For(going.Character);
         state.Held &= state.Slot == going.Index;
         state.Slot = going.Index;
-        State.Characters.AllCharacters.Place(going.Character, going.At with { X = x, Y = y, Point = null });
+        State.Characters.AllCharacters.Place(going.Character, at);
     }
 
     /// <summary>Keeps <paramref name="character"/> where it has just been placed until its schedule moves on.</summary>

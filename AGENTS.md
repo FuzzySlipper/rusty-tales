@@ -140,9 +140,11 @@ desktop Game and any future web client produce identical seeded rolls and saves.
   Tales version into `scripts/out/compiled.json`; both are enforced at load
   time so older Tales binaries fail fast instead of failing mid-play.
 - There is one on-map combat system: tactics bodies on the game clock, in a
-  real-time or a stepped area (turn by turn). Area actors in turn-based
-  exploration are NPCs and never fight; a fight there is a turn-based combat
-  event. Don't add a second way for creatures on the map to fight.
+  real-time or a stepped area (turn by turn). People who stand on such a map
+  by themselves fight in bodies of their own (`behavior.body`, or the area
+  tactics' `people`). In turn-based exploration nobody fights on the map; a
+  fight there is a turn-based combat event. Don't add a second way for
+  creatures on the map to fight.
 - A module references only the modules listed in its own `requires`, using
   `module:id`. Changing another module's definition takes an explicit `patch`.
   Asset references are logical IDs, never file paths.

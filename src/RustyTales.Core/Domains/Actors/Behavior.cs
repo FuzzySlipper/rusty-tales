@@ -93,6 +93,8 @@ public sealed class BehaviorCapability : CharacterCapability<CharacterBehavior>
             new("state_sprites", new MapKind(new TextKind(), new ReferenceKind("asset", "figure")), false, "The figure it is drawn with in each state, by the state's name, instead of look.sprite."),
             new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "It is on the map only while this is true."),
             new("schedule", new ListKind(Slot), false, "Where it is and what it does at different times: the first part whose when is true runs. It walks to a new place in the same area while the party is there, and is simply there otherwise."),
+            new("body", new ReferenceKind("body"), false, "The body it has in a tactical area while it stands there by itself: how it moves, what it can do and how it falls (see `tales schema body`). Without one it takes the area's tactics people.body, or just stands there."),
+            new("tactics", new ReferenceKind("tactical_behavior"), false, "The tactical_behavior its body runs there, such as one that fights back. Its days (movement, schedule) go on while that behavior patrols, and all the time without one."),
             new("awareness_radius", new IntegerKind(), false, "How far it notices what happens, in cells (default 8; 0 never)."),
             new("on_witness", new ReferenceKind("event"), false, "Runs when it sees an offence itself (an observe event, a theft, or an owned door forced)."),
         ],

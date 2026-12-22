@@ -2226,10 +2226,12 @@ internal sealed class SceneView : IDisposable
     private float GroundUnder(float x, float z) =>
         _groundArea is { } shown ? (float)shown.Runner.Grid.GroundAt(shown.Area, x - 0.5, z - 0.5) * _layout.CellSize : 0f;
 
-    /// <summary>A figure for an area's prop or actor: turned to the camera, and lifted a hair off the tiles from above.</summary>
-    private IFigure? AreaFigure(RuleSet rules, ModuleSet set, Definition asset, bool overhead)
+    /// <summary>A figure for an area's prop or person, dressed as they are: turned to the camera, and lifted a hair off the tiles from above.</summary>
+    private IFigure? AreaFigure(RuleSet rules, ModuleSet set, Definition asset, bool overhead, Character? who = null)
     {
-        return _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(rules, set, asset, NoWardrobe, overhead ? FigureBillboard.Facing : FigureBillboard.Upright));
+        FigureDress? dress = who is null ? null : CharacterFigure.DressIn(rules, who, asset);
+        FigureBillboard billboard = overhead ? FigureBillboard.Facing : FigureBillboard.Upright;
+        return _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(rules, set, asset, dress?.Params ?? NoWardrobe, billboard, dress?.Colors));
     }
 
     /// <summary>Each cell's prop and each area object, standing at its cell's centre.</summary>
@@ -2443,6 +2445,7 @@ internal sealed class SceneView : IDisposable
     {
         Definition area = state.Area;
         Dictionary<string, ActiveActor> active = runner.Actors.InArea(area)
+            .Where(actor => !actor.HasBody)
             .ToDictionary(actor => actor.Id, StringComparer.Ordinal);
         bool overheadArea = _isClassicOverhead;
         bool continuousArea = ContinuousAreaConfig.IsContinuous(area);
@@ -2500,10 +2503,9 @@ internal sealed class SceneView : IDisposable
                 continue;
             }
 
-            if (dynActor.Sprite is Definition drawn && AreaFigure(rules, set, drawn, overheadArea) is IFigure dynFigure)
+            if (dynActor.Sprite is Definition drawn && AreaFigure(rules, set, drawn, overheadArea, dynActor.Character) is IFigure dynFigure)
             {
-                dynFigure.Play("idle");
-                _actors.Add(new ActorVisual(dynActor.Id, drawn, dynFigure, overheadArea));
+                _actors.Add(new ActorVisual(dynActor.Id, drawn, dynFigure, overheadArea, Shown: Pose(dynFigure, dynActor.Passable), Down: dynActor.Passable));
                 residentIds.Add(dynActor.Id);
             }
         }
@@ -2547,11 +2549,15 @@ internal sealed class SceneView : IDisposable
                     && runner.Lighting.IsCellVisible(cx, cy, lighting)
                     && !(_showingOverhead && runner.Grid.IsRoofVisibleAt(area, cx, cy)))
                 {
-                    if (actor.Sprite is Definition now && now != visual.Sprite && AreaFigure(rules, set, now, visual.Overhead) is IFigure next)
+                    if (actor.Sprite is Definition now && now != visual.Sprite && AreaFigure(rules, set, now, visual.Overhead, actor.Character) is IFigure next)
                     {
                         visual.Figure.Retire(_retired);
-                        next.Play("idle");
-                        visual = new ActorVisual(visual.Id, now, next, visual.Overhead);
+                        visual = new ActorVisual(visual.Id, now, next, visual.Overhead, Shown: Pose(next, actor.Passable), Down: actor.Passable);
+                        _actors[i] = visual;
+                    }
+                    else if (visual.Down != actor.Passable)
+                    {
+                        visual = visual with { Shown = Pose(visual.Figure, actor.Passable), Down = actor.Passable };
                         _actors[i] = visual;
                     }
 
@@ -2569,13 +2575,28 @@ internal sealed class SceneView : IDisposable
                     float lookZ = hasContinuousPose ? focusY : state.Y + 0.5f;
                     float yaw = MathF.Atan2(lookX - ground.X, lookZ - ground.Z);
                     visual.Figure.Place(new FigurePose(ground, yaw, visual.Figure.FacesRight, scaleFactor));
-                    visual.Figure.Emit(true, facts);
+                    visual.Figure.Emit(visual.Shown, facts);
                     continue;
                 }
             }
 
             visual.Figure.Emit(false, facts);
         }
+    }
+
+    /// <summary>Has someone's figure stand, or lie where they fell. False when it can't be shown lying: like a body's, a figure with no death clip isn't drawn then.</summary>
+    private static bool Pose(IFigure figure, bool down)
+    {
+        string? clip = !down ? "idle"
+            : figure.HasAnimation("death") ? "death"
+            : figure.HasAnimation("die") ? "die"
+            : null;
+        if (clip is not null)
+        {
+            figure.Play(clip, loop: down ? false : null);
+        }
+
+        return clip is not null;
     }
 
     private void ShowAttachedBoardIndicators(CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark, bool isOverhead, AreaLighting lighting)
@@ -3181,7 +3202,7 @@ internal sealed class SceneView : IDisposable
     private sealed record InteractableVisual(string SpriteKey, IFigure? Figure, float FigureScale, ulong ObjectId, Appearance? Appearance);
 
     /// <summary>Someone on the map: the figure they show now, and the asset it was made from (their look can change).</summary>
-    private sealed record ActorVisual(string Id, Definition Sprite, IFigure Figure, bool Overhead);
+    private sealed record ActorVisual(string Id, Definition Sprite, IFigure Figure, bool Overhead, bool Shown, bool Down);
 }
 
 internal readonly record struct SceneStreamingStats(

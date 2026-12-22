@@ -157,7 +157,7 @@ internal static class CoreTargetHelpers
         {
             foreach (Domains.Tactics.TacticalBody body in world.Bodies)
             {
-                Domains.Tactics.BodyPlacement? placement = world.Setup.ResolvePlacement(body.Id, tactics, state.Party);
+                Domains.Tactics.BodyPlacement? placement = world.Setup.ResolvePlacement(body.Id, tactics, state);
                 if (placement is null)
                 {
                     continue;
@@ -279,8 +279,10 @@ internal sealed class CharacterTargetProvider : IWorldTargetProvider
         CampaignState state = campaign.Campaign;
 
         // Those in a tactics body are its provider's.
+        Tactics.TacticsState? tactics = Tactics.TacticsDomain.Find(campaign.State);
         IEnumerable<Character> party = string.Equals(state.Area.QualifiedId, areaId, StringComparison.Ordinal) ? state.Party : [];
-        foreach (Character character in party.Concat(Whereabouts.StandingIn(campaign.Runner, areaId)).ToList())
+        IEnumerable<Character> alone = Whereabouts.StandingIn(campaign.Runner, areaId).Where(character => tactics?.HasBody(areaId, character.Id) != true);
+        foreach (Character character in party.Concat(alone).ToList())
         {
             if (!Combat.DefeatedRule.Holds(campaign.Rules, character) && Resolve(context, EntityPlace.Character(character.Id).Key) is WorldTarget target)
             {

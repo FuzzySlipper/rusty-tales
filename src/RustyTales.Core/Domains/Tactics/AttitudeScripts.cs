@@ -138,7 +138,7 @@ internal static class AttitudeScripts
         {
             if (bodies.Values.FirstOrDefault(body => body.Members.ContainsValue(character.Id)) is TacticalBody body)
             {
-                return TacticsArea.Find(campaign.Definitions, area)?.ResolvePlacement(body.Id, tactics, campaign.Campaign.Party)?.Faction;
+                return TacticsArea.Find(campaign.Definitions, area)?.ResolvePlacement(body.Id, tactics, campaign.Campaign)?.Faction;
             }
         }
 

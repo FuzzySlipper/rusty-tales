@@ -124,6 +124,15 @@ public sealed class TacticsDomain : ITalesDomain
         }
     }
 
+    /// <summary>Whether <paramref name="actor"/> stands in a body here that is hostile to the party.</summary>
+    internal static bool IsHostileToParty(CampaignRunner runner, ActiveActor actor) =>
+        actor.HasBody
+        && TacticsArea.Find(runner.Rules, runner.State.Area.QualifiedId) is TacticsArea setup
+        && StateOf(runner.State.Domains) is TacticsState state
+        && state.Areas.GetValueOrDefault(runner.State.Area.QualifiedId)?.GetValueOrDefault(actor.Id) is TacticalBody body
+        && setup.ResolvePlacement(body.Id, state, runner.State) is BodyPlacement placement
+        && setup.TowardParty(body, placement, runner.State) == Characters.Attitude.Hostile;
+
     public static TacticsState? Find(DomainState state) => state.Find(Section);
 
     public static TacticsState StateOf(DomainState state) => state.Get(Section);
@@ -163,9 +172,20 @@ public sealed class TacticsDomain : ITalesDomain
         string current = context.Campaign.Area.QualifiedId;
         foreach ((string areaId, SortedDictionary<string, TacticalBody> bodies) in state.Areas)
         {
-            if (areaId != current && TacticsArea.Find(context.Definitions, areaId)?.Party is BodyPlacement oldParty)
+            if (areaId == current)
+            {
+                continue;
+            }
+
+            if (TacticsArea.Find(context.Definitions, areaId)?.Party is BodyPlacement oldParty)
             {
                 bodies.Remove(oldParty.Id);
+            }
+
+            // Whoever stands there by themselves goes on by their schedule, and needs a body only where the party is.
+            foreach (string person in bodies.Values.Where(body => body.IsPerson).Select(body => body.Id).ToList())
+            {
+                bodies.Remove(person);
             }
         }
 
@@ -776,7 +796,7 @@ public sealed class TacticsDomain : ITalesDomain
         JsonArray list = [];
         foreach (TacticalBody body in bodies.Values)
         {
-            BodyPlacement? placement = setup.ResolvePlacement(body.Id, tacticsState);
+            BodyPlacement? placement = setup.ResolvePlacement(body.Id, tacticsState, context.Campaign);
             if (placement is null) continue;
             string disposition = Attitudes.Name(setup.TowardParty(body, placement, context.Campaign));
             JsonObject entry = new()
@@ -1026,7 +1046,7 @@ public sealed class TacticsDomain : ITalesDomain
                 double pz = proj.Continuous ? proj.PosZ : 0.0;
 
                 bool hostileProj = proj.FromEvent;
-                if (proj.Body is string srcBodyId && setup.ResolvePlacement(srcBodyId, tacticsState) is BodyPlacement srcPlacement)
+                if (proj.Body is string srcBodyId && setup.ResolvePlacement(srcBodyId, tacticsState, context.Campaign) is BodyPlacement srcPlacement)
                 {
                     hostileProj = bodies.TryGetValue(srcBodyId, out TacticalBody? srcBody)
                         ? setup.TowardParty(srcBody, srcPlacement, context.Campaign) == Attitude.Hostile

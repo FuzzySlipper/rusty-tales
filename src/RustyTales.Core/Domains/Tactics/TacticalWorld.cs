@@ -61,6 +61,7 @@ internal sealed partial class TacticalWorld
         _bodies = bodies;
         Place();
         SyncParty();
+        SyncPeople();
         Muster();
     }
 
@@ -140,7 +141,7 @@ internal sealed partial class TacticalWorld
 
     public TacticalBody? Body(string id) => _bodies.GetValueOrDefault(id);
 
-    public BodyPlacement PlacementOf(TacticalBody body) => Setup.ResolvePlacement(body.Id, _state, Campaign.Party)!;
+    public BodyPlacement PlacementOf(TacticalBody body) => Setup.ResolvePlacement(body.Id, _state, Campaign)!;
 
     public IEnumerable<TacticalBody> Bodies => _bodies.Values;
 
@@ -350,6 +351,7 @@ internal sealed partial class TacticalWorld
 
         (body.X, body.Y, body.Slots) = (toX, toY, slots.ToList());
         body.WaitOrder = null;
+        KeepPlace(body);
         _context.PressPlates(Area);
     }
 
@@ -382,6 +384,7 @@ internal sealed partial class TacticalWorld
     /// <summary>Bodies with a route that aren't moving start their next step; waiting bodies go first, oldest first, then by ID.</summary>
     public void WalkRoutes()
     {
+        WalkPeople();
         List<TacticalBody> walkers = _bodies.Values
             .Where(body => body.Motion is null && PlacementOf(body).Route.Count > 1 && Patrols(body))
             .OrderBy(body => body.WaitOrder ?? long.MaxValue)
@@ -475,6 +478,7 @@ internal sealed partial class TacticalWorld
                 if (!Over && _bodies.ContainsKey(body.Id))
                 {
                     RaiseBodyMoved(body, placement, fromX, fromY, blocked: false, aheadCell: _context.Runner.Grid.Map(Area).StepFrom(body.X, body.Y, direction));
+                    Meet(body);
                 }
 
                 return;
@@ -499,12 +503,13 @@ internal sealed partial class TacticalWorld
         }
 
         (body.X, body.Y, body.Facing, body.Slots) = (motion.X, motion.Y, motion.Facing, motion.Slots.ToList());
+        KeepPlace(body);
         _context.Emit(new BodyArrivedFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, NowMs));
         if (fromX != body.X || fromY != body.Y)
         {
             GridExploration.CommitMoverMovement(
                 _context.Runner,
-                $"body:{body.Id}",
+                MoverOf(body),
                 Area,
                 new WorldPoint(Area.QualifiedId, fromX, fromY, 0.0),
                 new WorldPoint(Area.QualifiedId, body.X, body.Y, 0.0),
@@ -517,6 +522,7 @@ internal sealed partial class TacticalWorld
         if (!Over && _bodies.ContainsKey(body.Id))
         {
             RaiseBodyMoved(body, placement, fromX, fromY, blocked: false, aheadCell: _context.Runner.Grid.Map(Area).StepFrom(body.X, body.Y, direction));
+            Meet(body);
         }
     }
 
@@ -826,7 +832,7 @@ internal sealed partial class TacticalWorld
                 continue;
             }
 
-            if (Setup.ResolvePlacement(compId, _state, Campaign.Party) is not BodyPlacement placement)
+            if (Setup.ResolvePlacement(compId, _state, Campaign) is not BodyPlacement placement)
             {
                 continue;
             }

@@ -5,7 +5,7 @@ using RustyTales.Sdk;
 namespace RustyTales.Core.Characters;
 
 /// <summary>
-/// Where a character stands by itself. Someone who travels with a party or is in a tactics body has none of their
+/// Where a character stands by itself. Someone who travels with a party or in an authored or spawned tactics body has none of their
 /// own: <see cref="Domains.Whereabouts"/> says where anyone is, however they travel.
 /// </summary>
 /// <param name="Point">The exact place in a continuous area; null stands it in the middle of the cell, on the ground.</param>

@@ -49,6 +49,9 @@ public sealed record ActiveActor(
     /// <summary>The routine a character is following, or null for a roaming party.</summary>
     internal Going? Going { get; init; }
 
+    /// <summary>Whether a tactics body, standing or fallen, is drawn, listed and hit in its place on this map.</summary>
+    public bool HasBody { get; init; }
+
     /// <summary>What players may call it besides its name: the last part of its definition's ID, or a roaming party's ID.</summary>
     public string ShortName => Character is null ? Id : Character.Template is Definition definition ? ShortNameOf(definition) : Character.Name;
 
@@ -142,6 +145,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             Tags: [.. character.Tags.Order(StringComparer.Ordinal)])
         {
             Going = going,
+            HasBody = Tactics.TacticsDomain.Find(State.Domains)?.HasBody(going.At.Area.QualifiedId, character.Id) == true,
         };
     }
 
@@ -149,6 +153,10 @@ public sealed partial class AreaActors(CampaignRunner runner)
     private Definition? TalkOf(Going going) =>
         (going.Slot is RoutineSlot slot && Services.Talks(going.Character) ? runner.Rules.TryReference(going.Routine!.Definition, $"{slot.Path}.talk") : null)
         ?? Services.TalkOf(runner.Rules, going.Character);
+
+    /// <summary>The figure someone who stands by themselves is drawn with now, or null when nothing says.</summary>
+    public Definition? SpriteOf(string character) =>
+        State.Characters.AllCharacters.Find(character) is Characters.Character who && GoingOf(who) is Going going ? SpriteOf(going, BehaviorCapability.Of(who)) : null;
 
     /// <summary>The figure it is drawn with: one it was given, its state's, its schedule's, else its own look.</summary>
     private Definition? SpriteOf(Going going, CharacterBehavior state)
@@ -181,7 +189,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
     public int MaxPerCell(Definition? area = null) =>
         Tactics.SlotLayout.For(runner.Rules, area ?? State.Area, State.Campaign).Slots.Count;
 
-    private sealed class CellOccupancy((int X, int Y) partyCell, int maxPerCell, HashSet<(int X, int Y)>? blockedCells = null)
+    internal sealed class CellOccupancy((int X, int Y) partyCell, int maxPerCell, HashSet<(int X, int Y)>? blockedCells = null)
     {
         private readonly Dictionary<(int X, int Y), int> _counts = [];
         private readonly int _maxPerCell = Math.Max(1, maxPerCell);
@@ -570,6 +578,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
         AreaGrid grid = new(runner, startArea);
         CellOccupancy occupied = BuildOccupancy(startArea, actors);
         bool heard = runner.Rules.Domains.HasEventListeners(RpgHooks.CharacterTurn, runner.Rules.Scripts);
+        bool followed = runner.Rules.Domains.HasEventListeners(MovementHooks.Committed, runner.Rules.Scripts);
         foreach (Characters.Character character in actors.Select(actor => actor.Character).OfType<Characters.Character>())
         {
             // Whoever acted before may have sent this one away or moved it.
@@ -596,11 +605,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 waiting.TurnsUntilAct = actor.ActsEveryTurns;
             }
 
-            if (actor.HasSchedule && (actor.X, actor.Y) == (actor.HomeX, actor.HomeY))
-            {
-                BehaviorCapability.For(character).Station = (actor.HomeX, actor.HomeY);
-            }
-
+            Settle(actor);
             if (heard)
             {
                 runner.RaiseCharacterTurn(actor, dice, facts);
@@ -618,16 +623,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 actor = Describe(after);
             }
 
-            (int X, int Y)? step = actor.Movement switch
-            {
-                "still" when actor.HasSchedule && (actor.X, actor.Y) != (actor.HomeX, actor.HomeY) =>
-                    StepToward(grid, (actor.X, actor.Y), [(actor.HomeX, actor.HomeY)], occupied),
-                "wander" => StepWandering(actor, map, tilemap, grid, occupied, dice),
-                "patrol" => StepPatrolling(actor, grid, occupied),
-                "chase" => StepChasing(actor, map, grid, occupied),
-                _ => null,
-            };
-            if (step is not (int targetX, int targetY) || (targetX, targetY) == (actor.X, actor.Y) || occupied.IsBlocked(targetX, targetY))
+            if (NextStep(actor, map, tilemap, grid, occupied, dice) is not (int targetX, int targetY) || (targetX, targetY) == (actor.X, actor.Y) || occupied.IsBlocked(targetX, targetY))
             {
                 continue;
             }
@@ -638,14 +634,22 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 BehaviorCapability.For(character).Station = (actor.HomeX, actor.HomeY);
             }
 
+            int told = facts.Count;
             Moved(actor, startArea, [(targetX, targetY)], 1.0, dice, facts);
             if (State.Ended || runner.IsAwaitingInput() || State.Area != startArea)
             {
                 return false;
             }
 
-            // What a step sets off may have sent others away or moved them (#12016).
-            occupied = BuildOccupancy(startArea, InArea(startArea));
+            if (followed || facts.Count > told)
+            {
+                // What a step sets off may have sent others away or moved them (#12016).
+                occupied = BuildOccupancy(startArea, InArea(startArea));
+            }
+            else
+            {
+                occupied.Move((actor.X, actor.Y), (targetX, targetY));
+            }
         }
 
         if (State.Ended || runner.IsAwaitingInput() || State.Area != startArea)
@@ -653,18 +657,139 @@ public sealed partial class AreaActors(CampaignRunner runner)
             return false;
         }
 
-        foreach ((ActiveActor nearby, Facing dir) in Adjacent())
+        bool met = Meet(dice, facts, null);
+        runner.Puzzles.SyncWeightedTriggers(State.Area, dice, facts);
+        return met;
+    }
+
+    /// <summary>
+    /// The first of those beside the party who start talking by themselves (or <paramref name="only"/>) does so, whether
+    /// or not anyone did. <paramref name="beside"/> says the one named is known to be beside it, where that isn't a matter of cells.
+    /// </summary>
+    internal bool Meet(DiceRoller dice, List<PlayFact> facts, string? only, bool beside = false)
+    {
+        if (State.Ended || runner.IsAwaitingInput())
+        {
+            return false;
+        }
+
+        if (beside)
+        {
+            if (Find(only!) is not { OnContact: true, Event: not null } close)
+            {
+                return false;
+            }
+
+            EngageRoamingActor(close, dice, facts);
+            return true;
+        }
+
+        AreaGrid grid = new(runner, State.Area);
+        foreach ((ActiveActor nearby, Facing dir) in Adjacent().Where(entry => only is null || entry.Actor.Id == only))
         {
             if (nearby.OnContact && (nearby.Event is not null || (nearby.IsHostile && nearby.RoamingPartyId is not null)) && grid.CanCross(nearby.X, nearby.Y, Facings.Turn(dir, 2)))
             {
                 EngageRoamingActor(nearby, dice, facts);
-                runner.Puzzles.SyncWeightedTriggers(State.Area, dice, facts);
                 return true;
             }
         }
 
-        runner.Puzzles.SyncWeightedTriggers(State.Area, dice, facts);
         return false;
+    }
+
+    /// <summary>Someone standing where this part of their schedule is spent has settled there.</summary>
+    private static void Settle(ActiveActor actor)
+    {
+        if (actor.HasSchedule && (actor.X, actor.Y) == (actor.HomeX, actor.HomeY))
+        {
+            BehaviorCapability.For(actor.Character!).Station = (actor.HomeX, actor.HomeY);
+        }
+    }
+
+    /// <summary>The cell <paramref name="actor"/> steps to next as its day has it, or null to stay.</summary>
+    private (int X, int Y)? NextStep(ActiveActor actor, AreaMap map, ResolvedTilemap? tilemap, AreaGrid grid, CellOccupancy occupied, DiceRoller dice) => actor.Movement switch
+    {
+        "still" when actor.HasSchedule && (actor.X, actor.Y) != (actor.HomeX, actor.HomeY) =>
+            StepToward(grid, (actor.X, actor.Y), [(actor.HomeX, actor.HomeY)], occupied),
+        "wander" => StepWandering(actor, map, tilemap, grid, occupied, dice),
+        "patrol" => StepPatrolling(actor, grid, occupied),
+        "chase" => StepChasing(actor, map, grid, occupied),
+        _ => null,
+    };
+
+    /// <summary>The cells of the current area that are taken, for someone in a tactics body to walk around: the <paramref name="bodies"/>' own, and those of people without one.</summary>
+    internal CellOccupancy Occupied(IEnumerable<(int X, int Y)> bodies)
+    {
+        CellOccupancy occupied = BuildOccupancy(State.Area, [.. InArea().Where(actor => !actor.HasBody)]);
+        foreach ((int x, int y) in bodies)
+        {
+            occupied.Add(x, y);
+        }
+
+        return occupied;
+    }
+
+    /// <summary>The cell <paramref name="who"/>, in a tactics body on a grid, steps to next as their day has it, or null to stay.</summary>
+    internal (int X, int Y)? NextStep(Characters.Character who, CellOccupancy occupied, DiceRoller dice)
+    {
+        if (Find(who.Id) is not ActiveActor actor)
+        {
+            return null;
+        }
+
+        Settle(actor);
+        Definition area = actor.Going!.At.Area;
+        runner.Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap);
+        (int X, int Y)? next = NextStep(actor, runner.Grid.Map(area), tilemap, new AreaGrid(runner, area), occupied, dice);
+        return next == (actor.X, actor.Y) ? null : next;
+    }
+
+    /// <summary>What someone in a continuous area is about: wandering within <paramref name="Radius"/> of their place, or walking to a cell or after the party.</summary>
+    internal readonly record struct Errand(bool Wanders, int? Radius, (int X, int Y)? Goal, bool AfterParty);
+
+    /// <summary>What <paramref name="who"/> does next in a continuous area as their day has it. <paramref name="at"/> says whether they have reached a cell.</summary>
+    internal Errand ErrandOf(Characters.Character who, Func<(int X, int Y), bool> at)
+    {
+        if (Find(who.Id) is not ActiveActor actor)
+        {
+            return default;
+        }
+
+        (int X, int Y) home = (actor.HomeX, actor.HomeY);
+        bool settled = !actor.HasSchedule || BehaviorCapability.Of(who).Station == home;
+        if (!settled && at(home))
+        {
+            BehaviorCapability.For(who).Station = home;
+            settled = true;
+        }
+
+        switch (actor.Movement)
+        {
+            case "wander" when settled:
+                return new Errand(true, actor.Radius, null, false);
+            case "patrol" when actor.Waypoints is { Count: > 0 } waypoints:
+                CharacterBehavior state = BehaviorCapability.For(who);
+                if (at(waypoints[state.Waypoint % waypoints.Count]))
+                {
+                    state.Waypoint = (state.Waypoint + 1) % waypoints.Count;
+                }
+
+                return new Errand(false, null, waypoints[state.Waypoint % waypoints.Count], false);
+            case "chase" when ChasesNow(actor):
+                return new Errand(false, null, (State.X, State.Y), true);
+            default:
+                return new Errand(false, null, actor.HasSchedule && !at(home) ? home : null, false);
+        }
+    }
+
+    private bool ChasesNow(ActiveActor actor) =>
+        (actor.ChaseRange is not int range || Distance(actor.X, actor.Y, State.X, State.Y) <= range)
+        && (!actor.ChaseSight || runner.World.InSight(PlaceOf(actor), PartyPlace()));
+
+    private WorldPoint PlaceOf(ActiveActor actor)
+    {
+        (double x, double y, double z) = PoseOf(State.Area, actor);
+        return new WorldPoint(State.Area.QualifiedId, x, y, z);
     }
 
     private (int X, int Y)? StepWandering(ActiveActor actor, AreaMap map, ResolvedTilemap? tilemap, AreaGrid grid, CellOccupancy occupied, DiceRoller dice)

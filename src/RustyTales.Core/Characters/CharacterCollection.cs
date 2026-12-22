@@ -17,6 +17,9 @@ public sealed class CharacterCollection
     /// <summary>Goes up whenever someone is added or removed, for whatever is worked out from who there is.</summary>
     internal long Arrivals { get; private set; }
 
+    /// <summary>Goes up whenever anyone is placed somewhere or taken off the map.</summary>
+    internal long Moves { get; private set; }
+
     /// <summary>Characters in deterministic ID order, including those outside the party.</summary>
     public IEnumerable<Character> All => _characters.Values;
 
@@ -28,6 +31,7 @@ public sealed class CharacterCollection
     /// <summary>Stands a stored character somewhere by itself, or nowhere for null.</summary>
     public void Place(Character character, CharacterPosition? position)
     {
+        Moves++;
         if (character.Position is CharacterPosition left && _byArea.TryGetValue(left.Area.QualifiedId, out SortedSet<string>? before))
         {
             before.Remove(character.Id);

@@ -88,6 +88,13 @@ internal sealed partial class TacticalWorld
         {
             List<Character> members = _state.Lying(Campaign).Where(lying => lying.Body == fallen).Select(lying => lying.Who).ToList();
             _state.Fallen.Remove(fallen);
+            if (fallen.Body.IsPerson && members.All(member => !member.Durable.Dead))
+            {
+                // They are only down, so they lie on where they fell and keep what is theirs.
+                MarkClockDirty();
+                continue;
+            }
+
             if (Setup.DropUnlooted)
             {
                 DropGear(fallen.Body, members);
@@ -168,7 +175,7 @@ internal sealed partial class TacticalWorld
         if (wanted is not null)
         {
             string id = wanted.StartsWith("character:", StringComparison.Ordinal) ? wanted["character:".Length..] : wanted;
-            here = here.Where(lying => lying.Who.Id.Equals(id, StringComparison.OrdinalIgnoreCase) || lying.Body.Body.Id.Equals(id, StringComparison.OrdinalIgnoreCase)).ToList();
+            here = here.Where(lying => lying.Who.Id.Equals(id, StringComparison.OrdinalIgnoreCase) || lying.Body.Body.Id.Equals(id, StringComparison.OrdinalIgnoreCase) || (lying.Body.Body.IsPerson && IsCalled(lying.Who, id))).ToList();
             if (here.Count == 0)
             {
                 return $"there is no corpse '{wanted}' here.";
@@ -255,6 +262,13 @@ internal sealed partial class TacticalWorld
             return;
         }
 
+        if (fallen.Body.IsPerson && fallen.Area != context.Campaign.Area.QualifiedId)
+        {
+            // They get up where they lay, and have a body again when the party is there.
+            tactics.Fallen.Remove(fallen);
+            return;
+        }
+
         new TacticalWorld(context, setup, tactics.Now(context.Campaign.Clock), skipSetup: true).StandUp(fallen);
     }
 
@@ -263,12 +277,13 @@ internal sealed partial class TacticalWorld
         TacticalBody body = fallen.Body;
         _state.Fallen.Remove(fallen);
         _state.Defeated.GetValueOrDefault(fallen.Area)?.Remove(body.Id);
+        _bodies[body.Id] = body;
         if (!IsContinuous)
         {
             (body.X, body.Y, body.Slots) = NearestRoom(body);
         }
 
-        _bodies[body.Id] = body;
+        KeepPlace(body);
         _context.Emit(new BodyRoseFact(Area.QualifiedId, body.Id, fallen.Name, body.X, body.Y, NowMs));
         MarkClockDirty();
     }

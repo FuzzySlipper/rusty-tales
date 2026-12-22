@@ -102,7 +102,7 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>World-unit 3D target shape evaluation with elevation tolerance, sphere AoE, and <c>CastSegment</c> LOS.</summary>
-    internal List<Reach> ReachesContinuous(Actor actor, TargetShape shape)
+    internal List<Reach> ReachesContinuous(Actor actor, TargetShape shape, string? named = null)
     {
         TacticalBody self = actor.Body;
         SpatialVec3 origin = WorldPosOf(self);
@@ -122,7 +122,7 @@ internal sealed partial class TacticalWorld
             }
 
             BodyPlacement placement = PlacementOf(body);
-            if (shape.Foes && !IsHostile(actor, body))
+            if (shape.Foes && !MayStrike(actor, body, named))
             {
                 continue;
             }
@@ -334,7 +334,7 @@ internal sealed partial class TacticalWorld
                     continue;
                 }
 
-                if (shape.Foes && !IsHostile(actor, candidate))
+                if (shape.Foes && !MayStrike(actor, candidate, running.Target))
                 {
                     continue;
                 }
@@ -359,7 +359,7 @@ internal sealed partial class TacticalWorld
                 anyBodyHit = true;
                 if (shape.Radius > 0)
                 {
-                    ApplySplashHit(impactPoint, shape.Radius, self.Id, action.Definition, actor, 0, foesOnly: shape.Foes);
+                    ApplySplashHit(impactPoint, shape.Radius, self.Id, action.Definition, actor, 0, shape.Foes, running.Target);
                 }
                 else
                 {
@@ -857,7 +857,7 @@ internal sealed partial class TacticalWorld
                     continue;
                 }
 
-                if (shot.FoesOnly && firer is not null && !IsHostile(firer, candidate))
+                if (shot.FoesOnly && firer is not null && !MayStrike(firer, candidate, shot.Aimed))
                 {
                     continue;
                 }
@@ -894,7 +894,7 @@ internal sealed partial class TacticalWorld
                 {
                     if (shot.SplashRadius > 0)
                     {
-                        ApplySplashHit(impactPoint, shot.SplashRadius, shot.Body, source, by, shot.Id, foesOnly: shot.FoesOnly);
+                        ApplySplashHit(impactPoint, shot.SplashRadius, shot.Body, source, by, shot.Id, shot.FoesOnly, shot.Aimed);
                     }
                     else
                     {
@@ -922,7 +922,7 @@ internal sealed partial class TacticalWorld
                         ? ActorsOf(shooter).FirstOrDefault(a => a.Id == shot.Actor)
                         : null;
                     int splashHits = 0;
-                    WithActionCharge(shot.Charge, shot.HeldMs, () => splashHits = ApplySplashHit(endPoint, shot.SplashRadius, shot.Body, sourceDef, by, shot.Id, foesOnly: shot.FoesOnly));
+                    WithActionCharge(shot.Charge, shot.HeldMs, () => splashHits = ApplySplashHit(endPoint, shot.SplashRadius, shot.Body, sourceDef, by, shot.Id, shot.FoesOnly, shot.Aimed));
                     if (splashHits == 0)
                     {
                         _context.Emit(new ProjectileStoppedFact(
@@ -1028,12 +1028,12 @@ internal sealed partial class TacticalWorld
         return actors.FirstOrDefault(found => found.Id == actor) ?? actors.FirstOrDefault(found => !Down(found)) ?? actors.FirstOrDefault();
     }
 
-    private int ApplySplashHit(WorldPoint center, double radius, string? shooterBodyId, Definition source, Actor? by, long projectileId, bool foesOnly = false)
+    private int ApplySplashHit(WorldPoint center, double radius, string? shooterBodyId, Definition source, Actor? by, long projectileId, bool foesOnly, string? aimed)
     {
         Actor? shooter = by ?? ShooterOf(shooterBodyId, null);
         List<TacticalBody> victims = _bodies.Values
             .Where(b => b.Id != shooterBodyId)
-            .Where(b => !foesOnly || shooter is null || IsHostile(shooter, b))
+            .Where(b => !foesOnly || shooter is null || MayStrike(shooter, b, aimed))
             .Where(b =>
             {
                 WorldPoint bc = CenterPointOf(b);
@@ -1242,7 +1242,7 @@ internal sealed partial class TacticalWorld
             .ToList();
         GridExploration.CommitMoverMovement(
             _context.Runner,
-            $"body:{body.Id}",
+            MoverOf(body),
             Area,
             new WorldPoint(Area.QualifiedId, fromPos.X, fromPos.Y, fromPos.Z),
             new WorldPoint(Area.QualifiedId, toX, toY, toZ),
@@ -1264,6 +1264,7 @@ internal sealed partial class TacticalWorld
         body.SetWorldPose(x, y, z, normYaw);
         if (changed)
         {
+            KeepPlace(body);
             _state.VisualVersion++;
         }
     }
@@ -1860,6 +1861,12 @@ internal sealed partial class TacticalWorld
 
     private void DoContinuousPatrol(TacticalBody body, BodyPlacement placement, BehaviorState state, BehaviorMind mind, double stepSeconds)
     {
+        if (body.IsPerson)
+        {
+            WalkRound(body, mind, stepSeconds);
+            return;
+        }
+
         IReadOnlyList<SpatialVec3> waypoints = placement.Waypoints;
         if (waypoints.Count < 2 && placement.Route.Count >= 2)
         {

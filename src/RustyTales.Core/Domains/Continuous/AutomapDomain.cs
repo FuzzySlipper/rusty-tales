@@ -543,7 +543,7 @@ public sealed class AutomapDomain : ITalesDomain
                 TacticsArea? setup = TacticsArea.Find(runner.Rules, area.QualifiedId);
                 foreach (TacticalBody body in bodies.Values)
                 {
-                    BodyPlacement? placement = setup?.ResolvePlacement(body.Id, tactics);
+                    BodyPlacement? placement = setup?.ResolvePlacement(body.Id, tactics, runner.State);
                     if (placement is { Party: true })
                     {
                         continue;

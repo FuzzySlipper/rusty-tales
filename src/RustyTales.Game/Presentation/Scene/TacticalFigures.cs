@@ -180,9 +180,9 @@ public sealed class TacticalFigures : IDisposable
         {
             if (bodies.TryGetValue(id, out TacticalBody? liveBody))
             {
-                if (drawn.Dead && !TacticsArea.TryParseCompanionBodyId(id, out _))
+                if ((drawn.Dead && !TacticsArea.TryParseCompanionBodyId(id, out _)) || drawn.Look != LookOf(runner, liveBody))
                 {
-                    // It got up, or came back with the area: it is drawn afresh below. A companion stands up in place.
+                    // It got up, came back with the area or looks different now: it is drawn afresh below. A companion stands up in place.
                     RetireDrawn(drawn);
                     _bodies.Remove(id);
                     _pending.RemoveAll(p => p.Body == drawn);
@@ -202,7 +202,7 @@ public sealed class TacticalFigures : IDisposable
                 continue;
             }
 
-            if (defeatedIds is not null && defeatedIds.Contains(id))
+            if (defeatedIds?.Contains(id) == true || state.FallenWith(id) is not null)
             {
                 if (!drawn.Dead)
                 {
@@ -258,7 +258,7 @@ public sealed class TacticalFigures : IDisposable
 
         foreach (TacticalBody body in bodies.Values)
         {
-            if (setup.ResolvePlacement(body.Id, state, runner.State.Party) is not BodyPlacement placement || placement.Party || _bodies.ContainsKey(body.Id))
+            if (setup.ResolvePlacement(body.Id, state, runner.State) is not BodyPlacement placement || placement.Party || _bodies.ContainsKey(body.Id))
             {
                 continue;
             }
@@ -272,7 +272,8 @@ public sealed class TacticalFigures : IDisposable
                 }
             }
 
-            (IFigure fig, Definition? sheet) = Figure(scene, placement);
+            Definition? own = LookOf(runner, body);
+            (IFigure fig, Definition? sheet) = Figure(scene, placement, body, own);
             string physicsKey = placement.CompanionId is string characterId
                 ? PresentationCues.CharacterFigureKey(characterId)
                 : PresentationCues.BodyFigureKey(areaId, body.Id);
@@ -282,6 +283,7 @@ public sealed class TacticalFigures : IDisposable
                 RagdollOnDeath = placement.RagdollOnDeath,
                 PhysicsKey = physicsKey,
                 Sheet = sheet,
+                Look = own,
             };
         }
 
@@ -315,7 +317,7 @@ public sealed class TacticalFigures : IDisposable
             if (body.HasWorldPose && drawn.HasLastGround)
             {
                 int thinkMs = 200;
-                if (setup.ResolvePlacement(body.Id, state)?.Behavior is IDefinition bhv
+                if (setup.ResolvePlacement(body.Id, state, runner.State)?.Behavior is IDefinition bhv
                     && bhv.Json.TryGetProperty("think_ms", out JsonElement thinkEl)
                     && thinkEl.TryGetInt32(out int parsedThink)
                     && parsedThink > 0)
@@ -344,7 +346,7 @@ public sealed class TacticalFigures : IDisposable
             drawn.Figure.Place(new FigurePose(shown.Ground, shown.Yaw, drawn.FaceRight));
 
             // Sync palette, socket attachments (respecting active hotbar weapon slot), condition/script clip overrides & part masks, and downed/revived visual clip (#11952, #11962).
-            BodyPlacement? resolvedPlacement = setup.ResolvePlacement(body.Id, state, runner.State.Party);
+            BodyPlacement? resolvedPlacement = setup.ResolvePlacement(body.Id, state, runner.State);
             if (resolvedPlacement?.CompanionId is string companionId
                 && runner.State.Party.FirstOrDefault(member => member.Id == companionId) is Character companion)
             {
@@ -1065,7 +1067,10 @@ public sealed class TacticalFigures : IDisposable
 
     private static bool FaceRight(IFigure figure, float yaw) => figure.Solid || MathF.Sin(yaw) >= 0f ? figure.FacesRight : !figure.FacesRight;
 
-    private (IFigure Figure, Definition? Sheet) Figure(AreaScene scene, BodyPlacement placement)
+    /// <summary>The figure someone who stands by themselves gives their body, over the one its definition has, or null.</summary>
+    private static Definition? LookOf(CampaignRunner runner, TacticalBody body) => body.IsPerson ? runner.Actors.SpriteOf(body.Id) : null;
+
+    private (IFigure Figure, Definition? Sheet) Figure(AreaScene scene, BodyPlacement placement, TacticalBody body, Definition? look)
     {
         GameAreaContext ctx = scene.Game();
         if (placement.CompanionId is string companionId
@@ -1079,8 +1084,11 @@ public sealed class TacticalFigures : IDisposable
             }
         }
 
-        if (ctx.Rules.Figures.TryGetValue((Definition)placement.Body, out Definition? sheet)
-            && _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(ctx.Rules, ctx.Set, sheet, NoWardrobe, FigureBillboard.Upright)) is IFigure figure)
+        FigureDress? worn = look is not null && ctx.Runner.State.Characters.AllCharacters.Find(body.Id) is Character person
+            ? CharacterFigure.DressIn(ctx.Rules, person, look)
+            : null;
+        if ((look ?? ctx.Rules.Figures.GetValueOrDefault((Definition)placement.Body)) is Definition sheet
+            && _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(ctx.Rules, ctx.Set, sheet, worn?.Params ?? NoWardrobe, FigureBillboard.Upright, worn?.Colors)) is IFigure figure)
         {
             return (figure, sheet);
         }
@@ -1478,6 +1486,9 @@ public sealed class TacticalFigures : IDisposable
 
         /// <summary>Figure asset definition used to resolve condition-driven clip overrides and part masks (#11962).</summary>
         public Definition? Sheet { get; init; }
+
+        /// <summary>The figure someone gives their body (<see cref="LookOf"/>), or null for the body's own.</summary>
+        public Definition? Look { get; init; }
 
         public bool RagdollOnDeath { get; init; }
 

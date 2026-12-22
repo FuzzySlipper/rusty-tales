@@ -131,7 +131,6 @@ public static class TacticsTypes
                 new("corpse_ttl_ms", new IntegerKind(), false, "Optional corpse lifetime override in ms when defeated."),
                 new("corpse", new BooleanKind(), false, "Optional override for whether this body lingers as a corpse after its death animation finishes (defaults to the body definition's corpse flag, else true)."),
                 new("ragdoll_on_death", new BooleanKind(), false, "Optional override for whether defeating this rigged 3D body transitions it into a physics ragdoll."),
-                new("actor", new TextKind(), false, "Optional named area actor ID represented by this tactical body; attacking or defeating it emits actor-aware world.fault facts."),
                 new("wall_mount", VoxelDomain.WallMountFieldKind, false, "Optional wall-support metadata ({ at, wall_cell, face }) recorded for wall-mounted bodies/fixtures so removing the backing wall raises voxel.support_lost."),
                 TacticsBehaviors.PlacementBehavior,
                 TacticsMembers.PlacementMembers,
@@ -146,6 +145,11 @@ public static class TacticsTypes
             new("respawn_days", new NumberKind(), false, "Optional fictional campaign days after area entry before defeated bodies and seeded spawners respawn."),
             new("turn_movement_ms", new IntegerKind(), false, "Optional party movement-budget duration in ms at the end of each turn-based round (default 2000)."),
             new("spawns", new ListKind(SpawnerFieldKind), false, "Optional deterministic seeded per-area encounter spawners re-rolled on respawn."),
+            new("people", new ObjectKind(
+            [
+                new("body", new ReferenceKind("body"), true, "The body someone takes whose own behavior.body names none."),
+                new("behavior", new ReferenceKind("tactical_behavior"), false, "The tactical_behavior someone runs whose own behavior.tactics names none."),
+            ]), false, "The body of anyone who stands in the area by themselves (a character with a position here). Without it, only those whose behavior.body names one have a body: they walk, can be fought and fight back. Anyone else just stands there."),
             new("companions", CompanionsFieldKind, false, "Optional party-member-backed 3D companion bodies configuration for continuous areas."),
         ],
         """{ "type": "tactics", "id": "crypt", "area": "crypt", "bodies": [ { "id": "party", "body": "party", "party": true }, { "id": "skel", "body": "skeleton", "at": [3, 1], "facing": "west", "route": [[3, 1], [2, 1]] } ] }""");
@@ -318,7 +322,6 @@ public sealed record BodyPlacement(
     double Height = 1.8,
     int? CorpseTtlMs = null,
     double AggroRadius = 0,
-    string? ActorId = null,
     BodyPainRule? Pain = null,
     IDefinition? OnDamaged = null,
     bool DropPickups = false,
@@ -341,7 +344,7 @@ public sealed record BodyPlacement(
 }
 
 /// <summary>The tactics an area declares, read: its bodies and where they start.</summary>
-public sealed class TacticsArea
+public sealed partial class TacticsArea
 {
     private readonly IDefinitionLookup _definitions;
 
@@ -360,7 +363,9 @@ public sealed class TacticsArea
         IReadOnlyList<EncounterSpawner> spawners,
         TacticsCompanionsConfig? companions,
         bool ragdollOnDeath,
-        bool dropUnlooted)
+        bool dropUnlooted,
+        IDefinition? peopleBody,
+        IDefinition? peopleBehavior)
     {
         _definitions = definitions;
         Definition = definition;
@@ -380,6 +385,8 @@ public sealed class TacticsArea
         Companions = companions;
         RagdollOnDeath = ragdollOnDeath;
         DropUnlooted = dropUnlooted;
+        PeopleBody = peopleBody;
+        PeopleBehavior = peopleBehavior;
     }
 
     /// <summary>Whether what an expired body still carries lands on the ground.</summary>
@@ -503,8 +510,8 @@ public sealed class TacticsArea
             : Attitude.Neutral;
     }
 
-    /// <summary>Resolves an authored, companion, spawner-rolled, or runtime <c>spawn_body</c> placement for <paramref name="bodyId"/>.</summary>
-    public BodyPlacement? ResolvePlacement(string bodyId, TacticsState? state, IReadOnlyList<Characters.Character>? party = null)
+    /// <summary>Resolves an authored, companion, spawner-rolled or runtime <c>spawn_body</c> placement for <paramref name="bodyId"/>, or that of someone who stands here by themselves.</summary>
+    public BodyPlacement? ResolvePlacement(string bodyId, TacticsState? state, CampaignState? campaign = null)
     {
         if (Placement(bodyId) is BodyPlacement authored)
         {
@@ -513,12 +520,22 @@ public sealed class TacticsArea
 
         if (Companions is { Enabled: true } comp && TryParseCompanionBodyId(bodyId, out string characterId))
         {
-            return BuildCompanionPlacement(bodyId, characterId, comp, state, party ?? []);
+            return BuildCompanionPlacement(bodyId, characterId, comp, state, campaign is null ? (IReadOnlyList<Character>)[] : campaign.Party);
         }
 
         if (state is null)
         {
             return null;
+        }
+
+        if ((state.Areas.GetValueOrDefault(Area.QualifiedId)?.GetValueOrDefault(bodyId) ?? state.FallenWith(bodyId)?.Body) is { IsPerson: true } person)
+        {
+            if (person.Person is null && campaign?.Characters.AllCharacters.Find(bodyId) is Character who)
+            {
+                person.Person = PersonPlacement(who, who.Position ?? new CharacterPosition((Definition)Area, person.X, person.Y), null);
+            }
+
+            return person.Person;
         }
 
         if (state.DynamicBodies.TryGetValue(Area.QualifiedId, out SortedDictionary<string, DynamicBodyRecord>? areaDyn)
@@ -748,18 +765,6 @@ public sealed class TacticsArea
                 : body.Json.TryGetProperty("ragdoll_on_death", out JsonElement bodyRagEl)
                     ? bodyRagEl.GetBoolean()
                     : areaRagdollOnDeath;
-            BodyPainRule? pain = null;
-            if (body.Json.TryGetProperty("pain", out JsonElement painEl) && painEl.ValueKind == JsonValueKind.Object)
-            {
-                double chance = Math.Clamp(painEl.GetProperty("chance").GetDouble(), 0.0, 1.0);
-                bool interrupt = !painEl.TryGetProperty("interrupt", out JsonElement intEl) || intEl.GetBoolean();
-                bool forceInterrupt = painEl.TryGetProperty("force_interrupt", out JsonElement fiEl) && fiEl.GetBoolean();
-                IDefinition? cond = painEl.TryGetProperty("condition", out _) ? definitions.Reference(body, "$.pain.condition") : null;
-                int? durMs = painEl.TryGetProperty("duration_ms", out JsonElement durEl) ? Math.Max(0, durEl.GetInt32()) : null;
-                pain = new BodyPainRule(chance, interrupt, forceInterrupt, cond, durMs);
-            }
-
-            IDefinition? onDamaged = body.Json.TryGetProperty("on_damaged", out _) ? definitions.Reference(body, "$.on_damaged") : null;
             IDefinition? interactEvent = entry.TryGetProperty("scene", out _)
                 ? definitions.Reference(tactics, $"$.bodies[{index}].scene")
                 : entry.TryGetProperty("event", out _)
@@ -798,9 +803,8 @@ public sealed class TacticsArea
                 Height: body.Json.TryGetProperty("height", out JsonElement hEl) ? hEl.GetDouble() : 1.8,
                 CorpseTtlMs: entryCorpse ?? bodyCorpse,
                 AggroRadius: body.Json.TryGetProperty("aggro_radius", out JsonElement agEl) ? agEl.GetDouble() : 0,
-                ActorId: entry.TryGetProperty("actor", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String ? actEl.GetString() : null,
-                Pain: pain,
-                OnDamaged: onDamaged,
+                Pain: PainOf(definitions, body),
+                OnDamaged: body.Json.TryGetProperty("on_damaged", out _) ? definitions.Reference(body, "$.on_damaged") : null,
                 DropPickups: body.Json.TryGetProperty("drop_pickups", out JsonElement dpEl) && dpEl.GetBoolean(),
                 Waypoints: waypoints,
                 InteractEvent: interactEvent,
@@ -875,7 +879,25 @@ public sealed class TacticsArea
                 ? ReadCompanions(definitions, area, "$.continuous.companions", contEl)
                 : null);
 
-        return new TacticsArea(definitions, tactics, area, placements, factions, provocationRadius, corpseTtlMs, respawnDays, turnMovementMs, spawners, companions, areaRagdollOnDeath, dropUnlooted);
+        return new TacticsArea(definitions, tactics, area, placements, factions, provocationRadius, corpseTtlMs, respawnDays, turnMovementMs, spawners, companions, areaRagdollOnDeath, dropUnlooted, Person("body"), Person("behavior"));
+
+        IDefinition? Person(string field) =>
+            tactics.Json.TryGetProperty("people", out JsonElement people) && people.TryGetProperty(field, out _) ? definitions.Reference(tactics, $"$.people.{field}") : null;
+    }
+
+    private static BodyPainRule? PainOf(IDefinitionLookup definitions, IDefinition body)
+    {
+        if (!body.Json.TryGetProperty("pain", out JsonElement pain) || pain.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        return new BodyPainRule(
+            Math.Clamp(pain.GetProperty("chance").GetDouble(), 0.0, 1.0),
+            !pain.TryGetProperty("interrupt", out JsonElement interrupt) || interrupt.GetBoolean(),
+            pain.TryGetProperty("force_interrupt", out JsonElement force) && force.GetBoolean(),
+            pain.TryGetProperty("condition", out _) ? definitions.Reference(body, "$.pain.condition") : null,
+            pain.TryGetProperty("duration_ms", out JsonElement duration) ? Math.Max(0, duration.GetInt32()) : null);
     }
 
     private static TacticsCompanionsConfig? ReadCompanions(IDefinitionLookup definitions, IDefinition owner, string path, JsonElement? parentOverride = null)

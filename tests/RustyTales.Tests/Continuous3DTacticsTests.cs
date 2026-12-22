@@ -380,6 +380,56 @@ public sealed class Continuous3DTacticsTests
         Assert.Contains("spawns", tacticsSchema.ToString(), StringComparison.Ordinal);
     }
 
+    /// <summary>A blast that hits foes burns the one it was aimed at and spares a neutral bystander beside it, unless the bystander is named or it hits anyone.</summary>
+    [Theory]
+    [InlineData("foes", 0, "", 6, 12)]
+    [InlineData("any", 0, "", 6, 8)]
+    [InlineData("foes", 0, " at guard", 6, 8)]
+    [InlineData("foes", 30, "", 6, 12)]
+    [InlineData("any", 30, "", 6, 8)]
+    public void AFoesOnlyBlastSparesTheBystander(string hits, int speed, string at, int goblinLeft, int guardLeft)
+    {
+        using TempModules scratch = new();
+        string campDir = WriteContinuousTacticsFixture(scratch);
+        string flight = speed == 0 ? "" : $", \"units_per_sec\": {speed}";
+        scratch.Write("rules/blast.json", $$"""
+            {
+              "type": "timed_action", "id": "blast", "name": "Blast", "windup_ms": 100, "commit_ms": 0, "effect_ms": 0, "recovery_ms": 100,
+              "target": { "shape": "cone", "cone_angle": 60, "range": 20, "radius": 3, "hits": "{{hits}}"{{flight}} },
+              "hit": [{ "op": "damage", "track": "hit_points", "amount": "4" }]
+            }
+            """);
+        string bodies = Path.Combine(scratch.Root, "rules", "bodies.json");
+        File.WriteAllText(bodies, File.ReadAllText(bodies).Replace("\"poke\"]", "\"poke\", \"blast\"]", StringComparison.Ordinal));
+        scratch.Write("ct/tactics.json", """
+            {
+              "type": "tactics", "id": "arena_tactics", "area": "arena",
+              "factions": { "party": { "hostile_to": ["monsters"] }, "monsters": { "hostile_to": ["party"] }, "guards": { "hostile_to": [] } },
+              "bodies": [
+                { "id": "party", "body": "rules:party_body", "party": true },
+                { "id": "goblin", "body": "rules:goblin_body", "pos": [9.0, 8.0, 0.0], "yaw": 270, "members": [{ "character": "rules:goblin" }] },
+                { "id": "guard", "body": "rules:guard_body", "pos": [9.0, 10.0, 0.0], "yaw": 270, "members": [{ "character": "rules:guard" }] }
+              ]
+            }
+            """);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            Definition campaign = set.Rules!.OfType(DefinitionTypes.Campaign).Single();
+            CampaignState state = CampaignRunner.NewState(set.Rules, campaign, CampaignRunner.StartingParty(set.Rules, campaign)!, seed: 42);
+            CampaignRunner runner = new(set.Rules, state) { SpatialBackend = new EngineSpatialBackend(engine.Spatial) };
+            runner.Begin(DeterministicRandom.Shared);
+            runner.Execute($"act blast Ada{at}", DeterministicRandom.Shared);
+            runner.Execute("wait 1s", DeterministicRandom.Shared);
+
+            decimal Left(string body) =>
+                state.Characters.AllCharacters.Find(TacticsDomain.StateOf(state.Domains).Areas["ct:arena"][body].Members.Values.Single())!.Tracks["hit_points"].Current!.Value;
+            Assert.Equal((goblinLeft, guardLeft), ((int)Left("goblin"), (int)Left("guard")));
+        });
+    }
+
     private static string WriteContinuousTacticsFixture(TempModules scratch)
     {
         Rules.WriteSmallRuleset(scratch);

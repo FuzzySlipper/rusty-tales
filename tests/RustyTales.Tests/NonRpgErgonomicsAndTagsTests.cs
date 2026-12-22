@@ -28,7 +28,7 @@ namespace RustyTales.Tests;
 /// 3. General-purpose <c>tags</c> on characters, party members, NPCs, and area actors across both non-RPG and classic RPG shapes:
 ///    authored tags, <c>set_character_tag</c>, <c>set_actor_state</c> (<c>add_tag</c>/<c>remove_tag</c>),
 ///    <c>self.tag.&lt;t&gt;</c>, <c>party_count(self.tag.&lt;t&gt;)</c>, <c>actor_has_tag</c>,
-///    <c>party()</c>, <c>character(id)</c>, <c>area_actors()</c>, <c>slice("board").actors</c>,
+///    <c>party()</c>, <c>character(id)</c>, <c>slice("board").actors</c>,
 ///    <see cref="Core.Conditions.EntityPlace"/> systemic actor tag matching, and save/reload persistence.
 /// </summary>
 public sealed class NonRpgErgonomicsAndTagsTests
@@ -168,9 +168,9 @@ public sealed class NonRpgErgonomicsAndTagsTests
               const hasAwake = !!expr("character_has_tag('puzzle-camp.board.beacon', 'awake')");
               const hasDormant = !!expr("character_has_tag('puzzle-camp.board.beacon', 'dormant')");
               const partyCount = party().members.length;
-              const b = area_actors().find(a => a.id === "puzzle-camp.board.beacon");
+              const b = character("puzzle-camp.board.beacon");
               const sb = slice("board").actors.find(a => a.id === "puzzle-camp.board.beacon");
-              say("peek:party=" + partyCount + ":awake=" + hasAwake + ":dormant=" + hasDormant + ":tags=" + (b ? b.tags.join(",") : "none") + "|" + (sb ? sb.tags.join(",") : "none"));
+              say("peek:party=" + partyCount + ":awake=" + hasAwake + ":dormant=" + hasDormant + ":tags=" + b.tags.join(",") + "|" + (sb ? sb.tags.join(",") : "none"));
             }, {
               description: "Zero-time status inspection.",
               costs_time: false,
@@ -424,7 +424,7 @@ public sealed class NonRpgErgonomicsAndTagsTests
               const keyCount = Number(expr("party_count(self.tag.keyholder)"));
               const droneSynced = !!expr("character_has_tag('solo-camp.airlock.drone', 'synced')");
               const droneMaint = !!expr("character_has_tag('solo-camp.airlock.drone', 'maintenance')");
-              const drone = area_actors().find(a => a.id === "solo-camp.airlock.drone")!;
+              const drone = character("solo-camp.airlock.drone");
               const x = Number(read("campaign.x") ?? -1);
               say("tags:" + p.tags.join(",") + "|" + sp.tags.join(",") + "|eva=" + hasEva + "|key=" + hasKey + "|crew=" + hasCrew + "|count=" + keyCount + "|x=" + x + "|drone=" + drone.tags.join(",") + "|synced=" + droneSynced + "|maint=" + droneMaint);
             }, {
@@ -625,7 +625,7 @@ public sealed class NonRpgErgonomicsAndTagsTests
               const markedCount = Number(expr("party_count(self.tag.marked)"));
               const mortalCount = Number(expr("party_count(self.tag.mortal)"));
               const scoutSignaled = !!expr("character_has_tag('rpg-camp.outpost.scout', 'signaled')");
-              const scoutTags = area_actors().find(a => a.id === "rpg-camp.outpost.scout")!.tags.join(",");
+              const scoutTags = character("rpg-camp.outpost.scout").tags.join(",");
               const members = party().members.map(m => m.name + "=" + m.tags.join(",")).join(";");
               say("rpg:" + markedCount + ":" + mortalCount + ":" + scoutSignaled + ":" + scoutTags + ":" + members);
             }, {

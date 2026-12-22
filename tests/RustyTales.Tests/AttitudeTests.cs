@@ -39,6 +39,34 @@ public sealed class AttitudeTests
         Assert.Contains(anna, Attackers(runner.Execute("wait 6s", DeterministicRandom.Shared)));
     }
 
+    /// <summary>An action that hits foes goes by how its actor feels, not by whose faction differs, unless it is told whom to strike.</summary>
+    [Fact]
+    public void AFoesOnlyBlowSparesWhomTheActorIsNotHostileTo()
+    {
+        using TempModules scratch = new();
+        (_, CampaignRunner runner) = Start(scratch, at: "[2, 2]");
+        string sheep = Member(runner, "sheep", 0);
+        string Act(string words) => string.Join('\n', runner.Execute($"act {words}", DeterministicRandom.Shared).Concat(runner.Execute("wait 1s", DeterministicRandom.Shared)).Select(fact => fact.Describe()));
+        decimal Health() => runner.State.Characters.AllCharacters.Find(sheep)!.Tracks["hp"].Current!.Value;
+
+        Assert.Contains("nothing in reach", Act("poke"), StringComparison.Ordinal);
+        Assert.Equal(50m, Health());
+
+        // By its faction it is no foe, by what the hero feels it is.
+        runner.Execute($"sway at-camp.hero character:{sheep} hostile", DeterministicRandom.Shared);
+        Act("poke");
+        Assert.Equal(49m, Health());
+
+        // Told to, the hero strikes one that isn't hostile, but not a friend.
+        runner.Execute($"sway at-camp.hero character:{sheep} neutral", DeterministicRandom.Shared);
+        Act("poke at sheep");
+        Assert.Equal(48m, Health());
+        runner.Execute($"sway at-camp.hero character:{sheep} friendly", DeterministicRandom.Shared);
+        Assert.Contains("Sheep isn't a foe", Act("poke at sheep"), StringComparison.Ordinal);
+        Act("shove");
+        Assert.Equal(47m, Health());
+    }
+
     [Fact]
     public void AttitudeGoesOneWayAndTheMostParticularOneWins()
     {
@@ -189,13 +217,14 @@ public sealed class AttitudeTests
                 "initiative": "self.wit", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "budget": [{ "id": "action", "per_turn": 1 }]
               },
-              { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 500, "turn_ms": 250, "actions": ["shove"] },
+              { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 500, "turn_ms": 250, "actions": ["shove", "poke"] },
               { "type": "body", "id": "guard_body", "name": "Patrol", "faction": "watch", "step_ms": 500, "turn_ms": 250, "actions": ["swing"] },
               { "type": "body", "id": "wolf_body", "name": "Wolf", "faction": "beasts", "step_ms": 500, "turn_ms": 250 },
               { "type": "body", "id": "porter_body", "name": "Porter", "faction": "folk", "step_ms": 300, "turn_ms": 100 },
               { "type": "body", "id": "sheep_body", "name": "Sheep", "faction": "flock", "step_ms": 500, "turn_ms": 250 },
               { "type": "timed_action", "id": "swing", "name": "Swing", "windup_ms": "100", "recovery_ms": "400", "target": { "shape": "line", "range": 1 }, "hit": [{ "op": "damage", "track": "hp", "amount": "1" }] },
               { "type": "timed_action", "id": "shove", "name": "Shove", "windup_ms": "100", "recovery_ms": "100", "target": { "shape": "line", "range": 1, "hits": "any" }, "hit": [{ "op": "damage", "track": "hp", "amount": "1" }] },
+              { "type": "timed_action", "id": "poke", "name": "Poke", "windup_ms": "100", "recovery_ms": "100", "target": { "shape": "line", "range": 1 }, "hit": [{ "op": "damage", "track": "hp", "amount": "1" }] },
               { "type": "tactical_behavior", "id": "attack", "name": "Attack", "sight": 9, "view": "around", "start": "chase", "states": { "chase": { "do": "chase", "act": "swing" } } },
               { "type": "tactical_behavior", "id": "flee", "name": "Flee", "sight": 9, "view": "around", "start": "stand", "states": {
                 "stand": { "do": "alert", "to": [{ "state": "run", "when": "behavior.threats_seen > 0" }] }, "run": { "do": "retreat", "distance": 9 } } }

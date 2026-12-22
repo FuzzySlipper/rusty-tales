@@ -22,6 +22,16 @@ internal sealed partial class TacticalWorld
     internal bool IsHostile(Actor actor, TacticalBody to) =>
         actor.Body != to && IsFoe(actor.Body, to, actor.Member) && !IsAwayFighting(to) && !IsBodyDown(to);
 
+    /// <summary>
+    /// Whether an action of <paramref name="actor"/> that hits foes may strike <paramref name="body"/>: one it is
+    /// hostile to, or the one it was told to aim at (<paramref name="named"/>), unless everyone there is its friend.
+    /// </summary>
+    private bool MayStrike(Actor actor, TacticalBody body, string? named) =>
+        IsHostile(actor, body) || (body.Id == named && !IsBodyDown(body) && !IsFriend(actor, body));
+
+    private bool IsFriend(Actor actor, TacticalBody to) =>
+        Within(to, PlacementOf(to)).All(member => Setup.Feels(actor.Member, PlacementOf(actor.Body), actor.Body.Provoked, member, PlacementOf(to), Campaign.Party) == Attitude.Friendly);
+
     /// <summary>How <paramref name="from"/> feels about <paramref name="to"/>, who are both here.</summary>
     internal Attitude Feels(Actor from, Actor to) =>
         Setup.Feels(from.Member, PlacementOf(from.Body), from.Body.Provoked, to.Member, PlacementOf(to.Body), Campaign.Party);

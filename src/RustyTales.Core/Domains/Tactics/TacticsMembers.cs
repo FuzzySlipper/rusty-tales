@@ -261,7 +261,8 @@ internal static class TacticsMembers
 }
 
 /// <summary>One member of a body that isn't the party: its ID, its name and the character it is.</summary>
-public sealed record MemberPlacement(string Id, string Name, IDefinition Template);
+/// <param name="Template">Null for someone a player made, who has no definition.</param>
+public sealed record MemberPlacement(string Id, string Name, IDefinition? Template);
 
 /// <summary>Members' lasting state and the bodies defeated for good, in the tactics section.</summary>
 public sealed partial class TacticsSection
@@ -279,7 +280,7 @@ public sealed partial class TacticsSection
             writer.WriteEndObject();
         }
 
-        if (body.Members.Count == 0)
+        if (body.Members.Count == 0 || body.IsPerson)
         {
             return;
         }

@@ -22,6 +22,16 @@
       "|              |",
       "+--+--+--+--+--+"
     ],
+    "characters": [
+      {
+        "id": "tinker",
+        "name": "Oriel the tinker",
+        "position": { "at": [1, 0] },
+        "look": { "sprite": "wizardry-art:adventurer_m" },
+        "services": { "talk": "tinker_talk" },
+        "behavior": { "body": "townsfolk", "movement": "patrol", "waypoints": [[1, 0], [0, 0]] }
+      }
+    ],
     "cells": [
       { "at": [0, 1], "event": "climb_to_ossuary", "interact": true, "label": "Return to the Ossuary" }
     ],
@@ -33,6 +43,7 @@
     "type": "tactics",
     "id": "clockwork_gallery",
     "area": "clockwork_gallery",
+    "factions": { "party": { "hostile_to": ["automata"] }, "automata": { "hostile_to": ["party"] }, "folk": {} },
     "bodies": [
       { "id": "party", "body": "party", "party": true },
       {
@@ -54,6 +65,8 @@
     ]
   },
   { "type": "body", "id": "party", "name": "The party", "faction": "party", "step_ms": 400, "turn_ms": 200, "dodge_ms": 240, "actions": ["strike"] },
+  { "type": "body", "id": "townsfolk", "name": "Townsfolk", "faction": "folk", "step_ms": 900, "turn_ms": 300 },
+  { "type": "event", "id": "tinker_talk", "kind": "text", "text": "\"Mind the one that paces,\" says Oriel, not looking up from a palm full of cogs. \"I wound it nine years ago and it hasn't missed a turn. I have to walk around it.\"" },
   { "type": "body", "id": "sentinel", "name": "Clockwork sentinel", "faction": "automata", "step_ms": 700, "turn_ms": 350, "dodge_ms": 300, "actions": ["smash", "bolt"] },
   {
     "type": "timed_action",

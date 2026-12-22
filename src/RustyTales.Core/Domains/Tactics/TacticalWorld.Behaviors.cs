@@ -61,6 +61,10 @@ internal sealed partial class TacticalWorld
                 {
                     ThinkDefaultCompanion(body);
                 }
+                else if (IsContinuous && body.IsPerson)
+                {
+                    ThinkRound(body);
+                }
 
                 continue;
             }

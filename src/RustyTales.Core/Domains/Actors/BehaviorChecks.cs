@@ -22,9 +22,10 @@ internal static class BehaviorChecks
 
             Definition? home = rules.TryReference(definition, "$.position.area");
             if (home is not null && behavior.TryGetProperty("movement", out JsonElement movement) && movement.GetString() != "still"
-                && ClockOf(rules, home) is string mode && mode is AreaClock.RealTime or AreaClock.Stepped or AreaClock.Superhot)
+                && ClockOf(rules, home) is AreaClock.RealTime or AreaClock.Stepped or AreaClock.Superhot
+                && !behavior.TryGetProperty("body", out _) && Tactics.TacticsArea.Find(rules, home.QualifiedId)?.PeopleBody is null)
             {
-                Error(definition, "$.behavior.movement", $"{home.QualifiedId} runs on a {mode} clock, where creatures move as tactics bodies; people who move by themselves do so in turns. Make it a body of the area's tactics definition (see `tales schema tactics`), leave movement out, or give the area \"clock\": {{ \"mode\": \"turn\" }}.");
+                Error(definition, "$.behavior.movement", $"{home.QualifiedId} runs on a clock, where whoever walks needs a body. Name one in behavior.body, or for everyone there in people.body of the area's tactics definition (see `tales schema tactics`), or leave movement out.");
             }
 
             if (home is not null && Placing.Written(rules, definition) is Characters.CharacterPosition lives)

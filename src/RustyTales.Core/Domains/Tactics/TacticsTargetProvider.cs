@@ -61,7 +61,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
         {
             foreach (TacticalBody body in world.Bodies)
             {
-                BodyPlacement? placement = world.Setup.ResolvePlacement(body.Id, tactics, campaign.Campaign.Party);
+                BodyPlacement? placement = world.Setup.ResolvePlacement(body.Id, tactics, campaign.Campaign);
                 if (placement is null || placement.Party || placement.CompanionId is not null)
                 {
                     // Party members and enabled physical companions are CharacterTargetProvider's.
@@ -129,7 +129,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
 
         if (tactics.WhereIs(character.Id) is not (string areaId, TacticalBody body, _)
             || TacticalWorld.OpenReadOnlyForArea(campaign, areaId, tactics.Now(campaign.Campaign.Clock)) is not TacticalWorld world
-            || world.Setup.ResolvePlacement(body.Id, tactics, campaign.Campaign.Party) is not BodyPlacement placement
+            || world.Setup.ResolvePlacement(body.Id, tactics, campaign.Campaign) is not BodyPlacement placement
             || world.ActorsOf(body).FirstOrDefault(actor => actor.Member == character) is not TacticalWorld.Actor actor)
         {
             return null;
@@ -146,7 +146,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
             return null;
         }
 
-        BodyPlacement? placement = world.Setup.ResolvePlacement(body.Id, tactics, campaign.Campaign.Party);
+        BodyPlacement? placement = world.Setup.ResolvePlacement(body.Id, tactics, campaign.Campaign);
         if (placement is null || placement.Party || placement.CompanionId is not null)
         {
             return null;
@@ -167,7 +167,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
         Character member = actor.Member!;
         Creature creature = member.ToLiveCreature(member.Name);
         SpatialVec3 pos = world.WorldPosOf(body);
-        List<string> aliases = [];
+        List<string> aliases = body.IsPerson && member.Template is Definition template ? [ActiveActor.ShortNameOf(template)] : [];
         if (placement.Members.Count == 1)
         {
             if (!string.Equals(body.Id, actor.Local, StringComparison.OrdinalIgnoreCase))
@@ -284,7 +284,8 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
 
     private static WorldTarget FallenTarget(FallenBody fallen, Character who)
     {
-        SpatialVec3 at = fallen.Position;
+        // On a grid a target is at its cell, not the middle of it.
+        SpatialVec3 at = fallen.Body.HasWorldPose ? fallen.Position : new SpatialVec3(fallen.Body.X, fallen.Body.Y, 0.0);
         Creature creature = who.ToLiveCreature(who.Name);
         ResolvedEntity resolved = new()
         {
