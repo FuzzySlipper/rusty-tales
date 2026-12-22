@@ -6,8 +6,10 @@
 //
 // Without --write it only reports. It reads .json files, and JSON written in the strings of .cs, .ts, .js and .mjs
 // files and in .md code blocks, and keeps each file's own layout. What it can't be sure about it lists for you.
+// It also says who the people in the areas of those modules are (character-people.mjs); --json lists every one.
 import { readFileSync, writeFileSync, readdirSync, statSync, lstatSync } from "node:fs";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, extname, join } from "node:path";
+import { moduleFolder, people, readDefinitions } from "./character-people.mjs";
 
 const VITALS = [
   "tracks", "pools", "conditions", "condition_values", "condition_expiry_days", "condition_expiry_steps", "condition_expiry_ms",
@@ -484,17 +486,20 @@ if (paths.length === 0) {
   process.exit(2);
 }
 
+const found = new Set();
+for (const path of paths) {
+  const folder = moduleFolder(path);
+  if (folder !== null) found.add(folder);
+  else for (const file of files(path)) if (basename(file) === "module.json") found.add(moduleFolder(file));
+}
+const { actors, uses } = people(readDefinitions(found));
+
 const reports = [];
 /** Old definitions by the module they are in: the folder with the nearest module.json. */
 const ids = new Map();
 const moduleOf = file => {
-  for (let folder = dirname(resolve(file)); folder !== dirname(folder); folder = dirname(folder)) {
-    try {
-      statSync(join(folder, "module.json"));
-      return basename(folder);
-    } catch { /* look further up */ }
-  }
-  return null;
+  const folder = moduleFolder(file);
+  return folder === null ? null : basename(folder);
 };
 for (const path of paths) {
   for (const file of files(path)) {
@@ -519,11 +524,16 @@ for (const path of paths) {
 }
 
 if (args.includes("--json")) {
-  console.log(JSON.stringify({ written: write, files: reports }, null, 2));
+  console.log(JSON.stringify({ written: write, files: reports, actors, uses }, null, 2));
 } else {
   for (const report of reports) {
     if (report.changes > 0) console.log(`${report.file}: ${report.changes} changes${report.converted.length ? `, ${report.converted.length} definitions` : ""}`);
     for (const line of report.look) console.log(`  look: ${line}`);
   }
+  for (const actor of actors.filter(actor => actor.is === "ambiguous")) {
+    console.log(`${actor.file}: ${actor.path}: who is ${actor.name}? ${actor.why} Suggested: ${actor.suggest.character ?? "someone of their own"}`);
+  }
+  const count = is => actors.filter(actor => actor.is === is).length;
+  if (actors.length > 0) console.log(`${actors.length} area actors: ${count("new")} of their own, ${count("resident")} a character defined elsewhere, ${count("ambiguous")} to decide`);
   console.log(`${reports.reduce((sum, report) => sum + report.converted.length, 0)} definitions in ${reports.length} files${write ? " converted" : "; add --write to change them"}`);
 }

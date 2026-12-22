@@ -1187,7 +1187,7 @@ public static partial class DefinitionTypes
             new("hud", HudFieldKind, false, "Optional declarative HUD readouts evaluated live against campaign/area variables (for example wind, moons, torches, or quest counters) and projected into the UI."),
             new("actions", ActionsFieldKind, false, "Optional declarative exploration actions invoked via `act <id>` or `<id>` (and rendered as UI buttons) whenever their guard holds, running an authored event or scene."),
             new("codex", CodexFieldKind, false, "Optional declarative Codex / Quest Journal entries (with optional `done` and `steps` objective tracking) surfaced whenever their guard holds, inspectable via `journal`, `codex [category]`, and the Game's Codex/Journal drawer."),
-            new("starting_party", new ListKind(new ReferenceKind("character")), false, "Pre-authored character characters who start the campaign as the party. When present, single-player play in the Game skips party creation and `tales play` needs no `--party` files."),
+            new("starting_party", new ListKind(new ReferenceKind("character")), false, "Pre-authored characters who start the campaign as the party. When present, single-player play in the Game skips party creation and `tales play` needs no `--party` files."),
             new("hotbar_slots", new IntegerKind(), false, $"Optional initial hotbar slot count (1..{Domains.HotbarState.MaxSlot}; defaults to {Domains.HotbarState.DefaultSlotCount}). Can be expanded at runtime via the hotbar_capacity script op."),
             new("starting_hotbar", new ListKind(new ObjectKind(
             [
@@ -1207,7 +1207,7 @@ public static partial class DefinitionTypes
                     new("cast_command", new TextKind(), false, "Optional custom command template dispatched by `quickspell cast <member>` instead of `cast <member> <spell>` (supports {member}, {spell}, {spell_id}, {target})."),
                 ]), false, "Optional command hooks synchronizing native per-member Quick Spells with a ruleset's custom quick-spell script commands."),
             ]), false, "Optional Spellbook drawer configuration, including quick-spell hooks."),
-            new("starting_roster", new ListKind(new ReferenceKind("character")), false, "Optional pre-authored character characters who start in the campaign's reserve roster, ready to be added at a tavern event."),
+            new("starting_roster", new ListKind(new ReferenceKind("character")), false, "Optional pre-authored characters who start in the campaign's reserve roster, ready to be added at a tavern event."),
             new("roaming_parties", RoamingPartiesFieldKind, false, "Optional persistent campaign-level roaming character parties that travel across areas along deterministic routes as the calendar passes, persist across saves, and integrate with talk, on_contact, dialogue memory, and combat."),
             new("roaming_auto_advance", new BooleanKind(), false, "Whether roaming parties take their turns as calendar time passes, by steps, waits, rests or travel alike (default true; set false when scripts drive roaming cadence via advance_roaming)."),
             new("roaming_turn_minutes", new NumberKind(), false, "Game minutes from one turn of a roaming party to the next, counted from the start of the game (more than 0; defaults to an hour). Set it to clock.minutes_per_step for parties that move once an exploration step."),

@@ -620,7 +620,7 @@ public sealed class ClockJumpDeathTests
             scratch.Write("jr-camp/scripts/out/probe.js", """
                 function observe(label) {
                     const body = tactics()?.bodies.find(body => body.id === "dummy");
-                    const hp = body?.members[0]?.tracks.find(track => track.id === "hp")?.current ?? 0;
+                    const hp = body?.members[0] ? character(body.members[0]).vitals.tracks.hp.current : 0;
                     say(`${label}:${read("campaign.now_ms")}:${hp}:${roll(100)}`);
                 }
                 command("nested-jump", () => { after(7, "jump_once"); after(18, "observe_end"); });

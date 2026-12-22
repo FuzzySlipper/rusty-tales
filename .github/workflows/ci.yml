@@ -41,8 +41,8 @@ jobs:
             node --input-type=module --check < "$module"
           done
 
-      - name: Test the browser UI
-        run: node --test tests/ui/*.test.mjs
+      - name: Test the browser UI and the module converter
+        run: node --test tests/ui/*.test.mjs tests/scripts/*.test.mjs
 
       - name: Build the Game
         run: rusty build --project src/RustyTales.Game/RustyTales.Game.csproj

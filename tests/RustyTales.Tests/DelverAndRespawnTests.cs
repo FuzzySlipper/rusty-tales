@@ -682,7 +682,7 @@ public sealed class DelverAndRespawnTests
               for (var i = 0; i < t.bodies.length; i++) {
                 if (t.bodies[i].id === "ambusher") {
                   set("spawned_x", t.bodies[i].pos.x);
-                  set("spawned_hp", t.bodies[i].members[0].tracks[0].current);
+                  set("spawned_hp", character(t.bodies[i].members[0]).vitals.tracks.hp.current);
                 }
               }
               set("lit_level", light_at(4.5, 4.5));
@@ -766,7 +766,7 @@ public sealed class DelverAndRespawnTests
             Assert.Equal(7, loadedGoblin.Tracks.Values.Single().Current);
             Assert.Equal(ConditionExpiry.GameMs(90_000), loadedGoblin.ActiveConditions.Find(stunned)!.Expiry);
 
-            // Verify generated tales.d.ts includes spawn_body, light_at, and enriched TacticsMember tracks/conditions + pos/yaw.
+            // Verify generated tales.d.ts includes spawn_body, light_at, and tactics() bodies with pos/yaw.
             DomainRegistry registry = DomainRegistry.Build(TalesDomains.BuiltIn);
             string dts = ScriptDeclarations.Generate(registry, [], set.LoadOrder.Last().Manifest);
             Assert.Contains("\"spawn_body\"", dts, StringComparison.Ordinal);

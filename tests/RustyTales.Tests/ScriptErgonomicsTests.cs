@@ -170,7 +170,7 @@ public sealed class ScriptErgonomicsTests
             command("smite-pot", (words, state) => {
                 const t = tactics();
                 const pot = t.bodies.find(b => b.id === "pot");
-                op({ op: "apply", creature: pot.members[0].id, do: { op: "damage", track: "hp", amount: "99" } });
+                op({ op: "apply", creature: pot.members[0], do: { op: "damage", track: "hp", amount: "99" } });
             });
             """);
 

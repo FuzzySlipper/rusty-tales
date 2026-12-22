@@ -601,40 +601,8 @@ interface TacticalBodyInfo {
     readonly total: number;
     /** True while the body is mid-step, dodge or turn. */
     readonly moving: boolean;
-    /** Members of this body. */
-    readonly members: readonly (TacticalMember)[];
-}
-
-/** One member of a tactical body and its current vitality, tracks, conditions, and action status. */
-interface TacticalMember {
-    /** The member's character ID. */
-    readonly id: string;
-    /** Display name. */
-    readonly name: string;
-    /** True while standing (not defeated/down). */
-    readonly alive: boolean;
-    /** True while running a timed_action. */
-    readonly busy: boolean;
-    /** Active timed_action qualified ID, or null. */
-    readonly action: string | null;
-    /** Active timed_action phase, or null. */
-    readonly phase: string | null;
-    /** Current/max vitality and resource tracks. */
-    readonly tracks: readonly (TacticalTrack)[];
-    /** Active condition IDs on this member. */
-    readonly conditions: readonly (string)[];
-}
-
-/** One vitality/resource track value on a tactical body member. */
-interface TacticalTrack {
-    /** Track definition ID. */
-    readonly id: string;
-    /** Track display name. */
-    readonly name: string;
-    /** Current track value. */
-    readonly current: number;
-    /** Maximum track value. */
-    readonly max: number;
+    /** Character IDs of those in this body, in order. character(id) has their tracks, conditions and current action. */
+    readonly members: readonly (string)[];
 }
 
 /** One open, walkable cell in the current area suitable for runtime spawning or placement. */
@@ -2041,7 +2009,7 @@ declare function pool_get(member: string, pool: string): ResourcePoolInfo | null
 declare function pools_of(member: string): readonly (ResourcePoolInfo)[];
 /** Returns the party's formation board (positions, roles, occupants, busy/reforming state), or null when the campaign has no formation. */
 declare function formation(): FormationInfo | null;
-/** Returns the current tactical area's party pose and active bodies (faction, cell/pos/yaw, distance, LOS visibility, light_level, standing counts, member tracks/conditions, active actions), or null outside a tactical area. */
+/** Returns the current tactical area's party pose and active bodies (faction, cell/pos/yaw, distance, LOS visibility, light_level, standing counts, member character IDs), or null outside a tactical area. */
 declare function tactics(): TacticalAreaInfo | null;
 /** Returns the computed illumination level in [0, 1] at world/grid position (x, y) in the current area (combining ambient light, active place_mesh lights, and party torches/lighting spells). */
 declare function light_at(x: number, y: number): number;

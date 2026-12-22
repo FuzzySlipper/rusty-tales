@@ -87,6 +87,20 @@ set_character_data(id, "practice", { ...known, locks: { ranks: 3 } });
 - The data goes with the character when they are removed. `remove_character_data(id, name)` takes it off sooner.
 - Each module sees only its own. Give others an exported query.
 
+## Members of `tactics()` bodies
+
+`tactics().bodies[n].members` is a list of character IDs. Ask `character(id)` for the rest:
+
+| Before | Now |
+| --- | --- |
+| `body.members[0].name` | `character(body.members[0]).name` |
+| `member.alive` | `!character(id).vitals.down` |
+| `member.tracks.find(track => track.id === "hp")` | `character(id).vitals.tracks["hp"]` |
+| `member.conditions` | `character(id).vitals.conditions` |
+| `member.busy`, `member.action`, `member.phase` | `character(id).combat.busy`, `.action`, `.phase` |
+
+A body can have no members, so check the list isn't empty first. `standing` and `total` count them as before.
+
 ## Creating characters
 
 ```ts
@@ -104,5 +118,5 @@ that lists both kinds of owner must check `self.owner.kind`.
 
 ## Not changed yet
 
-`tactics()` members, `area_actors()` and `roaming_parties()` stay until their people become characters too. Old saves
+`area_actors()` and `roaming_parties()` stay until their people become characters too. Old saves
 load, but a packed module that calls `party()` or `slice("party")` needs the changes above and a new release.

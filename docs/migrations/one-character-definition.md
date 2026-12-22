@@ -18,6 +18,49 @@ anything left, and compile the module's scripts again.
 
 A packed module can't be converted in place: convert its source and release it again.
 
+## Who is who
+
+An area actor will become a character too, so each one is either someone of its own or a person a `character`
+definition makes, whom events have join or leave. The converter works out which, before or after it has converted the
+module, and changes nothing for it:
+
+```bash
+node scripts/convert-characters.mjs --json <module folder>... > report.json
+```
+
+Give it every module of the campaign, so it can follow events from one to another. The report has `files` (what is
+converted, and `look` for you to check), and:
+
+- `actors`: every area actor with its `module`, `file`, JSON `path` and `is`:
+  - `resident`: its conversation leads to an event that has `character` join or leave, and their names agree. `via`
+    lists the scenes and events between.
+  - `new`: nothing links it to a definition. Two guards with one name are two people.
+  - `ambiguous`: `why` says what is unclear, `candidates` who it might be, and `suggest` what is likely. One person may
+    be placed several times, someone may have another person join, or a name may match with no event behind it. A name
+    alone never makes two people one. Without `--json` these are the ones listed.
+- `uses`: every place that names a definition, and what it `means` there: `resident`, the one person it makes for the
+  campaign (`join`, `dismiss`, `starting_party`), or `new`, someone new each time (encounter and body members, summons).
+  A definition used both ways gives you a thug who can join and other thugs who look like them.
+
+For example, in Ultima IV Unified the actor `u4_britain_30` opens the scene `talk_britain_1`, where `join` runs
+`join_iolo`, which names `u4-unified:iolo`. So the actor is that Iolo. Sentri stands in three places, so it asks which.
+
+Keep the report: the next step of the change gives an actor a reference to its character, and these are the actors
+that get one. For now, settle the ambiguous ones. Remove an extra placement, or give a different person their own name.
+
+## Generated workspaces
+
+If a program writes the module's files, change the program, or its next run undoes the conversion:
+
+- Write `"type": "character"`, with the blocks in [Definitions](#definitions), wherever it writes a `monster` or `npc`.
+- Write `character` for `monster` and `npc` in encounters, bodies, figures and `join`/`dismiss` events.
+- Write a `dead` rule in each combat ([down-and-dead.md](down-and-dead.md)).
+- Write both directions in `tactics.factions` ([attitudes.md](attitudes.md)).
+- Give the actor of someone who can join the same stable key in the source data as their definition, so it can write a
+  reference later. Don't match them by name.
+
+To check it, convert the old output with `--write`, run the changed program, and compare the two.
+
 ## Definitions
 
 | Before | Now |
