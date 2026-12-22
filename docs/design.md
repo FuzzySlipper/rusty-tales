@@ -1862,7 +1862,8 @@ other campaign built on the same ruleset.
 
 - A campaign definition may declare an optional `import` policy:
   `allow_higher_level` (boolean; default `false`, scaling imported heroes cleanly
-  down to level 1 with XP reset and level-1 tracks/spells) and optional
+  down to level 1 with XP reset and level-1 tracks/spells; a level 1 hero loses
+  only experience that already pays for level 2) and optional
   `max_level` (integer cap when higher-level import is allowed).
 - `CharacterImport` (and `tales character import <file> --module <path>`)
   follows a **fail-open, logged mapping** model: only structural JSON errors or
@@ -1871,5 +1872,10 @@ other campaign built on the same ruleset.
   levels/spells/features, campaign-transient conditions/perception, and art
   packs without a matching portrait ID are mapped to the closest legal state in
   the target module set, with every adjustment recorded in the import log.
+- Import reads with `CharacterFile`'s own field readers, so a field added there
+  is imported without more code. A hero the target allows as it is keeps every
+  choice; only what belongs to the last campaign (timed conditions, perception,
+  casts left, spent prepared spells, forfeited experience) is cleared. The
+  Game's stable, the roster and the CLI all import this one way.
 - Strict `CharacterFile.Read` remains unchanged for campaign saves and exact
   module-set checks once a character has entered a campaign.

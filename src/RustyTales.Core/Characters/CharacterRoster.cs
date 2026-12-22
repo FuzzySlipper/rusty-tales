@@ -346,35 +346,14 @@ public static class CharacterRoster
         foreach (StableEntry entry in compatible)
         {
             using JsonDocument doc = JsonDocument.Parse(entry.Data.ToJsonString());
-            Character? loaded = null;
-
-            // R12007-14: Preserve canonical same-ruleset CharacterFile item copies (charges, state, container contents)
-            // directly when the stored character already satisfies campaign import policy; otherwise run cross-campaign import.
-            if (entry.RulesetStamp == targetRuleset)
+            CharacterImportResult result = CharacterImport.Import(doc.RootElement, entry.Name, set, campaign, policy, entry.RulesetStamp);
+            if (!result.Succeeded || result.Character is not Character loaded)
             {
-                List<ModuleDiagnostic> canonicalProblems = [];
-                Character? canonical = CharacterFile.Read(doc.RootElement, entry.Name, "$", set, canonicalProblems);
-                if (canonical is not null
-                    && canonicalProblems.Count == 0
-                    && ((policy.AllowHigherLevel && (policy.MaxLevel is null || canonical.Level <= policy.MaxLevel.Value)) || canonical.Level <= 1))
-                {
-                    loaded = canonical;
-                }
+                problems.AddRange(result.Problems);
+                return null;
             }
 
-            if (loaded is null)
-            {
-                CharacterImportResult result = CharacterImport.Import(doc.RootElement, entry.Name, set, campaign, policy, entry.RulesetStamp);
-                if (!result.Succeeded || result.Character is null)
-                {
-                    problems.AddRange(result.Problems);
-                    return null;
-                }
-
-                log?.AddRange(result.Log);
-                loaded = result.Character;
-            }
-
+            log?.AddRange(result.Log);
             if (string.IsNullOrWhiteSpace(loaded.Id))
             {
                 loaded.Id = entry.Id;

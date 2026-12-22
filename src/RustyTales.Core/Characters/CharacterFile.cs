@@ -619,7 +619,7 @@ public static class CharacterFile
             return null;
         }
 
-        return new Reader(set.Rules!, Character.StampsOf(set), Problem(path, problems), null, "$", asPlayed: false).Read(document.RootElement);
+        return new Reader(set.Rules!, Character.StampsOf(set), Problem(path, problems), null, "$", ReadMode.Made).Read(document.RootElement);
     }
 
     /// <summary>Reads a character from JSON inside another file, such as a save; problems are located at <paramref name="at"/>.</summary>
@@ -639,7 +639,7 @@ public static class CharacterFile
         Action<string, string>? gone = warnings is null
             ? null
             : (jsonPath, message) => warnings.Add(new ModuleDiagnostic("save.dropped", $"{message} The character goes on without it.", File: file, JsonPath: jsonPath));
-        return new Reader(set.Rules!, Character.StampsOf(set), Problem(file, problems), gone, at, asPlayed).Read(root);
+        return new Reader(set.Rules!, Character.StampsOf(set), Problem(file, problems), gone, at, asPlayed ? ReadMode.Played : ReadMode.Made).Read(root);
     }
 
     /// <summary>
@@ -651,7 +651,23 @@ public static class CharacterFile
     public static Character? Read(JsonElement root, string at, RuleSet rules, Action<string, string> error, Action<string, string> gone)
     {
         List<ModuleStamp> loaded = rules.Modules.Select(module => new ModuleStamp(module.Manifest.Id, module.Manifest.Version)).ToList();
-        return new Reader(rules, loaded, error, gone, at, asPlayed: true).Read(root);
+        return new Reader(rules, loaded, error, gone, at, ReadMode.Played).Read(root);
+    }
+
+    /// <summary>
+    /// Reads a character for <see cref="CharacterImport"/>: whatever doesn't fit
+    /// <paramref name="rules"/> is left out and told to <paramref name="leftOut"/>
+    /// with its path. Null only when the name or race can't be read.
+    /// </summary>
+    internal static Character? ReadForImport(JsonElement root, RuleSet rules, IReadOnlyList<ModuleStamp> loaded, Action<string, string> leftOut)
+    {
+        return new Reader(rules, loaded, leftOut, leftOut, "$", ReadMode.Import).Read(root);
+    }
+
+    /// <summary>Whether the character could have been made and advanced under <paramref name="rules"/>, as a character file must be.</summary>
+    internal static bool IsLegal(RuleSet rules, Character character)
+    {
+        return new Reader(rules, [], (_, _) => { }, null, "$", ReadMode.Made).FindsLegal(character);
     }
 
     private static Action<string, string> Problem(string file, List<ModuleDiagnostic> problems)
@@ -908,7 +924,20 @@ public static class CharacterFile
         writer.WriteEndObject();
     }
 
-    private sealed class Reader(RuleSet rules, IReadOnlyList<ModuleStamp> loadedModules, Action<string, string> error, Action<string, string>? gone, string prefix, bool asPlayed)
+    /// <summary>What a read asks of a character beyond its shape.</summary>
+    private enum ReadMode
+    {
+        /// <summary>From an author: any problem refuses it, and its choices must be legal.</summary>
+        Made,
+
+        /// <summary>From play: any problem with its shape refuses it.</summary>
+        Played,
+
+        /// <summary>From another module set: each value with a problem is left out, and the rest is kept.</summary>
+        Import,
+    }
+
+    private sealed class Reader(RuleSet rules, IReadOnlyList<ModuleStamp> loadedModules, Action<string, string> error, Action<string, string>? gone, string prefix, ReadMode mode)
     {
         private readonly RuleSet _rules = rules;
         private int _errors;
@@ -1135,7 +1164,7 @@ public static class CharacterFile
             // Before equipment: a character calling on a former class may hold what that class allows.
             character.UsesFormerClasses = Flag(root, "uses_former_classes");
             character.ForfeitsExperience = Flag(root, "forfeits_experience");
-            if (!asPlayed && character.UsesFormerClasses && !character.HasDormantClasses())
+            if (mode == ReadMode.Made && character.UsesFormerClasses && !character.HasDormantClasses())
             {
                 Error("$.uses_former_classes", $"{character.Name} has no class waiting for its new class to pass it, so it can't call on one. Leave the field out.");
             }
@@ -1163,19 +1192,27 @@ public static class CharacterFile
                 {
                     Error("$.portrait", problem);
                 }
-
-                character.Portrait = asset;
+                else
+                {
+                    character.Portrait = asset;
+                }
             }
 
             ReadLook(root, character);
             ReadPerception(root, character);
 
-            if (!asPlayed)
+            if (mode == ReadMode.Made)
             {
                 CheckLegal(character);
             }
 
             return _errors > 0 ? null : character;
+        }
+
+        public bool FindsLegal(Character character)
+        {
+            CheckLegal(character);
+            return _errors == 0;
         }
 
         /// <summary>Checks that the character could have been made and advanced this way: its gear, spells, staged skills and level choices.</summary>
@@ -1450,7 +1487,8 @@ public static class CharacterFile
                     continue;
                 }
 
-                if (!character.Lifepath.Json.GetProperty("careers").EnumerateArray().Any(candidate => candidate.GetProperty("id").GetString() == career))
+                bool careerKnown = character.Lifepath.Json.GetProperty("careers").EnumerateArray().Any(candidate => candidate.GetProperty("id").GetString() == career);
+                if (!careerKnown)
                 {
                     Error($"{at}.career", $"'{career}' is not a career in {character.Lifepath.QualifiedId}; the term ledger must use one of {string.Join(", ", character.Lifepath.Json.GetProperty("careers").EnumerateArray().Select(candidate => candidate.GetProperty("id").GetString()))}.");
                 }
@@ -1503,7 +1541,7 @@ public static class CharacterFile
                 LifepathRoll? commission = ReadLifepathRoll(term, "commission", at);
                 LifepathRoll? advancement = ReadLifepathRoll(term, "advancement", at);
                 LifepathRoll? aging = ReadLifepathRoll(term, "aging", at);
-                if (numberValid && agesValid && ranksValid)
+                if (careerKnown && numberValid && agesValid && ranksValid)
                 {
                     character.CareerTerms.Add(new LifepathTerm(career, termNumber, termAgeBefore, termAgeAfter, termRankBefore, termRankAfter, qualification, survival, commission, advancement, aging, ended, benefitsLost, choices, results));
                 }
@@ -2292,7 +2330,12 @@ public static class CharacterFile
 
         private void Error(string jsonPath, string message)
         {
-            _errors++;
+            // An import goes on without the value, so its problems don't refuse the character.
+            if (mode != ReadMode.Import)
+            {
+                _errors++;
+            }
+
             error(prefix + jsonPath[1..], message);
         }
 

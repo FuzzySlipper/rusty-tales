@@ -268,7 +268,7 @@ public sealed class DurableCombatantState
             }
             else
             {
-                gone($"{at}.tracks", $"The save has no value for track {missing}, which the modules have gained; it starts at its start value.");
+                gone($"{at}.tracks", $"No value is saved for track {missing}, which the modules have gained; it starts at its start value.");
             }
         }
     }

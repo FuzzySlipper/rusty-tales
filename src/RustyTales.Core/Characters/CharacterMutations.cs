@@ -589,23 +589,15 @@ public static class CharacterMutations
             && (!reclass.TryGetProperty("keep_spells", out JsonElement keep) || keep.GetBoolean());
     }
 
-    private static void ReverseBoosts(RuleSet rules, Character character, IReadOnlyList<string> boosts)
+    /// <summary>Undoes level boosts, last first.</summary>
+    internal static void ReverseBoosts(RuleSet rules, Character character, IReadOnlyList<string> boosts)
     {
         foreach (string boosted in boosts.Reverse())
         {
-            if (!character.Attributes.TryGetValue(boosted, out decimal after))
+            if (character.Attributes.TryGetValue(boosted, out decimal after)
+                && CharacterRules.ScoreBeforeBoost(rules, boosted, after) is decimal before)
             {
-                continue;
-            }
-
-            decimal min = rules.Stats[boosted].Definition.Json.GetProperty("min").GetDecimal();
-            for (decimal score = after - 1; score >= min; score--)
-            {
-                if (CharacterRules.BoostAmount(rules, score) is decimal amount && score + amount == after)
-                {
-                    character.Attributes[boosted] = score;
-                    break;
-                }
+                character.Attributes[boosted] = before;
             }
         }
     }

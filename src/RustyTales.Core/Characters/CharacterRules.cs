@@ -774,17 +774,7 @@ public static partial class CharacterRules
             foreach (string boosted in level.Boosts.Reverse())
             {
                 decimal after = scores[boosted];
-                decimal min = rules.Stats[boosted].Definition.Json.GetProperty("min").GetDecimal();
-                decimal? found = null;
-                for (decimal score = after - 1; score >= min && found is null; score--)
-                {
-                    if (BoostAmount(rules, score) is decimal amount && score + amount == after)
-                    {
-                        found = score;
-                    }
-                }
-
-                if (found is not decimal was)
+                if (ScoreBeforeBoost(rules, boosted, after) is not decimal was)
                 {
                     problems.Add(new ModuleDiagnostic("character.boosts", $"Level {index + 1}: no boost raises {boosted} to {after}, so the file's scores and boosts don't agree."));
                     return null;
@@ -795,6 +785,21 @@ public static partial class CharacterRules
         }
 
         return scores;
+    }
+
+    /// <summary>The attribute score a level boost raised to <paramref name="after"/>, or null when no boost gives that score.</summary>
+    internal static decimal? ScoreBeforeBoost(RuleSet rules, string attribute, decimal after)
+    {
+        decimal min = rules.Stats[attribute].Definition.Json.GetProperty("min").GetDecimal();
+        for (decimal score = after - 1; score >= min; score--)
+        {
+            if (BoostAmount(rules, score) is decimal amount && score + amount == after)
+            {
+                return score;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>What a level boost adds to a score, from the advancement's first level boost table.</summary>
