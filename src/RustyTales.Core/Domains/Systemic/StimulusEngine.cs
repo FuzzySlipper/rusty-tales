@@ -709,7 +709,6 @@ public static class StimulusEngine
                     TrackOperations.Damage(evaluator, targetCreature, track, floored);
                     if (holder.Character is Character ch)
                     {
-                        SceneOperations.Sync(ch, targetCreature);
                         int memberNumber = runner.State.Party.IndexOf(ch) + 1;
                         facts.Add(new SceneDamageFact(memberNumber, ch.Name, track, floored, targetCreature.Track(track.Id).Current ?? 0m, stimulus.Id));
                         if (runner.State.PendingCombat is null

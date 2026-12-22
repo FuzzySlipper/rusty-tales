@@ -33,7 +33,7 @@ public sealed class Creature
     public Combat.DurableCombatantState Durable { get; }
 
     /// <summary>How the creature is named in messages: "self" or "target".</summary>
-    public string Label { get; }
+    public string Label { get; internal set; }
 
     /// <summary>Stable character identity when this creature represents a <see cref="Characters.Character"/> (readable as <c>self.id</c>).</summary>
     public string? CharacterId { get; set; }

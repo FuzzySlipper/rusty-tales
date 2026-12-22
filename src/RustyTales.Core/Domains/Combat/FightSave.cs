@@ -90,15 +90,7 @@ internal sealed class FightSave(StateReadContext context)
             writer.WriteNumber("side", participant.Side);
             writer.WriteString("name", participant.Name);
             writer.WriteString("monster", participant.MonsterId);
-            if (participant.PartyIndex is int partyIndex)
-            {
-                writer.WriteNumber("party_index", partyIndex);
-            }
-            else
-            {
-                writer.WriteNull("party_index");
-            }
-
+            writer.WriteString("character", participant.CharacterId);
             writer.WriteEndObject();
         }
 
@@ -315,35 +307,15 @@ internal sealed class FightSave(StateReadContext context)
                     Error($"{at}.monster", monsterProblem!);
                 }
 
-                int? partyIndex = null;
-                if (participant.TryGetProperty("party_index", out JsonElement partyValue) && partyValue.ValueKind != JsonValueKind.Null)
+                string? character = participant.TryGetProperty("character", out JsonElement characterValue) && characterValue.ValueKind != JsonValueKind.Null
+                    ? ResolveText(characterValue, $"{at}.character")
+                    : null;
+                if (character is null == monster is null)
                 {
-                    if (!partyValue.TryGetInt32(out int parsedPartyIndex) || parsedPartyIndex < 0)
-                    {
-                        Error($"{at}.party_index", "party_index must be a nonnegative integer or null.");
-                    }
-                    else
-                    {
-                        partyIndex = parsedPartyIndex;
-                    }
+                    Error(at, "A combatant source must name either its character or its monster definition.");
                 }
 
-                if (sideNumber == 0 && partyIndex is null)
-                {
-                    Error($"{at}.party_index", "A party-side combatant must name its party_index.");
-                }
-
-                if (sideNumber == 1 && monster is null)
-                {
-                    Error($"{at}.monster", "An encounter-side combatant must name its monster definition.");
-                }
-
-                if (partyIndex is not null && monster is not null)
-                {
-                    Error(at, "A combatant source must be either a party member or a monster, not both.");
-                }
-
-                pending.Participants.Add(new PendingCombatantSource(participantId, sideNumber, name.GetString()!, monster, partyIndex));
+                pending.Participants.Add(new PendingCombatantSource(participantId, sideNumber, name.GetString()!, monster, character));
                 index++;
             }
         }
@@ -451,6 +423,15 @@ internal sealed class FightSave(StateReadContext context)
                     && !string.IsNullOrWhiteSpace(combatant.Id)
                     && sources.TryGetValue(combatant.Id, out PendingCombatantSource? source))
                 {
+                    if (source.CharacterId is null == combatant.Creature is null)
+                    {
+                        Error(
+                            $"$.pending.continuation.Combatants[{index}].Creature",
+                            source.CharacterId is null
+                                ? $"Combatant '{combatant.Id}' is no character, so its Creature must be saved with the fight."
+                                : $"Combatant '{combatant.Id}' is character '{source.CharacterId}', who keeps its own state, so the fight must save no Creature for it.");
+                    }
+
                     if (combatant.OriginalSide is int origSide)
                     {
                         if (origSide != source.Side)
@@ -865,22 +846,48 @@ internal sealed class FightSave(StateReadContext context)
                 }
             }
 
-            ValidateTrackMap(combatant.Tracks, $"{combatantAt}.Tracks");
-            ValidateTrackMap(combatant.TrackMaximums, $"{combatantAt}.TrackMaximums");
-            ValidateConditionList(combatant.Conditions, $"{combatantAt}.Conditions");
             ValidateConditionReferences(combatant.AppliedThisTurn, $"{combatantAt}.AppliedThisTurn");
-            ValidateSpellReferences(combatant.Preparing, $"{combatantAt}.Preparing");
-            ValidateSpellReferences(combatant.Prepared, $"{combatantAt}.Prepared");
-            if (combatant.CastsLeft is null)
+            foreach ((string conditionId, decimal turns) in combatant.TurnsLeft ?? [])
             {
-                Error($"{combatantAt}.CastsLeft", "CastsLeft must be an object keyed by spell IDs.");
-            }
-            else
-            {
-                foreach (string spellId in combatant.CastsLeft.Keys)
+                ResolveReference(conditionId, $"{combatantAt}.TurnsLeft.{conditionId}", DefinitionTypes.Condition);
+                if (turns <= 0)
                 {
-                    ResolveReference(spellId, $"{combatantAt}.CastsLeft.{spellId}", DefinitionTypes.Spell);
+                    Error($"{combatantAt}.TurnsLeft.{conditionId}", "The turns left of a condition given in rounds must be above 0.");
                 }
+            }
+
+            if (combatant.Creature is CombatCreatureState creature)
+            {
+                ValidateCreature(creature, $"{combatantAt}.Creature");
+            }
+        }
+    }
+
+    private void ValidateCreature(CombatCreatureState creature, string at)
+    {
+        ValidateTrackMap(creature.Tracks, $"{at}.Tracks");
+        ValidateConditionList(creature.Conditions, $"{at}.Conditions");
+        if (creature.CastsLeft is null)
+        {
+            Error($"{at}.CastsLeft", "CastsLeft must be an object keyed by spell IDs.");
+        }
+        else
+        {
+            foreach (string spellId in creature.CastsLeft.Keys)
+            {
+                ResolveReference(spellId, $"{at}.CastsLeft.{spellId}", DefinitionTypes.Spell);
+            }
+        }
+
+        if (creature.Taken is null)
+        {
+            Error($"{at}.Taken", "Taken must be an array of items.");
+        }
+        else
+        {
+            for (int index = 0; index < creature.Taken.Count; index++)
+            {
+                ResolveReference(creature.Taken[index].ItemId, $"{at}.Taken[{index}].ItemId", DefinitionTypes.Item);
             }
         }
     }
@@ -961,20 +968,6 @@ internal sealed class FightSave(StateReadContext context)
         for (int index = 0; index < conditionIds.Count; index++)
         {
             ResolveReference(conditionIds[index], $"{at}[{index}]", DefinitionTypes.Condition);
-        }
-    }
-
-    private void ValidateSpellReferences(IReadOnlyList<string>? spellIds, string at)
-    {
-        if (spellIds is null)
-        {
-            Error(at, "Spell IDs must be an array.");
-            return;
-        }
-
-        for (int index = 0; index < spellIds.Count; index++)
-        {
-            ResolveReference(spellIds[index], $"{at}[{index}]", DefinitionTypes.Spell);
         }
     }
 

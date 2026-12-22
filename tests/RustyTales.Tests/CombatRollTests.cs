@@ -22,19 +22,18 @@ public sealed class CombatRollTests
         modules.Write("rules/advancement.json", """{ "type": "advancement", "id": "practice", "name": "Practice", "kind": "improvement", "improvement": { "checks": [{ "skill": "str", "when": "true", "amount": "1" }] } }""");
         string checkFile = Path.Combine(root, "check.json");
         File.WriteAllText(checkFile, File.ReadAllText(checkFile).Replace("\"name\": \"Strike\"", "\"name\": \"Strike\", \"skill\": \"str\"", StringComparison.Ordinal));
+        modules.Write("rules/warrior.json", """{ "type": "class", "id": "warrior", "name": "Warrior", "levels": [ { "xp": 0, "hp": "20" } ], "actions": [ { "action": "strike" } ] }""");
         ModuleSet set = ModuleLoader.Load(root, []);
         Assert.Empty(set.Diagnostics);
         RuleSet rules = set.Rules!;
         Character character = WithDice(dice => CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Ada", "warrior", null), dice, []))!;
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition monster = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
         Definition dummy = rules.Find(DefinitionTypes.Monster, "dummy", out _)!;
 
         CombatResult result = WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant rolled = Combatant.FromMonster(rules, monster, character.Name, evaluator);
-            Combatant actor = new(character.Name, rolled.Creature, rolled.Uses) { Character = character };
+            Combatant actor = Combatant.FromCharacter(rules, character);
             return CombatRunner.Run(rules, combat,
                 [new CombatSide("Party", [actor]), new CombatSide("Enemies", [Combatant.FromMonster(rules, dummy, dummy.Name, evaluator)])], dice, maxRounds: 1);
         });

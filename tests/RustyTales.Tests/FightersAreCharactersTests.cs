@@ -1,0 +1,372 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
+
+namespace RustyTales.Tests;
+
+/// <summary>
+/// A separate-screen fight acts on the campaign's own characters (#12108): nothing is copied back when it ends,
+/// a save holds each of them once, and only what fails before it stands is undone.
+/// </summary>
+public sealed class FightersAreCharactersTests
+{
+    /// <summary>Both fail after wounding, draining and weakening their target; the bomb was already thrown by then.</summary>
+    [Theory]
+    [InlineData("Wreck", "own")]
+    [InlineData("Bomb", "own")]
+    [InlineData("Bomb", "shared")]
+    public void AnActionThatFailsBeforeItsResultLeavesEveryoneAsTheyWere(string action, string packs)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, packs);
+        StartFight(runner, "fight");
+        Use(runner, "Drain", "side-1-member-3");
+        Decision(runner);
+        string before = SaveFile.ToJson(runner.State, set);
+        List<Character> party = [.. runner.State.Party];
+
+        Assert.Throws<RuleFailure>(() => Use(runner, action, "side-1-member-3"));
+        Assert.Equal(before, SaveFile.ToJson(runner.State, set));
+        Assert.Equal(party, runner.State.Party);
+
+        // What was committed before it, the drain, still stands, and the fight goes on.
+        Assert.Equal((1, 10m), (party[2].Level, party[2].Tracks["hp"].Max));
+        Use(runner, "Arrow", "side-2-member-1");
+        Assert.Equal(1, Arrows(runner));
+    }
+
+    [Fact]
+    public void ASaveHoldsAFightersStateOnceWithTheCharacter()
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch);
+        StartFight(runner, "fight");
+        Use(runner, "Drain", "side-1-member-3");
+        Use(runner, "Arrow", "side-2-member-1");
+        Decision(runner);
+
+        JsonNode combat = JsonNode.Parse(SaveFile.ToJson(runner.State, set))!["sections"]!["combat"]!["state"]!["pending"]!;
+        JsonArray fighters = combat["continuation"]!["Combatants"]!.AsArray();
+        Assert.Equal([false, false, false, true, true], fighters.Select(fighter => fighter!["Creature"] is not null));
+        Assert.Equal(runner.State.Party.Select(member => member.Id), combat["participants"]!.AsArray().Take(3).Select(source => source!["character"]!.GetValue<string>()));
+
+        CampaignRunner reloaded = Reload(set, runner);
+        Assert.Equal(1, Arrows(reloaded));
+        Assert.Equal((1, 12m, 10m), (reloaded.State.Party[2].Level, reloaded.State.Party[2].Attributes["wit"], reloaded.State.Party[2].Tracks["hp"].Max));
+        Assert.Equal(Picture(runner), Picture(reloaded));
+    }
+
+    [Fact]
+    public void AScriptReadsAFightersCurrentHealthByItsId()
+    {
+        using TempModules scratch = new();
+        (_, CampaignRunner runner) = Start(scratch);
+        StartFight(runner, "fight");
+        Use(runner, "Slap", "side-1-member-3");
+        List<RustyTales.Kernel.Facts.PlayFact> facts = runner.Execute($"health {runner.State.Party[2].Id}", DeterministicRandom.Shared);
+        Assert.DoesNotContain(facts, fact => fact.Kind is "script_refused" or "refused");
+        Assert.Equal(Value.Of(16), runner.State.Variables["seen"]);
+    }
+
+    /// <summary>The arrow is loosed, then something due as the turn plays out fails. Trying again repeats neither the arrow nor its wound.</summary>
+    [Theory]
+    [InlineData(false, "own")]
+    [InlineData(true, "own")]
+    [InlineData(false, "shared")]
+    [InlineData(true, "shared")]
+    public void AnArrowLoosedBeforeAFailureIsSpentOnceAndWoundsOnce(bool save, string packs)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, packs);
+        StartFight(runner, "fight");
+        Use(runner, "Slap", "side-1-member-3");
+        runner.Execute("arm broken 100", DeterministicRandom.Shared);
+        Assert.Throws<RuleFailure>(() => Use(runner, "Arrow", "side-2-member-1"));
+        if (save)
+        {
+            runner = Reload(set, runner);
+        }
+
+        Assert.True(runner.Fights.WaitsForClock);
+        Assert.Equal((1, 7m), (Arrows(runner), Health(runner, "side-2-member-1")));
+
+        runner.State.Variables["divisor"] = Value.Of(1);
+        Assert.True(runner.Fights.ResumeCombat(DeterministicRandom.Shared).Accepted);
+        Assert.Equal("side-1-member-3", Decision(runner).ActorId);
+        Assert.Equal((1, 7m), (Arrows(runner), Health(runner, "side-2-member-1")));
+    }
+
+    /// <summary>A timer empties the archer's quiver while the turn before theirs plays out.</summary>
+    [Fact]
+    public void WhatATimerTakesFromAFighterIsGoneFromTheirNextTurn()
+    {
+        using TempModules scratch = new();
+        (_, CampaignRunner runner) = Start(scratch);
+        StartFight(runner, "fight");
+        runner.Execute("arm disarm 100", DeterministicRandom.Shared);
+        Use(runner, "Slap", "side-1-member-3");
+        CombatDecision decision = Decision(runner);
+        Assert.Equal("side-1-member-2", decision.ActorId);
+        Assert.Equal(0, Arrows(runner));
+        Assert.DoesNotContain(decision.Actions, action => action.Name == "Arrow");
+    }
+
+    [Theory]
+    [InlineData(false, "own")]
+    [InlineData(true, "own")]
+    [InlineData(true, "shared")]
+    public void AStolenItemLeavesItsOwnerAtOnceAndTheThiefHoldsIt(bool save, string packs)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, packs);
+        StartFight(runner, "robbery");
+        Use(runner, "Slap", "side-1-member-3");
+        Use(runner, "Slap", "side-1-member-3");
+        Use(runner, "Slap", "side-1-member-3");
+        // It reaches for each of the three heroes, and a shared pack is within every one's reach.
+        int left = packs == "shared" ? 0 : 1;
+        Assert.Equal(left, Arrows(runner));
+        if (save)
+        {
+            runner = Reload(set, runner);
+        }
+
+        Decision(runner);
+        CombatCreatureState thief = Assert.Single(runner.State.PendingCombat!.Continuation.Combatants, fighter => fighter.Creature is not null).Creature!;
+        Assert.Equal(2 - left, thief.Taken.Count(item => item.ItemId == "fc-rules:arrow"));
+        Assert.Equal(left, Arrows(runner));
+    }
+
+    /// <summary>Two members of one name are told apart in the fight, and each keeps their own wounds.</summary>
+    [Fact]
+    public void NamesakesEachKeepTheirOwnWounds()
+    {
+        using TempModules scratch = new();
+        (_, CampaignRunner runner) = Start(scratch);
+        runner.State.Party[2].Name = runner.State.Party[1].Name;
+        StartFight(runner, "fight");
+        Use(runner, "Slap", "side-1-member-3");
+        Decision(runner);
+        Assert.Equal(["ann", "bo", "bo (2)"], runner.Fights.ObserveCombat(DeterministicRandom.Shared)!.Combatants.Where(member => member.Side == 0).Select(member => member.Name));
+        Assert.Equal([20m, 20m, 16m], runner.State.Party.Select(member => member.Tracks["hp"].Current!.Value));
+        Assert.Equal("bo", runner.State.Party[2].Name);
+    }
+
+    /// <summary>A shape hides its holder's scores, not their losses: a drain lasts once the shape has gone, as does the wound.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ADrainInAnotherShapeLastsInOnesOwn(bool save)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch);
+        StartFight(runner, "fight");
+        Use(runner, "Shape", "side-1-member-3");
+        Assert.Equal((60m, 60m), (Health(runner, "side-1-member-3"), runner.State.Party[2].Tracks["hp"].Max));
+        Use(runner, "Drain", "side-1-member-3");
+        if (save)
+        {
+            runner = Reload(set, runner);
+        }
+
+        Decision(runner);
+        Assert.Equal(50, Health(runner, "side-1-member-3"));
+        Assert.Equal((1, 12m), (runner.State.Party[2].Level, runner.State.Party[2].Attributes["wit"]));
+
+        Use(runner, "Win", "side-2-member-1", "side-2-member-2");
+        Assert.Null(runner.State.PendingCombat);
+        Character cy = runner.State.Party[2];
+        Assert.Equal((1, 12m, 10m, 10m), (cy.Level, cy.Attributes["wit"], cy.Tracks["hp"].Max, cy.Tracks["hp"].Current));
+    }
+
+    [Fact]
+    public void AMonstersDrainInAnotherShapeCountsOnce()
+    {
+        using TempModules scratch = new();
+        (_, CampaignRunner runner) = Start(scratch);
+        StartFight(runner, "fight");
+        Use(runner, "Hex Shape", "side-2-member-1");
+        Use(runner, "Sap", "side-2-member-1");
+        Decision(runner);
+        CombatantState rat = runner.State.PendingCombat!.Continuation.Combatants.Single(fighter => fighter.Id == "side-2-member-1");
+        Assert.Equal(2, rat.Creature!.Level);
+        Assert.Equal(57, rat.Creature.Tracks["hp"].Max);
+        Assert.Equal(20m / 3, rat.Transform!.OriginalTrackMaximums["hp"]!.Value, 0);
+    }
+
+    /// <summary>On the map a list of operations that fails is taken back whole, up to where time moved in it.</summary>
+    [Theory]
+    [InlineData("stumble", 20, 0)]
+    [InlineData("collapse", 17, 60_000)]
+    public void OperationsThatFailOnTheMapAreTakenBackUpToWhereTimeMoved(string id, int health, long now)
+    {
+        using TempModules scratch = new();
+        (_, CampaignRunner runner) = Start(scratch);
+        Definition happening = runner.Rules.Find(DefinitionTypes.Event, $"fc-camp:{id}", out _)!;
+        Assert.Throws<RuleFailure>(() => runner.RunEvent(happening, DeterministicRandom.Shared));
+        Assert.Equal((health, now), (runner.State.Party[0].Tracks["hp"].Current!.Value, runner.State.Time.GameMs));
+    }
+
+    [Fact]
+    public void AnActionThatFailsOnTheMapWoundsNoOne()
+    {
+        using TempModules scratch = new();
+        (_, CampaignRunner runner) = Start(scratch);
+        Character ann = runner.State.Party[0];
+        Character bo = runner.State.Party[1];
+        Definition action = runner.Rules.Find(DefinitionTypes.Action, "fc-rules:dud", out _)!;
+        CampaignContext context = new(runner, new DiceRoller(DeterministicRandom.Shared, 3, "map"), []);
+        Assert.Throws<RuleFailure>(() => context.RunCombatAction(action, ann.ToLiveCreature(), ann, null, bo, null, null));
+        Assert.Equal(20, bo.Tracks["hp"].Current);
+    }
+
+    private static int Arrows(CampaignRunner runner) =>
+        runner.State.Party.SelectMany(member => member.Pack.Copies).Concat(runner.State.Inventory.Copies).Count(copy => copy.Item.Id == "arrow");
+
+    private static decimal? Health(CampaignRunner runner, string id) =>
+        runner.Fights.ObserveCombat(DeterministicRandom.Shared)!.Combatants.Single(member => member.Id == id).Tracks["hp"];
+
+    private static string Picture(CampaignRunner runner)
+    {
+        CombatObservation seen = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        return string.Join('\n', seen.Combatants.Select(member => $"{member.Id} {member.Name} {string.Join(',', member.Tracks)} {string.Join(',', member.Conditions ?? [])}"))
+            + '\n' + string.Join('\n', seen.PendingDecision!.Actions.Select(action => $"{action.Id} {action.Name} {string.Join(',', action.Targets.Select(target => target.Id))}"));
+    }
+
+    private static CombatDecision Decision(CampaignRunner runner) => runner.Fights.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
+
+    private static void StartFight(CampaignRunner runner, string id)
+    {
+        runner.RunEvent(runner.Rules.Find(DefinitionTypes.Event, $"fc-camp:{id}", out _)!, DeterministicRandom.Shared);
+        Assert.NotNull(runner.State.PendingCombat);
+    }
+
+    private static void Use(CampaignRunner runner, string action, params string[] targets)
+    {
+        CombatDecision decision = Decision(runner);
+        CampaignCombatCommandResult result = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(decision.ActorId, decision.Actions.First(choice => choice.Name == action).Id, targets),
+            DeterministicRandom.Shared);
+        Assert.True(result.Accepted, result.Reason);
+    }
+
+    private static CampaignRunner Reload(ModuleSet set, CampaignRunner runner)
+    {
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? state = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "game.json", set, problems);
+        Assert.True(state is not null && problems.Count == 0, string.Join(Environment.NewLine, problems));
+        return new CampaignRunner(set.Rules!, state!) { DefaultCombatControl = runner.DefaultCombatControl };
+    }
+
+    private const string Script = """
+        command("arm", (words) => { after(Number(words[2]), words[1]); });
+        timer("broken", () => op({ op: "run_event", event: "fc-camp:broken" }));
+        timer("disarm", () => op({ op: "run_event", event: "fc-camp:disarm" }));
+        command("health", (words) => { op({ op: "set_variable", variable: "fc-camp:seen", value: character(words[1]).vitals.tracks["hp"].current }); });
+        """;
+
+    private static (ModuleSet Set, CampaignRunner Runner) Start(TempModules scratch, string packs = "own")
+    {
+        scratch.Module("fc-art", "assets");
+        scratch.Module("fc-rules", "ruleset");
+        string campaignPath = scratch.Module("fc-camp", "campaign", requires: TempModules.Require("fc-rules", "^0.1.0") + ", " + TempModules.Require("fc-art", "^0.1.0"));
+        scratch.Manifest("fc-camp", """
+            { "format": 1, "id": "fc-camp", "kind": "campaign", "version": "0.1.0", "title": "Fighters",
+              "requires": [{ "id": "fc-rules", "version": "^0.1.0" }, { "id": "fc-art", "version": "^0.1.0" }],
+              "provenance": "Test.", "scripts": { "files": ["scripts/fighters.ts"] } }
+            """);
+        scratch.Write("fc-camp/scripts/out/fighters.js", Script);
+        scratch.Write("fc-rules/rules.json", """
+            [
+              { "type": "attribute", "id": "wit", "name": "Wit", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "Health", "min": "0", "from_levels": true },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              {
+                "type": "class", "id": "hero", "name": "Hero", "levels": [{ "xp": 0, "hp": "10" }, { "xp": 100, "hp": "10" }],
+                "actions": [{ "action": "slap" }, { "action": "drain" }, { "action": "wreck" }, { "action": "shape" }, { "action": "hex_shape" }, { "action": "sap" }, { "action": "win" }]
+              },
+              { "type": "character-creation", "id": "start", "name": "Start", "default": true, "attributes": ["wit"], "attribute_roll": "10" },
+              { "type": "condition", "id": "dazed", "name": "Dazed", "modifiers": [] },
+              { "type": "item", "id": "arrow", "name": "Arrow", "kind": "tool", "cost": 1, "currency": "gold", "weight": 1, "combat_use": { "action": { "action": "shoot" } } },
+              { "type": "item", "id": "bomb", "name": "Bomb", "kind": "tool", "cost": 1, "currency": "gold", "weight": 1, "combat_use": { "action": { "action": "dud" } } },
+              { "type": "action", "id": "slap", "name": "Slap", "cost": { "action": 1 }, "target": "ally", "always": [{ "op": "damage", "track": "hp", "amount": "4" }] },
+              { "type": "action", "id": "shoot", "name": "Shoot", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "damage", "track": "hp", "amount": "3" }] },
+              { "type": "action", "id": "win", "name": "Win", "cost": { "action": 1 }, "target": "all_enemies", "always": [{ "op": "damage", "track": "hp", "amount": "500" }] },
+              { "type": "action", "id": "drain", "name": "Drain", "cost": { "action": 1 }, "target": "ally",
+                "always": [{ "op": "alter_stat", "stat": "wit", "amount": "-2" }, { "op": "alter_level", "amount": "-1" }] },
+              { "type": "action", "id": "sap", "name": "Sap", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "alter_level", "amount": "-1" }] },
+              { "type": "action", "id": "shape", "name": "Shape", "cost": { "action": 1 }, "target": "ally", "always": [{ "op": "transform", "monster": "ogre", "rounds": "5", "tracks": "replace" }] },
+              { "type": "action", "id": "hex_shape", "name": "Hex Shape", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "transform", "monster": "ogre", "rounds": "5", "tracks": "replace" }] },
+              { "type": "action", "id": "wreck", "name": "Wreck", "cost": { "action": 1 }, "target": "ally",
+                "always": [
+                  { "op": "damage", "track": "hp", "amount": "3" }, { "op": "alter_stat", "stat": "wit", "amount": "-2" }, { "op": "apply_condition", "condition": "dazed", "rounds": "3" },
+                  { "op": "transform", "monster": "ogre", "rounds": "5", "tracks": "replace" }, { "op": "damage", "track": "hp", "amount": "1 / (self.wit - self.wit)" }
+                ] },
+              { "type": "action", "id": "dud", "name": "Dud", "cost": { "action": 1 }, "target": "ally",
+                "always": [{ "op": "damage", "track": "hp", "amount": "3" }, { "op": "damage", "track": "hp", "amount": "1 / (self.wit - self.wit)" }] },
+              { "type": "action", "id": "squeak", "name": "Squeak", "cost": { "action": 1 }, "target": "self", "always": [] },
+              { "type": "action", "id": "pinch", "name": "Pinch", "cost": { "action": 1 }, "target": "all_enemies", "always": [{ "op": "transfer_item", "item": "arrow" }] },
+              { "type": "monster", "id": "rat", "name": "Rat", "xp": 0, "class": "hero", "level": 3, "stats": { "wit": 5 }, "tracks": { "hp": "10" }, "actions": [{ "action": "squeak" }] },
+              { "type": "monster", "id": "magpie", "name": "Magpie", "xp": 0, "stats": { "wit": 5 }, "tracks": { "hp": "10" }, "actions": [{ "action": "pinch" }] },
+              { "type": "monster", "id": "ogre", "name": "Ogre", "xp": 0, "stats": { "wit": 3 }, "tracks": { "hp": "60" }, "actions": [{ "action": "slap" }, { "action": "win" }] },
+              {
+                "type": "combat", "id": "fight", "name": "Fight", "round_seconds": 6, "track": "hp", "defeated": "self.hp <= 0",
+                "initiative": "self.wit", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
+                "budget": [{ "id": "action", "per_turn": 1 }]
+              }
+            ]
+            """);
+        static string Hero(string id, int wit, string pack) => $$"""
+            {
+              "type": "npc", "id": "{{id}}",
+              "character": {
+                "name": "{{id}}", "creation": "fc-rules:start", "race": "fc-rules:human", "levels": [{ "class": "fc-rules:hero", "gain": 10 }, { "class": "fc-rules:hero", "gain": 10 }],
+                "experience": 100, "attributes": { "wit": {{wit}} }, "tracks": { "hp": { "current": 20, "max": 20 } },
+                "balances": { "gold": 0 }, "equipment": [], "pack": [{{pack}}], "spells": [], "conditions": []
+              }
+            }
+            """;
+        scratch.Write("fc-camp/camp.json", $$"""
+            [
+              {{Hero("ann", 18, "")}}, {{Hero("bo", 16, "\"fc-rules:arrow\", \"fc-rules:arrow\", \"fc-rules:bomb\"")}}, {{Hero("cy", 14, "")}},
+              {
+                "type": "campaign", "id": "camp", "name": "Fighters", "clock": { "mode": "stepped", "step_ms": 100 }, "inventory": { "shared": {{(packs == "shared" ? "true" : "false")}} },
+                "start": { "area": "room", "entry": "start" }, "party": { "min": 1, "max": 3 }, "starting_party": ["ann", "bo", "cy"]
+              },
+              { "type": "variable", "id": "divisor", "value_type": "number", "initial": "0" },
+              { "type": "variable", "id": "seen", "value_type": "number", "initial": "0" },
+              { "type": "encounter", "id": "rats", "name": "Rats", "monsters": [{ "monster": "fc-rules:rat", "count": 2 }] },
+              { "type": "encounter", "id": "thief", "name": "Thief", "monsters": [{ "monster": "fc-rules:magpie", "count": 1 }] },
+              { "type": "event", "id": "fight", "kind": "combat", "encounter": "rats", "combat": "fc-rules:fight" },
+              { "type": "event", "id": "robbery", "kind": "combat", "encounter": "thief", "combat": "fc-rules:fight" },
+              { "type": "event", "id": "broken", "kind": "effect", "member": 1, "operations": [{ "op": "damage", "track": "fc-rules:hp", "amount": "1 / campaign.var.divisor" }] },
+              { "type": "event", "id": "stumble", "kind": "effect", "member": 1, "operations": [
+                { "op": "damage", "track": "fc-rules:hp", "amount": "3" }, { "op": "damage", "track": "fc-rules:hp", "amount": "1 / campaign.var.divisor" }] },
+              { "type": "event", "id": "collapse", "kind": "effect", "member": 1, "operations": [
+                { "op": "damage", "track": "fc-rules:hp", "amount": "3" }, { "op": "advance_time", "minutes": "1" },
+                { "op": "damage", "track": "fc-rules:hp", "amount": "2" }, { "op": "damage", "track": "fc-rules:hp", "amount": "1 / campaign.var.divisor" }] },
+              { "type": "event", "id": "disarm", "kind": "effect", "member": 2, "operations": [{ "op": "take_item", "item": "fc-rules:arrow" }, { "op": "take_item", "item": "fc-rules:arrow" }] },
+              {
+                "type": "area", "id": "room", "name": "Room", "clock": { "mode": "stepped" },
+                "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              }
+            ]
+            """);
+        ModuleSet set = ModuleLoader.Load(campaignPath, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics));
+        Definition campaign = set.Rules!.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(set.Rules, CampaignRunner.NewState(set.Rules, campaign, CampaignRunner.StartingParty(set.Rules, campaign)!, seed: 3)) { DefaultCombatControl = CombatControlMode.Manual };
+        runner.Begin(DeterministicRandom.Shared);
+        return (set, runner);
+    }
+}

@@ -1663,7 +1663,7 @@ public sealed class Puzzles(CampaignRunner runner)
         CompiledExpression expr = Rules.Expression(area, $"{path}.damage");
         foreach (Character member in State.Party.Where(member => !DefeatedRule.Holds(Rules, member)))
         {
-            Creature creature = Combatant.FromCharacter(Rules, member, live: true).Creature;
+            Creature creature = member.ToLiveCreature(member.Name);
             Scope scope = runner.Operations.Scope(creature, null, area: area);
             decimal raw = Math.Max(0, evaluator.Evaluate(expr, scope).Number);
             decimal adjusted = evaluator.AdjustDamage(creature, null, damageType, raw);
@@ -1673,7 +1673,6 @@ public sealed class Puzzles(CampaignRunner runner)
             }
 
             decimal applied = TrackOperations.Damage(evaluator, creature, track, adjusted);
-            SceneOperations.Sync(member, creature);
             facts.Add(new TextFact($"{member.Name} takes {applied} {damageType} fall damage ({member.Tracks[track.Id].Current} {track.Name} left)."));
         }
 

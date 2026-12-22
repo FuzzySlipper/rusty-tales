@@ -1264,17 +1264,17 @@ public sealed class VariableSpellPowerAndPoolsTests
         List<ModuleDiagnostic> midPoolProblems = [];
         CampaignState? midPoolReloaded = SaveFile.Read(Encoding.UTF8.GetBytes(midPoolSave), "r9103-pool.json", set, midPoolProblems);
         Assert.True(midPoolReloaded is not null, string.Join(Environment.NewLine, midPoolProblems));
-        Assert.Equal(11m, midPoolReloaded!.PendingCombat!.Continuation.Combatants.Single(c => c.Id == obsA.ActiveActorId).Pools!["fire"].Current);
+        Assert.Equal(11m, midPoolReloaded!.Party[0].Pools["fire"].Current);
 
         // R12003-16: Fresh runner after load -> run boost-ada-pool FIRST (no prior ObserveCombat) -> 11 + 3 = 14, survives immediate re-save!
         CampaignRunner freshAfterLoad = new(rules, midPoolReloaded);
         freshAfterLoad.Execute("boost-ada-pool", DeterministicRandom.Shared);
-        Assert.Equal(14m, freshAfterLoad.State.PendingCombat!.Continuation.Combatants.Single(c => c.Id == obsA.ActiveActorId).Pools!["fire"].Current);
+        Assert.Equal(14m, freshAfterLoad.State.Party[0].Pools["fire"].Current);
         string reSaved = SaveFile.ToJson(freshAfterLoad.State, set);
         List<ModuleDiagnostic> reSaveProblems = [];
         CampaignState? reSavedState = SaveFile.Read(Encoding.UTF8.GetBytes(reSaved), "r9105-pool.json", set, reSaveProblems);
         Assert.True(reSavedState is not null, string.Join(Environment.NewLine, reSaveProblems));
-        Assert.Equal(14m, reSavedState!.PendingCombat!.Continuation.Combatants.Single(c => c.Id == obsA.ActiveActorId).Pools!["fire"].Current);
+        Assert.Equal(14m, reSavedState!.Party[0].Pools["fire"].Current);
 
         // R12003-15: Power-scaled pure-movement spell (`blink_spell`, distance = spell.power, max 3):
         // 1) FreeMoves exposes 3-cell destinations.
@@ -1292,7 +1292,7 @@ public sealed class VariableSpellPowerAndPoolsTests
         Assert.True(blinkOkAtP3.Accepted, blinkOkAtP3.Reason ?? "blink power 3 refused");
         Assert.Equal(threeCellMove.Destination, blinkOkAtP3.Observation.Combatants.Single(c => c.Id == obsA.ActiveActorId).Position);
         // Pool was 11 -> spent 3 fire -> 8 fire left!
-        Assert.Equal(8m, runner.State.PendingCombat!.Continuation.Combatants.Single(c => c.Id == obsA.ActiveActorId).Pools!["fire"].Current);
+        Assert.Equal(8m, runner.State.Party[0].Pools["fire"].Current);
 
         // Advance past Ben's turn back to Ada for R12003-11 & R12003-4:
         obsA = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;

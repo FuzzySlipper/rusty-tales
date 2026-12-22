@@ -1143,13 +1143,8 @@ internal static class RpgScriptReads
                 }
 
                 Dictionary<string, Value> itemChargesMap = new(StringComparer.Ordinal);
-                foreach (CombatItemCopy itemCopy in member.Items)
+                foreach (CombatItem itemCopy in member.Items)
                 {
-                    if (itemCopy.Consumed)
-                    {
-                        continue;
-                    }
-
                     int ch = itemCopy.Copy.Charges ?? itemCopy.Copy.Count;
                     if (!itemChargesMap.TryGetValue(itemCopy.Item.QualifiedId, out Value existing) || ch > existing.Number)
                     {

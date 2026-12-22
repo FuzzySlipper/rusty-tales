@@ -353,7 +353,7 @@ public sealed class LiveCampaignCombatTests
     }
 
     [Theory]
-    [InlineData("party-index", "$.sections.combat.state.pending.participants", "party_index")]
+    [InlineData("character", "$.sections.combat.state.pending.participants", "not in the save")]
     [InlineData("menu-too", "$.sections.combat.state.pending", "only one interactive event")]
     public void MalformedCampaignSaveRejectsAFightThatDisagreesWithTheRestOfTheSave(string mutation, string expectedPath, string expectedMessage)
     {
@@ -375,12 +375,12 @@ public sealed class LiveCampaignCombatTests
             List<ModuleDiagnostic> sound = [];
             Assert.NotNull(SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), "sound-save.json", set, sound));
             Assert.Empty(sound);
-            if (mutation == "party-index")
+            if (mutation == "character")
             {
                 JsonObject partySource = save["sections"]!["combat"]!["state"]!["pending"]!["participants"]!.AsArray()
                     .Select(node => node!.AsObject())
                     .First(node => node["side"]!.GetValue<int>() == 0);
-                partySource["party_index"] = party.Count;
+                partySource["character"] = "nobody";
             }
             else
             {
@@ -977,7 +977,7 @@ public sealed class LiveCampaignCombatTests
 
             CampaignCombatCommandResult changed = runner.Fights.SetCombatController(preferenceActor.Id, CombatControlMode.Automatic, new EngineRandom(engine.Random));
             Assert.True(changed.Accepted, changed.Reason);
-            int partyIndex = state.PendingCombat!.Participants.Single(participant => participant.Id == preferenceActor.Id).PartyIndex!.Value;
+            int partyIndex = state.PendingCombat!.Participants.Single(participant => participant.Id == preferenceActor.Id).PartyIndex(state)!.Value;
             Assert.Equal(CombatControlMode.Automatic, state.Party[partyIndex].CombatControlPreference);
 
             string json = SaveFile.ToJson(state, set);

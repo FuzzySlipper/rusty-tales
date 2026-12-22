@@ -262,7 +262,7 @@ public sealed partial class CampaignRunner
         if (defenderChar is not null)
         {
             bool wasDown = DefeatedRule.Holds(_rules, defenderChar);
-            Creature defenderCreature = defenderChar.ToCreature();
+            Creature defenderCreature = defenderChar.ToLiveCreature();
             decimal hpBefore = new Evaluator(_rules, null).TrackCurrent(defenderCreature, primaryTrack);
             int defenderMember = _state.Party.IndexOf(defenderChar) + 1;
             Operations.ApplyCombatAction(combatAction, attacker, attackerChar, attackerMember, weapon, defenderCreature, defenderChar, defenderMember, dice, facts);
@@ -270,7 +270,7 @@ public sealed partial class CampaignRunner
             {
                 Domains.Systemic.SystemicDomain.SyncDurableClockIndex(_state, attacker.Durable);
             }
-            decimal hpAfter = new Evaluator(_rules, null).TrackCurrent(defenderChar.ToCreature(), primaryTrack);
+            decimal hpAfter = new Evaluator(_rules, null).TrackCurrent(defenderCreature, primaryTrack);
             bool down = _state.Party.Contains(defenderChar) && !wasDown && DefeatedRule.Holds(_rules, defenderChar);
             return (down, Math.Max(0m, hpBefore - hpAfter));
         }

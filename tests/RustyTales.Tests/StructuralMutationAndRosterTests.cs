@@ -593,7 +593,7 @@ public sealed class StructuralMutationAndRosterTests
                 activeRunner.Fights.SubmitCombat(new CombatCommand.UseAction(decision.ActorId, strike.Id, [target.Id]), DeterministicRandom.Shared);
             }
 
-            if (!savedMidCombat && activeState.PendingCombat is not null && activeState.PendingCombat.Continuation.Combatants.Any(c => c.PendingLevelDelta < 0))
+            if (!savedMidCombat && activeState.PendingCombat is not null && activeState.Party[0].Level < 3)
             {
                 string saveJson = SaveFile.ToJson(activeState, set);
                 activeState = ReadSave(saveJson, set);
@@ -1560,9 +1560,9 @@ public sealed class StructuralMutationAndRosterTests
             CombatObservation? obsA = stateA.PendingCombat is not null ? runnerA.Fights.ObserveCombat(DeterministicRandom.Shared) : null;
             CombatObservation? obsB = stateB.PendingCombat is not null ? runnerB.Fights.ObserveCombat(DeterministicRandom.Shared) : null;
 
-            if (!reloadedOnce && stateB.PendingCombat is not null && stateB.PendingCombat.Continuation.Combatants.Any(c => c.PendingLevelDelta < 0))
+            if (!reloadedOnce && stateB.PendingCombat is not null && stateB.Party[0].Level < 3)
             {
-                decimal preReloadMaxHp = stateB.PendingCombat.Continuation.Combatants.Single(c => c.Name == "Alden").TrackMaximums["hit_points"];
+                decimal? preReloadMaxHp = stateB.Party[0].Tracks["hit_points"].Max;
 
                 // Save and reload B mid-combat right after level drain.
                 string json = SaveFile.ToJson(stateB, set);
@@ -1571,7 +1571,7 @@ public sealed class StructuralMutationAndRosterTests
                 obsB = runnerB.Fights.ObserveCombat(DeterministicRandom.Shared);
 
                 // Re-capturing after reload must NOT have applied HP max loss a second time.
-                decimal postReloadMaxHp = stateB.PendingCombat!.Continuation.Combatants.Single(c => c.Name == "Alden").TrackMaximums["hit_points"];
+                decimal? postReloadMaxHp = stateB.Party[0].Tracks["hit_points"].Max;
                 Assert.Equal(preReloadMaxHp, postReloadMaxHp);
                 reloadedOnce = true;
             }

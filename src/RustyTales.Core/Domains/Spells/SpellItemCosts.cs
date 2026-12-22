@@ -119,7 +119,7 @@ public static class SpellItemCosts
         List<string> missing = [];
         foreach ((Definition item, int needed) in required)
         {
-            int have = AvailableCombatCopies(caster, sideMembers, item).Count;
+            int have = AvailableCombatItems(caster, sideMembers, item).Count;
             if (have < needed)
             {
                 missing.Add($"{needed}x {item.Name} (has {have})");
@@ -136,30 +136,11 @@ public static class SpellItemCosts
         return true;
     }
 
-    /// <summary>Marks required unequipped combat item copies as consumed, returning each consumed copy and its owning combatant.</summary>
-    public static List<(Combatant Owner, CombatItemCopy Copy)> SpendCombat(RuleSet rules, Combatant caster, IReadOnlyList<Combatant> sideMembers, Definition spell)
-    {
-        IReadOnlyList<(Definition Item, int Count)> required = RequirementsOf(rules, spell);
-        if (required.Count == 0)
-        {
-            return [];
-        }
-
-        List<(Combatant Owner, CombatItemCopy Copy)> consumed = [];
-        foreach ((Definition item, int needed) in required)
-        {
-            List<(Combatant Owner, CombatItemCopy Copy)> pool = AvailableCombatCopies(caster, sideMembers, item);
-            int take = Math.Min(needed, pool.Count);
-            for (int i = 0; i < take; i++)
-            {
-                (Combatant owner, CombatItemCopy copy) = pool[i];
-                copy.Consumed = true;
-                consumed.Add((owner, copy));
-            }
-        }
-
-        return consumed;
-    }
+    /// <summary>The unequipped items casting <paramref name="spell"/> uses up, each with the fighter who carries it.</summary>
+    public static List<(Combatant Owner, CombatItem Item)> CombatItemsFor(RuleSet rules, Combatant caster, IReadOnlyList<Combatant> sideMembers, Definition spell) =>
+        RequirementsOf(rules, spell)
+            .SelectMany(required => AvailableCombatItems(caster, sideMembers, required.Item).Take(required.Count))
+            .ToList();
 
     private static int CountAvailable(CampaignState state, Character caster, Definition item)
     {
@@ -191,47 +172,16 @@ public static class SpellItemCosts
         return remaining;
     }
 
-    private static List<(Combatant Owner, CombatItemCopy Copy)> AvailableCombatCopies(
+    private static List<(Combatant Owner, CombatItem Item)> AvailableCombatItems(
         Combatant caster,
         IReadOnlyList<Combatant> sideMembers,
         Definition item)
     {
-        List<(Combatant Owner, CombatItemCopy Copy)> found = [];
-        HashSet<CombatItemCopy> seen = new(ReferenceEqualityComparer.Instance);
-
-        void Collect(Combatant owner, bool sharedOnly)
-        {
-            foreach (CombatItemCopy copy in owner.Items)
-            {
-                if (copy.Consumed || copy.IsEquipped || copy.Item != item)
-                {
-                    continue;
-                }
-
-                if (copy.IsSharedPack != sharedOnly)
-                {
-                    continue;
-                }
-
-                if (seen.Add(copy))
-                {
-                    found.Add((owner, copy));
-                }
-            }
-        }
-
-        // Prefer caster's own pack, then shared party pack, then allies' packs.
-        Collect(caster, sharedOnly: false);
-        Collect(caster, sharedOnly: true);
-        foreach (Combatant ally in sideMembers)
-        {
-            if (!ReferenceEquals(ally, caster))
-            {
-                Collect(ally, sharedOnly: false);
-                Collect(ally, sharedOnly: true);
-            }
-        }
-
-        return found;
+        // The caster's own pack first, then the party's shared pack, then the allies' packs.
+        return new[] { caster }.Concat(sideMembers.Where(ally => ally != caster))
+            .SelectMany(owner => owner.Items.OrderBy(held => held.IsSharedPack).Select(held => (Owner: owner, Item: held)))
+            .Where(held => !held.Item.IsEquipped && held.Item.Item == item)
+            .DistinctBy(held => held.Item.Copy.Identity)
+            .ToList();
     }
 }

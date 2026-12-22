@@ -326,7 +326,7 @@ public sealed class Spells(CampaignRunner runner)
             }
         }
 
-        Creature casterCreature = caster.ToCreature();
+        Creature casterCreature = caster.ToLiveCreature();
         Evaluator evaluator = new(Rules, dice);
         List<(Definition Track, decimal Amount, decimal Left)> spent = [];
         if (!ignoreCosts)
@@ -386,11 +386,6 @@ public sealed class Spells(CampaignRunner runner)
             }
 
             SpellPower.SpendPools(casterCreature, poolCosts);
-            if (spent.Count > 0 || poolCosts.Count > 0)
-            {
-                SceneOperations.Sync(caster, casterCreature);
-            }
-
             if (needsPreparing)
             {
                 preparedLeft.Remove(spell);

@@ -143,8 +143,12 @@ public static class Encounters
         List<CombatSide> result = [];
         foreach (CombatSide side in sides)
         {
-            List<Combatant> members = side.Members.Select(member => member.Renamed(Unique(member.Name, names))).ToList();
-            result.Add(new CombatSide(Unique(side.Name, sideNames), members));
+            foreach (Combatant member in side.Members)
+            {
+                member.Rename(Unique(member.Name, names));
+            }
+
+            result.Add(new CombatSide(Unique(side.Name, sideNames), side.Members));
         }
 
         return result;

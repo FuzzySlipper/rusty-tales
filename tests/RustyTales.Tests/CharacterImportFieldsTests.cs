@@ -156,7 +156,7 @@ public sealed class CharacterImportFieldsTests
         using TempModules scratch = new();
         ModuleSet set = Load(scratch);
         Character mira = Import(set, Given(set)).Character!;
-        Assert.True(CharacterMutations.ApplyAlterStat(set.Rules!, mira, "age", 1, out _));
+        Assert.True(CharacterMutations.ApplyAlterStat(set.Rules!, mira, "age", 1, out _, out _));
         List<ModuleDiagnostic> problems = [];
         using JsonDocument saved = JsonDocument.Parse(CharacterFile.ToJson(mira));
         Character? loaded = CharacterFile.Read(saved.RootElement, "save.json", "$", set, problems, asPlayed: true);
@@ -171,7 +171,7 @@ public sealed class CharacterImportFieldsTests
         dwarf["format"] = CharacterFile.CurrentFormat;
         dwarf["modules"] = Given(set)["modules"]!.DeepClone();
         Character dagna = Import(set, dwarf).Character!;
-        Assert.True(CharacterMutations.ApplyAlterStat(set.Rules!, dagna, "con", -1, out _));
+        Assert.True(CharacterMutations.ApplyAlterStat(set.Rules!, dagna, "con", -1, out _, out _));
         List<string> log = [];
         (List<Character> party, _) = CharacterRoster.LoadStartingPartyAndReserves(
             set, Campaign(set), [CharacterRoster.CreateEntry(set, mira) with { Active = true }, CharacterRoster.CreateEntry(set, dagna) with { Active = true }], problems, log)!.Value;

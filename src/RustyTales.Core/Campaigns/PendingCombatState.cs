@@ -1,3 +1,4 @@
+using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Grids;
@@ -31,6 +32,9 @@ public sealed class PendingCombatState
 
     /// <summary>Whether the terminal result has already been applied to campaign state.</summary>
     public bool Finalized { get; set; }
+
+    /// <summary>The characters who fought, as the fight left them: what a finished fight shows while they go on.</summary>
+    internal IReadOnlyList<Character> Ended { get; set; } = [];
 }
 
 /// <summary>The source identity for one saved combatant.</summary>
@@ -39,7 +43,12 @@ public sealed record PendingCombatantSource(
     int Side,
     string Name,
     string? MonsterId,
-    int? PartyIndex);
+    string? CharacterId)
+{
+    /// <summary>Its place in the party, or null when it is no member.</summary>
+    public int? PartyIndex(CampaignState state) =>
+        CharacterId is string id && state.Party.FindIndex(member => member.Id == id) is int index and >= 0 ? index : null;
+}
 
 /// <summary>Primitive form of a FightMember retained across a suspended event.</summary>
 public sealed record PendingFightMember(

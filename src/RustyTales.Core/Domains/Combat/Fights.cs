@@ -24,7 +24,7 @@ namespace RustyTales.Core.Domains;
 /// only as each turn's result plays out; the party fights as the characters
 /// themselves, so what the world does to them meanwhile reaches the fight.
 /// </summary>
-public sealed class Fights(CampaignRunner runner) : IFightClock
+public sealed class Fights(CampaignRunner runner) : IFightWorld
 {
     private CombatRunner? _combat;
     private DiceRoller? _combatDice;
@@ -185,6 +185,11 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
         EnsureCombat(random);
         List<PlayFact> outerFacts = _facts;
         bool wasRunning = _running;
+        if (!wasRunning)
+        {
+            RememberParty();
+        }
+
         _facts = facts;
         _running = true;
         try
@@ -212,18 +217,19 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
         _combatDice = null;
         if (State.PendingCombat is not null)
         {
+            TakeBackUncommitted();
             EnsureCombat(random);
         }
     }
 
-    long IFightClock.NowMs => Systemic.StimulusEngine.CurrentGameMs(runner);
+    long IFightWorld.NowMs => Systemic.StimulusEngine.CurrentGameMs(runner);
 
     /// <summary>The campaign ends a character's conditions wherever they are; a monster is in no other place than this fight.</summary>
-    bool IFightClock.KeepsConditionsOf(Combatant member) => member.Character is not null;
+    bool IFightWorld.KeepsConditionsOf(Combatant member) => member.Character is not null;
 
-    void IFightClock.Commit() => SyncPendingCombat(State.PendingCombat!);
+    void IFightWorld.Commit() => SyncPendingCombat(State.PendingCombat!);
 
-    bool IFightClock.Play(CombatRunner fight)
+    bool IFightWorld.Play(CombatRunner fight)
     {
         if (runner.ClockIsMoving)
         {
@@ -239,7 +245,6 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
             }
         }
 
-        List<(Character Holder, CombatItemCopy Item, ItemCopy Before)> carried = Carried(fight).ToList();
         Playing = true;
         try
         {
@@ -256,42 +261,12 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
             Playing = false;
         }
 
-        foreach ((Character holder, CombatItemCopy item, ItemCopy before) in carried)
-        {
-            // The fight has its own copies of what the party carries: give them what time did to the originals.
-            if (CarriedCopy(holder, item) is ItemCopy now && !ReferenceEquals(now, before))
-            {
-                item.Copy = now.Item == item.Item ? item.Copy.WithConditions(now.Conditions) : now;
-            }
-        }
-
+        // A timer may have changed a fighter's scores or gear.
+        fight.RefreshFighters();
         return !State.Ended && !runner.TimeStopped;
     }
 
-    private IEnumerable<(Character Holder, CombatItemCopy Item, ItemCopy Before)> Carried(CombatRunner fight) =>
-        from member in fight.Sides[0].Members
-        where member.Character is not null
-        from item in member.Items
-        where !item.Consumed
-        let copy = CarriedCopy(member.Character!, item)
-        where copy is not null
-        select (member.Character!, item, copy);
-
-    /// <summary>The campaign's own copy of an item in the fight, or null for one taken during it.</summary>
-    private ItemCopy? CarriedCopy(Character holder, CombatItemCopy item)
-    {
-        if (item.SlotIndex < 0)
-        {
-            return null;
-        }
-
-        if (item.IsEquipped)
-        {
-            return item.SlotIndex < holder.Equipment.Count ? holder.Equipment.CopyAt(item.SlotIndex) : null;
-        }
-
-        return (item.IsSharedPack ? State.Inventory : holder.Pack).CopyAt(item.SlotIndex);
-    }
+    void IFightWorld.Stow(ItemCopy item, Character taker) => runner.Packs.Stow(State, item, taker);
 
     /// <summary>When a condition on a creature only the fight has is due to end, on the calendar.</summary>
     internal ClockDeadline? NextConditionEnd() =>
@@ -327,7 +302,9 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
 
     private void DropFight()
     {
+        _combat?.RevertPartyTemporaryEffectsOnCombatEnd();
         State.PendingCombat = null;
+        _committed = null;
         _combat = null;
         _combatDice = null;
     }
@@ -365,7 +342,7 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
         _combat.CollectBehaviorTraces = runner.CollectCombatBehaviorTraces;
         _combat.Domains = State.Domains;
         _combat.HookContext = hookFacts => new CampaignContext(runner, _combatDice, hookFacts);
-        _combat.Clock = this;
+        _combat.World = this;
     }
 
     /// <summary>
@@ -417,15 +394,17 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
 
     private (List<CombatSide> Sides, List<Combatant> Members) RestoreSides(PendingCombatState pending)
     {
-        List<CombatItemCopy>? sharedItems = runner.Packs.Shared ? Combatant.SharedPackItems(State.Inventory) : null;
+        Pack? sharedPack = runner.Packs.Shared ? State.Inventory : null;
         List<Combatant> party = [];
         List<Combatant> monsters = [];
         foreach (PendingCombatantSource source in pending.Participants)
         {
             Combatant member;
-            if (source.PartyIndex is int partyIndex)
+            if (source.CharacterId is string characterId)
             {
-                member = Combatant.FromCharacter(Rules, State.Party[partyIndex], sharedItems, live: true);
+                Character character = State.Characters.AllCharacters.Find(characterId)
+                    ?? throw new RuleFailure(new ModuleDiagnostic("save.combat", $"Combatant '{source.Id}' is character '{characterId}', who is not in this campaign.", pending.Encounter.Module, pending.Encounter.File, "$.participants"));
+                member = Combatant.FromCharacter(Rules, character, sharedPack);
             }
             else if (source.MonsterId is string monsterId)
             {
@@ -440,7 +419,7 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
 
             if (member.Name != source.Name)
             {
-                member = member.Renamed(source.Name);
+                member.Rename(source.Name);
             }
 
             member.Id = source.Id;
@@ -504,8 +483,8 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
             held.NextTurnMs = null;
         }
 
-        List<CombatItemCopy>? sharedItems = runner.Packs.Shared ? Combatant.SharedPackItems(State.Inventory) : null;
-        List<Combatant> party = State.Party.Select(character => Combatant.FromCharacter(Rules, character, sharedItems, live: true)).ToList();
+        Pack? sharedPack = runner.Packs.Shared ? State.Inventory : null;
+        List<Combatant> party = State.Party.Select(character => Combatant.FromCharacter(Rules, character, sharedPack)).ToList();
         if (CombatRunner.BoardWidth(combat) is not null)
         {
             // A fight on boards stands the party on its formation's board, where it has one: each
@@ -547,7 +526,7 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
         _combat.CollectBehaviorTraces = runner.CollectCombatBehaviorTraces;
         _combat.Domains = State.Domains;
         _combat.HookContext = hookFacts => new CampaignContext(runner, _combatDice, hookFacts);
-        _combat.Clock = this;
+        _combat.World = this;
         ApplyDefaultControllers(_combat);
         PendingCombatState pending = new()
         {
@@ -560,6 +539,7 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
         pending.Participants.AddRange(Sources(_combat.Sides));
         pending.Members.AddRange(Members(combat, _combat.Sides).Select(ToPendingMember));
         State.PendingCombat = pending;
+        RememberParty();
 
         List<PlayFact> outerFacts = _facts;
         bool wasRunning = _running;
@@ -594,12 +574,14 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
     {
         if (_combat is not null && State.PendingCombat is PendingCombatState pending)
         {
+            _combat.RefreshSheets();
             SyncPendingCombat(pending);
         }
     }
 
     private void SyncPendingCombat(PendingCombatState pending)
     {
+        RememberParty();
         pending.Continuation = _combat!.Capture();
         if (pending.Participants.Count != pending.Continuation.Combatants.Count)
         {
@@ -652,15 +634,12 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
         {
             foreach (Combatant member in sides[side].Members)
             {
-                int? partyIndex = member.Character is Character character
-                    ? State.Party.FindIndex(candidate => ReferenceEquals(candidate, character))
-                    : null;
                 sources.Add(new PendingCombatantSource(
                     member.Id,
                     side,
                     member.Name,
-                    member.Creature.Monster?.QualifiedId,
-                    side == 0 && partyIndex is >= 0 ? partyIndex : null));
+                    member.Character is null ? member.Creature.Monster?.QualifiedId : null,
+                    member.Character?.Id));
             }
         }
 
@@ -689,7 +668,7 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
         }
 
         CombatResult result = _combat.Result();
-        SyncParty(result.Sides[0], pending, facts);
+        EndFightConditions(result.Sides[0], facts);
         bool drawFlees = result.Winner is null && pending.Event?.Json.TryGetProperty("flee_on_draw", out JsonElement draw) == true && draw.GetBoolean();
         FightOutcome outcome = result.FledSide is not null || drawFlees
             ? FightOutcome.Fled
@@ -702,6 +681,7 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
         List<FightMember> members = pending.Members
             .Select((member, index) => ToFightMember(member, index < pending.Participants.Count ? pending.Participants[index].Id : null))
             .ToList();
+        pending.Ended = result.Sides.SelectMany(side => side.Members).Select(member => member.Character?.Copy()).OfType<Character>().ToList();
         facts.Add(new FightFact(pending.Encounter.Name, result.Track, members, result.Facts, outcome, result.FledSide, _combat.Observe(), pending));
         runner.Actors.OnRoamingCombatCompleted(outcome, dice, facts);
 
@@ -903,92 +883,47 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
         return next;
     }
 
-    private void SyncParty(CombatSide partySide, PendingCombatState pending, List<PlayFact> facts)
+    /// <summary>Ends the conditions its fighters bring out of a fight that last only as long as one (<c>"outside_combat": "end"</c>).</summary>
+    private void EndFightConditions(CombatSide partySide, List<PlayFact> facts)
     {
-        HashSet<string> syncedShared = new(StringComparer.Ordinal);
-        List<(ItemCopy Copy, Character Taker)> taken = [];
-        foreach (PendingCombatantSource source in pending.Participants.Where(source => source.Side == 0 && source.PartyIndex is int))
+        foreach (Character character in partySide.Members.Select(member => member.Character).OfType<Character>())
         {
-            Character character = State.Party[source.PartyIndex!.Value];
-            Combatant member = partySide.Members.Single(member => member.Id == source.Id);
-
-            // The fight already worked out what the drain does to the tracks; the sheet catches up without doing it again.
-            DurableCombatantState asFought = character.Durable.Copy();
-            if (member.PendingLevelDelta < 0)
-            {
-                CharacterMutations.ApplyAlterLevel(Rules, character, member.PendingLevelDelta, out _);
-            }
-
-            foreach ((string stat, decimal delta) in member.PendingStatDeltas)
-            {
-                if (delta != 0 && !(Rules.TryTrack(stat, out _, out bool isMax) && isMax))
-                {
-                    CharacterMutations.ApplyAlterStat(Rules, character, stat, delta, out _);
-                }
-            }
-
-            asFought.CopyInto(character.Durable);
             foreach (Definition condition in character.Conditions.Where(condition => Conditions.ActiveCondition.OutsideCombat(condition) == "end").ToList())
             {
                 character.ActiveConditions.Remove(condition);
-                facts.Add(new SceneConditionFact(source.PartyIndex.Value + 1, character.Name, condition.Name, false));
-            }
-
-            character.Prepared = member.Preparing.Count == 0 ? character.Prepared : member.Prepared.ToList();
-
-            foreach (CombatItemCopy copy in member.Items.Where(item => item.IsEquipped).OrderByDescending(item => item.SlotIndex))
-            {
-                if (copy.SlotIndex < 0 || copy.SlotIndex >= character.Equipment.Count)
-                {
-                    continue;
-                }
-
-                if (copy.Consumed)
-                {
-                    character.Equipment.RemoveAt(copy.SlotIndex);
-                }
-                else
-                {
-                    character.Equipment.SetCopy(copy.SlotIndex, copy.ToItemCopy());
-                }
-            }
-
-            foreach (CombatItemCopy copy in member.Items.Where(item => item.SlotIndex >= 0 && !item.IsEquipped && !item.IsSharedPack))
-            {
-                if (copy.Consumed)
-                {
-                    character.Pack.RemoveAt(copy.SlotIndex);
-                }
-                else
-                {
-                    character.Pack.Put(copy.SlotIndex, copy.ToItemCopy());
-                }
-            }
-
-            taken.AddRange(member.Items.Where(item => item.SlotIndex < 0 && !item.Consumed).Select(item => (item.ToItemCopy(), character)));
-            foreach (CombatItemCopy copy in member.Items.Where(item => item.SlotIndex >= 0 && item.IsSharedPack))
-            {
-                if (!syncedShared.Add(copy.Key))
-                {
-                    continue;
-                }
-
-                if (copy.Consumed)
-                {
-                    State.Inventory.RemoveAt(copy.SlotIndex);
-                }
-                else
-                {
-                    State.Inventory.Put(copy.SlotIndex, copy.ToItemCopy());
-                }
+                facts.Add(new SceneConditionFact(State.Party.IndexOf(character) + 1, character.Name, condition.Name, false));
             }
         }
+    }
 
-        // What a member took in the fight has no place yet: stow it once the used and taken copies have left theirs.
-        foreach ((ItemCopy copy, Character taker) in taken)
+    /// <summary>
+    /// What the party had when the fight was last committed. The fight acts on the characters themselves, so
+    /// this is what they go back to when what follows fails before it stands.
+    /// </summary>
+    private (List<(Character Live, Character Saved)> Characters, Pack Shared)? _committed;
+
+    private void RememberParty()
+    {
+        IEnumerable<Character> fighters = _combat!.Sides.SelectMany(side => side.Members).Select(member => member.Character).OfType<Character>();
+        Pack shared = new();
+        shared.Replace(State.Inventory);
+        _committed = (State.Party.Union(fighters).Select(character => (character, character.Copy())).ToList(), shared);
+    }
+
+    private void TakeBackUncommitted()
+    {
+        if (_committed is not var (characters, shared))
         {
-            runner.Packs.Stow(State, copy, taker);
+            return;
         }
+
+        foreach ((Character live, Character saved) in characters)
+        {
+            saved.CopyInto(live);
+            Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, live);
+        }
+
+        State.Inventory.Replace(shared);
     }
 
     private FightMember ToFightMember(PendingFightMember member, string? id)

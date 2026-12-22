@@ -1297,7 +1297,7 @@ internal static partial class SessionProjection
             : !member.Identified && rules.UnknownIcons.TryGetValue(kind, out Definition? unknownIcon)
                 ? unknownIcon
                 : rules.Icons.TryGetValue(kind, out Definition? shown) ? shown : null;
-        int? partyIndex = hasMeta ? info.Source.PartyIndex : null;
+        int? partyIndex = hasMeta ? info.Source.PartyIndex(session.Runner!.State) : null;
         Character? partyCharacter = member.TransformedMonsterId is null && partyIndex is int pi && pi < session.Runner!.State.Party.Count
             ? session.Runner.State.Party[pi]
             : null;

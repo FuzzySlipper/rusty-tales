@@ -180,7 +180,6 @@ public sealed partial class CombatRunner
             throw new ArgumentException("Combat sides contain duplicate stable combatant IDs.", nameof(state));
         }
 
-        Dictionary<string, CombatItemCopy> sharedItems = new(StringComparer.Ordinal);
         foreach (CombatantState saved in state.Combatants)
         {
             if (!members.TryGetValue(saved.Id, out Combatant? member))
@@ -195,9 +194,7 @@ public sealed partial class CombatRunner
                     member.Id = saved.Id;
                     member.Side = saved.Side;
                     member.Summoned = true;
-                    member.BindContextCombatSpells(_rules, _combat);
-                    member.Uses.AddRange(Combatant.ReadUses(_rules, _combat, "$.actions", member.Creature.Equipment)
-                        .Where(common => !member.Uses.Any(own => own.Action == common.Action && own.Name == common.Name)));
+                    member.Join(_rules, _combat);
                     CombatSide side = _sides[saved.Side];
                     _sides[saved.Side] = new CombatSide(side.Name, [.. side.Members, member]);
                     members[member.Id] = member;
@@ -208,7 +205,7 @@ public sealed partial class CombatRunner
                 }
             }
 
-            Restore(member, saved, sharedItems);
+            Restore(member, saved);
         }
 
         UpdateDepths();
@@ -303,7 +300,7 @@ public sealed partial class CombatRunner
         use.Name,
         use.Spell?.QualifiedId,
         use.FromItem,
-        use.ItemKey,
+        actor.ItemOf(use)?.Key ?? use.ItemKey,
         use.Item?.QualifiedId,
         UseId(actor, use));
 
@@ -389,6 +386,7 @@ public sealed partial class CombatRunner
                     activeTransform.DisplayName,
                     activeTransform.OriginalMonsterId,
                     new Dictionary<string, decimal>(activeTransform.OriginalValues, StringComparer.Ordinal),
+                    new Dictionary<string, decimal>(activeTransform.FormValues, StringComparer.Ordinal),
                     new Dictionary<string, decimal?>(activeTransform.OriginalTrackMaximums, StringComparer.Ordinal),
                     activeTransform.TracksMode,
                     activeTransform.RemainingRounds,
@@ -407,59 +405,46 @@ public sealed partial class CombatRunner
             Position = member.Creature.Position,
             Controller = member.Controller,
             Budget = member.Budget.ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal),
-            Values = member.Creature.Values.ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal),
             Rolled = member.Creature.Rolled.ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal),
-            Preparing = member.Preparing.Select(spell => spell.QualifiedId).ToList(),
-            Prepared = member.Prepared.Select(spell => spell.QualifiedId).ToList(),
-            CastsLeft = member.CastsLeft.ToDictionary(entry => entry.Key.QualifiedId, entry => entry.Value, StringComparer.Ordinal),
             AppliedThisTurn = member.AppliedThisTurn.Select(condition => condition.QualifiedId).ToList(),
-            Age = member.Creature.Age,
-            Level = member.Creature.Level,
-            AdvancementBonuses = member.Creature.AdvancementBonuses.ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal),
-            PendingStatDeltas = member.PendingStatDeltas.ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal),
-            PendingLevelDelta = member.PendingLevelDelta,
+            Creature = member.Character is null ? CaptureCreature(member) : null,
         };
 
-        foreach ((string id, TrackValue value) in member.Creature.Tracks)
+        if (member.Character is not null)
         {
-            state.Tracks[id] = value.Current is decimal current ? current : null;
-            if (value.Max is decimal maximum)
+            foreach (Conditions.ActiveCondition entry in member.ActiveConditions.Entries)
             {
-                state.TrackMaximums[id] = maximum;
+                if (entry.TurnsLeft is decimal turns)
+                {
+                    state.TurnsLeft[entry.Condition.QualifiedId] = turns;
+                }
             }
-        }
-
-        foreach ((string id, ResourcePoolValue pool) in member.Creature.Pools)
-        {
-            state.Pools[id] = new ResourcePoolValue { Current = pool.Current, Max = pool.Max };
-        }
-
-        foreach (Conditions.ActiveCondition entry in member.ActiveConditions.Entries)
-        {
-            state.Conditions.Add(new CombatConditionState(
-                entry.Condition.QualifiedId,
-                entry.Expiry,
-                new Dictionary<string, decimal>(entry.Values, StringComparer.Ordinal),
-                entry.NextEmitGameMs,
-                entry.TurnsLeft));
-        }
-
-        foreach (CombatItemCopy copy in member.Items)
-        {
-            state.Items.Add(new CombatItemState(
-                copy.Key,
-                copy.Item.QualifiedId,
-                ItemStates.Changed(copy.Copy),
-                copy.Consumed,
-                copy.IsEquipped,
-                copy.SlotIndex,
-                copy.IsSharedPack));
         }
 
         return state;
     }
 
-    private void Restore(Combatant member, CombatantState state, Dictionary<string, CombatItemCopy> sharedItems)
+    private static CombatCreatureState CaptureCreature(Combatant member) => new()
+    {
+        Tracks = member.Creature.Tracks.ToDictionary(entry => entry.Key, entry => new TrackValue { Current = entry.Value.Current, Max = entry.Value.Max }, StringComparer.Ordinal),
+        Pools = member.Creature.Pools.ToDictionary(entry => entry.Key, entry => new ResourcePoolValue { Current = entry.Value.Current, Max = entry.Value.Max }, StringComparer.Ordinal),
+        Values = new Dictionary<string, decimal>(member.Creature.Values, StringComparer.Ordinal),
+        AdvancementBonuses = new Dictionary<string, decimal>(member.Creature.AdvancementBonuses, StringComparer.Ordinal),
+        Level = member.Creature.Level,
+        Age = member.Creature.Age,
+        Conditions = member.ActiveConditions.Entries
+            .Select(entry => new CombatConditionState(
+                entry.Condition.QualifiedId,
+                entry.Expiry,
+                new Dictionary<string, decimal>(entry.Values, StringComparer.Ordinal),
+                entry.NextEmitGameMs,
+                entry.TurnsLeft))
+            .ToList(),
+        CastsLeft = member.CastsLeft.ToDictionary(entry => entry.Key.QualifiedId, entry => entry.Value, StringComparer.Ordinal),
+        Taken = member.Taken.Copies.Select(copy => new CombatItemState(copy.Item.QualifiedId, ItemStates.Changed(copy) ?? new Dictionary<string, System.Text.Json.JsonElement>())).ToList(),
+    };
+
+    private void Restore(Combatant member, CombatantState state)
     {
         if (member.Id != state.Id)
         {
@@ -490,48 +475,10 @@ public sealed partial class CombatRunner
         member.Escaped = state.Escaped;
         member.SurprisedRounds = state.SurprisedRounds;
         member.Controller = state.Controller;
-        member.Creature.Age = state.Age;
-        if (state.PendingLevelDelta < 0)
-        {
-            Characters.CharacterMutations.ApplyAlterLevelToCreature(_rules, member.Creature, member.Character, state.PendingLevelDelta, out _);
-        }
-
-        if (state.Level is int savedLevel)
-        {
-            member.Creature.Level = savedLevel;
-            if (member.Creature.Monster is not null && member.Creature.Class is not null)
-            {
-                member.Creature.ClassLevels[member.Creature.Class] = savedLevel;
-            }
-        }
-
-        if (state.AdvancementBonuses.Count > 0)
-        {
-            member.Creature.AdvancementBonuses.Clear();
-            foreach ((string id, decimal value) in state.AdvancementBonuses)
-            {
-                member.Creature.AdvancementBonuses[id] = value;
-            }
-        }
-
-        member.PendingStatDeltas.Clear();
-        foreach ((string id, decimal delta) in state.PendingStatDeltas)
-        {
-            member.PendingStatDeltas[id] = delta;
-        }
-
-        member.PendingLevelDelta = state.PendingLevelDelta;
-
         member.Budget.Clear();
         foreach ((string id, int value) in state.Budget)
         {
             member.Budget[id] = value;
-        }
-
-        member.Creature.Values.Clear();
-        foreach ((string id, decimal value) in state.Values)
-        {
-            member.Creature.Values[id] = value;
         }
 
         member.Creature.Rolled.Clear();
@@ -540,21 +487,54 @@ public sealed partial class CombatRunner
             member.Creature.Rolled[id] = value;
         }
 
-        member.Creature.Tracks.Clear();
-        foreach ((string id, decimal? current) in state.Tracks)
+        member.Creature.Position = state.Position;
+        member.AppliedThisTurn.Clear();
+        foreach (string id in state.AppliedThisTurn)
         {
-            TrackValue track = member.Creature.Track(id);
-            track.Current = current;
-            track.Max = state.TrackMaximums.TryGetValue(id, out decimal maximum) ? maximum : track.Max;
+            member.AppliedThisTurn.Add(Resolve(DefinitionTypes.Condition, id));
         }
 
-        member.Creature.Pools.Clear();
+        if (state.Creature is CombatCreatureState creature)
+        {
+            RestoreCreature(member, creature);
+        }
+
+        foreach ((string id, decimal turns) in state.TurnsLeft)
+        {
+            if (member.ActiveConditions.Find(Resolve(DefinitionTypes.Condition, id)) is Conditions.ActiveCondition held)
+            {
+                held.TurnsLeft = turns;
+            }
+        }
+    }
+
+    private void RestoreCreature(Combatant member, CombatCreatureState state)
+    {
+        Creature creature = member.Creature;
+        creature.Age = state.Age;
+        if (state.Level is int level)
+        {
+            creature.Level = level;
+            if (creature.Class is not null)
+            {
+                creature.ClassLevels[creature.Class] = level;
+            }
+        }
+
+        Combatant.SetValues(creature.AdvancementBonuses, state.AdvancementBonuses);
+        Combatant.SetValues(creature.Values, state.Values);
+        creature.Tracks.Clear();
+        foreach ((string id, TrackValue value) in state.Tracks)
+        {
+            creature.Tracks[id] = new TrackValue { Current = value.Current, Max = value.Max };
+        }
+
+        creature.Pools.Clear();
         foreach ((string id, ResourcePoolValue pool) in state.Pools)
         {
-            member.Creature.Pools[id] = new ResourcePoolValue { Current = pool.Current, Max = pool.Max };
+            creature.Pools[id] = new ResourcePoolValue { Current = pool.Current, Max = pool.Max };
         }
 
-        member.Creature.Position = state.Position;
         member.ActiveConditions.Clear();
         foreach (CombatConditionState condition in state.Conditions)
         {
@@ -563,75 +543,16 @@ public sealed partial class CombatRunner
             member.ActiveConditions.Find(definition)!.TurnsLeft = condition.TurnsLeft;
         }
 
-        member.AppliedThisTurn.Clear();
-        foreach (string id in state.AppliedThisTurn)
-        {
-            member.AppliedThisTurn.Add(Resolve(DefinitionTypes.Condition, id));
-        }
-
-        member.Preparing.Clear();
-        foreach (string id in state.Preparing)
-        {
-            member.Preparing.Add(ResolveSpell(id));
-        }
-
-        member.Prepared.Clear();
-        foreach (string id in state.Prepared)
-        {
-            member.Prepared.Add(ResolveSpell(id));
-        }
-
         member.CastsLeft.Clear();
         foreach ((string id, int count) in state.CastsLeft)
         {
-            member.CastsLeft[ResolveSpell(id)] = count;
+            member.CastsLeft[Resolve(DefinitionTypes.Spell, id)] = count;
         }
 
-        if (state.Items.Count > 0)
+        member.Taken.Clear();
+        foreach (CombatItemState item in state.Taken)
         {
-            member.Items.Clear();
-            List<Definition> restoredEquipment = [];
-            foreach (CombatItemState savedItem in state.Items)
-            {
-                CombatItemCopy copy;
-                if (savedItem.IsSharedPack && sharedItems.TryGetValue(savedItem.Key, out CombatItemCopy? existingShared))
-                {
-                    copy = existingShared;
-                }
-                else
-                {
-                    copy = new CombatItemCopy
-                    {
-                        Key = savedItem.Key,
-                        Copy = ItemStates.Read(
-                            Resolve(DefinitionTypes.Item, savedItem.ItemId),
-                            savedItem.State ?? new Dictionary<string, System.Text.Json.JsonElement>(),
-                            $"$.continuation.items.{savedItem.Key}",
-                            (_, _) => { }),
-                        Consumed = savedItem.Consumed,
-                        IsEquipped = savedItem.IsEquipped,
-                        SlotIndex = savedItem.SlotIndex,
-                        IsSharedPack = savedItem.IsSharedPack,
-                    };
-                    if (savedItem.IsSharedPack)
-                    {
-                        sharedItems[savedItem.Key] = copy;
-                    }
-                }
-
-                member.Items.Add(copy);
-                if (copy.IsEquipped && !copy.Consumed)
-                {
-                    restoredEquipment.Add(copy.Item);
-                }
-            }
-
-            if (member.Character is not null)
-            {
-                member.Creature.Equipment.Clear();
-                member.Creature.Equipment.AddRange(restoredEquipment);
-                member.RefreshUsesAndReactions(_rules, _combat);
-            }
+            member.Taken.Add(ItemStates.Read(Resolve(DefinitionTypes.Item, item.ItemId), item.State, $"$.continuation.taken.{item.ItemId}", (_, _) => { }));
         }
     }
 
@@ -639,10 +560,5 @@ public sealed partial class CombatRunner
     {
         return _rules.Find(type, id, out string? problem)
             ?? throw new ArgumentException(problem ?? $"Unknown {type.Name} '{id}'.", nameof(id));
-    }
-
-    private Definition ResolveSpell(string id)
-    {
-        return Resolve(DefinitionTypes.Spell, id);
     }
 }

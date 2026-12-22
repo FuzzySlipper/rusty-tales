@@ -40,14 +40,24 @@ public static class SaveFile
     ];
 
     /// <summary>
-    /// The save with <paramref name="pendingCombat"/> in place of the state's
-    /// own: a fight that has just finished, still marked finalized, so a
-    /// multiplayer guest can show its last moment as the host does.
+    /// The save as it stood when <paramref name="finished"/>, a fight that has just ended, did: that fight in
+    /// place of the state's own and its characters as it left them, so a multiplayer guest can show its last
+    /// moment as the host does.
     /// </summary>
-    public static string ToJson(CampaignState state, ModuleSet set, PendingCombatState? pendingCombat)
+    public static string ToJson(CampaignState state, ModuleSet set, PendingCombatState finished)
     {
         PendingCombatState? own = state.PendingCombat;
-        state.PendingCombat = pendingCombat;
+        List<(Character Live, Character Now)> since = [];
+        foreach (Character ended in finished.Ended)
+        {
+            if (state.Characters.AllCharacters.Find(ended.Id) is Character live)
+            {
+                since.Add((live, live.Copy()));
+                ended.CopyInto(live);
+            }
+        }
+
+        state.PendingCombat = finished;
         try
         {
             return ToJson(state, set);
@@ -55,6 +65,10 @@ public static class SaveFile
         finally
         {
             state.PendingCombat = own;
+            foreach ((Character live, Character now) in since)
+            {
+                now.CopyInto(live);
+            }
         }
     }
 
@@ -274,11 +288,11 @@ public static class SaveFile
                 Error("$.sections.combat.state.pending", "A save can wait at only one interactive event or combat.");
             }
 
-            foreach (PendingCombatantSource participant in pendingCombat.Participants.Where(participant => participant.PartyIndex is int))
+            foreach (PendingCombatantSource participant in pendingCombat.Participants.Where(participant => participant.CharacterId is not null))
             {
-                if (participant.PartyIndex!.Value >= state.Party.Count)
+                if (state.Characters.AllCharacters.Find(participant.CharacterId!) is null)
                 {
-                    Error("$.sections.combat.state.pending.participants", $"Combatant '{participant.Id}' names party_index {participant.PartyIndex.Value}, but the save has {state.Party.Count} party members.");
+                    Error("$.sections.combat.state.pending.participants", $"Combatant '{participant.Id}' names character '{participant.CharacterId}', who is not in the save.");
                 }
             }
         }

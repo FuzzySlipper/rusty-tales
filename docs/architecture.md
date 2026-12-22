@@ -300,7 +300,8 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Definitions/OperationTypes.cs` | The operation vocabulary and its fields (the `schema operations` source) |
 | `src/RustyTales.Kernel/Grids/` and `src/RustyTales.Core/Grids/` | Canonical read-only spatial grid topology (`IGridTopology`, `GridCell`, `CellTraits`) and shared pure-.NET pathfinding/LOS/flood-fill (`GridSearch`) in the Kernel, and in Core the Ultima IV-style area-to-combat battlefield projection (`AreaCombatProjector`) shared across edge-wall `AreaMap`s, 2D `ResolvedTilemap`s, and tactical `CombatField`s |
 | `src/RustyTales.Core/Combat/CombatField.cs` | A combat definition's field with an encounter's tilemap, projected area layout, and explicit terrain: grid or shared-zone cells, distance, neighbours, what can be entered and at what cost, line of sight, and where each side starts |
-| `src/RustyTales.Core/Combat/CombatRunner.cs` and its partials | The live combat owner and shared resolver: surprise and forced surprise, placement, rolled or elective initiative, turns, budgets, legal choices, commands, multi-target `portions` and single-target `swings`, weighted `hit_locations` with post-hit penetration checks and `location_outcomes` branches, flee rules, checks and operations, condition durations and defeat; automatic runs drive this same owner. `.Time.cs` shares a round's time out among its turns and plays it on the fight's `IFightClock` (`FightClock.cs`). `.Actions.cs` resolves an action stage by stage and lands all combat damage and reactions, `.Movement.cs` takes a move's steps, `.Boundaries.cs` runs what happens as a round or turn starts or a turn ends, and `.Interrupts.cs` offers, saves and answers the choices made outside a turn |
+| `src/RustyTales.Core/Combat/CombatRunner.cs` and its partials | The live combat owner and shared resolver: surprise and forced surprise, placement, rolled or elective initiative, turns, budgets, legal choices, commands, multi-target `portions` and single-target `swings`, weighted `hit_locations` with post-hit penetration checks and `location_outcomes` branches, flee rules, checks and operations, condition durations and defeat; automatic runs drive this same owner. `.Time.cs` shares a round's time out among its turns and plays it on the fight's `IFightWorld` (`FightWorld.cs`). `.Actions.cs` resolves an action stage by stage and lands all combat damage and reactions, `.Movement.cs` takes a move's steps, `.Boundaries.cs` runs what happens as a round or turn starts or a turn ends, and `.Interrupts.cs` offers, saves and answers the choices made outside a turn |
+| `src/RustyTales.Core/Combat/Combatant.cs` and `CombatItem.cs` | A fighter: what only the fight knows about it (side, place, budget, choices, shape) over its character, or over a creature of its own for a monster. `CombatItem` is a handle on an item where its owner wears or carries it |
 | `src/RustyTales.Core/Combat/LiveCombat.cs` and `CombatScript.cs` | Combat command, observation, pending-decision and continuation data, including stable combatant references, plus the shared text combat command parser used by both `tales play` and the running Game console |
 | `src/RustyTales.Core/Definitions/CombatBehavior.cs` | Checked reusable behavior profiles: finite action-use sequences, guards, scores, targets and destination preferences |
 | `src/RustyTales.Core/Combat/DefeatedRule.cs` | Whether a creature is out of the fight: the combat's `defeated` rule, else the first track at 0. A party member's only down state, read live by tactical and turn-based fights |
@@ -323,7 +324,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Domains/Spells/SpellRewards.cs` | `SpellsDomain`'s data-driven `spell_reward` event: filters known spells from ruleset castability, chooses the highest eligible active-class level, draws once among that level and adds the selected definition to the character's known spells |
 | `src/RustyTales.Core/Domains/Town/Shop.cs` | Shop offers, scalar finite stock in existing campaign/area variables, optional buying fraction/cash/value policy and the buy/sell mutations |
 | `src/RustyTales.Core/Domains/Items/Items.cs` | What the party carries: give and take events (`PackDomain`'s kinds) and every carried copy with how to take or replace it, which shops, `take` and `carried()` read |
-| `src/RustyTales.Core/Campaigns/PendingCombatState.cs` | The suspended combat event, participant definition/party references, initial presentation metadata and the combat owner's primitive continuation |
+| `src/RustyTales.Core/Campaigns/PendingCombatState.cs` | The suspended combat event, each participant's monster definition or character ID, initial presentation metadata and the combat owner's primitive continuation |
 | `src/RustyTales.Core/Campaigns/SaveFile.cs` | Saves (format 2): the module set, seed, command count and `ended`, with every registered domain's state section under `sections` (the clock's among them); a changed module set gets a warning (`save.modules`), and a missing module, or a section missing, unknown or at another version, is refused |
 | `src/RustyTales.Kernel/Clock/KernelClock.cs` | The fixed-step game clock (`KernelClock`: step length, steps run, remainder; runs whole steps and drops time while blocked) and `HostSteps`, which turns a host's fixed steps into whole milliseconds carrying the rest as nanoseconds |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Clock.cs` | The campaign side of the clock: an area's clock mode (`AreaClock`: turn, real time or stepped), `Advance`, the clock's own commands (`wait`, `pause`, `resume`, `hold`, `release`; `tick` is refused where the clock runs), each step's keyed dice and clock phases, and a stepped area's run after each party command until the party's actors are free (`RunUntilPartyFree`, over `TacticsDomain.PartyBusyUntil`). A real-time or stepped area's creatures are its tactics bodies, which act in those phases |
@@ -1208,11 +1209,11 @@ state between discrete deadlines; scheduled area actors use it when time
 jumps.
 
 A separate-screen fight uses the same routine. `CombatRunner.Time.cs` works out
-what each turn owes and asks its `IFightClock` to play it; in a campaign that is
+what each turn owes and asks its `IFightWorld` to play it; in a campaign that is
 `Fights`, which calls `CampaignRunner.PlayFightTime` for that much calendar
 time. The runner's continuation is saved before and after, with the time still
 owed, so a failure or a save partway neither repeats a turn nor loses time.
-`tales sim` has no campaign and uses `LoneFightClock`. A pending fight still
+`tales sim` has no campaign and uses `LoneFightWorld`. A pending fight still
 makes `IsAwaitingInput` true, which refuses other commands and queues events;
 `IsWorldHeld` is the question for whether the clock may move, and is false while
 a turn plays out. A fight that begins while the clock is already moving waits
@@ -1559,6 +1560,18 @@ moving its keyed dice to each callback's Engine random service; it restores
 from the continuation only after a save load or a step that failed partway.
 `Run` is the automatic driver of this owner.
 
+A fight acts on the campaign's own characters. Damage, conditions, spent pools and
+casts, drained levels and used, broken or stolen items are theirs at once, so
+nothing is copied back when it ends, and `character(id)` in a script is current.
+A shape (`transform`) lies over the character's own scores and track maxima, which
+the continuation keeps until it ends. The continuation holds a character's ID, never
+its health or items; only a monster or summons, which exists nowhere else, has its
+creature saved with the fight (`CombatCreatureState`). Each time a fight is saved,
+`Fights` also keeps a copy of the party in memory. A step that fails before the next
+save puts it back into the same characters; whatever was saved stands. On the map,
+`SceneOperations` does the same for one list of operations, except for what stood
+before time moved in it. `tales sim` gives every run its own copies.
+
 Candidate construction evaluates spell prices without dice. A selected legal
 spell commits a random price in its existing pending action choice; if the
 price is unaffordable, that accepted selection publishes the result without
@@ -1591,7 +1604,7 @@ adventure does. A combat event creates a `CombatRunner` and suspends the
 chain. The pending event retains the combat continuation and participant
 references; Game and CLI observe it or submit commands through
 `runner.Fights`. Initial figure positions come from that initialized combat
-owner. Only its terminal result synchronizes the party, grants rewards and
+owner. Only its terminal result grants rewards and
 selects the event's outcome chain. A combat event can select its combat definition,
 anchor both sides, force the surprised side, and route a flee outcome through
 `on_flee` (including a round-limit draw when `flee_on_draw` is true). Felled

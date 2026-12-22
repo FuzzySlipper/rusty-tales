@@ -258,7 +258,7 @@ internal sealed class PartyTable
         }
 
         if (session.Combat?.PendingDecision is { } decision
-            && session.CombatMetadata?.Participants.FirstOrDefault(participant => participant.Id == decision.ActorId)?.PartyIndex is int index)
+            && session.CombatMetadata?.Participants.FirstOrDefault(participant => participant.Id == decision.ActorId)?.PartyIndex(session.Runner!.State) is int index)
         {
             return $"Waiting for {Name(OwnerOf(index))} to choose";
         }
@@ -404,7 +404,7 @@ internal sealed class PartyTable
             return "There is no such fighter now.";
         }
 
-        if (source.PartyIndex is not int index)
+        if (source.PartyIndex(ask.Session.Runner!.State) is not int index)
         {
             return "That fighter isn't in the party.";
         }

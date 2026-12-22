@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
@@ -138,6 +139,122 @@ public sealed partial class CombatRunner
         RevertSideSwitch(who);
     }
 
+    /// <summary>Reads every fighter's sheet and what it can do again, after anything at all may have happened to its character.</summary>
+    internal void RefreshFighters()
+    {
+        RefreshSheets();
+        foreach (Combatant member in _sides.SelectMany(side => side.Members))
+        {
+            member.RefreshUsesAndReactions(_rules, _combat);
+        }
+    }
+
+    /// <summary>Reads again what every fighter's character is and has, after something outside the fight's own rules may have changed it.</summary>
+    internal void RefreshSheets()
+    {
+        foreach (Combatant member in Everyone)
+        {
+            member.RefreshSheet();
+        }
+    }
+
+    /// <summary>
+    /// Moves a stat of <paramref name="who"/> for good, at once. A shape it has assumed changes too, and the
+    /// change is still there when it takes its own form again.
+    /// </summary>
+    private bool AlterStat(Combatant who, string stat, decimal delta, out decimal applied, out decimal after)
+    {
+        decimal changed = 0;
+        decimal now = 0;
+        bool known = InTrueForm(who, () => who.Character is Character character
+            ? CharacterMutations.ApplyAlterStat(_rules, character, stat, delta, out changed, out now)
+            : CharacterMutations.ApplyAlterStatToCreature(_rules, who.Creature, stat, delta, out changed, out now));
+        if (known && who.ActiveTransform is CombatTransformRecord form && stat != "age")
+        {
+            bool track = _rules.TryTrack(stat, out _, out _);
+            if (track || form.FormValues.ContainsKey(stat))
+            {
+                CharacterMutations.ApplyAlterStatToCreature(_rules, who.Creature, stat, delta, out changed, out now);
+                if (!track)
+                {
+                    form.FormValues[stat] = who.Creature.Values[stat];
+                }
+            }
+        }
+
+        applied = changed;
+        after = now;
+        return known;
+    }
+
+    /// <summary>Takes levels from <paramref name="who"/> for good, at once, with what they gave it. Returns the change made.</summary>
+    private int AlterLevel(Combatant who, int delta, out int level)
+    {
+        int applied = 0;
+        int now = 0;
+        CombatTransformRecord? form = who.ActiveTransform;
+        string? track = _rules.LevelTrack?.Id;
+        decimal? before = track is null ? null : form?.OriginalTrackMaximums.GetValueOrDefault(track);
+        InTrueForm(who, () =>
+        {
+            applied = who.Character is Character character
+                ? CharacterMutations.ApplyAlterLevel(_rules, character, delta, out now)
+                : CharacterMutations.ApplyAlterLevelToCreature(_rules, who.Creature, delta, out now);
+            return applied != 0;
+        });
+        if (before - form?.OriginalTrackMaximums.GetValueOrDefault(track!) is decimal lost && lost > 0)
+        {
+            // The shape loses as much as the form under it.
+            TrackValue value = who.Creature.Track(track!);
+            value.Max = value.Max is decimal maximum ? Math.Min(maximum, Math.Max(1, maximum - lost)) : null;
+            value.Current = value.Current > value.Max ? value.Max : value.Current;
+        }
+
+        who.RefreshUsesAndReactions(_rules, _combat);
+        level = now;
+        return applied;
+    }
+
+    /// <summary>
+    /// Makes <paramref name="change"/> to the form <paramref name="who"/> had before it was transformed, whose
+    /// track maxima are kept aside meanwhile, and reads its sheet again.
+    /// </summary>
+    private static bool InTrueForm(Combatant who, Func<bool> change)
+    {
+        if (who.ActiveTransform is not CombatTransformRecord active)
+        {
+            bool made = change();
+            who.RefreshSheet();
+            return made;
+        }
+
+        Dictionary<string, TrackValue> shape = [];
+        foreach ((string id, decimal? maximum) in active.OriginalTrackMaximums)
+        {
+            TrackValue value = who.Creature.Track(id);
+            shape[id] = new TrackValue { Current = value.Current, Max = value.Max };
+            value.Max = maximum;
+        }
+
+        Combatant.SetValues(who.Creature.Values, active.OriginalValues);
+        bool changed = change();
+        if (who.Character is null)
+        {
+            Combatant.SetValues(active.OriginalValues, who.Creature.Values);
+        }
+
+        foreach ((string id, TrackValue held) in shape)
+        {
+            TrackValue value = who.Creature.Track(id);
+            active.OriginalTrackMaximums[id] = value.Max;
+            value.Max = held.Max;
+            value.Current = held.Current;
+        }
+
+        who.RefreshSheet();
+        return changed;
+    }
+
     private void ApplyTransform(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, Combatant who, int before)
     {
         if (who.Defeated)
@@ -180,7 +297,7 @@ public sealed partial class CombatRunner
             : who.Creature.Monster?.QualifiedId;
         Dictionary<string, decimal> originalValues = who.ActiveTransform is not null
             ? who.ActiveTransform.OriginalValues
-            : new Dictionary<string, decimal>(who.Creature.Values, StringComparer.Ordinal);
+            : who.Character is null ? new Dictionary<string, decimal>(who.Creature.Values, StringComparer.Ordinal) : [];
         Dictionary<string, decimal?> originalTrackMaximums = who.ActiveTransform is not null
             ? who.ActiveTransform.OriginalTrackMaximums
             : who.Creature.Tracks.ToDictionary(entry => entry.Key, entry => entry.Value.Max, StringComparer.Ordinal);
@@ -188,17 +305,32 @@ public sealed partial class CombatRunner
         string previousDisplayName = who.DisplayName;
 
         // Swap monster definition and stats.
-        who.Creature.Monster = monster;
+        Dictionary<string, decimal> formValues = [];
         if (monster.Json.TryGetProperty("stats", out JsonElement statsEl) && statsEl.ValueKind == JsonValueKind.Object)
         {
             foreach (JsonProperty stat in statsEl.EnumerateObject())
             {
                 if (stat.Value.ValueKind == JsonValueKind.Number)
                 {
-                    who.Creature.Values[stat.Name] = stat.Value.GetDecimal();
+                    formValues[stat.Name] = stat.Value.GetDecimal();
                 }
             }
         }
+
+        who.Creature.Monster = monster;
+        who.ActiveTransform = new CombatTransformRecord
+        {
+            TransformedMonsterId = monster.QualifiedId,
+            DisplayName = monster.Name,
+            OriginalMonsterId = originalMonsterId,
+            OriginalValues = originalValues,
+            FormValues = formValues,
+            OriginalTrackMaximums = originalTrackMaximums,
+            TracksMode = tracksMode,
+            RemainingRounds = rounds,
+            AppliedThisTurn = ReferenceEquals(who, _activeActor),
+        };
+        who.RefreshSheet();
 
         // Apply monster tracks per tracksMode ("replace" | "keep" | "scale").
         if (monster.Json.TryGetProperty("tracks", out JsonElement tracksJson) && tracksJson.ValueKind == JsonValueKind.Object)
@@ -226,17 +358,6 @@ public sealed partial class CombatRunner
         }
 
         who.ApplyMonsterUsesAndReactions(_rules, _combat, monster);
-        who.ActiveTransform = new CombatTransformRecord
-        {
-            TransformedMonsterId = monster.QualifiedId,
-            DisplayName = monster.Name,
-            OriginalMonsterId = originalMonsterId,
-            OriginalValues = originalValues,
-            OriginalTrackMaximums = originalTrackMaximums,
-            TracksMode = tracksMode,
-            RemainingRounds = rounds,
-            AppliedThisTurn = ReferenceEquals(who, _activeActor),
-        };
 
         Record(new TransformedFact(previousDisplayName, monster.Name, rounds, Reverted: false), before, actor, [who]);
         CheckDefeated(who);
@@ -257,11 +378,8 @@ public sealed partial class CombatRunner
             : null;
         who.Creature.Monster = originalMonster;
 
-        who.Creature.Values.Clear();
-        foreach ((string key, decimal value) in active.OriginalValues)
-        {
-            who.Creature.Values[key] = value;
-        }
+        Combatant.SetValues(who.Creature.Values, active.OriginalValues);
+        who.RefreshSheet();
 
         foreach ((string trackId, decimal? origMax) in active.OriginalTrackMaximums)
         {
@@ -334,18 +452,20 @@ public sealed partial class CombatRunner
         }
 
         member.Creature.Monster = monster;
-        member.ApplyMonsterUsesAndReactions(_rules, _combat, monster);
         member.ActiveTransform = new CombatTransformRecord
         {
             TransformedMonsterId = saved.TransformedMonsterId,
             DisplayName = saved.DisplayName,
             OriginalMonsterId = saved.OriginalMonsterId,
             OriginalValues = new Dictionary<string, decimal>(saved.OriginalValues, StringComparer.Ordinal),
+            FormValues = new Dictionary<string, decimal>(saved.FormValues, StringComparer.Ordinal),
             OriginalTrackMaximums = new Dictionary<string, decimal?>(saved.OriginalTrackMaximums, StringComparer.Ordinal),
             TracksMode = saved.TracksMode,
             RemainingRounds = saved.RemainingRounds,
             AppliedThisTurn = saved.AppliedThisTurn,
         };
+        member.RefreshSheet();
+        member.ApplyMonsterUsesAndReactions(_rules, _combat, monster);
     }
 
     private void ApplyTimeStop(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, int before)
@@ -686,7 +806,7 @@ public sealed partial class CombatRunner
         Record(new CombatLightingFact(lighting.Name, Active: false, null));
     }
 
-    private void RevertPartyTemporaryEffectsOnCombatEnd()
+    internal void RevertPartyTemporaryEffectsOnCombatEnd()
     {
         foreach (Combatant member in _sides[0].Members)
         {

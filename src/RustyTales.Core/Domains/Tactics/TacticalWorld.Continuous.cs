@@ -820,7 +820,6 @@ internal sealed partial class TacticalWorld
 
                         if (hitActor.Member is Characters.Character ch)
                         {
-                            SceneOperations.Sync(ch, creature);
                             fell = Campaign.Party.Contains(ch) && Combat.DefeatedRule.Holds(_context.Rules, ch);
                         }
                         else if (hitActor.Fighter is BodyMember bm)

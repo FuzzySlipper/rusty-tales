@@ -93,9 +93,10 @@ public sealed class CharacterCapabilityValues
 
     public bool Remove(ICharacterCapability capability) => _values.Remove(capability.Id);
 
-    /// <summary>Copies each attached state through its owning domain.</summary>
+    /// <summary>Makes <paramref name="destination"/> hold these states, each copied by the domain it belongs to.</summary>
     public void CopyInto(CharacterCapabilityValues destination)
     {
+        destination._values.Clear();
         foreach ((ICharacterCapability capability, object state) in _values.Values)
         {
             capability.CopyInto(state, destination);

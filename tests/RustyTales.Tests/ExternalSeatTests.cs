@@ -75,8 +75,8 @@ public sealed class ExternalSeatTests
             Assert.NotNull(session.Combat);
             Assert.NotNull(session.CombatMetadata);
 
-            string hostActorId = session.CombatMetadata!.Participants.First(p => p.PartyIndex == 0).Id;
-            string botActorId = session.CombatMetadata.Participants.First(p => p.PartyIndex == 1).Id;
+            string hostActorId = session.CombatMetadata!.Participants.First(p => p.PartyIndex(session.Runner!.State) == 0).Id;
+            string botActorId = session.CombatMetadata.Participants.First(p => p.PartyIndex(session.Runner!.State) == 1).Id;
 
             // Advance until either Host or companion is active, then verify wrong-owner refusal.
             int safety = 0;

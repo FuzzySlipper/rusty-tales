@@ -170,14 +170,13 @@ public sealed class CombatOperationResumeTests
         Assert.Empty(set.Diagnostics);
         RuleSet rules = set.Rules!;
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
-        Definition attacker = rules.Find(DefinitionTypes.Monster, "attacker", out _)!;
         Definition guard = rules.Find(DefinitionTypes.Monster, "guard_monster", out _)!;
 
         SkillMarkResult? declined = null;
         foreach (bool accept in new[] { false, true })
         {
-            SkillMarkResult uninterrupted = RunSkillPostRoll(set, combat, attacker, guard, accept, restore: false);
-            SkillMarkResult restored = RunSkillPostRoll(set, combat, attacker, guard, accept, restore: true);
+            SkillMarkResult uninterrupted = RunSkillPostRoll(set, combat, guard, accept, restore: false);
+            SkillMarkResult restored = RunSkillPostRoll(set, combat, guard, accept, restore: true);
 
             Assert.Equal(uninterrupted.Facts, restored.Facts);
             Assert.Equal(uninterrupted.SkillMark, restored.SkillMark);
@@ -450,7 +449,7 @@ public sealed class CombatOperationResumeTests
                 { "op": "heal", "amount": "3", "to": "self" }
               ] }
             """);
-        WriteMonster(modules, "attacker", "Attacker", "nested_skill_post_roll", []);
+        modules.Write("rules/warrior.json", """{ "type": "class", "id": "warrior", "name": "Warrior", "levels": [ { "xp": 0, "hp": "20" } ], "actions": [ { "action": "nested_skill_post_roll" } ] }""");
         WriteMonster(modules, "guard_monster", "Guard", null, []);
         return root;
     }
@@ -458,7 +457,6 @@ public sealed class CombatOperationResumeTests
     private static SkillMarkResult RunSkillPostRoll(
         ModuleSet set,
         Definition combat,
-        Definition attackerDefinition,
         Definition guardDefinition,
         bool accept,
         bool restore)
@@ -472,9 +470,8 @@ public sealed class CombatOperationResumeTests
             RuleSet rules = set.Rules!;
             Character character = CreateImprovementCharacter(set, engine.Random, "skill-post-roll-character");
             Evaluator evaluator = new(rules, dice);
-            Combatant template = Combatant.FromMonster(rules, attackerDefinition, character.Name, evaluator);
-            template.Creature.Track("hit_points").Current = 5;
-            Combatant attacker = new(character.Name, template.Creature, template.Uses) { Character = character };
+            character.Tracks["hit_points"].Current = 5;
+            Combatant attacker = Combatant.FromCharacter(rules, character);
             Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
@@ -499,10 +496,8 @@ public sealed class CombatOperationResumeTests
             {
                 activeDice = new DiceRoller(new EngineRandom(engine.Random), seed, scope, saved.NextRandomKey);
                 Evaluator restoredEvaluator = new(rules, activeDice);
-                activeCharacter = CreateImprovementCharacter(set, engine.Random, "skill-post-roll-character-restored");
-                Combatant restoredTemplate = Combatant.FromMonster(rules, attackerDefinition, activeCharacter.Name, restoredEvaluator);
-                restoredTemplate.Creature.Track("hit_points").Current = 5;
-                Combatant restoredAttacker = new(activeCharacter.Name, restoredTemplate.Creature, restoredTemplate.Uses) { Character = activeCharacter };
+                activeCharacter = character.Copy();
+                Combatant restoredAttacker = Combatant.FromCharacter(rules, activeCharacter);
                 active = CombatRunner.Restore(rules, combat,
                 [
                     new CombatSide("Attackers", [restoredAttacker]),

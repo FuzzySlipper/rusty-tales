@@ -416,6 +416,7 @@ public sealed record CombatTransformState(
     string DisplayName,
     string? OriginalMonsterId,
     Dictionary<string, decimal> OriginalValues,
+    Dictionary<string, decimal> FormValues,
     Dictionary<string, decimal?> OriginalTrackMaximums,
     string TracksMode,
     int? RemainingRounds,
@@ -536,15 +537,35 @@ public sealed record CombatConditionState(
     long? NextEmitGameMs,
     decimal? TurnsLeft);
 
-/// <summary>Per-copy item state tracked across a combat continuation.</summary>
+/// <summary>An item a creature without a character took in the fight, with its state where that differs from a new one's.</summary>
 public sealed record CombatItemState(
-    string Key,
     string ItemId,
-    IReadOnlyDictionary<string, System.Text.Json.JsonElement>? State,
-    bool Consumed,
-    bool IsEquipped,
-    int SlotIndex,
-    bool IsSharedPack);
+    IReadOnlyDictionary<string, System.Text.Json.JsonElement> State);
+
+/// <summary>
+/// The creature behind a fighter that lives only in this fight: a spawned or summoned monster. A character
+/// keeps all of this itself, so the fight saves none of it.
+/// </summary>
+public sealed class CombatCreatureState
+{
+    public Dictionary<string, TrackValue> Tracks { get; set; } = [];
+
+    public Dictionary<string, ResourcePoolValue> Pools { get; set; } = [];
+
+    public Dictionary<string, decimal> Values { get; set; } = [];
+
+    public Dictionary<string, decimal> AdvancementBonuses { get; set; } = [];
+
+    public int? Level { get; set; }
+
+    public int Age { get; set; }
+
+    public List<CombatConditionState> Conditions { get; set; } = [];
+
+    public Dictionary<string, int> CastsLeft { get; set; } = [];
+
+    public List<CombatItemState> Taken { get; set; } = [];
+}
 
 /// <summary>
 /// Serializable state for resuming a combat at a decision or an operation
@@ -554,7 +575,7 @@ public sealed record CombatItemState(
 public sealed class CombatContinuationState
 {
     /// <summary>The only format this version reads. A fight saved in another is refused.</summary>
-    public const int CurrentFormat = 3;
+    public const int CurrentFormat = 4;
 
     public int Format { get; set; } = CurrentFormat;
 
@@ -816,39 +837,15 @@ public sealed class CombatantState
 
     public Dictionary<string, int> Budget { get; set; } = [];
 
-    public Dictionary<string, decimal?> Tracks { get; set; } = [];
-
-    /// <summary>Per-combat maxima kept separately from current track values.</summary>
-    public Dictionary<string, decimal> TrackMaximums { get; set; } = [];
-
-    /// <summary>Named dynamic resource pools carried through combat save/load.</summary>
-    public Dictionary<string, ResourcePoolValue> Pools { get; set; } = [];
-
-    public Dictionary<string, decimal> Values { get; set; } = [];
-
     public Dictionary<string, int> Rolled { get; set; } = [];
-
-    public List<CombatConditionState> Conditions { get; set; } = [];
 
     public List<string> AppliedThisTurn { get; set; } = [];
 
-    public List<string> Preparing { get; set; } = [];
+    /// <summary>For a character, by condition: its turns left of each one given in rounds. The condition itself is the character's.</summary>
+    public Dictionary<string, decimal> TurnsLeft { get; set; } = [];
 
-    public List<string> Prepared { get; set; } = [];
-
-    public Dictionary<string, int> CastsLeft { get; set; } = [];
-
-    public List<CombatItemState> Items { get; set; } = [];
-
-    public int Age { get; set; }
-
-    public int? Level { get; set; }
-
-    public Dictionary<string, decimal> AdvancementBonuses { get; set; } = [];
-
-    public Dictionary<string, decimal> PendingStatDeltas { get; set; } = [];
-
-    public int PendingLevelDelta { get; set; }
+    /// <summary>The creature itself, for a fighter that is no character.</summary>
+    public CombatCreatureState? Creature { get; set; }
 
     public CombatControlMode Controller { get; set; }
 }

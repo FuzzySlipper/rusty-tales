@@ -1801,7 +1801,7 @@ public sealed class AreaObjects(CampaignRunner runner)
             return false;
         }
 
-        Creature casterCreature = caster.ToCreature();
+        Creature casterCreature = caster.ToLiveCreature();
         Evaluator evaluator = new(Rules, dice);
         List<(Definition Track, decimal Amount)> prices = [];
         if (spell.Json.TryGetProperty("cost", out JsonElement cost))
@@ -1834,11 +1834,6 @@ public sealed class AreaObjects(CampaignRunner runner)
             decimal next = current - amount;
             casterCreature.Track(track.Id).Current = next;
             spent.Add((track, amount, next));
-        }
-
-        if (spent.Count > 0)
-        {
-            SceneOperations.Sync(caster, casterCreature);
         }
 
         if (needsPreparing)

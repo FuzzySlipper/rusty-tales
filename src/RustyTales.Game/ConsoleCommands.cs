@@ -1129,8 +1129,8 @@ internal static class ConsoleCommands
             && CampaignRunner.TryResolveMemberToken(session.Runner.State.Party, token, out int memberNumber)
             && memberNumber >= 1 && memberNumber <= session.Runner.State.Party.Count)
         {
-            int partyIndex = memberNumber - 1;
-            if (pending.Participants.FirstOrDefault(source => source.PartyIndex == partyIndex) is PendingCombatantSource participant)
+            string characterId = session.Runner.State.Party[memberNumber - 1].Id;
+            if (pending.Participants.FirstOrDefault(source => source.CharacterId == characterId) is PendingCombatantSource participant)
             {
                 return participant.Id;
             }

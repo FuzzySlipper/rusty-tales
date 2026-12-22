@@ -41,8 +41,8 @@ public static class CharacterMutations
     /// maximum (<c>max_&lt;track&gt;</c>), a numeric derived stat bonus, or
     /// character <c>age</c>.
     /// </summary>
-    public static bool ApplyAlterStat(RuleSet rules, Character character, string stat, decimal delta, out decimal after) =>
-        ChangeStat(rules, StatHolder.Of(character), stat, null, delta, out _, out after);
+    public static bool ApplyAlterStat(RuleSet rules, Character character, string stat, decimal delta, out decimal applied, out decimal after) =>
+        ChangeStat(rules, StatHolder.Of(character), stat, null, delta, out applied, out after);
 
     /// <summary>
     /// Sets an attribute (clamped to its [min, max]), a track maximum (<c>max_&lt;track&gt;</c>),
@@ -60,41 +60,8 @@ public static class CharacterMutations
     /// so subsequent checks and damage rolls reflect the change during the fight,
     /// returning both the resulting value and the actual clamped delta applied.
     /// </summary>
-    public static bool ApplyAlterStatToCreature(RuleSet rules, Creature creature, string stat, decimal delta, out decimal after, out decimal appliedDelta) =>
-        ChangeStat(rules, StatHolder.Of(creature), stat, null, delta, out appliedDelta, out after);
-
-    /// <summary>
-    /// Changes a stat on a character and on the creature a scene made from it. The creature may already
-    /// have conditions the character gets only when the scene ends, so what the change came to is read
-    /// from it, and a track's maximum is changed there and copied to the character.
-    /// </summary>
-    internal static bool ChangeStatInScene(RuleSet rules, Character character, Creature creature, string stat, decimal? set, decimal by, out decimal delta, out decimal after)
-    {
-        if (rules.TryTrack(stat, out Definition? track, out bool maximum) && maximum && track is not null)
-        {
-            bool changed = ChangeStat(rules, StatHolder.Of(creature), stat, set, by, out delta, out after);
-            if (!ReferenceEquals(creature.Durable, character.Durable))
-            {
-                TrackValue value = creature.Tracks[track.Id];
-                character.Tracks[track.Id] = new TrackValue { Current = value.Current, Max = value.Max };
-            }
-
-            return changed;
-        }
-
-        if (!ChangeStat(rules, StatHolder.Of(character), stat, set, by, out delta, out after))
-        {
-            return false;
-        }
-
-        ChangeStat(rules, StatHolder.Of(creature), stat, set, by, out _, out decimal seen);
-        if (rules.Stats.TryGetValue(stat, out Stat? derived) && !derived.IsAttribute)
-        {
-            after = seen;
-        }
-
-        return true;
-    }
+    public static bool ApplyAlterStatToCreature(RuleSet rules, Creature creature, string stat, decimal delta, out decimal applied, out decimal after) =>
+        ChangeStat(rules, StatHolder.Of(creature), stat, null, delta, out applied, out after);
 
     /// <summary>
     /// Sets a stat to <paramref name="set"/>, or moves it by <paramref name="by"/> when that is null.
@@ -233,11 +200,10 @@ public static class CharacterMutations
     }
 
     /// <summary>
-    /// Applies <c>alter_level</c> immediately to an in-combat <see cref="Creature"/>
-    /// (and scales its level track maximum proportionally) without mutating any
-    /// underlying <see cref="Character"/> until combat syncs.
+    /// Applies <c>alter_level</c> to a creature with no character of its own, and scales its level
+    /// track maximum in proportion.
     /// </summary>
-    public static int ApplyAlterLevelToCreature(RuleSet rules, Creature creature, Character? backing, int delta, out int newLevel)
+    public static int ApplyAlterLevelToCreature(RuleSet rules, Creature creature, int delta, out int newLevel)
     {
         int currentLevel = creature.Level ?? 1;
         if (delta >= 0 || currentLevel <= 1)
@@ -249,18 +215,7 @@ public static class CharacterMutations
         int remove = Math.Min(-delta, currentLevel - 1);
         int targetLevel = currentLevel - remove;
         decimal lostGain = 0;
-        if (backing is not null && backing.Levels.Count >= currentLevel)
-        {
-            for (int i = 0; i < remove; i++)
-            {
-                int idx = currentLevel - 1 - i;
-                if (idx >= 0 && idx < backing.Levels.Count)
-                {
-                    lostGain += backing.Levels[idx].Gain;
-                }
-            }
-        }
-        else if (rules.LevelTrack is Definition lt && creature.Tracks.TryGetValue(lt.Id, out TrackValue? existing) && existing.Max is decimal m)
+        if (rules.LevelTrack is Definition lt && creature.Tracks.TryGetValue(lt.Id, out TrackValue? existing) && existing.Max is decimal m)
         {
             lostGain = decimal.Truncate(m * remove / currentLevel);
         }

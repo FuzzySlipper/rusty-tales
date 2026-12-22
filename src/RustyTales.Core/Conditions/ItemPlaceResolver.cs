@@ -247,7 +247,7 @@ internal static class ItemPlaceResolver
         }
 
         if (runner.Fights.ActiveCombatRunner is Combat.CombatRunner liveCombat
-            && liveCombat.FindLiveCombatItem(placeKey) is (Combat.Combatant combatOwner, Combat.CombatItemCopy combatCopy))
+            && liveCombat.FindLiveCombatItem(placeKey) is (Combat.Combatant combatOwner, Combat.CombatItem combatCopy))
         {
             EntityPlace syntheticPlace = combatCopy.IsSharedPack || combatOwner.Character is null
                 ? EntityPlace.StashItem(runner.State.Characters.Id, combatCopy.SlotIndex)
@@ -255,9 +255,9 @@ internal static class ItemPlaceResolver
             return new ResolvedItemPlace(
                 syntheticPlace,
                 combatCopy.Copy,
-                Read: () => combatCopy.Consumed ? null : combatCopy.Copy,
-                Take: () => liveCombat.MarkCombatItemConsumed(combatOwner, combatCopy),
-                Replace: updated => liveCombat.UpdateLiveCombatItem(combatOwner, combatCopy, updated),
+                Read: () => combatCopy.Gone ? null : combatCopy.Copy,
+                Take: () => liveCombat.RemoveItem(combatOwner, combatCopy),
+                Replace: updated => liveCombat.UpdateItem(combatOwner, combatCopy, updated),
                 HolderLabel: combatCopy.IsSharedPack ? "pack" : $"{combatOwner.DisplayName}'s pack",
                 SourceKind: "combat",
                 SourceId: combatCopy.Key,

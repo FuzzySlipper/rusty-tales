@@ -180,7 +180,7 @@ public sealed class HostedGameTests
             {
                 Assert.True(fighting.Elapsed < TimeSpan.FromSeconds(60), "The fight didn't come round to everyone within 60 s.");
                 if (host.Combat!.PendingDecision is not CombatDecision decision
-                    || host.CombatMetadata!.Participants.Single(participant => participant.Id == decision.ActorId).PartyIndex is not int index)
+                    || host.CombatMetadata!.Participants.Single(participant => participant.Id == decision.ActorId).PartyIndex(host.Runner!.State) is not int index)
                 {
                     Tick();
                     Thread.Sleep(20);

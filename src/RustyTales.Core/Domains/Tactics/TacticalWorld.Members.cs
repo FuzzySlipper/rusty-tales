@@ -56,7 +56,7 @@ internal sealed partial class TacticalWorld
     {
         if (actor.Member is not null)
         {
-            return actor.Member.ToCreature();
+            return actor.Member.ToLiveCreature();
         }
 
         if (actor.Fighter is not BodyMember fighter)
@@ -536,7 +536,6 @@ internal sealed partial class TacticalWorld
         Evaluator evaluator = new(_context.Rules, _context.Dice);
         Creature creature = member.ToLiveCreature(member.Name);
         TrackOperations.Damage(evaluator, creature, track, flooredAmount);
-        SceneOperations.Sync(member, creature);
         decimal remaining = creature.Track(track.Id).Current ?? 0m;
         int memberNumber = Campaign.Party.IndexOf(member) + 1;
         _context.Emit(new SceneDamageFact(memberNumber, member.Name, track, flooredAmount, remaining, stimulusId));

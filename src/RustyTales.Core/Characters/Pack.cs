@@ -115,6 +115,14 @@ public sealed class Pack : IEnumerable<Definition>
 
     public void Clear() => _cells.Clear();
 
+    /// <summary>Makes the pack hold what <paramref name="other"/> holds, cell for cell.</summary>
+    internal void Replace(Pack other)
+    {
+        List<ItemCopy?> cells = [.. other._cells];
+        _cells.Clear();
+        _cells.AddRange(cells);
+    }
+
     /// <summary>The first empty cell among the first <paramref name="spaces"/>, or -1 when they are all full.</summary>
     public int FreeCell(int spaces)
     {

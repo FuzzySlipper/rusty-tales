@@ -156,7 +156,7 @@ public sealed class TagsAndDamageTypeTests
         Assert.Equal(10m, coldHit.Amount); // 5 * 2 vulnerability
         Assert.Equal("cold", coldHit.DamageType);
 
-        // Untyped damage preserves existing Describe() without type label.
+        // Untyped damage preserves existing Describe() without type label. The first fight cost Pyro 8.
         DiceRoller dice3 = new(DeterministicRandom.Shared, 8, "fight3");
         CombatResult untypedResult = CombatRunner.Run(
             rules, combat,
@@ -167,10 +167,11 @@ public sealed class TagsAndDamageTypeTests
             dice3, 1);
         DamageFact rawHit = untypedResult.Facts.OfType<DamageFact>().First(f => f.Who == "Pyro");
         Assert.Null(rawHit.DamageType);
-        Assert.Equal("Pyro loses 4 hp (16 left).", rawHit.Describe());
+        Assert.Equal("Pyro loses 4 hp (8 left).", rawHit.Describe());
 
         // 3. Non-combat trap applies fire resistance from equipped Fire Cloak: floor(9 * 0.5) = 4.
         pyromancer.Equipment.Add(fireCloak);
+        pyromancer.Tracks["hp"].Current = 20;
         CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [pyromancer], 9);
         CampaignRunner runner = new(rules, state);
         runner.Begin(DeterministicRandom.Shared);

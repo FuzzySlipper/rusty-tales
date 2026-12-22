@@ -395,7 +395,7 @@ internal sealed class TurnWake : IDisposable
             return null;
         }
 
-        if (session.CombatMetadata?.Participants.FirstOrDefault(p => p.Id == actorId)?.PartyIndex is int partyIndex)
+        if (session.CombatMetadata?.Participants.FirstOrDefault(p => p.Id == actorId)?.PartyIndex(session.Runner!.State) is int partyIndex)
         {
             uint owner = table.OwnerOf(partyIndex);
             return table.SeatOf(owner)?.Name;

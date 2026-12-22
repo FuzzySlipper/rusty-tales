@@ -17,7 +17,7 @@ public sealed partial class CombatRunner
     private CombatTurnTime _turnTime;
 
     /// <summary>The clock this fight runs on; its own until a campaign gives it the central one.</summary>
-    internal IFightClock Clock { get; set; } = new LoneFightClock();
+    internal IFightWorld World { get; set; } = new LoneFightWorld();
 
     /// <summary>
     /// Time the turns taken so far still owe the clock, in game milliseconds: zero when it has passed but
@@ -80,8 +80,8 @@ public sealed partial class CombatRunner
     /// </summary>
     private bool PlayOwedTime()
     {
-        Clock.Commit();
-        if (!Clock.Play(this))
+        World.Commit();
+        if (!World.Play(this))
         {
             return false;
         }
@@ -93,7 +93,7 @@ public sealed partial class CombatRunner
         }
 
         ClearTimeStopIfCasterDefeated();
-        Clock.Commit();
+        World.Commit();
         return true;
     }
 
@@ -124,7 +124,7 @@ public sealed partial class CombatRunner
 
     private IEnumerable<(Combatant Member, ActiveCondition Entry)> OwnTimedConditions() =>
         from member in Everyone
-        where !Clock.KeepsConditionsOf(member)
+        where !World.KeepsConditionsOf(member)
         from entry in member.ActiveConditions.Entries
         where entry.TurnsLeft is null && entry.Expiry.Kind == ConditionExpiryKind.SystemicGameMs
         select (member, entry);
@@ -137,7 +137,7 @@ public sealed partial class CombatRunner
     private void HoldForRounds(Combatant who, Definition condition, decimal rounds)
     {
         ActiveCondition entry = who.ActiveConditions.Find(condition)!;
-        entry.Expiry = ConditionExpiry.SystemicGameMs(checked(Clock.NowMs + (long)decimal.Ceiling(Math.Max(0, rounds) * RoundMs)));
+        entry.Expiry = ConditionExpiry.SystemicGameMs(checked(World.NowMs + (long)decimal.Ceiling(Math.Max(0, rounds) * RoundMs)));
         entry.TurnsLeft = TakesTurns(who) ? rounds : null;
     }
 

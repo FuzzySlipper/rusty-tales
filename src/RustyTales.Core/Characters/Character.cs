@@ -270,103 +270,76 @@ public sealed class Character
     /// <summary>The current expedition perception result, when one was resolved.</summary>
     public PerceptionState? Perception { get; set; }
 
-    internal Character Copy()
+    /// <summary>A separate character with the same ID and the same state.</summary>
+    public Character Copy()
     {
-        Character copy = new()
-        {
-            Id = Id, Name = Name, Modules = Modules, Race = Race, Creation = Creation,
-            Lifepath = Lifepath, Age = Age, LifepathEnded = LifepathEnded,
-            Experience = Experience, Portrait = Portrait, Look = Look, Npc = Npc,
-            Perception = Perception,
-            RetainedSpells = RetainedSpells,
-            UsesFormerClasses = UsesFormerClasses, ForfeitsExperience = ForfeitsExperience,
-            CombatControlPreference = CombatControlPreference,
-            SkillPointsCommitted = SkillPointsCommitted,
-            SkillPointData = SkillPointData is SkillPointOptions options
-                ? new SkillPointOptions(options.Profession, options.Personal, options.Skills.ToList())
-                : null,
-            Prepared = Prepared?.ToList(),
-        };
-        Capabilities.CopyInto(copy.Capabilities);
-        copy.Levels.AddRange(Levels);
-        copy.CareerTerms.AddRange(CareerTerms);
-        copy.LeftClasses.AddRange(LeftClasses);
-        copy.Equipment.AddCopies(Equipment.Copies);
-        for (int cell = 0; cell < Pack.CopyCells.Count; cell++)
-        {
-            copy.Pack.Put(cell, Pack.CopyAt(cell));
-        }
-
-        copy.Spells.AddRange(Spells);
-        copy.Memorised.AddRange(Memorised);
-        Durable.CopyInto(copy.Durable);
-
-        copy.MilestoneFeatures.AddRange(MilestoneFeatures);
-        foreach (var entry in ClassExperience)
-        {
-            copy.ClassExperience.Add(entry.Key, entry.Value);
-        }
-
-        foreach (var entry in Attributes)
-        {
-            copy.Attributes.Add(entry.Key, entry.Value);
-        }
-
-        foreach (var entry in Balances)
-        {
-            copy.Balances.Add(entry.Key, entry.Value);
-        }
-
-        foreach (var entry in StatBonuses)
-        {
-            copy.StatBonuses.Add(entry.Key, entry.Value);
-        }
-
-        copy.KeyedModifiers.AddRange(KeyedModifiers);
-
-        foreach (var entry in SkillAllocations)
-        {
-            copy.SkillAllocations.Add(entry.Key, entry.Value);
-        }
-
-        foreach (var entry in SkillMarks)
-        {
-            copy.SkillMarks.Add(entry.Key, entry.Value);
-        }
-
-        copy.SkillPoints = SkillPoints;
-        foreach (var entry in RankedSkills)
-        {
-            copy.RankedSkills.Add(entry.Key, entry.Value);
-        }
-
-        copy.PromotionHistory.AddRange(PromotionHistory);
-        foreach (string tag in Tags)
-        {
-            copy.Tags.Add(tag);
-        }
-
-        foreach ((string tk, string tv) in Traits)
-        {
-            copy.Traits[tk] = tv;
-        }
-
-        foreach ((string fk, Value fv) in StoryFlags)
-        {
-            copy.StoryFlags[fk] = fv;
-        }
-
-        foreach ((string mapName, SortedDictionary<string, decimal> map) in Maps)
-        {
-            copy.Maps[mapName] = new SortedDictionary<string, decimal>(map, StringComparer.Ordinal);
-        }
-
-        foreach ((string bitsetName, SortedSet<int> bits) in Bitsets)
-        {
-            copy.Bitsets[bitsetName] = [.. bits];
-        }
-
+        Character copy = new() { Id = Id, Name = Name, Modules = Modules, Race = Race };
+        CopyInto(copy);
         return copy;
+    }
+
+    /// <summary>
+    /// Makes <paramref name="into"/> what this character is, in everything but its ID. Who holds
+    /// <paramref name="into"/> keeps the same character, so this also takes one back to an earlier copy.
+    /// </summary>
+    internal void CopyInto(Character into)
+    {
+        into.Name = Name;
+        into.Modules = Modules;
+        into.Race = Race;
+        into.Creation = Creation;
+        into.Lifepath = Lifepath;
+        into.Age = Age;
+        into.LifepathEnded = LifepathEnded;
+        into.Experience = Experience;
+        into.Portrait = Portrait;
+        into.Look = Look;
+        into.Npc = Npc;
+        into.Perception = Perception;
+        into.RetainedSpells = RetainedSpells;
+        into.UsesFormerClasses = UsesFormerClasses;
+        into.ForfeitsExperience = ForfeitsExperience;
+        into.CombatControlPreference = CombatControlPreference;
+        into.SkillPoints = SkillPoints;
+        into.SkillPointsCommitted = SkillPointsCommitted;
+        into.SkillPointData = SkillPointData is SkillPointOptions options
+            ? new SkillPointOptions(options.Profession, options.Personal, options.Skills.ToList())
+            : null;
+        into.Prepared = Prepared?.ToList();
+        Capabilities.CopyInto(into.Capabilities);
+        Durable.CopyInto(into.Durable);
+        into.Equipment.Replace(Equipment.Copies);
+        into.Pack.Replace(Pack);
+
+        Replace(into.Levels, Levels);
+        Replace(into.CareerTerms, CareerTerms);
+        Replace(into.LeftClasses, LeftClasses);
+        Replace(into.Spells, Spells);
+        Replace(into.Memorised, Memorised);
+        Replace(into.MilestoneFeatures, MilestoneFeatures);
+        Replace(into.KeyedModifiers, KeyedModifiers);
+        Replace(into.PromotionHistory, PromotionHistory);
+        Replace(into.Tags, Tags);
+        Replace(into.ClassExperience, ClassExperience);
+        Replace(into.Attributes, Attributes);
+        Replace(into.Balances, Balances);
+        Replace(into.StatBonuses, StatBonuses);
+        Replace(into.SkillAllocations, SkillAllocations);
+        Replace(into.SkillMarks, SkillMarks);
+        Replace(into.RankedSkills, RankedSkills);
+        Replace(into.Traits, Traits);
+        Replace(into.StoryFlags, StoryFlags);
+        Replace(into.Maps, Maps.Select(map => KeyValuePair.Create(map.Key, new SortedDictionary<string, decimal>(map.Value, StringComparer.Ordinal))));
+        Replace(into.Bitsets, Bitsets.Select(bits => KeyValuePair.Create(bits.Key, new SortedSet<int>(bits.Value))));
+    }
+
+    private static void Replace<T>(ICollection<T> into, IEnumerable<T> from)
+    {
+        into.Clear();
+        foreach (T entry in from)
+        {
+            into.Add(entry);
+        }
     }
 
     /// <summary>The portrait asset the character is shown with, when one was chosen.</summary>
@@ -381,13 +354,30 @@ public sealed class Character
     /// <summary>
     /// The character as a creature that acts on the character's own
     /// <see cref="Durable"/> state, so damage, conditions and timers it takes
-    /// stay with the character: tactical play uses it.
+    /// stay with the character. The rest of its sheet is read once, here;
+    /// <see cref="WriteSheet"/> reads it again.
     /// </summary>
-    public Creature ToLiveCreature(string label) => ToCreature(label, live: true);
+    public Creature ToLiveCreature(string label = "self") => ToCreature(label, live: true);
 
     private Creature ToCreature(string label, bool live)
     {
-        Creature creature = new(label, live ? Durable : Durable.Copy()) { CharacterId = Id, Class = Class, Race = Race, Level = Level, Age = Age };
+        Creature creature = new(label, live ? Durable : Durable.Copy());
+        WriteSheet(creature);
+        return creature;
+    }
+
+    /// <summary>
+    /// Writes what expressions read of the character besides its <see cref="Durable"/> state onto
+    /// <paramref name="creature"/>, over what was there: levels, scores, bonuses, features, gear and tags.
+    /// </summary>
+    internal void WriteSheet(Creature creature)
+    {
+        creature.CharacterId = Id;
+        creature.Race = Race;
+        creature.Level = Level;
+        creature.Age = Age;
+        creature.LevelsTaken.Clear();
+        creature.ClassLevels.Clear();
         Dictionary<Definition, int> reached = [];
         foreach (LevelTaken taken in Levels.Where(taken => taken.Class is not null))
         {
@@ -409,37 +399,15 @@ public sealed class Character
         creature.AdvancingClasses = reached.Keys.Count(characterClass => !LeftClasses.Contains(characterClass));
         creature.FormerLevel = LeftClasses.Select(characterClass => reached.GetValueOrDefault(characterClass)).DefaultIfEmpty(0).Max();
 
-        foreach ((string id, decimal score) in Attributes)
-        {
-            creature.Values[id] = score;
-        }
-
-        foreach ((string id, decimal bonus) in StatBonuses)
-        {
-            creature.AdvancementBonuses[id] = bonus;
-        }
-
-        creature.KeyedModifiers.AddRange(KeyedModifiers);
-
-        creature.Features.AddRange(Features);
-        foreach ((string id, RankedSkill ranked) in RankedSkills)
-        {
-            creature.RankedSkills[id] = ranked;
-        }
-
-        creature.Equipment.AddCopies(Equipment.Copies);
+        Replace(creature.Values, Attributes);
+        Replace(creature.AdvancementBonuses, StatBonuses);
+        Replace(creature.KeyedModifiers, KeyedModifiers);
+        Replace(creature.Features, Features);
+        Replace(creature.RankedSkills, RankedSkills);
+        Replace(creature.Tags, Tags);
+        Replace(creature.Traits, Traits);
+        creature.Equipment.Replace(Equipment.Copies);
         creature.PackWeight = Pack.Copies.Sum(copy => copy.TotalWeight);
-        foreach (string tag in Tags)
-        {
-            creature.Tags.Add(tag);
-        }
-
-        foreach ((string tk, string tv) in Traits)
-        {
-            creature.Traits[tk] = tv;
-        }
-
-        return creature;
     }
 
     /// <summary>

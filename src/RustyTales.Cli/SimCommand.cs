@@ -98,7 +98,7 @@ internal static class SimCommand
                 DiceRoller dice = new(DeterministicRandom.Shared, stream);
                 List<CombatSide> sides = Encounters.Distinct(
                 [
-                    new("Party", party.Select(character => Combatant.FromCharacter(rules, character)).ToList()),
+                    new("Party", party.Select(character => Combatant.FromCharacter(rules, character.Copy())).ToList()),
                     new(encounter.Name, Encounters.Spawn(rules, encounter, dice)),
                 ]);
                 results.Add(CombatRunner.Run(

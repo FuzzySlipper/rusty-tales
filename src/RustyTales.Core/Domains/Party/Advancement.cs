@@ -585,79 +585,9 @@ public sealed class Advancement(CampaignRunner runner)
 
             foreach ((Character live, Character savedChar) in savedMembers)
             {
-                RestoreCharacterFromCopy(live, savedChar);
+                savedChar.CopyInto(live);
             }
         };
-    }
-
-    private static void RestoreCharacterFromCopy(Character live, Character savedChar)
-    {
-        savedChar.Durable.CopyInto(live.Durable);
-        live.Attributes.Clear();
-        foreach ((string k, decimal v) in savedChar.Attributes)
-        {
-            live.Attributes[k] = v;
-        }
-
-        live.StatBonuses.Clear();
-        foreach ((string k, decimal v) in savedChar.StatBonuses)
-        {
-            live.StatBonuses[k] = v;
-        }
-
-        live.Levels.Clear();
-        live.Levels.AddRange(savedChar.Levels);
-        live.ClassExperience.Clear();
-        foreach ((Definition cls, decimal xp) in savedChar.ClassExperience)
-        {
-            live.ClassExperience[cls] = xp;
-        }
-
-        live.LeftClasses.Clear();
-        live.LeftClasses.AddRange(savedChar.LeftClasses);
-        live.Experience = savedChar.Experience;
-        live.SkillPoints = savedChar.SkillPoints;
-        RestoreMaps(live.Maps, CloneMaps(savedChar.Maps));
-        RestoreBitsets(live.Bitsets, CloneBitsets(savedChar.Bitsets));
-        live.RankedSkills.Clear();
-        foreach ((string k, RankedSkill v) in savedChar.RankedSkills)
-        {
-            live.RankedSkills[k] = v;
-        }
-
-        live.MilestoneFeatures.Clear();
-        live.MilestoneFeatures.AddRange(savedChar.MilestoneFeatures);
-        live.KeyedModifiers.Clear();
-        live.KeyedModifiers.AddRange(savedChar.KeyedModifiers);
-        live.StoryFlags.Clear();
-        foreach ((string k, RustyTales.Kernel.Expressions.Value v) in savedChar.StoryFlags)
-        {
-            live.StoryFlags[k] = v;
-        }
-
-        live.Traits.Clear();
-        foreach ((string k, string v) in savedChar.Traits)
-        {
-            live.Traits[k] = v;
-        }
-
-        live.Tags.Clear();
-        foreach (string tag in savedChar.Tags)
-        {
-            live.Tags.Add(tag);
-        }
-
-        live.Balances.Clear();
-        foreach ((string k, decimal v) in savedChar.Balances)
-        {
-            live.Balances[k] = v;
-        }
-
-        live.Spells.Clear();
-        live.Spells.AddRange(savedChar.Spells);
-        live.Memorised.Clear();
-        live.Memorised.AddRange(savedChar.Memorised);
-        live.Prepared = savedChar.Prepared is null ? null : [.. savedChar.Prepared];
     }
 
     private static Dictionary<string, Dictionary<string, decimal>> CloneMaps(IDictionary<string, SortedDictionary<string, decimal>> source) =>

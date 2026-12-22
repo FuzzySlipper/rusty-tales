@@ -88,7 +88,7 @@ public sealed class PartyTableTests
 
             CombatDecision decision = Assert.IsType<CombatDecision>(session.Combat!.PendingDecision);
             PendingCombatantSource fighter = session.CombatMetadata!.Participants.Single(participant => participant.Id == decision.ActorId);
-            uint owner = table.OwnerOf(fighter.PartyIndex!.Value);
+            uint owner = table.OwnerOf(fighter.PartyIndex(session.Runner!.State)!.Value);
             uint other = owner == Bo ? Ann + 10 : Bo;
             table.ViewSent(session, 7);
             Assert.Equal("That fighter isn't yours.", For(session, engine, other, new { action = "combat-end-turn", actor = decision.ActorId }, seen: 7));
@@ -186,20 +186,20 @@ public sealed class PartyTableTests
 
             CombatDecision decision = Assert.IsType<CombatDecision>(session.Combat!.PendingDecision);
             PendingCombatantSource fighter = session.CombatMetadata!.Participants.Single(participant => participant.Id == decision.ActorId);
-            uint owner = table.OwnerOf(fighter.PartyIndex!.Value);
+            uint owner = table.OwnerOf(fighter.PartyIndex(session.Runner!.State)!.Value);
             Assert.True(owner is Ann or Bo);
 
             session.SeatLeft(engine, owner);
 
             // The fight no longer waits on the absent player; their character is on Core's automatic control.
             Assert.NotEqual(decision.ActorId, session.Combat?.PendingDecision?.ActorId);
-            Assert.Equal(CombatControlMode.Automatic, session.Runner!.State.Party[fighter.PartyIndex.Value].CombatControlPreference);
-            Assert.Contains(fighter.PartyIndex.Value, table.Covered);
+            Assert.Equal(CombatControlMode.Automatic, session.Runner!.State.Party[fighter.PartyIndex(session.Runner!.State)!.Value].CombatControlPreference);
+            Assert.Contains(fighter.PartyIndex(session.Runner!.State)!.Value, table.Covered);
 
             session.SeatJoined(engine, owner + 20, owner == Ann ? "ann-key" : "bo-key", "back");
-            Assert.Equal(CombatControlMode.Manual, session.Runner.State.Party[fighter.PartyIndex.Value].CombatControlPreference);
+            Assert.Equal(CombatControlMode.Manual, session.Runner.State.Party[fighter.PartyIndex(session.Runner!.State)!.Value].CombatControlPreference);
             Assert.Empty(table.Covered);
-            Assert.Equal(owner + 20, table.OwnerOf(fighter.PartyIndex.Value));
+            Assert.Equal(owner + 20, table.OwnerOf(fighter.PartyIndex(session.Runner!.State)!.Value));
         });
     }
 

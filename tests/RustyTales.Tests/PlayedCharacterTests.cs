@@ -149,7 +149,7 @@ public sealed class PlayedCharacterTests
             Definition definition = rules.Tracks[track];
             Assert.Equal(start, Max(ada, definition));
 
-            Assert.True(CharacterMutations.ApplyAlterStat(rules, ada, $"max_{track}", 2, out decimal after));
+            Assert.True(CharacterMutations.ApplyAlterStat(rules, ada, $"max_{track}", 2, out _, out decimal after));
             Assert.Equal(start + 2, after);
             Assert.Equal(start + 2, Max(ada, definition));
 
@@ -204,7 +204,7 @@ public sealed class PlayedCharacterTests
         Character ada = runner.State.Party[0];
 
         // Weakened below what her first feature asks, and wearing mail her new class forbids.
-        Assert.True(CharacterMutations.ApplyAlterStat(set.Rules!, ada, "might", -4, out _));
+        Assert.True(CharacterMutations.ApplyAlterStat(set.Rules!, ada, "might", -4, out _, out _));
         ada.Levels[0] = ada.Levels[0] with { Class = Find(set, DefinitionTypes.Class, "mage") };
         ada.ClassExperience.Clear();
 

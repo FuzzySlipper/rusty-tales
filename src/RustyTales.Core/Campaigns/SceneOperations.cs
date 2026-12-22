@@ -40,17 +40,17 @@ public sealed class SceneOperations(CampaignRunner runner)
         int spellMaxPower = 1,
         Definition? spell = null)
     {
-        Creature creature = character.ToCreature();
+        Creature creature = character.ToLiveCreature();
         bool hasCaster = casterCharacter is not null;
         bool sameCharacter = hasCaster && ReferenceEquals(casterCharacter, character);
         Creature self = hasCaster
-            ? (sameCharacter ? creature : casterCharacter!.ToCreature())
+            ? (sameCharacter ? creature : casterCharacter!.ToLiveCreature())
             : creature;
         Creature? target = hasCaster ? creature : null;
         Character selfCharacter = casterCharacter ?? character;
         int selfMember = casterMember ?? member;
         Evaluator evaluator = new(Rules, dice);
-        bool damagedNonCombat = ApplySceneOperationList(
+        bool damagedNonCombat = AllOrNothing([creature, self], () => ApplySceneOperationList(
             owner,
             operationsPath,
             operations,
@@ -73,12 +73,10 @@ public sealed class SceneOperations(CampaignRunner runner)
             worldTarget: worldTarget,
             spellPower: spellPower,
             spellMaxPower: spellMaxPower,
-            spell: spell);
-        Sync(character, creature);
+            spell: spell));
         Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, character);
         if (hasCaster && !sameCharacter)
         {
-            Sync(casterCharacter!, self);
             Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, casterCharacter!);
         }
 
@@ -94,7 +92,46 @@ public sealed class SceneOperations(CampaignRunner runner)
     internal void ApplyToCreature(Definition owner, string operationsPath, JsonElement operations, Creature creature, DiceRoller dice, List<PlayFact> facts)
     {
         Evaluator evaluator = new(Rules, dice);
-        ApplySceneOperationList(owner, operationsPath, operations, null, 0, creature, null, 0, creature, null, evaluator, dice, facts, null, null, check: null, outer: null, quietBasic: false);
+        AllOrNothing([creature], () => ApplySceneOperationList(owner, operationsPath, operations, null, 0, creature, null, 0, creature, null, evaluator, dice, facts, null, null, check: null, outer: null, quietBasic: false));
+    }
+
+    // The states operations running now act on, each as it was when they began or time last moved.
+    private readonly List<(Combat.DurableCombatantState Live, Combat.DurableCombatantState Before)> _unsettled = [];
+
+    /// <summary>
+    /// Runs operations on the creatures' own state. When they fail partway, what they did to it is taken
+    /// back, except what stood before time moved in them (<see cref="Settle"/>).
+    /// </summary>
+    private bool AllOrNothing(IEnumerable<Creature> creatures, Func<bool> operations)
+    {
+        int outer = _unsettled.Count;
+        _unsettled.AddRange(creatures.Select(creature => creature.Durable).Distinct().Select(state => (state, state.Copy())));
+        try
+        {
+            return operations();
+        }
+        catch
+        {
+            foreach ((Combat.DurableCombatantState live, Combat.DurableCombatantState before) in _unsettled.Skip(outer))
+            {
+                before.CopyInto(live);
+            }
+
+            throw;
+        }
+        finally
+        {
+            _unsettled.RemoveRange(outer, _unsettled.Count - outer);
+        }
+    }
+
+    /// <summary>Time that has moved can't be taken back, so neither can what stood while it did.</summary>
+    private void Settle()
+    {
+        foreach ((Combat.DurableCombatantState live, Combat.DurableCombatantState before) in _unsettled)
+        {
+            live.CopyInto(before);
+        }
     }
 
     /// <summary>
@@ -103,6 +140,37 @@ public sealed class SceneOperations(CampaignRunner runner)
     /// <paramref name="defender"/> as <c>target</c>, and optional <paramref name="weapon"/> as <c>item</c>/<c>use</c>.
     /// </summary>
     internal void ApplyCombatAction(
+        Definition combatAction,
+        Creature attacker,
+        Character? attackerChar,
+        int attackerMember,
+        ItemCopy? weapon,
+        Creature defender,
+        Character? defenderChar,
+        int defenderMember,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        bool damagedNonCombat = AllOrNothing(
+            [attacker, defender],
+            () => ResolveCombatAction(combatAction, attacker, attackerChar, attackerMember, weapon, defender, defenderChar, defenderMember, dice, facts));
+        if (defenderChar is not null)
+        {
+            Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, defenderChar);
+        }
+
+        if (attackerChar is not null && !ReferenceEquals(attackerChar, defenderChar))
+        {
+            Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, attackerChar);
+        }
+
+        if (damagedNonCombat)
+        {
+            runner.PartyStatus.CheckNonCombatPartyDefeat(dice, facts);
+        }
+    }
+
+    private bool ResolveCombatAction(
         Definition combatAction,
         Creature attacker,
         Character? attackerChar,
@@ -206,22 +274,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                 useParameters: useParams);
         }
 
-        if (defenderChar is not null)
-        {
-            Sync(defenderChar, defender);
-            Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, defenderChar);
-        }
-
-        if (attackerChar is not null && !ReferenceEquals(attackerChar, defenderChar))
-        {
-            Sync(attackerChar, attacker);
-            Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, attackerChar);
-        }
-
-        if (damagedNonCombat)
-        {
-            runner.PartyStatus.CheckNonCombatPartyDefeat(dice, facts);
-        }
+        return damagedNonCombat;
     }
 
     private bool ApplySceneOperationList(
@@ -252,22 +305,11 @@ public sealed class SceneOperations(CampaignRunner runner)
     {
         Scope CurrentScope() => Scope(self, target) with { Check = check, Outer = outer, Item = item?.Seen, Use = useParameters, SpellPower = spellPower, SpellMaxPower = spellMaxPower, Spell = spell, ConditionValues = owner.Type == DefinitionTypes.Condition ? Evaluator.ConditionValuesOf(creature, owner) : null };
 
-        // The list's creatures were made from their characters before it ran; a keyed stat or check modifier
-        // set or cleared on a character reaches them, so later operations in the same list see it.
-        void SyncKeyedModifiers()
+        // Later operations in the same list see what an earlier one changed on a character's sheet.
+        void RefreshSheets()
         {
-            void Copy(Character? from, Creature? to)
-            {
-                if (from is not null && to is not null)
-                {
-                    to.KeyedModifiers.Clear();
-                    to.KeyedModifiers.AddRange(from.KeyedModifiers);
-                }
-            }
-
-            Copy(character, creature);
-            Copy(selfCharacter, self);
-            Copy(character, target);
+            character?.WriteSheet(creature);
+            selfCharacter?.WriteSheet(self);
         }
 
         // An operation that scripts run too, its expressions worked out as this list's are.
@@ -327,7 +369,6 @@ public sealed class SceneOperations(CampaignRunner runner)
                         && Rules.Find(Domains.Systemic.SystemicDefinitions.Stimulus, damageType, out _) is Definition stimDef
                         && Domains.Systemic.SystemicDomain.Find(State.Domains) is Domains.Systemic.SystemicRuntimeState systemicRuntime)
                     {
-                        affectedCreature.ActiveConditions.CopyInto(affectedCharacter.ActiveConditions);
                         long nowMs = Domains.Systemic.StimulusEngine.CurrentGameMs(runner);
                         Domains.Systemic.StimulusEngine.DeliverStimulus(
                             runner,
@@ -340,14 +381,12 @@ public sealed class SceneOperations(CampaignRunner runner)
                             systemicRuntime.ClockIndex,
                             facts,
                             applyCreatureTrackDamage: false);
-                        affectedCharacter.ActiveConditions.CopyInto(affectedCreature.ActiveConditions);
                     }
 
                     if (affectedCharacter is not null
                         && State.PendingCombat is null
                         && Domains.Tactics.TacticsArea.Find(Rules, State.Area.QualifiedId) is null)
                     {
-                        Sync(affectedCharacter, affectedCreature);
                         damagedNonCombat = true;
                     }
 
@@ -403,7 +442,6 @@ public sealed class SceneOperations(CampaignRunner runner)
                             && State.PendingCombat is null
                             && Domains.Tactics.TacticsArea.Find(Rules, State.Area.QualifiedId) is null)
                         {
-                            Sync(affectedCharacter, affectedCreature);
                             damagedNonCombat = true;
                         }
                     }
@@ -535,12 +573,9 @@ public sealed class SceneOperations(CampaignRunner runner)
                         : "event";
                     if (deltaGameMs > 0)
                     {
-                        // R12015-5: Commit any earlier operations in the same list before jumping the clock so
-                        // scheduled systemic timers fire during the jump, then refresh local copies so outer Sync
-                        // cannot overwrite the jump's transitions.
+                        // Timers that earlier operations of this list set are due in the jump too.
                         if (character is not null)
                         {
-                            Sync(character, creature);
                             Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, character);
                         }
                         else
@@ -550,21 +585,12 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                         if (selfCharacter is not null && !ReferenceEquals(selfCharacter, character))
                         {
-                            Sync(selfCharacter, self);
                             Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, selfCharacter);
                         }
 
+                        Settle();
                         runner.JumpTime(deltaGameMs, reason, dice, facts, emitFact: true);
-
-                        if (character is not null)
-                        {
-                            character.Durable.CopyInto(creature.Durable);
-                        }
-
-                        if (selfCharacter is not null && !ReferenceEquals(selfCharacter, character))
-                        {
-                            selfCharacter.Durable.CopyInto(self.Durable);
-                        }
+                        Settle();
                     }
 
                     break;
@@ -1182,13 +1208,13 @@ public sealed class SceneOperations(CampaignRunner runner)
                         facts.Add(new RefusedFact(modifierRefusal));
                     }
 
-                    SyncKeyedModifiers();
+                    RefreshSheets();
                     break;
                 }
                 case "clear_modifier":
                 {
                     Domains.ModifiersDomain.Clear(runner.Context(dice, facts), operation);
-                    SyncKeyedModifiers();
+                    RefreshSheets();
                     break;
                 }
                 case "set_character_tag":
@@ -1303,8 +1329,9 @@ public sealed class SceneOperations(CampaignRunner runner)
                     decimal delta = CampaignRunner.Located(owner, $"{path}.amount", () => evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number);
                     if (delta != 0 && affectedCharacter is not null
-                        && CharacterMutations.ChangeStatInScene(Rules, affectedCharacter, affectedCreature, stat, null, delta, out decimal changed, out decimal after))
+                        && CharacterMutations.ApplyAlterStat(Rules, affectedCharacter, stat, delta, out decimal changed, out decimal after))
                     {
+                        RefreshSheets();
                         facts.Add(new SceneStatAlteredFact(affectedMember, affectedCharacter.Name, stat, changed, after)
                         {
                             Rolls = dice.Rolls.Skip(before).ToList(),
@@ -1320,8 +1347,9 @@ public sealed class SceneOperations(CampaignRunner runner)
                     decimal targetValue = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.value"), CurrentScope()).Number);
                     if (affectedCharacter is not null
-                        && CharacterMutations.ChangeStatInScene(Rules, affectedCharacter, affectedCreature, stat, targetValue, 0, out decimal delta, out decimal after))
+                        && CharacterMutations.ApplySetStat(Rules, affectedCharacter, stat, targetValue, out decimal delta, out decimal after))
                     {
+                        RefreshSheets();
                         if (delta != 0)
                         {
                             facts.Add(new SceneStatAlteredFact(affectedMember, affectedCharacter.Name, stat, delta, after)
@@ -1351,15 +1379,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     int applied = CharacterMutations.ApplyAlterLevel(Rules, affectedCharacter, delta, out int newLevel);
                     if (applied != 0)
                     {
-                        CharacterMutations.ApplyAlterLevelToCreature(Rules, affectedCreature, null, applied, out _);
-                        // Keep creature's level-track max/current synced with the character's updated track.
-                        if (Rules.LevelTrack is Definition lt && affectedCharacter.Tracks.TryGetValue(lt.Id, out TrackValue? updatedTrack))
-                        {
-                            TrackValue ctv = affectedCreature.Track(lt.Id);
-                            ctv.Max = updatedTrack.Max;
-                            ctv.Current = updatedTrack.Current;
-                        }
-
+                        RefreshSheets();
                         facts.Add(new SceneLevelAlteredFact(affectedMember, affectedCharacter.Name, applied, newLevel)
                         {
                             Rolls = dice.Rolls.Skip(before).ToList(),
@@ -1820,31 +1840,6 @@ public sealed class SceneOperations(CampaignRunner runner)
 
         TileGlyph? glyph = runner.Lighting.TopTileGlyphAt(activeArea, tilemap, x, y);
         return glyph is null ? null : (glyph.Glyph, glyph.Name);
-    }
-
-    /// <summary>
-    /// Takes a creature's tracks and conditions back onto the character, unless
-    /// the creature acted on the character's own state, then forgets the timers
-    /// and values of conditions the character no longer has.
-    /// </summary>
-    internal static void Sync(Character character, Creature creature)
-    {
-        if (!ReferenceEquals(creature.Durable, character.Durable))
-        {
-            character.Tracks.Clear();
-            foreach ((string id, TrackValue value) in creature.Tracks)
-            {
-                character.Tracks[id] = new TrackValue { Current = value.Current, Max = value.Max };
-            }
-
-            character.Pools.Clear();
-            foreach ((string id, Combat.ResourcePoolValue pool) in creature.Pools)
-            {
-                character.Pools[id] = new Combat.ResourcePoolValue { Current = pool.Current, Max = pool.Max };
-            }
-
-            creature.ActiveConditions.CopyInto(character.ActiveConditions);
-        }
     }
 
     private static void FilterPackInPlace(Pack pack, Func<ItemCopy, bool> keep)

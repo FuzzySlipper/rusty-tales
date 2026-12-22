@@ -1,11 +1,13 @@
+using RustyTales.Core.Characters;
+
 namespace RustyTales.Core.Combat;
 
 /// <summary>
-/// The clock a fight runs on. Nothing moves it while anyone chooses: each turn
-/// owes its share of the round once its result stands (<see cref="CombatRunner.OwedMs"/>),
-/// and the fight plays that time before it goes on.
+/// What a fight needs of the world around it: its clock, and somewhere to put what a fighter takes.
+/// Nothing moves the clock while anyone chooses: each turn owes its share of the round once its result
+/// stands (<see cref="CombatRunner.OwedMs"/>), and the fight plays that time before it goes on.
 /// </summary>
-internal interface IFightClock
+internal interface IFightWorld
 {
     /// <summary>The moment condition timers count from, in game milliseconds.</summary>
     long NowMs { get; }
@@ -21,10 +23,13 @@ internal interface IFightClock
     /// left. False when the fight can't go on now: the clock is already moving or was stopped, or the game ended.
     /// </summary>
     bool Play(CombatRunner fight);
+
+    /// <summary>Puts <paramref name="item"/>, which <paramref name="taker"/> took in the fight, where the taker's things go.</summary>
+    void Stow(ItemCopy item, Character taker);
 }
 
-/// <summary>The clock of a fight with no campaign around it, as <c>tales sim</c> runs.</summary>
-internal sealed class LoneFightClock : IFightClock
+/// <summary>The world of a fight with no campaign around it, as <c>tales sim</c> runs.</summary>
+internal sealed class LoneFightWorld : IFightWorld
 {
     private decimal _nowMs;
 
@@ -42,6 +47,8 @@ internal sealed class LoneFightClock : IFightClock
         fight.EndDueConditions(NowMs);
         return true;
     }
+
+    public void Stow(ItemCopy item, Character taker) => taker.Pack.Add(item);
 }
 
 /// <summary>What a turn costs the clock, settled as the turn begins.</summary>

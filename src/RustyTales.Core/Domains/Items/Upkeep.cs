@@ -85,7 +85,7 @@ public sealed class Upkeep(CampaignRunner runner)
                     }
                 }
 
-                foreach (CombatItemCopy copy in liveTarget.Items.Where(item => item.IsEquipped && !item.Consumed).ToList())
+                foreach (CombatItem copy in liveTarget.Items.Where(item => item.IsEquipped))
                 {
                     if (copy.Item.Json.TryGetProperty("each_turn", out JsonElement turnOps))
                     {

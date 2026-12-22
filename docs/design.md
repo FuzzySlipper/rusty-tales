@@ -507,9 +507,8 @@ An item definition may also declare per-copy **instance state**, **curses**,
 - `combat_use`: `{ "spell": "<id>" }` or `{ "action": <use> }`, exposing an
   identified carried or equipped copy as an action choice in combat (both
   automatic and manual live combat) without spending the user's own spell
-  slots. Item consumption, charges and decay persist through combat
-  continuations and sync back to character equipment, personal packs and the
-  shared party pack after combat.
+  slots. Item consumption, charges and decay happen to the item where it is
+  worn or carried, in a personal pack or the shared one.
 
 A ruleset declares further per-copy state with `item_state` definitions
 (an ID, a `value_type` of number, boolean or text, and an `initial` value), and

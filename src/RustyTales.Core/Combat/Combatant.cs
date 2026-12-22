@@ -11,7 +11,7 @@ public sealed record ParameterSource(Definition Owner, string Path);
 /// <summary>An action a combatant can take, with the parameters it is used with.</summary>
 /// <param name="Spell">When the use casts a spell, the spell, whose cost it also spends.</param>
 /// <param name="FromItem">The authored item kind that supplied missing parameters, when this use came from equipment.</param>
-/// <param name="ItemKey">The <see cref="CombatItemCopy.Key"/> consumed when this use comes from an item's <c>combat_use</c>.</param>
+/// <param name="ItemKey">The <see cref="CombatItem.Key"/> consumed when this use comes from an item's <c>combat_use</c>.</param>
 /// <param name="Item">The item definition whose <c>combat_use</c> produced this option.</param>
 /// <param name="ParameterSources">Authored definition + JSON path provenance for each entry in <paramref name="Parameters"/>.</param>
 public sealed record UseOption(
@@ -28,36 +28,6 @@ public sealed record UseOption(
     bool DeviceIgnoreKnown = true,
     bool DeviceIgnoreCosts = true);
 
-/// <summary>One carried or equipped item copy tracked through a combat for charges, consumption and decay.</summary>
-public sealed class CombatItemCopy
-{
-    public required string Key { get; init; }
-
-    /// <summary>The copy as it stands in this fight, with its per-copy state.</summary>
-    public required ItemCopy Copy { get; set; }
-
-    public Definition Item => Copy.Item;
-
-    public bool Identified => Copy.Identified;
-
-    public bool Cursed => Copy.Cursed;
-
-    public int? Charges => Copy.Charges;
-
-    public bool Consumed { get; set; }
-
-    public bool IsEquipped { get; init; }
-
-    /// <summary>Its place in the equipment or pack it came from, or -1 for one taken during the fight.</summary>
-    public int SlotIndex { get; init; }
-
-    public bool IsSharedPack { get; init; }
-
-    public string DisplayName => Copy.DisplayName;
-
-    public ItemCopy ToItemCopy() => Copy;
-}
-
 /// <summary>Runtime backup kept on a <see cref="Combatant"/> while transformed into another monster definition.</summary>
 internal sealed class CombatTransformRecord
 {
@@ -67,7 +37,11 @@ internal sealed class CombatTransformRecord
 
     public string? OriginalMonsterId { get; init; }
 
+    /// <summary>The stats of its true form. A character's are on its own sheet, so it has none here.</summary>
     public required Dictionary<string, decimal> OriginalValues { get; init; }
+
+    /// <summary>The stats the assumed form replaces, as they are now.</summary>
+    public required Dictionary<string, decimal> FormValues { get; init; }
 
     public required Dictionary<string, decimal?> OriginalTrackMaximums { get; init; }
 
@@ -81,7 +55,7 @@ internal sealed class CombatTransformRecord
 /// <summary>A creature in a fight: its side, state for this combat, and the actions it can take.</summary>
 public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseOption> uses, string? id = null)
 {
-    public string Name { get; } = name;
+    public string Name { get; private set; } = name;
 
     /// <summary>
     /// Stable combat identity. It is intentionally separate from <see cref="Name"/>:
@@ -190,20 +164,40 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     /// <summary>The spells it casts only from prepared copies.</summary>
     public HashSet<Definition> Preparing { get; } = [];
 
-    /// <summary>The prepared copies it has left; casting a spell in <see cref="Preparing"/> uses one.</summary>
-    public List<Definition> Prepared { get; } = [];
+    /// <summary>The prepared copies its character has left; casting a spell in <see cref="Preparing"/> uses one.</summary>
+    public IReadOnlyList<Definition> Prepared => Character?.Prepared ?? [];
 
     /// <summary>Casts left of spells it has a number of times a day; those cost nothing else.</summary>
     public Dictionary<Definition, int> CastsLeft => Creature.Durable.CastsLeft;
 
-    /// <summary>Equipped and carried item copies tracked during this combat.</summary>
-    public List<CombatItemCopy> Items { get; } = [];
+    /// <summary>The pack its character's party shares, when it does.</summary>
+    public Pack? SharedPack { get; init; }
 
-    /// <summary>Structural stat/age/max deltas accumulated during this combat, applied to <see cref="Character"/> when combat finishes.</summary>
-    public Dictionary<string, decimal> PendingStatDeltas { get; } = [];
+    /// <summary>What a creature without a character of its own took in this fight.</summary>
+    internal Pack Taken { get; } = new();
 
-    /// <summary>Structural level delta accumulated during this combat (e.g. level drain), applied to <see cref="Character"/> when combat finishes.</summary>
-    public int PendingLevelDelta { get; set; }
+    /// <summary>What it wears and carries now, each item in its own place.</summary>
+    public IReadOnlyList<CombatItem> Items
+    {
+        get
+        {
+            if (Character is not Character character)
+            {
+                return CombatItem.Carried(Taken).ToList();
+            }
+
+            IEnumerable<CombatItem> own = CombatItem.Worn(character.Equipment).Concat(CombatItem.Carried(character.Pack));
+            return (SharedPack is Pack shared ? own.Concat(CombatItem.Carried(shared, shared: true)) : own).ToList();
+        }
+    }
+
+    /// <summary>
+    /// The item <paramref name="use"/> is made with, or null when it has gone. An item keeps its use while
+    /// others are taken off, though the place that names it moves up.
+    /// </summary>
+    internal CombatItem? ItemOf(UseOption use) => use.ItemKey is not string key
+        ? null
+        : Items.FirstOrDefault(item => use.ItemCopy is ItemCopy copy ? ReferenceEquals(item.Copy.Identity, copy.Identity) : item.Key == key);
 
     /// <summary>Whether it has what casting the spell needs besides its cost: a cast left, or a prepared copy if the spell is one it prepares.</summary>
     public bool CanCast(Definition spell)
@@ -219,12 +213,11 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
             return true;
         }
 
-        CombatItemCopy? copy = Items.FirstOrDefault(item => item.Key == use.ItemKey);
+        CombatItem? copy = ItemOf(use);
         int needed = use.Item is not null && use.DeviceSpell is not null
             ? ItemProperties.DeviceSpellChargesPerCast(use.Item)
             : 1;
         return copy is not null
-            && !copy.Consumed
             && copy.Item == use.Item
             && (copy.Charges is null || copy.Charges >= needed);
     }
@@ -232,12 +225,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     /// <summary>Remaining charges for an item-backed use, or null when not charge-tracked.</summary>
     public int? ItemCharges(UseOption use)
     {
-        if (use.ItemKey is null)
-        {
-            return null;
-        }
-
-        return Items.FirstOrDefault(item => item.Key == use.ItemKey)?.Charges;
+        return ItemOf(use)?.Charges;
     }
 
     /// <summary>Uses up a cast left or a prepared copy of the spell, where it has them.</summary>
@@ -249,164 +237,28 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         }
         else if (Preparing.Contains(spell))
         {
-            Prepared.Remove(spell);
+            Character!.Prepared!.Remove(spell);
         }
     }
 
-    /// <summary>The same combatant under another name, before a fight starts.</summary>
-    public Combatant Renamed(string newName)
+    /// <summary>Gives it another name for this fight, where two fighters share one.</summary>
+    internal void Rename(string name)
     {
-        if (newName == Name)
-        {
-            return this;
-        }
-
-        Creature renamed = new(newName, Creature.Durable.Copy())
-        {
-            Class = Creature.Class,
-            Race = Creature.Race,
-            Monster = Creature.Monster,
-            Level = Creature.Level,
-        };
-        foreach ((Definition characterClass, int level) in Creature.ClassLevels)
-        {
-            renamed.ClassLevels[characterClass] = level;
-        }
-
-        renamed.LevelsTaken.AddRange(Creature.LevelsTaken);
-        renamed.Features.AddRange(Creature.Features);
-
-        foreach ((string id, decimal value) in Creature.Values)
-        {
-            renamed.Values[id] = value;
-        }
-
-        foreach ((string id, decimal bonus) in Creature.AdvancementBonuses)
-        {
-            renamed.AdvancementBonuses[id] = bonus;
-        }
-
-        renamed.KeyedModifiers.AddRange(Creature.KeyedModifiers);
-
-        renamed.Equipment.AddCopies(Creature.Equipment.Copies);
-        renamed.Row = Creature.Row;
-        renamed.Depth = Creature.Depth;
-        renamed.Group = Creature.Group;
-        renamed.Age = Creature.Age;
-        Combatant copy = new(newName, renamed, Uses, Id)
-        {
-            Character = Character,
-            Controller = Controller,
-            ExplicitRow = ExplicitRow,
-            Board = Board,
-            Identified = Identified,
-            UnknownName = UnknownName,
-            Summoned = Summoned,
-            PendingLevelDelta = PendingLevelDelta,
-        };
-        foreach ((string stat, decimal delta) in PendingStatDeltas)
-        {
-            copy.PendingStatDeltas[stat] = delta;
-        }
-        copy.Reactions.AddRange(Reactions);
-        copy.Preparing.UnionWith(Preparing);
-        copy.Prepared.AddRange(Prepared);
-        copy.Items.AddRange(Items);
-        return copy;
-    }
-
-    /// <summary>Builds shared-pack <see cref="CombatItemCopy"/> entries shared by reference across party members.</summary>
-    public static List<CombatItemCopy> SharedPackItems(Pack sharedPack)
-    {
-        List<CombatItemCopy> items = [];
-        for (int cell = 0; cell < sharedPack.CopyCells.Count; cell++)
-        {
-            if (sharedPack.CopyAt(cell) is ItemCopy copy)
-            {
-                items.Add(new CombatItemCopy
-                {
-                    Key = $"shared:{cell}",
-                    Copy = copy,
-                    IsEquipped = false,
-                    SlotIndex = cell,
-                    IsSharedPack = true,
-                });
-            }
-        }
-
-        return items;
+        Name = name;
+        Creature.Label = name;
     }
 
     /// <summary>
     /// A character as a combatant: the spells it knows, then its classes'
     /// actions in the order the classes were taken, then its features' actions, with item parameters
     /// from its equipment, then combat-usable items. A use already given (the same action, name and item key) is
-    /// listed once.
+    /// listed once. It acts on the character itself: its tracks, conditions, prepared spells and items.
     /// </summary>
-    /// <remarks>
-    /// With <paramref name="live"/> the combatant acts on the character's own
-    /// <see cref="Character.Durable"/> state, as on-map combat does; otherwise it
-    /// has a copy that a fight hands back when it ends.
-    /// </remarks>
-    public static Combatant FromCharacter(RuleSet rules, Character character, IReadOnlyList<CombatItemCopy>? sharedItems = null, bool live = false)
+    /// <param name="sharedPack">The pack the character's party shares, when it does.</param>
+    public static Combatant FromCharacter(RuleSet rules, Character character, Pack? sharedPack = null)
     {
-        Creature creature = live ? character.ToLiveCreature(character.Name) : character.ToCreature(character.Name);
-        List<CombatItemCopy> items = [];
-        for (int index = 0; index < character.Equipment.Count; index++)
-        {
-            ItemCopy copy = character.Equipment.CopyAt(index);
-            items.Add(new CombatItemCopy
-            {
-                Key = $"equip:{index}",
-                Copy = copy,
-                IsEquipped = true,
-                SlotIndex = index,
-                IsSharedPack = false,
-            });
-        }
-
-        for (int cell = 0; cell < character.Pack.CopyCells.Count; cell++)
-        {
-            if (character.Pack.CopyAt(cell) is ItemCopy copy)
-            {
-                items.Add(new CombatItemCopy
-                {
-                    Key = $"pack:{cell}",
-                    Copy = copy,
-                    IsEquipped = false,
-                    SlotIndex = cell,
-                    IsSharedPack = false,
-                });
-            }
-        }
-
-        if (sharedItems is not null)
-        {
-            items.AddRange(sharedItems);
-        }
-
-        // Known spells (sheet + carried spellbook items) come first, so a caster casts while it can pay.
-        IReadOnlyList<Definition> effectiveSpells = Domains.SpellAccess.EffectiveCombatSpells(rules, character, items);
-        List<UseOption> spells = effectiveSpells
-            .SelectMany(spell => ReadSpellCombatUses(rules, spell, creature.Equipment))
-            .ToList();
-        List<UseOption> uses = spells;
-        uses.AddRange(creature.ClassLevels.Keys
-            .Concat(creature.Features.Distinct())
-            .SelectMany(source => ReadUses(rules, source, "$.actions", creature.Equipment)));
-        foreach (CombatItemCopy copy in items)
-        {
-            if (!copy.Identified || copy.Consumed || !ItemProperties.HasCombatUse(copy.Item))
-            {
-                continue;
-            }
-
-            uses.AddRange(ReadItemCombatUse(rules, copy));
-        }
-
-        uses = uses.DistinctBy(use => (use.Action, use.Name, use.ItemKey)).ToList();
-        Combatant combatant = new(character.Name, creature, uses) { Character = character };
-        combatant.Items.AddRange(items);
+        Combatant combatant = new(character.Name, character.ToLiveCreature(character.Name), []) { Character = character, SharedPack = sharedPack };
+        combatant.RefreshUsesAndReactions(rules, null);
         if (character.Npc?.Json.TryGetProperty("control", out JsonElement control) == true
             && control.ValueKind == JsonValueKind.String)
         {
@@ -417,57 +269,111 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
                 _ => combatant.Controller,
             };
         }
-        combatant.AddReactions(rules, creature.ClassLevels.Keys.Concat(creature.Features.Distinct()));
-        combatant.Preparing.UnionWith(effectiveSpells.Where(spell => CharacterRules.NeedsPreparing(rules, character, spell)));
-        foreach (CombatItemCopy copy in combatant.Items)
+
+        IReadOnlyList<CombatItem> items = combatant.Items;
+        IEnumerable<Definition> spells = Domains.SpellAccess.EffectiveCombatSpells(rules, character, items)
+            .Concat(items.Select(item => ItemProperties.DeviceSpell(rules, item.Item)).OfType<Definition>());
+        combatant.Preparing.UnionWith(spells.Where(spell => CharacterRules.NeedsPreparing(rules, character, spell)));
+        if (combatant.Preparing.Count > 0)
         {
-            if (ItemProperties.DeviceSpell(rules, copy.Item) is Definition devSpell
-                && CharacterRules.NeedsPreparing(rules, character, devSpell))
-            {
-                combatant.Preparing.Add(devSpell);
-            }
+            // The fight uses up the prepared copies themselves, so what a rest prepared is written out first.
+            character.Prepared ??= CharacterRules.PreparedLeft(rules, character);
         }
-        combatant.Prepared.AddRange(CharacterRules.PreparedLeft(rules, character));
+
         return combatant;
     }
 
     /// <summary>
-    /// Rebuilds equipment- and item-derived <see cref="Uses"/> and <see cref="Reactions"/>
-    /// after equipped/carried items are consumed, decayed into replacements, or restored
-    /// from a combat continuation snapshot.
+    /// Reads its character's sheet again (levels, scores, bonuses, gear) after something changed it. A form
+    /// it has assumed keeps the stats that form replaces.
     /// </summary>
-    internal void RefreshUsesAndReactions(RuleSet rules, Definition combat)
+    internal void RefreshSheet()
+    {
+        Character?.WriteSheet(Creature);
+        if (ActiveTransform is not CombatTransformRecord active)
+        {
+            return;
+        }
+
+        if (Character is null)
+        {
+            SetValues(Creature.Values, active.OriginalValues);
+        }
+
+        foreach ((string stat, decimal value) in active.FormValues)
+        {
+            Creature.Values[stat] = value;
+        }
+    }
+
+    internal static void SetValues(Dictionary<string, decimal> into, Dictionary<string, decimal> from)
+    {
+        into.Clear();
+        foreach ((string stat, decimal value) in from)
+        {
+            into[stat] = value;
+        }
+    }
+
+    /// <summary>
+    /// Rebuilds its <see cref="Uses"/> and <see cref="Reactions"/> from what its character is and has now, or
+    /// from the form it has assumed. <paramref name="combat"/> adds the actions every creature has in the fight.
+    /// </summary>
+    internal void RefreshUsesAndReactions(RuleSet rules, Definition? combat)
     {
         if (Character is not Character character)
         {
             return;
         }
 
-        IReadOnlyList<Definition> effectiveSpells = Domains.SpellAccess.EffectiveCombatSpells(rules, character, Items);
+        if (ActiveTransform is not null && combat is not null && Creature.Monster is Definition form)
+        {
+            ApplyMonsterUsesAndReactions(rules, combat, form);
+            return;
+        }
+
+        IReadOnlyList<CombatItem> items = Items;
+        IReadOnlyList<Definition> effectiveSpells = Domains.SpellAccess.EffectiveCombatSpells(rules, character, items);
+
+        // Known spells (sheet + carried spellbook items) come first, so a caster casts while it can pay.
         List<UseOption> rebuilt = effectiveSpells
             .SelectMany(spell => ReadSpellCombatUses(rules, spell, Creature.Equipment, combat))
             .ToList();
         rebuilt.AddRange(Creature.ClassLevels.Keys
             .Concat(Creature.Features.Distinct())
             .SelectMany(source => ReadUses(rules, source, "$.actions", Creature.Equipment)));
-        foreach (CombatItemCopy copy in Items)
-        {
-            if (!copy.Identified || copy.Consumed || !ItemProperties.HasCombatUse(copy.Item))
-            {
-                continue;
-            }
-
-            rebuilt.AddRange(ReadItemCombatUse(rules, copy));
-        }
+        rebuilt.AddRange(items
+            .Where(item => item.Identified && ItemProperties.HasCombatUse(item.Item))
+            .SelectMany(item => ReadItemCombatUse(rules, item)));
 
         rebuilt = rebuilt.DistinctBy(use => (use.Action, use.Name, use.ItemKey)).ToList();
-        rebuilt.AddRange(ReadUses(rules, combat, "$.actions", Creature.Equipment)
-            .Where(common => !rebuilt.Any(own => own.Action == common.Action && own.Name == common.Name)));
+        if (combat is not null)
+        {
+            rebuilt.AddRange(ReadUses(rules, combat, "$.actions", Creature.Equipment)
+                .Where(common => !rebuilt.Any(own => own.Action == common.Action && own.Name == common.Name)));
+        }
 
         Uses.Clear();
         Uses.AddRange(rebuilt);
         Reactions.Clear();
         AddReactions(rules, Creature.ClassLevels.Keys.Concat(Creature.Features.Distinct()));
+    }
+
+    /// <summary>
+    /// Adds what <paramref name="combat"/> gives it: spells cast only in combat, and after its own actions
+    /// those every creature in the fight has.
+    /// </summary>
+    internal void Join(RuleSet rules, Definition combat)
+    {
+        if (Character is not null)
+        {
+            RefreshUsesAndReactions(rules, combat);
+            return;
+        }
+
+        BindContextCombatSpells(rules, combat);
+        Uses.AddRange(ReadUses(rules, combat, "$.actions", Creature.Equipment)
+            .Where(common => !Uses.Any(own => own.Action == common.Action && own.Name == common.Name)).ToList());
     }
 
     /// <summary>Replaces this combatant's uses and reactions with those of <paramref name="monster"/> plus combat-wide actions.</summary>
@@ -497,26 +403,17 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     /// <c>effect</c>) against the active fight's <paramref name="combat"/> budget rules so hook-only
     /// combat spells spend the active encounter's action budget rather than an unrelated definition's.
     /// </summary>
-    internal void BindContextCombatSpells(RuleSet rules, Definition combat)
+    private void BindContextCombatSpells(RuleSet rules, Definition combat)
     {
-        IEnumerable<Definition> candidates;
-        if (Character is Character character)
-        {
-            candidates = Domains.SpellAccess.EffectiveCombatSpells(rules, character, Items);
-        }
-        else if (Creature.Monster is Definition monster && monster.Json.TryGetProperty("spells", out JsonElement spellsEl))
-        {
-            List<Definition> monsterSpells = [];
-            for (int index = 0; index < spellsEl.GetArrayLength(); index++)
-            {
-                monsterSpells.Add(rules.Reference(monster, $"$.spells[{index}].spell"));
-            }
-
-            candidates = monsterSpells;
-        }
-        else
+        if (Creature.Monster is not Definition monster || !monster.Json.TryGetProperty("spells", out JsonElement spells))
         {
             return;
+        }
+
+        List<Definition> candidates = [];
+        for (int index = 0; index < spells.GetArrayLength(); index++)
+        {
+            candidates.Add(rules.Reference(monster, $"$.spells[{index}].spell"));
         }
 
         int insertAt = 0;
@@ -615,8 +512,8 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         return [new UseOption(synthetic, spell.Name, new Dictionary<string, CompiledExpression>(StringComparer.Ordinal), Spell: spell)];
     }
 
-    private static List<UseOption> ReadItemCombatUse(RuleSet rules, CombatItemCopy copy) =>
-        ReadItemCombatUse(rules, copy.Item, copy.Key, copy.DisplayName);
+    private static IEnumerable<UseOption> ReadItemCombatUse(RuleSet rules, CombatItem item) =>
+        ReadItemCombatUse(rules, item.Item, item.Key, item.DisplayName).Select(use => use with { ItemCopy = item.Copy });
 
     internal static List<UseOption> ReadItemCombatUse(RuleSet rules, Definition item, string? itemKey, string displayName)
     {

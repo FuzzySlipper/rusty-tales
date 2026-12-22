@@ -58,9 +58,9 @@ public static class SpellAccess
 
     /// <summary>
     /// Every spell available to <paramref name="character"/> during combat: sheet spells plus spells
-    /// inside unconsumed <c>spellbook: true</c> <paramref name="combatItems"/>.
+    /// inside carried <c>spellbook: true</c> <paramref name="combatItems"/>.
     /// </summary>
-    public static IReadOnlyList<Definition> EffectiveCombatSpells(RuleSet rules, Character character, IReadOnlyList<CombatItemCopy> combatItems)
+    public static IReadOnlyList<Definition> EffectiveCombatSpells(RuleSet rules, Character character, IReadOnlyList<CombatItem> combatItems)
     {
         List<Definition> result = [];
         HashSet<Definition> seen = [];
@@ -72,9 +72,9 @@ public static class SpellAccess
             }
         }
 
-        foreach (CombatItemCopy entry in combatItems)
+        foreach (CombatItem entry in combatItems)
         {
-            if (entry.Consumed || !entry.Copy.IsSpellbook)
+            if (!entry.Copy.IsSpellbook)
             {
                 continue;
             }

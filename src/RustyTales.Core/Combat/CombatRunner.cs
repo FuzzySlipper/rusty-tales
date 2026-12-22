@@ -108,10 +108,7 @@ public sealed partial class CombatRunner
             {
                 Combatant member = _sides[side].Members[index];
                 StartCombatTracks(member);
-                member.BindContextCombatSpells(_rules, _combat);
-                // Actions every creature in these fights has come after its own.
-                member.Uses.AddRange(Combatant.ReadUses(_rules, _combat, "$.actions", member.Creature.Equipment)
-                    .Where(common => !member.Uses.Any(own => own.Action == common.Action && own.Name == common.Name)));
+                member.Join(_rules, _combat);
                 member.Side = side;
                 member.Creature.Position = cells?[index];
             }
@@ -232,9 +229,7 @@ public sealed partial class CombatRunner
         {
             foreach (Combatant member in side.Members)
             {
-                member.BindContextCombatSpells(_rules, _combat);
-                member.Uses.AddRange(Combatant.ReadUses(_rules, _combat, "$.actions", member.Creature.Equipment)
-                    .Where(common => !member.Uses.Any(own => own.Action == common.Action && own.Name == common.Name)));
+                member.Join(_rules, _combat);
             }
         }
     }
@@ -1068,10 +1063,8 @@ public sealed partial class CombatRunner
             return false;
         }
 
-        CombatItemCopy? combatCopy = use.ItemKey is string itemKey
-            ? actor.Items.FirstOrDefault(i => i.Key == itemKey)
-            : null;
-        ItemCopy? itemStateCopy = combatCopy?.Copy ?? use.ItemCopy;
+        CombatItem? held = actor.ItemOf(use);
+        ItemCopy? itemStateCopy = held?.Copy ?? use.ItemCopy;
         Combatant? target = targets.FirstOrDefault();
         List<RustyTales.Kernel.Facts.PlayFact> hookFacts = [];
         Sdk.DomainContext hookCtx = _hookContext(hookFacts);
@@ -1084,7 +1077,7 @@ public sealed partial class CombatRunner
                 actor.Character?.Id ?? actor.Id,
                 target?.Character?.Id ?? target?.Id ?? string.Empty,
                 usedItem.QualifiedId,
-                use.ItemKey is string rawItemKey ? $"combat:{actor.Id}:{rawItemKey}" : string.Empty,
+                (held?.Key ?? use.ItemKey) is string rawItemKey ? $"combat:{actor.Id}:{rawItemKey}" : string.Empty,
                 itemStateCopy?.Charges ?? -1,
                 itemStateCopy?.Count ?? 1,
                 itemStateCopy?.Level ?? 0,
@@ -1108,12 +1101,12 @@ public sealed partial class CombatRunner
 
     private void PayItemUse(Combatant actor, UseOption use)
     {
-        if (use.ItemKey is string key)
+        if (actor.ItemOf(use) is CombatItem item)
         {
             int chargesToSpend = use.Item is not null && use.DeviceSpell is not null
                 ? ItemProperties.DeviceSpellChargesPerCast(use.Item)
                 : 1;
-            ConsumeCombatItem(actor, key, chargesToSpend);
+            ConsumeCombatItem(actor, item, chargesToSpend);
         }
     }
 
@@ -1144,10 +1137,7 @@ public sealed partial class CombatRunner
     {
         if (use.DeviceSpell is not null && use.Item is not null)
         {
-            CombatItemCopy? liveCopy = use.ItemKey is string key
-                ? actor.Items.FirstOrDefault(i => i.Key == key)
-                : null;
-            ItemCopy copy = liveCopy?.Copy ?? use.ItemCopy ?? ItemCopy.Default(use.Item);
+            ItemCopy copy = actor.ItemOf(use)?.Copy ?? use.ItemCopy ?? ItemCopy.Default(use.Item);
             return ItemProperties.ResolveDevicePowerBounds(_rules, actor.Creature, copy, dice);
         }
 
@@ -1159,8 +1149,8 @@ public sealed partial class CombatRunner
         return new RustyTales.Core.Domains.SpellPowerBounds(1, 1, 1, false);
     }
 
-    /// <summary>Resolves a live combat item copy by combat key (<c>shared:N</c>, <c>pack:N</c>, <c>equip:N</c>, or <c>combat:&lt;actorId&gt;:&lt;key&gt;</c>).</summary>
-    internal (Combatant Owner, CombatItemCopy Item)? FindLiveCombatItem(string placeKey, Combatant? preferred = null)
+    /// <summary>Finds an item in the fight by its key (<c>shared:N</c>, <c>pack:N</c>, <c>equip:N</c>, or <c>combat:&lt;actorId&gt;:&lt;key&gt;</c>).</summary>
+    internal (Combatant Owner, CombatItem Item)? FindLiveCombatItem(string placeKey, Combatant? preferred = null)
     {
         if (string.IsNullOrWhiteSpace(placeKey))
         {
@@ -1186,7 +1176,7 @@ public sealed partial class CombatRunner
         }
 
         if (targetOwner is not null
-            && targetOwner.Items.FirstOrDefault(i => !i.Consumed && string.Equals(i.Key, itemKey, StringComparison.Ordinal)) is CombatItemCopy ownItem)
+            && targetOwner.Items.FirstOrDefault(i => string.Equals(i.Key, itemKey, StringComparison.Ordinal)) is CombatItem ownItem)
         {
             return (targetOwner, ownItem);
         }
@@ -1198,7 +1188,7 @@ public sealed partial class CombatRunner
 
         foreach (Combatant member in Everyone)
         {
-            if (member.Items.FirstOrDefault(i => !i.Consumed && string.Equals(i.Key, itemKey, StringComparison.Ordinal)) is CombatItemCopy found)
+            if (member.Items.FirstOrDefault(i => string.Equals(i.Key, itemKey, StringComparison.Ordinal)) is CombatItem found)
             {
                 return (member, found);
             }
@@ -1207,30 +1197,34 @@ public sealed partial class CombatRunner
         return null;
     }
 
-    /// <summary>Applies an updated <see cref="ItemCopy"/> to a live combat item copy and refreshes uses.</summary>
-    internal void UpdateLiveCombatItem(Combatant owner, CombatItemCopy combatCopy, ItemCopy updated)
+    /// <summary>Gives <paramref name="owner"/>'s item its new state, and takes it away when that leaves nothing of it.</summary>
+    internal void UpdateItem(Combatant owner, CombatItem item, ItemCopy updated)
     {
-        combatCopy.Copy = updated;
         if ((updated.State.TryGetValue(ItemStates.Count, out Value countVal) && countVal.Number <= 0)
             || (updated.Charges is int remCharges && remCharges <= 0 && !ItemProperties.IsRechargeable(updated.Item)))
         {
-            MarkCombatItemConsumed(owner, combatCopy);
+            RemoveItem(owner, item);
             return;
         }
 
-        RefreshUsesForItemChange(owner, combatCopy);
+        item.Replace(updated);
+        ItemsChanged(owner, item.IsSharedPack);
     }
 
-    /// <summary>Marks a live combat item copy consumed (so it is removed when combat finishes) and refreshes uses.</summary>
-    internal void MarkCombatItemConsumed(Combatant owner, CombatItemCopy combatCopy)
+    /// <summary>Takes an item from <paramref name="owner"/>: it was used up, broke or was taken.</summary>
+    internal void RemoveItem(Combatant owner, CombatItem item)
     {
-        combatCopy.Consumed = true;
-        if (combatCopy.IsEquipped)
-        {
-            owner.Creature.Equipment.Remove(combatCopy.Item);
-        }
+        item.Remove();
+        ItemsChanged(owner, item.IsSharedPack);
+    }
 
-        RefreshUsesForItemChange(owner, combatCopy);
+    private void ItemsChanged(Combatant owner, bool shared)
+    {
+        foreach (Combatant member in shared ? _sides[owner.Side].Members : [owner])
+        {
+            member.RefreshSheet();
+            member.RefreshUsesAndReactions(_rules, _combat);
+        }
     }
 
     /// <summary>Finds a live combatant by its ID in this fight or by its character ID.</summary>
@@ -1270,68 +1264,31 @@ public sealed partial class CombatRunner
         {
             Record(new CombatHookFact(fact.Kind, fact.Describe()));
         }
+
+        // A hook can change a fighter's character by its ID.
+        RefreshSheets();
     }
 
-    private void ConsumeCombatItem(Combatant actor, string key, int chargesToSpend = 1)
+    private void ConsumeCombatItem(Combatant actor, CombatItem item, int chargesToSpend)
     {
-        CombatItemCopy? copy = actor.Items.FirstOrDefault(item => item.Key == key);
-        if (copy is null || copy.Consumed)
-        {
-            return;
-        }
-
-        Definition original = copy.Item;
-        bool trackedUses = copy.Charges is not null || ItemProperties.DecayChance(original) is not null;
+        Definition original = item.Item;
+        bool trackedUses = item.Charges is not null || ItemProperties.DecayChance(original) is not null;
         int before = _dice.Rolls.Count;
-        (ItemCopy? remaining, Definition? decayedTo) = ItemProperties.ConsumeOneUse(_rules, copy.ToItemCopy(), _dice, chargesToSpend);
+        (ItemCopy? remaining, Definition? decayedTo) = ItemProperties.ConsumeOneUse(_rules, item.Copy, _dice, chargesToSpend);
         if (remaining is null)
         {
-            copy.Copy = copy.Copy.WithCharges(0);
-            copy.Consumed = true;
-            if (copy.IsEquipped)
-            {
-                actor.Creature.Equipment.Remove(original);
-            }
-
-            RefreshUsesForItemChange(actor, copy);
-            if (trackedUses)
-            {
-                Record(new CombatItemDecayFact(actor.DisplayName, original.Name, null), before, actor);
-            }
-
-            return;
+            RemoveItem(actor, item);
         }
-
-        copy.Copy = remaining;
-        if (decayedTo is Definition replacement)
+        else
         {
-            if (copy.IsEquipped)
-            {
-                int equipIndex = actor.Creature.Equipment.IndexOf(original);
-                if (equipIndex >= 0)
-                {
-                    actor.Creature.Equipment.SetCopy(equipIndex, remaining);
-                }
-            }
-
-            RefreshUsesForItemChange(actor, copy);
-            Record(new CombatItemDecayFact(actor.DisplayName, original.Name, replacement.Name), before, actor);
+            item.Replace(remaining);
+            ItemsChanged(actor, item.IsSharedPack);
         }
-    }
 
-    private void RefreshUsesForItemChange(Combatant actor, CombatItemCopy copy)
-    {
-        if (copy.IsSharedPack)
+        if (decayedTo is not null || (remaining is null && trackedUses))
         {
-            foreach (Combatant ally in _sides[actor.Side].Members)
-            {
-                ally.RefreshUsesAndReactions(_rules, _combat);
-            }
-
-            return;
+            Record(new CombatItemDecayFact(actor.DisplayName, original.Name, decayedTo?.Name), before, actor);
         }
-
-        actor.RefreshUsesAndReactions(_rules, _combat);
     }
 
     private CheckResult MakeCheck(
@@ -1363,7 +1320,7 @@ public sealed partial class CombatRunner
         SkillImprovement? result = CharacterRules.PracticeSkill(_rules, character, skill, succeeded, _dice, []);
         if (result is { Improved: true, Amount: > 0 })
         {
-            by.Creature.AdvancementBonuses[skill] = character.StatBonuses.GetValueOrDefault(skill);
+            by.RefreshSheet();
             string skillName = _rules.Stats.TryGetValue(skill, out Stat? stat) ? stat.Definition.Name : skill;
             decimal total = _evaluator.Stat(by.Creature, skill).Number;
             Record(new CombatSkillImprovedFact(by.DisplayName, skillName, result.Amount, total), before, by);
@@ -1500,37 +1457,20 @@ public sealed partial class CombatRunner
                 string? placeKey = operation.TryGetProperty("place", out JsonElement placeEl) && placeEl.ValueKind == JsonValueKind.String
                     ? placeEl.GetString()
                     : null;
-                (Combatant Owner, CombatItemCopy Item)? resolved = placeKey is not null
+                (Combatant Owner, CombatItem Item)? resolved = placeKey is not null
                     ? FindLiveCombatItem(placeKey, who)
                     : null;
-                if (resolved is not (Combatant itemOwner, CombatItemCopy combatCopy))
+                if (resolved is not (Combatant itemOwner, CombatItem held))
                 {
                     return false;
                 }
 
-                if (!combatCopy.Copy.Carries(stateKey))
+                if (!held.Copy.Carries(stateKey))
                 {
                     return false;
                 }
 
-                Scope itemScope = scope with { Item = combatCopy.Copy };
-                Value nextValue = Evaluate(owner, $"{path}.value", itemScope);
-                if (stateKey == ItemStates.Count && nextValue.Type == ExprType.Number && nextValue.Number <= 0m)
-                {
-                    MarkCombatItemConsumed(itemOwner, combatCopy);
-                    return false;
-                }
-
-                if (stateKey == ItemStates.Charges && nextValue.Type == ExprType.Number && nextValue.Number <= 0m
-                    && !ItemProperties.IsRechargeable(combatCopy.Item))
-                {
-                    combatCopy.Copy = combatCopy.Copy.WithCharges(0);
-                    MarkCombatItemConsumed(itemOwner, combatCopy);
-                    return false;
-                }
-
-                ItemCopy updatedCopy = combatCopy.Copy.With(stateKey, nextValue);
-                UpdateLiveCombatItem(itemOwner, combatCopy, updatedCopy);
+                UpdateItem(itemOwner, held, held.Copy.With(stateKey, Evaluate(owner, $"{path}.value", scope with { Item = held.Copy })));
                 return false;
             }
             case "heal":
@@ -1671,13 +1611,8 @@ public sealed partial class CombatRunner
             {
                 string stat = operation.GetProperty("stat").GetString()!;
                 decimal delta = Number(owner, $"{path}.amount", scope);
-                if (delta != 0 && Characters.CharacterMutations.ApplyAlterStatToCreature(_rules, who.Creature, stat, delta, out decimal after, out decimal appliedDelta))
+                if (delta != 0 && AlterStat(who, stat, delta, out decimal appliedDelta, out decimal after))
                 {
-                    if (appliedDelta != 0)
-                    {
-                        who.PendingStatDeltas[stat] = who.PendingStatDeltas.GetValueOrDefault(stat) + appliedDelta;
-                    }
-
                     Record(new StatAlteredFact(who.DisplayName, stat, appliedDelta, after), before, actor, [who]);
                 }
 
@@ -1686,12 +1621,9 @@ public sealed partial class CombatRunner
 
             case "alter_level":
             {
-                decimal raw = Number(owner, $"{path}.amount", scope);
-                int delta = (int)decimal.Truncate(raw);
-                int applied = Characters.CharacterMutations.ApplyAlterLevelToCreature(_rules, who.Creature, who.Character, delta, out int newLevel);
+                int applied = AlterLevel(who, (int)decimal.Truncate(Number(owner, $"{path}.amount", scope)), out int newLevel);
                 if (applied != 0)
                 {
-                    who.PendingLevelDelta += applied;
                     Record(new LevelAlteredFact(who.DisplayName, applied, newLevel), before, actor, [who]);
                 }
 
@@ -1752,19 +1684,21 @@ public sealed partial class CombatRunner
                     break;
                 }
 
-                CombatItemCopy? stolen = who.Items.FirstOrDefault(item => !item.Consumed
-                    && (!operation.TryGetProperty("item", out _) || item.Item == _rules.Reference(owner, $"{path}.item")));
+                CombatItem? stolen = who.Items.FirstOrDefault(item =>
+                    !operation.TryGetProperty("item", out _) || item.Item == _rules.Reference(owner, $"{path}.item"));
                 if (stolen is not null)
                 {
-                    stolen.Consumed = true;
-                    actor.Items.Add(new CombatItemCopy
+                    RemoveItem(who, stolen);
+                    if (actor.Character is Character thief)
                     {
-                        Key = $"stolen:{stolen.Key}:{_facts.Count}",
-                        Copy = new Characters.ItemCopy(stolen.Copy.Item, stolen.Copy.State),
-                        IsEquipped = false,
-                        SlotIndex = -1,
-                        IsSharedPack = true,
-                    });
+                        World.Stow(stolen.Copy, thief);
+                        ItemsChanged(actor, shared: true);
+                    }
+                    else
+                    {
+                        actor.Taken.Add(stolen.Copy);
+                    }
+
                     Record(new ItemTransferredFact(actor.DisplayName, who.DisplayName, stolen.DisplayName), before, actor, [who]);
                 }
 
@@ -1886,8 +1820,7 @@ public sealed partial class CombatRunner
             }
 
             StartCombatTracks(newbie);
-            newbie.Uses.AddRange(Combatant.ReadUses(_rules, _combat, "$.actions", newbie.Creature.Equipment)
-                .Where(common => !newbie.Uses.Any(own => own.Action == common.Action && own.Name == common.Name)));
+            newbie.Join(_rules, _combat);
             if (_field is not null)
             {
                 newbie.Creature.Position = placed;
@@ -2584,11 +2517,9 @@ public sealed partial class CombatRunner
         IReadOnlyDictionary<string, decimal>? committedCosts = null,
         IReadOnlyDictionary<string, decimal>? committedPoolCosts = null)
     {
-        List<(Combatant Owner, CombatItemCopy Copy)> consumedItems =
-            RustyTales.Core.Domains.SpellItemCosts.SpendCombat(_rules, caster, _sides[caster.Side].Members, spell);
-        foreach ((Combatant owner, CombatItemCopy copy) in consumedItems)
+        foreach ((Combatant owner, CombatItem item) in RustyTales.Core.Domains.SpellItemCosts.CombatItemsFor(_rules, caster, _sides[caster.Side].Members, spell))
         {
-            RefreshUsesForItemChange(owner, copy);
+            RemoveItem(owner, item);
         }
 
         IReadOnlyDictionary<string, decimal> poolCosts = committedPoolCosts
