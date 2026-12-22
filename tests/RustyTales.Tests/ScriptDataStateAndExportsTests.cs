@@ -1363,6 +1363,85 @@ public sealed class ScriptDataStateAndExportsTests
     }
 
     [Fact]
+    public void Same_named_local_and_dependency_schemas_keep_exported_types_in_their_own_module()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = CreateMinimalRulesetAndCampaign(
+            scratch,
+            "cross-rules",
+            "cross-camp",
+            campScriptsJson: """{ "files": ["scripts/camp.ts"] }""",
+            extraCampRequire: """{ "id": "cross-ext", "version": "^0.1.0" }""");
+        scratch.Manifest("cross-ext", """
+            {
+              "format": 1, "id": "cross-ext", "kind": "extension", "version": "0.1.0",
+              "title": "Cross Extension", "requires": [{ "id": "cross-rules", "version": "^0.1.0" }],
+              "provenance": "Test.",
+              "schemas": { "FloorMessage": { "tagged": { "tag": "kind", "variants": {
+                "delivered": { "receipt": "number" }, "refused": { "reason": "string" }
+              } } } },
+              "scripts": {
+                "files": ["scripts/ext.ts"],
+                "exports": {
+                  "queries": { "status": { "returns": { "ref": "FloorMessage" } } },
+                  "events": { "notice": { "payload": { "ref": "FloorMessage" } } }
+                }
+              }
+            }
+            """);
+        scratch.Write(Path.Combine("cross-ext", "scripts", "ext.ts"), """
+            exportQuery("status", () => ({ kind: "delivered", receipt: 7 }));
+            command("publish-cross", () => emitEvent("notice", { kind: "refused", reason: "closed" }));
+            command("bad-cross", () => emitEvent("notice", { kind: "delivered", receipt: "wrong" } as unknown as ModuleSchemas["FloorMessage"]));
+            """);
+        JsonObject campManifest = JsonNode.Parse(File.ReadAllText(Path.Combine(campDir, "module.json")))!.AsObject();
+        campManifest["schemas"] = JsonNode.Parse("""
+            { "FloorMessage": { "tagged": { "tag": "kind", "variants": {
+              "stop": { "journey": "string", "leg": "number" },
+              "depart": { "crew": "string[]", "cargo": { "map": "number" } }
+            } } } }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), campManifest.ToJsonString());
+        scratch.Write(Path.Combine("cross-camp", "scripts", "camp.ts"), """
+            // Existing module-local names remain available beside the generated index.
+            interface Floor { label: string }
+            type FloorMessage = { kind: "legacy"; floor: Floor };
+
+            command("read-cross", () => {
+                const original: FloorMessage = { kind: "legacy", floor: { label: "kept" } };
+                const local: ModuleSchemas["FloorMessage"] = { kind: "stop", journey: "f7/1", leg: 2 };
+                if (local.kind === "stop") {
+                    // @ts-expect-error the local stop has no receipt from the dependency
+                    const wrong = local.receipt;
+                    say(`${original.floor.label}:${local.journey}:${local.leg}`);
+                }
+                const remote = query("cross-ext:status");
+                if (remote.kind === "delivered") {
+                    // @ts-expect-error the dependency's delivered variant has no journey
+                    const wrong = remote.journey;
+                    say(`receipt:${remote.receipt}`);
+                } else {
+                    say(`reason:${remote.reason}`);
+                }
+            });
+            on("cross-ext:notice", (notice) => {
+                if (notice.kind === "refused") say(`event:${notice.reason}`);
+                else say(`event receipt:${notice.receipt}`);
+            });
+            """);
+
+        (int code, string output) = RunCli(scratch, BuiltIn, "module", "validate", campDir);
+        Assert.True(code == TalesCli.Ok, output);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.Empty(set.Diagnostics);
+        CampaignRunner runner = StartCampaign(set, "cross-rules", "cross-camp");
+        Assert.Equal(["kept:f7/1:2", "receipt:7"], runner.Execute("read-cross", DeterministicRandom.Shared).OfType<ScriptSaidFact>().Select(f => f.Text));
+        Assert.Equal("event:closed", Assert.Single(runner.Execute("publish-cross", DeterministicRandom.Shared).OfType<ScriptSaidFact>()).Text);
+        ScriptFailedFact failed = Assert.Single(runner.Execute("bad-cross", DeterministicRandom.Shared).OfType<ScriptFailedFact>());
+        Assert.Contains("receipt", failed.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Named_variants_validate_json_and_script_values_equally_and_keep_bounds()
     {
         using JsonDocument declaration = JsonDocument.Parse("""
