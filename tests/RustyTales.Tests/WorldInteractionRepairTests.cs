@@ -84,6 +84,26 @@ public sealed class WorldInteractionRepairTests
         Assert.Equal(["no_response"], preview.Effects);
     }
 
+    /// <summary>The fire turns the frost to charring, and the wood then adds to that charring.</summary>
+    [Fact]
+    public void Explain_AddsToTheConditionThatTookTheSlot()
+    {
+        using TempModules scratch = new();
+        string yard = Yard.Replace(
+            """name": "Frozen", "slot": "thermal" }""",
+            """name": "Frozen", "ends": [ { "on": "rules:fire", "at_least": 1, "becomes": "charring" } ] }""",
+            StringComparison.Ordinal);
+        CampaignRunner runner = FailedHookTests.Start(scratch, "", yard, rulesDefinitions: Fire);
+        runner.Execute("chill crate", DeterministicRandom.Shared);
+
+        StimulusEngine.ExplainMaterialOutcome preview = Assert.Single(InteractionEngine.ExplainLive(runner, "singe", null, "crate").MaterialOutcomes!);
+        List<ConditionTransitionFact> played = runner.Execute("singe crate", DeterministicRandom.Shared).OfType<ConditionTransitionFact>().ToList();
+
+        Assert.Equal(["end:frozen->apply:charring", "accumulate:charring(2/5)"], preview.Effects);
+        Assert.Equal(["camp:charring", "camp:charring"], played.Select(fact => fact.ToCondition));
+        Assert.Equal((2m, 5m), (played[1].AccumulatedValue, played[1].AccumulatedTarget));
+    }
+
     [Fact]
     public void Explain_EndsTheCondition_WhenItsHolderCannotTransform()
     {

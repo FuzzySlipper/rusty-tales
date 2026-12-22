@@ -626,6 +626,16 @@ public sealed class SkillsDomain : ITalesDomain
             return false;
         }
 
+        // Gear the new class can't wear is put away; a cursed piece refuses the promotion before anything is paid.
+        Character promoted = character.Copy();
+        Promote(promoted, currentClass, targetClass);
+        List<ModuleDiagnostic> problems = [];
+        if (CharacterMutations.GearToStow(rules, character, promoted, targetClass, allNonCursed: false, forceCursed: false, problems) is not List<int> stowed)
+        {
+            facts.Add(new RefusedFact(problems[0].Message));
+            return false;
+        }
+
         // Fee check (event cost overrides class promotion cost when given).
         decimal cost = 0m;
         Definition? currency = null;
@@ -664,28 +674,34 @@ public sealed class SkillsDomain : ITalesDomain
         }
 
         character.PromotionHistory.Add(targetClass.QualifiedId);
-        for (int i = 0; i < character.Levels.Count; i++)
-        {
-            if (character.Levels[i].Class == currentClass)
-            {
-                character.Levels[i] = character.Levels[i] with { Class = targetClass };
-            }
-        }
-
-        if (character.ClassExperience.Remove(currentClass, out decimal exp))
-        {
-            character.ClassExperience[targetClass] = character.ClassExperience.GetValueOrDefault(targetClass) + exp;
-        }
+        Promote(character, currentClass, targetClass);
 
         if (promoRule.ValueKind == JsonValueKind.Object && promoRule.TryGetProperty("text", out JsonElement promoText) && !string.IsNullOrWhiteSpace(promoText.GetString()))
         {
             facts.Add(new TextFact(promoText.GetString()!));
         }
 
-        List<Definition> unequipped = [];
+        List<Definition> unequipped = CharacterMutations.StowGear(character, stowed, runner.Packs.Shared ? state.Inventory : character.Pack, runner.Packs.Columns, runner.Packs.Spaces);
         runner.Advancement.ClassChanged(member, currentClass, targetClass, character.Level, character.Experience, promotion: true, unequipped, forceUnequipCursed: false, dice, facts);
         facts.Add(new ClassPromotedFact(member, character.Name, currentClass.QualifiedId, targetClass.QualifiedId, targetClass.Name, unequipped));
         return true;
+    }
+
+    /// <summary>Turns every level of one class into the other, with its experience.</summary>
+    private static void Promote(Character character, Definition from, Definition to)
+    {
+        for (int i = 0; i < character.Levels.Count; i++)
+        {
+            if (character.Levels[i].Class == from)
+            {
+                character.Levels[i] = character.Levels[i] with { Class = to };
+            }
+        }
+
+        if (character.ClassExperience.Remove(from, out decimal exp))
+        {
+            character.ClassExperience[to] = character.ClassExperience.GetValueOrDefault(to) + exp;
+        }
     }
 
     private static HashSet<string> FindExclusiveGroupTargets(RuleSet rules, string groupName)

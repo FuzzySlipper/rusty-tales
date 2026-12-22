@@ -90,6 +90,124 @@ public sealed class CharacterImportFieldsTests
         Assert.Equal(Changed.Values.Select(change => change.Log).Distinct().Order(), result.Log.Order());
     }
 
+    /// <summary>What starting at level 1 changes besides, under the default policy.</summary>
+    private static readonly Dictionary<string, (string? After, string Log)> ChangedAtLevelOne = new()
+    {
+        ["levels"] = ("""[{ "class": "classic:fighter", "gain": 8 }]""", "Scaled character from level 2 down to level 1 (campaign starts imported characters at level 1)."),
+        ["left_classes"] = (null, "Went back to 'Fighter', a class it had left."),
+        ["uses_former_classes"] = (null, "Stopped calling on a former class's abilities; none is waiting."),
+        ["experience"] = ("0", "Reset experience from 40 to 0, for level 1."),
+        ["class_experience"] = (null, "Reset experience as 'Fighter' from 30 to 0, for level 1."),
+        ["retained_spells"] = (null, "Stopped keeping spells from a former class; each is checked against the classes it has now."),
+        ["spells"] = (null, "Dropped spell 'Sleep' (Sleep isn't on the spell list of any of Mira's classes.)."),
+        ["memorised"] = (null, "Unmemorised 'Sleep' (Mira doesn't know Sleep; it can memorise only spells it knows.)."),
+        ["tracks"] = (null, "Changed the maximum Hit points from 11 to 8, for level 1."),
+    };
+
+    [Fact]
+    public void StartingAtLevelOneSaysWhatElseItChanged()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch);
+        JsonObject given = Given(set);
+        CharacterImportResult result = Import(set, given, new CharacterImportPolicy(AllowHigherLevel: false));
+        Assert.Empty(result.Problems);
+        JsonObject kept = JsonNode.Parse(CharacterFile.ToJson(result.Character!))!.AsObject();
+        foreach (Kernel.Definitions.Field field in CharacterFile.DataFields)
+        {
+            bool same = JsonNode.DeepEquals(given[field.Name], kept[field.Name]);
+            bool expected = !Changed.ContainsKey(field.Name) && !ChangedAtLevelOne.ContainsKey(field.Name);
+            Assert.True(same == expected, $"{field.Name}: {given[field.Name]?.ToJsonString()} became {kept[field.Name]?.ToJsonString() ?? "nothing"}. Log: {string.Join(" | ", result.Log)}");
+        }
+
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(ChangedAtLevelOne["levels"].After!), kept["levels"]), kept["levels"]!.ToJsonString());
+        Assert.Equal(8, result.Character!.Tracks["hit_points"].Max);
+        foreach ((string field, (_, string line)) in ChangedAtLevelOne)
+        {
+            Assert.True(result.Log.Contains(line), $"{field}: {string.Join(" | ", result.Log)}");
+        }
+    }
+
+    [Fact]
+    public void AMistypedSkillAndAnUnknownBoostLeaveTheRestOfTheCharacter()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch);
+        JsonObject given = Given(set);
+        given["ranked_skills"]!["sword"]!["level"] = "3";
+        given["ranked_skills"]!["bow"] = new JsonObject { ["level"] = 1, ["tier"] = 1 };
+        given["levels"]![1]!["boosts"] = new JsonArray("elsewhere_luck");
+
+        CharacterImportResult result = Import(set, given);
+        Assert.Empty(result.Problems);
+        Assert.Equal(["bow"], result.Character!.RankedSkills.Keys);
+        Assert.Equal((2, 3m), (result.Character.Level, result.Character.Levels[1].Gain));
+        Assert.Empty(result.Character.Levels[1].Boosts);
+        Assert.Contains(result.Log, line => line.Contains("$.ranked_skills.sword", StringComparison.Ordinal));
+        Assert.Contains(result.Log, line => line.Contains("elsewhere_luck", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void APlayedCharacterKeepsItsAgeAndScoresThroughASaveAndTheStable()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch);
+        Character mira = Import(set, Given(set)).Character!;
+        Assert.True(CharacterMutations.ApplyAlterStat(set.Rules!, mira, "age", 1, out _));
+        List<ModuleDiagnostic> problems = [];
+        using JsonDocument saved = JsonDocument.Parse(CharacterFile.ToJson(mira));
+        Character? loaded = CharacterFile.Read(saved.RootElement, "save.json", "$", set, problems, asPlayed: true);
+        Assert.Empty(problems);
+        Assert.Equal(23, loaded!.Age);
+
+        // A dwarf is made with a constitution of at least 12, and can lose it in play.
+        JsonObject dwarf = JsonNode.Parse("""
+            { "name": "Dagna", "race": "classic:dwarf", "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }],
+              "attributes": { "str": 15, "dex": 14, "con": 12, "int": 10, "wis": 10, "cha": 10 }, "tracks": { "hit_points": { "current": 8, "max": 8 } } }
+            """)!.AsObject();
+        dwarf["format"] = CharacterFile.CurrentFormat;
+        dwarf["modules"] = Given(set)["modules"]!.DeepClone();
+        Character dagna = Import(set, dwarf).Character!;
+        Assert.True(CharacterMutations.ApplyAlterStat(set.Rules!, dagna, "con", -1, out _));
+        List<string> log = [];
+        (List<Character> party, _) = CharacterRoster.LoadStartingPartyAndReserves(
+            set, Campaign(set), [CharacterRoster.CreateEntry(set, mira) with { Active = true }, CharacterRoster.CreateEntry(set, dagna) with { Active = true }], problems, log)!.Value;
+        Assert.Empty(problems);
+        Assert.Equal(23, party.Single(member => member.Name == "Mira").Age);
+        Assert.Equal(11, party.Single(member => member.Name == "Dagna").Attributes["con"]);
+    }
+
+    [Fact]
+    public void SpellsAreCheckedAgainstTheTracksOfTheLevelsKept()
+    {
+        using TempModules scratch = new();
+        string rules = scratch.Module("costs", "ruleset");
+        scratch.Write("costs/rules.json", """
+            [
+              { "type": "attribute", "id": "wit", "name": "Wit", "min": 1, "max": 20 },
+              { "type": "track", "id": "mana", "name": "Mana", "from_levels": true, "min": 0 },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "standard", "name": "Standard", "experience": "class" },
+              { "type": "class", "id": "mage", "name": "Mage", "levels": [{ "xp": 0, "hp": "4" }, { "xp": 100, "hp": "6" }], "actions": [] },
+              { "type": "spell", "id": "spark", "name": "Spark", "lists": { "mage": 1 }, "range": "touch", "duration": "instant", "area": "1 creature", "casting_time": "1 action", "description": "Magic.", "cost": { "mana": "2" }, "field": { "target": "self", "text": "Spark." } },
+              { "type": "spell", "id": "storm", "name": "Storm", "lists": { "mage": 1 }, "range": "touch", "duration": "instant", "area": "1 creature", "casting_time": "1 action", "description": "Magic.", "cost": { "mana": "8" }, "field": { "target": "self", "text": "Storm." } }
+            ]
+            """);
+        ModuleSet set = ModuleLoader.Load(rules, [scratch.Root]);
+        Assert.Empty(set.Diagnostics);
+        JsonObject given = JsonNode.Parse("""
+            { "format": 1, "modules": [{ "id": "costs", "version": "0.1.0" }], "name": "Wen", "race": "costs:human", "attributes": { "wit": 12 },
+              "levels": [{ "class": "costs:mage", "gain": 4 }, { "class": "costs:mage", "gain": 6 }], "tracks": { "mana": { "current": 10, "max": 10 } }, "spells": ["costs:spark", "costs:storm"] }
+            """)!.AsObject();
+
+        CharacterImportResult result = Import(set, given, new CharacterImportPolicy(AllowHigherLevel: false));
+        Assert.Empty(result.Problems);
+        Assert.Equal(4, result.Character!.Tracks["mana"].Max);
+        Assert.Equal("spark", Assert.Single(result.Character.Spells).Id);
+        Assert.Contains(result.Log, line => line.Contains("Dropped spell 'Storm'", StringComparison.Ordinal));
+        Assert.Equal(2, Import(set, given).Character!.Spells.Count);
+    }
+
     [Fact]
     public void AStableCharacterEntersAPartyTheSameWayAsByImport()
     {
@@ -151,10 +269,10 @@ public sealed class CharacterImportFieldsTests
         Assert.Equal((12, 7m), ((int)result.Character!.Attributes["might"], result.Character.Tracks["hp"].Current));
     }
 
-    private static CharacterImportResult Import(ModuleSet set, JsonObject character)
+    private static CharacterImportResult Import(ModuleSet set, JsonObject character, CharacterImportPolicy? policy = null)
     {
         using JsonDocument document = JsonDocument.Parse(character.ToJsonString());
-        return CharacterImport.Import(document.RootElement, "mira.json", set, policy: new CharacterImportPolicy(AllowHigherLevel: true));
+        return CharacterImport.Import(document.RootElement, "mira.json", set, policy: policy ?? new CharacterImportPolicy(AllowHigherLevel: true));
     }
 
     private static Core.Definitions.Definition Campaign(ModuleSet set) => set.Rules!.OfType(Core.Definitions.DefinitionTypes.Campaign).Single();

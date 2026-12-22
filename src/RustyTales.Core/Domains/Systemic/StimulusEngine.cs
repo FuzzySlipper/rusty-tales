@@ -1277,12 +1277,11 @@ public static class StimulusEngine
         return targets;
     }
 
-    /// <summary>Returns the current unified campaign time in whole milliseconds.</summary>
-    public static long CurrentGameMs(CampaignRunner runner)
-    {
-        long timeMs = runner.State.Time.GameMs;
-        return Math.Max(timeMs, runner.State.Clock.ElapsedMs);
-    }
+    /// <summary>
+    /// Campaign time in whole milliseconds, which systemic conditions are timed by. The simulation clock
+    /// (<c>Clock.ElapsedMs</c>) runs at another speed when the calendar has a <c>time_scale</c>, so the two don't mix.
+    /// </summary>
+    public static long CurrentGameMs(CampaignRunner runner) => runner.State.Time.GameMs;
 
     /// <summary>Returns all <c>material</c> definitions matching <paramref name="tags"/>, with declared <c>overrides</c> suppressing overridden materials.</summary>
     public static List<Definition> BoundMaterialsOf(RuleSet rules, IReadOnlySet<string> tags)
@@ -2628,6 +2627,8 @@ public static class StimulusEngine
         }
         else
         {
+            // Changes a copy the way the delivery changes the holder, so each step sees what the one before it left.
+            ConditionSet held = holder.Conditions.Copy();
             foreach (ActiveCondition active in holder.Conditions.Entries)
             {
                 ConditionEndSpec? bestEnd = SelectBestEnd(rules, active.Condition, stimulus, effective);
@@ -2641,6 +2642,7 @@ public static class StimulusEngine
                     slotsTransitioned.Add(slot);
                 }
 
+                held.Remove(active.Condition);
                 removed.Add(active.Condition.QualifiedId);
                 if (bestEnd.TransformTo is string trId && holder.TransformInto is not null)
                 {
@@ -2652,12 +2654,8 @@ public static class StimulusEngine
                 if (bestEnd.BecomesRef is string becomesRef
                     && rules.Find(DefinitionTypes.Condition, becomesRef, out _, active.Condition.Module) is Definition replacement)
                 {
+                    held.Apply(replacement);
                     applied.Add(replacement.QualifiedId);
-                    if (ActiveCondition.ConditionSlotOf(replacement) is string filledSlot)
-                    {
-                        slotsTransitioned.Add(filledSlot);
-                    }
-
                     effects.Add($"end:{active.Condition.Id}->apply:{replacement.Id}");
                 }
                 else
@@ -2676,19 +2674,20 @@ public static class StimulusEngine
                     {
                         string? accSlot = ActiveCondition.ConditionSlotOf(accCond);
                         bool slotTaken = accSlot is not null
-                            && holder.Conditions.FindInSlot(accSlot) is ActiveCondition inSlot
+                            && held.FindInSlot(accSlot) is ActiveCondition inSlot
                             && inSlot.Condition != accCond;
                         if (slotTaken || (accSlot is not null && slotsTransitioned.Contains(accSlot)))
                         {
                             continue;
                         }
 
-                        ActiveCondition? entry = holder.Conditions.Find(accCond);
+                        ActiveCondition? entry = held.Find(accCond);
                         decimal curVal = entry is not null && entry.Values.TryGetValue(caught.AccumulateValueKey, out decimal cur) ? cur : 0m;
                         decimal nextVal = curVal + (caught.AccumulateBy ?? effective);
                         decimal threshold = caught.AccumulateAt ?? 1m;
                         if (nextVal >= threshold)
                         {
+                            held.Remove(accCond);
                             removed.Add(accCond.QualifiedId);
                             if (caught.TransformTo is string accTr && holder.TransformInto is not null)
                             {
@@ -2699,12 +2698,14 @@ public static class StimulusEngine
                             else if (caught.AccumulateBecomesRef is string bRef
                                 && rules.Find(DefinitionTypes.Condition, bRef, out _, mat.Module) is Definition bCond)
                             {
+                                held.Apply(bCond);
                                 applied.Add(bCond.QualifiedId);
                                 effects.Add($"accumulate:{accCond.Id}->apply:{bCond.Id}");
                             }
                         }
                         else
                         {
+                            held.Apply(accCond, values: new Dictionary<string, decimal> { [caught.AccumulateValueKey] = nextVal });
                             applied.Add(accCond.QualifiedId);
                             effects.Add($"accumulate:{accCond.Id}({nextVal:0.##}/{threshold:0.##})");
                         }
@@ -2724,11 +2725,12 @@ public static class StimulusEngine
                         && rules.Find(DefinitionTypes.Condition, applyRef, out _, mat.Module) is Definition applyCond)
                     {
                         string? applySlot = ActiveCondition.ConditionSlotOf(applyCond);
-                        if (applySlot is not null && (slotsTransitioned.Contains(applySlot) || holder.Conditions.FindInSlot(applySlot) is not null))
+                        if (applySlot is not null && (slotsTransitioned.Contains(applySlot) || held.FindInSlot(applySlot) is not null))
                         {
                             continue;
                         }
 
+                        held.Apply(applyCond);
                         applied.Add(applyCond.QualifiedId);
                         effects.Add($"apply:{applyCond.Id}");
                         if (applySlot is not null)
@@ -2844,14 +2846,14 @@ public static class StimulusEngine
         else
         {
             HashSet<string> slotsTransitioned = new(StringComparer.Ordinal);
-            HashSet<string> activeSlots = new(StringComparer.Ordinal);
+            ConditionSet held = new();
             foreach (Definition cond in activeConds)
             {
-                if (ActiveCondition.ConditionSlotOf(cond) is string existingSlot)
-                {
-                    activeSlots.Add(existingSlot);
-                }
+                held.Apply(cond);
+            }
 
+            foreach (Definition cond in activeConds)
+            {
                 ConditionEndSpec? bestEnd = SelectBestEnd(rules, cond, stimulus, effective);
                 if (bestEnd is null)
                 {
@@ -2863,6 +2865,7 @@ public static class StimulusEngine
                     slotsTransitioned.Add(endedSlot);
                 }
 
+                held.Remove(cond);
                 removed.Add(cond.QualifiedId);
                 if (bestEnd.TransformTo is string trId)
                 {
@@ -2874,6 +2877,7 @@ public static class StimulusEngine
                 if (bestEnd.BecomesRef is string becomesRef
                     && rules.Find(DefinitionTypes.Condition, becomesRef, out _, cond.Module) is Definition replacement)
                 {
+                    held.Apply(replacement);
                     applied.Add(replacement.QualifiedId);
                     effects.Add($"end:{cond.Id}->apply:{replacement.Id}");
                 }
@@ -2921,11 +2925,12 @@ public static class StimulusEngine
                         && rules.Find(DefinitionTypes.Condition, applyRef, out _, mat.Module) is Definition applyCond)
                     {
                         string? applySlot = ActiveCondition.ConditionSlotOf(applyCond);
-                        if (applySlot is not null && (slotsTransitioned.Contains(applySlot) || activeSlots.Contains(applySlot)))
+                        if (applySlot is not null && (slotsTransitioned.Contains(applySlot) || held.FindInSlot(applySlot) is not null))
                         {
                             continue;
                         }
 
+                        held.Apply(applyCond);
                         applied.Add(applyCond.QualifiedId);
                         effects.Add($"apply:{applyCond.Id}");
                         if (applySlot is not null)
@@ -2937,11 +2942,12 @@ public static class StimulusEngine
                         && rules.Find(DefinitionTypes.Condition, accRef, out _, mat.Module) is Definition accCond)
                     {
                         if (ActiveCondition.ConditionSlotOf(accCond) is string accSlot
-                            && (slotsTransitioned.Contains(accSlot) || (activeSlots.Contains(accSlot) && !activeConds.Contains(accCond))))
+                            && (slotsTransitioned.Contains(accSlot) || (held.FindInSlot(accSlot) is ActiveCondition inSlot && inSlot.Condition != accCond)))
                         {
                             continue;
                         }
 
+                        held.Apply(accCond);
                         applied.Add(accCond.QualifiedId);
                         effects.Add($"accumulate:{accCond.Id}");
                     }

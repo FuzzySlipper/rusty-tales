@@ -1483,11 +1483,10 @@ public static class WorldInteraction
         // An interactable, body or door that already has the ID stands for the actor, object or pickup that shares it.
         HashSet<string> seen = new(result.Select(candidate => candidate.Id), StringComparer.OrdinalIgnoreCase);
         double actorReach = Math.Max(reticle.Reach, 2.75);
+        Dictionary<string, ActiveActor> actors = byPrefix["actor"].Any() ? ById(runner.Actors.InArea(area), actor => actor.Id) : [];
         foreach (WorldTarget target in byPrefix["actor"])
         {
-            if (!target.Concealed
-                && runner.Actors.InArea(area).FirstOrDefault(actor => actor.Id == target.LocalId) is ActiveActor actor
-                && seen.Add(actor.Id))
+            if (!target.Concealed && actors.TryGetValue(target.LocalId ?? "", out ActiveActor? actor) && seen.Add(actor.Id))
             {
                 result.Add(new Candidate(actor.Id, actor.Name, "npc", actorReach, $"Talk to {actor.Name}", target, AreaActor: actor));
             }
@@ -1508,10 +1507,10 @@ public static class WorldInteraction
             result.Add(new Candidate(id, target.Name, kind, reticle.Reach, DefaultLabel(kind, target.Name), target, Description: TextOf(json, "description"), AreaObjectId: id));
         }
 
+        Dictionary<string, DroppedPickup> drops = ById(state.DroppedPickups.Where(pickup => pickup.AreaId == area.QualifiedId), pickup => pickup.Id);
         foreach (WorldTarget target in byPrefix["pickup"])
         {
-            if (state.DroppedPickups.FirstOrDefault(pickup => pickup.AreaId == area.QualifiedId && pickup.Id == target.LocalId) is DroppedPickup dropped
-                && seen.Add(dropped.Id))
+            if (drops.TryGetValue(target.LocalId ?? "", out DroppedPickup? dropped) && seen.Add(dropped.Id))
             {
                 result.Add(new Candidate(dropped.Id, dropped.Name, "pickup", reticle.Reach, $"Take {dropped.Name}", target, DroppedPickup: dropped));
             }
@@ -1536,6 +1535,18 @@ public static class WorldInteraction
         }
 
         return result;
+    }
+
+    /// <summary>The first of <paramref name="things"/> with each ID.</summary>
+    private static Dictionary<string, T> ById<T>(IEnumerable<T> things, Func<T, string> id)
+    {
+        Dictionary<string, T> byId = new(StringComparer.Ordinal);
+        foreach (T thing in things)
+        {
+            byId.TryAdd(id(thing), thing);
+        }
+
+        return byId;
     }
 
     private static string? TextOf(JsonElement json, string field) =>

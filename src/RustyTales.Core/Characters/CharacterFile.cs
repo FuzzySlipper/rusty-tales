@@ -1371,13 +1371,18 @@ public static class CharacterFile
                 List<string> boosts = [];
                 if (level.TryGetProperty("boosts", out JsonElement boosted))
                 {
-                    if (boosted.ValueKind != JsonValueKind.Array || boosted.EnumerateArray().Any(entry => entry.ValueKind != JsonValueKind.String || !_rules.Stats.TryGetValue(entry.GetString()!, out Stat? stat) || !stat.IsAttribute))
+                    foreach (JsonElement entry in boosted.ValueKind == JsonValueKind.Array ? boosted.EnumerateArray().ToList() : [boosted])
                     {
-                        Error($"{at}.boosts", "\"boosts\" must be an array of the attribute IDs boosted at this level.");
-                        continue;
+                        if (boosted.ValueKind == JsonValueKind.Array && entry.ValueKind == JsonValueKind.String
+                            && _rules.Stats.TryGetValue(entry.GetString()!, out Stat? stat) && stat.IsAttribute)
+                        {
+                            boosts.Add(entry.GetString()!);
+                        }
+                        else
+                        {
+                            Error($"{at}.boosts", $"\"boosts\" must be an array of the attribute IDs boosted at this level, not {entry.GetRawText()}.");
+                        }
                     }
-
-                    boosts.AddRange(boosted.EnumerateArray().Select(entry => entry.GetString()!));
                 }
 
                 Dictionary<string, decimal>? levelAttributes = null;
@@ -1386,11 +1391,13 @@ public static class CharacterFile
                     if (levelAttrEl.ValueKind != JsonValueKind.Object)
                     {
                         Error($"{at}.attributes", "\"attributes\" must be an object mapping attribute IDs to numbers.");
-                        continue;
+                    }
+                    else
+                    {
+                        levelAttributes = new Dictionary<string, decimal>(StringComparer.Ordinal);
                     }
 
-                    levelAttributes = new Dictionary<string, decimal>(StringComparer.Ordinal);
-                    foreach (JsonProperty entry in levelAttrEl.EnumerateObject())
+                    foreach (JsonProperty entry in levelAttributes is null ? [] : levelAttrEl.EnumerateObject().ToList())
                     {
                         if (entry.Value.ValueKind != JsonValueKind.Number || !entry.Value.TryGetDecimal(out decimal val))
                         {
@@ -1398,7 +1405,7 @@ public static class CharacterFile
                             continue;
                         }
 
-                        levelAttributes[entry.Name] = val;
+                        levelAttributes![entry.Name] = val;
                     }
                 }
 
@@ -1408,7 +1415,8 @@ public static class CharacterFile
                     continue;
                 }
 
-                int? maxClassLevels = CharacterRules.ClassMaxLevel(_rules, characterClass);
+                // A promotion can turn more levels into a class than it has.
+                int? maxClassLevels = mode == ReadMode.Made ? CharacterRules.ClassMaxLevel(_rules, characterClass) : null;
                 if (maxClassLevels is int cap && character.ClassLevels()[characterClass] > cap)
                 {
                     Error(at, $"This would be level {cap + 1} of {characterClass.QualifiedId}, which has {cap}.");
@@ -1547,7 +1555,8 @@ public static class CharacterFile
                 }
             }
 
-            if (previousAgeAfter is int lastAge && recordedAge is int actualAge && actualAge != lastAge)
+            // Play changes an age after the last term.
+            if (mode == ReadMode.Made && previousAgeAfter is int lastAge && recordedAge is int actualAge && actualAge != lastAge)
             {
                 Error("$.age", $"The character age {actualAge} must equal the last career term's age_after {lastAge}.");
             }
@@ -2032,8 +2041,8 @@ public static class CharacterFile
                     {
                         string at = $"$.ranked_skills.{entry.Name}";
                         if (entry.Value.ValueKind != JsonValueKind.Object
-                            || !entry.Value.TryGetProperty("level", out JsonElement lvlEl) || !lvlEl.TryGetInt32(out int level) || level < 1
-                            || !entry.Value.TryGetProperty("tier", out JsonElement tierEl) || !tierEl.TryGetInt32(out int tier) || tier < 1)
+                            || !entry.Value.TryGetProperty("level", out JsonElement lvlEl) || lvlEl.ValueKind != JsonValueKind.Number || !lvlEl.TryGetInt32(out int level) || level < 1
+                            || !entry.Value.TryGetProperty("tier", out JsonElement tierEl) || tierEl.ValueKind != JsonValueKind.Number || !tierEl.TryGetInt32(out int tier) || tier < 1)
                         {
                             Error(at, "Each ranked skill entry must be { \"level\": int >= 1, \"tier\": int >= 1 }.");
                             continue;

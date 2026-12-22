@@ -336,7 +336,7 @@ internal sealed partial class TacticalWorld
                     bool isSystemicPain = hasPainEmit
                         || Systemic.SystemicDefinitions.OnExpireOf(painCond) is not null
                         || painDefaultDur is not null;
-                    long systemicNow = Math.Max(Campaign.Time.GameMs, Campaign.Clock.ElapsedMs);
+                    long systemicNow = Campaign.Time.GameMs;
                     Conditions.ConditionExpiry? painExpiry = pain.DurationMs is int durMs && durMs > 0
                         ? (isSystemicPain
                             ? Conditions.ConditionExpiry.SystemicGameMs(checked(systemicNow + durMs))

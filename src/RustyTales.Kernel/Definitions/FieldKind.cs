@@ -63,6 +63,17 @@ public sealed record IntegerKind : FieldKind
     public override string Describe() => "whole number";
 }
 
+/// <summary>A script operation's whole number, given as itself or as a number expression in text (<c>"2d4"</c>).</summary>
+public sealed record WholeNumberOrExpressionKind : FieldKind
+{
+    public override string? ShapeError(JsonElement value, string path) =>
+        Unless(value.ValueKind == JsonValueKind.String || (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _)), value, path);
+
+    public override string Describe() => "whole number, or a number expression as text";
+
+    public override string ScriptType(Func<string, bool> hasType) => "number | string";
+}
+
 public sealed record NumberKind : FieldKind
 {
     public override string? ShapeError(JsonElement value, string path) =>

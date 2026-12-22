@@ -660,11 +660,6 @@ public sealed partial class CombatRunner
             return unpaid;
         }
 
-        if (HasMaximumTargets(use.Action))
-        {
-            return CommitExplicitTargetSelection(actor, use, targets, command.Path, committedSpellCosts, committedSpellPoolCosts, choice.PortionCount);
-        }
-
         ResolveChosenAction(
             actor,
             use,
@@ -747,15 +742,20 @@ public sealed partial class CombatRunner
         return CombatCommandResult.AcceptedResult(Observe());
     }
 
-    /// <summary>Pays for a use, then rolls how many targets it takes: its "max_targets", up to those there are. An item used on none is still used up.</summary>
+    /// <summary>
+    /// Pays for a use, then rolls how many targets it takes: its "max_targets", up to those there are.
+    /// On none it ends there, though an item is still used up. <paramref name="budget"/> is what the
+    /// actor's budget pays for: the action, or the reaction it answers with.
+    /// </summary>
     private int PayAndCountTargets(
         Combatant actor,
         UseOption use,
+        Definition budget,
         IReadOnlyDictionary<string, decimal>? spellCosts,
         IReadOnlyDictionary<string, decimal>? spellPoolCosts,
         int available)
     {
-        Spend(actor, use.Action);
+        Spend(actor, budget);
         PayUse(actor, use, spellCosts, spellPoolCosts, payItem: false);
         decimal maximum = Number(use.Action, "$.max_targets", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy));
         int count = (int)Math.Clamp(decimal.Floor(maximum), 0, available);
@@ -775,7 +775,7 @@ public sealed partial class CombatRunner
         }
 
         int rollsBefore = _dice.Rolls.Count;
-        int cap = PayAndCountTargets(actor, use, committedSpellCosts, committedSpellPoolCosts, candidates.Count);
+        int cap = PayAndCountTargets(actor, use, use.Action, committedSpellCosts, committedSpellPoolCosts, candidates.Count);
         if (cap == 0)
         {
             _pendingDecision = null;
@@ -804,40 +804,6 @@ public sealed partial class CombatRunner
             MaximumTargets: cap);
         _phase = CombatPhase.AwaitingAction;
         return CombatCommandResult.AcceptedResult(Observe());
-    }
-
-    private CombatCommandResult CommitExplicitTargetSelection(
-        Combatant actor,
-        UseOption use,
-        List<Combatant> targets,
-        IReadOnlyList<Cell>? path,
-        IReadOnlyDictionary<string, decimal>? committedSpellCosts,
-        IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts,
-        int? committedPortions)
-    {
-        int rollsBefore = _dice.Rolls.Count;
-        int cap = PayAndCountTargets(actor, use, committedSpellCosts, committedSpellPoolCosts, targets.Count);
-        if (cap == 0)
-        {
-            _pendingDecision = null;
-            return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
-        }
-
-        ResolveChosenAction(
-            actor,
-            use,
-            targets,
-            path,
-            alreadyPaid: true,
-            committedMaxTargets: cap,
-            rollsBefore: rollsBefore,
-            committedRolls: null,
-            committedPortions: committedPortions,
-            committedSpellCosts: committedSpellCosts,
-            committedSpellPoolCosts: committedSpellPoolCosts,
-            explicitTargets: true);
-        _pendingDecision = null;
-        return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
     }
 
     private CombatCommandResult SubmitCommittedTargets(CombatCommand.UseAction command)
@@ -2090,6 +2056,7 @@ public sealed partial class CombatRunner
         }
     }
 
+    /// <summary>Pays for a use a player, a schedule or the creature itself chose, and resolves it on the targets it can take.</summary>
     private void ResolveChosenAction(
         Combatant actor,
         UseOption use,
@@ -2104,7 +2071,18 @@ public sealed partial class CombatRunner
         IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = null,
         bool explicitTargets = false)
     {
-        if (!alreadyPaid)
+        if (!alreadyPaid && HasMaximumTargets(use.Action))
+        {
+            rollsBefore = _dice.Rolls.Count;
+            committedMaxTargets = PayAndCountTargets(actor, use, use.Action, committedSpellCosts, committedSpellPoolCosts, targets.Count);
+            if (committedMaxTargets == 0)
+            {
+                return;
+            }
+
+            alreadyPaid = true;
+        }
+        else if (!alreadyPaid)
         {
             Spend(actor, use.Action);
         }

@@ -1222,19 +1222,41 @@ public sealed class BoardObjects(CampaignRunner runner)
 
     private void MoveAttachmentsWithin(Definition area, int partyX, int partyY)
     {
-        HashSet<string> attachedIds = AttachedIdsIn(area);
+        List<(AttachedBoardObject Attached, BoardObject Held)> moving = [];
         foreach (AttachedBoardObject att in State.Features.AttachedObjects.Where(a => a.AreaId == area.QualifiedId).ToList())
         {
-            (int x, int y) = (partyX + att.Dx, partyY + att.Dy);
-            if (Find(area, att.Id) is BoardObject held
-                && IsFootprintClear(area, x, y, held.Width, held.Height, attachedIds, checkParty: true, out _, out _))
+            if (Find(area, att.Id) is BoardObject held)
             {
-                SetObjectPositionInternal(area, att.Id, x, y);
+                moving.Add((att, held));
             }
             else
             {
                 State.Features.AttachedObjects.Remove(att);
             }
+        }
+
+        // Pieces that move together keep clear of each other, but one that can't move stands in the way of the rest.
+        int stopped;
+        do
+        {
+            HashSet<string> movingIds = new(moving.Select(piece => piece.Held.Id), StringComparer.Ordinal);
+            stopped = moving.RemoveAll(piece =>
+            {
+                (AttachedBoardObject att, BoardObject held) = piece;
+                bool fits = IsFootprintClear(area, partyX + att.Dx, partyY + att.Dy, held.Width, held.Height, movingIds, checkParty: true, out _, out _);
+                if (!fits)
+                {
+                    State.Features.AttachedObjects.Remove(att);
+                }
+
+                return !fits;
+            });
+        }
+        while (stopped > 0);
+
+        foreach ((AttachedBoardObject att, _) in moving)
+        {
+            SetObjectPositionInternal(area, att.Id, partyX + att.Dx, partyY + att.Dy);
         }
     }
 
@@ -1361,7 +1383,11 @@ public sealed class BoardObjects(CampaignRunner runner)
         return null;
     }
 
-    public string? Move(Definition area, string id, int? targetX, int? targetY, Facing? direction, int distance, bool checkCollision, List<PlayFact> facts)
+    /// <summary>
+    /// Moves object <paramref name="id"/> to a cell, or <paramref name="distance"/> steps, each the way
+    /// <paramref name="direction"/> gives from the cell it has reached; null there stops it.
+    /// </summary>
+    public string? Move(Definition area, string id, int? targetX, int? targetY, Func<int, int, Facing?>? direction, int distance, bool checkCollision, List<PlayFact> facts)
     {
         if (Find(area, id) is not BoardObject obj)
         {
@@ -1388,11 +1414,16 @@ public sealed class BoardObjects(CampaignRunner runner)
             destX = tx;
             destY = ty;
         }
-        else if (direction is Facing dir)
+        else if (direction is not null)
         {
             int steps = Math.Max(0, distance);
             for (int step = 0; step < steps; step++)
             {
+                if (direction(destX, destY) is not Facing dir)
+                {
+                    break;
+                }
+
                 if (checkCollision && !CanStepFootprintEdge(area, map, destX, destY, obj.Width, obj.Height, dir, out string edgeStop))
                 {
                     // An object stopped partway stays where it got to.

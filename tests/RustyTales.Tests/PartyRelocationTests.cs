@@ -83,4 +83,34 @@ public sealed class PartyRelocationTests
         Assert.Contains(runner.State.Features.DynamicObjects.Values, thing => thing.Id == "crate" && thing.AreaId == "camp:lower");
         Assert.Equal("camp:lower", Assert.Single(runner.State.Features.AttachedObjects).AreaId);
     }
+
+    /// <summary>One crate has no room to come along, so it stays where it is and the other can't take its cell.</summary>
+    [Theory]
+    [InlineData("near", "far")]
+    [InlineData("far", "near")]
+    public void ACarriedObjectThatStays_BlocksTheOneBehindIt(string first, string second)
+    {
+        using TempModules scratch = new();
+        CampaignRunner runner = FailedHookTests.Start(scratch, $$"""
+            command("clutch", () => { op({ op: "attach_object", id: "{{first}}" }); op({ op: "attach_object", id: "{{second}}" }); });
+            command("blink", () => { op({ op: "apply", do: { op: "teleport_party", at: [1, 0] } }); });
+            """, """
+            {
+              "type": "area", "id": "arena", "name": "Row", "map": ["+--+--+--+--+", "|           |", "+--+--+--+--+"],
+              "entries": { "start": { "at": [0, 0], "facing": "east" } },
+              "objects": [
+                { "id": "near", "name": "Near Crate", "kind": "crate", "at": [2, 0], "movable": true, "blocking": true },
+                { "id": "far", "name": "Far Crate", "kind": "crate", "at": [3, 0], "movable": true, "blocking": true }
+              ]
+            }
+            """);
+        runner.Execute("clutch", DeterministicRandom.Shared);
+        Assert.Equal(2, runner.State.Features.AttachedObjects.Count);
+
+        runner.Execute("blink", DeterministicRandom.Shared);
+
+        Assert.Equal(1, runner.State.X);
+        Assert.Equal((2, 3), (runner.Board.Find(runner.State.Area, "near")!.X, runner.Board.Find(runner.State.Area, "far")!.X));
+        Assert.Empty(runner.State.Features.AttachedObjects);
+    }
 }

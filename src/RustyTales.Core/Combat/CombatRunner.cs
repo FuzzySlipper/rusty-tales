@@ -928,24 +928,13 @@ public sealed partial class CombatRunner
             ?? (use.FromItem is string fromKind
                 ? actor.Creature.Equipment.FirstOrDefault(item => item.Json.TryGetProperty("kind", out JsonElement kindEl) && kindEl.GetString() == fromKind)
                 : null);
-        if (action.Json.TryGetProperty("max_targets", out _))
+        if (committedMaxTargets is int most)
         {
-            // Pay non-item costs BEFORE evaluating max_targets so automatic and behavior turns match
-            // manual and scheduled target caps while keeping item.use in charge of item consumption (R12010-14).
-            if (committedMaxTargets is null && !alreadyPaid)
-            {
-                PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts, payItem: false);
-                alreadyPaid = true;
-            }
-
             int before = rollsBefore ?? _dice.Rolls.Count;
-            decimal most = committedMaxTargets is int committed
-                ? committed
-                : Number(action, "$.max_targets", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy));
             IEnumerable<Combatant> ranked = selectedTargets is null && action.Json.TryGetProperty("prefer", out _)
                 ? targets.OrderByDescending(target => Number(action, "$.prefer", new Scope(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy)))
                 : targets;
-            targets = ranked.Take((int)Math.Clamp(decimal.Floor(most), 0, targets.Count)).ToList();
+            targets = ranked.Take(most).ToList();
             Record(new ActionFact(actor.DisplayName, use.Name, string.Join(", ", targets.Select(target => target.DisplayName)), use.Action, use.Spell, itemDef), before, actor, targets, committedRolls);
         }
         else

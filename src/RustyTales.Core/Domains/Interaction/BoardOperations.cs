@@ -3,6 +3,7 @@ using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
 using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Domains;
@@ -107,37 +108,76 @@ internal static class BoardOperations
     {
         CampaignContext campaign = operation.Campaign;
         JsonElement fields = operation.Fields;
-        string id = Id(fields);
-        (int X, int Y)? at = Cell(fields, "at");
-        Facing? direction = null;
-        if (at is null && fields.OptionalText("direction") is string way)
+        if (Target(operation, area, out string id) is string untargeted)
         {
-            if (way is "toward" or "away")
-            {
-                if (campaign.Runner.Board.Find(area, id) is not BoardObject moving)
-                {
-                    return $"no active object '{id}' exists in {area.Name}.";
-                }
+            return untargeted;
+        }
 
-                if (!string.Equals(area.QualifiedId, campaign.Campaign.Area.QualifiedId, StringComparison.Ordinal))
-                {
-                    return $"cannot move '{id}' {way}: the party isn't in {area.Name}.";
-                }
+        // A spell moves what it was cast on only when that can be moved, and pulls it closer unless it says otherwise.
+        WorldSpellTarget? cast = CastOn(operation);
+        if (cast is not null && campaign.Runner.Board.Find(area, id) is { Movable: false })
+        {
+            return $"{cast.Label} cannot be moved.";
+        }
 
-                direction = WorldSpellOperations.ResolveMoveDirection(way, moving.X, moving.Y, campaign.Campaign.X, campaign.Campaign.Y);
-                if (direction is null)
-                {
-                    return $"cannot move '{id}' {way}: it is where the party stands.";
-                }
-            }
-            else
+        (int X, int Y)? at = Cell(fields, "at");
+        string? way = fields.OptionalText("direction") ?? (cast is null ? null : "toward");
+        Func<int, int, Facing?>? step = null;
+        if (at is null && way is "toward" or "away")
+        {
+            if (campaign.Runner.Board.Find(area, id) is not BoardObject moving)
             {
-                direction = Direction(way, campaign.Campaign.Facing);
+                return $"no active object '{id}' exists in {area.Name}.";
             }
+
+            if (!string.Equals(area.QualifiedId, campaign.Campaign.Area.QualifiedId, StringComparison.Ordinal))
+            {
+                return $"cannot move '{id}' {way}: the party isn't in {area.Name}.";
+            }
+
+            step = (x, y) => WorldSpellOperations.ResolveMoveDirection(way, x, y, campaign.Campaign.X, campaign.Campaign.Y);
+            if (step(moving.X, moving.Y) is null)
+            {
+                return $"cannot move '{id}' {way}: it is where the party stands.";
+            }
+        }
+        else if (at is null && way is not null)
+        {
+            Facing direction = Direction(way, campaign.Campaign.Facing);
+            step = (_, _) => direction;
         }
 
         int steps = Math.Max(0, (int)decimal.Truncate(operation.Number("steps", missing: 1)));
-        return campaign.Runner.Board.Move(area, id, at?.X, at?.Y, direction, steps, fields.OptionalBoolean("check_collision") ?? true, campaign.FactSink);
+        return campaign.Runner.Board.Move(area, id, at?.X, at?.Y, step, steps, fields.OptionalBoolean("check_collision") ?? true, campaign.FactSink);
+    }
+
+    /// <summary>What a spell was cast on, when its operation acts on that and names no object itself.</summary>
+    private static WorldSpellTarget? CastOn(SharedOperation operation) =>
+        ObjectId(operation.Fields) is null && operation.SpellTarget is { Kind: WorldTargetKind.Object, Key: not null } target ? target : null;
+
+    /// <summary>The object an operation names, or the one its spell was cast on. Returns why there is none, or null.</summary>
+    private static string? Target(SharedOperation operation, Definition area, out string id)
+    {
+        id = ObjectId(operation.Fields) ?? "";
+        if (id.Length > 0)
+        {
+            return null;
+        }
+
+        if (CastOn(operation) is not WorldSpellTarget target)
+        {
+            return "there is no map object targeted.";
+        }
+
+        // The key is "<area>@<id>" (BoardObjects.KeyOf), and a spell's target is in the party's area.
+        string areaId = operation.Campaign.Campaign.Area.QualifiedId;
+        if (!string.Equals(area.QualifiedId, areaId, StringComparison.Ordinal))
+        {
+            return $"{target.Label} isn't in {area.Name}.";
+        }
+
+        id = target.Key![(areaId.Length + 1)..];
+        return null;
     }
 
     private static string? Slide(CampaignContext campaign, JsonElement fields, Definition area)
@@ -156,6 +196,11 @@ internal static class BoardOperations
     private static string? SetState(SharedOperation operation, Definition area)
     {
         JsonElement fields = operation.Fields;
+        if (Target(operation, area, out string id) is string untargeted)
+        {
+            return untargeted;
+        }
+
         string? key = fields.OptionalText("state");
         string? value = null;
         if (key is not null && fields.TryGetProperty("value", out _))
@@ -169,9 +214,9 @@ internal static class BoardOperations
             };
         }
 
-        return operation.Campaign.Runner.Board.SetState(
+        string? refusal = operation.Campaign.Runner.Board.SetState(
             area,
-            Id(fields),
+            id,
             key,
             value,
             fields.OptionalText("sprite"),
@@ -181,6 +226,26 @@ internal static class BoardOperations
             fields.OptionalText("kind"),
             fields.OptionalText("name"),
             fields.OptionalBoolean("movable"));
+        if (refusal is null && key is not null && CastOn(operation) is WorldSpellTarget cast)
+        {
+            operation.Campaign.FactSink.Add(new TextFact(StateText(cast.Label, key, value)));
+        }
+
+        return refusal;
+    }
+
+    /// <summary>What the player reads when a spell changes the state of what it was cast on.</summary>
+    private static string StateText(string label, string key, string? value)
+    {
+        bool on = string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+        return key.ToLowerInvariant() switch
+        {
+            _ when value is null => $"{label} loses its {key}.",
+            "owner" => $"{label} now belongs to {value}.",
+            "lit" or "burning" => on ? $"{label} bursts into flame." : $"{label} is extinguished.",
+            "locked" => on ? $"{label} locks tightly." : $"{label} unlocks.",
+            _ => $"{label}'s {key} becomes {value}.",
+        };
     }
 
     private static string? PushParty(CampaignContext campaign, JsonElement fields)

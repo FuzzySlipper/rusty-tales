@@ -429,7 +429,9 @@ public sealed class LiveCampaignCombatTests
     [InlineData("TimedEffects", """[{ "Id": "eff-1", "Kind": "cloud", "Tag": "fog", "Name": "Fog", "Scope": "actor", "TargetActorId": "nobody", "OwnerId": "", "Power": 1, "RemainingRounds": 2 }]""", "TimedEffects[0].TargetActorId")]
     [InlineData("TimedEffects", """[{ "Id": "eff-1", "Kind": "cloud", "Tag": "fog", "Name": "Fog", "Scope": "battlefield", "OwnerId": "nobody", "Power": 1, "RemainingRounds": 2 }]""", "TimedEffects[0].OwnerId")]
     [InlineData("PendingEffectPulse", """{ "EffectId": "eff-1", "Phase": "tick", "FallbackRoundEnd": false, "AllAffectedIds": ["nobody"], "NextTargetIndex": 0 }""", "PendingEffectPulse.AllAffectedIds[0]")]
-    [InlineData("PendingScriptOps", """[{ "ModuleId": "", "OpName": "resist_save", "RawJson": "{}" }]""", "PendingScriptOps[0]")]
+    [InlineData("PendingScriptOps", """[{ "ModuleId": "", "OpName": "resist_save", "RawJson": "{}" }]""", "PendingScriptOps[0].ModuleId")]
+    [InlineData("PendingScriptOps", """[{ "ModuleId": "gone", "OpName": "resist_save", "RawJson": "{}" }]""", "PendingScriptOps[0].ModuleId")]
+    [InlineData("PendingScriptOps", """[{ "ModuleId": "tale", "OpName": "no_such_op", "RawJson": "{}" }]""", "PendingScriptOps[0].OpName")]
     public void MalformedCampaignSaveRejectsScheduleNamesNotInTheFight(string field, string value, string path)
     {
         using TempModules modules = new();

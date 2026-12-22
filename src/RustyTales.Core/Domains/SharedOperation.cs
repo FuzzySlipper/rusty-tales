@@ -15,6 +15,9 @@ namespace RustyTales.Core.Domains;
 /// <param name="CharacterId">The character it acts for, which a keyed map's <c>character</c> scope means; null for none.</param>
 internal sealed record SharedOperation(CampaignContext Campaign, string? Module, JsonElement Fields, Func<string, Value> Evaluate, string? CharacterId = null)
 {
+    /// <summary>What the field spell running it was cast on; null outside such a spell.</summary>
+    public WorldSpellTarget? SpellTarget { get; init; }
+
     public static SharedOperation FromScript(DomainContext context, JsonElement fields) =>
         new(CampaignContext.Of(context), context.OperatingModule, fields, name =>
         {

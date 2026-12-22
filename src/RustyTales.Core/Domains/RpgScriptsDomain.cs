@@ -351,7 +351,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
             new("groups", new ListKind(new ObjectKind(
             [
                 new("monster", new ReferenceKind("monster"), true, "Monster definition (module:id)."),
-                new("count", new ScalarKind(), true, "Whole number or dice expression string for monster count."),
+                new("count", new WholeNumberOrExpressionKind(), true, "How many monsters: a whole number, or a number or dice expression as text."),
                 new("group", new IntegerKind(), false, "Optional non-negative group index."),
                 new("row", new IntegerKind(), false, "Optional formation row (>= 1)."),
                 new("level", new IntegerKind(), false, "Optional level override for monsters in this group."),
@@ -474,11 +474,11 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(SpawnFxOp, ApplySpawnFx));
         domain.ScriptOperation(BoardOperation(OperationTypes.SpawnObject));
         domain.ScriptOperation(BoardOperation(OperationTypes.DestroyObject));
-        domain.ScriptOperation(BoardOperation(WithValue(OperationTypes.MoveObject, "steps", "Number of cells to move (default 1): a whole number, or a number expression as text.")));
+        domain.ScriptOperation(BoardOperation(WithValue(OperationTypes.MoveObject, "steps", new WholeNumberOrExpressionKind(), "Number of cells to move (default 1): a whole number, or a number expression as text.")));
         domain.ScriptOperation(BoardOperation(OperationTypes.SlideObject));
         domain.ScriptOperation(BoardOperation(OperationTypes.AttachObject));
         domain.ScriptOperation(BoardOperation(OperationTypes.DetachObject));
-        domain.ScriptOperation(BoardOperation(WithValue(OperationTypes.SetObjectState, "value", "New value for \"state\", itself rather than an expression (omit to clear).")));
+        domain.ScriptOperation(BoardOperation(WithValue(OperationTypes.SetObjectState, "value", new ScalarKind(), "New value for \"state\", itself rather than an expression (omit to clear).")));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.TweenObject, ApplyTweenObject));
         domain.ScriptOperation(new ScriptOperation(SetDoorSurfaceOp, ApplySetDoorSurface));
         domain.ScriptOperation(new ScriptOperation(SetLightOp, ApplySetLight));
@@ -775,9 +775,9 @@ public sealed class RpgScriptsDomain : ITalesDomain
         new(shape, (context, json) => Refused(BoardOperations.Apply(shape.Name, SharedOperation.FromScript(context, json))));
 
     /// <summary>An operation as a script gives it: <paramref name="field"/> takes a value, where data takes an expression.</summary>
-    private static DefinitionType WithValue(DefinitionType operation, string field, string description) => operation with
+    private static DefinitionType WithValue(DefinitionType operation, string field, FieldKind kind, string description) => operation with
     {
-        Fields = operation.Fields.Select(given => given.Name == field ? given with { Kind = new ScalarKind(), Description = description } : given).ToList(),
+        Fields = operation.Fields.Select(given => given.Name == field ? given with { Kind = kind, Description = description } : given).ToList(),
     };
 
     private static void ApplyTweenObject(DomainContext context, JsonElement json)

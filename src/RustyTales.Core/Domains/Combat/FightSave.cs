@@ -641,9 +641,14 @@ internal sealed class FightSave(StateReadContext context)
         for (int index = 0; index < continuation.PendingScriptOps.Count; index++)
         {
             CombatQueuedScriptOp op = continuation.PendingScriptOps[index];
-            if (string.IsNullOrWhiteSpace(op.ModuleId) || string.IsNullOrWhiteSpace(op.OpName))
+            if (_rules.Modules.All(module => module.Manifest.Id != op.ModuleId))
             {
-                Error($"{root}.PendingScriptOps[{index}]", "A waiting script operation must name its module and operation.");
+                Error($"{root}.PendingScriptOps[{index}].ModuleId", $"No loaded module is '{op.ModuleId}'.");
+            }
+
+            if (_rules.Domains.ScriptOperations.All(operation => operation.Shape.Name != op.OpName))
+            {
+                Error($"{root}.PendingScriptOps[{index}].OpName", $"There is no script operation '{op.OpName}'.");
             }
         }
     }

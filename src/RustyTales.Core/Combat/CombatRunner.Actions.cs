@@ -644,9 +644,21 @@ public sealed partial class CombatRunner
         _movement = null;
         try
         {
-            Spend(frame.Reactor, reaction);
             Record(new ReactionFact(frame.Reactor.DisplayName, reaction.Name, frame.Source.DisplayName), subject: frame.Reactor, targets: [frame.Source]);
-            Act(frame.Reactor, use, [TargetKind(use.Action) == "self" ? frame.Reactor : frame.Source]);
+            List<Combatant> targets = [TargetKind(use.Action) == "self" ? frame.Reactor : frame.Source];
+            if (!HasMaximumTargets(use.Action))
+            {
+                Spend(frame.Reactor, reaction);
+                Act(frame.Reactor, use, targets);
+                return;
+            }
+
+            int rollsBefore = _dice.Rolls.Count;
+            int cap = PayAndCountTargets(frame.Reactor, use, reaction, null, null, targets.Count);
+            if (cap > 0)
+            {
+                Act(frame.Reactor, use, targets, committedMaxTargets: cap, rollsBefore: rollsBefore, alreadyPaid: true);
+            }
         }
         finally
         {

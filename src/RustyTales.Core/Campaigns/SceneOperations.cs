@@ -420,7 +420,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     bool isSystemic = hasEmit
                         || Domains.Systemic.SystemicDefinitions.OnExpireOf(condition) is not null
                         || defaultSystemicDur is not null;
-                    long systemicNowMs = Math.Max(State.Time.GameMs, State.Clock.ElapsedMs);
+                    long systemicNowMs = State.Time.GameMs;
 
                     Conditions.ConditionExpiry expiry = Conditions.ConditionExpiry.Permanent;
                     if (operation.TryGetProperty("duration_ms", out _))
@@ -1214,18 +1214,16 @@ public sealed class SceneOperations(CampaignRunner runner)
                 case "move_actor":
                 case "push_party":
                 case "set_actor_state":
-                case "move_object" when worldTarget is null && Domains.BoardOperations.ObjectId(operation) is not null:
-                case "set_object_state" when worldTarget is null && Domains.BoardOperations.ObjectId(operation) is not null:
+                case "move_object":
+                case "set_object_state":
                 {
-                    if (Domains.BoardOperations.Apply(op, Shared(operation, path)) is string refusal)
+                    if (Domains.BoardOperations.Apply(op, Shared(operation, path) with { SpellTarget = worldTarget }) is string refusal)
                     {
                         facts.Add(new RefusedFact(refusal));
                     }
 
                     break;
                 }
-                case "move_object":
-                case "set_object_state":
                 case "set_lock":
                 case "detect_trap":
                 case "set_trap":
@@ -1296,10 +1294,10 @@ public sealed class SceneOperations(CampaignRunner runner)
                     string stat = operation.GetProperty("stat").GetString()!;
                     decimal delta = CampaignRunner.Located(owner, $"{path}.amount", () => evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number);
-                    if (delta != 0 && affectedCharacter is not null && CharacterMutations.ApplyAlterStat(Rules, affectedCharacter, stat, delta, out decimal after))
+                    if (delta != 0 && affectedCharacter is not null
+                        && CharacterMutations.ChangeStatInScene(Rules, affectedCharacter, affectedCreature, stat, null, delta, out decimal changed, out decimal after))
                     {
-                        CharacterMutations.ApplyAlterStatToCreature(Rules, affectedCreature, stat, delta, out _, out _);
-                        facts.Add(new SceneStatAlteredFact(affectedMember, affectedCharacter.Name, stat, delta, after)
+                        facts.Add(new SceneStatAlteredFact(affectedMember, affectedCharacter.Name, stat, changed, after)
                         {
                             Rolls = dice.Rolls.Skip(before).ToList(),
                         });
@@ -1313,9 +1311,9 @@ public sealed class SceneOperations(CampaignRunner runner)
                     string stat = operation.GetProperty("stat").GetString()!;
                     decimal targetValue = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.value"), CurrentScope()).Number);
-                    if (affectedCharacter is not null && CharacterMutations.ApplySetStat(Rules, affectedCharacter, stat, targetValue, out decimal delta, out decimal after))
+                    if (affectedCharacter is not null
+                        && CharacterMutations.ChangeStatInScene(Rules, affectedCharacter, affectedCreature, stat, targetValue, 0, out decimal delta, out decimal after))
                     {
-                        CharacterMutations.ApplySetStatToCreature(Rules, affectedCreature, stat, targetValue);
                         if (delta != 0)
                         {
                             facts.Add(new SceneStatAlteredFact(affectedMember, affectedCharacter.Name, stat, delta, after)

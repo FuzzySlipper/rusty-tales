@@ -33,6 +33,72 @@ public sealed class PlayedCharacterTests
     }
 
     [Fact]
+    public void AClassDrainedAwayIsNotOneItLeft()
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch);
+        Character ada = runner.State.Party[0];
+        Definition fighter = Find(set, DefinitionTypes.Class, "fighter");
+        Definition mage = Find(set, DefinitionTypes.Class, "mage");
+        ada.LeftClasses.AddRange([fighter, mage]);
+        ada.Levels.Add(new LevelTaken(mage, 2, []));
+        ada.Levels.Add(new LevelTaken(Find(set, DefinitionTypes.Class, "thief"), 2, []));
+
+        Assert.Equal(-2, CharacterMutations.ApplyAlterLevel(set.Rules!, ada, -2, out _));
+        Assert.Empty(ada.LeftClasses);
+
+        // Taken again, the mage is the class that advances.
+        ada.LeftClasses.Add(fighter);
+        ada.Levels.Add(new LevelTaken(mage, 2, []));
+        CharacterRules.Award(set.Rules!, ada, 20, new DiceRoller(DeterministicRandom.Shared, 1, "test.award"));
+        Assert.Equal(20, ada.ClassExperience[mage]);
+    }
+
+    [Fact]
+    public void LosingALevelNeverRaisesTheMaximum()
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch);
+        RuleSet rules = set.Rules!;
+        Character ada = runner.State.Party[0];
+        ada.Levels.Add(new LevelTaken(Find(set, DefinitionTypes.Class, "fighter"), 2, []));
+        ada.ActiveConditions.Apply(Find(set, DefinitionTypes.Condition, "hardy"));
+        Assert.True(CharacterMutations.ApplySetStat(rules, ada, "max_hp", 4, out _, out _));
+
+        Assert.Equal(-1, CharacterMutations.ApplyAlterLevel(rules, ada, -1, out _));
+        Assert.Equal(2, new Evaluator(rules, null).TrackMax(ada.ToCreature(), rules.Tracks["hp"]));
+        Assert.Equal(2, ada.Tracks["hp"].Current);
+    }
+
+    [Fact]
+    public void ASceneReportsTheMaximumItLeaves()
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch);
+        Character ada = runner.State.Party[0];
+        Definition hp = set.Rules!.Tracks["hp"];
+
+        SceneStatAlteredFact cut = Assert.Single(runner.Execute("forward", DeterministicRandom.Shared).OfType<SceneStatAlteredFact>());
+        Assert.Equal((-12m, 3m), (cut.Delta, cut.After));
+        Assert.Equal(3, new Evaluator(set.Rules, null).TrackMax(ada.ToCreature(), hp));
+    }
+
+    [Fact]
+    public void APromotionIntoAClassWithFewerLevelsLoads()
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch);
+        Character ada = runner.State.Party[0];
+        ada.Levels.Add(new LevelTaken(Find(set, DefinitionTypes.Class, "fighter"), 5, []));
+        Assert.Contains(runner.Execute("promote 1 captain", DeterministicRandom.Shared), fact => fact is ClassPromotedFact);
+
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "game.json", set, problems);
+        Assert.Empty(problems);
+        Assert.Equal(2, loaded!.Party[0].ClassLevels()[Find(set, DefinitionTypes.Class, "captain")]);
+    }
+
+    [Fact]
     public void AMaximumChangesByWhatWasAskedWhateverModifiersAddToIt()
     {
         using TempModules scratch = new();
@@ -148,7 +214,9 @@ public sealed class PlayedCharacterTests
                 "type": "advancement", "id": "standard", "name": "Standard", "experience": "split",
                 "level_boosts": [{ "count": 1, "when": "self.level == 2 and self.might >= 12", "amounts": "raises" }]
               },
-              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }, { "xp": 100, "hp": "5" }], "actions": [] },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }, { "xp": 100, "hp": "5" }], "actions": [], "promotions": [{ "to": "captain", "stage": 1 }] },
+              { "type": "class", "id": "captain", "name": "Captain", "levels": [{ "xp": 0, "hp": "10" }], "actions": [] },
+              { "type": "class", "id": "thief", "name": "Thief", "levels": [{ "xp": 0, "hp": "4" }], "actions": [] },
               {
                 "type": "class", "id": "mage", "name": "Mage", "levels": [{ "xp": 0, "hp": "2" }, { "xp": 50, "hp": "2" }], "xp_formula": "class.level * 50", "hp_formula": "2", "max_level": 5,
                 "spell_slots": [[1], [3]], "equipment": "item.kind != 'armor'", "actions": []
@@ -189,7 +257,15 @@ public sealed class PlayedCharacterTests
                   "attributes": { "might": 12, "wit": 12 }, "tracks": { "hp": { "current": 10, "max": 10 }, "mana": { "current": 6 } }, "equipment": ["played:mail"]
                 }
               },
-              { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } }
+              { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "triggers": [{ "at": [1, 0], "event": "curse" }] },
+              {
+                "type": "event", "id": "curse", "kind": "effect", "member": 1,
+                "operations": [
+                  { "op": "apply_condition", "condition": "played:hardy" },
+                  { "op": "alter_stat", "stat": "max_hp", "amount": "0 - 12" }
+                ]
+              }
             ]
             """);
         ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "played-camp"), [scratch.Root], domains: TalesDomains.Default);

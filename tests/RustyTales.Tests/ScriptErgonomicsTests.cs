@@ -1,4 +1,5 @@
 using System.Text;
+using RustyTales.Cli;
 using RustyTales.Core.Authoring;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
@@ -61,6 +62,23 @@ public sealed class ScriptErgonomicsTests
         ModuleDiagnostic removed = Assert.Single(set.Diagnostics, problem => problem.Rule == "script.signal-removed");
         Assert.Contains("emitEvent()", removed.Message, StringComparison.Ordinal);
         Assert.Contains("docs/migrations/signals-to-events.md", removed.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A module checked from its TypeScript, before anything is compiled, gets the same advice (#12091).</summary>
+    [Fact]
+    public void A_signal_handler_in_source_is_a_compile_error_that_says_what_to_write_instead()
+    {
+        using TempModules scratch = new();
+        WriteScaffold(scratch, "sig-camp", campJs: "");
+        Directory.Delete(Path.Combine(scratch.Root, "sig-camp", "scripts", "out"), recursive: true);
+        scratch.Write("sig-camp/scripts/main.ts", """on("signal:old_ping", () => { say("heard"); });""");
+
+        (int code, string output) = RunCli(scratch, "module", "validate", Path.Combine(scratch.Root, "sig-camp"));
+
+        Assert.NotEqual(TalesCli.Ok, code);
+        Assert.Contains("main.ts(1:", output, StringComparison.Ordinal);
+        Assert.Contains("emitEvent()", output, StringComparison.Ordinal);
+        Assert.Contains("docs/migrations/signals-to-events.md", output, StringComparison.Ordinal);
     }
 
     [Fact]

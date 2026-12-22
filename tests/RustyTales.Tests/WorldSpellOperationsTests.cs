@@ -153,6 +153,39 @@ public sealed class WorldSpellOperationsTests
         Assert.Contains(reloaded2.AreaObjects.VisibleObjects(), obj => obj.Id == "crate");
     }
 
+    /// <summary>A spell cast on an object runs the same operation as a list that names the object (#12072).</summary>
+    [Theory]
+    [InlineData("mark", false)]
+    [InlineData("swing", true)]
+    [InlineData("drag", false)]
+    [InlineData("send", false)]
+    [InlineData("haul", false)]
+    [InlineData("cram", true)]
+    public void ASpellOnAnObject_DoesWhatTheOperationNamingItDoes(string operation, bool refused)
+    {
+        using TempModules scratch = new();
+        ModuleSet set = ModuleLoader.Load(WriteWorldSpellCampaign(scratch), [scratch.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+
+        (string? Refusal, string Crate) cast = Run(runner => runner.Execute($"cast 1 {operation} at crate", DeterministicRandom.Shared));
+        (string? Refusal, string Crate) named = Run(runner => runner.RunEvent(set.Rules!.Find(DefinitionTypes.Event, $"world-camp:{operation}", out _)!, DeterministicRandom.Shared));
+
+        Assert.Equal(named, cast);
+        Assert.Equal(refused, cast.Refusal is not null);
+
+        (string? Refusal, string Crate) Run(Func<CampaignRunner, List<PlayFact>> act)
+        {
+            CampaignRunner runner = StartRunner(set, out _);
+            runner.Execute("cast 1 untrap at gate", DeterministicRandom.Shared);
+            runner.Execute("cast 1 unlock_magic at gate", DeterministicRandom.Shared);
+            runner.Execute("open east", DeterministicRandom.Shared);
+            runner.Execute("east", DeterministicRandom.Shared);
+            List<PlayFact> facts = act(runner);
+            BoardObject crate = runner.Board.Find(runner.State.Area, "crate")!;
+            return (facts.OfType<RefusedFact>().FirstOrDefault()?.Reason, $"[{crate.X}, {crate.Y}] {string.Join(' ', crate.Tags)}");
+        }
+    }
+
     [Fact]
     public void PickpocketTransfer_CopyItem_AndEnchantItem_WorkAndPersist()
     {
@@ -319,6 +352,42 @@ public sealed class WorldSpellOperationsTests
                 "description": "Extinguishes a flame."
               },
               {
+                "type": "spell", "id": "mark", "name": "Mark", "lists": { "mage": 1 },
+                "range": "4", "duration": "instant", "area": "1 object", "casting_time": "1",
+                "field": { "target": "object", "range": "4", "operations": [ { "op": "set_object_state", "add_tag": "marked" } ] },
+                "description": "Acts on an object."
+              },
+              {
+                "type": "spell", "id": "swing", "name": "Swing", "lists": { "mage": 1 },
+                "range": "4", "duration": "instant", "area": "1 object", "casting_time": "1",
+                "field": { "target": "object", "range": "4", "operations": [ { "op": "move_object", "direction": "right" } ] },
+                "description": "Acts on an object."
+              },
+              {
+                "type": "spell", "id": "drag", "name": "Drag", "lists": { "mage": 1 },
+                "range": "4", "duration": "instant", "area": "1 object", "casting_time": "1",
+                "field": { "target": "object", "range": "4", "operations": [ { "op": "move_object", "direction": "back" } ] },
+                "description": "Acts on an object."
+              },
+              {
+                "type": "spell", "id": "send", "name": "Send", "lists": { "mage": 1 },
+                "range": "4", "duration": "instant", "area": "1 object", "casting_time": "1",
+                "field": { "target": "object", "range": "4", "operations": [ { "op": "move_object", "at": [1, 1] } ] },
+                "description": "Acts on an object."
+              },
+              {
+                "type": "spell", "id": "haul", "name": "Haul", "lists": { "mage": 1 },
+                "range": "4", "duration": "instant", "area": "1 object", "casting_time": "1",
+                "field": { "target": "object", "range": "4", "operations": [ { "op": "move_object", "direction": "toward", "steps": "5" } ] },
+                "description": "Acts on an object."
+              },
+              {
+                "type": "spell", "id": "cram", "name": "Cram", "lists": { "mage": 1 },
+                "range": "4", "duration": "instant", "area": "1 object", "casting_time": "1",
+                "field": { "target": "object", "range": "4", "operations": [ { "op": "move_object", "at": [1, 0] } ] },
+                "description": "Acts on an object."
+              },
+              {
                 "type": "spell", "id": "telekinesis", "name": "Telekinesis", "lists": { "mage": 1 },
                 "range": "4", "duration": "instant", "area": "1 object", "casting_time": "1",
                 "field": { "target": "object", "range": "4", "operations": [ { "op": "move_object", "direction": "toward", "steps": "1" } ] },
@@ -379,7 +448,13 @@ public sealed class WorldSpellOperationsTests
             """);
         scratch.Write("world-camp/events.json", """
             [
-              { "type": "event", "id": "greet", "kind": "text", "text": "Hello traveler." }
+              { "type": "event", "id": "greet", "kind": "text", "text": "Hello traveler." },
+              { "type": "event", "id": "mark", "kind": "effect", "member": 1, "operations": [ { "op": "set_object_state", "object": "crate", "add_tag": "marked" } ] },
+              { "type": "event", "id": "swing", "kind": "effect", "member": 1, "operations": [ { "op": "move_object", "object": "crate", "direction": "right" } ] },
+              { "type": "event", "id": "drag", "kind": "effect", "member": 1, "operations": [ { "op": "move_object", "object": "crate", "direction": "back" } ] },
+              { "type": "event", "id": "send", "kind": "effect", "member": 1, "operations": [ { "op": "move_object", "object": "crate", "at": [1, 1] } ] },
+              { "type": "event", "id": "haul", "kind": "effect", "member": 1, "operations": [ { "op": "move_object", "object": "crate", "direction": "toward", "steps": "5" } ] },
+              { "type": "event", "id": "cram", "kind": "effect", "member": 1, "operations": [ { "op": "move_object", "object": "crate", "at": [1, 0] } ] }
             ]
             """);
         scratch.Write("world-camp/areas.json", """

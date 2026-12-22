@@ -495,10 +495,9 @@ public sealed partial class CampaignRunner
         DiceRoller dice = new(random, stream);
         CampaignContext context = new(this, dice, facts);
         CalendarConfig calendar = Calendar;
+        _state.Time.GameMs = checked(_state.Time.GameMs + calendar.ToGameMs(_state.Clock.StepMs));
         if (calendar.Declared)
         {
-            long stepGameMs = calendar.ToGameMs(_state.Clock.StepMs);
-            _state.Time.GameMs = checked(_state.Time.GameMs + stepGameMs);
             _state.ElapsedDays = calendar.GameMsToDays(_state.Time.GameMs);
             FirePeriodicTicks(context, calendar);
         }

@@ -340,7 +340,10 @@ public static class CharacterImport
         }
 
         MapCreation(source, rules, log);
+        string? sourceRace = TextOf(source, "race");
         Definition? race = MapRace(source, rules, log);
+        bool sameRace = race is null || (sourceRace is not null && rules.Find(DefinitionTypes.Race, sourceRace, out _) == race);
+        bool aged = source.ContainsKey("age");
         MapLifepath(source, rules, log);
         (bool trimmed, List<string> lostBoosts) = MapLevels(source, rules, race, effectivePolicy, log);
 
@@ -352,26 +355,29 @@ public static class CharacterImport
             return new CharacterImportResult(null, log, problems);
         }
 
-        FitAttributes(rules, character, log);
+        // A race's limits are for making a character: play may have taken one past them since.
+        ModuleStamp? sourceRuleset = knownRuleset ?? sourceStamps.FirstOrDefault(stamp => stamp.Id == targetRuleset.Id);
+        bool asMade = trimmed || !sameRace || sourceRuleset?.Version != targetRuleset.Version;
+        FitAttributes(rules, character, asMade, log);
         CharacterMutations.ReverseBoosts(rules, character, lostBoosts);
-        FitTerms(character);
+        FitTerms(character, aged);
+        FitClasses(character, trimmed, log);
         FitExperience(rules, character, effectivePolicy, trimmed, log);
         ClearTimedConditions(character, log);
-        if (trimmed)
-        {
-            character.LeftClasses.Clear();
-            character.RetainedSpells = false;
-        }
-
-        character.UsesFormerClasses &= character.HasDormantClasses();
-        if (!CharacterFile.IsLegal(rules, character))
+        FitLevelTrack(rules, character, trimmed, log);
+        bool legal = CharacterFile.IsLegal(rules, character);
+        if (!legal)
         {
             FitChoices(rules, character, log);
             FitEquipment(rules, character, log);
+        }
+
+        if (!legal || trimmed)
+        {
             FitSpells(rules, character, log);
         }
 
-        FitTracks(rules, character, trimmed, log);
+        FitTracks(rules, character, log);
         return new CharacterImportResult(character, log, problems);
     }
 
@@ -606,14 +612,14 @@ public static class CharacterImport
             : [];
     }
 
-    /// <summary>Gives each attribute the target has a score, within its limits and the race's.</summary>
-    private static void FitAttributes(RuleSet rules, Character character, List<string> log)
+    /// <summary>Gives each attribute the target has a score within its limits, and <paramref name="asMade"/>, within the race's too.</summary>
+    private static void FitAttributes(RuleSet rules, Character character, bool asMade, List<string> log)
     {
         decimal standard = character.Creation is Definition creation && creation.Json.TryGetProperty("base", out JsonElement given) && given.TryGetDecimal(out decimal parsed)
             ? parsed
             : 10;
         JsonElement limits = default;
-        bool limited = character.Race is Definition race && race.Json.TryGetProperty("ability_limits", out limits) && limits.ValueKind == JsonValueKind.Object;
+        bool limited = asMade && character.Race is Definition race && race.Json.TryGetProperty("ability_limits", out limits) && limits.ValueKind == JsonValueKind.Object;
         foreach (Definition attribute in rules.OfType(DefinitionTypes.Attribute))
         {
             if (!character.Attributes.TryGetValue(attribute.Id, out decimal score))
@@ -642,8 +648,11 @@ public static class CharacterImport
         return definition.Json.TryGetProperty(field, out JsonElement value) && value.ValueKind == JsonValueKind.Number ? value.GetDecimal() : null;
     }
 
-    /// <summary>Joins up the career terms again when some were left out, so their numbers and ages follow on.</summary>
-    private static void FitTerms(Character character)
+    /// <summary>
+    /// Joins up the career terms again when some were left out, so their numbers and ages follow on.
+    /// A character with no age of its own is as old as its last term left it.
+    /// </summary>
+    private static void FitTerms(Character character, bool aged)
     {
         if (character.Lifepath is not Definition lifepath)
         {
@@ -659,20 +668,59 @@ public static class CharacterImport
             age = after;
         }
 
-        character.Age = character.CareerTerms.Count > 0 ? age : Math.Max(age, character.Age);
+        if (!aged)
+        {
+            character.Age = age;
+        }
+    }
+
+    /// <summary>Brings the classes the character left, and what it kept from them, in line with the levels it has now.</summary>
+    private static void FitClasses(Character character, bool trimmed, List<string> log)
+    {
+        bool usedFormer = character.UsesFormerClasses;
+        if (trimmed)
+        {
+            List<Definition> left = [.. character.LeftClasses];
+            CharacterMutations.ForgetLostClasses(character);
+            foreach (Definition resumed in left.Except(character.LeftClasses))
+            {
+                log.Add(character.ClassLevels().ContainsKey(resumed)
+                    ? $"Went back to '{resumed.Name}', a class it had left."
+                    : $"Forgot '{resumed.Name}', a class it had left and has no levels of now.");
+            }
+
+            if (character.RetainedSpells)
+            {
+                character.RetainedSpells = false;
+                log.Add("Stopped keeping spells from a former class; each is checked against the classes it has now.");
+            }
+        }
+
+        character.UsesFormerClasses &= character.HasDormantClasses();
+        if (usedFormer && !character.UsesFormerClasses)
+        {
+            log.Add("Stopped calling on a former class's abilities; none is waiting.");
+        }
     }
 
     /// <summary>Takes away experience the policy doesn't let the character bring: what already pays for a level past the one it starts at.</summary>
     private static void FitExperience(RuleSet rules, Character character, CharacterImportPolicy policy, bool trimmed, List<string> log)
     {
         decimal before = character.Experience;
+        Dictionary<Definition, decimal> byClass = new(character.ClassExperience);
         character.Experience = Math.Max(0, before);
-        if (trimmed)
+        if (trimmed && policy.AllowHigherLevel)
         {
-            character.Experience = policy.AllowHigherLevel ? Math.Min(character.Experience, LevelThresholdExperience(rules, character)) : 0;
-            character.ClassExperience.Clear();
+            character.Experience = Math.Min(character.Experience, LevelThresholdExperience(rules, character));
+            foreach ((Definition held, int level) in character.ClassLevels())
+            {
+                if (byClass.TryGetValue(held, out decimal earned))
+                {
+                    character.ClassExperience[held] = Math.Min(earned, CharacterRules.ClassLevelExperience(rules, character, held, level) ?? 0);
+                }
+            }
         }
-        else if (!policy.AllowHigherLevel && CharacterRules.ReadyToLevel(rules, character))
+        else if (trimmed || (!policy.AllowHigherLevel && CharacterRules.ReadyToLevel(rules, character)))
         {
             character.Experience = 0;
             character.ClassExperience.Clear();
@@ -681,6 +729,15 @@ public static class CharacterImport
         if (character.Experience != before)
         {
             log.Add($"Reset experience from {before} to {character.Experience}, for level {character.Level}.");
+        }
+
+        foreach ((Definition held, decimal earned) in byClass)
+        {
+            decimal kept = character.ClassExperience.GetValueOrDefault(held);
+            if (kept != earned)
+            {
+                log.Add($"Reset experience as '{held.Name}' from {earned} to {kept}, for level {character.Level}.");
+            }
         }
 
         if (rules.ExperienceSplit)
@@ -829,23 +886,35 @@ public static class CharacterImport
         }
     }
 
-    /// <summary>Starts the tracks the character lacks, and brings each value down to the most it can now be.</summary>
-    private static void FitTracks(RuleSet rules, Character character, bool trimmed, List<string> log)
+    /// <summary>Works out the level track's maximum again from the levels the character has, when some were taken or it had none.</summary>
+    private static void FitLevelTrack(RuleSet rules, Character character, bool trimmed, List<string> log)
     {
-        Evaluator evaluator = new(rules, null);
-        if (rules.LevelTrack is Definition levelTrack)
+        if (rules.LevelTrack is not Definition track)
         {
-            if (!character.Tracks.TryGetValue(levelTrack.Id, out TrackValue? held))
-            {
-                character.Tracks[levelTrack.Id] = held = new TrackValue();
-            }
-
-            if (trimmed || held.Max is null)
-            {
-                held.Max = character.Levels.Sum(level => level.Gain);
-            }
+            return;
         }
 
+        if (!character.Tracks.TryGetValue(track.Id, out TrackValue? held))
+        {
+            character.Tracks[track.Id] = held = new TrackValue();
+        }
+
+        if (trimmed || held.Max is null)
+        {
+            decimal max = character.Levels.Sum(level => level.Gain);
+            if (held.Max is decimal before && before != max)
+            {
+                log.Add($"Changed the maximum {track.Name} from {before} to {max}, for level {character.Level}.");
+            }
+
+            held.Max = max;
+        }
+    }
+
+    /// <summary>Starts the tracks the character lacks, and brings each value down to the most it can now be.</summary>
+    private static void FitTracks(RuleSet rules, Character character, List<string> log)
+    {
+        Evaluator evaluator = new(rules, null);
         CharacterRules.StartTracks(rules, character, evaluator);
         Creature creature = character.ToCreature();
         foreach (Definition track in rules.Tracks.Values)

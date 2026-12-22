@@ -175,7 +175,7 @@ public sealed class AdvancementHooksAndCurvesTests
         File.WriteAllText(rulesFile, File.ReadAllText(rulesFile).Replace(
             "\"starting_skills\": [\"sword\"],",
             "\"starting_skills\": [\"sword\"], \"promotions\": [{ \"to\": \"mage\", \"stage\": 1, \"cost\": 20, \"currency\": \"gold\" }],",
-            StringComparison.Ordinal));
+            StringComparison.Ordinal).Replace("\"id\": \"plate_armor\",", "\"id\": \"plate_armor\", \"cursed\": true,", StringComparison.Ordinal));
         string campDir = Path.Combine(scratch.Root, "adv-camp");
         using StringWriter validated = new();
         Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], validated, scratch.Root, TalesDomains.Default) == TalesCli.Ok, validated.ToString());
@@ -196,6 +196,15 @@ public sealed class AdvancementHooksAndCurvesTests
         Assert.Equal(gold, runner.State.Party.Sum(member => member.Balances["gold"]));
 
         runner.Execute("allow-reclass", DeterministicRandom.Shared);
+
+        // So does gear that can't come off.
+        refused = runner.Execute("promote 1 mage", DeterministicRandom.Shared);
+        Assert.True(refused.OfType<RefusedFact>().Any(fact => fact.Reason.Contains("cannot unequip cursed", StringComparison.Ordinal)), string.Join(" | ", refused.Select(fact => fact.Describe())));
+        Assert.DoesNotContain(refused, fact => fact.Describe().Contains("changed aria", StringComparison.Ordinal));
+        Assert.Equal("warrior", aria.Class!.Id);
+        Assert.Equal(gold, runner.State.Party.Sum(member => member.Balances["gold"]));
+        aria.Equipment.SetCopy(0, aria.Equipment.CopyAt(0).WithCursed(false));
+
         IReadOnlyList<PlayFact> promoted = runner.Execute("promote 1 mage", DeterministicRandom.Shared);
         Assert.DoesNotContain(promoted, fact => fact is RefusedFact);
         Assert.Contains(promoted, fact => fact.Describe().Contains("changed aria promotion=true", StringComparison.Ordinal));

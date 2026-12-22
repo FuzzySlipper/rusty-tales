@@ -1216,31 +1216,6 @@ public sealed partial class CombatRunner
             return true;
         }
 
-        // Use identical Spend + PayUse(payItem: false) -> max_targets -> Act ordering as manual commands (R12010-11 & R12004-8).
-        if (hasMaxTargets)
-        {
-            int rollsBefore = _dice.Rolls.Count;
-            int cap = PayAndCountTargets(actor, chosen.Use, committedSpellCosts, committedSpellPoolCosts, targets.Count);
-            if (cap == 0)
-            {
-                return true;
-            }
-
-            ResolveChosenAction(
-                actor,
-                chosen.Use,
-                targets,
-                null,
-                alreadyPaid: true,
-                committedMaxTargets: cap,
-                rollsBefore: rollsBefore,
-                committedPortions: chosen.PortionCount,
-                committedSpellCosts: committedSpellCosts,
-                committedSpellPoolCosts: committedSpellPoolCosts,
-                explicitTargets: ActiveSlot.TargetIds is { Count: > 0 });
-            return true;
-        }
-
         ResolveChosenAction(
             actor,
             chosen.Use,

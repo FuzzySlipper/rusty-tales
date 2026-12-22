@@ -64,6 +64,39 @@ public static class CharacterMutations
         ChangeStat(rules, StatHolder.Of(creature), stat, null, delta, out appliedDelta, out after);
 
     /// <summary>
+    /// Changes a stat on a character and on the creature a scene made from it. The creature may already
+    /// have conditions the character gets only when the scene ends, so what the change came to is read
+    /// from it, and a track's maximum is changed there and copied to the character.
+    /// </summary>
+    internal static bool ChangeStatInScene(RuleSet rules, Character character, Creature creature, string stat, decimal? set, decimal by, out decimal delta, out decimal after)
+    {
+        if (rules.TryTrack(stat, out Definition? track, out bool maximum) && maximum && track is not null)
+        {
+            bool changed = ChangeStat(rules, StatHolder.Of(creature), stat, set, by, out delta, out after);
+            if (!ReferenceEquals(creature.Durable, character.Durable))
+            {
+                TrackValue value = creature.Tracks[track.Id];
+                character.Tracks[track.Id] = new TrackValue { Current = value.Current, Max = value.Max };
+            }
+
+            return changed;
+        }
+
+        if (!ChangeStat(rules, StatHolder.Of(character), stat, set, by, out delta, out after))
+        {
+            return false;
+        }
+
+        ChangeStat(rules, StatHolder.Of(creature), stat, set, by, out _, out decimal seen);
+        if (rules.Stats.TryGetValue(stat, out Stat? derived) && !derived.IsAttribute)
+        {
+            after = seen;
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Sets a stat to <paramref name="set"/>, or moves it by <paramref name="by"/> when that is null.
     /// <paramref name="delta"/> is what actually changed, after limits. A track maximum is the one
     /// play sees: what levels and modifiers add stays on top of the stored value.
@@ -176,17 +209,27 @@ public static class CharacterMutations
             ReverseBoosts(rules, character, popped.Boosts);
         }
 
-        // Drained out of every class it had changed to, the character goes back to the last one it left.
-        if (character.AdvancingClasses().Count == 0 && character.LatestClass is Definition resumed)
-        {
-            character.LeftClasses.Remove(resumed);
-            character.UsesFormerClasses = false;
-        }
-
+        ForgetLostClasses(character);
         LowerLevelTrack(rules, character.Tracks, lostGain, () => character.ToCreature());
         ClampExperienceToCurrentLevels(rules, character);
         newLevel = character.Level;
         return -remove;
+    }
+
+    /// <summary>
+    /// Brings the classes a character has left in line with the levels it still has: one it has no
+    /// level of is no longer left, and when none is advancing, it goes back to the last one.
+    /// </summary>
+    internal static void ForgetLostClasses(Character character)
+    {
+        Dictionary<Definition, int> held = character.ClassLevels();
+        character.LeftClasses.RemoveAll(left => !held.ContainsKey(left));
+        if (character.AdvancingClasses().Count == 0 && character.LatestClass is Definition resumed)
+        {
+            character.LeftClasses.Remove(resumed);
+        }
+
+        character.UsesFormerClasses &= character.HasDormantClasses();
     }
 
     /// <summary>
@@ -250,7 +293,10 @@ public static class CharacterMutations
         return -remove;
     }
 
-    /// <summary>Takes lost levels' gains off the level track, and lowers its current value to the maximum that leaves.</summary>
+    /// <summary>
+    /// Takes lost levels' gains off the level track, and lowers its current value to the maximum that leaves.
+    /// The maximum play sees goes no lower than 1, and never up.
+    /// </summary>
     private static void LowerLevelTrack(RuleSet rules, Dictionary<string, TrackValue> tracks, decimal lostGain, Func<Creature> creature)
     {
         if (rules.LevelTrack is not Definition track || lostGain <= 0 || !tracks.TryGetValue(track.Id, out TrackValue? value) || value.Max is not decimal own)
@@ -258,12 +304,63 @@ public static class CharacterMutations
             return;
         }
 
-        value.Max = Math.Max(1, own - lostGain);
-        decimal max = new Evaluator(rules, null).TrackMax(creature(), track);
+        decimal bonus = new Evaluator(rules, null).TrackMaxBonus(creature(), track);
+        value.Max = Math.Min(own, Math.Max(1 - bonus, own - lostGain));
+        decimal max = value.Max.Value + bonus;
         if (value.Current > max)
         {
             value.Current = max;
         }
+    }
+
+    /// <summary>
+    /// The places of the gear a class change puts away: what <paramref name="changed"/>, the character as
+    /// it will be, can't wear, or all of it that isn't cursed when <paramref name="allNonCursed"/>. Null,
+    /// with a problem, when a cursed item is in the way.
+    /// </summary>
+    internal static List<int>? GearToStow(RuleSet rules, Character character, Character changed, Definition newClass, bool allNonCursed, bool forceCursed, List<ModuleDiagnostic> problems)
+    {
+        List<int> places = [];
+        for (int index = 0; index < character.Equipment.Count; index++)
+        {
+            ItemCopy copy = character.Equipment.CopyAt(index);
+            bool refused = CharacterRules.EquipmentProblem(rules, changed, copy) is not null;
+            if (!copy.Cursed)
+            {
+                if (refused || allNonCursed)
+                {
+                    places.Add(index);
+                }
+            }
+            else if (refused && forceCursed)
+            {
+                places.Add(index);
+            }
+            else if (refused && !allNonCursed)
+            {
+                problems.Add(new ModuleDiagnostic("character.reclass",
+                    $"{character.Name} cannot unequip cursed {copy.Item.Name}, which {newClass.Name} cannot wear."));
+                return null;
+            }
+        }
+
+        return places;
+    }
+
+    /// <summary>Moves the gear at <paramref name="places"/> into a pack and returns it, in the order it was worn.</summary>
+    internal static List<Definition> StowGear(Character character, List<int> places, Pack destination, int columns, int spaces)
+    {
+        List<Definition> stowed = [];
+        foreach (int index in places.OrderDescending())
+        {
+            ItemCopy copy = character.Equipment.CopyAt(index);
+            character.Equipment.RemoveAt(index);
+            stowed.Add(copy.Item);
+            destination.AddRect(copy, columns, spaces);
+        }
+
+        stowed.Reverse();
+        return stowed;
     }
 
     /// <summary>
@@ -364,35 +461,9 @@ public static class CharacterMutations
         probe.Levels.Clear();
         probe.Levels.Add(new LevelTaken(newClass, 1, []));
         probe.LeftClasses.Clear();
-        List<int> unequipIndices = [];
-        for (int index = 0; index < character.Equipment.Count; index++)
+        if (GearToStow(rules, character, probe, newClass, unequipAllNonCursed, options.ForceUnequipCursed, problems) is not List<int> unequipIndices)
         {
-            ItemCopy copy = character.Equipment.CopyAt(index);
-            if (unequipAllNonCursed)
-            {
-                if (!copy.Cursed)
-                {
-                    unequipIndices.Add(index);
-                }
-                else if (options.ForceUnequipCursed && CharacterRules.EquipmentProblem(rules, probe, copy) is not null)
-                {
-                    unequipIndices.Add(index);
-                }
-
-                continue;
-            }
-
-            if (CharacterRules.EquipmentProblem(rules, probe, copy) is not null)
-            {
-                if (copy.Cursed && !options.ForceUnequipCursed)
-                {
-                    problems.Add(new ModuleDiagnostic("character.reclass",
-                        $"{character.Name} cannot unequip cursed {copy.Item.Name}, which {newClass.Name} cannot wear."));
-                    return null;
-                }
-
-                unequipIndices.Add(index);
-            }
+            return null;
         }
 
         bool defaultKeepHp = !hasReclassObj || !reclassConfig.TryGetProperty("keep_hp", out JsonElement keepHpEl) || keepHpEl.GetBoolean();
@@ -524,17 +595,7 @@ public static class CharacterMutations
 
         // Unequip selected items into shared or personal pack using footprint-aware grid placement
         // (overflowing cleanly onto new rows when full so multi-cell items never overlap or get lost; R12020-1).
-        List<Definition> unequipped = [];
-        Pack destination = sharedPack ?? character.Pack;
-        foreach (int index in unequipIndices.OrderByDescending(i => i))
-        {
-            ItemCopy copy = character.Equipment.CopyAt(index);
-            character.Equipment.RemoveAt(index);
-            unequipped.Add(copy.Item);
-            destination.AddRect(copy, packColumns, packSpaces);
-        }
-
-        unequipped.Reverse();
+        List<Definition> unequipped = StowGear(character, unequipIndices, sharedPack ?? character.Pack, packColumns, packSpaces);
 
         if (!keepSpells)
         {

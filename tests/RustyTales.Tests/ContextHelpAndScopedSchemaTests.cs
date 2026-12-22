@@ -498,52 +498,7 @@ public sealed class ContextHelpAndScopedSchemaTests
               }
             ]
             """);
-        // Write a tiny valid 16x16 RGBA PNG via Test helper.
-        using (var raw = new MemoryStream())
-        {
-            for (int y = 0; y < 16; y++)
-            {
-                raw.WriteByte(0);
-                for (int x = 0; x < 16; x++)
-                {
-                    raw.Write([120, 120, 180, 255]);
-                }
-            }
-
-            using var comp = new MemoryStream();
-            using (var zlib = new System.IO.Compression.ZLibStream(comp, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true))
-            {
-                raw.Position = 0;
-                raw.CopyTo(zlib);
-            }
-
-            static void Chunk(Stream dst, string type, byte[] data)
-            {
-                byte[] tb = System.Text.Encoding.ASCII.GetBytes(type);
-                dst.Write([(byte)(data.Length >> 24), (byte)(data.Length >> 16), (byte)(data.Length >> 8), (byte)data.Length]);
-                dst.Write(tb);
-                dst.Write(data);
-                uint crc = 0xFFFFFFFFu;
-                foreach (byte b in tb.Concat(data))
-                {
-                    crc ^= b;
-                    for (int i = 0; i < 8; i++)
-                    {
-                        crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
-                    }
-                }
-
-                crc ^= 0xFFFFFFFFu;
-                dst.Write([(byte)(crc >> 24), (byte)(crc >> 16), (byte)(crc >> 8), (byte)crc]);
-            }
-
-            using var png = new MemoryStream();
-            png.Write([137, 80, 78, 71, 13, 10, 26, 10]);
-            Chunk(png, "IHDR", [0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]);
-            Chunk(png, "IDAT", comp.ToArray());
-            Chunk(png, "IEND", []);
-            File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "npc.png"), png.ToArray());
-        }
+        File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "npc.png"), SolidPng(16, 16, 120, 120, 180));
 
         scratch.Manifest("port-rules", """
             {

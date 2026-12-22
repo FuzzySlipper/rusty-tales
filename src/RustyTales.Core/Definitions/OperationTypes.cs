@@ -897,34 +897,98 @@ public static class OperationTypes
         ],
         """{ "op": "inscribe_spell", "item": "rules:spellbook", "spell": "rules:fireball" }""");
 
-    /// <summary>Campaign-safe non-combat operations auto-projected into TypeScript's <c>InlineOp</c> union.</summary>
-    public static IReadOnlyList<DefinitionType> CampaignSafe { get; } =
+    /// <summary>Every operation, once, with where it may run. The lists below are read from this one.</summary>
+    private static readonly IReadOnlyList<(DefinitionType Type, OperationScope Scope)> Scoped =
     [
-        Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState,
-        AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If,
-        SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState,
-        MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetModifier, ClearModifier,
-        SetObjectVisibility, TransferItem, CopyItem, EnchantItem,
-        GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, MapSet, MapAdd, MapRemove, BitSet, BitToggle, SetTransport,
-        MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty,
-        MoveActor, PushParty, SetActorState, SetCharacterTag, InscribeSpell, SetPalette,
+        (Damage, OperationScope.Creature),
+        (Heal, OperationScope.Creature),
+        (SetTrack, OperationScope.Creature),
+        (ApplyCondition, OperationScope.Creature),
+        (RemoveCondition, OperationScope.Creature),
+        (ClearConditions, OperationScope.Creature),
+        (Identify, OperationScope.Creature),
+        (Uncurse, OperationScope.Creature),
+        (SetItemState, OperationScope.Creature),
+        (Summon, OperationScope.TurnFight),
+        (IdentifyEnemies, OperationScope.TurnFight),
+        (AlterStat, OperationScope.Creature),
+        (SetStat, OperationScope.Creature),
+        (AlterLevel, OperationScope.Creature),
+        (AdvanceTime, OperationScope.World),
+        (JournalEntry, OperationScope.World),
+        (Check, OperationScope.Creature),
+        (If, OperationScope.Creature),
+        (Move, OperationScope.TurnFight),
+        (Flee, OperationScope.TurnFight),
+        (GrantBudget, OperationScope.TurnFight),
+        (ReduceDamage, OperationScope.TurnFight),
+        (PlaceField, OperationScope.TurnFight),
+        (DispelField, OperationScope.TurnFight),
+        (ResistSave, OperationScope.TurnFight),
+        (ApplyCombatEffect, OperationScope.TurnFight),
+        (RemoveCombatEffect, OperationScope.TurnFight),
+        (SwitchSide, OperationScope.TurnFight),
+        (Transform, OperationScope.TurnFight),
+        (TimeStop, OperationScope.TurnFight),
+        (SetLighting, OperationScope.World),
+        (SetLock, OperationScope.World),
+        (DetectTrap, OperationScope.World),
+        (SetTrap, OperationScope.World),
+        (DisarmTrap, OperationScope.World),
+        (SetObjectState, OperationScope.World),
+        (MoveObject, OperationScope.World),
+        (SpawnObject, OperationScope.World),
+        (DestroyObject, OperationScope.World),
+        (SlideObject, OperationScope.World),
+        (AttachObject, OperationScope.World),
+        (DetachObject, OperationScope.World),
+        (SetModifier, OperationScope.World),
+        (ClearModifier, OperationScope.World),
+        (SetObjectVisibility, OperationScope.World),
+        (TransferItem, OperationScope.World),
+        (CopyItem, OperationScope.World),
+        (EnchantItem, OperationScope.World),
+        (GrantVision, OperationScope.World),
+        (RevealArea, OperationScope.World),
+        (GiveItem, OperationScope.Creature),
+        (TakeItem, OperationScope.Creature),
+        (ClearInventory, OperationScope.Creature),
+        (GiveCurrency, OperationScope.Creature),
+        (TakeCurrency, OperationScope.Creature),
+        (SetVariable, OperationScope.World),
+        (MapSet, OperationScope.World),
+        (MapAdd, OperationScope.World),
+        (MapRemove, OperationScope.World),
+        (BitSet, OperationScope.World),
+        (BitToggle, OperationScope.World),
+        (SetTransport, OperationScope.World),
+        (MoveRoamingParty, OperationScope.World),
+        (SetRoamingState, OperationScope.World),
+        (SetSpeakerAttitude, OperationScope.World),
+        (UnlockTopic, OperationScope.World),
+        (SetTile, OperationScope.World),
+        (MoveParty, OperationScope.World),
+        (TeleportParty, OperationScope.World),
+        (MoveActor, OperationScope.World),
+        (PushParty, OperationScope.World),
+        (SetActorState, OperationScope.World),
+        (SetCharacterTag, OperationScope.Creature),
+        (InscribeSpell, OperationScope.Creature),
+        (SetPalette, OperationScope.World),
     ];
+
+    public static IReadOnlyList<DefinitionType> All { get; } = Scoped.Select(operation => operation.Type).ToList();
+
+    /// <summary>The operations that run outside a turn-based fight, which <c>tales.d.ts</c> gives a script as its <c>InlineOp</c> union.</summary>
+    public static IReadOnlyList<DefinitionType> CampaignSafe { get; } =
+        Scoped.Where(operation => operation.Scope != OperationScope.TurnFight).Select(operation => operation.Type).ToList();
 
     /// <summary>
     /// The <see cref="CampaignSafe"/> operations that act on the world, the campaign or the whole party and not on one
     /// creature, so a spell that targets none may run them.
     /// </summary>
     public static IReadOnlyList<DefinitionType> WorldScoped { get; } =
-    [
-        AdvanceTime, JournalEntry, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState,
-        MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetModifier, ClearModifier,
-        SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea,
-        SetVariable, MapSet, MapAdd, MapRemove, BitSet, BitToggle, SetTransport,
-        MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty,
-        MoveActor, PushParty, SetActorState, SetPalette,
-    ];
-
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, ResistSave, ApplyCombatEffect, RemoveCombatEffect, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetModifier, ClearModifier, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, MapSet, MapAdd, MapRemove, BitSet, BitToggle, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState, SetCharacterTag, InscribeSpell, SetPalette];
+        Scoped.Where(operation => operation.Scope == OperationScope.World).Select(operation => operation.Type).ToList();
 
     /// <summary>The names of <see cref="CampaignSafe"/>, for a field that takes any of them.</summary>
     public static IReadOnlyList<string> CampaignSafeNames { get; } = CampaignSafe.Select(operation => operation.Name).ToList();
@@ -936,4 +1000,17 @@ public static class OperationTypes
     public static IReadOnlySet<string> TurnFightNames { get; } = All.Select(operation => operation.Name).Except(CampaignSafeNames).ToHashSet(StringComparer.Ordinal);
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
+}
+
+/// <summary>Where an operation may run and what it acts on (<see cref="OperationTypes"/>).</summary>
+internal enum OperationScope
+{
+    /// <summary>Only a turn-based fight runs it.</summary>
+    TurnFight,
+
+    /// <summary>It runs anywhere and acts on a creature, or holds operations that may.</summary>
+    Creature,
+
+    /// <summary>It runs anywhere and acts on the world, the campaign or the whole party.</summary>
+    World,
 }

@@ -208,7 +208,14 @@ internal static partial class ScriptCompiler
             }
             else if (last is not null && line.StartsWith(' '))
             {
-                problems[^1] = last = last with { Message = last.Message + " " + line.Trim() };
+                string message = last.Message + " " + line.Trim();
+                // on() has several overloads, so a signal it no longer takes is named only in the error's detail lines.
+                if (line.Contains("\"signal:", StringComparison.Ordinal))
+                {
+                    message = $"{last.File}({last.JsonPath}): signals are gone: declare the event in the sending module's scripts.exports.events, send it with emitEvent(), and listen with on(\"<module>:<event>\", ...); see docs/migrations/signals-to-events.md.";
+                }
+
+                problems[^1] = last = last with { Message = message };
             }
         }
 

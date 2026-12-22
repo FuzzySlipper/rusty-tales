@@ -1,5 +1,6 @@
 using System.Text;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
@@ -97,6 +98,55 @@ public sealed class FightConditionTimingTests
         Assert.Null(runner.State.Party[0].ActiveConditions.Find(timed));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("""{ "type": "calendar", "id": "slow", "time_scale": 0.5 },""")]
+    [InlineData("""{ "type": "calendar", "id": "fast", "time_scale": 60 },""")]
+    public void ASystemicTimerSetAfterARestRunsOutOnGameTime(string calendar)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, calendar);
+        runner.Execute("wait 8h", DeterministicRandom.Shared);
+        runner.RunEvent(set.Rules!.Find(DefinitionTypes.Event, "timing-camp:chill", out _)!, DeterministicRandom.Shared);
+        Definition chilled = Condition(set, "chilled");
+        Assert.Equal(ConditionExpiry.SystemicGameMs((8 * 3_600_000L) + 120_000), runner.State.Party[0].ActiveConditions.Find(chilled)!.Expiry);
+
+        runner.Execute("east", DeterministicRandom.Shared);
+        Assert.NotNull(runner.State.Party[0].ActiveConditions.Find(chilled));
+        runner.Execute("east", DeterministicRandom.Shared);
+        Assert.Null(runner.State.Party[0].ActiveConditions.Find(chilled));
+    }
+
+    /// <summary>A capped cast that spends the last of what its cap reads takes no targets, and ends there whoever chose it.</summary>
+    [Theory]
+    [InlineData("manual")]
+    [InlineData("automatic")]
+    public void ACastWithNoTargetsLeftDoesNotGoOff(string control)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, control: control, caster: true);
+        List<string> told;
+        if (control == "manual")
+        {
+            StartFight(set, runner);
+            CombatDecision decision = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
+            CombatActionChoice surge = decision.Actions.Single(action => action.Name == "Surge");
+            CampaignCombatCommandResult cast = runner.Fights.SubmitCombat(new CombatCommand.UseAction(decision.ActorId, surge.Id, ["side-2-member-1"]), DeterministicRandom.Shared);
+            Assert.True(cast.Accepted, cast.Reason);
+            told = cast.Observation.Facts.Select(fact => fact.Describe()).ToList();
+            Win(runner);
+        }
+        else
+        {
+            told = runner.RunEvent(set.Rules!.Find(DefinitionTypes.Event, "timing-camp:fight", out _)!, DeterministicRandom.Shared).Select(fact => fact.Describe()).ToList();
+            Assert.Null(runner.State.PendingCombat);
+        }
+
+        Assert.DoesNotContain(told, line => line.Contains("Surge", StringComparison.OrdinalIgnoreCase));
+        Character ada = runner.State.Party[0];
+        Assert.Equal((0m, 10m), (ada.Tracks["mana"].Current, ada.Tracks["hp"].Current));
+    }
+
     private static Definition Condition(ModuleSet set, string id) => set.Rules!.Find(DefinitionTypes.Condition, $"timing:{id}", out _)!;
 
     private static void StartFight(ModuleSet set, CampaignRunner runner)
@@ -124,7 +174,7 @@ public sealed class FightConditionTimingTests
         Assert.Null(runner.State.PendingCombat);
     }
 
-    private static (ModuleSet Set, CampaignRunner Runner) Start(TempModules scratch)
+    private static (ModuleSet Set, CampaignRunner Runner) Start(TempModules scratch, string calendar = "", string control = "manual", bool caster = false)
     {
         scratch.Module("timing-art", "assets");
         scratch.Manifest("timing", """
@@ -132,6 +182,17 @@ public sealed class FightConditionTimingTests
             """);
         File.WriteAllText(Path.Combine(scratch.Root, "timing", "rules.json"), """
             [
+              /*calendar*/
+              { "type": "track", "id": "mana", "name": "Mana", "max": "1", "min": 0 },
+              {
+                "type": "action", "id": "surge", "name": "Surge", "cost": { "action": 1 }, "target": "all_enemies", "max_targets": "self.mana",
+                "always": [{ "op": "damage", "track": "hp", "to": "target", "amount": "1" }]
+              },
+              {
+                "type": "spell", "id": "surge", "name": "Surge", "lists": { "fighter": 1 }, "range": "Far", "duration": "Instant", "area": "Enemies", "casting_time": "1 action", "description": "Goes wrong.",
+                "power": { "min": 1, "max": "1", "default": 1, "success": "false", "backfire": "true", "backfire_operations": [{ "op": "damage", "track": "hp", "amount": "3" }] },
+                "cost": { "mana": "1" }, "effect": { "action": "surge" }
+              },
               { "type": "attribute", "id": "wit", "name": "Wit", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "Hit points", "from_levels": true, "min": 0 },
               { "type": "currency", "id": "gold", "name": "Gold" },
@@ -140,6 +201,7 @@ public sealed class FightConditionTimingTests
               { "type": "condition", "id": "by_days", "name": "By days", "modifiers": [] },
               { "type": "condition", "id": "by_clock", "name": "By clock", "modifiers": [] },
               { "type": "condition", "id": "by_game_time", "name": "By game time", "modifiers": [] },
+              { "type": "condition", "id": "chilled", "name": "Chilled", "after_minutes": 2, "modifiers": [] },
               { "type": "condition", "id": "lasting", "name": "Lasting", "values": { "amount": 1 }, "modifiers": [] },
               { "type": "condition", "id": "haste", "name": "Haste", "values": { "amount": 1 }, "modifiers": [] },
               {
@@ -158,7 +220,9 @@ public sealed class FightConditionTimingTests
               },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["wit"], "attribute_roll": "10", "starting": { "fighter": { "gold": "0" } } }
             ]
-            """);
+            """.Replace("/*calendar*/", calendar, StringComparison.Ordinal)
+            .Replace("\"cost\": { \"action\": 1 }, \"target\": \"enemy\",", "\"cost\": { \"action\": 1 }, \"target\": \"enemy\"," + (caster ? "\"available\": \"self.mana == 0\"," : ""), StringComparison.Ordinal)
+            .Replace("\"stats\": { \"wit\": 1 }, \"actions\": [{ \"action\": \"strike\" }]", "\"stats\": { \"wit\": 1 }, \"actions\": [" + (caster ? "" : "{ \"action\": \"strike\" }") + "]", StringComparison.Ordinal));
         scratch.Manifest("timing-camp", """
             { "format": 1, "id": "timing-camp", "kind": "campaign", "version": "1.0.0", "title": "Timing", "requires": [{ "id": "timing", "version": ">=1.0.0" }, { "id": "timing-art", "version": ">=0.1.0" }], "provenance": "Test." }
             """);
@@ -166,18 +230,19 @@ public sealed class FightConditionTimingTests
             [
               { "type": "campaign", "id": "main", "name": "Main", "start": { "area": "hall", "entry": "start" }, "party": { "min": 1, "max": 1 }, "starting_party": ["ada"] },
               {
-                "type": "npc", "id": "ada", "control": "manual",
+                "type": "npc", "id": "ada", "control": "/*control*/",
                 "character": {
                   "id": "ada", "name": "Ada", "race": "timing:human", "creation": "timing:standard",
                   "levels": [{ "class": "timing:fighter", "gain": 10 }], "experience": 0, "attributes": { "wit": 12 },
-                  "tracks": { "hp": { "current": 10, "max": 10 } }, "spells": [], "balances": { "gold": 0 }, "equipment": [], "conditions": []
+                  "tracks": { "hp": { "current": 10, "max": 10 }, "mana": { "current": 1 } }, "spells": [/*spells*/], "balances": { "gold": 0 }, "equipment": [], "conditions": []
                 }
               },
               { "type": "encounter", "id": "rat", "name": "Rat", "monsters": [{ "monster": "timing:rat", "count": 1 }] },
+              { "type": "event", "id": "chill", "kind": "effect", "member": 1, "operations": [{ "op": "apply_condition", "condition": "timing:chilled" }] },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "rat", "combat": "timing:standard" },
               { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+--+--+", "|           |", "+--+--+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } }
             ]
-            """);
+            """.Replace("/*control*/", control, StringComparison.Ordinal).Replace("/*spells*/", caster ? "\"timing:surge\"" : "", StringComparison.Ordinal));
         ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "timing-camp"), [scratch.Root], domains: TalesDomains.Default);
         Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
         Definition campaign = set.Rules!.OfType(DefinitionTypes.Campaign).Single();

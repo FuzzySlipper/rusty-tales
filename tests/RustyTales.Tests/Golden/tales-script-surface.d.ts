@@ -1468,7 +1468,7 @@ type Operation = { op: "vault_deposit_coin"; amount: number; currency?: Ids["cur
     | { op: "spawn_fx"; fx: Ids["fx"]; pos?: { x: number; y: number; z?: number; }; at?: Array<number>; duration?: number; decal_duration?: number; }
     | { op: "spawn_object"; id?: string; kind: string; name?: string; at: Array<number>; footprint?: Array<number>; blocking?: boolean; movable?: boolean; sprite?: string; tags?: Array<string>; state?: Record<string, string>; force?: boolean; area?: string; behaviors?: Array<{ id: string; config?: unknown; }>; }
     | { op: "destroy_object"; id: string; area?: string; }
-    | { op: "move_object"; object?: string; id?: string; area?: string; at?: Array<number>; direction?: "toward" | "away" | "north" | "south" | "east" | "west" | "facing" | "back" | "left" | "right"; steps?: number | boolean | string; check_collision?: boolean; }
+    | { op: "move_object"; object?: string; id?: string; area?: string; at?: Array<number>; direction?: "toward" | "away" | "north" | "south" | "east" | "west" | "facing" | "back" | "left" | "right"; steps?: number | string; check_collision?: boolean; }
     | { op: "slide_object"; id: string; direction: "north" | "east" | "south" | "west" | "facing" | "back" | "left" | "right"; max_distance?: number; area?: string; }
     | { op: "attach_object"; id: string; dx?: number; dy?: number; }
     | { op: "detach_object"; id?: string; }
@@ -1487,7 +1487,7 @@ type Operation = { op: "vault_deposit_coin"; amount: number; currency?: Ids["cur
     | { op: "apply_combat_effect"; kind: string; tag: string; name?: string; scope: "battlefield" | "side" | "group" | "actor"; target_side?: number; target_group?: number; target_actor?: string; owner?: string; power?: number; rounds: number; tick_at?: number; tick_phase?: "round_start" | "round_end" | "tick"; decay?: number; stack?: "replace" | "max" | "add" | "separate"; }
     | { op: "remove_combat_effect"; id?: string; tag?: string; kind?: string; scope?: "any" | "battlefield" | "side" | "group" | "actor"; target_side?: number; target_group?: number; target_actor?: string; }
     | { op: "resist_save"; target: string; actor?: string; effect: string; threshold: number; full_threshold?: number; roll?: number; direction?: "under_or_equal" | "over_or_equal"; dice_count?: number; dice_sides?: number; bonus?: number; amount?: number; partial_scale?: number; damage_type?: string; track?: never; }
-    | { op: "start_combat"; encounter?: Ids["encounter"]; name?: string; combat?: never; groups?: Array<{ monster: Ids["monster"]; count: number | boolean | string; group?: number; row?: number; level?: number; identified?: boolean; }>; }
+    | { op: "start_combat"; encounter?: Ids["encounter"]; name?: string; combat?: never; groups?: Array<{ monster: Ids["monster"]; count: number | string; group?: number; row?: number; level?: number; identified?: boolean; }>; }
     | { op: "advance_roaming"; ticks?: number; }
     | { op: "update_roaming"; party: string; area?: Ids["area"]; at?: Array<number>; location?: string; target_location?: string; activity?: string; state?: "roaming" | "waiting" | "departed" | "defeated" | "joined"; hostile?: boolean; passable?: boolean; faction?: string; health?: number; route_index?: number; wait_remaining?: number; add_item?: string; remove_item?: string; currency_amount?: number; data?: Record<string, number | boolean | string>; append_log?: string; max_log?: number; }
     | { op: "engage_roaming"; party: string; mode?: "meet" | "trade" | "fight"; event?: Ids["event"]; encounter?: Ids["encounter"]; }
