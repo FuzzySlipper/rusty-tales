@@ -84,7 +84,7 @@ public sealed class Items(CampaignRunner runner)
                     false,
                     () => State.Inventory.RemoveAt(taken),
                     updated => State.Inventory.Put(taken, updated),
-                    path => EntityPlace.PackItem(-1, taken, path)))
+                    path => EntityPlace.StashItem(State.Characters.Id, taken, path)))
                 {
                     yield return held;
                 }
@@ -94,7 +94,6 @@ public sealed class Items(CampaignRunner runner)
         for (int memberIndex = 0; memberIndex < State.Party.Count; memberIndex++)
         {
             Character character = State.Party[memberIndex];
-            int mIdx = memberIndex;
             for (int cell = 0; cell < character.Pack.CopyCells.Count; cell++)
             {
                 if (character.Pack.CopyAt(cell) is ItemCopy copy)
@@ -106,7 +105,7 @@ public sealed class Items(CampaignRunner runner)
                         false,
                         () => character.Pack.RemoveAt(taken),
                         updated => character.Pack.Put(taken, updated),
-                        path => EntityPlace.PackItem(mIdx, taken, path)))
+                        path => EntityPlace.PackItem(character.Id, taken, path)))
                     {
                         yield return held;
                     }
@@ -130,7 +129,7 @@ public sealed class Items(CampaignRunner runner)
                     true,
                     () => character.Equipment.RemoveAt(taken),
                     updated => character.Equipment.SetCopy(taken, updated),
-                    path => EntityPlace.WornItem(mIdx, slot, slotPos, path),
+                    path => EntityPlace.WornItem(character.Id, slot, slotPos, path),
                     displaySlot: displaySlot,
                     displaySlotPosition: displaySlotPos))
                 {

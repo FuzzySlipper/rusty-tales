@@ -38,7 +38,7 @@ public sealed class ConditionClockIndex
 
     /// <summary>Whether <paramref name="placeKey"/> identifies a creature holder whose non-systemic timers are owned by party/tactics expiry (#12015).</summary>
     public static bool IsCreaturePlace(string placeKey) =>
-        placeKey.StartsWith("party:", StringComparison.Ordinal)
+        placeKey.StartsWith("character:", StringComparison.Ordinal)
         || placeKey.StartsWith("bodymember:", StringComparison.Ordinal);
 
     /// <summary>Recomputes and updates the earliest due timestamp for <paramref name="placeKey"/> from its active conditions.</summary>

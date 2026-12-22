@@ -57,13 +57,13 @@ public sealed class SystemicDomain : ITalesDomain
 
     public static DefinitionType DeliverStimulusOp { get; } = new(
         "deliver_stimulus",
-        "Delivers a declared systemic stimulus (fire, water, cold, smoke, ...) to an exact opaque EntityPlace handle (for example `worn:0:light:0`, `pack:-1:0`, `object:area@id`, `tile:area@x,y`; location-based — re-read after moving an item) or a name/alias/`tile:x,y` token. Passing an explicit EntityPlace never falls back to name matching.",
+        "Delivers a declared systemic stimulus (fire, water, cold, smoke, ...) to an exact opaque EntityPlace handle (for example `worn:tale.ada:light:0`, `stash:party.1:0`, `object:area@id`, `tile:area@x,y`; location-based — re-read after moving an item) or a name/alias/`tile:x,y` token. Passing an explicit EntityPlace never falls back to name matching.",
         [
             new("stimulus", new ReferenceKind("stimulus"), true, "Declared stimulus ID (module:id)."),
             new("amount", new NumberKind(), true, "Positive raw stimulus amount before AdjustStimulus."),
             new("target", new TextKind(), true, "Exact opaque EntityPlace handle (returned by slice(\"party\"), slice(\"pack\"), items_in(...), or stimulus.delivered.target_place) or target entity name/ID/`tile:x,y`."),
         ],
-        """{ "op": "deliver_stimulus", "stimulus": "fire:fire", "amount": 2, "target": "worn:0:light:0" }""");
+        """{ "op": "deliver_stimulus", "stimulus": "fire:fire", "amount": 2, "target": "worn:tale.ada:light:0" }""");
 
     public static DefinitionType ApplyConditionOp { get; } = new(
         "apply_systemic_condition",
@@ -378,7 +378,7 @@ public sealed class SystemicDomain : ITalesDomain
     internal static void MarkClockIndexDirty(CampaignState state) =>
         Find(state.Domains)?.ClockIndex.MarkDirty();
 
-    /// <summary>Schedules any committed systemic timed conditions on <paramref name="character"/> under its canonical <c>party:&lt;idx&gt;</c> place (#12015).</summary>
+    /// <summary>Schedules a character's committed timed conditions under its permanent ID.</summary>
     internal static void SyncPartyMemberClockIndex(CampaignState state, Character character)
     {
         if (Find(state.Domains) is not SystemicRuntimeState runtime)
@@ -386,10 +386,9 @@ public sealed class SystemicDomain : ITalesDomain
             return;
         }
 
-        int idx = state.Party.IndexOf(character);
-        if (idx >= 0)
+        if (ReferenceEquals(state.Characters.AllCharacters.Find(character.Id), character))
         {
-            runtime.ClockIndex.Update(EntityPlace.PartyMember(idx).Key, character.ActiveConditions);
+            runtime.ClockIndex.Update(EntityPlace.PartyMember(character.Id).Key, character.ActiveConditions);
         }
     }
 

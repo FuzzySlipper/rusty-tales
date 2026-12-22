@@ -45,13 +45,13 @@ public sealed class ItemUse(CampaignRunner runner)
             && Conditions.ItemPlaceResolver.TryResolve(runner, parsedPlace) is Conditions.ResolvedItemPlace resolvedPlace)
         {
             if (parsedPlace.Kind == Conditions.EntityPlaceKind.PackItem
-                && ((runner.Packs.Shared && parsedPlace.MemberIndex == -1) || (!runner.Packs.Shared && parsedPlace.MemberIndex == member - 1)))
+                && ((runner.Packs.Shared && parsedPlace.PartyId == State.Characters.Id) || (!runner.Packs.Shared && parsedPlace.CharacterId == character.Id)))
             {
                 inventoryIndex = parsedPlace.Index;
                 item = resolvedPlace.Copy.Item;
             }
             else if (parsedPlace.Kind == Conditions.EntityPlaceKind.WornItem
-                && parsedPlace.MemberIndex == member - 1
+                && parsedPlace.CharacterId == character.Id
                 && !string.IsNullOrEmpty(parsedPlace.Slot)
                 && Conditions.ItemPlaceResolver.FindEquipmentIndex(Rules, character, parsedPlace.Slot, parsedPlace.SlotPosition) is int wornIdx
                 && wornIdx >= 0)
@@ -99,10 +99,12 @@ public sealed class ItemUse(CampaignRunner runner)
         bool fromEquipment = equipmentIndex >= 0;
         ItemCopy copy = fromEquipment ? character.Equipment.CopyAt(equipmentIndex) : pack.CopyAt(inventoryIndex)!;
         string canonicalPlace = fromEquipment
-            ? Conditions.ItemPlaceResolver.EnumerateEquipment(Rules, character, member - 1)
+            ? Conditions.ItemPlaceResolver.EnumerateEquipment(Rules, character)
                 .FirstOrDefault(e => e.EquipmentIndex == equipmentIndex)?.Place.Key
-                ?? Conditions.EntityPlace.WornItem(member - 1, Conditions.ItemPlaceResolver.SlotOfItem(Rules, item), 0).Key
-            : Conditions.EntityPlace.PackItem(runner.Packs.Shared ? -1 : member - 1, inventoryIndex).Key;
+                ?? Conditions.EntityPlace.WornItem(character.Id, Conditions.ItemPlaceResolver.SlotOfItem(Rules, item), 0).Key
+            : runner.Packs.Shared
+                ? Conditions.EntityPlace.StashItem(State.Characters.Id, inventoryIndex).Key
+                : Conditions.EntityPlace.PackItem(character.Id, inventoryIndex).Key;
 
         string targetLabel = targetMember is int tm && tm >= 1 && tm <= State.Party.Count
             ? State.Party[tm - 1].Name

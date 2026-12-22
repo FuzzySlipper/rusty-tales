@@ -723,10 +723,10 @@ public static class StimulusEngine
         // Opt-in worn equipment exposure when a stimulus reaches the wearer (skip if source was already one of this wearer's worn items).
         if (holder.Place.Kind == EntityPlaceKind.PartyMember
             && holder.Character is Character wearer
-            && !(sourcePlace is { Kind: EntityPlaceKind.WornItem } wornSrc && wornSrc.MemberIndex == holder.Place.MemberIndex))
+            && !(sourcePlace is { Kind: EntityPlaceKind.WornItem } wornSrc && wornSrc.CharacterId == holder.Place.CharacterId))
         {
             SlotPlacement?[] placements = EquipmentSlots.Place(rules, wearer.Equipment);
-            List<EnumeratedItemCopy> wornItems = ItemPlaceResolver.EnumerateEquipment(rules, wearer, holder.Place.MemberIndex).ToList();
+            List<EnumeratedItemCopy> wornItems = ItemPlaceResolver.EnumerateEquipment(rules, wearer).ToList();
             foreach (EnumeratedItemCopy worn in wornItems)
             {
                 if (visitedPlaces.Contains(worn.Place.Key))
@@ -983,7 +983,8 @@ public static class StimulusEngine
         List<PlayFact> facts)
     {
         if (holder.Place.Kind == EntityPlaceKind.PartyMember
-            && holder.Place.MemberIndex is int memberIndex
+            && holder.Character is Character character
+            && runner.State.Party.IndexOf(character) is int memberIndex
             && memberIndex >= 0
             && memberIndex < runner.State.Party.Count)
         {
@@ -2201,8 +2202,9 @@ public static class StimulusEngine
         int[] nextPath = [.. parent.ContainerPath, childSlot];
         return parent.Kind switch
         {
-            EntityPlaceKind.WornItem => EntityPlace.WornItem(parent.MemberIndex, parent.Slot!, parent.SlotPosition, nextPath),
-            EntityPlaceKind.PackItem => EntityPlace.PackItem(parent.MemberIndex, parent.Index, nextPath),
+            EntityPlaceKind.WornItem => EntityPlace.WornItem(parent.CharacterId!, parent.Slot!, parent.SlotPosition, nextPath),
+            EntityPlaceKind.PackItem when parent.IsStash => EntityPlace.StashItem(parent.PartyId!, parent.Index, nextPath),
+            EntityPlaceKind.PackItem => EntityPlace.PackItem(parent.CharacterId!, parent.Index, nextPath),
             EntityPlaceKind.VaultItem => EntityPlace.VaultItem(parent.Index, nextPath),
             EntityPlaceKind.ObjectItem => EntityPlace.ObjectItem(parent.AreaId!, parent.TargetId!, parent.Index, nextPath),
             EntityPlaceKind.ActorItem => EntityPlace.ActorItem(parent.AreaId!, parent.TargetId!, parent.Index, nextPath),
@@ -2220,8 +2222,9 @@ public static class StimulusEngine
             int[] parentPath = child.ContainerPath.Take(child.ContainerPath.Count - 1).ToArray();
             return child.Kind switch
             {
-                EntityPlaceKind.WornItem => EntityPlace.WornItem(child.MemberIndex, child.Slot!, child.SlotPosition, parentPath),
-                EntityPlaceKind.PackItem => EntityPlace.PackItem(child.MemberIndex, child.Index, parentPath),
+                EntityPlaceKind.WornItem => EntityPlace.WornItem(child.CharacterId!, child.Slot!, child.SlotPosition, parentPath),
+                EntityPlaceKind.PackItem when child.IsStash => EntityPlace.StashItem(child.PartyId!, child.Index, parentPath),
+                EntityPlaceKind.PackItem => EntityPlace.PackItem(child.CharacterId!, child.Index, parentPath),
                 EntityPlaceKind.VaultItem => EntityPlace.VaultItem(child.Index, parentPath),
                 EntityPlaceKind.ObjectItem => EntityPlace.ObjectItem(child.AreaId!, child.TargetId!, child.Index, parentPath),
                 EntityPlaceKind.ActorItem => EntityPlace.ActorItem(child.AreaId!, child.TargetId!, child.Index, parentPath),
@@ -2237,7 +2240,7 @@ public static class StimulusEngine
             EntityPlaceKind.ObjectItem => EntityPlace.AreaObject(child.AreaId!, child.TargetId!),
             EntityPlaceKind.ActorItem => EntityPlace.AreaActor(child.AreaId!, child.TargetId!),
             EntityPlaceKind.CorpseItem => EntityPlace.Custom($"corpse:{child.AreaId}@{child.TargetId}", areaId: child.AreaId, targetId: child.TargetId),
-            EntityPlaceKind.WornItem or EntityPlaceKind.PackItem when child.MemberIndex >= 0 => EntityPlace.PartyMember(child.MemberIndex),
+            EntityPlaceKind.WornItem or EntityPlaceKind.PackItem when child.CharacterId is string id => EntityPlace.PartyMember(id),
             _ => null,
         };
     }
@@ -2766,7 +2769,7 @@ public static class StimulusEngine
         if (holder.Place.Kind == EntityPlaceKind.PartyMember && holder.Character is Character wearer)
         {
             SlotPlacement?[] placements = EquipmentSlots.Place(rules, wearer.Equipment);
-            foreach (EnumeratedItemCopy worn in ItemPlaceResolver.EnumerateEquipment(rules, wearer, holder.Place.MemberIndex))
+            foreach (EnumeratedItemCopy worn in ItemPlaceResolver.EnumerateEquipment(rules, wearer))
             {
                 Definition? actualSlot = worn.EquipmentIndex is int eqIdx && eqIdx >= 0 && eqIdx < placements.Length
                     ? placements[eqIdx]?.Slot

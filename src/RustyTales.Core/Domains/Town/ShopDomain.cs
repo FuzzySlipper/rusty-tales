@@ -75,16 +75,16 @@ public sealed class ShopDomain : ITalesDomain
         ],
         """{ "op": "buy_offer", "offer": "shop:town:armory:0", "quantity": 1, "member": "1" }""");
 
-    /// <summary><c>{ "op": "sell_item", "place": "pack:-1:2" }</c>.</summary>
+    /// <summary><c>{ "op": "sell_item", "place": "stash:party.1:2" }</c>.</summary>
     public static DefinitionType SellItemOp { get; } = new(
         "sell_item",
         "Sells a specific carried item copy addressed by its opaque place string to the currently open shop, optionally crediting an individual member.",
         [
-            new("place", new TextKind(), true, "Opaque EntityPlace key returned by pack/party/shop reads (for example \"pack:-1:2\")."),
+            new("place", new TextKind(), true, "Opaque EntityPlace key returned by pack/party/shop reads (for example \"stash:party.1:2\")."),
             new("member", new TextKind(), false, "Optional acting party member (1-based index, name, or stable ID)."),
             new("payer", new TextKind(), false, "Optional proceeds recipient override: \"party\", \"member\", or a member ID/name/1-based index."),
         ],
-        """{ "op": "sell_item", "place": "pack:-1:2", "member": "1" }""");
+        """{ "op": "sell_item", "place": "stash:party.1:2", "member": "1" }""");
 
     /// <summary><c>{ "op": "set_shop_session", "cash": 500, "markup": 1.15 }</c>.</summary>
     public static DefinitionType SetShopSessionOp { get; } = new(

@@ -31,7 +31,8 @@ public sealed record EntityPlace : IComparable<EntityPlace>
     private EntityPlace(
         EntityPlaceKind kind,
         string key,
-        int memberIndex = -1,
+        string? characterId = null,
+        string? partyId = null,
         string? slot = null,
         int slotPosition = 0,
         string? areaId = null,
@@ -43,7 +44,8 @@ public sealed record EntityPlace : IComparable<EntityPlace>
     {
         Kind = kind;
         Key = key;
-        MemberIndex = memberIndex;
+        CharacterId = characterId;
+        PartyId = partyId;
         Slot = slot;
         SlotPosition = slotPosition;
         AreaId = areaId;
@@ -59,8 +61,13 @@ public sealed record EntityPlace : IComparable<EntityPlace>
     /// <summary>Canonical stable string key (used for deduplication, tie-breaking, and diagnostics).</summary>
     public string Key { get; }
 
-    /// <summary>0-based party member index, or -1 for shared party pack / non-party holders.</summary>
-    public int MemberIndex { get; }
+    /// <summary>Permanent character ID for a character or its belongings.</summary>
+    public string? CharacterId { get; }
+
+    /// <summary>Party ID for an item in its shared stash.</summary>
+    public string? PartyId { get; }
+
+    public bool IsStash => PartyId is not null;
 
     /// <summary>Equipment slot ID for <see cref="EntityPlaceKind.WornItem"/>.</summary>
     public string? Slot { get; }
@@ -84,16 +91,20 @@ public sealed record EntityPlace : IComparable<EntityPlace>
     /// <summary>Optional nested container slot path inside the top-level item copy.</summary>
     public IReadOnlyList<int> ContainerPath { get; }
 
-    public static EntityPlace PartyMember(int memberIndex) =>
-        new(EntityPlaceKind.PartyMember, $"party:{memberIndex}", memberIndex: memberIndex);
+    public static EntityPlace PartyMember(string characterId) =>
+        new(EntityPlaceKind.PartyMember, $"character:{characterId}", characterId: characterId);
 
-    public static EntityPlace WornItem(int memberIndex, string slot, int slotPosition, IReadOnlyList<int>? containerPath = null) =>
-        new(EntityPlaceKind.WornItem, $"worn:{memberIndex}:{slot}:{slotPosition}{FormatPath(containerPath)}",
-            memberIndex: memberIndex, slot: slot, slotPosition: slotPosition, containerPath: containerPath);
+    public static EntityPlace WornItem(string characterId, string slot, int slotPosition, IReadOnlyList<int>? containerPath = null) =>
+        new(EntityPlaceKind.WornItem, $"worn:{characterId}:{slot}:{slotPosition}{FormatPath(containerPath)}",
+            characterId: characterId, slot: slot, slotPosition: slotPosition, containerPath: containerPath);
 
-    public static EntityPlace PackItem(int memberIndex, int cell, IReadOnlyList<int>? containerPath = null) =>
-        new(EntityPlaceKind.PackItem, $"pack:{memberIndex}:{cell}{FormatPath(containerPath)}",
-            memberIndex: memberIndex, index: cell, containerPath: containerPath);
+    public static EntityPlace PackItem(string characterId, int cell, IReadOnlyList<int>? containerPath = null) =>
+        new(EntityPlaceKind.PackItem, $"pack:{characterId}:{cell}{FormatPath(containerPath)}",
+            characterId: characterId, index: cell, containerPath: containerPath);
+
+    public static EntityPlace StashItem(string partyId, int cell, IReadOnlyList<int>? containerPath = null) =>
+        new(EntityPlaceKind.PackItem, $"stash:{partyId}:{cell}{FormatPath(containerPath)}",
+            partyId: partyId, index: cell, containerPath: containerPath);
 
     public static EntityPlace AreaObject(string areaId, string objectId) =>
         new(EntityPlaceKind.AreaObject, $"object:{areaId}@{objectId}", areaId: areaId, targetId: objectId);
@@ -174,21 +185,22 @@ public sealed record EntityPlace : IComparable<EntityPlace>
 
         switch (prefix)
         {
-            case "party":
+            case "character":
                 if (containerPath is not null)
                 {
                     return false;
                 }
 
-                if (int.TryParse(body, NumberStyles.Integer, CultureInfo.InvariantCulture, out int pm) && pm >= 0)
+                if (IsIdentity(body))
                 {
-                    place = PartyMember(pm);
+                    place = PartyMember(body);
                     return true;
                 }
 
                 return false;
 
             case "pack":
+            case "stash":
             {
                 int sep = body.IndexOf(':', StringComparison.Ordinal);
                 if (sep <= 0 || sep == body.Length - 1)
@@ -196,12 +208,12 @@ public sealed record EntityPlace : IComparable<EntityPlace>
                     return false;
                 }
 
-                if (int.TryParse(body[..sep], NumberStyles.Integer, CultureInfo.InvariantCulture, out int memberIdx)
-                    && memberIdx >= -1
+                string ownerId = body[..sep];
+                if (IsIdentity(ownerId)
                     && int.TryParse(body[(sep + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int cell)
                     && cell >= 0)
                 {
-                    place = PackItem(memberIdx, cell, containerPath);
+                    place = prefix == "stash" ? StashItem(ownerId, cell, containerPath) : PackItem(ownerId, cell, containerPath);
                     return true;
                 }
 
@@ -218,12 +230,12 @@ public sealed record EntityPlace : IComparable<EntityPlace>
                 }
 
                 string slot = body[(sep1 + 1)..sep2];
-                if (int.TryParse(body[..sep1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int memberIdx)
-                    && memberIdx >= 0
+                string characterId = body[..sep1];
+                if (IsIdentity(characterId)
                     && int.TryParse(body[(sep2 + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int slotPos)
                     && slotPos >= 0)
                 {
-                    place = WornItem(memberIdx, slot, slotPos, containerPath);
+                    place = WornItem(characterId, slot, slotPos, containerPath);
                     return true;
                 }
 
@@ -390,6 +402,11 @@ public sealed record EntityPlace : IComparable<EntityPlace>
     public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Key);
 
     public override string ToString() => Key;
+
+    private static bool IsIdentity(string value) => value.Length > 2
+        && value[0] is (>= 'a' and <= 'z') or (>= '0' and <= '9')
+        && value[^1] != '.' && value.Contains('.') && !value.Contains("..", StringComparison.Ordinal)
+        && value.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '_' or '-' or '.');
 
     private static string FormatPath(IReadOnlyList<int>? path) =>
         path is null || path.Count == 0

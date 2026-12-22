@@ -1684,7 +1684,7 @@ public static class WorldInteraction
                         "companion",
                         reticle.Reach,
                         $"Revive {fallen}",
-                        runner.Rules.Domains.ResolveTarget(context, Conditions.EntityPlace.PartyMember(companion).Key)!,
+                        runner.Rules.Domains.ResolveTarget(context, Conditions.EntityPlace.PartyMember(runner.State.Party[companion].Id).Key)!,
                         Description: $"{fallen} is down.",
                         DownedCompanionIndex: companion));
                 }

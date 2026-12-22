@@ -777,7 +777,7 @@ The party and its characters are `PartyDomain` in `Domains/Party/`.
 `view <member>` commands; `Advancement` runs the `experience`, `milestone` and
 `improve` event kinds, a fight's experience award, and the `level`,
 `milestone`, `improve` and `former` member commands. The domain saves the
-`party` section (version 3: one `characters` collection, ID lists for `members`,
+`party` section (version 4: the party ID, one `characters` collection, ID lists for `members`,
 `absent_npcs` and `roster`, stranded locations and selected character by ID,
 the next character number and used written IDs), whose characters `CharacterFile` reads
 and writes; `SaveFile` checks the party's size and the waiting fight against

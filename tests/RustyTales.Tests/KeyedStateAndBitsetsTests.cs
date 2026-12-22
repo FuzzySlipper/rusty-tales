@@ -131,6 +131,8 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
         Assert.False(string.IsNullOrWhiteSpace(id0));
         Assert.False(string.IsNullOrWhiteSpace(id1));
         Assert.NotEqual(id0, id1);
+        Assert.Null(KeyedState.FindCharacter(runner.State, ""));
+        Assert.Null(KeyedState.FindCharacter(runner.State, runner.State.Party[0].Name));
 
         // 2) Populate character-scoped NPC affinity (signed, integer & string keys), faction attitude matrix,
         //    area-scoped bitset, and campaign-scoped maps/bitsets via TS script ops!

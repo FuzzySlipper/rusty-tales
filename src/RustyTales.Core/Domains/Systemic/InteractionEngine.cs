@@ -985,7 +985,7 @@ public static class InteractionEngine
         IReadOnlyList<ItemCopy?> shared = runner.State.Inventory.CopyCells;
         for (int c = 0; c < shared.Count; c++)
         {
-            if (shared[c] is not null && StimulusEngine.Resolve(runner, EntityPlace.PackItem(-1, c)) is ResolvedEntity e)
+            if (shared[c] is not null && StimulusEngine.Resolve(runner, EntityPlace.StashItem(runner.State.Characters.Id, c)) is ResolvedEntity e)
             {
                 list.Add(e);
             }
@@ -997,7 +997,7 @@ public static class InteractionEngine
             IReadOnlyList<ItemCopy?> pack = member.Pack.CopyCells;
             for (int c = 0; c < pack.Count; c++)
             {
-                if (pack[c] is not null && StimulusEngine.Resolve(runner, EntityPlace.PackItem(m, c)) is ResolvedEntity e)
+                if (pack[c] is not null && StimulusEngine.Resolve(runner, EntityPlace.PackItem(member.Id, c)) is ResolvedEntity e)
                 {
                     list.Add(e);
                 }
@@ -1010,7 +1010,7 @@ public static class InteractionEngine
                 string slot = StimulusEngine.SlotOfItem(runner.Rules, copy.Item);
                 int pos = slotPos.GetValueOrDefault(slot);
                 slotPos[slot] = pos + 1;
-                if (StimulusEngine.Resolve(runner, EntityPlace.WornItem(m, slot, pos)) is ResolvedEntity worn)
+                if (StimulusEngine.Resolve(runner, EntityPlace.WornItem(member.Id, slot, pos)) is ResolvedEntity worn)
                 {
                     list.Add(worn);
                 }
@@ -2482,8 +2482,8 @@ public static class InteractionEngine
             return null;
         }
 
-        // Exact opaque place key owned by any registered IWorldTargetProvider (e.g. worn:0:light:0,
-        // pack:-1:0, vault:0, object:area@id, tile:area@x,y, actor:area@id, bodymember:area@b:m, beacon:mod:id).
+        // Exact opaque place key owned by any registered IWorldTargetProvider (e.g. worn:tale.ada:light:0,
+        // stash:party.1:0, vault:0, object:area@id, tile:area@x,y, actor:area@id, bodymember:area@b:m, beacon:mod:id).
         // Never falls back to name/alias matching so selecting one copy/target never silently mutates another.
         if (EntityPlace.TryParse(token, out EntityPlace? parsedPlace) && parsedPlace is not null)
         {
@@ -2508,7 +2508,7 @@ public static class InteractionEngine
             || string.Equals(token, "me", StringComparison.OrdinalIgnoreCase)
             || string.Equals(token, "party", StringComparison.OrdinalIgnoreCase))
         {
-            return runner.State.Party.Count > 0 ? StimulusEngine.Resolve(runner, EntityPlace.PartyMember(0).Key, allowDice) : null;
+            return runner.State.Party.Count > 0 ? StimulusEngine.Resolve(runner, EntityPlace.PartyMember(runner.State.Party[0].Id).Key, allowDice) : null;
         }
 
         if (preferInventory)
@@ -2671,7 +2671,7 @@ public static class InteractionEngine
         {
             if (shared[c] is ItemCopy copy && ItemMatchesToken(copy, token))
             {
-                return StimulusEngine.Resolve(runner, EntityPlace.PackItem(-1, c), allowDice);
+                return StimulusEngine.Resolve(runner, EntityPlace.StashItem(runner.State.Characters.Id, c), allowDice);
             }
         }
 
@@ -2684,7 +2684,7 @@ public static class InteractionEngine
             {
                 if (pack[c] is ItemCopy copy && ItemMatchesToken(copy, token))
                 {
-                    return StimulusEngine.Resolve(runner, EntityPlace.PackItem(m, c), allowDice);
+                    return StimulusEngine.Resolve(runner, EntityPlace.PackItem(member.Id, c), allowDice);
                 }
             }
 
@@ -2697,7 +2697,7 @@ public static class InteractionEngine
                 slotPos[slot] = pos + 1;
                 if (ItemMatchesToken(copy, token))
                 {
-                    return StimulusEngine.Resolve(runner, EntityPlace.WornItem(m, slot, pos), allowDice);
+                    return StimulusEngine.Resolve(runner, EntityPlace.WornItem(member.Id, slot, pos), allowDice);
                 }
             }
         }
@@ -2708,7 +2708,7 @@ public static class InteractionEngine
             if (shared[c] is ItemCopy container
                 && FindNestedInContainer(container, token, []) is List<int> path)
             {
-                return StimulusEngine.Resolve(runner, EntityPlace.PackItem(-1, c, path), allowDice);
+                return StimulusEngine.Resolve(runner, EntityPlace.StashItem(runner.State.Characters.Id, c, path), allowDice);
             }
         }
 
@@ -2721,7 +2721,7 @@ public static class InteractionEngine
                 if (pack[c] is ItemCopy container
                     && FindNestedInContainer(container, token, []) is List<int> path)
                 {
-                    return StimulusEngine.Resolve(runner, EntityPlace.PackItem(m, c, path), allowDice);
+                    return StimulusEngine.Resolve(runner, EntityPlace.PackItem(runner.State.Party[m].Id, c, path), allowDice);
                 }
             }
         }
@@ -2808,7 +2808,7 @@ public static class InteractionEngine
     private static List<EntityPlace> ResolveOpRecipients(CampaignRunner runner, string to, ResolvedEntity? subject, ResolvedEntity target, bool allowDice = true) => to switch
     {
         "subject" => subject is not null ? [subject.Place] : [],
-        "actor" or "self" => runner.State.Party.Count > 0 ? [EntityPlace.PartyMember(0)] : [],
+        "actor" or "self" => runner.State.Party.Count > 0 ? [EntityPlace.PartyMember(runner.State.Party[0].Id)] : [],
         "contents" => StimulusEngine.ResolveEmissionTargets(runner, target, "contents", allowDice: allowDice),
         "cell" => StimulusEngine.ResolveEmissionTargets(runner, target, "cell", allowDice: allowDice),
         "adjacent" => StimulusEngine.ResolveEmissionTargets(runner, target, "adjacent", allowDice: allowDice),

@@ -119,7 +119,7 @@ public sealed class VaultDomain : ITalesDomain
             {
                 if (state.Inventory.CopyCells[cell] is ItemCopy copy)
                 {
-                    carried.Add((0, "Party", cell + 1, copy.DisplayName, copy.Identified, copy.Cursed, EntityPlace.PackItem(-1, cell).Key, new Dictionary<string, Value>(copy.State, StringComparer.Ordinal)));
+                    carried.Add((0, "Party", cell + 1, copy.DisplayName, copy.Identified, copy.Cursed, EntityPlace.StashItem(state.Characters.Id, cell).Key, new Dictionary<string, Value>(copy.State, StringComparer.Ordinal)));
                 }
             }
         }
@@ -132,7 +132,7 @@ public sealed class VaultDomain : ITalesDomain
                 {
                     if (character.Pack.CopyCells[cell] is ItemCopy copy)
                     {
-                        carried.Add((memberIndex + 1, character.Name, cell + 1, copy.DisplayName, copy.Identified, copy.Cursed, EntityPlace.PackItem(memberIndex, cell).Key, new Dictionary<string, Value>(copy.State, StringComparer.Ordinal)));
+                        carried.Add((memberIndex + 1, character.Name, cell + 1, copy.DisplayName, copy.Identified, copy.Cursed, EntityPlace.PackItem(character.Id, cell).Key, new Dictionary<string, Value>(copy.State, StringComparer.Ordinal)));
                     }
                 }
             }
@@ -400,7 +400,8 @@ public sealed class VaultDomain : ITalesDomain
             if (payload.PlaceKey is string placeKey)
             {
                 ResolvedItemPlace? resolved = ItemPlaceResolver.TryResolve(campaign.Runner, placeKey);
-                if (resolved is null || resolved.Place.Kind != EntityPlaceKind.PackItem)
+                // A vault deposit is local; an absent character's pack is not here.
+                if (resolved is null || resolved.Place.Kind != EntityPlaceKind.PackItem || !ItemPlaceResolver.IsPartyCarried(state, resolved.Place))
                 {
                     context.Emit(new RefusedFact($"there is no carried item at place '{placeKey}'."));
                     return;

@@ -20,26 +20,26 @@ public sealed class EquipmentDomain : ITalesDomain
 
     public string Description => "Equipping, moving, splitting, merging, discarding, identifying, recharging, and using the party's items.";
 
-    /// <summary><c>{ "op": "equip_item", "member": "Ada", "place": "pack:-1:0" }</c>.</summary>
+    /// <summary><c>{ "op": "equip_item", "member": "Ada", "place": "stash:party.1:0" }</c>.</summary>
     public static DefinitionType EquipItemOp { get; } = new(
         "equip_item",
         "Equips a carried item copy onto a party member by opaque EntityPlace handle (from items_in/pack), pack cell, or item ID, enforcing eligibility, slot capacity, and curse rules.",
         [
             new("member", new TextKind(), true, "Party member token (1-based index, display name, or stable character ID) who will wear the item."),
-            new("place", new TextKind(), true, "Opaque EntityPlace handle of a carried pack copy (for example \"pack:-1:0\" or \"pack:0:1\"), pack cell, or item ID."),
+            new("place", new TextKind(), true, "Opaque EntityPlace handle of a carried pack copy (for example \"stash:party.1:0\" or \"pack:tale.ada:1\"), pack cell, or item ID."),
             new("slot", new TextKind(), false, "Optional target equipment slot (for example \"hand\" or \"ring/2\"); omit to equip into whichever slot takes the item."),
         ],
-        """{ "op": "equip_item", "member": "Ada", "place": "pack:-1:0" }""");
+        """{ "op": "equip_item", "member": "Ada", "place": "stash:party.1:0" }""");
 
-    /// <summary><c>{ "op": "unequip_item", "place": "worn:0:hand:0" }</c>.</summary>
+    /// <summary><c>{ "op": "unequip_item", "place": "worn:tale.ada:hand:0" }</c>.</summary>
     public static DefinitionType UnequipItemOp { get; } = new(
         "unequip_item",
         "Unequips an equipped item copy back into the member's pack by opaque EntityPlace handle (from party()/items_in), slot, or item ID, enforcing curse and pack-capacity rules.",
         [
-            new("place", new TextKind(), true, "Opaque EntityPlace handle of an equipped copy (for example \"worn:0:hand:0\"), slot (\"hand\", \"ring/2\"), or item ID."),
+            new("place", new TextKind(), true, "Opaque EntityPlace handle of an equipped copy (for example \"worn:tale.ada:hand:0\"), slot (\"hand\", \"ring/2\"), or item ID."),
             new("member", new TextKind(), false, "Party member token (1-based index, display name, or stable character ID). Optional when place is a worn:<memberIndex>:... EntityPlace handle; required otherwise."),
         ],
-        """{ "op": "unequip_item", "member": "Ada", "place": "worn:0:hand:0" }""");
+        """{ "op": "unequip_item", "member": "Ada", "place": "worn:tale.ada:hand:0" }""");
 
     /// <summary><c>{ "op": "use_item", "member": "Ada", "item": "rules:wand", "power": 3, "context": "field" }</c>.</summary>
     public static DefinitionType UseItemOp { get; } = new(
@@ -55,7 +55,7 @@ public sealed class EquipmentDomain : ITalesDomain
         ],
         """{ "op": "use_item", "member": "Ada", "item": "rules:wand_fire", "target": "2", "power": 3, "context": "field" }""");
 
-    /// <summary><c>{ "op": "split_item", "place": "pack:0:0", "count": 5 }</c>.</summary>
+    /// <summary><c>{ "op": "split_item", "place": "pack:tale.ada:0", "count": 5 }</c>.</summary>
     public static DefinitionType SplitItemOp { get; } = new(
         "split_item",
         "Splits a count off a stackable item copy in a pack into a free cell in the same pack.",
@@ -63,9 +63,9 @@ public sealed class EquipmentDomain : ITalesDomain
             new("place", new TextKind(), true, "Pack cell or canonical EntityPlace handle of the stackable copy."),
             new("count", new NumberKind(), true, "Number of units to split off (1 .. copy.count - 1)."),
         ],
-        """{ "op": "split_item", "place": "pack:-1:0", "count": 5 }""");
+        """{ "op": "split_item", "place": "stash:party.1:0", "count": 5 }""");
 
-    /// <summary><c>{ "op": "merge_items", "from": "pack:-1:1", "to": "pack:-1:0" }</c>.</summary>
+    /// <summary><c>{ "op": "merge_items", "from": "stash:party.1:1", "to": "stash:party.1:0" }</c>.</summary>
     public static DefinitionType MergeItemsOp { get; } = new(
         "merge_items",
         "Merges a stackable item copy into a compatible copy in another pack cell, respecting max_stack.",
@@ -73,9 +73,9 @@ public sealed class EquipmentDomain : ITalesDomain
             new("from", new TextKind(), true, "Source pack cell or EntityPlace handle."),
             new("to", new TextKind(), true, "Destination pack cell or EntityPlace handle."),
         ],
-        """{ "op": "merge_items", "from": "pack:-1:1", "to": "pack:-1:0" }""");
+        """{ "op": "merge_items", "from": "stash:party.1:1", "to": "stash:party.1:0" }""");
 
-    /// <summary><c>{ "op": "identify_item", "member": "Ada", "place": "pack:-1:0", "context": "field" }</c>.</summary>
+    /// <summary><c>{ "op": "identify_item", "member": "Ada", "place": "stash:party.1:0", "context": "field" }</c>.</summary>
     public static DefinitionType IdentifyItemOp { get; } = new(
         "identify_item",
         "Attempts to identify an item copy (asking item.identify unless force is true, then running the default identify check or marking identified when forced).",
@@ -85,9 +85,9 @@ public sealed class EquipmentDomain : ITalesDomain
             new("context", new TextKind(), false, "Optional identify context (default \"script\")."),
             new("force", new BooleanKind(), false, "When true, bypasses item.identify and class checks and marks the copy identified directly."),
         ],
-        """{ "op": "identify_item", "member": "Ada", "place": "pack:-1:0", "force": true }""");
+        """{ "op": "identify_item", "member": "Ada", "place": "stash:party.1:0", "force": true }""");
 
-    /// <summary><c>{ "op": "recharge_item", "member": "Ada", "place": "pack:-1:0", "add": 3 }</c>.</summary>
+    /// <summary><c>{ "op": "recharge_item", "member": "Ada", "place": "stash:party.1:0", "add": 3 }</c>.</summary>
     public static DefinitionType RechargeItemOp { get; } = new(
         "recharge_item",
         "Recharges (or destroys when destroy is true) a charged item copy, asking item.recharge unless force is true.",
@@ -99,7 +99,7 @@ public sealed class EquipmentDomain : ITalesDomain
             new("destroy", new BooleanKind(), false, "When true (and not intercepted by item.recharge), destroys the item copy."),
             new("force", new BooleanKind(), false, "When true, bypasses item.recharge and applies the recharge or destruction directly."),
         ],
-        """{ "op": "recharge_item", "member": "Ada", "place": "pack:-1:0", "add": 4, "force": true }""");
+        """{ "op": "recharge_item", "member": "Ada", "place": "stash:party.1:0", "add": 4, "force": true }""");
 
     public void Register(DomainRegistration domain)
     {
@@ -227,16 +227,17 @@ public sealed class EquipmentDomain : ITalesDomain
         else if (Conditions.EntityPlace.TryParse(place, out Conditions.EntityPlace? parsedWorn)
             && parsedWorn is { Kind: Conditions.EntityPlaceKind.WornItem, ContainerPath.Count: 0 })
         {
-            if (parsedWorn.MemberIndex < 0 || parsedWorn.MemberIndex >= campaign.Campaign.Party.Count)
+            int index = campaign.Campaign.Party.FindIndex(character => character.Id == parsedWorn.CharacterId);
+            if (index < 0)
             {
                 throw new ScriptRefusedException($"unequip_item: '{place}' does not name an active party member.");
             }
 
-            member = parsedWorn.MemberIndex + 1;
+            member = index + 1;
         }
         else
         {
-            throw new ScriptValueException("unequip_item needs member, as text (unless place is a valid worn:<memberIndex>:... EntityPlace handle)");
+            throw new ScriptValueException("unequip_item needs member, as text (unless place is a valid worn:<character-id>:... EntityPlace handle)");
         }
 
         List<Kernel.Facts.PlayFact> local = [];

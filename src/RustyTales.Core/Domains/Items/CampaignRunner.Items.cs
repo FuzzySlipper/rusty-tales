@@ -34,7 +34,29 @@ public sealed partial class CampaignRunner
     /// <summary>Resolves a party ID, number, alias, or unambiguous name.</summary>
     public static bool TryResolveMemberToken(IReadOnlyList<Character> party, string token, out int member)
     {
-        return CharacterSelector.TryPartyMember(party, token, aliases: true, out member, out _);
+        if (CharacterSelector.TryPartyMember(party, token, aliases: true, out member, out bool ambiguous))
+        {
+            return true;
+        }
+
+        if (ambiguous)
+        {
+            return false;
+        }
+
+        // Preserve a numeric selection even when it is out of range, so the
+        // command can report the party bounds instead of an invalid syntax.
+        string word = token.Trim();
+        if (word.StartsWith("party", StringComparison.OrdinalIgnoreCase))
+        {
+            word = word[5..];
+        }
+        else if (word.Length > 1 && (word[0] == 'p' || word[0] == 'P'))
+        {
+            word = word[1..];
+        }
+
+        return int.TryParse(word, out member);
     }
 
     /// <summary>Resolves a script member token without interpreting player-only aliases.</summary>

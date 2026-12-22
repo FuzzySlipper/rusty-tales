@@ -266,7 +266,7 @@ public sealed class EquipmentAndSpellScriptOpsTests
             say("missing-worn-sword");
             return;
           }
-          // Omit member: inferred directly from worn:0:hand:0 EntityPlace handle
+          // Omit member: inferred directly from character-ID worn EntityPlace handle
           op({ op: "unequip_item", place: worn.place });
         });
 
@@ -352,7 +352,7 @@ public sealed class EquipmentAndSpellScriptOpsTests
         Assert.Contains(eqAxe, f => f is ScriptRefusedFact);
         Assert.DoesNotContain(ada.Equipment.Copies, c => c.Item.Id == "heavy_axe");
 
-        // 4) unequip_item by EntityPlace with omitted member infers Ada from worn:0:hand:0 and moves the level-5 sword back to pack.
+        // 4) unequip_item by EntityPlace with omitted member infers Ada from the worn-item handle and moves the level-5 sword back to pack.
         IReadOnlyList<PlayFact> unEqSword = runner.Execute("unequip-sword-inferred", DeterministicRandom.Shared);
         Assert.DoesNotContain(unEqSword, f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
         Assert.DoesNotContain(ada.Equipment.Copies, c => c.Item.Id == "sword");

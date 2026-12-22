@@ -44,6 +44,17 @@ internal sealed record ResolvedItemPlace(
 /// </summary>
 internal static class ItemPlaceResolver
 {
+    /// <summary>Whether an addressed item is with the active party, rather than a character elsewhere.</summary>
+    public static bool IsPartyCarried(CampaignState state, EntityPlace place)
+    {
+        if (place.IsStash)
+        {
+            return place.PartyId == state.Characters.Id;
+        }
+
+        return place.CharacterId is string id && state.Party.Any(character => character.Id == id);
+    }
+
     public static string SlotOfItem(RuleSet rules, Definition item)
     {
         if (item.Json.TryGetProperty("slot", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(sEl.GetString()))
@@ -66,7 +77,7 @@ internal static class ItemPlaceResolver
         return kind;
     }
 
-    public static IEnumerable<EnumeratedItemCopy> EnumeratePack(Pack pack, int memberIndex, string? memberName)
+    public static IEnumerable<EnumeratedItemCopy> EnumeratePack(Pack pack, string ownerId, string? memberName, bool shared = false)
     {
         IReadOnlyList<ItemCopy?> cells = pack.CopyCells;
         for (int cell = 0; cell < cells.Count; cell++)
@@ -74,7 +85,7 @@ internal static class ItemPlaceResolver
             if (cells[cell] is ItemCopy copy)
             {
                 yield return new EnumeratedItemCopy(
-                    EntityPlace.PackItem(memberIndex, cell),
+                    shared ? EntityPlace.StashItem(ownerId, cell) : EntityPlace.PackItem(ownerId, cell),
                     copy,
                     DisplayCell: cell + 1,
                     DisplayMember: memberName,
@@ -83,7 +94,7 @@ internal static class ItemPlaceResolver
         }
     }
 
-    public static IEnumerable<EnumeratedItemCopy> EnumerateEquipment(RuleSet rules, Character member, int memberIndex)
+    public static IEnumerable<EnumeratedItemCopy> EnumerateEquipment(RuleSet rules, Character member)
     {
         Dictionary<string, int> slotCounts = new(StringComparer.Ordinal);
         SlotPlacement?[] placements = EquipmentSlots.Place(rules, member.Equipment);
@@ -96,7 +107,7 @@ internal static class ItemPlaceResolver
             string? displaySlot = i < placements.Length && placements[i] is SlotPlacement placed ? placed.Slot.Id : canonicalSlot;
             int displaySlotPos = i < placements.Length && placements[i] is SlotPlacement placedPos ? placedPos.Position + 1 : pos + 1;
             yield return new EnumeratedItemCopy(
-                EntityPlace.WornItem(memberIndex, canonicalSlot, pos),
+                EntityPlace.WornItem(member.Id, canonicalSlot, pos),
                 copy,
                 DisplayCell: null,
                 DisplayMember: member.Name,
@@ -157,8 +168,9 @@ internal static class ItemPlaceResolver
 
     public static EntityPlace ChildPlaceOf(EntityPlace parent, IReadOnlyList<int> childPath) => parent.Kind switch
     {
-        EntityPlaceKind.PackItem => EntityPlace.PackItem(parent.MemberIndex, parent.Index, childPath),
-        EntityPlaceKind.WornItem => EntityPlace.WornItem(parent.MemberIndex, parent.Slot!, parent.SlotPosition, childPath),
+        EntityPlaceKind.PackItem when parent.IsStash => EntityPlace.StashItem(parent.PartyId!, parent.Index, childPath),
+        EntityPlaceKind.PackItem => EntityPlace.PackItem(parent.CharacterId!, parent.Index, childPath),
+        EntityPlaceKind.WornItem => EntityPlace.WornItem(parent.CharacterId!, parent.Slot!, parent.SlotPosition, childPath),
         EntityPlaceKind.VaultItem => EntityPlace.VaultItem(parent.Index, childPath),
         EntityPlaceKind.ObjectItem => EntityPlace.ObjectItem(parent.AreaId!, parent.TargetId!, parent.Index, childPath),
         EntityPlaceKind.ActorItem => EntityPlace.ActorItem(parent.AreaId!, parent.TargetId!, parent.Index, childPath),
@@ -237,11 +249,9 @@ internal static class ItemPlaceResolver
         if (runner.Fights.ActiveCombatRunner is Combat.CombatRunner liveCombat
             && liveCombat.FindLiveCombatItem(placeKey) is (Combat.Combatant combatOwner, Combat.CombatItemCopy combatCopy))
         {
-            EntityPlace syntheticPlace = EntityPlace.PackItem(
-                combatCopy.IsSharedPack || combatOwner.Character is null
-                    ? -1
-                    : Math.Max(0, runner.State.Party.IndexOf(combatOwner.Character)),
-                combatCopy.SlotIndex);
+            EntityPlace syntheticPlace = combatCopy.IsSharedPack || combatOwner.Character is null
+                ? EntityPlace.StashItem(runner.State.Characters.Id, combatCopy.SlotIndex)
+                : EntityPlace.PackItem(combatOwner.Character.Id, combatCopy.SlotIndex);
             return new ResolvedItemPlace(
                 syntheticPlace,
                 combatCopy.Copy,
@@ -274,14 +284,13 @@ internal static class ItemPlaceResolver
                 Pack? pack;
                 string label;
                 string? memberName = null;
-                if (place.MemberIndex == -1)
+                if (place.IsStash && place.PartyId == state.Characters.Id)
                 {
                     pack = state.Inventory;
                     label = "pack";
                 }
-                else if (place.MemberIndex >= 0 && place.MemberIndex < state.Party.Count)
+                else if (!place.IsStash && place.CharacterId is string id && state.Characters.AllCharacters.Find(id) is Character member)
                 {
-                    Character member = state.Party[place.MemberIndex];
                     pack = member.Pack;
                     memberName = member.Name;
                     label = $"{member.Name}'s pack";
@@ -334,12 +343,11 @@ internal static class ItemPlaceResolver
 
             case EntityPlaceKind.WornItem:
             {
-                if (place.MemberIndex < 0 || place.MemberIndex >= state.Party.Count || string.IsNullOrEmpty(place.Slot))
+                if (place.CharacterId is not string id || state.Characters.AllCharacters.Find(id) is not Character member || string.IsNullOrEmpty(place.Slot))
                 {
                     return null;
                 }
 
-                Character member = state.Party[place.MemberIndex];
                 int eqIndex = FindEquipmentIndex(runner.Rules, member, place.Slot, place.SlotPosition);
                 if (eqIndex < 0 || eqIndex >= member.Equipment.Count)
                 {

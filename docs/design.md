@@ -1470,6 +1470,12 @@ pair an ID with a location, and the selected member is also an ID. The saved
 counter and set of used written IDs keep a removed character's ID from being
 given to someone else. Character-scoped maps and bitsets address this
 collection by ID, including characters outside the active party.
+The canonical condition target for a character is `character:<id>`; personal
+items use `pack:<id>:<cell>` and `worn:<id>:<slot>:<position>`, and the shared
+stash uses `stash:<party-id>:<cell>`. Nested container slots append `/...`.
+These addresses keep their owner across party reorder or dismissal. They still
+name a location within that owner, so re-read an item address after moving it.
+The `pack` and `balances` script slices key `by_member` by character ID.
 
 A creature's durable combat state (its tracks, conditions with their bound
 values, timers in combat rounds, exploration steps, campaign days and clock

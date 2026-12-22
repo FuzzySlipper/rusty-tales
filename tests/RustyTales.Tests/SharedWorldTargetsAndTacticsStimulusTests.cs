@@ -335,7 +335,7 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
             };
             runner.Begin(DeterministicRandom.Shared);
 
-            // Place companion (party:1) at continuous pos (5.5, 3.5, 0) [cell 5,3] while pointman (party:0) stands at (2.5, 3.5, 0) [cell 2,3].
+            // Place companion at continuous pos (5.5, 3.5, 0) [cell 5,3] while pointman stands at (2.5, 3.5, 0) [cell 2,3].
             TacticsState tactics = TacticsDomain.StateOf(runner.State.Domains);
             tactics.SquadStance = "hold";
             string compId = TacticsArea.CompanionBodyId(1);
@@ -344,24 +344,24 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
             compBody.Y = 3;
             compBody.SetWorldPose(5.5, 3.5, 0.0, 0.0);
 
-            // world.nearby at [5.5, 3.5, 0] returns NO `body` prop for the companion, and returns `party:1` at its own position!
+            // world.nearby at [5.5, 3.5, 0] returns NO `body` prop for the companion, and returns the companion character at its own position!
             string compProbe = string.Join("\n", runner.Execute("probe-companion-cell", DeterministicRandom.Shared).Select(f => f.Describe()));
             Assert.Contains("comp_bodies=|", compProbe, StringComparison.Ordinal);
-            Assert.Contains("comp_party=party:1|", compProbe, StringComparison.Ordinal);
+            Assert.Contains($"comp_party=character:{runner.State.Party[1].Id}|", compProbe, StringComparison.Ordinal);
 
-            // Crate at [3, 3] (adjacent to leader [2, 3], NOT adjacent to companion [5, 3]) burns ONLY party:0!
+            // Crate at [3, 3] (adjacent to leader [2, 3], NOT adjacent to companion [5, 3]) burns ONLY the pointman!
             runner.Execute("ignite crate", DeterministicRandom.Shared);
             runner.Execute("wait 3s", DeterministicRandom.Shared);
             Assert.Equal(18m, runner.State.Party[0].Tracks["hp"].Current);
             Assert.Equal(20m, runner.State.Party[1].Tracks["hp"].Current);
 
-            // Second crate at [4, 3] (adjacent to companion [5, 3], NOT adjacent to leader [2, 3]) burns ONLY party:1!
+            // Second crate at [4, 3] (adjacent to companion [5, 3], NOT adjacent to leader [2, 3]) burns ONLY the companion!
             // R11995-9: stimulus.delivered MUST report companion's own coordinates (5.5, 3.5, 0), NOT pointman's (2.5, 3.5, 0).
             runner.Execute("ignite far_crate", DeterministicRandom.Shared);
             string compBurnOut = string.Join("\n", runner.Execute("wait 3s", DeterministicRandom.Shared).Select(f => f.Describe()));
             Assert.Equal(16m, runner.State.Party[0].Tracks["hp"].Current); // crate at [3,3] pulsed again
             Assert.Equal(18m, runner.State.Party[1].Tracks["hp"].Current); // far_crate at [4,3] hit companion!
-            Assert.Contains("party_hit=party:1|5.5,3.5,0", compBurnOut, StringComparison.Ordinal);
+            Assert.Contains($"party_hit=character:{runner.State.Party[1].Id}|5.5,3.5,0", compBurnOut, StringComparison.Ordinal);
         });
     }
 

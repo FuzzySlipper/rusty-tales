@@ -32,7 +32,7 @@ public static class KeyedState
     {
         if (string.IsNullOrWhiteSpace(selector))
         {
-            return state.Party.FirstOrDefault();
+            return null;
         }
 
         return state.Characters.AllCharacters.Find(selector.Trim());

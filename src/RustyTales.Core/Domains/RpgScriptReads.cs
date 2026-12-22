@@ -809,9 +809,9 @@ internal static class RpgScriptReads
                     ["can_cast"] = offer.CanCast,
                     ["reason"] = offer.Reason,
                 }).ToArray()),
-                ["equipment"] = new JsonArray(ItemPlaceResolver.EnumerateEquipment(campaign.Rules, m, index)
+                ["equipment"] = new JsonArray(ItemPlaceResolver.EnumerateEquipment(campaign.Rules, m)
                     .Select(e => (JsonNode)ProjectItemCopy(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot, e.DisplaySlotPosition)).ToArray()),
-                ["pack"] = new JsonArray(ItemPlaceResolver.EnumeratePack(m.Pack, index, m.Name)
+                ["pack"] = new JsonArray(ItemPlaceResolver.EnumeratePack(m.Pack, m.Id, m.Name)
                     .Select(e => (JsonNode)ProjectItemCopy(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot, e.DisplaySlotPosition)).ToArray()),
             });
         }
@@ -832,13 +832,13 @@ internal static class RpgScriptReads
 
     private static JsonNode ProjectPack(CampaignContext campaign)
     {
-        JsonArray shared = new(ItemPlaceResolver.EnumeratePack(campaign.Campaign.Inventory, -1, null)
+        JsonArray shared = new(ItemPlaceResolver.EnumeratePack(campaign.Campaign.Inventory, campaign.Campaign.Characters.Id, null, shared: true)
             .Select(e => (JsonNode)ProjectItemCopy(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot, e.DisplaySlotPosition)).ToArray());
         JsonObject byMember = [];
         for (int index = 0; index < campaign.Campaign.Party.Count; index++)
         {
             Character m = campaign.Campaign.Party[index];
-            byMember[m.Name] = new JsonArray(ItemPlaceResolver.EnumeratePack(m.Pack, index, m.Name)
+            byMember[m.Id] = new JsonArray(ItemPlaceResolver.EnumeratePack(m.Pack, m.Id, m.Name)
                 .Select(e => (JsonNode)ProjectItemCopy(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot, e.DisplaySlotPosition)).ToArray());
         }
 
@@ -939,15 +939,15 @@ internal static class RpgScriptReads
         {
             if (campaign.Runner.Packs.Shared)
             {
-                copies = ItemPlaceResolver.EnumeratePack(campaign.Campaign.Inventory, -1, null);
+                copies = ItemPlaceResolver.EnumeratePack(campaign.Campaign.Inventory, campaign.Campaign.Characters.Id, null, shared: true);
             }
             else
             {
-                List<EnumeratedItemCopy> all = [.. ItemPlaceResolver.EnumeratePack(campaign.Campaign.Inventory, -1, null)];
+                List<EnumeratedItemCopy> all = [.. ItemPlaceResolver.EnumeratePack(campaign.Campaign.Inventory, campaign.Campaign.Characters.Id, null, shared: true)];
                 for (int i = 0; i < campaign.Campaign.Party.Count; i++)
                 {
                     Character m = campaign.Campaign.Party[i];
-                    all.AddRange(ItemPlaceResolver.EnumeratePack(m.Pack, i, m.Name));
+                    all.AddRange(ItemPlaceResolver.EnumeratePack(m.Pack, m.Id, m.Name));
                 }
 
                 copies = all;
@@ -955,7 +955,7 @@ internal static class RpgScriptReads
         }
         else if (string.Equals(holder, "shared", StringComparison.OrdinalIgnoreCase))
         {
-            copies = ItemPlaceResolver.EnumeratePack(campaign.Campaign.Inventory, -1, null);
+            copies = ItemPlaceResolver.EnumeratePack(campaign.Campaign.Inventory, campaign.Campaign.Characters.Id, null, shared: true);
         }
         else if (string.Equals(holder, "vault", StringComparison.OrdinalIgnoreCase))
         {
@@ -970,7 +970,7 @@ internal static class RpgScriptReads
             }
 
             Character m = campaign.Campaign.Party[memberOneBased - 1];
-            copies = ItemPlaceResolver.EnumeratePack(m.Pack, memberOneBased - 1, m.Name);
+            copies = ItemPlaceResolver.EnumeratePack(m.Pack, m.Id, m.Name);
         }
         else if (holder.StartsWith("equipment:", StringComparison.OrdinalIgnoreCase))
         {
@@ -981,7 +981,7 @@ internal static class RpgScriptReads
             }
 
             Character m = campaign.Campaign.Party[memberOneBased - 1];
-            copies = ItemPlaceResolver.EnumerateEquipment(campaign.Rules, m, memberOneBased - 1);
+            copies = ItemPlaceResolver.EnumerateEquipment(campaign.Rules, m);
         }
         else if (holder.StartsWith("object:", StringComparison.OrdinalIgnoreCase))
         {
@@ -1090,7 +1090,7 @@ internal static class RpgScriptReads
                 memberBals[b.Key] = b.Value;
             }
 
-            byMember[m.Name] = memberBals;
+            byMember[m.Id] = memberBals;
         }
 
         return new JsonObject
@@ -1233,7 +1233,7 @@ internal static class RpgScriptReads
                 string canonicalSlot = ItemPlaceResolver.SlotOfItem(campaign.Rules, copy.Item);
                 int slotPos = slotCounts.GetValueOrDefault(canonicalSlot);
                 slotCounts[canonicalSlot] = slotPos + 1;
-                string itemPlace = EntityPlace.WornItem(memberIndex, canonicalSlot, slotPos).Key;
+                string itemPlace = EntityPlace.WornItem(member.Id, canonicalSlot, slotPos).Key;
                 int displaySlotPos = placed is not null ? placed.Position + 1 : slotPos + 1;
                 IReadOnlyList<string> tags = campaign.Rules.Tags.TryGetValue(copy.Item, out HashSet<string>? tagSet)
                     ? tagSet.Order(StringComparer.Ordinal).ToList()

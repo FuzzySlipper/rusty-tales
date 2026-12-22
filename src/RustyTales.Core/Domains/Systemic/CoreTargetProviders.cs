@@ -209,12 +209,12 @@ internal static class CoreTargetHelpers
     }
 }
 
-/// <summary>Registered by <see cref="PartyDomain"/> for canonical <c>party:&lt;idx&gt;</c> targets.</summary>
+/// <summary>Registered by <see cref="PartyDomain"/> for canonical <c>character:&lt;id&gt;</c> targets.</summary>
 internal sealed class PartyTargetProvider : IWorldTargetProvider
 {
     public string Id => "party.members";
 
-    public IReadOnlyList<string> Prefixes => ["party"];
+    public IReadOnlyList<string> Prefixes => ["character"];
 
     public WorldTarget? Resolve(DomainContext context, string place)
     {
@@ -226,33 +226,35 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
         CampaignContext campaign = CampaignContext.Of(context);
         CampaignRunner runner = campaign.Runner;
         CampaignState state = runner.State;
-        if (parsed.MemberIndex < 0 || parsed.MemberIndex >= state.Party.Count)
+        if (parsed.CharacterId is not string characterId || state.Characters.AllCharacters.Find(characterId) is not Character member)
         {
             return null;
         }
 
-        Character member = state.Party[parsed.MemberIndex];
+        int memberIndex = state.Party.IndexOf(member);
         Creature creature = member.ToLiveCreature(member.Name);
         HashSet<string> tags = StimulusEngine.CollectCreatureTags(creature);
-        (int cellX, int cellY, double wx, double wy, double wz) = CoreTargetHelpers.PartyMemberWorldLocation(campaign, parsed.MemberIndex);
+        (int cellX, int cellY, double wx, double wy, double wz) = memberIndex >= 0
+            ? CoreTargetHelpers.PartyMemberWorldLocation(campaign, memberIndex)
+            : default;
         ResolvedEntity resolved = new()
         {
             Place = parsed,
             Name = member.Name,
             Kind = "party",
             DisplayToken = member.Name,
-            LocalId = (parsed.MemberIndex + 1).ToString(),
+            LocalId = memberIndex >= 0 ? (memberIndex + 1).ToString() : member.Id,
             Character = member,
             Creature = creature,
             Tags = tags,
             Conditions = member.ActiveConditions,
-            AreaId = state.Area.QualifiedId,
-            X = cellX,
-            Y = cellY,
-            WorldX = wx,
-            WorldY = wy,
-            WorldZ = wz,
-            ApplyTrackDamage = state.PendingCombat is null
+            AreaId = memberIndex >= 0 ? state.Area.QualifiedId : null,
+            X = memberIndex >= 0 ? cellX : null,
+            Y = memberIndex >= 0 ? cellY : null,
+            WorldX = memberIndex >= 0 ? wx : null,
+            WorldY = memberIndex >= 0 ? wy : null,
+            WorldZ = memberIndex >= 0 ? wz : null,
+            ApplyTrackDamage = memberIndex >= 0 && state.PendingCombat is null
                 && Tactics.TacticsArea.Find(runner.Rules, state.Area.QualifiedId) is Tactics.TacticsArea { Party: not null }
                 ? (r, track, flooredAmount, stimulusId, dice, facts) =>
                 {
@@ -264,7 +266,7 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
                 : null,
         };
         (double HalfX, double HalfY, double Height)? partyExtents = null;
-        if (ContinuousAreaConfig.IsContinuous(state.Area))
+        if (memberIndex >= 0 && ContinuousAreaConfig.IsContinuous(state.Area))
         {
             ContinuousAreaConfig cfg = runner.Continuous.ConfigOf(state.Area);
             partyExtents = (cfg.BodyRadius, cfg.BodyRadius, cfg.BodyHeight);
@@ -289,7 +291,7 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
                 continue;
             }
 
-            if (Resolve(context, EntityPlace.PartyMember(i).Key) is WorldTarget target)
+            if (Resolve(context, EntityPlace.PartyMember(state.Party[i].Id).Key) is WorldTarget target)
             {
                 yield return target;
             }
@@ -299,11 +301,11 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
     public IEnumerable<string> EnumerateAllPlaces(DomainContext context)
     {
         CampaignState state = CampaignContext.Of(context).Campaign;
-        for (int i = 0; i < state.Party.Count; i++)
+        foreach (Character character in state.Characters.AllCharacters.All)
         {
-            if (state.Party[i].ActiveConditions.Count > 0)
+            if (character.ActiveConditions.Count > 0)
             {
-                yield return EntityPlace.PartyMember(i).Key;
+                yield return EntityPlace.PartyMember(character.Id).Key;
             }
         }
     }
@@ -326,12 +328,12 @@ internal sealed class WornItemTargetProvider : IWorldTargetProvider
         CampaignRunner runner = CampaignContext.Of(context).Runner;
         CampaignState state = runner.State;
         RuleSet rules = runner.Rules;
-        if (parsed.MemberIndex < 0 || parsed.MemberIndex >= state.Party.Count)
+        if (parsed.CharacterId is not string characterId || state.Characters.AllCharacters.Find(characterId) is not Character member)
         {
             return null;
         }
 
-        Character member = state.Party[parsed.MemberIndex];
+        int memberIndex = state.Party.IndexOf(member);
         int equipIdx = StimulusEngine.FindWornEquipIndex(rules, member, parsed.Slot!, parsed.SlotPosition);
         if (equipIdx < 0)
         {
@@ -345,7 +347,9 @@ internal sealed class WornItemTargetProvider : IWorldTargetProvider
             return null;
         }
 
-        (int cellX, int cellY, double wx, double wy, double wz) = CoreTargetHelpers.PartyMemberWorldLocation(CampaignContext.Of(context), parsed.MemberIndex);
+        (int cellX, int cellY, double wx, double wy, double wz) = memberIndex >= 0
+            ? CoreTargetHelpers.PartyMemberWorldLocation(CampaignContext.Of(context), memberIndex)
+            : default;
         ResolvedEntity resolved = new()
         {
             Place = parsed,
@@ -358,12 +362,12 @@ internal sealed class WornItemTargetProvider : IWorldTargetProvider
             ItemCopy = leaf,
             Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
             Conditions = leaf.CopyConditionSet(),
-            AreaId = state.Area.QualifiedId,
-            X = cellX,
-            Y = cellY,
-            WorldX = wx,
-            WorldY = wy,
-            WorldZ = wz,
+            AreaId = memberIndex >= 0 ? state.Area.QualifiedId : null,
+            X = memberIndex >= 0 ? cellX : null,
+            Y = memberIndex >= 0 ? cellY : null,
+            WorldX = memberIndex >= 0 ? wx : null,
+            WorldY = memberIndex >= 0 ? wy : null,
+            WorldZ = memberIndex >= 0 ? wz : null,
             CommitConditions = updated =>
             {
                 int curIdx = StimulusEngine.FindWornEquipIndex(rules, member, parsed.Slot!, parsed.SlotPosition);
@@ -422,8 +426,8 @@ internal sealed class WornItemTargetProvider : IWorldTargetProvider
             : null;
 
     public string? HolderOf(DomainContext context, string place) =>
-        EntityPlace.TryParse(place, out EntityPlace? ep) && ep?.Kind == EntityPlaceKind.WornItem && ep.MemberIndex >= 0
-            ? EntityPlace.PartyMember(ep.MemberIndex).Key
+        EntityPlace.TryParse(place, out EntityPlace? ep) && ep?.Kind == EntityPlaceKind.WornItem && ep.CharacterId is string id
+            ? EntityPlace.PartyMember(id).Key
             : null;
 
     public IEnumerable<string> EnumerateAllPlaces(DomainContext context)
@@ -431,9 +435,8 @@ internal sealed class WornItemTargetProvider : IWorldTargetProvider
         CampaignContext campaign = CampaignContext.Of(context);
         CampaignState state = campaign.Campaign;
         RuleSet rules = campaign.Rules;
-        for (int m = 0; m < state.Party.Count; m++)
+        foreach (Character member in state.Characters.AllCharacters.All)
         {
-            Character member = state.Party[m];
             Dictionary<string, int> slotCounts = new(StringComparer.Ordinal);
             for (int e = 0; e < member.Equipment.Count; e++)
             {
@@ -441,8 +444,7 @@ internal sealed class WornItemTargetProvider : IWorldTargetProvider
                 string slot = StimulusEngine.SlotOfItem(rules, copy.Item);
                 int pos = slotCounts.GetValueOrDefault(slot);
                 slotCounts[slot] = pos + 1;
-                int capturedM = m;
-                foreach (string key in CoreTargetHelpers.EnumerateItemTreeConditionPlaces(copy, path => EntityPlace.WornItem(capturedM, slot, pos, path)))
+                foreach (string key in CoreTargetHelpers.EnumerateItemTreeConditionPlaces(copy, path => EntityPlace.WornItem(member.Id, slot, pos, path)))
                 {
                     yield return key;
                 }
@@ -456,7 +458,7 @@ internal sealed class PackItemTargetProvider : IWorldTargetProvider
 {
     public string Id => "pack.items";
 
-    public IReadOnlyList<string> Prefixes => ["pack"];
+    public IReadOnlyList<string> Prefixes => ["pack", "stash"];
 
     public WorldTarget? Resolve(DomainContext context, string place)
     {
@@ -468,9 +470,10 @@ internal sealed class PackItemTargetProvider : IWorldTargetProvider
         CampaignRunner runner = CampaignContext.Of(context).Runner;
         CampaignState state = runner.State;
         RuleSet rules = runner.Rules;
-        Pack? pack = parsed.MemberIndex < 0
-            ? state.Inventory
-            : (parsed.MemberIndex < state.Party.Count ? state.Party[parsed.MemberIndex].Pack : null);
+        Character? member = parsed.CharacterId is string id ? state.Characters.AllCharacters.Find(id) : null;
+        Pack? pack = parsed.IsStash
+            ? (parsed.PartyId == state.Characters.Id ? state.Inventory : null)
+            : member?.Pack;
         if (pack is null || pack.CopyAt(parsed.Index) is not ItemCopy root)
         {
             return null;
@@ -482,7 +485,11 @@ internal sealed class PackItemTargetProvider : IWorldTargetProvider
             return null;
         }
 
-        (int cellX, int cellY, double wx, double wy, double wz) = CoreTargetHelpers.PartyMemberWorldLocation(CampaignContext.Of(context), parsed.MemberIndex);
+        int memberIndex = member is null ? -1 : state.Party.IndexOf(member);
+        bool positioned = parsed.IsStash || memberIndex >= 0;
+        (int cellX, int cellY, double wx, double wy, double wz) = positioned
+            ? CoreTargetHelpers.PartyMemberWorldLocation(CampaignContext.Of(context), memberIndex)
+            : default;
         ResolvedEntity resolved = new()
         {
             Place = parsed,
@@ -495,12 +502,12 @@ internal sealed class PackItemTargetProvider : IWorldTargetProvider
             ItemCopy = leaf,
             Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
             Conditions = leaf.CopyConditionSet(),
-            AreaId = state.Area.QualifiedId,
-            X = cellX,
-            Y = cellY,
-            WorldX = wx,
-            WorldY = wy,
-            WorldZ = wz,
+            AreaId = positioned ? state.Area.QualifiedId : null,
+            X = positioned ? cellX : null,
+            Y = positioned ? cellY : null,
+            WorldX = positioned ? wx : null,
+            WorldY = positioned ? wy : null,
+            WorldZ = positioned ? wz : null,
             CommitConditions = updated =>
             {
                 if (pack.CopyAt(parsed.Index) is ItemCopy currentRoot)
@@ -553,23 +560,22 @@ internal sealed class PackItemTargetProvider : IWorldTargetProvider
             : null;
 
     public string? HolderOf(DomainContext context, string place) =>
-        EntityPlace.TryParse(place, out EntityPlace? ep) && ep?.Kind == EntityPlaceKind.PackItem && ep.MemberIndex >= 0
-            ? EntityPlace.PartyMember(ep.MemberIndex).Key
+        EntityPlace.TryParse(place, out EntityPlace? ep) && ep?.Kind == EntityPlaceKind.PackItem && ep.CharacterId is string id
+            ? EntityPlace.PartyMember(id).Key
             : null;
 
     public IEnumerable<string> EnumerateAllPlaces(DomainContext context)
     {
         CampaignState state = CampaignContext.Of(context).Campaign;
-        for (int m = 0; m < state.Party.Count; m++)
+        foreach (Character member in state.Characters.AllCharacters.All)
         {
-            IReadOnlyList<ItemCopy?> cells = state.Party[m].Pack.CopyCells;
+            IReadOnlyList<ItemCopy?> cells = member.Pack.CopyCells;
             for (int c = 0; c < cells.Count; c++)
             {
                 if (cells[c] is ItemCopy copy)
                 {
-                    int cm = m;
                     int cc = c;
-                    foreach (string key in CoreTargetHelpers.EnumerateItemTreeConditionPlaces(copy, path => EntityPlace.PackItem(cm, cc, path)))
+                    foreach (string key in CoreTargetHelpers.EnumerateItemTreeConditionPlaces(copy, path => EntityPlace.PackItem(member.Id, cc, path)))
                     {
                         yield return key;
                     }
@@ -583,7 +589,7 @@ internal sealed class PackItemTargetProvider : IWorldTargetProvider
             if (shared[c] is ItemCopy copy)
             {
                 int cc = c;
-                foreach (string key in CoreTargetHelpers.EnumerateItemTreeConditionPlaces(copy, path => EntityPlace.PackItem(-1, cc, path)))
+                foreach (string key in CoreTargetHelpers.EnumerateItemTreeConditionPlaces(copy, path => EntityPlace.StashItem(state.Characters.Id, cc, path)))
                 {
                     yield return key;
                 }

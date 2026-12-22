@@ -156,7 +156,7 @@ public sealed class SharedWorldSimulationFollowUpTests
         Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
         File.WriteAllText(Path.Combine(campDir, "scripts", "tools.ts"), """
             command("ignite", () => {
-                op({ op: "apply_systemic_condition", target: "party:0", condition: "sw-rules:burning" });
+                op({ op: "apply_systemic_condition", target: `character:${party()[0]?.id ?? ""}`, condition: "sw-rules:burning" });
             });
             command("join-guide", () => {
                 op({ op: "run_event", event: "sw-camp:join_guide" });
@@ -200,7 +200,7 @@ public sealed class SharedWorldSimulationFollowUpTests
         Assert.Equal(ConditionExpiry.GameMs(5000), guideBurning!.Expiry);
         Assert.Equal(2000L, guideBurning.NextEmitGameMs);
 
-        // 2. Apply burning to party:0, advance 1s (before 2s due time), save WITHOUT pending emission first and WITH pending emission.
+        // 2. Apply burning to the first character, advance 1s (before 2s due time), save WITHOUT pending emission first and WITH pending emission.
         CampaignState uninterruptedState = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
         CampaignRunner uninterrupted = new(rules, uninterruptedState);
         uninterrupted.Begin(DeterministicRandom.Shared);
@@ -470,12 +470,12 @@ public sealed class SharedWorldSimulationFollowUpTests
             on("stimulus.delivered", (ev, state) => {
                 if (ev.target_place !== "object:tc-camp:arena@sensor") return;
                 if (ev.source_place === "object:tc-camp:arena@crate") set("pulses_from_crate", state.pulses_from_crate + 1);
-                if (ev.source_place === "party:0") set("pulses_from_party", state.pulses_from_party + 1);
+                if (ev.source_place === `character:${party()[0]?.id ?? ""}`) set("pulses_from_party", state.pulses_from_party + 1);
                 if (ev.source_place === "bodymember:tc-camp:arena@gob:gob") set("pulses_from_goblin", state.pulses_from_goblin + 1);
             });
             project("parity", (state) => {
                 const cObj = systemic_conditions("object:tc-camp:arena@crate").map(c => c.id).join(",");
-                const cParty = systemic_conditions("party:0").map(c => c.id).join(",");
+                const cParty = systemic_conditions(`character:${party()[0]?.id ?? ""}`).map(c => c.id).join(",");
                 const cGob = systemic_conditions("bodymember:tc-camp:arena@gob:gob").map(c => c.id).join(",");
                 return `p=${state.pulses_from_crate},${state.pulses_from_party},${state.pulses_from_goblin}|obj=${cObj}|party=${cParty}|gob=${cGob}`;
             });
@@ -505,7 +505,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             CampaignRunner r = new(rules, st);
             r.Begin(DeterministicRandom.Shared);
             r.Execute($"apply-cond object:tc-camp:arena@crate {conditionId}", DeterministicRandom.Shared);
-            r.Execute($"apply-cond party:0 {conditionId}", DeterministicRandom.Shared);
+            r.Execute($"apply-cond character:{r.State.Party[0].Id} {conditionId}", DeterministicRandom.Shared);
             r.Execute($"apply-cond bodymember:tc-camp:arena@gob:gob {conditionId}", DeterministicRandom.Shared);
             return r;
         }
@@ -812,13 +812,13 @@ public sealed class SharedWorldSimulationFollowUpTests
             });
             on("stimulus.delivered", (ev, state) => {
                 if (ev.target_place !== "object:tc2-camp:arena@sensor") return;
-                if (ev.source_place === "party:0") set("pulses_party0", state.pulses_party0 + 1);
-                if (ev.source_place === "party:1") set("pulses_party1", state.pulses_party1 + 1);
+                if (ev.source_place === `character:${party()[0]?.id ?? ""}`) set("pulses_party0", state.pulses_party0 + 1);
+                if (ev.source_place === `character:${party()[1]?.id ?? ""}`) set("pulses_party1", state.pulses_party1 + 1);
                 if (ev.source_place === "bodymember:tc2-camp:arena@gob:gob") set("pulses_goblin", state.pulses_goblin + 1);
             });
             project("diag", (state) => {
-                const p0 = systemic_conditions("party:0").map(c => c.id).join(",");
-                const p1 = systemic_conditions("party:1").map(c => c.id).join(",");
+                const p0 = systemic_conditions(`character:${party()[0]?.id ?? ""}`).map(c => c.id).join(",");
+                const p1 = systemic_conditions(`character:${party()[1]?.id ?? ""}`).map(c => c.id).join(",");
                 const gob = systemic_conditions("bodymember:tc2-camp:arena@gob:gob").map(c => c.id).join(",");
                 return `p=${state.pulses_party0},${state.pulses_party1},${state.pulses_goblin}|p0=${p0}|p1=${p1}|gob=${gob}`;
             });
@@ -898,15 +898,15 @@ public sealed class SharedWorldSimulationFollowUpTests
             CampaignRunner r = new(rules2, CampaignRunner.NewState(rules2, camp2, [c1, c2], seed: 3));
             r.Begin(DeterministicRandom.Shared);
 
-            r.Execute("apply-cond party:0 tc-rules:siren", DeterministicRandom.Shared);
-            r.Execute("wait 1s", DeterministicRandom.Shared); // Pulse #1 at 1000ms from party:0 (Hero)
+            r.Execute($"apply-cond character:{r.State.Party[0].Id} tc-rules:siren", DeterministicRandom.Shared);
+            r.Execute("wait 1s", DeterministicRandom.Shared); // Pulse #1 at 1000ms from Hero
 
-            // Reorder Hero (slot 1) <-> Ally (slot 2): Hero is now at party:1!
+            // Reorder Hero (slot 1) <-> Ally (slot 2): Hero is now in slot 2 with the same ID!
             r.Execute("reorder 1 2", DeterministicRandom.Shared);
             Assert.Equal("Ally", r.State.Party[0].Name);
             Assert.Equal("Hero", r.State.Party[1].Name);
 
-            List<PlayFact> w2 = r.Execute("wait 1s", DeterministicRandom.Shared); // Pulse #2 + expiry at 2000ms on Hero at party:1!
+            List<PlayFact> w2 = r.Execute("wait 1s", DeterministicRandom.Shared); // Pulse #2 + expiry at 2000ms on Hero after the reorder!
             Definition charred2 = rules2.Find(DefinitionTypes.Condition, "tc-rules:charred", out _)!;
             Definition siren2 = rules2.Find(DefinitionTypes.Condition, "tc-rules:siren", out _)!;
             Assert.Empty(r.State.Party[0].Conditions);
@@ -961,8 +961,8 @@ public sealed class SharedWorldSimulationFollowUpTests
             // Add a quick deactivate command via script? Even simpler: reuse tc2-camp with 20ms step wait or test via unscaled clock!
             CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 7));
             r.Begin(DeterministicRandom.Shared);
-            r.Execute("sys-siren party:1", DeterministicRandom.Shared); // Apply siren to Ally (party:1)
-            r.Execute("deactivate-1", DeterministicRandom.Shared);      // Remove Hero (slot 1); Ally shifts to party:0!
+            r.Execute($"sys-siren character:{r.State.Party[1].Id}", DeterministicRandom.Shared); // Apply siren to Ally
+            r.Execute("deactivate-1", DeterministicRandom.Shared);      // Remove Hero (slot 1); Ally shifts to slot 1!
             Assert.Single(r.State.Party);
             Assert.Equal("Ally", r.State.Party[0].Name);
 
@@ -975,14 +975,14 @@ public sealed class SharedWorldSimulationFollowUpTests
         }
 
         // 8. R12015-8: Plain non-emitting condition applied via apply_systemic_condition(duration_ms: 2000) under time_scale=60
-        //    expires on game time (62000) on BOTH crate AND party:0 (including after reload), AND on_expire.becomes -> ash_fade(after_ms: 2000) also expires on game time!
+        //    expires on game time (62000) on BOTH crate AND the first character (including after reload), AND on_expire.becomes -> ash_fade(after_ms: 2000) also expires on game time!
         {
             CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 8));
             r.Begin(DeterministicRandom.Shared);
             r.Execute("wait 1s", DeterministicRandom.Shared); // Time.GameMs = 60000, Clock.ElapsedMs = 1000
             r.Execute("sys-dazed-2s object:tc2-camp:arena@crate", DeterministicRandom.Shared);
-            r.Execute("sys-dazed-2s party:0", DeterministicRandom.Shared);
-            r.Execute("sys-siren-fade party:1", DeterministicRandom.Shared);
+            r.Execute($"sys-dazed-2s character:{r.State.Party[0].Id}", DeterministicRandom.Shared);
+            r.Execute($"sys-siren-fade character:{r.State.Party[1].Id}", DeterministicRandom.Shared);
 
             // Reload immediately to prove clock basis survives persistence!
             List<ModuleDiagnostic> probs = [];
@@ -991,7 +991,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             CampaignRunner r2 = new(rules, loaded);
 
             List<PlayFact> after1s = r2.Execute("wait 1s", DeterministicRandom.Shared); // Advances +60000 game ms (to 120000)
-            // Plain systemic dazed expired on BOTH crate and party:0 (NOT stuck for 61 sim seconds!):
+            // Plain systemic dazed expired on BOTH crate and the first character (NOT stuck for 61 sim seconds!):
             Assert.DoesNotContain(dazed, r2.State.Party[0].Conditions);
             Assert.Single(after1s.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Dazed" && f.Who == "Hero");
             Assert.Empty(r2.State.Features.ObjectStates["tc2-camp:arena@crate"].ActiveConditions.Entries);
@@ -1578,14 +1578,14 @@ public sealed class SharedWorldSimulationFollowUpTests
                 Assert.Equal((xBefore, yBefore), (r2.State.X, r2.State.Y));
             }
 
-            // 1b. Direct lethal fire to party:0, plus double-addressing check (body:<area>@party does not double-hit; second fire does not re-trigger defeat):
+            // 1b. Direct lethal fire to the first character, plus double-addressing check (body:<area>@party does not double-hit; second fire does not re-trigger defeat):
             {
                 CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 2));
                 r.Begin(DeterministicRandom.Shared);
-                // TacticsTargetProvider must not expose a second party target alongside party:0:
+                // TacticsTargetProvider must not expose a second party target alongside the character target:
                 Assert.Null(RustyTales.Core.Domains.Systemic.StimulusEngine.Resolve(r, $"body:{campId}:floor_a@party", allowDice: false));
 
-                List<PlayFact> hit1 = r.Execute("fire party:0 2", DeterministicRandom.Shared);
+                List<PlayFact> hit1 = r.Execute($"fire character:{r.State.Party[0].Id} 2", DeterministicRandom.Shared);
                 Assert.True(r.State.Ended);
                 Assert.Single(hit1.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>(), f => f.Name == "Hero");
                 Assert.Contains("down=1|def=1|out=ended", Diag(r, campId), StringComparison.Ordinal);
@@ -1602,7 +1602,7 @@ public sealed class SharedWorldSimulationFollowUpTests
 
             CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 3));
             r.Begin(DeterministicRandom.Shared);
-            List<PlayFact> hit = r.Execute("fire party:0 2", DeterministicRandom.Shared);
+            List<PlayFact> hit = r.Execute($"fire character:{r.State.Party[0].Id} 2", DeterministicRandom.Shared);
 
             Assert.Equal(0m, r.State.Party[0].Tracks["hp"].Current);
             Assert.Equal(10m, r.State.Party[1].Tracks["hp"].Current);
@@ -1610,8 +1610,8 @@ public sealed class SharedWorldSimulationFollowUpTests
             Assert.Single(hit.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>(), f => f.Name == "Hero");
             Assert.Contains("down=1|def=0|out=", Diag(r, campId), StringComparison.Ordinal);
 
-            // Second fire on already-down party:0 must NOT re-trigger MemberDownFact or defeat:
-            List<PlayFact> hitAgain = r.Execute("fire party:0 2", DeterministicRandom.Shared);
+            // Second fire on the already-down character must NOT re-trigger MemberDownFact or defeat:
+            List<PlayFact> hitAgain = r.Execute($"fire character:{r.State.Party[0].Id} 2", DeterministicRandom.Shared);
             Assert.Empty(hitAgain.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>());
             Assert.False(r.State.Ended);
 
@@ -1630,7 +1630,7 @@ public sealed class SharedWorldSimulationFollowUpTests
 
             CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 4));
             r.Begin(DeterministicRandom.Shared);
-            List<PlayFact> hit = r.Execute("fire party:0 2", DeterministicRandom.Shared);
+            List<PlayFact> hit = r.Execute($"fire character:{r.State.Party[0].Id} 2", DeterministicRandom.Shared);
 
             Assert.Equal(0m, r.State.Party[0].Tracks["hp"].Current);
             Assert.Equal(10m, r.State.Party[1].Tracks["hp"].Current);
@@ -1662,7 +1662,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             Assert.Equal((1, 0), (r.State.X, r.State.Y));
         }
 
-        // 5b. R12012-1: Vital formation 2-member respawn — adjacent burning crate pulse collects BOTH party:0 and party:1;
+        // 5b. R12012-1: Vital formation 2-member respawn — adjacent burning crate pulse collects BOTH party members;
         //     first hit downs vital Hero and respawns party to Sanctuary; pulse MUST NOT then hit Ally in Sanctuary!
         {
             string campId = "pd-vital-respawn";
@@ -1697,7 +1697,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             {
                 CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 52));
                 r.Begin(DeterministicRandom.Shared);
-                List<PlayFact> nonlethal = r.Execute("fire party:0 1", DeterministicRandom.Shared);
+                List<PlayFact> nonlethal = r.Execute($"fire character:{r.State.Party[0].Id} 1", DeterministicRandom.Shared);
                 Assert.Equal(1m, r.State.Party[0].Tracks["hp"].Current);
                 Assert.False(r.State.Ended);
                 Assert.Empty(nonlethal.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>());
@@ -1708,7 +1708,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             {
                 CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 53));
                 r.Begin(DeterministicRandom.Shared);
-                List<PlayFact> lethal = r.Execute("fire party:0 2", DeterministicRandom.Shared);
+                List<PlayFact> lethal = r.Execute($"fire character:{r.State.Party[0].Id} 2", DeterministicRandom.Shared);
                 Assert.Equal(0m, r.State.Party[0].Tracks["hp"].Current);
                 Assert.True(r.State.Ended);
                 Assert.Equal($"{campId}:floor_a", r.State.Area.QualifiedId);
@@ -1729,7 +1729,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             {
                 CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 6));
                 r.Begin(DeterministicRandom.Shared);
-                List<PlayFact> nonlethal = r.Execute("fire party:0 2", DeterministicRandom.Shared);
+                List<PlayFact> nonlethal = r.Execute($"fire character:{r.State.Party[0].Id} 2", DeterministicRandom.Shared);
                 Assert.Equal(8m, r.State.Party[0].Tracks["hp"].Current);
                 Assert.False(r.State.Ended);
                 Assert.Empty(nonlethal.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>());
@@ -1801,7 +1801,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                     };
                     r.Begin(DeterministicRandom.Shared);
 
-                    // Put pointman (party:0) at (0.5, 1.5, 0) [cell 0,1] and companion (party:1) at (1.5, 0.5, 0) [cell 1,0]:
+                    // Put pointman at (0.5, 1.5, 0) [cell 0,1] and companion at (1.5, 0.5, 0) [cell 1,0]:
                     // BOTH are within 1.0u of crate at (1.5, 1.5, 0) [cell 1,1]!
                     RustyTales.Core.Domains.Tactics.TacticsState tactics = RustyTales.Core.Domains.Tactics.TacticsDomain.StateOf(r.State.Domains);
                     tactics.SquadStance = "hold";

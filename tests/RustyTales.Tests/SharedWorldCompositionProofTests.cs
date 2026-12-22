@@ -315,13 +315,13 @@ public sealed class SharedWorldCompositionProofTests
 
             //    3. Floored creature track damage (`1.5` -> `damage:hp(1)`, `0.5` -> no damage): Preview matches runtime HP loss!
             Definition fireStim = rules.Find(SystemicDefinitions.Stimulus, "comp-rules:fire", out _)!;
-            EntityPlace heroPlace = EntityPlace.PartyMember(0);
-            ExplainResult fracLowExplain = InteractionEngine.ExplainLive(runner, "inspect", null, "party:0", stimulusOverride: "fire", amountOverride: 0.5m);
+            EntityPlace heroPlace = EntityPlace.PartyMember(runner.State.Party[0].Id);
+            ExplainResult fracLowExplain = InteractionEngine.ExplainLive(runner, "inspect", null, heroPlace.Key, stimulusOverride: "fire", amountOverride: 0.5m);
             StimulusEngine.ExplainMaterialOutcome fracLow = Assert.Single(fracLowExplain.MaterialOutcomes!);
             Assert.DoesNotContain(fracLow.Effects, e => e.StartsWith("damage:", StringComparison.Ordinal));
             Assert.Contains("no_response", fracLow.Effects);
 
-            ExplainResult fracMidExplain = InteractionEngine.ExplainLive(runner, "inspect", null, "party:0", stimulusOverride: "fire", amountOverride: 1.5m);
+            ExplainResult fracMidExplain = InteractionEngine.ExplainLive(runner, "inspect", null, heroPlace.Key, stimulusOverride: "fire", amountOverride: 1.5m);
             StimulusEngine.ExplainMaterialOutcome fracMid = Assert.Single(fracMidExplain.MaterialOutcomes!);
             Assert.Contains("damage:hp(1)", fracMid.Effects);
 
@@ -1179,7 +1179,7 @@ public sealed class SharedWorldCompositionProofTests
         {
             if (pack.CopyAt(i) is ItemCopy c && string.Equals(c.Item.Id, itemId, StringComparison.Ordinal))
             {
-                return shared ? $"pack:-1:{i}" : $"pack:0:{i}";
+                return shared ? $"stash:{state.Characters.Id}:{i}" : $"pack:{state.Party[0].Id}:{i}";
             }
         }
 
@@ -2080,7 +2080,7 @@ public sealed class SharedWorldCompositionProofTests
             });
 
             command("burn-pouch", (args) => {
-              const t = args.find(a => a.startsWith("pack:")) ?? "pack:0:1";
+              const t = args.find(a => a.startsWith("pack:") || a.startsWith("stash:")) ?? `pack:${party()[0]!.id}:1`;
               op({ op: "deliver_stimulus", stimulus: "dp-rules:fire", amount: 3, target: t });
             });
 

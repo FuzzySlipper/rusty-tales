@@ -311,6 +311,13 @@ public sealed class Puzzles(CampaignRunner runner)
         if (Conditions.EntityPlace.TryParse(itemOrPlace, out Conditions.EntityPlace? exactPlace)
             && exactPlace is { Kind: Conditions.EntityPlaceKind.WornItem or Conditions.EntityPlaceKind.PackItem })
         {
+            // Dropping an absent character's item here would move it to the wrong area.
+            if (!Conditions.ItemPlaceResolver.IsPartyCarried(State, exactPlace))
+            {
+                facts.Add(new RefusedFact($"'{itemOrPlace}' is not carried by the party here."));
+                return;
+            }
+
             if (Conditions.ItemPlaceResolver.TryResolve(runner, exactPlace) is not Conditions.ResolvedItemPlace resolved)
             {
                 facts.Add(new RefusedFact($"No carried item copy was found at place '{itemOrPlace}'."));

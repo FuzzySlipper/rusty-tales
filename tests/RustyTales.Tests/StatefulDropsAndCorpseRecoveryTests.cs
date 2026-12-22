@@ -67,7 +67,7 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
             runner.State.Domains.Find(SystemicDomain.Section)?.ClockIndex.MarkDirty();
 
             // Drop the exact worn copy by its canonical place in continuous 3D!
-            IReadOnlyList<PlayFact> dropFacts = runner.Execute("drop worn:0:light:0", DeterministicRandom.Shared);
+            IReadOnlyList<PlayFact> dropFacts = runner.Execute($"drop worn:{hero.Id}:light:0", DeterministicRandom.Shared);
             Assert.DoesNotContain(dropFacts, f => f is RefusedFact);
             Assert.Empty(hero.Equipment.Copies);
             Assert.Single(runner.State.Features.FloorItems);
@@ -410,7 +410,7 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
             runner.State.Party[0].Pack.Add(satchel);
             runner.State.Domains.Find(SystemicDomain.Section)?.ClockIndex.MarkDirty();
 
-            // Deposit satchel (pack slot 2 -> pack:0:1) into vault (non-combat transfer!), save & reload, wait 10s, withdraw, wait 12s -> expires!
+            // Deposit satchel (the second pack slot) into vault (non-combat transfer!), save & reload, wait 10s, withdraw, wait 12s -> expires!
             runner.Execute("open-vault", DeterministicRandom.Shared);
             IReadOnlyList<PlayFact> dep = runner.Execute("deposit 1 2", DeterministicRandom.Shared);
             Assert.DoesNotContain(dep, f => f is RefusedFact);

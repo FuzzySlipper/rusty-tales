@@ -50,7 +50,7 @@ public sealed record WorldTargetCondition(
 /// </summary>
 public sealed class WorldTarget
 {
-    /// <summary>Canonical opaque place key (for example <c>party:0</c>, <c>worn:0:light:0</c>, <c>bodymember:area@goblin:m1</c>, <c>beacon:hill</c>).</summary>
+    /// <summary>Canonical opaque place key (for example <c>character:tale.ada</c>, <c>worn:tale.ada:light:0</c>, <c>bodymember:area@goblin:m1</c>, <c>beacon:hill</c>).</summary>
     public required string Place { get; init; }
 
     /// <summary>Human-readable display name.</summary>

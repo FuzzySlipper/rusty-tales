@@ -1460,8 +1460,8 @@ internal static class SchemaCommand
         [
             "tales interact explain modules/camp --verb light --subject flint_tinder --target dry_crate --area hall --at 2,3 --json",
             "tales interact explain modules/camp --verb light --subject flint_tinder --target beacon:camp:hill --pos 2,3,0 --json",
-            "tales interact explain modules/camp --verb pour --subject water_flask --target pack:0:0/0 --load save.json --json",
-            "tales interact explain modules/camp --verb inspect --target pack:0:0/0 --stimulus fire --amount 3 --load save.json --json",
+            "tales interact explain modules/camp --verb pour --subject water_flask --target pack:tale.ada:0/0 --load save.json --json",
+            "tales interact explain modules/camp --verb inspect --target pack:tale.ada:0/0 --stimulus fire --amount 3 --load save.json --json",
             "tales interact matrix modules/camp --json",
         ];
 

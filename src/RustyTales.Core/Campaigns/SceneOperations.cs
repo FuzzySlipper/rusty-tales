@@ -333,7 +333,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                             runner,
                             stimDef,
                             rawAmount,
-                            Conditions.EntityPlace.PartyMember(affectedMember - 1),
+                            Conditions.EntityPlace.PartyMember(affectedCharacter.Id),
                             null,
                             nowMs,
                             dice,

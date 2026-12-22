@@ -1229,7 +1229,7 @@ public sealed class ScriptProjectViewAndShopProofTests
         Assert.Equal("Market.", shopSlice.GetProperty("text").GetString());
         Assert.Equal("shop:town-camp:town_shop:0", shopSlice.GetProperty("stock")[0].GetProperty("offer").GetString());
         var carriedCharm = shopSlice.GetProperty("carried")[0];
-        Assert.Equal("pack:0:0", carriedCharm.GetProperty("place").GetString());
+        Assert.Equal($"pack:{runner.State.Party[0].Id}:0", carriedCharm.GetProperty("place").GetString());
         Assert.Equal(1, carriedCharm.GetProperty("cell").GetInt32());
         Assert.Equal("mint", carriedCharm.GetProperty("state").GetProperty("mark").GetString());
         runner.Execute("leave", DeterministicRandom.Shared);

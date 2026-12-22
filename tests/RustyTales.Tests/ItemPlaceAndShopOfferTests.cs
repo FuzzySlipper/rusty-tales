@@ -5,6 +5,7 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Systemic;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
@@ -282,11 +283,11 @@ public sealed class ItemPlaceAndShopOfferTests
     {
         EntityPlace[] samples =
         [
-            EntityPlace.PartyMember(0),
-            EntityPlace.PackItem(-1, 2),
-            EntityPlace.PackItem(1, 3, [0, 2]),
-            EntityPlace.WornItem(0, "hand", 1),
-            EntityPlace.WornItem(2, "pack_slot", 0, [1]),
+            EntityPlace.PartyMember("tale.ada"),
+            EntityPlace.StashItem("party.1", 2),
+            EntityPlace.PackItem("tale.borin", 3, [0, 2]),
+            EntityPlace.WornItem("tale.ada", "hand", 1),
+            EntityPlace.WornItem("tale.cora", "pack_slot", 0, [1]),
             EntityPlace.VaultItem(4),
             EntityPlace.VaultItem(0, [2, 1]),
             EntityPlace.AreaObject("camp:hall", "puzzle_box"),
@@ -310,8 +311,149 @@ public sealed class ItemPlaceAndShopOfferTests
 
         Assert.False(EntityPlace.TryParse("", out _));
         Assert.False(EntityPlace.TryParse("unknown:0", out _));
-        Assert.False(EntityPlace.TryParse("pack:-2:0", out _));
+        Assert.False(EntityPlace.TryParse("pack:hero:bad", out _));
+        Assert.False(EntityPlace.TryParse("party:0", out _));
+        Assert.False(EntityPlace.TryParse("pack:0:0", out _));
         Assert.False(EntityPlace.TryParse("vault:-1", out _));
+    }
+
+    [Fact]
+    public void CharacterPlacesStayWithTheirOwnerAcrossReorderDismissalAndReload()
+    {
+        using TempModules scratch = new();
+        (string rulesDir, string campDir) = WriteWandAndShopFixture(scratch, """
+            command("dismiss-ada", () => { op({ op: "run_event", event: "place-camp:dismiss_ada" }); });
+            command("pack-owners", () => {
+              const packs = Object.keys(slice("pack").by_member).sort().join(",");
+              const balances = Object.keys(slice("balances").by_member).sort().join(",");
+              say(`packs=${packs}|balances=${balances}`);
+            });
+            """);
+        string rulesPath = Path.Combine(rulesDir, "rules.json");
+        var ruleDefinitions = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(rulesPath))!.AsArray();
+        ruleDefinitions.Add(System.Text.Json.Nodes.JsonNode.Parse("""{ "type": "condition", "id": "marked", "name": "Marked", "slot": "mark", "after_ms": 1000 }"""));
+        File.WriteAllText(rulesPath, ruleDefinitions.ToJsonString());
+        string campaignPath = Path.Combine(campDir, "campaign.json");
+        var campaignDefinitions = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(campaignPath))!.AsArray();
+        var campaign = campaignDefinitions.Single(node => node!["type"]!.GetValue<string>() == "campaign")!;
+        campaign["inventory"]!["shared"] = false;
+        var hall = campaignDefinitions.Single(node => node!["type"]!.GetValue<string>() == "area")!;
+        hall["clock"] = new System.Text.Json.Nodes.JsonObject { ["mode"] = "real_time" };
+        hall.AsObject().Remove("actors");
+        campaignDefinitions.Add(System.Text.Json.Nodes.JsonNode.Parse("""{ "type": "event", "id": "dismiss_ada", "kind": "dismiss", "npc": "ada" }"""));
+        File.WriteAllText(campaignPath, campaignDefinitions.ToJsonString());
+
+        (ModuleSet set, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+        Character first = runner.State.Party[0];
+        string firstId = first.Id;
+        string copyPath = Path.Combine(scratch.Root, "second.json");
+        File.WriteAllText(copyPath, CharacterFile.ToJson(first));
+        List<ModuleDiagnostic> problems = [];
+        Character second = CharacterFile.Read(copyPath, set, problems)!;
+        Assert.Empty(problems);
+        second.Npc = null;
+        second.Name = first.Name;
+        runner.State.Characters.Ids.Player(second);
+        runner.State.Party.Add(second);
+
+        Definition wand = runner.Rules.Find(DefinitionTypes.Item, "place-rules:wand_of_sparks", out _)!;
+        ItemCopy firstWand = new(wand, new Dictionary<string, Value> { ["engraving"] = Value.Of("first") });
+        ItemCopy secondWand = new(wand, new Dictionary<string, Value> { ["engraving"] = Value.Of("second") });
+        first.Pack.Put(0, firstWand);
+        second.Pack.Put(0, secondWand);
+        first.Equipment.Add(firstWand);
+        second.Equipment.Add(secondWand);
+        string ids = string.Join(',', new[] { first.Id, second.Id }.Order(StringComparer.Ordinal));
+        string owners = string.Join("\n", Exec(runner, "pack-owners").Select(fact => fact.Describe()));
+        Assert.Contains($"packs={ids}|balances={ids}", owners, StringComparison.Ordinal);
+        Definition marked = runner.Rules.Find(DefinitionTypes.Condition, "place-rules:marked", out _)!;
+        first.ActiveConditions.Apply(marked, ConditionExpiry.SystemicGameMs(1000));
+        runner.State.Domains.Find(SystemicDomain.Section)?.ClockIndex.MarkDirty();
+
+        string firstPack = EntityPlace.PackItem(firstId, 0).Key;
+        string firstWorn = EntityPlace.WornItem(firstId, "hand", 0).Key;
+        string firstCharacter = EntityPlace.PartyMember(firstId).Key;
+        string stash = EntityPlace.StashItem(runner.State.Characters.Id, 0).Key;
+        Assert.NotEqual(firstPack, stash);
+        Assert.DoesNotContain(Exec(runner, "reorder 1 2"), fact => fact is RefusedFact);
+        first.Name = "Captain Ada";
+        Assert.Equal("first", StimulusEngine.Resolve(runner, firstPack)!.ItemCopy!.State["engraving"].Text);
+        Assert.Equal("first", StimulusEngine.Resolve(runner, firstWorn)!.ItemCopy!.State["engraving"].Text);
+        Assert.DoesNotContain(Exec(runner, "dismiss-ada"), fact => fact is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
+        Assert.Null(StimulusEngine.Resolve(runner, firstCharacter)!.AreaId);
+        Assert.Contains(Exec(runner, $"drop {firstWorn}"), fact => fact is RefusedFact);
+        Assert.Equal("first", StimulusEngine.Resolve(runner, firstWorn)!.ItemCopy!.State["engraving"].Text);
+        Assert.Contains(Exec(runner, $"identify 1 {firstPack}"), fact => fact is RefusedFact);
+        Definition vault = runner.Rules.Find(DefinitionTypes.Event, "place-camp:town_vault", out _)!;
+        runner.RunEvent(vault, DeterministicRandom.Shared);
+        Assert.Contains(Exec(runner, $"deposit {firstPack}"), fact => fact is RefusedFact);
+        Assert.Equal("first", StimulusEngine.Resolve(runner, firstPack)!.ItemCopy!.State["engraving"].Text);
+        Exec(runner, "leave");
+
+        CampaignRunner reloaded = SaveAndReload(set, runner);
+        Character savedFirst = reloaded.State.AbsentNpcs.Single(character => character.Id == firstId);
+        Assert.Equal("first", StimulusEngine.Resolve(reloaded, firstPack)!.ItemCopy!.State["engraving"].Text);
+        Assert.Equal("first", StimulusEngine.Resolve(reloaded, firstWorn)!.ItemCopy!.State["engraving"].Text);
+        Assert.Contains(marked, savedFirst.Conditions);
+        Assert.DoesNotContain(marked, reloaded.State.Party[0].Conditions);
+        Assert.DoesNotContain(Exec(reloaded, "wait 1s"), fact => fact is RefusedFact);
+        Assert.DoesNotContain(marked, savedFirst.Conditions);
+        Assert.DoesNotContain(marked, reloaded.State.Party[0].Conditions);
+
+        reloaded.State.AbsentNpcs.Remove(savedFirst);
+        Assert.True(reloaded.State.Characters.AllCharacters.Remove(savedFirst));
+        Assert.Null(StimulusEngine.Resolve(reloaded, firstPack));
+        Assert.Null(StimulusEngine.Resolve(reloaded, firstWorn));
+        Assert.Null(StimulusEngine.Resolve(reloaded, firstCharacter));
+        Character replacement = CharacterFile.Read(copyPath, set, problems)!;
+        Assert.Empty(problems);
+        replacement.Npc = null;
+        replacement.Name = "Captain Ada";
+        reloaded.State.Characters.Ids.Player(replacement);
+        replacement.Pack.Put(0, secondWand);
+        reloaded.State.Roster.Add(replacement);
+        Assert.NotEqual(firstId, replacement.Id);
+        Assert.Null(StimulusEngine.Resolve(reloaded, firstPack));
+        Assert.Equal("second", StimulusEngine.Resolve(reloaded, EntityPlace.PackItem(replacement.Id, 0))!.ItemCopy!.State["engraving"].Text);
+    }
+
+    [Fact]
+    public void SharedStashStaysWithPartyWhileDismissedMemberKeepsWornItem()
+    {
+        using TempModules scratch = new();
+        (_, string campDir) = WriteWandAndShopFixture(scratch, """
+            command("dismiss-ada", () => { op({ op: "run_event", event: "place-camp:dismiss_ada" }); });
+            """);
+        string path = Path.Combine(campDir, "campaign.json");
+        var definitions = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsArray();
+        definitions.Add(System.Text.Json.Nodes.JsonNode.Parse("""{ "type": "event", "id": "dismiss_ada", "kind": "dismiss", "npc": "ada" }"""));
+        File.WriteAllText(path, definitions.ToJsonString());
+
+        (ModuleSet set, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
+        Character ada = runner.State.Party[0];
+        string copyPath = Path.Combine(scratch.Root, "second.json");
+        File.WriteAllText(copyPath, CharacterFile.ToJson(ada));
+        List<ModuleDiagnostic> problems = [];
+        Character second = CharacterFile.Read(copyPath, set, problems)!;
+        Assert.Empty(problems);
+        second.Npc = null;
+        second.Name = "Bryn";
+        runner.State.Characters.Ids.Player(second);
+        runner.State.Party.Add(second);
+
+        Definition wand = runner.Rules.Find(DefinitionTypes.Item, "place-rules:wand_of_sparks", out _)!;
+        ada.Equipment.Add(new ItemCopy(wand, new Dictionary<string, Value> { ["engraving"] = Value.Of("worn") }));
+        runner.State.Inventory.Put(0, new ItemCopy(wand, new Dictionary<string, Value> { ["engraving"] = Value.Of("stash") }));
+        string stash = EntityPlace.StashItem(runner.State.Characters.Id, 0).Key;
+        string worn = EntityPlace.WornItem(ada.Id, "hand", 0).Key;
+
+        Assert.DoesNotContain(Exec(runner, "reorder 1 2"), fact => fact is RefusedFact);
+        Assert.DoesNotContain(Exec(runner, "dismiss-ada"), fact => fact is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
+        CampaignRunner reloaded = SaveAndReload(set, runner);
+        Assert.Equal(stash, EntityPlace.StashItem(reloaded.State.Characters.Id, 0).Key);
+        Assert.Equal("stash", StimulusEngine.Resolve(reloaded, stash)!.ItemCopy!.State["engraving"].Text);
+        Assert.Equal("worn", StimulusEngine.Resolve(reloaded, worn)!.ItemCopy!.State["engraving"].Text);
+        Assert.Equal(ada.Id, reloaded.State.AbsentNpcs.Single().Id);
     }
 
     [Fact]
@@ -340,8 +482,8 @@ public sealed class ItemPlaceAndShopOfferTests
         SeedTwoWandsWithPackHole(runner);
 
         string inspected = string.Join("\n", Exec(runner, "inspect-pack").Select(f => f.Describe()));
-        Assert.Contains("2|pack:-1:1|3|true|spark-A", inspected);
-        Assert.Contains("3|pack:-1:2|27|false|spark-B", inspected);
+        Assert.Contains("2|stash:party.1:1|3|true|spark-A", inspected);
+        Assert.Contains("3|stash:party.1:2|27|false|spark-B", inspected);
 
         // Sell cell 2 (the 3-charge wand) — must remove the 3-charge wand, NOT the 27-charge wand!
         string sold = string.Join("\n", Exec(runner, "camp-sell 2").Select(f => f.Describe()));
@@ -532,7 +674,7 @@ public sealed class ItemPlaceAndShopOfferTests
         string sparkAPlace = shopView.Data.GetProperty("carried").EnumerateArray()
             .Single(c => c.GetProperty("engraving").GetString() == "spark-A")
             .GetProperty("place").GetString()!;
-        Assert.Equal("pack:-1:1", sparkAPlace);
+        Assert.Equal("stash:party.1:1", sparkAPlace);
         Exec(runner, "leave");
 
         Exec(runner, $"open-and-sell-place {sparkAPlace}");
@@ -541,7 +683,7 @@ public sealed class ItemPlaceAndShopOfferTests
         Assert.Equal("spark-B", runner.State.Inventory.Copies.Single(c => c.Item.Id == "wand_of_sparks").State["engraving"].Text);
         Assert.Equal(50m, GoldTotal(runner)); // 40 + 0.5 * 20
 
-        // Vault round-trip by place (`pack:-1:2` -> `vault:0` -> back to pack).
+        // Vault round-trip by place (`stash:party.1:2` -> `vault:0` -> back to pack).
         Exec(runner, "vault-roundtrip");
         Assert.Empty(runner.State.Inventory.Copies);
         string vaultOut = string.Join("\n", Exec(runner, "vault-back").Select(f => f.Describe()));
@@ -629,16 +771,16 @@ public sealed class ItemPlaceAndShopOfferTests
         }));
 
         // Stow both wands into satchel using opaque EntityPlace handles!
-        Assert.DoesNotContain(Exec(runner, "stow pack:-1:1 pack:-1:0"), f => f is RefusedFact);
-        Assert.DoesNotContain(Exec(runner, "stow pack:-1:2 pack:-1:0"), f => f is RefusedFact);
+        Assert.DoesNotContain(Exec(runner, "stow stash:party.1:1 stash:party.1:0"), f => f is RefusedFact);
+        Assert.DoesNotContain(Exec(runner, "stow stash:party.1:2 stash:party.1:0"), f => f is RefusedFact);
 
         // Read nested copies via items_in("inside:<bag_place>") and direct items_in(<bag_place>).
-        string nestedOut = string.Join("\n", Exec(runner, "inspect-nested pack:-1:0").Select(f => f.Describe()));
-        Assert.Contains("inside=1|pack:-1:0/0|bag-A,2|pack:-1:0/1|bag-B;direct=2", nestedOut);
+        string nestedOut = string.Join("\n", Exec(runner, "inspect-nested stash:party.1:0").Select(f => f.Describe()));
+        Assert.Contains("inside=1|stash:party.1:0/0|bag-A,2|stash:party.1:0/1|bag-B;direct=2", nestedOut);
 
         // Mutate the second nested copy directly by nested EntityPlace, then unpack it by nested EntityPlace.
-        Exec(runner, "mark-nested pack:-1:0/1");
-        Assert.DoesNotContain(Exec(runner, "unpack pack:-1:0/1"), f => f is RefusedFact);
+        Exec(runner, "mark-nested stash:party.1:0/1");
+        Assert.DoesNotContain(Exec(runner, "unpack stash:party.1:0/1"), f => f is RefusedFact);
 
         ItemCopy? unpacked = runner.State.Inventory.Copies.FirstOrDefault(c => c.Item == wandDef);
         Assert.NotNull(unpacked);
@@ -828,7 +970,7 @@ public sealed class ItemPlaceAndShopOfferTests
                 "state": { "attuned": "false", "engraving": "'intact'" },
                 "use": {
                   "operations": [
-                    { "op": "set_item_state", "place": "pack:-1:99", "state": "engraving", "value": "'corrupted'" }
+                    { "op": "set_item_state", "place": "stash:party.1:99", "state": "engraving", "value": "'corrupted'" }
                   ]
                 }
               },
@@ -844,7 +986,7 @@ public sealed class ItemPlaceAndShopOfferTests
                 "field": {
                   "target": "item",
                   "operations": [
-                    { "op": "enchant_item", "place": "pack:-1:99", "charges_delta": "5" }
+                    { "op": "enchant_item", "place": "stash:party.1:99", "charges_delta": "5" }
                   ]
                 },
                 "description": "Tries to enchant an explicit missing place."
@@ -859,13 +1001,13 @@ public sealed class ItemPlaceAndShopOfferTests
         runner.State.Inventory.Put(0, ItemCopy.Default(probeDef));
         runner.State.Party[0].Spells.Add(spellDef);
 
-        // Using probe_wand consumes 1 charge (5 -> 4), and must NOT mutate probe_wand's engraving when explicit `place: "pack:-1:99"` misses.
+        // Using probe_wand consumes 1 charge (5 -> 4), and must NOT mutate probe_wand's engraving when explicit `place: "stash:party.1:99"` misses.
         List<PlayFact> useFacts = Exec(runner, "use 1 1");
         Assert.Contains(useFacts, f => f is RefusedFact);
         Assert.Equal("intact", runner.State.Inventory.CopyAt(0)!.State["engraving"].Text);
         int chargesAfterUse = runner.State.Inventory.CopyAt(0)!.Charges!.Value;
 
-        // Casting bad_enchant targeting the carried wand must NOT mutate the targeted wand's charges when explicit `place: "pack:-1:99"` misses.
+        // Casting bad_enchant targeting the carried wand must NOT mutate the targeted wand's charges when explicit `place: "stash:party.1:99"` misses.
         List<PlayFact> castFacts = Exec(runner, "cast 1 bad_enchant 1");
         Assert.Contains(castFacts, f => f is RefusedFact);
         Assert.Equal(chargesAfterUse, runner.State.Inventory.CopyAt(0)!.Charges);
@@ -1024,7 +1166,7 @@ public sealed class ItemPlaceAndShopOfferTests
                 "name": "Bad Steal",
                 "target": "enemy",
                 "operations": [
-                  { "op": "transfer_item", "place": "pack:-1:0", "to": "pack" }
+                  { "op": "transfer_item", "place": "stash:party.1:0", "to": "pack" }
                 ]
               }
             ]

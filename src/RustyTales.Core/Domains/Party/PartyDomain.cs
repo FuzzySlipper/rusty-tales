@@ -22,6 +22,7 @@ public sealed class CampaignParty
 {
     public CampaignParty()
     {
+        Id = Ids.Numbered("party");
         Members = new CharacterList(AllCharacters);
         AbsentNpcs = new CharacterList(AllCharacters);
         Roster = new CharacterList(AllCharacters);
@@ -33,6 +34,9 @@ public sealed class CampaignParty
 
     /// <summary>Identity allocation for the lifetime of this campaign.</summary>
     public CharacterIds Ids => AllCharacters.Ids;
+
+    /// <summary>The player's party identity; its stash keeps this identity as members change.</summary>
+    public string Id { get; internal set; }
 
     public CharacterList Members { get; }
 

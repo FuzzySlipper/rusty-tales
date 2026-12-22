@@ -402,7 +402,7 @@ public sealed class MaterialExposureAndContainmentTests
               op({ op: "apply_systemic_condition", condition: "ext-rules:marked", target: "object:ext-camp:room@dyn_keg" });
             });
             command("burn-party", () => {
-              op({ op: "deliver_stimulus", stimulus: "exp-rules:fire", target: "party:0", amount: 2 });
+              op({ op: "deliver_stimulus", stimulus: "exp-rules:fire", target: `character:${party()[0]!.id}`, amount: 2 });
             });
             command("probe-wands", () => {
               const p = slice("party")[0];
@@ -645,7 +645,7 @@ public sealed class MaterialExposureAndContainmentTests
             """);
         scratchRev.Write(Path.Combine("rev-camp", "scripts", "rev.ts"), """
             command("burn-party", () => {
-              op({ op: "deliver_stimulus", stimulus: "exp-rules:fire", target: "party:0", amount: 2 });
+              op({ op: "deliver_stimulus", stimulus: "exp-rules:fire", target: `character:${party()[0]!.id}`, amount: 2 });
             });
             command("probe-wands", () => {
               const p = slice("party")[0];
@@ -981,7 +981,7 @@ public sealed class MaterialExposureAndContainmentTests
 
         scratch.Write(Path.Combine("exp-camp", "scripts", "probes.ts"), """
             on("stimulus.delivered", (e) => {
-              if (e.stimulus === "exp-rules:smoke" && e.target_place === "party:0") {
+              if (e.stimulus === "exp-rules:smoke" && e.target_place === `character:${party()[0]!.id}`) {
                 say("smoke_evt=" + e.raw_amount + "->" + e.effective_amount);
               }
               if (e.stimulus === "exp-rules:fire" && e.target_place === "tile:exp-camp:room@2,3") {
@@ -994,11 +994,11 @@ public sealed class MaterialExposureAndContainmentTests
             });
 
             command("smoke-party", () => {
-              op({ op: "deliver_stimulus", stimulus: "exp-rules:smoke", target: "party:0", amount: 4 });
+              op({ op: "deliver_stimulus", stimulus: "exp-rules:smoke", target: `character:${party()[0]!.id}`, amount: 4 });
             });
 
             command("clear-masked", () => {
-              op({ op: "remove_systemic_condition", condition: "exp-rules:masked", target: "party:0" });
+              op({ op: "remove_systemic_condition", condition: "exp-rules:masked", target: `character:${party()[0]!.id}` });
             });
 
             command("heat-chest", () => {

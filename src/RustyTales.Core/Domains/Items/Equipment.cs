@@ -61,7 +61,7 @@ public sealed class Equipment(CampaignRunner runner)
             string sourceLabel;
             if (runner.Packs.Shared)
             {
-                if (parsedPlace.MemberIndex != -1)
+                if (parsedPlace.PartyId != State.Characters.Id)
                 {
                     facts.Add(new RefusedFact($"'{itemOrPlace}' is not in {PackLabel(character)}."));
                     return;
@@ -72,13 +72,13 @@ public sealed class Equipment(CampaignRunner runner)
             }
             else
             {
-                if (parsedPlace.MemberIndex < 0 || parsedPlace.MemberIndex >= State.Party.Count)
+                Character? owner = State.Party.FirstOrDefault(candidate => candidate.Id == parsedPlace.CharacterId);
+                if (owner is null)
                 {
                     facts.Add(new RefusedFact($"'{itemOrPlace}' does not name a valid party member's pack."));
                     return;
                 }
 
-                Character owner = State.Party[parsedPlace.MemberIndex];
                 sourcePack = runner.Packs.PackOf(State, owner);
                 sourceLabel = PackLabel(owner);
             }
@@ -174,7 +174,7 @@ public sealed class Equipment(CampaignRunner runner)
                 return;
             }
 
-            if (parsedWorn.MemberIndex != member - 1)
+            if (parsedWorn.CharacterId != character.Id)
             {
                 facts.Add(new RefusedFact($"'{itemOrSlot}' does not belong to {character.Name}."));
                 return;
@@ -559,6 +559,12 @@ public sealed class Equipment(CampaignRunner runner)
                 && parsedEntity is not null
                 && Conditions.ItemPlaceResolver.TryResolve(runner, parsedEntity) is Conditions.ResolvedItemPlace resolvedEntity)
             {
+                if (parsedEntity.CharacterId is not null && !Conditions.ItemPlaceResolver.IsPartyCarried(State, parsedEntity))
+                {
+                    facts.Add(new RefusedFact($"'{placeText}' is not carried by the party here."));
+                    return false;
+                }
+
                 copy = resolvedEntity.Copy;
                 replace = resolvedEntity.Replace;
                 canonicalPlace = resolvedEntity.Place.Key;
@@ -581,17 +587,14 @@ public sealed class Equipment(CampaignRunner runner)
                 {
                     int cellIndex = cellPlace.Cell!.Value;
                     replace = updated => cellPlace.Pack.Put(cellIndex, updated);
-                    int packOwner = ReferenceEquals(cellPlace.Pack, State.Inventory)
-                        ? -1
-                        : State.Party.FindIndex(m => ReferenceEquals(m.Pack, cellPlace.Pack));
-                    canonicalPlace = Conditions.EntityPlace.PackItem(packOwner, cellIndex).Key;
+                    canonicalPlace = PackKey(cellPlace.Pack, cellIndex, placeText);
                 }
                 else
                 {
                     WornPlace wornPlace = (WornPlace)place;
                     int equipIndex = EquipmentIndex(wornPlace);
                     replace = updated => wornPlace.Character.Equipment.SetCopy(equipIndex, updated);
-                    canonicalPlace = Conditions.ItemPlaceResolver.EnumerateEquipment(Rules, wornPlace.Character, wornPlace.Member - 1)
+                    canonicalPlace = Conditions.ItemPlaceResolver.EnumerateEquipment(Rules, wornPlace.Character)
                         .FirstOrDefault(e => e.EquipmentIndex == equipIndex)?.Place.Key ?? placeText;
                 }
             }
@@ -702,9 +705,7 @@ public sealed class Equipment(CampaignRunner runner)
             && parsedEntity is { Kind: Conditions.EntityPlaceKind.PackItem, ContainerPath.Count: 0 }
             && Conditions.ItemPlaceResolver.TryResolve(runner, parsedEntity) is Conditions.ResolvedItemPlace resolved)
         {
-            pack = parsedEntity.MemberIndex == -1
-                ? State.Inventory
-                : (parsedEntity.MemberIndex >= 0 && parsedEntity.MemberIndex < State.Party.Count ? State.Party[parsedEntity.MemberIndex].Pack : null);
+            pack = PackAt(parsedEntity);
             if (pack is null)
             {
                 facts.Add(new RefusedFact($"There is nothing at '{placeText}'."));
@@ -819,9 +820,7 @@ public sealed class Equipment(CampaignRunner runner)
             && parsedEntity is { Kind: Conditions.EntityPlaceKind.PackItem, ContainerPath.Count: 0 }
             && Conditions.ItemPlaceResolver.TryResolve(runner, parsedEntity) is Conditions.ResolvedItemPlace resolved)
         {
-            pack = parsedEntity.MemberIndex == -1
-                ? State.Inventory
-                : (parsedEntity.MemberIndex >= 0 && parsedEntity.MemberIndex < State.Party.Count ? State.Party[parsedEntity.MemberIndex].Pack : null);
+            pack = PackAt(parsedEntity);
             if (pack is null)
             {
                 facts.Add(new RefusedFact($"There is nothing at '{placeText}'."));
@@ -877,6 +876,12 @@ public sealed class Equipment(CampaignRunner runner)
             && parsedEntity is not null
             && Conditions.ItemPlaceResolver.TryResolve(runner, parsedEntity) is Conditions.ResolvedItemPlace resolved)
         {
+            if (parsedEntity.CharacterId is not null && !Conditions.ItemPlaceResolver.IsPartyCarried(State, parsedEntity))
+            {
+                facts.Add(new RefusedFact($"'{placeText}' is not carried by the party here."));
+                return false;
+            }
+
             copy = resolved.Copy;
             replace = resolved.Replace;
             remove = resolved.Take;
@@ -901,10 +906,7 @@ public sealed class Equipment(CampaignRunner runner)
                 int cellIndex = cellPlace.Cell!.Value;
                 replace = updated => cellPlace.Pack.Put(cellIndex, updated);
                 remove = () => cellPlace.Pack.RemoveAt(cellIndex);
-                int packOwner = ReferenceEquals(cellPlace.Pack, State.Inventory)
-                    ? -1
-                    : State.Party.FindIndex(m => ReferenceEquals(m.Pack, cellPlace.Pack));
-                canonicalPlace = Conditions.EntityPlace.PackItem(packOwner, cellIndex).Key;
+                canonicalPlace = PackKey(cellPlace.Pack, cellIndex, placeText);
             }
             else
             {
@@ -912,7 +914,7 @@ public sealed class Equipment(CampaignRunner runner)
                 int equipIndex = EquipmentIndex(wornPlace);
                 replace = updated => wornPlace.Character.Equipment.SetCopy(equipIndex, updated);
                 remove = () => wornPlace.Character.Equipment.RemoveAt(equipIndex);
-                canonicalPlace = Conditions.ItemPlaceResolver.EnumerateEquipment(Rules, wornPlace.Character, wornPlace.Member - 1)
+                canonicalPlace = Conditions.ItemPlaceResolver.EnumerateEquipment(Rules, wornPlace.Character)
                     .FirstOrDefault(e => e.EquipmentIndex == equipIndex)?.Place.Key ?? placeText;
             }
         }
@@ -1525,6 +1527,26 @@ public sealed class Equipment(CampaignRunner runner)
 
     private Character? OwnerOfPack(Pack pack) => State.Party.FirstOrDefault(member => ReferenceEquals(member.Pack, pack));
 
+    private Pack? PackAt(Conditions.EntityPlace place)
+    {
+        if (place.IsStash)
+        {
+            return place.PartyId == State.Characters.Id ? State.Inventory : null;
+        }
+
+        return State.Party.FirstOrDefault(member => member.Id == place.CharacterId)?.Pack;
+    }
+
+    private string PackKey(Pack pack, int cell, string fallback)
+    {
+        if (ReferenceEquals(pack, State.Inventory))
+        {
+            return Conditions.EntityPlace.StashItem(State.Characters.Id, cell).Key;
+        }
+
+        return OwnerOfPack(pack) is Character owner ? Conditions.EntityPlace.PackItem(owner.Id, cell).Key : fallback;
+    }
+
     private sealed record ResolvedItemRef(
         Pack RootPack,
         int RootCell,
@@ -1532,18 +1554,14 @@ public sealed class Equipment(CampaignRunner runner)
         ItemCopy Copy,
         string Label);
 
-    /// <summary>Resolves a pack cell, nested container path (<c>pack/1</c>, <c>1/pack/2</c>, <c>pack/1:2</c>), or opaque <see cref="Conditions.EntityPlace"/> key (<c>pack:-1:1/0</c>).</summary>
+    /// <summary>Resolves a pack cell, nested container path (<c>pack/1</c>, <c>1/pack/2</c>, <c>pack/1:2</c>), or opaque <see cref="Conditions.EntityPlace"/> key (<c>stash:party.1:1/0</c>).</summary>
     private bool TryResolveNestedItem(string token, List<PlayFact> facts, out ResolvedItemRef? resolved)
     {
         resolved = null;
         if (Conditions.EntityPlace.TryParse(token, out Conditions.EntityPlace? parsedPlace)
             && parsedPlace is { Kind: Conditions.EntityPlaceKind.PackItem })
         {
-            Pack? rootPack = parsedPlace.MemberIndex == -1
-                ? State.Inventory
-                : (parsedPlace.MemberIndex >= 0 && parsedPlace.MemberIndex < State.Party.Count
-                    ? State.Party[parsedPlace.MemberIndex].Pack
-                    : null);
+            Pack? rootPack = PackAt(parsedPlace);
             if (rootPack is null || parsedPlace.Index < 0 || parsedPlace.Index >= rootPack.CopyCells.Count || rootPack.CopyAt(parsedPlace.Index) is not ItemCopy rootCopy)
             {
                 facts.Add(new RefusedFact($"There is nothing at place '{token}'."));

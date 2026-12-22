@@ -117,21 +117,21 @@ public sealed class AreaAwareStimulusAndPlaceTests
         CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
         runner.Begin(DeterministicRandom.Shared);
 
-        // Equipped torch is worn:0:light:0, identical spare torch is in pack.
+        // Equipped torch has a character-ID worn place, identical spare torch is in pack.
         string litOut = string.Join("\n", runner.Execute("ignite-worn-torch", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Contains("Pitch Torch gains uw-rules:lit", litOut, StringComparison.Ordinal);
 
         string probeOut = string.Join("\n", runner.Execute("probe-torches", DeterministicRandom.Shared).Select(f => f.Describe()));
-        Assert.True(probeOut.Contains("worn_place=worn:0:light:0|worn_conds=uw-rules:lit|pack_conds=|verbs=douse", StringComparison.Ordinal), probeOut);
+        Assert.True(probeOut.Contains($"worn_place=worn:{runner.State.Party[0].Id}:light:0|worn_conds=uw-rules:lit|pack_conds=|verbs=douse", StringComparison.Ordinal), probeOut);
 
         // Removing the condition via exact EntityPlace clears only the equipped copy.
         runner.Execute("extinguish-worn-torch", DeterministicRandom.Shared);
         string afterExtOut = string.Join("\n", runner.Execute("probe-torches", DeterministicRandom.Shared).Select(f => f.Describe()));
-        Assert.True(afterExtOut.Contains("worn_place=worn:0:light:0|worn_conds=|pack_conds=|verbs=", StringComparison.Ordinal), afterExtOut);
+        Assert.True(afterExtOut.Contains($"worn_place=worn:{runner.State.Party[0].Id}:light:0|worn_conds=|pack_conds=|verbs=", StringComparison.Ordinal), afterExtOut);
 
         // Stale / nonexistent exact EntityPlace MUST refuse and NEVER fall back to mutating another copy.
         string staleOut = string.Join("\n", runner.Execute("ignite-stale-place", DeterministicRandom.Shared).Select(f => f.Describe()));
-        Assert.Contains("could not resolve target 'worn:0:light:9'", staleOut, StringComparison.Ordinal);
+        Assert.Contains($"could not resolve target 'worn:{runner.State.Party[0].Id}:light:9'", staleOut, StringComparison.Ordinal);
 
         // Existing text-token targeting ("crate", "tile:4,3") still works.
         runner.Execute("ignite-by-text-token", DeterministicRandom.Shared);
@@ -614,7 +614,7 @@ public sealed class AreaAwareStimulusAndPlaceTests
               op({ op: "deliver_stimulus", stimulus: "cont-rules:fire", target: "floor:cont-camp:arena@12,7:0", amount: 2 });
             });
             command("fatal-party", () => {
-              op({ op: "deliver_stimulus", stimulus: "cont-rules:fire", target: "party:0", amount: 10 });
+              op({ op: "deliver_stimulus", stimulus: "cont-rules:fire", target: `character:${party()[0]!.id}`, amount: 10 });
             });
             """);
 
@@ -656,7 +656,7 @@ public sealed class AreaAwareStimulusAndPlaceTests
         // Fatal party hit triggers respawn to safe_room (18, 19, 0), yet stimulus.delivered MUST report pre-respawn area & pose (arena @ 3.25, 4.5, 0.5).
         string fatalOut = string.Join("\n", runner.Execute("fatal-party", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Equal("cont-camp:safe_room", runner.State.Area.QualifiedId);
-        Assert.True(fatalOut.Contains("stim=party:0|area=cont-camp:arena|pos=3.25,4.5,0.5", StringComparison.Ordinal), fatalOut);
+        Assert.True(fatalOut.Contains($"stim=character:{runner.State.Party[0].Id}|area=cont-camp:arena|pos=3.25,4.5,0.5", StringComparison.Ordinal), fatalOut);
     }
 
     [Fact]
@@ -1183,7 +1183,7 @@ public sealed class AreaAwareStimulusAndPlaceTests
             });
 
             command("ignite-stale-place", () => {
-              op({ op: "deliver_stimulus", stimulus: "uw-rules:fire", target: "worn:0:light:9", amount: 1 });
+              op({ op: "deliver_stimulus", stimulus: "uw-rules:fire", target: `worn:${party()[0]!.id}:light:9`, amount: 1 });
             });
 
             command("ignite-by-text-token", () => {

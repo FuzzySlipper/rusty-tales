@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
+using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Sdk;
@@ -11,16 +12,17 @@ namespace RustyTales.Core.Domains;
 /// <summary>Writes each character once and stores party memberships by character ID.</summary>
 public sealed class PartySection : StateSection<CampaignParty>
 {
-    private static readonly string[] Fields = ["characters", "members", "absent_npcs", "roster", "stranded", "selected", "next_character_number", "used_character_ids"];
+    private static readonly string[] Fields = ["party_id", "characters", "members", "absent_npcs", "roster", "stranded", "selected", "next_character_number", "used_character_ids"];
 
     public override string Id => "party";
 
-    public override int Version => 3;
+    public override int Version => 4;
 
     public override CampaignParty Create() => new();
 
     public override void Write(Utf8JsonWriter writer, CampaignParty state)
     {
+        writer.WriteString("party_id", state.Id);
         writer.WriteNumber("next_character_number", state.Ids.NextNumber);
         writer.WriteStartArray("used_character_ids");
         foreach (string id in state.Ids.Named.Order(StringComparer.Ordinal))
@@ -83,6 +85,15 @@ public sealed class PartySection : StateSection<CampaignParty>
         }
 
         ReadIds(json, party, context);
+        if (!json.TryGetProperty("party_id", out JsonElement partyId) || partyId.ValueKind != JsonValueKind.String
+            || !EntityPlace.TryParse($"stash:{partyId.GetString()}:0", out _))
+        {
+            context.Error("$.party_id", "Expected a party ID that can address its stash.");
+        }
+        else
+        {
+            party.Id = partyId.GetString()!;
+        }
         RuleSet rules = CampaignContext.RulesOf(context.Definitions);
         if (!json.TryGetProperty("characters", out JsonElement characters) || characters.ValueKind != JsonValueKind.Array)
         {
