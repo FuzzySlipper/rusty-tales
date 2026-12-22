@@ -70,6 +70,7 @@ public sealed class ClaimsTests
         command("person", (words) => { op({ op: "create_character", definition: "far:porter", key: words[1]!, position: words[2] ? { area: words[2] as Ids["area"], at: [Number(words[3] ?? 1), 0] } : null }); });
         command("on", (words) => { op({ op: "apply", creature: words[1]!, do: JSON.parse(rest(words, 2)) as InlineOp }); });
         command("gate-of", (words) => { say(items_in(words[1]!).filter((copy) => copy.local_id === "gate").map((copy) => `${copy.state.serial}`).join(" ")); });
+        command("place-of", (words) => { say(items_in(`character:${words[1]!}`).find((copy) => copy.local_id === "gate")!.place); });
         command("area-of", (words) => { say(String(character(words[1]!).position?.area)); });
         command("where", (words) => { say(String(character(words[1]!).position?.x)); });
         command("kindle", (words) => { const torch = items_in(words[1]!).find((copy) => copy.local_id === "torch")!; op({ op: "apply_systemic_condition", condition: "far:lit", target: torch.place, duration_ms: Number(words[2]) * 60000 }); });
@@ -371,6 +372,35 @@ public sealed class ClaimsTests
 
         // The delivery and its reply: a wake that was put off isn't one.
         Assert.Equal(before + 2, play.Groups.Find("far:directors", "north")!.Wakes);
+    }
+
+    /// <summary>Of two groups that hand someone over with the same thing at one moment, the first by ID has it, whoever else wakes then.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("abbey")]
+    [InlineData("oak")]
+    [InlineData("west")]
+    public void Who_gets_contested_cargo_does_not_depend_on_who_else_wakes(string bystander)
+    {
+        foreach (int work in new[] { int.MaxValue, 1 })
+        {
+            using Play play = new();
+            const string Ann = "far.porter.ann", Bob = "far.porter.bob", Cat = "far.porter.cat";
+            play.Do("found north", "found south", "person ann far:mill", "person bob far:mill 2", "person cat far:mill 3", Serial(Cat));
+            play.Do($"order north [{Claim(Ann)}]", $"order south [{Claim(Bob)}]", "wait 1ms");
+            string cargo = $", \"cargo\": [\"{play.Say($"place-of {Cat}")}\"]";
+            play.Do($"deliver north 60 [{HandOver(Ann, cargo)}]", $"deliver south 60 [{HandOver(Bob, cargo)}]");
+            if (bystander != "")
+            {
+                play.Do($"found {bystander}", $"later {bystander} 60 []");
+            }
+
+            play.WaitHour(work);
+            Assert.Equal(("G-7", ""), (play.Say($"gate-of character:{Ann}"), play.Say($"gate-of character:{Bob}")));
+            Assert.Equal("60 ok", play.Log("north")[^1]);
+            Assert.Contains("no item is at", play.Log("south")[^1], StringComparison.Ordinal);
+            Assert.Equal("far:directors south run", play.Say($"director {Bob}"));
+        }
     }
 
     /// <summary>A hand-over inside an action can't wait for the others, so it is refused, and says what to ask for instead.</summary>

@@ -286,7 +286,8 @@ public static class Groups
             return;
         }
 
-        if (mayPutOff && wake.WaitsForOthers && all.All.Any(other => other != group && !other.PutOff && IsDue(all, other)))
+        // Also after those already put off, or the last to ask would go before them.
+        if (mayPutOff && wake.WaitsForOthers && all.All.Any(other => other != group && IsDue(all, other)))
         {
             group.PutOff = true;
             return;
