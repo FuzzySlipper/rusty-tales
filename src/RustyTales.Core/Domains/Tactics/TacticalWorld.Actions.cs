@@ -107,10 +107,16 @@ internal sealed partial class TacticalWorld
             .Where(actor => actor.Member is not null)
             .OrderBy(actor => Campaign.Party.IndexOf(actor.Member!))
             .ToList();
-        Actor? found = int.TryParse(word, out int number)
-            ? (number >= 1 && number <= members.Count ? members[number - 1] : null)
-            : members.FirstOrDefault(actor => actor.Name.Equals(word, StringComparison.OrdinalIgnoreCase))
-                ?? actors.FirstOrDefault(actor => actor.Member is null && actor.Id.Equals(word, StringComparison.OrdinalIgnoreCase));
+        Character[] partyMembers = members.Select(actor => actor.Member!).ToArray();
+        bool matched = CharacterSelector.TryPartyMember(partyMembers, word, aliases: true, out int number, out bool ambiguous);
+        if (ambiguous)
+        {
+            return (null, $"more than one character is called '{word}'; use a character ID or party number.");
+        }
+
+        Actor? found = matched
+            ? members[number - 1]
+            : actors.FirstOrDefault(actor => actor.Member is null && actor.Id.Equals(word, StringComparison.OrdinalIgnoreCase));
         if (found is null)
         {
             return (null, $"there is no one here called '{word}'.");

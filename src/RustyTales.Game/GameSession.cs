@@ -888,7 +888,7 @@ internal sealed class GameSession(ModuleLibrary library)
     private bool Control(IEngineContext engine, int index, CombatControlMode mode, out string? liveActorId)
     {
         liveActorId = null;
-        if (Runner?.State.Party is not List<Character> party || index < 0 || index >= party.Count)
+        if (Runner?.State.Party is not IReadOnlyList<Character> party || index < 0 || index >= party.Count)
         {
             return false;
         }
@@ -1895,7 +1895,7 @@ internal sealed class GameSession(ModuleLibrary library)
     public void SaveMemberToStable(IEngineContext engine, int member)
     {
         Notes.Clear();
-        List<Character>? active = ActivePartyList();
+        IReadOnlyList<Character>? active = ActivePartyList();
         if (Set is null || active is null || member < 0 || member >= active.Count)
         {
             Notes.Add("Choose an active party member to save to the character stable.");
@@ -1909,7 +1909,7 @@ internal sealed class GameSession(ModuleLibrary library)
     public void ExportPartyToStable(IEngineContext engine)
     {
         Notes.Clear();
-        List<Character>? active = ActivePartyList();
+        IReadOnlyList<Character>? active = ActivePartyList();
         if (Set is null || active is null || active.Count == 0)
         {
             Notes.Add("There are no active party members to export.");
@@ -1944,7 +1944,7 @@ internal sealed class GameSession(ModuleLibrary library)
         Notes.Add("Removed character from the stable.");
     }
 
-    private List<Character>? ActivePartyList() => Screen switch
+    private IReadOnlyList<Character>? ActivePartyList() => Screen switch
     {
         Screen.Party => Party,
         Screen.Play or Screen.Combat => Runner?.State.Party,
@@ -2099,7 +2099,7 @@ internal sealed class GameSession(ModuleLibrary library)
     public void SetSpells(int member, IReadOnlyList<string> spells)
     {
         Notes.Clear();
-        List<Character>? party = Screen switch
+        IReadOnlyList<Character>? party = Screen switch
         {
             Screen.Party => Party,
             Screen.Play => Runner!.State.Party,
@@ -2132,7 +2132,7 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         Notes.Clear();
-        List<Character>? party = Screen switch
+        IReadOnlyList<Character>? party = Screen switch
         {
             Screen.Party => Party,
             Screen.Play => Runner!.State.Party,

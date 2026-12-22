@@ -1464,6 +1464,13 @@ sources.
 Saves are temporary development data until Tales has players: a format change
 raises the section's version, old saves are refused, and nothing migrates them.
 
+The `party` section writes each campaign character once in `characters`.
+Its party, reserve and absent lists contain character IDs; stranded entries
+pair an ID with a location, and the selected member is also an ID. The saved
+counter and set of used written IDs keep a removed character's ID from being
+given to someone else. Character-scoped maps and bitsets address this
+collection by ID, including characters outside the active party.
+
 A creature's durable combat state (its tracks, conditions with their bound
 values, timers in combat rounds, exploration steps, campaign days and clock
 milliseconds, casts left and, for a monster, defeat) has one saved form, written with each

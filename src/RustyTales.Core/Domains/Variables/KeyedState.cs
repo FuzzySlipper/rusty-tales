@@ -27,7 +27,7 @@ public static class KeyedState
     public const string ScopeDocumentation =
         "Scope: \"campaign\", \"area\", \"area:<area_id>\", \"faction:<faction_id>\", \"character\", \"character:<character_id>\", or \"auto\"/\"\" (resolves character -> current area -> campaign).";
 
-    /// <summary>Finds a character across active party, roster, absent NPCs, and stranded members by stable ID, name, or 1-based party index.</summary>
+    /// <summary>Finds a character by permanent ID, including one outside the party.</summary>
     public static Character? FindCharacter(CampaignState state, string selector)
     {
         if (string.IsNullOrWhiteSpace(selector))
@@ -35,46 +35,7 @@ public static class KeyedState
             return state.Party.FirstOrDefault();
         }
 
-        string trimmed = selector.Trim();
-        IEnumerable<Character> all = state.Party
-            .Concat(state.Roster)
-            .Concat(state.AbsentNpcs)
-            .Concat(state.Stranded.Select(s => s.Character));
-
-        // 1. Exact stable ID match (case-sensitive, then case-insensitive).
-        foreach (Character c in all)
-        {
-            if (string.Equals(c.EffectiveId, trimmed, StringComparison.Ordinal))
-            {
-                return c;
-            }
-        }
-
-        foreach (Character c in all)
-        {
-            if (string.Equals(c.EffectiveId, trimmed, StringComparison.OrdinalIgnoreCase))
-            {
-                return c;
-            }
-        }
-
-        // 2. 1-based active party index fallback.
-        if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out int oneBased)
-            && oneBased >= 1 && oneBased <= state.Party.Count)
-        {
-            return state.Party[oneBased - 1];
-        }
-
-        // 3. Name fallback.
-        foreach (Character c in all)
-        {
-            if (string.Equals(c.Name, trimmed, StringComparison.OrdinalIgnoreCase))
-            {
-                return c;
-            }
-        }
-
-        return null;
+        return state.Characters.AllCharacters.Find(selector.Trim());
     }
 
     /// <summary>Formats a numeric key canonically (stripping trailing decimal zeros so 12 and 12.0 both become "12").</summary>

@@ -110,7 +110,7 @@ public sealed class NpcTests
         savedParty["absent_npcs"]!.AsArray().Add(savedParty["members"]![1]!.DeepClone());
         List<ModuleDiagnostic> problems = [];
         Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(saved.ToJsonString()), "bad-save", set, problems));
-        Assert.Contains(problems, problem => problem.JsonPath == "$.sections.party.state.absent_npcs" && problem.Message.Contains("more than once", StringComparison.Ordinal));
+        Assert.Contains(problems, problem => problem.JsonPath == "$.sections.party.state.absent_npcs[0]" && problem.Message.Contains("more than one membership", StringComparison.Ordinal));
     }
 
     [Fact]

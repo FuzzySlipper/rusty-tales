@@ -231,7 +231,32 @@ public sealed partial class CampaignRunner
                 "$.party"));
         }
 
-        state.Party.AddRange(party);
+        void AddStartingCharacter(Character character, CharacterList destination)
+        {
+            // A character file is reusable input; its identity belongs to this campaign.
+            if (character.Npc is Definition npc)
+            {
+                if (!state.Characters.Ids.Resident(character, npc))
+                {
+                    throw new RuleFailure(new ModuleDiagnostic(
+                        "play.character-id",
+                        $"The resident {npc.QualifiedId} appears more than once in the starting party and roster.",
+                        campaign.Module, campaign.File));
+                }
+            }
+            else
+            {
+                state.Characters.Ids.Player(character);
+            }
+
+            destination.Add(character);
+        }
+
+        foreach (Character member in party)
+        {
+            AddStartingCharacter(member, state.Party);
+        }
+
         Domains.Tactics.PartyFormation.Settle(rules, state);
         foreach (Character character in state.Party)
         {
@@ -268,7 +293,7 @@ public sealed partial class CampaignRunner
             {
                 reserve.Perception = null;
                 reserve.ForfeitsExperience = reserve.UsesFormerClasses;
-                state.Roster.Add(reserve);
+                AddStartingCharacter(reserve, state.Roster);
             }
         }
 
@@ -285,27 +310,7 @@ public sealed partial class CampaignRunner
 
                 Character reserve = rules.Npcs[npc].Copy();
                 reserve.Perception = null;
-                state.Roster.Add(reserve);
-            }
-        }
-
-        // Imported characters receive new campaign identities. Authored NPCs
-        // claim their written identity, independently of their embedded file ID.
-        foreach (Character character in state.Party.Concat(state.Roster))
-        {
-            if (character.Npc is Definition npc)
-            {
-                if (!state.Characters.Ids.Resident(character, npc))
-                {
-                    throw new RuleFailure(new ModuleDiagnostic(
-                        "play.character-id",
-                        $"The resident {npc.QualifiedId} appears more than once in the starting party and roster.",
-                        campaign.Module, campaign.File));
-                }
-            }
-            else
-            {
-                state.Characters.Ids.Player(character);
+                AddStartingCharacter(reserve, state.Roster);
             }
         }
 

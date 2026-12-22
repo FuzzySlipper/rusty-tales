@@ -118,7 +118,9 @@ public sealed class AdvancementHooksAndCurvesTests
 
         // Verify deterministic firing order recorded in script state:
         string logText = string.Join("\n", runner.Execute("show-log", DeterministicRandom.Shared).Select(f => f.Describe()));
-        Assert.Contains("log=aria:2,aria:3,aria:4,aria:5,aria:6,borin:2,borin:3,borin:4,borin:5,borin:6", logText, StringComparison.Ordinal);
+        string expectedLevels = string.Join(',', Enumerable.Range(2, 5).Select(level => $"{aria.Id}:{level}")
+            .Concat(Enumerable.Range(2, 5).Select(level => $"{borin.Id}:{level}")));
+        Assert.Contains($"log={expectedLevels}", logText, StringComparison.Ordinal);
 
         // 4) Verify save/load preserves a level-6 character above the 3-entry finite class table!
         string savedJson = SaveFile.ToJson(runner.State, set);
@@ -207,7 +209,7 @@ public sealed class AdvancementHooksAndCurvesTests
 
         IReadOnlyList<PlayFact> promoted = runner.Execute("promote 1 mage", DeterministicRandom.Shared);
         Assert.DoesNotContain(promoted, fact => fact is RefusedFact);
-        Assert.Contains(promoted, fact => fact.Describe().Contains("changed aria promotion=true", StringComparison.Ordinal));
+        Assert.Contains(promoted, fact => fact.Describe().Contains($"changed {aria.Id} promotion=true", StringComparison.Ordinal));
         Assert.Contains(promoted, fact => fact is ClassPromotedFact { ToClassName: "Mage", Unequipped: [{ Id: "plate_armor" }] });
         Assert.Equal("mage", aria.Class!.Id);
         Assert.Equal(1m, aria.Maps["adv"]["prior_level"]);
@@ -472,7 +474,7 @@ public sealed class AdvancementHooksAndCurvesTests
         Assert.DoesNotContain(targetedFacts, f => f is RefusedFact);
         Assert.Equal(4, runner.State.Party[1].Level);
         string logAfterTargeted = string.Join("\n", runner.Execute("show-log", DeterministicRandom.Shared).Select(f => f.Describe()));
-        Assert.Contains("borin:2:F,borin:3:F,borin:4:F", logAfterTargeted, StringComparison.Ordinal);
+        Assert.Contains($"{runner.State.Party[1].Id}:2:F,{runner.State.Party[1].Id}:3:F,{runner.State.Party[1].Id}:4:F", logAfterTargeted, StringComparison.Ordinal);
 
         // R12002-2 & R12002-5: Equip heavy_charm (equip_when self.str >= 15) on Aria (str 17 after levelling to 6),
         // teach a spell via learn_spell, change_class -> mage (class_changed caps str to 14):
@@ -544,7 +546,8 @@ public sealed class AdvancementHooksAndCurvesTests
         Assert.Equal(3, runner.State.Party[2].Level);
         Assert.Equal(14m, runner.State.Party[2].Attributes["str"]);
         Assert.Contains(runner.State.Party[2].Features, f => f.Id == "quick_step");
-        Assert.Equal(2m, KeyedState.GetMapValue(rules, runner.State, "character:cinder", "adv", "rank"));
+        string cinderScope = $"character:{runner.State.Party[2].Id}";
+        Assert.Equal(2m, KeyedState.GetMapValue(rules, runner.State, cinderScope, "adv", "rank"));
         string conditionalSave = SaveFile.ToJson(runner.State, set);
         List<ModuleDiagnostic> conditionalProblems = [];
         CampaignState? conditionalReloaded = SaveFile.Read(Encoding.UTF8.GetBytes(conditionalSave), "r9102-cond.json", set, conditionalProblems);
@@ -558,19 +561,19 @@ public sealed class AdvancementHooksAndCurvesTests
         runner.State.Party[2].Attributes["str"] = 12m;
         runner.State.Party[2].Experience = 250m;
         runner.State.Party[2].Maps.Clear();
-        decimal rankBefore = KeyedState.GetMapValue(rules, runner.State, "character:cinder", "adv", "rank");
+        decimal rankBefore = KeyedState.GetMapValue(rules, runner.State, cinderScope, "adv", "rank");
         IReadOnlyList<PlayFact> missingChoice = runner.Execute("advance-cinder", DeterministicRandom.Shared);
         Assert.Contains(missingChoice, f => f is LevelFact);
         Assert.Contains(missingChoice, f => f.Kind is "script_refused" or "refused");
         Assert.Equal(2, runner.State.Party[2].Level);
         Assert.Equal(13m, runner.State.Party[2].Attributes["str"]);
-        Assert.Equal(rankBefore + 1m, KeyedState.GetMapValue(rules, runner.State, "character:cinder", "adv", "rank"));
+        Assert.Equal(rankBefore + 1m, KeyedState.GetMapValue(rules, runner.State, cinderScope, "adv", "rank"));
 
         IReadOnlyList<PlayFact> withChoice = runner.Execute("level 3 --feature adv-rules:quick_step", DeterministicRandom.Shared);
         Assert.DoesNotContain(withChoice, f => f is RefusedFact);
         Assert.Equal(3, runner.State.Party[2].Level);
         Assert.Equal(14m, runner.State.Party[2].Attributes["str"]);
-        Assert.Equal(rankBefore + 2m, KeyedState.GetMapValue(rules, runner.State, "character:cinder", "adv", "rank"));
+        Assert.Equal(rankBefore + 2m, KeyedState.GetMapValue(rules, runner.State, cinderScope, "adv", "rank"));
 
         // R12002-4: Importing a level-6 character into same ruleset with AllowHigherLevel=true preserves all 6 levels!
         // Restore Borin to warrior for the level-6 curve test:
@@ -1548,15 +1551,15 @@ public sealed class AdvancementHooksAndCurvesTests
         });
 
         command("reclass-default", () => {
-          op({ op: "change_class", member: "default_hero", class: "uanc-rules:mage" });
+          op({ op: "change_class", member: "uanc-camp.default_hero", class: "uanc-rules:mage" });
         });
 
         command("reclass-w7-default-fail", () => {
-          op({ op: "change_class", member: "w7_hero", class: "uanc-rules:mage" });
+          op({ op: "change_class", member: "uanc-camp.w7_hero", class: "uanc-rules:mage" });
         });
 
         command("reclass-w7-clean", () => {
-          op({ op: "change_class", member: "w7_hero", class: "uanc-rules:mage", unequip_all_non_cursed: true });
+          op({ op: "change_class", member: "uanc-camp.w7_hero", class: "uanc-rules:mage", unequip_all_non_cursed: true });
         });
 
         command("show-unequipped", (_args, s) => {
@@ -1827,7 +1830,7 @@ public sealed class AdvancementHooksAndCurvesTests
           set("runs", s.runs + 1);
           op({ op: "map_add", scope: `character:${e.character_id}`, map: "adv", key: "counter", amount: 1 });
           op({ op: "apply", creature: e.character_id, do: { op: "alter_stat", stat: "vit", amount: "2" } });
-          if (e.character_id === "refill_hero") {
+          if (e.character_id === "r9169-hook-camp.refill_hero") {
             op({ op: "apply", creature: e.character_id, do: { op: "heal", track: "r9169-rules:hp", amount: "self.max_hp" } });
           } else {
             op({ op: "apply", creature: e.character_id, do: { op: "heal", track: "r9169-rules:hp", amount: "2" } });

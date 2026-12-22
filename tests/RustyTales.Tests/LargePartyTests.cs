@@ -275,10 +275,14 @@ public sealed class LargePartyTests
 
         using (JsonDocument save = JsonDocument.Parse(File.ReadAllText(Path.Combine(scratch.Root, "party.json"))))
         {
-            JsonElement party = save.RootElement.GetProperty("sections").GetProperty("party").GetProperty("state").GetProperty("members");
-            Assert.Equal(12, party.GetArrayLength());
-            Assert.Equal("Member 01", party[0].GetProperty("name").GetString());
-            Assert.Equal("Member 12", party[11].GetProperty("name").GetString());
+            JsonElement party = save.RootElement.GetProperty("sections").GetProperty("party").GetProperty("state");
+            JsonElement members = party.GetProperty("members");
+            Dictionary<string, JsonElement> characters = party.GetProperty("characters").EnumerateArray()
+                .ToDictionary(character => character.GetProperty("id").GetString()!);
+            Assert.Equal(12, members.GetArrayLength());
+            Assert.Equal(12, characters.Count);
+            Assert.Equal("Member 01", characters[members[0].GetString()!].GetProperty("name").GetString());
+            Assert.Equal("Member 12", characters[members[11].GetString()!].GetProperty("name").GetString());
         }
 
         (code, output) = RunLargeParty(scratch, ["play", "--campaign", Fixture, "--modules", ModuleLibrary,

@@ -289,6 +289,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Kernel/Random/TalesRandom.cs` and `DiceRoller.cs` | Pure-.NET deterministic RNG (`ITalesRandom`, `DeterministicRandom.Shared`) and dice roller with roll records; scoped streams for continuous commands and keyed draws for persisted live battles |
 | `src/RustyTales.Core/Characters/Character.cs` | A character's state, including the persisted term-career ledger, authored perception scope/mode and absolute campaign-day condition expiries, and the creature view expressions read |
 | `src/RustyTales.Core/Characters/CharacterIds.cs` | Campaign-local character ID allocation: one saved counter for numbered characters and a saved set of used written IDs, including removed residents |
+| `src/RustyTales.Core/Characters/CharacterCollection.cs` and `CharacterSelector.cs` | The campaign's ID-keyed character collection and ordered membership lists, stranded locations referring to those characters, and shared ID/number/unambiguous-name resolution for player commands |
 | `src/RustyTales.Core/Characters/CharacterRules.cs` and `LifepathRules.cs` | Creating characters (attributes, race, class checks, level-1 hit points, declared currency balances, staged profession/personal skill choices, starting equipment and data-driven term careers), giving them a portrait asset, applying milestones and skill improvements, and gaining levels in one class or several, from character-creation, lifepath, advancement, race and class data; lifepath throws use the caller's Engine-backed dice and apply table choices to the existing attributes, stat bonuses, balances and equipment |
 | `src/RustyTales.Core/Characters/CharacterFile.cs` | The character JSON file, including staged skill-choice progress, lifepath age, choices, rolls and results, saved condition timers (through `DurableCombatantState`) and refusing one made under a different module set |
 | `src/RustyTales.Core/Characters/CharacterImport.cs`, `CharacterRoster.cs` and `CharacterStableStore.cs` | Best-effort fail-open ruleset-bound character importer (honouring campaign `import` level policy and logging every item, spell, stat, feature and portrait adjustment), portable JSON codec for the player's persistent character stable, and `IStateStore`-backed stable persistence |
@@ -776,9 +777,9 @@ The party and its characters are `PartyDomain` in `Domains/Party/`.
 `view <member>` commands; `Advancement` runs the `experience`, `milestone` and
 `improve` event kinds, a fight's experience award, and the `level`,
 `milestone`, `improve` and `former` member commands. The domain saves the
-`party` section (version 2: `members` in marching order, `absent_npcs`,
-`roster`, `stranded`, `selected`, the next character number and used written
-IDs), whose characters `CharacterFile` reads
+`party` section (version 3: one `characters` collection, ID lists for `members`,
+`absent_npcs` and `roster`, stranded locations and selected character by ID,
+the next character number and used written IDs), whose characters `CharacterFile` reads
 and writes; `SaveFile` checks the party's size and the waiting fight against
 it once the sections load. The formation keeps its own state in its own
 section, and the party's places on a turn fight's board come from it. Without the domain a campaign starts with

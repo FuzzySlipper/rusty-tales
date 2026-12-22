@@ -188,14 +188,17 @@ public sealed class SessionRecorderTests
         JsonElement replayState = saveDoc.RootElement;
         Assert.Equal(finalSteps, replayState.GetProperty("sections").GetProperty("clock").GetProperty("state").GetProperty("steps").GetInt64());
 
-        List<decimal> replayXp = replayState.GetProperty("sections").GetProperty("party").GetProperty("state").GetProperty("members")
-            .EnumerateArray()
+        JsonElement partyState = replayState.GetProperty("sections").GetProperty("party").GetProperty("state");
+        Dictionary<string, JsonElement> characters = partyState.GetProperty("characters").EnumerateArray()
+            .ToDictionary(character => character.GetProperty("id").GetString()!);
+        List<JsonElement> members = partyState.GetProperty("members").EnumerateArray()
+            .Select(id => characters[id.GetString()!]).ToList();
+        List<decimal> replayXp = members
             .Select(member => member.GetProperty("experience").GetDecimal())
             .ToList();
         Assert.Equal(liveXp, replayXp);
 
-        List<decimal?> replayHp = replayState.GetProperty("sections").GetProperty("party").GetProperty("state").GetProperty("members")
-            .EnumerateArray()
+        List<decimal?> replayHp = members
             .Select(member => member.GetProperty("tracks").TryGetProperty("hp", out JsonElement hpEl)
                 ? (decimal?)hpEl.GetProperty("current").GetDecimal()
                 : null)

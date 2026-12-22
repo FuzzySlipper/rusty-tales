@@ -442,7 +442,7 @@ public sealed class VariableSpellPowerAndPoolsTests
           op({ op: "set_pool", member: "lyra", pool: "fire", delta_max: 10 });
           op({ op: "set_pool", member: "lyra", pool: "water", max: 20, current: 20 });
           op({ op: "restore_pools", member: "lyra", pool: "fire" });
-          op({ op: "map_set", scope: "character:lyra", map: "pending_picks", key: "fire", value: 2 });
+          op({ op: "map_set", scope: `character:${party()[0]!.id}`, map: "pending_picks", key: "fire", value: 2 });
           op({ op: "learn_spell", member: "lyra", spell: "mag-rules:flame_bolt", bypass_checks: true });
           const p = pool_get("lyra", "fire");
           const all = pools_of("lyra");

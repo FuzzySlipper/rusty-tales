@@ -287,7 +287,7 @@ internal static class ConsoleCommands
         string verb = memorise ? "memorise" : "spells";
         IReadOnlyList<Character> party = session.Screen == Screen.Party
             ? session.Party
-            : session.Runner?.State.Party ?? [];
+            : (IReadOnlyList<Character>?)session.Runner?.State.Party ?? [];
         if (party.Count == 0 || session.Rules is not RuleSet rules)
         {
             error = $"Open a campaign with a party before using `{verb}`.";
@@ -359,7 +359,7 @@ internal static class ConsoleCommands
         {
             IReadOnlyList<Character> party = session.Screen == Screen.Party
                 ? session.Party
-                : session.Runner?.State.Party ?? [];
+                : (IReadOnlyList<Character>?)session.Runner?.State.Party ?? [];
             if (CampaignRunner.TryResolveMemberToken(party, words[2], out int member) && member >= 1 && member <= party.Count)
             {
                 payload = new JsonObject

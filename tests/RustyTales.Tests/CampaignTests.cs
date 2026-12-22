@@ -533,7 +533,10 @@ public sealed class CampaignTests
         List<Character> party = new[] { "ada.json", "brom.json" }.Select(file => CharacterFile.Read(Path.Combine(scratch.Root, file), set, problems)!).ToList();
         CampaignState state = CampaignRunner.NewState(set.Rules!, set.Rules!.OfType(DefinitionTypes.Campaign).Single(), party, 3);
         System.Text.Json.Nodes.JsonObject saved = System.Text.Json.Nodes.JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-        saved["sections"]!["party"]!["state"]!["members"]![0]!["pack"] = new System.Text.Json.Nodes.JsonArray("classic:lost_relic");
+        System.Text.Json.Nodes.JsonArray savedCharacters = saved["sections"]!["party"]!["state"]!["characters"]!.AsArray();
+        System.Text.Json.Nodes.JsonNode savedFirst = savedCharacters.Single(character => character!["id"]!.GetValue<string>() == state.Party[0].Id)!;
+        int savedIndex = savedCharacters.IndexOf(savedFirst);
+        savedFirst["pack"] = new System.Text.Json.Nodes.JsonArray("classic:lost_relic");
 
         List<ModuleDiagnostic> warnings = [];
         CampaignState? resumed = SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(saved.ToJsonString()), "game.json", set, problems, warnings);
@@ -541,7 +544,7 @@ public sealed class CampaignTests
         Assert.Empty(problems);
         Assert.NotNull(resumed);
         ModuleDiagnostic dropped = Assert.Single(warnings);
-        Assert.Equal(("save.dropped", "$.sections.party.state.members[0].pack[0]"), (dropped.Rule, dropped.JsonPath));
+        Assert.Equal(("save.dropped", $"$.sections.party.state.characters[{savedIndex}].pack[0]"), (dropped.Rule, dropped.JsonPath));
         Assert.Contains("lost_relic", dropped.Message, StringComparison.Ordinal);
     }
 

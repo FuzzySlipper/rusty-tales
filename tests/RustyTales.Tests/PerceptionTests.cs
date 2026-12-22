@@ -86,7 +86,10 @@ public sealed class PerceptionTests
             string save = SaveFile.ToJson(runner.State, set);
             using JsonDocument json = JsonDocument.Parse(save);
             Assert.Equal("tale:mirror", json.RootElement.GetProperty("sections").GetProperty("events").GetProperty("state").GetProperty("view_event").GetString());
-            Assert.Equal("entry-1", json.RootElement.GetProperty("sections").GetProperty("party").GetProperty("state").GetProperty("members")[0].GetProperty("perception").GetProperty("scope").GetString());
+            JsonElement savedParty = json.RootElement.GetProperty("sections").GetProperty("party").GetProperty("state");
+            string firstId = savedParty.GetProperty("members")[0].GetString()!;
+            JsonElement savedFirst = savedParty.GetProperty("characters").EnumerateArray().Single(character => character.GetProperty("id").GetString() == firstId);
+            Assert.Equal("entry-1", savedFirst.GetProperty("perception").GetProperty("scope").GetString());
             List<ModuleDiagnostic> problems = [];
             CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(save), "perception-save", set, problems)!;
             Assert.Empty(problems);

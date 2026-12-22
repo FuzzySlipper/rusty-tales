@@ -98,16 +98,16 @@ public sealed class CampaignState
     // Without the party domain the campaign has no characters; NewState refuses any.
     private readonly RustyTales.Core.Domains.CampaignParty _noParty = new();
 
-    public List<Character> Party => Characters.Members;
+    public CharacterList Party => Characters.Members;
 
     /// <summary>NPCs currently outside the party; the same character moves between these two lists.</summary>
-    public List<Character> AbsentNpcs => Characters.AbsentNpcs;
+    public CharacterList AbsentNpcs => Characters.AbsentNpcs;
 
     /// <summary>Reserve adventurers waiting at the campaign's town tavern, available to add or swap into the active party.</summary>
-    public List<Character> Roster => Characters.Roster;
+    public CharacterList Roster => Characters.Roster;
 
     /// <summary>Characters left stranded/fallen at dungeon coordinates after a non-fatal party wipe.</summary>
-    public List<StrandedCharacter> Stranded => Characters.Stranded;
+    public StrandedCharacters Stranded => Characters.Stranded;
 
     /// <summary>The party's shared pack; empty when the campaign gives each member their own (<see cref="Character.Pack"/>).</summary>
     public Pack Inventory => RustyTales.Core.Domains.PackDomain.Find(Domains)?.Pack ?? _noSharedPack;

@@ -370,7 +370,7 @@ internal sealed class PartyTable
         CampaignRunner? runner = ask.Session.Runner;
         if (CharacterVerbs.Contains(verb) || (verb == "identify" && (runner is null || RustyTales.Core.Domains.ShopDomain.StateOf(runner.State.Domains).Open is null)))
         {
-            IReadOnlyList<RustyTales.Core.Characters.Character> party = runner?.State.Party ?? [];
+            IReadOnlyList<RustyTales.Core.Characters.Character> party = (IReadOnlyList<RustyTales.Core.Characters.Character>?)runner?.State.Party ?? [];
             return words.Length > 1 && CampaignRunner.TryResolveMemberToken(party, words[1], out int number) && ask.Owns(number - 1)
                 ? null
                 : "That character isn't yours.";

@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using System.Diagnostics;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
@@ -13,6 +15,7 @@ using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace RustyTales.Tests;
 
@@ -21,8 +24,66 @@ namespace RustyTales.Tests;
 /// first-class integer-indexed bitsets, stable character IDs across reorder/area/save-load,
 /// documented auto resolution order, expressions, inline ops, TS ops/queries, and schema).
 /// </summary>
-public sealed class KeyedStateAndBitsetsTests
+public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
 {
+    [Fact]
+    public void SelectorUsesIdsBeforePartyNumbersAndRejectsAmbiguousNames()
+    {
+        Character first = new() { Id = "tale.guard.1", Name = "Guard", Modules = [], Race = null };
+        Character second = new() { Id = "tale.guard.2", Name = "Guard", Modules = [], Race = null };
+        List<Character> party = [second, first];
+
+        Assert.False(CharacterSelector.TryPartyMember(party, "Guard", aliases: true, out _, out bool ambiguous));
+        Assert.True(ambiguous);
+        Assert.True(CampaignRunner.TryResolveMemberToken(party, first.Id, out int selected));
+        Assert.Equal(2, selected);
+        first.Name = "Captain";
+        Assert.True(CampaignRunner.TryResolveMemberToken(party, first.Id, out selected));
+        Assert.Equal(2, selected);
+    }
+
+    [Fact]
+    public void TwoHundredCharacters_SaveOnceAndRoundTrip()
+    {
+        using TempModules scratch = new();
+        WriteKeyedStateFixture(scratch);
+        string campDir = Path.Combine(scratch.Root, "ks-camp");
+        using (StringWriter validation = new())
+        {
+            Assert.Equal(TalesCli.Ok, TalesCli.Run(["module", "validate", campDir, "--json"], validation, scratch.Root, TalesDomains.Default));
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        Definition scout = rules.Find(DefinitionTypes.Class, "ks-rules:scout", out _)!;
+        IReadOnlyList<ModuleStamp> stamps = [new ModuleStamp("ks-rules", new ModuleVersion(0, 1, 0))];
+        List<Character> people = [];
+        for (int index = 0; index < 200; index++)
+        {
+            Character character = new() { Name = $"Porter {index}", Modules = stamps, Race = null };
+            character.Levels.Add(new LevelTaken(scout, 15m, []));
+            character.Attributes["str"] = 12;
+            character.Tracks["hp"] = new TrackValue { Current = 15, Max = 15 };
+            people.Add(character);
+        }
+
+        CampaignState state = CampaignRunner.NewState(rules, campaign, people.Take(2), 7, people.Skip(2));
+        _ = SaveFile.ToJson(state, set); // Warm the serializer before measuring.
+        Stopwatch timer = Stopwatch.StartNew();
+        string saved = SaveFile.ToJson(state, set);
+        timer.Stop();
+        output.WriteLine($"200 characters: {Encoding.UTF8.GetByteCount(saved)} bytes, save {timer.Elapsed.TotalMilliseconds:F3} ms (warm, one run).");
+
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "two-hundred.json", set, problems);
+        Assert.Empty(problems);
+        Assert.NotNull(loaded);
+        Assert.Equal(200, loaded.Characters.AllCharacters.All.Count());
+        Assert.Equal(2, loaded.Party.Count);
+        Assert.Equal(198, loaded.Roster.Count);
+    }
+
     [Fact]
     public void KeyedMaps_Bitsets_StableCharacterIdentity_Persistence_Expressions_And_AutoResolution()
     {
@@ -90,9 +151,11 @@ public sealed class KeyedStateAndBitsetsTests
 
         // 3) Reorder party (swap member 1 and member 2) and transition to area `vault`:
         //    Character's keyed affinity map & bitset MUST stay attached to that exact character by stable ID!
+        runner.State.SelectedMember = 1;
         runner.Execute("reorder 2 1", DeterministicRandom.Shared);
         Assert.Equal(id1, runner.State.Party[0].EffectiveId);
         Assert.Equal(id0, runner.State.Party[1].EffectiveId);
+        Assert.Equal(2, runner.State.SelectedMember);
 
         runner.Execute("act go_vault", DeterministicRandom.Shared);
         Assert.Equal("ks-camp:vault", runner.State.Area.QualifiedId);
@@ -104,6 +167,14 @@ public sealed class KeyedStateAndBitsetsTests
 
         // 5) Save and reload -> EVERY character map, faction matrix, area bitset, campaign map/bitset, and stable character ID survives!
         string savedJson = SaveFile.ToJson(runner.State, set);
+        using (JsonDocument document = JsonDocument.Parse(savedJson))
+        {
+            JsonElement savedParty = document.RootElement.GetProperty("sections").GetProperty("party").GetProperty("state");
+            Assert.Equal(2, savedParty.GetProperty("characters").GetArrayLength());
+            Assert.Equal(id1, savedParty.GetProperty("members")[0].GetString());
+            Assert.Equal(id0, savedParty.GetProperty("members")[1].GetString());
+            Assert.Equal(id0, savedParty.GetProperty("selected").GetString());
+        }
         List<ModuleDiagnostic> problems = [];
         CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "ks-save.json", set, problems);
         Assert.NotNull(loaded);
@@ -112,6 +183,8 @@ public sealed class KeyedStateAndBitsetsTests
         CampaignRunner reloaded = new(rules, loaded!);
         Assert.Equal(id1, reloaded.State.Party[0].EffectiveId);
         Assert.Equal(id0, reloaded.State.Party[1].EffectiveId);
+        Assert.Same(reloaded.State.Party[1], reloaded.State.Characters.AllCharacters.Find(id0));
+        Assert.Equal(2, reloaded.State.SelectedMember);
         // Character 0 (now at party index 1!) kept its exact affinity map + inline map_add (+5 on key 12.0 -> 20) & map_remove (npc_smith removed)!
         Assert.Equal(20m, KeyedState.GetMapValue(rules, reloaded.State, $"character:{id0}", "npc_affinity", "12"));
         Assert.False(KeyedState.HasMapKey(rules, reloaded.State, $"character:{id0}", "npc_affinity", "npc_smith"));
@@ -317,7 +390,9 @@ public sealed class KeyedStateAndBitsetsTests
         List<ModuleDiagnostic> removedProblems = [];
         CampaignState removed = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "before-removal.json", set, removedProblems)!;
         Assert.Empty(removedProblems);
-        removed.Party.Remove(removed.Party.Single(character => character.Id == cloneId));
+        Character removedClone = removed.Party.Single(character => character.Id == cloneId);
+        removed.Party.Remove(removedClone);
+        Assert.True(removed.Characters.AllCharacters.Remove(removedClone));
         string afterRemoval = SaveFile.ToJson(removed, set);
         CampaignState removedReloaded = SaveFile.Read(Encoding.UTF8.GetBytes(afterRemoval), "after-removal.json", set, removedProblems)!;
         Assert.Empty(removedProblems);

@@ -891,7 +891,9 @@ public sealed class SharedWorldSimulationFollowUpTests
             Definition camp2 = rules2.OfType(DefinitionTypes.Campaign).Single();
             Character c1 = CampaignRunner.StartingParty(rules2, camp2)![0];
             Character c2 = CampaignRunner.StartingParty(rules2, camp2)![0];
-            c2.Id = "ally";
+            // A second person is player-created rather than a duplicate of the unique resident.
+            c2.Npc = null;
+            c2.Id = "";
             c2.Name = "Ally";
             CampaignRunner r = new(rules2, CampaignRunner.NewState(rules2, camp2, [c1, c2], seed: 3));
             r.Begin(DeterministicRandom.Shared);

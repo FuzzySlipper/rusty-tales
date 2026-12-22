@@ -1386,7 +1386,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
 
         IReadOnlyList<Character> party = _session.Screen == Screen.Party
             ? _session.Party
-            : _session.Runner?.State.Party ?? [];
+            : (IReadOnlyList<Character>?)_session.Runner?.State.Party ?? [];
         JsonArray ownedNames = new(seat.Characters
             .Where(idx => idx >= 0 && idx < party.Count)
             .Select(idx => (JsonNode)new JsonObject { ["index"] = idx + 1, ["name"] = party[idx].Name })
@@ -1578,7 +1578,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         error = null;
         IReadOnlyList<Character> party = _session.Screen == Screen.Party
             ? _session.Party
-            : _session.Runner?.State.Party ?? [];
+            : (IReadOnlyList<Character>?)_session.Runner?.State.Party ?? [];
         foreach (string token in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             if (!CampaignRunner.TryResolveMemberToken(party, token, out int member) || member < 1)
@@ -1598,7 +1598,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         PartyTable? table = _session.Table;
         IReadOnlyList<Character> party = _session.Screen == Screen.Party
             ? _session.Party
-            : _session.Runner?.State.Party ?? [];
+            : (IReadOnlyList<Character>?)_session.Runner?.State.Party ?? [];
         return new JsonObject
         {
             ["active"] = table is not null,
@@ -1612,7 +1612,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
 
     private JsonObject SeatJson(Seat seat, IReadOnlyList<Character>? party = null)
     {
-        party ??= _session.Screen == Screen.Party ? _session.Party : _session.Runner?.State.Party ?? [];
+        party ??= _session.Screen == Screen.Party ? _session.Party : (IReadOnlyList<Character>?)_session.Runner?.State.Party ?? [];
         return new JsonObject
         {
             ["member"] = seat.Member,

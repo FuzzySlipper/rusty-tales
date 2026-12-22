@@ -285,6 +285,9 @@ public sealed class TownServiceScriptOpsTests
         Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
         CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 19));
         runner.Begin(DeterministicRandom.Shared);
+        string adaId = runner.State.Party[0].Id;
+        string borinId = runner.State.Roster[0].Id;
+        string coraId = runner.State.Roster[1].Id;
 
         // 1) Gate refusals when tavern/vault/trainer are NOT open:
         Assert.Contains(runner.Execute("probe-add-closed", DeterministicRandom.Shared), f => f is ScriptRefusedFact);
@@ -294,16 +297,16 @@ public sealed class TownServiceScriptOpsTests
         // 2) Open tavern: roster_add (Borin), capacity refusal on Cora (max=2), roster_swap (Borin <-> Cora), roster_remove (Cora), leave:
         Assert.DoesNotContain(runner.Execute("open-tavern", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
         Assert.DoesNotContain(runner.Execute("add script borin", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
-        Assert.Equal(["ada", "borin"], runner.State.Party.Select(c => c.EffectiveId).ToArray());
+        Assert.Equal([adaId, borinId], runner.State.Party.Select(c => c.EffectiveId).ToArray());
 
         Assert.Contains(runner.Execute("add script cora", DeterministicRandom.Shared), f => f is ScriptRefusedFact);
         Assert.DoesNotContain(runner.Execute("swap script borin cora", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
-        Assert.Equal(["ada", "cora"], runner.State.Party.Select(c => c.EffectiveId).ToArray());
-        Assert.Equal(["borin"], runner.State.Roster.Select(c => c.EffectiveId).ToArray());
+        Assert.Equal([adaId, coraId], runner.State.Party.Select(c => c.EffectiveId).ToArray());
+        Assert.Equal([borinId], runner.State.Roster.Select(c => c.EffectiveId).ToArray());
 
         Assert.DoesNotContain(runner.Execute("remove script cora", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
-        Assert.Equal(["ada"], runner.State.Party.Select(c => c.EffectiveId).ToArray());
-        Assert.Equal(["borin", "cora"], runner.State.Roster.Select(c => c.EffectiveId).ToArray());
+        Assert.Equal([adaId], runner.State.Party.Select(c => c.EffectiveId).ToArray());
+        Assert.Equal([borinId, coraId], runner.State.Roster.Select(c => c.EffectiveId).ToArray());
         Assert.DoesNotContain(runner.Execute("leave", DeterministicRandom.Shared), f => f is RefusedFact);
 
         // 3) recover_stranded at current cell:
@@ -311,7 +314,7 @@ public sealed class TownServiceScriptOpsTests
         runner.State.Roster.RemoveAt(0);
         runner.State.Stranded.Add(new StrandedCharacter(strandedBorin, runner.State.Area, runner.State.X, runner.State.Y));
         Assert.DoesNotContain(runner.Execute("recover-first", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
-        Assert.Equal(["ada", "borin"], runner.State.Party.Select(c => c.EffectiveId).ToArray());
+        Assert.Equal([adaId, borinId], runner.State.Party.Select(c => c.EffectiveId).ToArray());
         Assert.Empty(runner.State.Stranded);
         Assert.Contains(runner.Execute("recover-all", DeterministicRandom.Shared), f => f is ScriptRefusedFact);
 
@@ -343,8 +346,8 @@ public sealed class TownServiceScriptOpsTests
         CampaignState? reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "townops-save.json", set, loadProblems);
         Assert.NotNull(reloaded);
         Assert.Empty(loadProblems);
-        Assert.Equal(["ada", "borin"], reloaded!.Party.Select(c => c.EffectiveId).ToArray());
-        Assert.Equal(["cora"], reloaded.Roster.Select(c => c.EffectiveId).ToArray());
+        Assert.Equal([adaId, borinId], reloaded!.Party.Select(c => c.EffectiveId).ToArray());
+        Assert.Equal([coraId], reloaded.Roster.Select(c => c.EffectiveId).ToArray());
         Assert.Equal("mage", reloaded.Party[0].Class?.Id);
         Assert.Equal(40m, VaultDomain.StateOf(reloaded.Domains).Balances["gold"]);
     }
@@ -556,8 +559,11 @@ public sealed class TownServiceScriptOpsTests
         CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 23));
         runner.Begin(DeterministicRandom.Shared);
 
-        // Party starts reordered: slot 1 = p2 (Borin), slot 2 = p1 (Ada); roster = [p3 (Cora)].
-        Assert.Equal(["p2", "p1"], runner.State.Party.Select(c => c.EffectiveId).ToArray());
+        // Capture the IDs in their current membership order.
+        string borinId = runner.State.Party[0].Id;
+        string adaId = runner.State.Party[1].Id;
+        string coraId = runner.State.Roster[0].Id;
+        Assert.Equal(["townops-edge-camp.p2", "townops-edge-camp.p1"], runner.State.Party.Select(c => c.EffectiveId).ToArray());
 
         // 1) R11992-1 + R11992-2 on reclass_character:
         //    Calling reclass with party()[0].id ("p2") must reclass slot-1 Borin (NOT slot-2 p1 Ada),
@@ -579,17 +585,17 @@ public sealed class TownServiceScriptOpsTests
         Assert.DoesNotContain(runner.Execute("open-tavern", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
 
         // Swap stable ID "p2" (slot 1) with "p3" -> party becomes ["p3", "p1"], roster becomes ["p2"] (NOT swapping slot-2 "p1"!).
-        Assert.DoesNotContain(runner.Execute("swap by-id p2 p3", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
-        Assert.Equal(["p3", "p1"], runner.State.Party.Select(c => c.EffectiveId).ToArray());
-        Assert.Equal(["p2"], runner.State.Roster.Select(c => c.EffectiveId).ToArray());
+        Assert.DoesNotContain(runner.Execute($"swap by-id {borinId} {coraId}", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
+        Assert.Equal([coraId, adaId], runner.State.Party.Select(c => c.EffectiveId).ToArray());
+        Assert.Equal([borinId], runner.State.Roster.Select(c => c.EffectiveId).ToArray());
 
         // Now "p2" is NOT in the active party; calling roster_remove("p2") MUST refuse rather than falling back to slot 2 ("p1")!
-        Assert.Contains(runner.Execute("remove by-id p2", DeterministicRandom.Shared), f => f is ScriptRefusedFact);
-        Assert.Equal(["p3", "p1"], runner.State.Party.Select(c => c.EffectiveId).ToArray());
+        Assert.Contains(runner.Execute($"remove by-id {borinId}", DeterministicRandom.Shared), f => f is ScriptRefusedFact);
+        Assert.Equal([coraId, adaId], runner.State.Party.Select(c => c.EffectiveId).ToArray());
 
         // Calling roster_remove("p1") (currently in slot 2!) removes "p1", leaving ["p3"].
-        Assert.DoesNotContain(runner.Execute("remove by-id p1", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
-        Assert.Equal(["p3"], runner.State.Party.Select(c => c.EffectiveId).ToArray());
-        Assert.Equal(["p2", "p1"], runner.State.Roster.Select(c => c.EffectiveId).ToArray());
+        Assert.DoesNotContain(runner.Execute($"remove by-id {adaId}", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
+        Assert.Equal([coraId], runner.State.Party.Select(c => c.EffectiveId).ToArray());
+        Assert.Equal([borinId, adaId], runner.State.Roster.Select(c => c.EffectiveId).ToArray());
     }
 }

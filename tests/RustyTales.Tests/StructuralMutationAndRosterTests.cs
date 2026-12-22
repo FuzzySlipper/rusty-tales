@@ -1078,8 +1078,9 @@ public sealed class StructuralMutationAndRosterTests
 
         Character scout = StartingMember(rules, campaign, "Pip");
         CampaignState state = CampaignRunner.NewState(rules, campaign, [scout], 5);
+        Character rescuer = state.Roster.Single(character => character.Name == "Bryn");
         state.Roster.Clear();
-        state.Roster.Add(StartingMember(rules, campaign, "Bryn"));
+        state.Roster.Add(rescuer);
         state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
         state.X = 0;
         state.Y = 0;
@@ -1152,8 +1153,9 @@ public sealed class StructuralMutationAndRosterTests
 
         Character scout = StartingMember(rules, campaign, "Pip");
         CampaignState state = CampaignRunner.NewState(rules, campaign, [scout], 5);
+        Character rescuer = state.Roster.Single(character => character.Name == "Bryn");
         state.Roster.Clear();
-        state.Roster.Add(StartingMember(rules, campaign, "Bryn"));
+        state.Roster.Add(rescuer);
         state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
         state.X = 0;
         state.Y = 0;
@@ -1225,8 +1227,9 @@ public sealed class StructuralMutationAndRosterTests
 
         Character scout = StartingMember(rules, campaign, "Pip");
         CampaignState state = CampaignRunner.NewState(rules, campaign, [scout], 5);
+        Character rescuer = state.Roster.Single(character => character.Name == "Bryn");
         state.Roster.Clear();
-        state.Roster.Add(StartingMember(rules, campaign, "Bryn"));
+        state.Roster.Add(rescuer);
         state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
         state.X = 0;
         state.Y = 0;
