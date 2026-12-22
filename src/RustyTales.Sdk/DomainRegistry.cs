@@ -22,6 +22,7 @@ public sealed class DomainRegistry
         ReadHooks = registrations.SelectMany(registration => registration.ReadHooks).ToList();
         SetChecks = registrations.SelectMany(registration => registration.SetChecks).ToList();
         Sections = registrations.SelectMany(registration => registration.Sections).ToList();
+        CharacterCapabilities = registrations.SelectMany(registration => registration.CharacterCapabilities).ToList();
         CommandEntries = registrations
             .SelectMany(registration => registration.Commands.Select(command => (registration.Domain.Id, command)))
             .ToList();
@@ -190,6 +191,9 @@ public sealed class DomainRegistry
 
     public IReadOnlyList<IStateSection> Sections { get; }
 
+    /// <summary>Character capability codecs supplied by domains, in registration order.</summary>
+    public IReadOnlyList<ICharacterCapability> CharacterCapabilities { get; }
+
     public IReadOnlyList<ICommand> Commands { get; }
 
     /// <summary>Every registered command paired with its owning domain ID, in registration order.</summary>
@@ -286,6 +290,15 @@ public sealed class DomainRegistry
         Unique(registrations, registration => registration.Types.Select(type => type.Name), "definition type");
         Unique(registrations, registration => registration.Kinds.Select(kind => $"{kind.OfType}/{kind.Shape.Name}"), "definition kind");
         Unique(registrations, registration => registration.Sections.Select(section => section.Id), "state section");
+        Unique(registrations, registration => registration.CharacterCapabilities.Select(capability => capability.Id), "character capability");
+        foreach (ICharacterCapability capability in registrations.SelectMany(registration => registration.CharacterCapabilities))
+        {
+            if (capability.Shape.Name != capability.Id)
+            {
+                // Schema and saved slots must describe the same capability.
+                throw new InvalidOperationException($"Character capability '{capability.Id}' has shape '{capability.Shape.Name}'; the shape must use the capability ID.");
+            }
+        }
         Unique(registrations, registration => registration.Slices.Select(slice => slice.Key), "projection slice");
         Unique(registrations, registration => registration.Sights.Select(sight => sight.Id), "sight");
         Unique(registrations, registration => registration.GeneratorSteps.Select(step => step.Shape.Name), "generator step");

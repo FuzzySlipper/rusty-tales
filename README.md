@@ -384,6 +384,7 @@ dotnet run --project src/RustyTales.Cli -- schema scene            # compact mul
 dotnet run --project src/RustyTales.Cli -- schema patch            # override fields on a required module's definitions
 dotnet run --project src/RustyTales.Cli -- schema events --json    # event kinds (shop, rest, temple, combat, check, ...)
 dotnet run --project src/RustyTales.Cli -- schema domains           # registered domains and what each adds
+dotnet run --project src/RustyTales.Cli -- schema character-capabilities --json # registered capability block shapes
 dotnet run --project src/RustyTales.Cli -- schema media --json     # image, sheet, sampling, audio & slot rules
 dotnet run --project src/RustyTales.Cli -- schema puppets --json   # puppet-studio workspace contract & export workflow
 dotnet run --project src/RustyTales.Cli -- schema live-combat      # suspended manual combat script commands
@@ -451,7 +452,7 @@ rusty build --project src/RustyTales.Game/RustyTales.Game.csproj
 
 | Path | Responsibility |
 | --- | --- |
-| `src/RustyTales.Sdk/` | The domain contracts (definitions, state sections, commands, facts, projections, clock, script surface, generator steps, spatial world) and the `DomainRegistry`, over the Kernel |
+| `src/RustyTales.Sdk/` | The domain contracts (definitions, state sections, character capability slots, commands, facts, projections, clock, script surface, generator steps, spatial world) and the `DomainRegistry`, over the Kernel |
 | `src/RustyTales.Kernel/` | Pure-.NET platform infrastructure with no RPG types and no Engine: module manifests, resolution, sources, containers, fetching and the `tales.json` workspace, the expression language, deterministic RNG (`DeterministicRandom`, `DiceRoller`), `IStateStore`, `Grids/` (`IGridTopology`, `GridSearch`), the generator canvas, random scopes and noises, definition shapes, and the `PlayFact` base |
 | `src/RustyTales.Core/` | The pure-.NET RPG over the Kernel: definitions and their checks, `patch`/`extends` composition, `scene` lowering, module set loading, rule evaluation, `AreaCombatProjector`, 2D `Tilemap`/`AutoTiler`, generators, the campaign character collection and stable, combat, campaigns, saves, authoring graph/review store, and genre starter kits, and the built-in domains (`Domains/`) |
 | `src/RustyTales.Inference/` | Zero-dependency, NativeAOT-clean opt-in local specialist inference client & managed loopback `llama-server` sidecar (`HelpersHost`, `LocalInferenceClient`, `LlamaServerSidecar`, `SpecialistRouter` for Sir/Osiris/Porter, SHA-256 `SidecarInstaller`; disabled by default, kept out of `Kernel`/`Core` and `.rpak` bundles) |

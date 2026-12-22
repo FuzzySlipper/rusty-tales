@@ -7,6 +7,7 @@ using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Characters;
 
@@ -39,6 +40,7 @@ public static class CharacterFile
     public static IReadOnlyList<Kernel.Definitions.Field> DataFields { get; } =
     [
         new("name", new RustyTales.Kernel.Definitions.TextKind(), true, "Character name."),
+        new("capabilities", new RustyTales.Kernel.Definitions.JsonObjectKind(), false, "Versioned, domain-owned capability state attached to this character."),
         new("race", new RustyTales.Kernel.Definitions.ReferenceKind("race"), false, "Race; omit in a ruleset without races."),
         new("creation", new RustyTales.Kernel.Definitions.ReferenceKind("character-creation"), false, "The creation rules that granted its first level choices; omit in a ruleset without character-creation or for fixed avatars."),
         new("lifepath", new RustyTales.Kernel.Definitions.ReferenceKind("lifepath"), false, "The term-by-term career rules used during creation."),
@@ -177,6 +179,21 @@ public static class CharacterFile
                 writer.WriteString("id", character.Id);
             }
             writer.WriteString("name", character.Name);
+            if (character.Capabilities.All.Any())
+            {
+                writer.WriteStartObject("capabilities");
+                foreach ((ICharacterCapability capability, object state) in character.Capabilities.All)
+                {
+                    writer.WriteStartObject(capability.Id);
+                    writer.WriteNumber("version", capability.Version);
+                    writer.WriteStartObject("state");
+                    capability.Write(writer, state);
+                    writer.WriteEndObject();
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndObject();
+            }
             if (character.Npc is Definition npc)
             {
                 writer.WriteString("npc", npc.QualifiedId);
@@ -978,6 +995,7 @@ public static class CharacterFile
             }
 
             Character character = new() { Id = root.TryGetProperty("id", out _) ? (Text(root, "id") ?? "") : "", Name = name, Modules = modules, Race = race, Creation = creation, Lifepath = lifepath };
+            ReadCapabilities(root, character);
             if (root.TryGetProperty("maps", out JsonElement mapsEl))
             {
                 if (mapsEl.ValueKind != JsonValueKind.Object)
@@ -1213,6 +1231,52 @@ public static class CharacterFile
         {
             CheckLegal(character);
             return _errors == 0;
+        }
+
+        private void ReadCapabilities(JsonElement root, Character character)
+        {
+            if (!root.TryGetProperty("capabilities", out JsonElement capabilities))
+            {
+                return;
+            }
+
+            if (capabilities.ValueKind != JsonValueKind.Object)
+            {
+                Error("$.capabilities", "capabilities must map capability IDs to versioned states.");
+                return;
+            }
+
+            foreach (JsonProperty entry in capabilities.EnumerateObject())
+            {
+                string path = $"$.capabilities.{entry.Name}";
+                ICharacterCapability? capability = _rules.Domains.CharacterCapabilities.FirstOrDefault(candidate => candidate.Id == entry.Name);
+                if (capability is null)
+                {
+                    Error(path, $"No registered domain owns character capability '{entry.Name}'; its state cannot be read.");
+                    continue;
+                }
+
+                if (entry.Value.ValueKind != JsonValueKind.Object
+                    || !entry.Value.TryGetProperty("version", out JsonElement version)
+                    || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out int saved)
+                    || !entry.Value.TryGetProperty("state", out JsonElement state) || state.ValueKind != JsonValueKind.Object)
+                {
+                    Error(path, $"Expected {{ \"version\": {capability.Version}, \"state\": {{ ... }} }} for '{entry.Name}'.");
+                    continue;
+                }
+
+                if (saved != capability.Version)
+                {
+                    Error($"{path}.version", $"'{entry.Name}' state is version {saved}; this domain reads version {capability.Version}.");
+                    continue;
+                }
+
+                string statePath = $"{path}.state";
+                capability.ReadInto(state, _rules,
+                    (at, message) => Error(statePath + at[1..], message),
+                    (at, message) => Gone(statePath + at[1..], message),
+                    character.Capabilities);
+            }
         }
 
         /// <summary>Checks that the character could have been made and advanced this way: its gear, spells, staged skills and level choices.</summary>

@@ -68,6 +68,7 @@ internal static class SchemaCommand
         new("live-combat", "Script commands and JSON observations for a suspended fight.", (output, _) => LiveCombat(output)),
         new("import", "Dungeon Craft (UAF) and binary FRUA (.DSN) module importers.", (output, _) => ImportTopic(output)),
         new("domains", "The registered domains and what each adds: types, kinds, commands, save sections, steps.", (output, domains) => Domains(output, domains)),
+        new("character-capabilities", "Domain-owned character capability blocks.", (output, domains) => CharacterCapabilities(output, domains)),
         new("native", "Shelved: a module's own C# domain (native/), baked into Tales at build time only when a build asks for it.", (output, domains) => Native(output, domains)),
         new("scripts", "A module's TypeScript: hooks, events, queries, operations and the state it keeps.", (output, domains) => Scripts(output, domains)),
     ];
@@ -133,6 +134,14 @@ internal static class SchemaCommand
             "Whole-canvas fields read gen (gen.width, gen.height, gen.param.<p>, gen.count.<feature>, gen.cells.<terrain>);",
             "per-cell fields (where, chance, weight) also read cell (cell.x, cell.y, cell.terrain, cell.feature, cell.region, cell.region_size, cell.border, cell.locked, cell.sightline, cell.is.<terrain>, cell.near.<terrain>, cell.value.<channel>, cell.distance.<feature>, cell.los.<feature>).",
             "Every layer has these fields besides its step's own:",
+        ]);
+    }
+
+    private static int CharacterCapabilities(Output output, DomainRegistry domains)
+    {
+        return Shapes(output, "capabilities", domains.CharacterCapabilities.Select(capability => capability.Shape).ToList(), [], [
+            "Character capabilities are optional domain-owned state. Each registered capability describes its definition block here.",
+            "Character files and campaign saves keep an attached capability under its ID, with its domain's state version.",
         ]);
     }
 
@@ -1560,6 +1569,7 @@ internal static class SchemaCommand
             }).ToList(),
             gates = registration.Gates.Select(gate => gate.Kind).ToList(),
             sections = registration.Sections.Select(section => new { id = section.Id, version = section.Version }).ToList(),
+            character_capabilities = registration.CharacterCapabilities.Select(capability => new { id = capability.Id, version = capability.Version }).ToList(),
             facts = registration.Facts.Select(fact => fact.Kind).ToList(),
             projection = registration.Slices.Select(slice => slice.Key).ToList(),
             sights = registration.Sights.Select(sight => sight.Id).ToList(),
@@ -1613,6 +1623,7 @@ internal static class SchemaCommand
 
             Listed("gates", domain.gates);
             Listed("sections", domain.sections.Select(section => $"{section.id} v{section.version}").ToList());
+            Listed("capabilities", domain.character_capabilities.Select(capability => $"{capability.id} v{capability.version}").ToList());
             Listed("facts", domain.facts);
             Listed("projection", domain.projection);
             Listed("sights", domain.sights);

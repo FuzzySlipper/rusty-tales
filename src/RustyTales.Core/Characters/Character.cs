@@ -5,6 +5,7 @@ using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Core.Characters;
@@ -77,6 +78,9 @@ public sealed record RankedSkill(int Level, int Tier);
 /// <summary>A player character: its choices, scores and progress under a rule set.</summary>
 public sealed class Character
 {
+    /// <summary>Optional domain-owned state attached to this character.</summary>
+    public CharacterCapabilityValues Capabilities { get; } = new();
+
     /// <summary>Stable deterministic character identity persisted across saves, party reorders, tavern swaps, and area transitions.</summary>
     public string Id { get; set; } = "";
 
@@ -286,6 +290,7 @@ public sealed class Character
                 : null,
             Prepared = Prepared?.ToList(),
         };
+        Capabilities.CopyInto(copy.Capabilities);
         copy.Levels.AddRange(Levels);
         copy.CareerTerms.AddRange(CareerTerms);
         copy.LeftClasses.AddRange(LeftClasses);

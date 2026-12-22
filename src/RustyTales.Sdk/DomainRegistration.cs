@@ -23,6 +23,8 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<IStateSection> Sections => _sections;
 
+    public IReadOnlyList<ICharacterCapability> CharacterCapabilities => _characterCapabilities;
+
     public IReadOnlyList<ICommand> Commands => _commands;
 
     public IReadOnlyList<CommandGate> Gates => _gates;
@@ -102,6 +104,8 @@ public sealed class DomainRegistration
 
     private readonly List<IStateSection> _sections = [];
 
+    private readonly List<ICharacterCapability> _characterCapabilities = [];
+
     private readonly List<ICommand> _commands = [];
 
     private readonly List<CommandGate> _gates = [];
@@ -167,6 +171,9 @@ public sealed class DomainRegistration
 
     /// <summary>A versioned part of the saved game.</summary>
     public void StateSection(IStateSection section) => _sections.Add(section);
+
+    /// <summary>A typed, versioned state capability that characters may have.</summary>
+    public void CharacterCapability(ICharacterCapability capability) => _characterCapabilities.Add(capability);
 
     public void Command(ICommand command) => _commands.Add(command);
 

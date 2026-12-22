@@ -16,7 +16,7 @@ public sealed class PartySection : StateSection<CampaignParty>
 
     public override string Id => "party";
 
-    public override int Version => 4;
+    public override int Version => 5;
 
     public override CampaignParty Create() => new();
 
