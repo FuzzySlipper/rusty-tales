@@ -1677,7 +1677,7 @@ internal sealed class SceneView : IDisposable
         }
 
         _partyLeaderSheet = sheet;
-        _partyLeaderPhysicsKey = PresentationCues.MemberFigureKey(TacticsDomain.ActiveLeaderIndex(state) + 1);
+        _partyLeaderPhysicsKey = TacticsDomain.ActiveLeader(state) is Character pointman ? PresentationCues.CharacterFigureKey(pointman.Id) : null;
         _partyLeaderAttachments.Sync(rules, set, dress?.MountedAttachments);
 
         SceneFacts scene = new(facts, jointAttachments);
@@ -1740,7 +1740,7 @@ internal sealed class SceneView : IDisposable
 
         Definition renderSheet = rules.TryReference(dress.Sheet, "$.figure.headless_model") ?? dress.Sheet;
         bool usingPrebakedHeadless = renderSheet != dress.Sheet;
-        string key = $"fps:{leaderIdx}:{renderSheet.QualifiedId}";
+        string key = $"fps:{leader.Id}:{renderSheet.QualifiedId}";
         if (_partyLeaderKey != key)
         {
             RetirePartyLeader();
@@ -1762,7 +1762,7 @@ internal sealed class SceneView : IDisposable
             _partyLeader.Paint(dress.Colors);
         }
 
-        string memberKey = PresentationCues.MemberFigureKey(leaderIdx + 1);
+        string memberKey = PresentationCues.CharacterFigureKey(leader.Id);
         _partyLeaderSheet = renderSheet;
         _partyLeaderPhysicsKey = memberKey;
         TacticalFigures.ResolveFigureOverrides(dress.Sheet, leader.Conditions, state.Features, memberKey, out Dictionary<string, string> clipOverrides, out HashSet<string> hiddenParts);

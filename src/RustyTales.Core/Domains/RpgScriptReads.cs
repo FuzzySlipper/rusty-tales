@@ -331,7 +331,7 @@ internal static class RpgScriptReads
 
         domain.ScriptQuery(new ScriptQuery(
             "expr",
-            "Evaluates any campaign/character expression (including all registered expression functions such as carried, balance, skill_level, actor_present, owner_of, witnesses, fault_count, in_sight, has_condition, has_group, group_count, largest_group, actor_behavior_state). Pass optional member (stable ID, name, or 1-based index) for self.* stats.",
+            "Evaluates any campaign/character expression (including all registered expression functions such as carried, balance, skill_level, actor_present, owner_of, witnesses, fault_count, in_sight, has_condition, has_group, group_count, largest_group, actor_behavior_state). Pass an optional member (character ID) for self.* stats.",
             [("expression", ExprType.Text), ("member", ExprType.Text)],
             new ScriptField("value", ExprType.Text, "Resulting number, boolean, or string value.", Scalar: true),
             (context, args) => QueryExpr(CampaignContext.Of(context), args),
@@ -386,7 +386,7 @@ internal static class RpgScriptReads
 
         domain.ScriptQuery(new ScriptQuery(
             "items_in",
-            "Returns every existing item copy in a holder with its opaque place handle (re-read after moving), 1-based display cell/member/slot/slot_position, and full per-copy item_state. holder: \"pack\" (shared or active party packs), \"shared\", \"member:<name|1-based>\", \"equipment:<name|1-based>\", \"object:<id>\", \"actor:<id>\", \"floor:<x>,<y>\", \"vault\", or \"inside:<container_place>\" (or a container item copy's opaque place handle directly) for nested bag/container contents. area defaults to the current area.",
+            "Returns every existing item copy in a holder with its opaque place handle (re-read after moving), 1-based display cell/member/slot/slot_position, and full per-copy item_state. holder: \"pack\" (shared or active party packs), \"shared\", \"member:<character id>\", \"equipment:<character id>\", \"object:<id>\", \"actor:<id>\", \"floor:<x>,<y>\", \"vault\", or \"inside:<container_place>\" (or a container item copy's opaque place handle directly) for nested bag/container contents. area defaults to the current area.",
             [("holder", ExprType.Text), ("area", ExprType.Text)],
             ScriptField.RecordOf("items", ItemCopyInfo, "Existing item copies in the requested holder.", list: true),
             (context, args) => QueryItemsIn(CampaignContext.Of(context), args),
@@ -458,19 +458,14 @@ internal static class RpgScriptReads
     private static ScriptArg QueryExpr(CampaignContext campaign, IReadOnlyList<Value> args) =>
         EvaluateText(campaign, args[0].Text, args.Count > 1 && !string.IsNullOrWhiteSpace(args[1].Text) ? args[1].Text : null);
 
-    private static Value EvaluateText(CampaignContext campaign, string text, string? memberName)
+    private static Value EvaluateText(CampaignContext campaign, string text, string? memberId)
     {
         Creature? self = null;
-        if (memberName is not null)
+        if (memberId is not null)
         {
-            if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, memberName, out int memberNumber)
-                || memberNumber < 1
-                || memberNumber > campaign.Campaign.Party.Count)
-            {
-                throw new Kernel.Scripts.ScriptValueException($"expr(\"{text}\", \"{memberName}\") names no active party member.");
-            }
-
-            self = campaign.Campaign.Party[memberNumber - 1].ToCreature();
+            Character member = ScriptMembers.Find(campaign.Campaign.Party, memberId)
+                ?? throw new Kernel.Scripts.ScriptValueException($"expr(\"{text}\", \"{memberId}\"): {ScriptMembers.Unknown(campaign.Campaign.Party, memberId, "active party member")}");
+            self = member.ToCreature();
         }
         else if (campaign.Campaign.Party.Count > 0)
         {
@@ -963,24 +958,20 @@ internal static class RpgScriptReads
         }
         else if (holder.StartsWith("member:", StringComparison.OrdinalIgnoreCase))
         {
-            string token = holder[7..].Trim();
-            if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, token, out int memberOneBased))
+            if (ScriptMembers.Find(campaign.Campaign.Party, holder[7..].Trim()) is not Character m)
             {
                 return ScriptArg.Records([]);
             }
 
-            Character m = campaign.Campaign.Party[memberOneBased - 1];
             copies = ItemPlaceResolver.EnumeratePack(m.Pack, m.Id, m.Name);
         }
         else if (holder.StartsWith("equipment:", StringComparison.OrdinalIgnoreCase))
         {
-            string token = holder[10..].Trim();
-            if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, token, out int memberOneBased))
+            if (ScriptMembers.Find(campaign.Campaign.Party, holder[10..].Trim()) is not Character m)
             {
                 return ScriptArg.Records([]);
             }
 
-            Character m = campaign.Campaign.Party[memberOneBased - 1];
             copies = ItemPlaceResolver.EnumerateEquipment(campaign.Rules, m);
         }
         else if (holder.StartsWith("object:", StringComparison.OrdinalIgnoreCase))

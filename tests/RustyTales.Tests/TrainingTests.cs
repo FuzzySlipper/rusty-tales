@@ -40,6 +40,7 @@ public sealed class TrainingTests
             character.Balances["gold"] = 10000;
             Definition campaign = set.Rules!.Find(DefinitionTypes.Campaign, "crypt", out _)!;
             CampaignState state = CampaignRunner.NewState(set.Rules!, campaign, [character], 1);
+            character = state.Party[0];
             TrainingDomain.StateOf(state.Domains).Open = set.Rules!.Find(DefinitionTypes.Event, "trainer", out _)!;
             CampaignRunner runner = new(set.Rules!, state);
 
@@ -103,6 +104,7 @@ public sealed class TrainingTests
         Assert.Empty(set.Diagnostics);
         var party = ShopTests.Party(modules, campaign, set);
         CampaignRunner runner = new(set.Rules!, CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1));
+        party = [.. runner.State.Party];
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
@@ -147,6 +149,7 @@ public sealed class TrainingTests
         Assert.Empty(set.Diagnostics);
         var party = ShopTests.Party(modules, campaign, set);
         CampaignRunner runner = new(set.Rules!, CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1));
+        party = [.. runner.State.Party];
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine => runner.Begin(new EngineRandom(engine.Random)));
         Assert.All(party, character => Assert.Equal(3, character.Level));

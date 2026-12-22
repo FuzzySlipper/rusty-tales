@@ -33,6 +33,7 @@ public sealed class MerchantCashTests
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
         Definition item = set.Rules.Find(DefinitionTypes.Item, "tool", out _)!;
         CampaignState state = CampaignRunner.NewState(set.Rules, campaignDefinition, party, 11);
+        party = [.. state.Party];
         state.Inventory.AddRange([item, item, item]);
         CampaignRunner runner = new(set.Rules, state);
 
@@ -136,6 +137,7 @@ public sealed class MerchantCashTests
         Assert.Empty(problems);
         Definition definition = set.Rules.Find(DefinitionTypes.Campaign, "tale", out _)!;
         CampaignState state = CampaignRunner.NewState(set.Rules, definition, [hero], 17);
+        hero = state.Party[0];
         state.Inventory.Add(set.Rules.Find(DefinitionTypes.Item, "tale:gem", out _)!);
         CampaignRunner runner = new(set.Rules, state);
         using EngineTestHost host = EngineTestHost.Create();

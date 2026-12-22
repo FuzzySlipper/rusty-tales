@@ -706,12 +706,12 @@ public sealed class ExplorationRestAndRoamingTests
                         const idx = ((e.pass / 2) - 1) % members.length;
                         const target = members[idx];
                         if (target) {
-                            op({ op: "apply", creature: target.name, do: { op: "damage", track: "wld-rules:hp", amount: "1" } });
+                            op({ op: "apply", creature: target.id, do: { op: "damage", track: "wld-rules:hp", amount: "1" } });
                         }
                     }
                 }
                 if (e.verb === "east" && read("vars.wandering_on") === true) {
-                    op({ op: "apply", creature: "Aria", do: { op: "damage", track: "wld-rules:hp", amount: "3" } });
+                    op({ op: "apply", creature: "wld-camp.aria", do: { op: "damage", track: "wld-rules:hp", amount: "3" } });
                 }
             });
 

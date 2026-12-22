@@ -37,16 +37,16 @@ public sealed class TrainingDomain : ITalesDomain
         ],
         """{ "type": "event", "id": "trainer", "kind": "training", "text": "Train here.", "max_level": 15, "days": "7", "next": "farewell" }""");
 
-    /// <summary><c>{ "op": "reclass_character", "member": "ada", "class": "classic:mage" }</c>.</summary>
+    /// <summary><c>{ "op": "reclass_character", "member": "ada.1", "class": "classic:mage" }</c>.</summary>
     public static DefinitionType ReclassCharacterOp { get; } = new(
         "reclass_character",
         "Reclasses an active party member at an open training event through the trainer service (enforcing advancement.reclass, class_change_check, training cost, gear rules, and advancement.class_changed).",
         [
-            new("member", new TextKind(), true, "Active party member token (1-based index, stable character ID, or display name)."),
+            new("member", new TextKind(), true, "The active party member's character ID."),
             new("class", new ReferenceKind("class"), true, "Target class definition (module:id)."),
             new("features", new ListKind(new ReferenceKind("feature")), false, "Optional level-1 feature choices required by the target class."),
         ],
-        """{ "op": "reclass_character", "member": "ada", "class": "classic:mage" }""");
+        """{ "op": "reclass_character", "member": "ada.1", "class": "classic:mage" }""");
 
     public string Id => "training";
 
@@ -166,19 +166,7 @@ public sealed class TrainingDomain : ITalesDomain
             throw new ScriptRefusedException("reclass_character cannot run while a turn-based combat is active.");
         }
 
-        if (!json.TryGetProperty("member", out JsonElement memberEl) || memberEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(memberEl.GetString()))
-        {
-            throw new ScriptValueException("reclass_character needs member, as non-empty text");
-        }
-
-        string memberToken = memberEl.GetString()!.Trim();
-        if (!CampaignRunner.TryResolveScriptMemberToken(campaign.Campaign.Party, memberToken, out int member, out bool ambiguous))
-        {
-            throw new ScriptRefusedException(ambiguous
-                ? $"reclass_character: '{memberToken}' matches multiple active party members; specify a stable character ID or 1-based party index."
-                : $"reclass_character: unknown active party member '{memberToken}'.");
-        }
-
+        int member = ScriptMembers.Require(campaign, json, "reclass_character");
         if (!json.TryGetProperty("class", out JsonElement classEl) || classEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(classEl.GetString()))
         {
             throw new ScriptValueException("reclass_character needs class, as non-empty text");

@@ -293,7 +293,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
 
     public override string Id => "tactics";
 
-    public override int Version => 2;
+    public override int Version => 3;
 
     public override TacticsState Create() => new();
 

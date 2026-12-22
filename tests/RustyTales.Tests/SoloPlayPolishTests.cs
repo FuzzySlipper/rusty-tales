@@ -232,6 +232,7 @@ public sealed class SoloPlayPolishTests
         List<RustyTales.Core.Characters.Character> party = CampaignRunner.StartingParty(rules, campaign)!;
         RustyTales.Core.Characters.Character hero = Assert.Single(party);
         CampaignState state = CampaignRunner.NewState(rules, campaign, party, 1UL);
+        hero = state.Party[0];
         CampaignRunner runner = new(rules, state);
         runner.Begin(DeterministicRandom.Shared);
         while (runner.Choices.Options().Count > 0)

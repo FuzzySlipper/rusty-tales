@@ -50,6 +50,8 @@ public sealed class PerceptionTests
             Definition tale = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!
                 ?? throw new InvalidOperationException("campaign fixture missing");
             CampaignRunner runner = new(set.Rules, CampaignRunner.NewState(set.Rules, tale, [first, second], 7));
+            first = runner.State.Party[0];
+            second = runner.State.Party[1];
 
             Assert.Single(runner.Begin(new EngineRandom(engine.Random)));
             List<PlayFact> facts = runner.Execute("forward", new EngineRandom(engine.Random));
@@ -257,6 +259,7 @@ public sealed class PerceptionTests
             Definition tale = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!
                 ?? throw new InvalidOperationException("campaign fixture missing");
             CampaignRunner runner = new(set.Rules, CampaignRunner.NewState(set.Rules, tale, [member], 12));
+            member = runner.State.Party[0];
             runner.Begin(new EngineRandom(engine.Random));
             List<PlayFact> facts = runner.Execute("forward", new EngineRandom(engine.Random));
             PerceptionFact perception = Assert.Single(facts.OfType<PerceptionFact>());

@@ -322,11 +322,11 @@ internal static class FeatureCommands
             {
                 TacticalBody? matched = bodies.Values.FirstOrDefault(b =>
                     !b.Id.Equals("party", StringComparison.OrdinalIgnoreCase)
-                    && !b.Id.StartsWith("party_member_", StringComparison.OrdinalIgnoreCase)
+                    && !b.Id.StartsWith(TacticsArea.CompanionBodyPrefix, StringComparison.OrdinalIgnoreCase)
                     && b.Id.Equals(targetToken, StringComparison.OrdinalIgnoreCase))
                     ?? bodies.Values.FirstOrDefault(b =>
                         !b.Id.Equals("party", StringComparison.OrdinalIgnoreCase)
-                        && !b.Id.StartsWith("party_member_", StringComparison.OrdinalIgnoreCase)
+                        && !b.Id.StartsWith(TacticsArea.CompanionBodyPrefix, StringComparison.OrdinalIgnoreCase)
                         && b.Id.Contains(targetToken, StringComparison.OrdinalIgnoreCase));
                 if (matched is not null)
                 {

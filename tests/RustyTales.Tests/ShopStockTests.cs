@@ -26,6 +26,7 @@ public sealed class ShopStockTests
         party[0].Balances["silver"] = 10;
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
         CampaignState state = CampaignRunner.NewState(set.Rules, campaignDefinition, party, 41);
+        party = [.. state.Party];
         CampaignRunner runner = new(set.Rules, state);
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -101,6 +102,7 @@ public sealed class ShopStockTests
         Definition cheap = set.Rules.Find(DefinitionTypes.Item, "silver_tool", out _)!;
         Definition expensive = set.Rules.Find(DefinitionTypes.Item, "silver_expensive", out _)!;
         CampaignState state = CampaignRunner.NewState(set.Rules, campaignDefinition, party, 43);
+        party = [.. state.Party];
         state.Inventory.AddRange([cheap, expensive]);
         CampaignRunner runner = new(set.Rules, state);
 

@@ -131,8 +131,8 @@ public sealed partial class TacticsState
 
     public long NextDynamicBody { get; set; } = 1;
 
-    /// <summary>0-based index into <see cref="CampaignState.Party"/> of the active pointman (default 0).</summary>
-    public int ActiveLeaderIndex { get; set; }
+    /// <summary>The character ID of the active pointman; null, or someone who left the party, means its first member.</summary>
+    public string? ActiveLeaderId { get; set; }
 
     /// <summary>Ruleset-agnostic fireteam stance: <c>follow</c>, <c>hold</c>, <c>engage</c>, or <c>focus</c>.</summary>
     public string SquadStance { get; set; } = "follow";
@@ -364,9 +364,9 @@ public sealed partial class TacticsSection
             writer.WriteNumber("next_dynamic_body", state.NextDynamicBody);
         }
 
-        if (state.ActiveLeaderIndex > 0)
+        if (state.ActiveLeaderId is string leader)
         {
-            writer.WriteNumber("active_leader", state.ActiveLeaderIndex);
+            writer.WriteString("active_leader", leader);
         }
 
         if (!string.Equals(state.SquadStance, "follow", StringComparison.Ordinal))
@@ -513,9 +513,9 @@ public sealed partial class TacticsSection
             state.NextDynamicBody = ndb;
         }
 
-        if (json.TryGetProperty("active_leader", out JsonElement alEl) && alEl.TryGetInt32(out int al) && al >= 0)
+        if (json.TryGetProperty("active_leader", out JsonElement alEl) && alEl.ValueKind == JsonValueKind.String)
         {
-            state.ActiveLeaderIndex = al;
+            state.ActiveLeaderId = alEl.GetString();
         }
 
         if (json.TryGetProperty("squad_stance", out JsonElement ssEl) && ssEl.ValueKind == JsonValueKind.String)

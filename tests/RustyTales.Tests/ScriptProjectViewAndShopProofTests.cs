@@ -656,7 +656,7 @@ public sealed class ScriptProjectViewAndShopProofTests
             exportAction("roll_gear", (args, state) => {
               const tier = roll(2) === 1 ? "Fine" : "Sturdy";
               set("rolls_count", state.rolls_count + 1);
-              op({ op: "apply", creature: "Delver", do: { op: "give_item", item: args.item as Ids["item"], count: "1" } });
+              op({ op: "apply", creature: party()[0]!.id, do: { op: "give_item", item: args.item as Ids["item"], count: "1" } });
               emitEvent("gear_rolled", { item: args.item, ilvl: args.ilvl, quality: tier });
               say(`Forged ${tier} gear from ${args.item} (ilvl ${args.ilvl}).`);
             });
@@ -762,11 +762,11 @@ public sealed class ScriptProjectViewAndShopProofTests
                 entry.slot === slot ? { ...entry, sold: true } : entry,
               );
               set("camp_offers", updated);
-              op({ op: "apply", creature: "Delver", do: { op: "take_currency", currency: "proof-rules:gold", amount: `${price}` } });
+              op({ op: "apply", creature: party()[0]!.id, do: { op: "take_currency", currency: "proof-rules:gold", amount: `${price}` } });
               if (target.rollable) {
                 action("proof-rules:roll_gear", { item: target.item, ilvl: 3 });
               } else {
-                op({ op: "apply", creature: "Delver", do: { op: "give_item", item: target.item as Ids["item"], count: "1" } });
+                op({ op: "apply", creature: party()[0]!.id, do: { op: "give_item", item: target.item as Ids["item"], count: "1" } });
               }
               say(`Bought ${target.label} for ${price}g.`);
               return;

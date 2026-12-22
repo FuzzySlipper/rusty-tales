@@ -348,11 +348,11 @@ public sealed class AdvancementHooksAndCurvesTests
         File.AppendAllText(Path.Combine(campDir, "scripts", "adv.ts"), """
 
             command("test-targeted-advance", () => {
-              op({ op: "advance_levels", member: "borin", ignore_training: true });
+              op({ op: "advance_levels", member: "adv-camp.borin", ignore_training: true });
             });
 
             command("learn-on-level", () => {
-              op({ op: "learn_spell", member: "aria", spell: "adv-rules:spark", bypass_checks: true });
+              op({ op: "learn_spell", member: "adv-camp.aria", spell: "adv-rules:spark", bypass_checks: true });
             });
 
             command("award-fractional", () => {
@@ -364,7 +364,7 @@ public sealed class AdvancementHooksAndCurvesTests
             });
 
             command("advance-cinder", () => {
-              op({ op: "advance_levels", member: "cinder" });
+              op({ op: "advance_levels", member: "adv-camp.cinder" });
             });
             """);
 
@@ -1341,7 +1341,7 @@ public sealed class AdvancementHooksAndCurvesTests
         });
 
         command("bad-expr-index", () => {
-          say(String(expr("self.level", "2")));
+          say(String(expr("self.level", "edge-camp.nobody")));
         });
         """);
 
@@ -1358,9 +1358,9 @@ public sealed class AdvancementHooksAndCurvesTests
         CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 5));
         runner.Begin(DeterministicRandom.Shared);
 
-        // R12021-2: Out-of-range numeric member index ("2" in a 1-member party) produces normal script_failed diagnostic, not IndexOutOfRangeException:
+        // R12021-2: An ID that names no party member produces a normal script_failed diagnostic, not IndexOutOfRangeException:
         IReadOnlyList<PlayFact> badExpr = runner.Execute("bad-expr-index", DeterministicRandom.Shared);
-        Assert.Contains(badExpr, f => f.Kind == "script_failed" && f.Describe().Contains("names no active party member", StringComparison.Ordinal));
+        Assert.Contains(badExpr, f => f.Kind == "script_failed" && f.Describe().Contains("no active party member has the ID", StringComparison.Ordinal));
 
         // R12021-3: Missing required --feature refuses BEFORE running pre-level hook (before_runs stays 0, HP stays 5):
         IReadOnlyList<PlayFact> refusedLevel = runner.Execute("level 1", DeterministicRandom.Shared);
@@ -1835,7 +1835,7 @@ public sealed class AdvancementHooksAndCurvesTests
           } else {
             op({ op: "apply", creature: e.character_id, do: { op: "heal", track: "r9169-rules:hp", amount: "2" } });
             // Also heal a second active party member to verify party-wide rollback on refusal (R12021-3):
-            op({ op: "apply", creature: "ally", do: { op: "heal", track: "r9169-rules:hp", amount: "3" } });
+            op({ op: "apply", creature: "r9169-hook-camp.ally", do: { op: "heal", track: "r9169-rules:hp", amount: "3" } });
           }
         });
 

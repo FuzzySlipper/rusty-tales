@@ -29,6 +29,7 @@ public sealed class EquipmentTests
         Definition blade = set.Rules.Find(DefinitionTypes.Item, "blade", out _)!
             ?? throw new InvalidOperationException("fixture blade was not loaded");
         CampaignState state = CampaignRunner.NewState(set.Rules, campaignDefinition, party, 7);
+        party = [.. state.Party];
         state.Inventory.Add(blade);
         state.Inventory.Add(blade);
         CampaignRunner runner = new(set.Rules, state);
@@ -119,6 +120,7 @@ public sealed class EquipmentTests
         Definition campaign = set.Rules!.Find(DefinitionTypes.Campaign, "crypt", out _)!;
         Definition chainMail = set.Rules.Find(DefinitionTypes.Item, "classic:chain_mail", out _)!;
         CampaignState state = CampaignRunner.NewState(set.Rules, campaign, [ada], 13);
+        ada = state.Party[0];
         state.Inventory.Add(chainMail);
         CampaignRunner runner = new(set.Rules, state);
         Evaluator evaluator = new(set.Rules, null);
@@ -149,6 +151,7 @@ public sealed class EquipmentTests
         Definition campaign = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
         Definition chainMail = set.Rules.Find(DefinitionTypes.Item, "fifth-srd:chain_mail", out _)!;
         CampaignState state = CampaignRunner.NewState(set.Rules, campaign, [character], 17);
+        character = state.Party[0];
         state.Inventory.Add(chainMail);
         CampaignRunner runner = new(set.Rules, state);
         Evaluator evaluator = new(set.Rules, null);

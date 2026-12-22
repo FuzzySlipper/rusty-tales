@@ -200,9 +200,9 @@ public sealed class TownServiceScriptOpsTests
         command("open-trainer", () => { op({ op: "run_event", event: "townops-camp:guild" }); });
 
         // Out-of-gate probes (must refuse cleanly with script_refused):
-        command("probe-add-closed", () => { op({ op: "roster_add", roster: "borin" }); });
+        command("probe-add-closed", () => { op({ op: "roster_add", roster: "townops-camp.borin" }); });
         command("probe-deposit-closed", () => { op({ op: "vault_deposit_coin", amount: 60, currency: "townops-rules:gold" }); });
-        command("probe-reclass-closed", () => { op({ op: "reclass_character", member: "ada", class: "townops-rules:mage", features: ["townops-rules:focus"] }); });
+        command("probe-reclass-closed", () => { op({ op: "reclass_character", member: "townops-camp.ada", class: "townops-rules:mage", features: ["townops-rules:focus"] }); });
 
         // Gated tavern script forms using roster_add / roster_remove / roster_swap:
         addCommandForm("add", {
@@ -296,15 +296,15 @@ public sealed class TownServiceScriptOpsTests
 
         // 2) Open tavern: roster_add (Borin), capacity refusal on Cora (max=2), roster_swap (Borin <-> Cora), roster_remove (Cora), leave:
         Assert.DoesNotContain(runner.Execute("open-tavern", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
-        Assert.DoesNotContain(runner.Execute("add script borin", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
+        Assert.DoesNotContain(runner.Execute("add script townops-camp.borin", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
         Assert.Equal([adaId, borinId], runner.State.Party.Select(c => c.EffectiveId).ToArray());
 
-        Assert.Contains(runner.Execute("add script cora", DeterministicRandom.Shared), f => f is ScriptRefusedFact);
-        Assert.DoesNotContain(runner.Execute("swap script borin cora", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
+        Assert.Contains(runner.Execute("add script townops-camp.cora", DeterministicRandom.Shared), f => f is ScriptRefusedFact);
+        Assert.DoesNotContain(runner.Execute("swap script townops-camp.borin townops-camp.cora", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
         Assert.Equal([adaId, coraId], runner.State.Party.Select(c => c.EffectiveId).ToArray());
         Assert.Equal([borinId], runner.State.Roster.Select(c => c.EffectiveId).ToArray());
 
-        Assert.DoesNotContain(runner.Execute("remove script cora", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
+        Assert.DoesNotContain(runner.Execute("remove script townops-camp.cora", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
         Assert.Equal([adaId], runner.State.Party.Select(c => c.EffectiveId).ToArray());
         Assert.Equal([borinId, coraId], runner.State.Roster.Select(c => c.EffectiveId).ToArray());
         Assert.DoesNotContain(runner.Execute("leave", DeterministicRandom.Shared), f => f is RefusedFact);
@@ -334,7 +334,7 @@ public sealed class TownServiceScriptOpsTests
 
         // 5) Open trainer: reclass_character (Ada -> Mage with Arcane Focus, paying 25 gold: party 80 -> 55), leave, save/load round-trip!
         Assert.DoesNotContain(runner.Execute("open-trainer", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
-        Assert.DoesNotContain(runner.Execute("reclass script ada", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
+        Assert.DoesNotContain(runner.Execute("reclass script townops-camp.ada", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
         Character ada = runner.State.Party[0];
         Assert.Equal("mage", ada.Class?.Id);
         Assert.Contains(ada.Features, f => f.Id == "focus");

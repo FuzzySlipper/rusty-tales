@@ -33,7 +33,7 @@ public sealed class QuickSpellTests
         // Assign known spell to member 1.
         var setFacts = runner.Execute("quickspell set 1 rules:mend", DeterministicRandom.Shared);
         Assert.DoesNotContain(setFacts, f => f is RefusedFact);
-        Assert.Equal("rules:mend", HotbarDomain.StateOf(state.Domains).QuickSpells[1]);
+        Assert.Equal("rules:mend", HotbarDomain.StateOf(state.Domains).QuickSpells[state.Party[0].Id]);
 
         // Unlearned spell refuses cleanly.
         var unlearnedFacts = runner.Execute("quickspell set 1 rules:spark", DeterministicRandom.Shared);
@@ -48,12 +48,12 @@ public sealed class QuickSpellTests
         List<RustyTales.Kernel.Modules.ModuleDiagnostic> problems = [];
         CampaignState loaded = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "qs.save.json", set, problems)!;
         Assert.Empty(problems);
-        Assert.Equal("rules:mend", HotbarDomain.StateOf(loaded.Domains).QuickSpells[1]);
+        Assert.Equal("rules:mend", HotbarDomain.StateOf(loaded.Domains).QuickSpells[loaded.Party[0].Id]);
 
         // Clear quick spell removes it cleanly.
         var clearFacts = runner.Execute("quickspell clear 1", DeterministicRandom.Shared);
         Assert.DoesNotContain(clearFacts, f => f is RefusedFact);
-        Assert.False(HotbarDomain.StateOf(state.Domains).QuickSpells.ContainsKey(1));
+        Assert.False(HotbarDomain.StateOf(state.Domains).QuickSpells.ContainsKey(state.Party[0].Id));
 
         // Casting with no quick spell assigned gives actionable guidance.
         var emptyCast = runner.Execute("quickspell cast 1", DeterministicRandom.Shared);

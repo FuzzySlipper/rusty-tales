@@ -27,6 +27,7 @@ public sealed class ShopTests
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         CampaignRunner runner = new(set.Rules!, CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1));
+        party = [.. runner.State.Party];
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {

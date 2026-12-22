@@ -404,14 +404,14 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
             """),
             ("scripts/rig.ts", """
             command("mask-test", function () {
-              op({ op: "set_figure_parts", target: "member:1", hide: ["head"] });
-              op({ op: "set_figure_clips", target: "member:1", clips: { walk: "hit" } });
+              op({ op: "set_figure_parts", target: "character:rig-camp.lead", hide: ["head"] });
+              op({ op: "set_figure_clips", target: "character:rig-camp.lead", clips: { walk: "hit" } });
             });
             """),
             ("scripts/out/rig.js", """
             command("mask-test", function () {
-              op({ op: "set_figure_parts", target: "member:1", hide: ["head"] });
-              op({ op: "set_figure_clips", target: "member:1", clips: { walk: "hit" } });
+              op({ op: "set_figure_parts", target: "character:rig-camp.lead", hide: ["head"] });
+              op({ op: "set_figure_clips", target: "character:rig-camp.lead", clips: { walk: "hit" } });
             });
             """));
 
@@ -432,15 +432,15 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
         CampaignRunner runner = new(rules, state);
         runner.Begin(DeterministicRandom.Shared);
         runner.Execute("mask-test", DeterministicRandom.Shared);
-        Assert.Contains("head", state.Features.FigureHiddenParts["member:1"]);
-        Assert.Equal("hit", state.Features.FigureClipOverrides["member:1"]["walk"]);
+        Assert.Contains("head", state.Features.FigureHiddenParts["character:rig-camp.lead"]);
+        Assert.Equal("hit", state.Features.FigureClipOverrides["character:rig-camp.lead"]["walk"]);
         byte[] saveBytes = Encoding.UTF8.GetBytes(SaveFile.ToJson(state, set));
         List<ModuleDiagnostic> problems = [];
         CampaignState? loaded = SaveFile.Read(saveBytes, "save.json", set, problems);
         Assert.Empty(problems);
         Assert.NotNull(loaded);
-        Assert.Contains("head", loaded!.Features.FigureHiddenParts["member:1"]);
-        Assert.Equal("hit", loaded.Features.FigureClipOverrides["member:1"]["walk"]);
+        Assert.Contains("head", loaded!.Features.FigureHiddenParts["character:rig-camp.lead"]);
+        Assert.Equal("hit", loaded.Features.FigureClipOverrides["character:rig-camp.lead"]["walk"]);
 
         // 3. Engine-backed verification of RiggedGlbFigure SetHitFlash (#11956), companion SocketAttachments (#11952),
         //    condition clip overrides + part hiding (#11962), world_hit fx_cue (#11956), and 3D headless FPS body suppressing 2D viewmodel (#11961).
@@ -480,7 +480,7 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
             AreaScene areaScene = GameAreaScene.Create(liveRunner.Rules, session.Set!, liveRunner, liveRunner.State.Area, AreaViewMode.FirstPerson, dark: false, liveRunner.Lighting.EvaluateLighting(liveRunner.State.Area));
             tactical.Show(areaScene, [], (_, _) => 0f, new Vector3(5f, 1.5f, 5f), -Vector3.UnitZ);
 
-            IFigure? compFigure = tactical.FigureOf("party_member_1");
+            IFigure? compFigure = tactical.FigureOf(TacticsArea.CompanionBodyId(runner.State.Party[1].Id));
             Assert.NotNull(compFigure);
             RiggedGlbFigure rigged = Assert.IsType<RiggedGlbFigure>(compFigure);
 

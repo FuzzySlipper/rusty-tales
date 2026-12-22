@@ -164,6 +164,7 @@ public sealed class ConsoleParityTests
         Definition tonic = set.Rules.Find(DefinitionTypes.Item, "tonic", out _)!;
         Definition mail = set.Rules.Find(DefinitionTypes.Item, "mail", out _)!;
         CampaignState state = CampaignRunner.NewState(set.Rules, campaignDef, party, 1);
+        party = [.. state.Party];
         state.Inventory.Clear();
         state.Inventory.Put(7, ItemCopy.Default(tonic)); // 6 columns => index 7 is B2
         state.Inventory.Put(14, ItemCopy.Default(mail)); // 6 columns => index 14 is C3

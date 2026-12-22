@@ -634,7 +634,7 @@ public sealed class NonRpgErgonomicsAndTagsTests
 
         scratch.Write(Path.Combine("rpg-camp", "scripts", "main.ts"), """
             command("tag-test", () => {
-              op({ op: "apply", creature: "Bram", do: { op: "set_character_tag", add_tag: "marked" } });
+              op({ op: "apply", creature: "rpg-camp.bram", do: { op: "set_character_tag", add_tag: "marked" } });
               say("tagged-bram");
             }, {
               description: "Add marked tag to Bram.",

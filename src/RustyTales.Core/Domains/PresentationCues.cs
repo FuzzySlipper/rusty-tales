@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Scripts;
@@ -81,7 +82,7 @@ public static class PresentationCues
         "set_figure_parts",
         "Hides or restores named parts or skeleton joints on a rigged_glb or parahuman figure at runtime (for example modular robot damage, dismemberment, or stealth/visor swaps). Saved with the game.",
         [
-            new("target", new TextKind(), false, "Target figure: \"leader\" / \"party\" (active leader, default), \"member:<n>\" or 1-based member number/name, or \"body:<id>\" / tactical body ID."),
+            new("target", new TextKind(), false, "Target figure: \"leader\" / \"party\" (active leader, default), \"character:<character id>\", or \"body:<id>\" / tactical body ID."),
             new("hide", new ListKind(new TextKind()), false, "Part, slot, or joint names to collapse/hide (for example [\"right_arm\", \"head\"])."),
             new("show", new ListKind(new TextKind()), false, "Part, slot, or joint names to restore/unhide."),
             new("reset", new BooleanKind(), false, "If true, clears every runtime hidden part override on the target first."),
@@ -93,7 +94,7 @@ public static class PresentationCues
         "set_figure_clips",
         "Overrides animation clip names played by a rigged_glb or parahuman figure at runtime (for example substituting \"walk\" -> \"limp\" or \"crawl\", or stance-specific idle/attack clips). Saved with the game.",
         [
-            new("target", new TextKind(), false, "Target figure: \"leader\" / \"party\" (active leader, default), \"member:<n>\" or 1-based member number/name, or \"body:<id>\" / tactical body ID."),
+            new("target", new TextKind(), false, "Target figure: \"leader\" / \"party\" (active leader, default), \"character:<character id>\", or \"body:<id>\" / tactical body ID."),
             new("clips", new MapKind(new TextKind(), new TextKind()), false, "Map of logical animation names to replacement clip names (for example { \"walk\": \"limp\" })."),
             new("clear", new ListKind(new TextKind()), false, "Logical animation names whose runtime override should be removed."),
             new("reset", new BooleanKind(), false, "If true, clears all runtime clip overrides on the target first."),
@@ -105,7 +106,7 @@ public static class PresentationCues
         "ragdoll_figure",
         "Transitions a rigged_glb or parahuman figure into a physics ragdoll (\"limp\" for death/knockout or \"active\" for motorized hit reactions/stumbles), updates blend/drive/wind, delivers a world-space hit impulse, or disables it (\"off\"). Saved with the game.",
         [
-            new("target", new TextKind(), false, "Target figure: \"leader\" / \"party\" (active leader, default), \"member:<n>\" or 1-based member number/name, or \"body:<id>\" / tactical body ID."),
+            new("target", new TextKind(), false, "Target figure: \"leader\" / \"party\" (active leader, default), \"character:<character id>\", or \"body:<id>\" / tactical body ID."),
             new("mode", new EnumKind(["limp", "active", "off"]), false, "Ragdoll mode: \"limp\" (default: full physics collapse), \"active\" (motor-driven toward animation clips/IK), or \"off\" (ends ragdoll and returns to normal animation)."),
             new("blend", new NumberKind(), false, "Ragdoll blend weight over animated clips (0..1; default 1)."),
             new("stiffness", new NumberKind(), false, "In \"active\" mode: spring motor stiffness in N*m/rad (>= 0; default 120)."),
@@ -132,7 +133,7 @@ public static class PresentationCues
         "sever_figure_part",
         "Cuts a bone and its descendants off a rigged_glb or parahuman figure and spawns them into the physics world as a tumbling severed piece (for dismemberment, robot limb detachment, or shattered armor). Saved with the game.",
         [
-            new("target", new TextKind(), false, "Target figure: \"leader\" / \"party\" (active leader, default), \"member:<n>\" or 1-based member number/name, or \"body:<id>\" / tactical body ID."),
+            new("target", new TextKind(), false, "Target figure: \"leader\" / \"party\" (active leader, default), \"character:<character id>\", or \"body:<id>\" / tactical body ID."),
             new("bone", new TextKind(), true, "Skeleton joint or logical part name to sever (for example \"head\", \"right_arm\", \"mixamorig:RightForeArm\")."),
             new("velocity", new ListKind(new NumberKind(), 3), false, "Added initial linear velocity [vx, vy, vz] in m/s (Tales coordinates: east, south, up; default [0, 0, 2.5])."),
             new("angular_velocity", new ListKind(new NumberKind(), 3), false, "Added initial angular velocity [wx, wy, wz] in rad/s (default [2, 4, 1])."),
@@ -497,8 +498,8 @@ public static class PresentationCues
         return hex ? text : throw new ScriptValueException($"{what} must be a hex colour (#rgb or #rrggbb), not \"{raw}\".");
     }
 
-    /// <summary>Canonical saved key for a 1-based party member's runtime figure overrides.</summary>
-    public static string MemberFigureKey(int oneBasedMember) => $"member:{oneBasedMember}";
+    /// <summary>Canonical saved key for a character's runtime figure overrides.</summary>
+    public static string CharacterFigureKey(string characterId) => $"character:{characterId}";
 
     /// <summary>Canonical saved key for a tactical body's runtime figure overrides.</summary>
     public static string BodyFigureKey(string areaQualifiedId, string bodyId) => $"body:{areaQualifiedId}@{bodyId}";
@@ -510,32 +511,17 @@ public static class PresentationCues
             : "leader";
         if (raw.Length == 0 || raw.Equals("leader", StringComparison.OrdinalIgnoreCase) || raw.Equals("party", StringComparison.OrdinalIgnoreCase))
         {
-            int leaderIdx = Domains.Tactics.TacticsDomain.ActiveLeaderIndex(campaign.Campaign);
-            return MemberFigureKey(leaderIdx + 1);
+            return Domains.Tactics.TacticsDomain.ActiveLeader(campaign.Campaign) is Character leader
+                ? CharacterFigureKey(leader.Id)
+                : throw new ScriptValueException($"{opName} $.target: the party is empty, so it has no leader.");
         }
 
-        if (raw.StartsWith("member:", StringComparison.OrdinalIgnoreCase))
+        if (raw.StartsWith("character:", StringComparison.OrdinalIgnoreCase))
         {
-            string rest = raw[7..].Trim();
-            if (int.TryParse(rest, out int memberNum) && memberNum >= 1 && memberNum <= Math.Max(1, campaign.Campaign.Party.Count))
-            {
-                return MemberFigureKey(memberNum);
-            }
-
-            throw new ScriptValueException($"{opName} $.target: unknown party member '{raw}'.");
-        }
-
-        if (int.TryParse(raw, out int num) && num >= 1 && num <= campaign.Campaign.Party.Count)
-        {
-            return MemberFigureKey(num);
-        }
-
-        for (int i = 0; i < campaign.Campaign.Party.Count; i++)
-        {
-            if (campaign.Campaign.Party[i].Name.Equals(raw, StringComparison.OrdinalIgnoreCase))
-            {
-                return MemberFigureKey(i + 1);
-            }
+            string id = raw[10..].Trim();
+            return ScriptMembers.Find(campaign.Campaign.Party, id) is Character member
+                ? CharacterFigureKey(member.Id)
+                : throw new ScriptValueException($"{opName} $.target: {ScriptMembers.Unknown(campaign.Campaign.Party, id, "active party member")}");
         }
 
         Definition area = Area(campaign, json);

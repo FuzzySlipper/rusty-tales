@@ -647,28 +647,15 @@ internal static partial class TacticsCommands
                 return;
             }
 
-            int targetIndex = -1;
-            if (int.TryParse(payload, out int num))
+            if (!Characters.CharacterSelector.TryPartyMember(party, payload, aliases: true, out int number, out bool ambiguous))
             {
-                targetIndex = num - 1;
-            }
-            else
-            {
-                for (int i = 0; i < party.Count; i++)
-                {
-                    if (party[i].Name.Equals(payload, StringComparison.OrdinalIgnoreCase))
-                    {
-                        targetIndex = i;
-                        break;
-                    }
-                }
-            }
-
-            if (targetIndex < 0 || targetIndex >= party.Count)
-            {
-                context.Emit(new RefusedFact($"there is no party member '{payload}' (1..{party.Count})."));
+                context.Emit(new RefusedFact(ambiguous
+                    ? $"more than one party member is called '{payload}'; use a number (1..{party.Count}) or a character ID."
+                    : $"there is no party member '{payload}' (1..{party.Count})."));
                 return;
             }
+
+            int targetIndex = number - 1;
 
             if (World(context) is TacticalWorld world)
             {
@@ -686,8 +673,8 @@ internal static partial class TacticsCommands
                 return;
             }
 
-            TacticsDomain.StateOf(campaign.State).ActiveLeaderIndex = targetIndex;
-            HotbarDomain.StateOf(campaign.State).ActiveMember = targetIndex + 1;
+            TacticsDomain.StateOf(campaign.State).ActiveLeaderId = party[targetIndex].Id;
+            HotbarDomain.StateOf(campaign.State).ActiveMemberId = party[targetIndex].Id;
             context.Emit(new TextFact($"Switched pointman to {party[targetIndex].Name}."));
         }
     }

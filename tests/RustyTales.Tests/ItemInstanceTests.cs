@@ -217,6 +217,7 @@ public sealed class ItemInstanceTests
         guard.Pack.Add(ItemCopy.Default(safeBand));
 
         CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [guard], 11);
+        guard = state.Party[0];
         CampaignRunner runner = new(rules, state);
         runner.Begin(DeterministicRandom.Shared);
 

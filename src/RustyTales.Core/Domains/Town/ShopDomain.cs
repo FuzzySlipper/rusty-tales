@@ -69,11 +69,11 @@ public sealed class ShopDomain : ITalesDomain
         [
             new("offer", new TextKind(), true, "Opaque stock offer handle returned by shop_offers() or the shop slice (for example \"shop:town:armory:0\" or \"shop:town:armory:dyn:0\")."),
             new("quantity", new IntegerKind(), false, "Number of copies to purchase (>= 1; default 1)."),
-            new("member", new TextKind(), false, "Optional acting party member (1-based index, name, or stable ID)."),
-            new("payer", new TextKind(), false, "Optional payer override: \"party\", \"member\", or a member ID/name/1-based index."),
-            new("recipient", new TextKind(), false, "Optional pack recipient override when per-member packs are enabled: \"shared\", \"member\", or a member ID/name/1-based index."),
+            new("member", new TextKind(), false, "Optional acting party member, by character ID."),
+            new("payer", new TextKind(), false, "Optional payer override: \"party\", \"member\", or a party member's character ID."),
+            new("recipient", new TextKind(), false, "Optional pack recipient override when per-member packs are enabled: \"shared\", \"member\", or a party member's character ID."),
         ],
-        """{ "op": "buy_offer", "offer": "shop:town:armory:0", "quantity": 1, "member": "1" }""");
+        """{ "op": "buy_offer", "offer": "shop:town:armory:0", "quantity": 1, "member": "ada.1" }""");
 
     /// <summary><c>{ "op": "sell_item", "place": "stash:party.1:2" }</c>.</summary>
     public static DefinitionType SellItemOp { get; } = new(
@@ -81,10 +81,10 @@ public sealed class ShopDomain : ITalesDomain
         "Sells a specific carried item copy addressed by its opaque place string to the currently open shop, optionally crediting an individual member.",
         [
             new("place", new TextKind(), true, "Opaque EntityPlace key returned by pack/party/shop reads (for example \"stash:party.1:2\")."),
-            new("member", new TextKind(), false, "Optional acting party member (1-based index, name, or stable ID)."),
-            new("payer", new TextKind(), false, "Optional proceeds recipient override: \"party\", \"member\", or a member ID/name/1-based index."),
+            new("member", new TextKind(), false, "Optional acting party member, by character ID."),
+            new("payer", new TextKind(), false, "Optional proceeds recipient override: \"party\", \"member\", or a party member's character ID."),
         ],
-        """{ "op": "sell_item", "place": "stash:party.1:2", "member": "1" }""");
+        """{ "op": "sell_item", "place": "stash:party.1:2", "member": "ada.1" }""");
 
     /// <summary><c>{ "op": "set_shop_session", "cash": 500, "markup": 1.15 }</c>.</summary>
     public static DefinitionType SetShopSessionOp { get; } = new(
@@ -101,19 +101,19 @@ public sealed class ShopDomain : ITalesDomain
         ],
         """{ "op": "set_shop_session", "cash": 500, "markup": 0.9 }""");
 
-    /// <summary><c>{ "op": "shop_service", "action": "negotiate", "member": "1", "target": "discount" }</c>.</summary>
+    /// <summary><c>{ "op": "shop_service", "action": "negotiate", "member": "ada.1", "target": "discount" }</c>.</summary>
     public static DefinitionType ShopServiceOp { get; } = new(
         "shop_service",
         "Runs an open-shop commerce service (buy, sell, give, pool, negotiate, pilfer, or a custom action) through the shop.transaction hook and deterministic settlement pipeline.",
         [
             new("action", new TextKind(), true, "Service action name (buy, sell, give, pool, negotiate, pilfer, or custom action)."),
-            new("member", new TextKind(), false, "Optional acting party member (1-based index, name, or stable ID)."),
+            new("member", new TextKind(), false, "Optional acting party member, by character ID."),
             new("offer", new TextKind(), false, "Optional opaque stock offer handle for buy/pilfer."),
             new("place", new TextKind(), false, "Optional opaque EntityPlace key for sell/give."),
             new("quantity", new IntegerKind(), false, "Optional quantity (>= 1; default 1)."),
             new("target", new TextKind(), false, "Optional target/currency/argument string for negotiate, pool, or custom services."),
         ],
-        """{ "op": "shop_service", "action": "negotiate", "member": "1", "target": "discount" }""");
+        """{ "op": "shop_service", "action": "negotiate", "member": "ada.1", "target": "discount" }""");
 
     public static ScriptRecord ShopStockOfferInfo { get; } = new(
         "ShopStockOfferInfo",

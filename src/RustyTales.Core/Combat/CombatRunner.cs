@@ -1233,7 +1233,7 @@ public sealed partial class CombatRunner
         RefreshUsesForItemChange(owner, combatCopy);
     }
 
-    /// <summary>Finds a live combatant by stable combat ID, character stable ID, or display name.</summary>
+    /// <summary>Finds a live combatant by its ID in this fight or by its character ID.</summary>
     internal Combatant? CombatantById(string token)
     {
         if (string.IsNullOrWhiteSpace(token))
@@ -1243,9 +1243,7 @@ public sealed partial class CombatRunner
 
         return Everyone.FirstOrDefault(member =>
             string.Equals(member.Id, token, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(member.Character?.EffectiveId, token, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(member.Name, token, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(member.DisplayName, token, StringComparison.OrdinalIgnoreCase));
+            || string.Equals(member.Character?.Id, token, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Applies inline script operations directly against a live combatant copy during combat hooks.</summary>

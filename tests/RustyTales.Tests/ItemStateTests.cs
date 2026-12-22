@@ -222,7 +222,9 @@ public sealed class ItemStateTests
             new DiceRoller(DeterministicRandom.Shared, 1, "test.keeper"),
             problems)!;
         Assert.Empty(problems);
-        return CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [keeper], 7);
+        CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [keeper], 7);
+        keeper = state.Party[0];
+        return state;
     }
 
     private static void WriteModules(TempModules modules)

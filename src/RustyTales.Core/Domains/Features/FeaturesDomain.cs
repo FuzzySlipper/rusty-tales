@@ -791,13 +791,13 @@ public sealed class FeatureState
     /// <summary>Saved fx decal stamps placed by <c>set_decal</c>, keyed by "module:area@decalId".</summary>
     public Dictionary<string, ScriptDecal> ScriptDecals { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Saved runtime hidden figure part/joint sets set by <c>set_figure_parts</c>, keyed by target key ("member:1" or "body:areaId@bodyId").</summary>
+    /// <summary>Saved runtime hidden figure part/joint sets set by <c>set_figure_parts</c>, keyed by target key ("character:kara.1" or "body:areaId@bodyId").</summary>
     public Dictionary<string, SortedSet<string>> FigureHiddenParts { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Saved runtime figure clip overrides set by <c>set_figure_clips</c>, keyed by target key ("member:1" or "body:areaId@bodyId").</summary>
+    /// <summary>Saved runtime figure clip overrides set by <c>set_figure_clips</c>, keyed by target key ("character:kara.1" or "body:areaId@bodyId").</summary>
     public Dictionary<string, Dictionary<string, string>> FigureClipOverrides { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Saved runtime physics ragdoll states set by <c>ragdoll_figure</c>, keyed by target key ("member:1" or "body:areaId@bodyId").</summary>
+    /// <summary>Saved runtime physics ragdoll states set by <c>ragdoll_figure</c>, keyed by target key ("character:kara.1" or "body:areaId@bodyId").</summary>
     public Dictionary<string, FigureRagdollState> FigureRagdolls { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Saved severed physics parts detached by <c>sever_figure_part</c>, keyed by target key.</summary>

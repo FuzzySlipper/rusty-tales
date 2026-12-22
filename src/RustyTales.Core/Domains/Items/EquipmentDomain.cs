@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Facts;
@@ -20,40 +21,40 @@ public sealed class EquipmentDomain : ITalesDomain
 
     public string Description => "Equipping, moving, splitting, merging, discarding, identifying, recharging, and using the party's items.";
 
-    /// <summary><c>{ "op": "equip_item", "member": "Ada", "place": "stash:party.1:0" }</c>.</summary>
+    /// <summary><c>{ "op": "equip_item", "member": "ada.1", "place": "stash:party.1:0" }</c>.</summary>
     public static DefinitionType EquipItemOp { get; } = new(
         "equip_item",
         "Equips a carried item copy onto a party member by opaque EntityPlace handle (from items_in/pack), pack cell, or item ID, enforcing eligibility, slot capacity, and curse rules.",
         [
-            new("member", new TextKind(), true, "Party member token (1-based index, display name, or stable character ID) who will wear the item."),
+            new("member", new TextKind(), true, "Character ID of the party member who will wear the item."),
             new("place", new TextKind(), true, "Opaque EntityPlace handle of a carried pack copy (for example \"stash:party.1:0\" or \"pack:tale.ada:1\"), pack cell, or item ID."),
             new("slot", new TextKind(), false, "Optional target equipment slot (for example \"hand\" or \"ring/2\"); omit to equip into whichever slot takes the item."),
         ],
-        """{ "op": "equip_item", "member": "Ada", "place": "stash:party.1:0" }""");
+        """{ "op": "equip_item", "member": "ada.1", "place": "stash:party.1:0" }""");
 
-    /// <summary><c>{ "op": "unequip_item", "place": "worn:tale.ada:hand:0" }</c>.</summary>
+    /// <summary><c>{ "op": "unequip_item", "place": "worn:ada.1:hand:0" }</c>.</summary>
     public static DefinitionType UnequipItemOp { get; } = new(
         "unequip_item",
         "Unequips an equipped item copy back into the member's pack by opaque EntityPlace handle (from party()/items_in), slot, or item ID, enforcing curse and pack-capacity rules.",
         [
-            new("place", new TextKind(), true, "Opaque EntityPlace handle of an equipped copy (for example \"worn:tale.ada:hand:0\"), slot (\"hand\", \"ring/2\"), or item ID."),
-            new("member", new TextKind(), false, "Party member token (1-based index, display name, or stable character ID). Optional when place is a worn:<memberIndex>:... EntityPlace handle; required otherwise."),
+            new("place", new TextKind(), true, "Opaque EntityPlace handle of an equipped copy (for example \"worn:ada.1:hand:0\"), slot (\"hand\", \"ring/2\"), or item ID."),
+            new("member", new TextKind(), false, "Character ID of the party member. Optional when place is a worn:<character id>:... EntityPlace handle; required otherwise."),
         ],
-        """{ "op": "unequip_item", "member": "Ada", "place": "worn:tale.ada:hand:0" }""");
+        """{ "op": "unequip_item", "member": "ada.1", "place": "worn:ada.1:hand:0" }""");
 
-    /// <summary><c>{ "op": "use_item", "member": "Ada", "item": "rules:wand", "power": 3, "context": "field" }</c>.</summary>
+    /// <summary><c>{ "op": "use_item", "member": "ada.1", "item": "rules:wand", "power": 3, "context": "field" }</c>.</summary>
     public static DefinitionType UseItemOp { get; } = new(
         "use_item",
         "Uses a carried or equipped item copy in a given context (invoking item.use, device_spell, or declarative use).",
         [
-            new("member", new TextKind(), true, "Acting party member token (1-based index, display name, or stable character ID)."),
+            new("member", new TextKind(), true, "The acting party member's character ID."),
             new("item", new TextKind(), true, "Item ID, pack cell, or canonical EntityPlace handle."),
             new("target", new TextKind(), false, "Optional target member token or target argument."),
             new("power", new NumberKind(), false, "Optional positive cast power level (for device_spell or item.use hooks)."),
             new("context", new TextKind(), false, "Optional context name (default \"field\"; e.g. \"field\", \"menu\", \"npc\", \"combat\", or custom)."),
             new("allow_equipped", new BooleanKind(), false, "When true, allows targeting an equipped item by ID."),
         ],
-        """{ "op": "use_item", "member": "Ada", "item": "rules:wand_fire", "target": "2", "power": 3, "context": "field" }""");
+        """{ "op": "use_item", "member": "ada.1", "item": "rules:wand_fire", "target": "borin.2", "power": 3, "context": "field" }""");
 
     /// <summary><c>{ "op": "split_item", "place": "pack:tale.ada:0", "count": 5 }</c>.</summary>
     public static DefinitionType SplitItemOp { get; } = new(
@@ -75,31 +76,31 @@ public sealed class EquipmentDomain : ITalesDomain
         ],
         """{ "op": "merge_items", "from": "stash:party.1:1", "to": "stash:party.1:0" }""");
 
-    /// <summary><c>{ "op": "identify_item", "member": "Ada", "place": "stash:party.1:0", "context": "field" }</c>.</summary>
+    /// <summary><c>{ "op": "identify_item", "member": "ada.1", "place": "stash:party.1:0", "context": "field" }</c>.</summary>
     public static DefinitionType IdentifyItemOp { get; } = new(
         "identify_item",
         "Attempts to identify an item copy (asking item.identify unless force is true, then running the default identify check or marking identified when forced).",
         [
-            new("member", new TextKind(), true, "Acting party member token (1-based index, name, or stable character ID)."),
+            new("member", new TextKind(), true, "The acting party member's character ID."),
             new("place", new TextKind(), false, "Optional pack cell, slot, or EntityPlace handle (defaults to first unidentified carried item)."),
             new("context", new TextKind(), false, "Optional identify context (default \"script\")."),
             new("force", new BooleanKind(), false, "When true, bypasses item.identify and class checks and marks the copy identified directly."),
         ],
-        """{ "op": "identify_item", "member": "Ada", "place": "stash:party.1:0", "force": true }""");
+        """{ "op": "identify_item", "member": "ada.1", "place": "stash:party.1:0", "force": true }""");
 
-    /// <summary><c>{ "op": "recharge_item", "member": "Ada", "place": "stash:party.1:0", "add": 3 }</c>.</summary>
+    /// <summary><c>{ "op": "recharge_item", "member": "ada.1", "place": "stash:party.1:0", "add": 3 }</c>.</summary>
     public static DefinitionType RechargeItemOp { get; } = new(
         "recharge_item",
         "Recharges (or destroys when destroy is true) a charged item copy, asking item.recharge unless force is true.",
         [
-            new("member", new TextKind(), true, "Acting party member token (1-based index, name, or stable character ID)."),
+            new("member", new TextKind(), true, "The acting party member's character ID."),
             new("place", new TextKind(), true, "Pack cell, slot, or EntityPlace handle of the item copy."),
             new("add", new NumberKind(), false, "Optional charges to add (omitted fills to max_charges)."),
             new("context", new TextKind(), false, "Optional recharge context (default \"script\")."),
             new("destroy", new BooleanKind(), false, "When true (and not intercepted by item.recharge), destroys the item copy."),
             new("force", new BooleanKind(), false, "When true, bypasses item.recharge and applies the recharge or destruction directly."),
         ],
-        """{ "op": "recharge_item", "member": "Ada", "place": "stash:party.1:0", "add": 4, "force": true }""");
+        """{ "op": "recharge_item", "member": "ada.1", "place": "stash:party.1:0", "add": 4, "force": true }""");
 
     public void Register(DomainRegistration domain)
     {
@@ -162,22 +163,6 @@ public sealed class EquipmentDomain : ITalesDomain
         }));
     }
 
-    private static int ResolveRequiredMember(CampaignContext campaign, JsonElement json, string opName)
-    {
-        if (!json.TryGetProperty("member", out JsonElement memberEl) || memberEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(memberEl.GetString()))
-        {
-            throw new ScriptValueException($"{opName} needs member, as text");
-        }
-
-        string token = memberEl.GetString()!.Trim();
-        if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, token, out int member))
-        {
-            throw new ScriptRefusedException($"{opName}: unknown party member '{token}'");
-        }
-
-        return member;
-    }
-
     private static string RequireText(JsonElement json, string field, string opName) =>
         json.TryGetProperty(field, out JsonElement value) && value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString())
             ? value.GetString()!.Trim()
@@ -191,7 +176,7 @@ public sealed class EquipmentDomain : ITalesDomain
             throw new ScriptRefusedException("equip_item cannot run while a turn-based combat is active.");
         }
 
-        int member = ResolveRequiredMember(campaign, json, "equip_item");
+        int member = ScriptMembers.Require(campaign, json, "equip_item");
         string place = RequireText(json, "place", "equip_item");
         string? slot = json.TryGetProperty("slot", out JsonElement slotEl) && slotEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(slotEl.GetString())
             ? slotEl.GetString()!.Trim()
@@ -218,11 +203,7 @@ public sealed class EquipmentDomain : ITalesDomain
         int member;
         if (json.TryGetProperty("member", out JsonElement memberEl) && memberEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(memberEl.GetString()))
         {
-            string token = memberEl.GetString()!.Trim();
-            if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, token, out member))
-            {
-                throw new ScriptRefusedException($"unequip_item: unknown party member '{token}'");
-            }
+            member = ScriptMembers.Require(campaign, json, "unequip_item");
         }
         else if (Conditions.EntityPlace.TryParse(place, out Conditions.EntityPlace? parsedWorn)
             && parsedWorn is { Kind: Conditions.EntityPlaceKind.WornItem, ContainerPath.Count: 0 })
@@ -253,13 +234,13 @@ public sealed class EquipmentDomain : ITalesDomain
     private static void ApplyUseItemOp(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        int member = ResolveRequiredMember(campaign, json, "use_item");
+        int member = ScriptMembers.Require(campaign, json, "use_item");
         string item = RequireText(json, "item", "use_item");
         string? rawTarget = json.TryGetProperty("target", out JsonElement targetEl) && targetEl.ValueKind == JsonValueKind.String
             ? targetEl.GetString()
             : null;
-        int? targetMember = !string.IsNullOrWhiteSpace(rawTarget) && CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, rawTarget.Trim(), out int tm)
-            ? tm
+        int? targetMember = ScriptMembers.Find(campaign.Campaign.Party, rawTarget) is Character targeted
+            ? campaign.Campaign.Party.IndexOf(targeted) + 1
             : null;
         int? power = json.TryGetProperty("power", out JsonElement powEl) && powEl.ValueKind == JsonValueKind.Number
             ? powEl.GetInt32()
@@ -294,7 +275,7 @@ public sealed class EquipmentDomain : ITalesDomain
     private static void ApplyIdentifyItemOp(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        int member = ResolveRequiredMember(campaign, json, "identify_item");
+        int member = ScriptMembers.Require(campaign, json, "identify_item");
         string? place = json.TryGetProperty("place", out JsonElement placeEl) && placeEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(placeEl.GetString())
             ? placeEl.GetString()!.Trim()
             : null;
@@ -308,7 +289,7 @@ public sealed class EquipmentDomain : ITalesDomain
     private static void ApplyRechargeItemOp(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        int member = ResolveRequiredMember(campaign, json, "recharge_item");
+        int member = ScriptMembers.Require(campaign, json, "recharge_item");
         string place = RequireText(json, "place", "recharge_item");
         int? add = json.TryGetProperty("add", out JsonElement addEl) && addEl.ValueKind == JsonValueKind.Number
             ? addEl.GetInt32()

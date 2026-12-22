@@ -577,6 +577,7 @@ public sealed class AskMovementAndHudExtensionsTests
         party[0].ActiveConditions.Apply(rules.Find(DefinitionTypes.Condition, "rifles-rules:bleeding", out _)!);
 
         CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, party, seed: 3));
+        party = [.. runner.State.Party];
         runner.Begin(DeterministicRandom.Shared);
         CampaignContext ctx = new(runner, null, []);
         PartyFormation formation = PartyFormation.Of(ctx)!;

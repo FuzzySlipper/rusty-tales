@@ -34,6 +34,7 @@ public sealed class SceneEventTests
             member.Tracks["hit_points"].Current = 10;
             Definition tale = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
             CampaignRunner runner = new(set.Rules, CampaignRunner.NewState(set.Rules, tale, [member], 19));
+            member = runner.State.Party[0];
 
             List<PlayFact> facts = runner.Begin(new EngineRandom(engine.Random));
             SceneCheckFact check = Assert.Single(facts.OfType<SceneCheckFact>());

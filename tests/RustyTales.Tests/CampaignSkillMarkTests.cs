@@ -30,6 +30,7 @@ public sealed class CampaignSkillMarkTests
             List<Character> party = OriginalParty(set, engine.Random);
             Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
             CampaignState state = CampaignRunner.NewState(set.Rules, campaignDefinition, party, 7);
+            party = [.. state.Party];
             CampaignRunner runner = new(set.Rules, state);
 
             SearchFact search = Assert.Single(runner.Execute("search", new EngineRandom(engine.Random)).OfType<SearchFact>());
@@ -122,6 +123,7 @@ public sealed class CampaignSkillMarkTests
 
             Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
             CampaignState state = CampaignRunner.NewState(set.Rules, campaignDefinition, [character], 13);
+            character = state.Party[0];
             CampaignRunner runner = new(set.Rules, state);
             SearchFact search = Assert.Single(runner.Execute("search", new EngineRandom(engine.Random)).OfType<SearchFact>());
 

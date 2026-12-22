@@ -265,8 +265,8 @@ public sealed class TacticalFigures : IDisposable
             }
 
             (IFigure fig, Definition? sheet) = Figure(scene, placement);
-            string physicsKey = placement.CompanionPartyIndex is int cIdx
-                ? PresentationCues.MemberFigureKey(cIdx + 1)
+            string physicsKey = placement.CompanionId is string characterId
+                ? PresentationCues.CharacterFigureKey(characterId)
                 : PresentationCues.BodyFigureKey(areaId, body.Id);
             _bodies[body.Id] = new Drawn(fig)
             {
@@ -337,11 +337,9 @@ public sealed class TacticalFigures : IDisposable
 
             // Sync palette, socket attachments (respecting active hotbar weapon slot), condition/script clip overrides & part masks, and downed/revived visual clip (#11952, #11962).
             BodyPlacement? resolvedPlacement = setup.ResolvePlacement(body.Id, state, runner.State.Party);
-            if (resolvedPlacement is { CompanionPartyIndex: int compIdx }
-                && compIdx >= 0
-                && compIdx < runner.State.Party.Count)
+            if (resolvedPlacement?.CompanionId is string companionId
+                && runner.State.Party.FirstOrDefault(member => member.Id == companionId) is Character companion)
             {
-                Character companion = runner.State.Party[compIdx];
                 // A palette set while the companion is drawn repaints it (and, when next emitted, what it holds).
                 drawn.Figure.Paint(companion.Look?.Colors ?? FigurePalette.Empty);
 
@@ -357,7 +355,7 @@ public sealed class TacticalFigures : IDisposable
                     }
                 }
 
-                string memberKey = PresentationCues.MemberFigureKey(compIdx + 1);
+                string memberKey = PresentationCues.CharacterFigureKey(companion.Id);
                 ResolveFigureOverrides(drawn.Sheet, companion.Conditions, runner.State.Features, memberKey, out Dictionary<string, string> compClips, out HashSet<string> compParts);
                 drawn.Figure.SetClipOverrides(compClips);
                 drawn.Figure.SetHiddenParts(compParts);
@@ -1062,11 +1060,9 @@ public sealed class TacticalFigures : IDisposable
     private (IFigure Figure, Definition? Sheet) Figure(AreaScene scene, BodyPlacement placement)
     {
         GameAreaContext ctx = scene.Game();
-        if (placement.CompanionPartyIndex is int compIdx
-            && compIdx >= 0
-            && compIdx < ctx.Runner.State.Party.Count)
+        if (placement.CompanionId is string companionId
+            && ctx.Runner.State.Party.FirstOrDefault(member => member.Id == companionId) is Character companion)
         {
-            Character companion = ctx.Runner.State.Party[compIdx];
             HotbarDomain.ResolveActiveSlot(ctx.Rules, ctx.Runner.State, companion, out ItemCopy? activeWeapon);
             if (CharacterFigure.Dress(ctx.Rules, companion, activeWeapon?.Item) is FigureDress dress
                 && _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(ctx.Rules, ctx.Set, dress.Sheet, dress.Params, FigureBillboard.Upright, dress.Colors)) is IFigure companionFigure)

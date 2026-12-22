@@ -28,6 +28,7 @@ public sealed class TempleTests
         party[0].Tracks["hit_points"].Current = 0;
         party[1].Tracks["hit_points"].Current = 1;
         CampaignRunner runner = new(set.Rules, CampaignRunner.NewState(set.Rules, set.Rules.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1));
+        party = [.. runner.State.Party];
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
@@ -73,6 +74,7 @@ public sealed class TempleTests
         List<Character> party = ShopTests.Party(modules, campaign, set);
         party[0].Tracks["hit_points"].Current = 1;
         CampaignState state = CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1);
+        party = [.. state.Party];
         CampaignRunner runner = new(set.Rules!, state);
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>

@@ -265,6 +265,8 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
         alex2.Tracks["hp"] = new TrackValue { Current = 15, Max = 15 };
 
         CampaignState state = CampaignRunner.NewState(rules, campaign, [alex1, alex2], seed: 7);
+        alex1 = state.Party[0];
+        alex2 = state.Party[1];
         Assert.NotEqual(alex1.Id, alex2.Id);
         state.Party[0].Id = "";
         string json = SaveFile.ToJson(state, set);

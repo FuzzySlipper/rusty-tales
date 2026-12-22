@@ -216,7 +216,10 @@ public sealed partial class CampaignRunner
         return party;
     }
 
-    /// <summary>A new campaign: the party at the start entry, variables at their initial values.</summary>
+    /// <summary>
+    /// A new campaign: the party at the start entry, variables at their initial values. The
+    /// characters given are reusable input, so the campaign plays copies of them.
+    /// </summary>
     public static CampaignState NewState(RuleSet rules, Definition campaign, IEnumerable<Character> party, ulong seed, IEnumerable<Character>? roster = null)
     {
         Definition area = rules.Reference(campaign, "$.start.area");
@@ -231,9 +234,12 @@ public sealed partial class CampaignRunner
                 "$.party"));
         }
 
-        void AddStartingCharacter(Character character, CharacterList destination)
+        void AddStartingCharacter(Character template, CharacterList destination)
         {
-            // A character file is reusable input; its identity belongs to this campaign.
+            Character character = template.Copy();
+
+            // Perception and identity belong to this campaign, never to one the character was in before.
+            character.Perception = null;
             if (!state.Characters.AllCharacters.AddNew(character))
             {
                 throw new RuleFailure(new ModuleDiagnostic(
@@ -253,10 +259,6 @@ public sealed partial class CampaignRunner
         Domains.Tactics.PartyFormation.Settle(rules, state);
         foreach (Character character in state.Party)
         {
-            // A character file is reusable input. Perception belongs to this
-            // expedition and must never leak from a prior campaign run.
-            character.Perception = null;
-
             if (character.HasPendingSkillPoints)
             {
                 throw new RuleFailure(new ModuleDiagnostic(
@@ -284,9 +286,8 @@ public sealed partial class CampaignRunner
 
             foreach (Character reserve in roster)
             {
-                reserve.Perception = null;
-                reserve.ForfeitsExperience = reserve.UsesFormerClasses;
                 AddStartingCharacter(reserve, state.Roster);
+                state.Roster[^1].ForfeitsExperience = reserve.UsesFormerClasses;
             }
         }
 
@@ -301,9 +302,7 @@ public sealed partial class CampaignRunner
                     continue;
                 }
 
-                Character reserve = rules.Npcs[npc].Copy();
-                reserve.Perception = null;
-                AddStartingCharacter(reserve, state.Roster);
+                AddStartingCharacter(rules.Npcs[npc], state.Roster);
             }
         }
 

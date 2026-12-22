@@ -179,13 +179,13 @@ public sealed class SkillsDomain : ITalesDomain
         "set_ranked_skill",
         "Sets or adjusts a party member's ranked skill level and optional mastery tier directly from TypeScript (removing the skill when level <= 0).",
         [
-            new("member", new TextKind(), true, "Party member stable ID, name, or 1-based index."),
+            new("member", new TextKind(), true, "The party member's character ID."),
             new("skill", new TextKind(), true, "Ranked skill ID."),
             new("level", new IntegerKind(), false, "Absolute skill level to set (<= 0 removes the skill). Mutually exclusive with delta."),
             new("delta", new IntegerKind(), false, "Signed delta added to the current skill level (defaults to 0 when omitted)."),
             new("tier", new IntegerKind(), false, "Optional mastery tier rank (>= 1; defaults to current tier or 1)."),
         ],
-        """{ "op": "set_ranked_skill", "member": "aria", "skill": "sword", "delta": 5 }""");
+        """{ "op": "set_ranked_skill", "member": "aria.1", "skill": "sword", "delta": 5 }""");
 
     public string Id => "skills";
 
@@ -967,21 +967,7 @@ public sealed class SkillsDomain : ITalesDomain
     private static void ApplySetRankedSkillOp(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        string memberToken = json.TryGetProperty("member", out JsonElement mEl)
-            ? mEl.ValueKind switch
-            {
-                JsonValueKind.String => mEl.GetString() ?? "",
-                JsonValueKind.Number => mEl.GetRawText(),
-                _ => throw new ScriptValueException("set_ranked_skill needs member as a character ID, name, or 1-based index"),
-            }
-            : throw new ScriptValueException("set_ranked_skill needs member");
-        if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, memberToken, out int member)
-            || member < 1
-            || member > campaign.Campaign.Party.Count)
-        {
-            throw new ScriptValueException($"set_ranked_skill could not resolve party member \"{memberToken}\"");
-        }
-
+        int member = ScriptMembers.Require(campaign, json, "set_ranked_skill");
         if (!json.TryGetProperty("skill", out JsonElement skEl) || skEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(skEl.GetString()))
         {
             throw new ScriptValueException("set_ranked_skill needs a non-empty skill ID");

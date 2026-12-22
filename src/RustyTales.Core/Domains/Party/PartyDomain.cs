@@ -232,18 +232,18 @@ public sealed class PartyDomain : ITalesDomain
         "set_character_trait",
         "Sets or clears a first-class character trait (for example \"gender\" -> \"female\") on an active party or reserve roster member.",
         [
-            new("member", new TextKind(), true, "Target character (1-based party index, stable ID, or name across active party and roster)."),
+            new("member", new TextKind(), true, "The character's ID, in the active party or the roster."),
             new("trait", new TextKind(), true, "Trait ID (for example \"gender\" or \"alignment\")."),
             new("value", new OrNullKind(new TextKind()), false, "New string trait value, or null/empty to remove the trait."),
         ],
-        """{ "op": "set_character_trait", "member": "1", "trait": "gender", "value": "female" }""");
+        """{ "op": "set_character_trait", "member": "aria.1", "trait": "gender", "value": "female" }""");
 
     private static readonly DefinitionType ManageRosterOp = new(
         "manage_roster",
         "Mutates the campaign's active party and reserve roster: create a character via CharacterRules (with traits, bonus points, skill pools, starting kits, and hooks), import a legacy character record via `character.import`, or rename, delete, activate, or deactivate a member while enforcing slot and active-party limits.",
         [
             new("action", new EnumKind(["create", "delete", "rename", "activate", "deactivate", "import_legacy"]), true, "Roster action to perform."),
-            new("member", new TextKind(), false, "Target character selector (stable ID, name, or 1-based slot) for delete, rename, activate, or deactivate."),
+            new("member", new TextKind(), false, "The character's ID, for delete, rename, activate, or deactivate."),
             new("name", new TextKind(), false, "New display name for rename (or fallback character name for create)."),
             new("active", new BooleanKind(), false, "For create or import_legacy: when true, adds directly to the active party (within max_active); default false adds to the reserve roster."),
             new("max_slots", new IntegerKind(), false, "Optional maximum total characters across active party + reserve roster (default 16)."),
@@ -254,7 +254,7 @@ public sealed class PartyDomain : ITalesDomain
             new("source", new TextKind(), false, "For import_legacy: optional source label passed to `character.import`."),
             new("seed", new TextKind(), false, "For import_legacy: optional deterministic unsigned 64-bit RNG seed as decimal text (for example \"639334378341234567\", using scope `tales.character`, matching CLI `--seed`); omit to roll from live campaign dice."),
         ],
-        """{ "op": "manage_roster", "action": "rename", "member": "aria", "name": "Aria the Bold" }""");
+        """{ "op": "manage_roster", "action": "rename", "member": "aria.1", "name": "Aria the Bold" }""");
 
     private static ScriptArg QueryRosterMembers(CampaignContext campaign)
     {
@@ -507,10 +507,10 @@ public sealed class PartyDomain : ITalesDomain
             }
             case "delete":
             {
-                Character? target = !string.IsNullOrWhiteSpace(memberToken) ? FindRosterCharacter(state, memberToken!) : null;
+                Character? target = FindRosterCharacter(state, memberToken);
                 if (target is null)
                 {
-                    campaign.FactSink.Add(new RefusedFact($"manage_roster delete: no character matches '{memberToken}'."));
+                    campaign.FactSink.Add(new RefusedFact($"manage_roster delete: {NoSuchCharacter(state, memberToken)}"));
                     return;
                 }
 
@@ -537,10 +537,10 @@ public sealed class PartyDomain : ITalesDomain
             }
             case "rename":
             {
-                Character? target = !string.IsNullOrWhiteSpace(memberToken) ? FindRosterCharacter(state, memberToken!) : null;
+                Character? target = FindRosterCharacter(state, memberToken);
                 if (target is null)
                 {
-                    campaign.FactSink.Add(new RefusedFact($"manage_roster rename: no character matches '{memberToken}'."));
+                    campaign.FactSink.Add(new RefusedFact($"manage_roster rename: {NoSuchCharacter(state, memberToken)}"));
                     return;
                 }
 
@@ -555,10 +555,10 @@ public sealed class PartyDomain : ITalesDomain
             }
             case "activate":
             {
-                Character? target = !string.IsNullOrWhiteSpace(memberToken) ? FindRosterCharacter(state, memberToken!) : null;
+                Character? target = FindRosterCharacter(state, memberToken);
                 if (target is null)
                 {
-                    campaign.FactSink.Add(new RefusedFact($"manage_roster activate: no character matches '{memberToken}'."));
+                    campaign.FactSink.Add(new RefusedFact($"manage_roster activate: {NoSuchCharacter(state, memberToken)}"));
                     return;
                 }
 
@@ -582,10 +582,10 @@ public sealed class PartyDomain : ITalesDomain
             }
             case "deactivate":
             {
-                Character? target = !string.IsNullOrWhiteSpace(memberToken) ? FindRosterCharacter(state, memberToken!) : null;
+                Character? target = FindRosterCharacter(state, memberToken);
                 if (target is null)
                 {
-                    campaign.FactSink.Add(new RefusedFact($"manage_roster deactivate: no character matches '{memberToken}'."));
+                    campaign.FactSink.Add(new RefusedFact($"manage_roster deactivate: {NoSuchCharacter(state, memberToken)}"));
                     return;
                 }
 
@@ -609,11 +609,12 @@ public sealed class PartyDomain : ITalesDomain
         }
     }
 
-    private static Character? FindRosterCharacter(CampaignState state, string selector)
-    {
-        Character[] candidates = [.. state.Party, .. state.Roster];
-        return CharacterSelector.Find(candidates, state.Party, selector, partyAliases: false, out _);
-    }
+    /// <summary>The active or waiting character with this exact ID.</summary>
+    private static Character? FindRosterCharacter(CampaignState state, string? id) =>
+        ScriptMembers.Find(state.Party, id) ?? ScriptMembers.Find(state.Roster, id);
+
+    private static string NoSuchCharacter(CampaignState state, string? id) =>
+        ScriptMembers.Unknown([.. state.Party, .. state.Roster], id ?? "", "party or roster character");
 
     private static CreationRequest? ParseCreationRequestJson(string? requestJson, string? fallbackName, List<PlayFact> facts)
     {

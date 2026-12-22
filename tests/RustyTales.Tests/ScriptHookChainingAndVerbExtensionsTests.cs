@@ -1573,7 +1573,7 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
 
         (RuleSet singleRules, CampaignRunner singleRunner) = StartCampaign(scratch, "drop-single", seed: 9);
         List<PlayFact> singleFacts = singleRunner.Execute("ui-drop spell drop-rules:mend hotbar 3 1 -", DeterministicRandom.Shared);
-        Assert.Equal("drop-rules:mend", HotbarDomain.StateOf(singleRunner.State.Domains).SlotsForMember(1)[3].Id);
+        Assert.Equal("drop-rules:mend", HotbarDomain.StateOf(singleRunner.State.Domains).SlotsFor(singleRunner.State.Party[0].Id)[3].Id);
         Assert.DoesNotContain(singleFacts.OfType<ScriptSaidFact>(), f => f.Text == "SHOULD BE DISCARDED");
         DomainContext singleCtx = new(singleRunner.State.Domains, singleRules, BuiltIn, null, [], singleRules.Scripts);
         Assert.Equal(0, ScriptSet.Field(singleCtx, singleRules.Scripts.FindModule("drop-single")!, "leaked").GetInt32());
@@ -1606,7 +1606,7 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         CampaignRunner nativeRunner = new(nativeRules, nativeState);
         nativeRunner.Begin(DeterministicRandom.Shared);
         nativeRunner.Execute("ui-drop spell drop-rules:mend hotbar 4 1 -", DeterministicRandom.Shared);
-        Assert.Equal("drop-rules:mend", HotbarDomain.StateOf(nativeRunner.State.Domains).SlotsForMember(1)[4].Id);
+        Assert.Equal("drop-rules:mend", HotbarDomain.StateOf(nativeRunner.State.Domains).SlotsFor(nativeRunner.State.Party[0].Id)[4].Id);
 
         // 3. Two-phase ui.drop returning blank string after roll() emits ScriptFailedFact, discards queued effects,
         //    and aborts without invoking built-in portrait heal on the mutated dice stream!
@@ -1963,7 +1963,7 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         Assert.DoesNotContain(passFacts.OfType<ScriptOperationFact>(), f => f.Operation == "advance_turn");
         Assert.DoesNotContain(passFacts.OfType<ScriptSaidFact>(), f => f.Text == "SHOULD BE DISCARDED");
         Assert.Equal(turnsBeforePass + 1, runner.State.ElapsedTurns); // Only ui-drop's own 1 turn, not the discarded +3!
-        Assert.Equal("op-rules:torch", HotbarDomain.StateOf(runner.State.Domains).SlotsForMember(1)[2].Id);
+        Assert.Equal("op-rules:torch", HotbarDomain.StateOf(runner.State.Domains).SlotsFor(runner.State.Party[0].Id)[2].Id);
         Assert.Equal(1, ScriptSet.Field(ctx, rules.Scripts.FindModule("op-camp")!, "handled_count").GetInt32());
     }
 

@@ -338,7 +338,7 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
             // Place companion at continuous pos (5.5, 3.5, 0) [cell 5,3] while pointman stands at (2.5, 3.5, 0) [cell 2,3].
             TacticsState tactics = TacticsDomain.StateOf(runner.State.Domains);
             tactics.SquadStance = "hold";
-            string compId = TacticsArea.CompanionBodyId(1);
+            string compId = TacticsArea.CompanionBodyId(runner.State.Party[1].Id);
             TacticalBody compBody = tactics.Areas["uw-camp:floor_a"][compId];
             compBody.X = 5;
             compBody.Y = 3;

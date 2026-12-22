@@ -644,6 +644,7 @@ public sealed class StructuralMutationAndRosterTests
             c.Tracks["hit_points"].Current = 0;
             c.ActiveConditions.Apply(dead);
             CampaignState s = CampaignRunner.NewState(rules, campaign, [c], seed);
+            c = s.Party[0];
             CampaignRunner r = new(rules, s);
             r.RunEvent(temple, DeterministicRandom.Shared);
             List<PlayFact> first = r.Execute("serve 1 1", DeterministicRandom.Shared);
@@ -675,6 +676,7 @@ public sealed class StructuralMutationAndRosterTests
             lucky.Tracks["hit_points"].Current = 0;
             lucky.ActiveConditions.Apply(dead);
             CampaignState s = CampaignRunner.NewState(rules, campaign, [lucky], seed);
+            lucky = s.Party[0];
             CampaignRunner r = new(rules, s);
             r.RunEvent(temple, DeterministicRandom.Shared);
             r.Execute("serve 1 1", DeterministicRandom.Shared);
@@ -706,6 +708,7 @@ public sealed class StructuralMutationAndRosterTests
         Character pip = StartingMember(rules, campaign, "Pip");
 
         CampaignState state = CampaignRunner.NewState(rules, campaign, [mira, pip], 42);
+        mira = state.Party[0];
         CampaignRunner runner = new(rules, state);
         runner.RunEvent(trainer, DeterministicRandom.Shared);
 

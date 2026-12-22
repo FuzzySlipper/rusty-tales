@@ -45,7 +45,7 @@ public static class WorldInteraction
         bool IsTacticalNpc = false,
         IDefinition? TacticalInteractEvent = null,
         AreaEdge? MapDoorEdge = null,
-        int? DownedCompanionIndex = null,
+        Character? DownedCompanion = null,
         FloorItem? FloorPickup = null,
         ActiveActor? AreaActor = null,
         string? AreaObjectId = null,
@@ -1092,7 +1092,7 @@ public static class WorldInteraction
             && target.FloorPickup is null
             && target.DroppedPickup is null
             && target.AreaObjectId is null
-            && target.DownedCompanionIndex is null
+            && target.DownedCompanion is null
             && target.Target is WorldTarget sdkTarget)
         {
             string sysArgs = !string.IsNullOrWhiteSpace(itemToken)
@@ -1110,7 +1110,7 @@ public static class WorldInteraction
         }
 
         // 1d. Downed party-backed 3D companion body: revive via `use` / `revive`.
-        if (target.DownedCompanionIndex is int compIdx && compIdx >= 0 && compIdx < runner.State.Party.Count)
+        if (target.DownedCompanion is Character downed)
         {
             if (verb is not ("use" or "revive" or "open"))
             {
@@ -1118,7 +1118,6 @@ public static class WorldInteraction
                 return;
             }
 
-            Character downed = runner.State.Party[compIdx];
             if (downed.Tracks.TryGetValue(DefeatedRule.CombatTrack(runner.Rules).Id, out TrackValue? track))
             {
                 decimal max = track.Max ?? 10m;
@@ -1449,7 +1448,7 @@ public static class WorldInteraction
     private static readonly HashSet<string> KnownPrefixes = new(
         [
             "interactable", "door", "place_door", "place_switch", "corpse", "corpseitem", "body", "bodymember", "tactics",
-            "actor", "object", "pickup", "floor", "party", "tile",
+            "actor", "object", "pickup", "floor", "character", "tile",
         ],
         StringComparer.OrdinalIgnoreCase);
 
@@ -1673,20 +1672,20 @@ public static class WorldInteraction
                 continue;
             }
 
-            if (placement.CompanionPartyIndex is int companion)
+            if (placement.CompanionId is string companionId)
             {
-                if (companion >= 0 && companion < runner.State.Party.Count && DefeatedRule.Holds(runner.Rules, runner.State.Party[companion]))
+                if (runner.State.Party.FirstOrDefault(member => member.Id == companionId) is Character companion && DefeatedRule.Holds(runner.Rules, companion))
                 {
-                    string fallen = runner.State.Party[companion].Name;
+                    string fallen = companion.Name;
                     result.Add(new Candidate(
                         body.Id,
                         fallen,
                         "companion",
                         reticle.Reach,
                         $"Revive {fallen}",
-                        runner.Rules.Domains.ResolveTarget(context, Conditions.EntityPlace.PartyMember(runner.State.Party[companion].Id).Key)!,
+                        runner.Rules.Domains.ResolveTarget(context, Conditions.EntityPlace.PartyMember(companion.Id).Key)!,
                         Description: $"{fallen} is down.",
-                        DownedCompanionIndex: companion));
+                        DownedCompanion: companion));
                 }
 
                 continue;

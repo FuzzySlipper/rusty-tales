@@ -48,6 +48,7 @@ public sealed class SpellRewardTests
 
             Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
             CampaignRunner runner = new(set.Rules!, CampaignRunner.NewState(set.Rules!, campaignDefinition, [character], 23));
+            character = runner.State.Party[0];
             List<PlayFact> facts = runner.Begin(new EngineRandom(engine.Random));
             SpellRewardFact reward = Assert.Single(facts.OfType<SpellRewardFact>());
             Assert.True(reward.Granted);
@@ -148,6 +149,7 @@ public sealed class SpellRewardTests
 
             Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
             CampaignRunner runner = new(set.Rules!, CampaignRunner.NewState(set.Rules!, campaignDefinition, [character], 25));
+            character = runner.State.Party[0];
             SpellRewardFact reward = Assert.Single(runner.Begin(new EngineRandom(engine.Random)).OfType<SpellRewardFact>());
             Assert.True(reward.Granted);
             Assert.Equal(1, reward.Level);
@@ -270,6 +272,7 @@ public sealed class SpellRewardTests
 
             Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
             CampaignRunner runner = new(set.Rules!, CampaignRunner.NewState(set.Rules!, campaignDefinition, [character], 28));
+            character = runner.State.Party[0];
             SpellRewardFact reward = Assert.Single(runner.Begin(new EngineRandom(engine.Random)).OfType<SpellRewardFact>());
             Assert.True(reward.Granted);
             Assert.Equal("ascend:flare", reward.Spell!.QualifiedId);

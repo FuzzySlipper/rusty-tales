@@ -66,6 +66,7 @@ public sealed class ExplorationStepTests
         hero.Equipment.Add(ItemCopy.Default(regenRing));
 
         CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [hero], 12);
+        hero = state.Party[0];
         CampaignRunner runner = new(rules, state);
         runner.Begin(DeterministicRandom.Shared);
 

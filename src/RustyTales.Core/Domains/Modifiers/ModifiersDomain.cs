@@ -140,15 +140,15 @@ public sealed class ModifiersDomain : ITalesDomain
             target = check.QualifiedId;
         }
 
-        string? memberName = Text(op, "member");
-        List<Character> members = memberName is null
+        string? memberId = Text(op, "member");
+        List<Character> members = memberId is null
             ? [.. context.Campaign.Party]
-            : [.. context.Campaign.Party.Where(member => string.Equals(member.Name, memberName, StringComparison.OrdinalIgnoreCase))];
+            : [.. context.Campaign.Party.Where(member => string.Equals(member.Id, memberId, StringComparison.Ordinal))];
         if (members.Count == 0)
         {
-            return memberName is null
+            return memberId is null
                 ? $"set_modifier from '{source}': the party is empty."
-                : $"set_modifier from '{source}': no party member is called '{memberName}'.";
+                : $"set_modifier from '{source}': {ScriptMembers.Unknown(context.Campaign.Party, memberId, "party member")}";
         }
 
         foreach (Character member in members)
@@ -157,7 +157,7 @@ public sealed class ModifiersDomain : ITalesDomain
             member.KeyedModifiers.Add(new KeyedModifier(source, scope, target, value));
         }
 
-        context.Emit(new ModifierFact("set", source, scope, target, memberName is null ? null : members[0].Name, "add", value));
+        context.Emit(new ModifierFact("set", source, scope, target, memberId is null ? null : members[0].Name, "add", value));
         return null;
     }
 

@@ -304,8 +304,8 @@ public sealed class CameraDrivenFpsRigTests
             """),
             ("scripts/fps.ts", """
             command("leader-rag", function () {
-              op({ op: "ragdoll_figure", target: "member:1", mode: "limp" });
-              op({ op: "sever_figure_part", target: "member:1", bone: "hand_r", velocity: [1, 0, 2] });
+              op({ op: "ragdoll_figure", target: "character:fpsrig-camp.lead", mode: "limp" });
+              op({ op: "sever_figure_part", target: "character:fpsrig-camp.lead", bone: "hand_r", velocity: [1, 0, 2] });
             });
             command("far-rally", function () {
               op({ op: "start_action", actor: "far_npc", action: "fpsrig-rules:rally" });
@@ -313,8 +313,8 @@ public sealed class CameraDrivenFpsRigTests
             """),
             ("scripts/out/fps.js", """
             command("leader-rag", function () {
-              op({ op: "ragdoll_figure", target: "member:1", mode: "limp" });
-              op({ op: "sever_figure_part", target: "member:1", bone: "hand_r", velocity: [1, 0, 2] });
+              op({ op: "ragdoll_figure", target: "character:fpsrig-camp.lead", mode: "limp" });
+              op({ op: "sever_figure_part", target: "character:fpsrig-camp.lead", bone: "hand_r", velocity: [1, 0, 2] });
             });
             command("far-rally", function () {
               op({ op: "start_action", actor: "far_npc", action: "fpsrig-rules:rally" });
@@ -508,7 +508,7 @@ public sealed class CameraDrivenFpsRigTests
                 view!.Advance(simulationStep: 23, admittedSteps: 1, stepSeconds: 0.016, hostSeconds: 0.016);
                 view.Tick();
                 Assert.Equal(1, view.Ragdolls.ActiveRagdollCount);
-                Assert.True(view.Ragdolls.TryReadRagdoll("member:1", out DynamicsRagdollResult ragResult));
+                Assert.True(view.Ragdolls.TryReadRagdoll("character:fpsrig-camp.lead", out DynamicsRagdollResult ragResult));
                 Assert.True(ragResult.Bones.Length >= 2);
                 Vector3 ragRoot = ragResult.Bones.Span[0].Translation;
                 Assert.True(
@@ -516,7 +516,7 @@ public sealed class CameraDrivenFpsRigTests
                     $"Expected leader ragdoll away from origin near (25, *, 25), got {ragRoot}");
 
                 Assert.Equal(1, view.Ragdolls.ActiveSeveredPartCount);
-                Assert.True(view.Ragdolls.TryReadSeveredPart("member:1", out DynamicsSeveredPartReadout sevReadout));
+                Assert.True(view.Ragdolls.TryReadSeveredPart("character:fpsrig-camp.lead", out DynamicsSeveredPartReadout sevReadout));
                 Assert.True(
                     sevReadout.Placement.Translation.X > 20f && sevReadout.Placement.Translation.Z > 20f,
                     $"Expected leader severed part away from origin near (25, *, 25), got {sevReadout.Placement.Translation}");

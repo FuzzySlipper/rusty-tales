@@ -55,7 +55,7 @@ internal sealed partial class TacticalWorld
 
             if (BehaviorOf(body) is not TacticalBehavior behavior)
             {
-                if (IsContinuous && PlacementOf(body).CompanionPartyIndex.HasValue)
+                if (IsContinuous && PlacementOf(body).CompanionId is not null)
                 {
                     ThinkDefaultCompanion(body);
                 }
@@ -269,7 +269,7 @@ internal sealed partial class TacticalWorld
     internal bool IsPartyAllied(TacticalBody body)
     {
         BodyPlacement p = PlacementOf(body);
-        if (p.Party || p.CompanionPartyIndex.HasValue)
+        if (p.Party || p.CompanionId is not null)
         {
             return true;
         }

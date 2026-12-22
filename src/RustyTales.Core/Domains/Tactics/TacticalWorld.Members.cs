@@ -69,7 +69,7 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>The creature the actor <paramref name="creature"/> names reads as self, or null when none here has one.</summary>
-    internal Creature? SelfOf(string creature) => FindActor(creature, ordered: false).Actor is Actor actor ? SelfOf(actor) : null;
+    internal Creature? SelfOf(string creature) => ActorById(creature) is Actor actor ? SelfOf(actor) : null;
 
     /// <summary>
     /// Runs <paramref name="operations"/>' operations on the member <paramref name="creature"/>
@@ -79,10 +79,9 @@ internal sealed partial class TacticalWorld
     /// </summary>
     public string? Operate(string creature, Definition operations)
     {
-        (Actor? actor, string? why) = FindActor(creature, ordered: false);
-        if (actor is null)
+        if (ActorById(creature) is not Actor actor)
         {
-            return why;
+            return NoActor(creature);
         }
 
         bool down;
@@ -395,7 +394,7 @@ internal sealed partial class TacticalWorld
         _context.Emit(new MemberDownFact(Area.QualifiedId, body.Id, placement.Name, actor.Id, actor.Name, NowMs));
         string monster = actor.Member is null ? placement.Members.First(entry => entry.Id == actor.Id).Monster.QualifiedId : "";
         _context.Raise(TacticsHooks.MemberDown, new MemberDownRaised(Area.QualifiedId, body.Id, actor.Id, actor.Member is not null, monster, by?.Body.Id ?? "", by?.Id ?? "", NowMs));
-        bool isCompanion = placement.CompanionPartyIndex.HasValue;
+        bool isCompanion = placement.CompanionId is not null;
         bool vitalDown = (placement.Party || isCompanion)
             && actor.Member is Character fallen
             && PartyFormation.PositionOf(_context.Runner, fallen)?.Vital == true;

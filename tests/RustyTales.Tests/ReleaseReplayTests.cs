@@ -6,8 +6,8 @@ namespace RustyTales.Tests;
 /// modules and transcripts in Fixtures/release-0.1.0-fuse were made by the
 /// unchanged tales-v0.1.0 release in a clean workspace (no .NET, Node or source).
 /// This build must play those packed modules, with the script JavaScript v0.1.0
-/// compiled, and say what v0.1.0 said, apart from the damage a fuse rolls, including
-/// across a save made here.
+/// compiled, and say what v0.1.0 said, including across a save made here, apart from the damage
+/// a fuse rolls (#12117) and with the one script line #12106 has authors change.
 /// Saves themselves aren't kept compatible while Tales has no players.
 /// </summary>
 public sealed partial class ReleaseReplayTests
@@ -35,7 +35,7 @@ public sealed partial class ReleaseReplayTests
     public void Release_packed_campaigns_replay_unchanged(string campaign, string seed, string scenario)
     {
         using TempModules scratch = new();
-        string modules = Path.Combine(Fixture, "modules");
+        string modules = MigratedModules(scratch);
         string packed = Path.Combine(modules, $"{campaign}-0.1.0.rpak");
         string scripts = Path.Combine(Fixture, "scripts", campaign);
         string transcripts = Path.Combine(Fixture, "transcripts", campaign);
@@ -53,6 +53,46 @@ public sealed partial class ReleaseReplayTests
 
         string second = Play(scratch, "--campaign", packed, "--modules", modules, "--load", "here.json", "--script", Path.Combine(scripts, $"{scenario}.b.txt"));
         SaysTheSame(Path.Combine(transcripts, $"{scenario}.b.txt"), second);
+    }
+
+    [Fact]
+    public void The_unmigrated_extension_says_how_scripts_name_characters_now()
+    {
+        using TempModules scratch = new();
+        string modules = Path.Combine(Fixture, "modules");
+        string played = Play(scratch, "--campaign", Path.Combine(modules, "powder-0.1.0.rpak"), "--modules", modules, "--seed", "7", "--script", Path.Combine(Fixture, "scripts", "powder", "3-same-tick.txt"));
+        Assert.Contains("Scripts name characters by ID:", played, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The released packs, with powder-fuse following docs/migrations/characters-by-id.md: it named
+    /// the party members it wounds, and scripts now use their IDs (#12106). Every other pack is
+    /// the one v0.1.0 made.
+    /// </summary>
+    private static string MigratedModules(TempModules scratch)
+    {
+        string modules = Path.Combine(scratch.Root, "released");
+        Directory.CreateDirectory(modules);
+        foreach (string pack in Directory.GetFiles(Path.Combine(Fixture, "modules"), "*.rpak"))
+        {
+            if (!Path.GetFileName(pack).StartsWith("powder-fuse-", StringComparison.Ordinal))
+            {
+                File.Copy(pack, Path.Combine(modules, Path.GetFileName(pack)));
+            }
+        }
+
+        string fuse = Path.Combine(modules, "powder-fuse");
+        string source = Path.Combine(Fixture, "source", "powder-fuse");
+        foreach (string file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
+        {
+            string copy = Path.Combine(fuse, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+            File.WriteAllText(copy, File.ReadAllText(file).Replace("creature: member.name", "creature: member.id", StringComparison.Ordinal));
+        }
+
+        (int code, string output) = CampaignTests.Run(scratch, "module", "validate", fuse, "--modules", modules);
+        Assert.True(code == 0, output);
+        return modules;
     }
 
     [Fact]

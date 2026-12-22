@@ -237,7 +237,7 @@ public sealed class EquipmentAndSpellScriptOpsTests
             say("missing-lv5");
             return;
           }
-          op({ op: "equip_item", member: "ada", place: lv5.place });
+          op({ op: "equip_item", member: "eqsp-camp.ada", place: lv5.place });
         });
 
         command("equip-band-slot2", () => {
@@ -247,7 +247,7 @@ public sealed class EquipmentAndSpellScriptOpsTests
             say("missing-band");
             return;
           }
-          op({ op: "equip_item", member: "ada", place: band.place, slot: "ring/2" });
+          op({ op: "equip_item", member: "eqsp-camp.ada", place: band.place, slot: "ring/2" });
         });
 
         command("equip-heavy-axe", () => {
@@ -257,11 +257,11 @@ public sealed class EquipmentAndSpellScriptOpsTests
             say("missing-axe");
             return;
           }
-          op({ op: "equip_item", member: "ada", place: axe.place });
+          op({ op: "equip_item", member: "eqsp-camp.ada", place: axe.place });
         });
 
         command("unequip-sword-inferred", () => {
-          const worn = items_in("equipment:Ada").find(e => e.id === "eqsp-rules:sword");
+          const worn = items_in("equipment:eqsp-camp.ada").find(e => e.id === "eqsp-rules:sword");
           if (!worn) {
             say("missing-worn-sword");
             return;
@@ -271,28 +271,28 @@ public sealed class EquipmentAndSpellScriptOpsTests
         });
 
         command("unequip-hex-ring", () => {
-          const hex = items_in("equipment:Ada").find(e => e.id === "eqsp-rules:hex_band");
+          const hex = items_in("equipment:eqsp-camp.ada").find(e => e.id === "eqsp-rules:hex_band");
           if (!hex) {
             say("missing-hex");
             return;
           }
-          op({ op: "unequip_item", member: "ada", place: hex.place });
+          op({ op: "unequip_item", member: "eqsp-camp.ada", place: hex.place });
         });
 
         command("cast-mend-borin", () => {
-          op({ op: "cast_spell", member: "ada", spell: "eqsp-rules:mend", target: "borin", context: "field" });
+          op({ op: "cast_spell", member: "eqsp-camp.ada", spell: "eqsp-rules:mend", target: "eqsp-camp.borin", context: "field" });
         });
 
         command("memorise-two", () => {
-          op({ op: "memorise_spells", member: "ada", spells: ["eqsp-rules:mend", "eqsp-rules:ward"] });
+          op({ op: "memorise_spells", member: "eqsp-camp.ada", spells: ["eqsp-rules:mend", "eqsp-rules:ward"] });
         });
 
         command("memorise-overflow", () => {
-          op({ op: "memorise_spells", member: "ada", spells: ["eqsp-rules:mend", "eqsp-rules:ward", "eqsp-rules:mend"] });
+          op({ op: "memorise_spells", member: "eqsp-camp.ada", spells: ["eqsp-rules:mend", "eqsp-rules:ward", "eqsp-rules:mend"] });
         });
 
         command("memorise-unknown", () => {
-          op({ op: "memorise_spells", member: "ada", spells: ["eqsp-rules:forbidden_bolt"] });
+          op({ op: "memorise_spells", member: "eqsp-camp.ada", spells: ["eqsp-rules:forbidden_bolt"] });
         });
         """);
 
@@ -534,17 +534,17 @@ public sealed class EquipmentAndSpellScriptOpsTests
         command("try-ring-2", () => {
           const ring = items_in("pack").find(c => c.id === "eqedge-rules:ring_a");
           if (!ring) { say("missing-ring"); return; }
-          op({ op: "equip_item", member: "hero", place: ring.place, slot: "ring/2" });
+          op({ op: "equip_item", member: "eqedge-camp.hero", place: ring.place, slot: "ring/2" });
         });
 
         command("try-swap-dagger", () => {
           const dagger = items_in("pack").find(c => c.id === "eqedge-rules:dagger");
           if (!dagger) { say("missing-dagger"); return; }
-          op({ op: "equip_item", member: "hero", place: dagger.place });
+          op({ op: "equip_item", member: "eqedge-camp.hero", place: dagger.place });
         });
 
         command("try-unequip-gs", () => {
-          const gs = items_in("equipment:Hero").find(c => c.id === "eqedge-rules:greatsword");
+          const gs = items_in("equipment:eqedge-camp.hero").find(c => c.id === "eqedge-rules:greatsword");
           if (!gs) { say("missing-gs"); return; }
           op({ op: "unequip_item", place: gs.place });
         });

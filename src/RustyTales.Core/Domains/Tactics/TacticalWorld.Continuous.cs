@@ -122,7 +122,7 @@ internal sealed partial class TacticalWorld
         }
 
         BodyPlacement struckPlacement = PlacementOf(struck);
-        if (struckPlacement.Party || struckPlacement.CompanionPartyIndex.HasValue)
+        if (struckPlacement.Party || struckPlacement.CompanionId is not null)
         {
             return;
         }
@@ -169,7 +169,7 @@ internal sealed partial class TacticalWorld
             }
 
             BodyPlacement allyPlacement = PlacementOf(ally);
-            if (allyPlacement.Party || allyPlacement.CompanionPartyIndex.HasValue)
+            if (allyPlacement.Party || allyPlacement.CompanionId is not null)
             {
                 continue;
             }

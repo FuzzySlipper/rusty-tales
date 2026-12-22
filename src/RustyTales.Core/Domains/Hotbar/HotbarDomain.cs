@@ -25,20 +25,20 @@ public sealed class HotbarState
 
     public const int MaxSlot = 12;
 
-    /// <summary>Currently selected 1-based party member whose hotbar is shown.</summary>
-    public int ActiveMember { get; set; } = 1;
+    /// <summary>The character whose hotbar is shown; null, or someone who left the party, means the first member.</summary>
+    public string? ActiveMemberId { get; set; }
 
-    /// <summary>Per-member bindings keyed by 1-based member index, then 1-based slot (1..12).</summary>
-    public Dictionary<int, Dictionary<int, HotbarSlot>> Members { get; } = [];
+    /// <summary>Each character's bindings, by character ID, then 1-based slot (1..12).</summary>
+    public Dictionary<string, Dictionary<int, HotbarSlot>> Members { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Optional shared party-wide hotbar slots keyed by 1-based slot (1..12).</summary>
     public Dictionary<int, HotbarSlot> Shared { get; } = [];
 
-    /// <summary>Per-member assigned Quick Spell qualified IDs, keyed by 1-based member index.</summary>
-    public Dictionary<int, string> QuickSpells { get; } = [];
+    /// <summary>Each character's Quick Spell (its qualified ID), by character ID.</summary>
+    public Dictionary<string, string> QuickSpells { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Per-member active equipment slot ID (for <c>area.continuous.hotbar_slots</c> multi-slot switching), keyed by 1-based member index.</summary>
-    public Dictionary<int, string> ActiveSlots { get; } = [];
+    /// <summary>Per-member active equipment slot ID (for <c>area.continuous.hotbar_slots</c> multi-slot switching), by character ID.</summary>
+    public Dictionary<string, string> ActiveSlots { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Optional runtime override for active hotbar slot count (1..12), persisted in saves.</summary>
     public int? SlotCountOverride { get; set; }
@@ -60,12 +60,26 @@ public sealed class HotbarState
         return DefaultSlotCount;
     }
 
-    public Dictionary<int, HotbarSlot> SlotsForMember(int member)
+    /// <summary>The 1-based party number of the member whose hotbar is shown.</summary>
+    public int ActiveMemberNumber(IReadOnlyList<Character> party)
     {
-        if (!Members.TryGetValue(member, out Dictionary<int, HotbarSlot>? slots))
+        for (int index = 0; index < party.Count; index++)
+        {
+            if (party[index].Id == ActiveMemberId)
+            {
+                return index + 1;
+            }
+        }
+
+        return 1;
+    }
+
+    public Dictionary<int, HotbarSlot> SlotsFor(string characterId)
+    {
+        if (!Members.TryGetValue(characterId, out Dictionary<int, HotbarSlot>? slots))
         {
             slots = [];
-            Members[member] = slots;
+            Members[characterId] = slots;
         }
 
         return slots;
@@ -189,9 +203,22 @@ public sealed class HotbarDomain : ITalesDomain
             else
             {
                 int member = entry.TryGetProperty("member", out JsonElement mEl) && mEl.TryGetInt32(out int m) && m >= 1 ? m : 1;
-                hotbar.SlotsForMember(member)[slot] = new HotbarSlot(kind, id!, label);
+                if (member <= runner.State.Party.Count)
+                {
+                    hotbar.SlotsFor(runner.State.Party[member - 1].Id)[slot] = new HotbarSlot(kind, id!, label);
+                }
             }
         }
+    }
+
+    /// <summary>The party member at the operation's 1-based <c>member</c> position, else the one whose hotbar is shown.</summary>
+    private static Character MemberOf(CampaignContext campaign, HotbarState hotbar, JsonElement json, string opName)
+    {
+        IReadOnlyList<Character> party = campaign.Campaign.Party;
+        int number = json.TryGetProperty("member", out JsonElement value) && value.TryGetInt32(out int given) ? given : hotbar.ActiveMemberNumber(party);
+        return number >= 1 && number <= party.Count
+            ? party[number - 1]
+            : throw new ScriptRefusedException($"{opName}: there is no party member {number} (1..{party.Count}).");
     }
 
     private static void ApplyHotbarBindOp(DomainContext context, JsonElement json)
@@ -217,8 +244,7 @@ public sealed class HotbarDomain : ITalesDomain
         }
         else
         {
-            int member = json.TryGetProperty("member", out JsonElement mEl) && mEl.TryGetInt32(out int m) && m >= 1 ? m : hotbar.ActiveMember;
-            hotbar.SlotsForMember(member)[slot] = new HotbarSlot(kind, id, label);
+            hotbar.SlotsFor(MemberOf(campaign, hotbar, json, "hotbar_bind").Id)[slot] = new HotbarSlot(kind, id, label);
         }
     }
 
@@ -238,8 +264,7 @@ public sealed class HotbarDomain : ITalesDomain
         }
         else
         {
-            int member = json.TryGetProperty("member", out JsonElement mEl) && mEl.TryGetInt32(out int m) && m >= 1 ? m : hotbar.ActiveMember;
-            if (hotbar.Members.TryGetValue(member, out Dictionary<int, HotbarSlot>? slots))
+            if (hotbar.Members.TryGetValue(MemberOf(campaign, hotbar, json, "hotbar_clear").Id, out Dictionary<int, HotbarSlot>? slots))
             {
                 slots.Remove(slot);
             }
@@ -250,7 +275,7 @@ public sealed class HotbarDomain : ITalesDomain
     {
         CampaignContext campaign = CampaignContext.Of(context);
         HotbarState hotbar = StateOf(campaign.Runner.State.Domains);
-        int member = json.TryGetProperty("member", out JsonElement mEl) && mEl.TryGetInt32(out int m) && m >= 1 ? m : hotbar.ActiveMember;
+        string member = MemberOf(campaign, hotbar, json, "quickspell_set").Id;
         if (!json.TryGetProperty("spell", out JsonElement spellEl) || spellEl.ValueKind == JsonValueKind.Null)
         {
             hotbar.QuickSpells.Remove(member);
@@ -293,7 +318,7 @@ public sealed class HotbarDomain : ITalesDomain
     {
         HotbarState hotbar = StateOf(runner.State.Domains);
         int partyCount = runner.State.Party.Count;
-        int activeMember = partyCount > 0 ? Math.Clamp(hotbar.ActiveMember, 1, partyCount) : 1;
+        int activeMember = hotbar.ActiveMemberNumber(runner.State.Party);
 
         JsonArray sharedArr = [];
         foreach ((int slot, HotbarSlot binding) in hotbar.Shared.OrderBy(e => e.Key))
@@ -308,7 +333,7 @@ public sealed class HotbarDomain : ITalesDomain
             int memberNum = i + 1;
             Character member = runner.State.Party[i];
             JsonArray slotsArr = [];
-            if (hotbar.Members.TryGetValue(memberNum, out Dictionary<int, HotbarSlot>? bindings))
+            if (hotbar.Members.TryGetValue(member.Id, out Dictionary<int, HotbarSlot>? bindings))
             {
                 foreach ((int slot, HotbarSlot binding) in bindings.OrderBy(e => e.Key))
                 {
@@ -317,7 +342,7 @@ public sealed class HotbarDomain : ITalesDomain
             }
 
             JsonObject? quickSpellObj = null;
-            if (hotbar.QuickSpells.TryGetValue(memberNum, out string? quickId) && !string.IsNullOrWhiteSpace(quickId))
+            if (hotbar.QuickSpells.TryGetValue(member.Id, out string? quickId) && !string.IsNullOrWhiteSpace(quickId))
             {
                 Definition? qDef = runner.Rules.Find(DefinitionTypes.Spell, quickId, out _);
                 quickSpellObj = new JsonObject
@@ -537,10 +562,10 @@ public sealed class HotbarDomain : ITalesDomain
         }
 
         HotbarState hotbar = StateOf(runner.State.Domains);
-        int member = Math.Clamp(explicitMember ?? hotbar.ActiveMember, 1, runner.State.Party.Count);
+        int member = Math.Clamp(explicitMember ?? hotbar.ActiveMemberNumber(runner.State.Party), 1, runner.State.Party.Count);
         HotbarSlot? binding = shared
             ? (hotbar.Shared.TryGetValue(slot, out HotbarSlot? sh) ? sh : null)
-            : (hotbar.Members.TryGetValue(member, out Dictionary<int, HotbarSlot>? mSlots) && mSlots.TryGetValue(slot, out HotbarSlot? mb) ? mb : null);
+            : (hotbar.Members.TryGetValue(runner.State.Party[member - 1].Id, out Dictionary<int, HotbarSlot>? mSlots) && mSlots.TryGetValue(slot, out HotbarSlot? mb) ? mb : null);
 
         if (binding is null && !shared && hotbar.Shared.TryGetValue(slot, out HotbarSlot? sharedFallback))
         {
@@ -643,19 +668,8 @@ public sealed class HotbarDomain : ITalesDomain
             : null;
         HotbarState? hotbar = Find(state.Domains);
 
-        int memberIndex = -1;
-        for (int i = 0; i < state.Party.Count; i++)
-        {
-            if (ReferenceEquals(state.Party[i], leader))
-            {
-                memberIndex = i;
-                break;
-            }
-        }
-
-        int memberNum = memberIndex >= 0 ? memberIndex + 1 : Tactics.TacticsDomain.ActiveLeaderIndex(state) + 1;
         if (hotbar is not null
-            && hotbar.ActiveSlots.TryGetValue(memberNum, out string? selectedSlot)
+            && hotbar.ActiveSlots.TryGetValue(leader.Id, out string? selectedSlot)
             && !string.IsNullOrWhiteSpace(selectedSlot))
         {
             if (configuredSlots is null || configuredSlots.Count == 0
@@ -712,7 +726,7 @@ public sealed class HotbarDomain : ITalesDomain
                 }
 
                 HotbarState hotbar = StateOf(runner.State.Domains);
-                hotbar.ActiveSlots[leaderIndex + 1] = slotId;
+                hotbar.ActiveSlots[leader.Id] = slotId;
                 facts.Add(new TextFact($"{leader.Name} readies {slotted.DisplayName} ({slotId})."));
                 return;
             }
@@ -825,7 +839,7 @@ public sealed class HotbarDomain : ITalesDomain
                         return;
                     }
 
-                    int member = hotbar.ActiveMember;
+                    int member = hotbar.ActiveMemberNumber(runner.State.Party);
                     string id;
                     if (kind == "command")
                     {
@@ -846,9 +860,9 @@ public sealed class HotbarDomain : ITalesDomain
                         hotbar.Shared[slot] = binding;
                         campaign.FactSink.Add(new TextFact($"Bound shared hotbar slot {slot} to {kind} {id}."));
                     }
-                    else
+                    else if (HasMember(runner, member, campaign.FactSink))
                     {
-                        hotbar.SlotsForMember(member)[slot] = binding;
+                        hotbar.SlotsFor(runner.State.Party[member - 1].Id)[slot] = binding;
                         campaign.FactSink.Add(new TextFact($"Bound member {member} hotbar slot {slot} to {kind} {id}."));
                     }
 
@@ -871,8 +885,13 @@ public sealed class HotbarDomain : ITalesDomain
                     }
                     else
                     {
-                        int member = words.Count > idx + 1 && int.TryParse(words[idx + 1], out int m) && m >= 1 ? m : hotbar.ActiveMember;
-                        if (hotbar.Members.TryGetValue(member, out Dictionary<int, HotbarSlot>? slots))
+                        int member = words.Count > idx + 1 && int.TryParse(words[idx + 1], out int m) && m >= 1 ? m : hotbar.ActiveMemberNumber(runner.State.Party);
+                        if (!HasMember(runner, member, campaign.FactSink))
+                        {
+                            return;
+                        }
+
+                        if (hotbar.Members.TryGetValue(runner.State.Party[member - 1].Id, out Dictionary<int, HotbarSlot>? slots))
                         {
                             slots.Remove(slot);
                         }
@@ -892,8 +911,13 @@ public sealed class HotbarDomain : ITalesDomain
                         return;
                     }
 
-                    int member = words.Count >= 5 && int.TryParse(words[4], out int m) && m >= 1 ? m : hotbar.ActiveMember;
-                    Dictionary<int, HotbarSlot> slots = hotbar.SlotsForMember(member);
+                    int member = words.Count >= 5 && int.TryParse(words[4], out int m) && m >= 1 ? m : hotbar.ActiveMemberNumber(runner.State.Party);
+                    if (!HasMember(runner, member, campaign.FactSink))
+                    {
+                        return;
+                    }
+
+                    Dictionary<int, HotbarSlot> slots = hotbar.SlotsFor(runner.State.Party[member - 1].Id);
                     slots.TryGetValue(a, out HotbarSlot? slotA);
                     slots.TryGetValue(b, out HotbarSlot? slotB);
                     if (slotB is not null) slots[a] = slotB; else slots.Remove(a);
@@ -903,22 +927,26 @@ public sealed class HotbarDomain : ITalesDomain
                 }
                 case "select":
                 {
-                    if (words.Count < 3 || !int.TryParse(words[2], out int m) || m < 1 || m > Math.Max(1, runner.State.Party.Count))
+                    if (words.Count < 3 || !int.TryParse(words[2], out int m) || m < 1 || m > runner.State.Party.Count)
                     {
                         campaign.FactSink.Add(new RefusedFact("Usage: hotbar select <member-number>"));
                         return;
                     }
 
-                    hotbar.ActiveMember = m;
-                    string name = m <= runner.State.Party.Count ? runner.State.Party[m - 1].Name : $"Member {m}";
-                    campaign.FactSink.Add(new TextFact($"Selected {name}'s hotbar."));
+                    hotbar.ActiveMemberId = runner.State.Party[m - 1].Id;
+                    campaign.FactSink.Add(new TextFact($"Selected {runner.State.Party[m - 1].Name}'s hotbar."));
                     return;
                 }
                 case "list":
                 {
-                    int member = words.Count >= 3 && int.TryParse(words[2], out int m) && m >= 1 ? m : hotbar.ActiveMember;
+                    int member = words.Count >= 3 && int.TryParse(words[2], out int m) && m >= 1 ? m : hotbar.ActiveMemberNumber(runner.State.Party);
+                    if (!HasMember(runner, member, campaign.FactSink))
+                    {
+                        return;
+                    }
+
                     List<string> lines = [];
-                    if (hotbar.Members.TryGetValue(member, out Dictionary<int, HotbarSlot>? mSlots))
+                    if (hotbar.Members.TryGetValue(runner.State.Party[member - 1].Id, out Dictionary<int, HotbarSlot>? mSlots))
                     {
                         foreach ((int s, HotbarSlot b) in mSlots.OrderBy(e => e.Key))
                         {
@@ -943,6 +971,17 @@ public sealed class HotbarDomain : ITalesDomain
                     campaign.FactSink.Add(new RefusedFact($"Unknown hotbar action '{sub}'. Use: bind, use, clear, swap, select, or list."));
                     return;
             }
+        }
+
+        private static bool HasMember(CampaignRunner runner, int member, List<PlayFact> facts)
+        {
+            if (member >= 1 && member <= runner.State.Party.Count)
+            {
+                return true;
+            }
+
+            facts.Add(new RefusedFact($"Member {member} is out of range (1..{runner.State.Party.Count})."));
+            return false;
         }
     }
 
@@ -1061,7 +1100,7 @@ public sealed class HotbarDomain : ITalesDomain
                 for (int i = 0; i < partyCount; i++)
                 {
                     int m = i + 1;
-                    string label = hotbar.QuickSpells.TryGetValue(m, out string? qId)
+                    string label = hotbar.QuickSpells.TryGetValue(runner.State.Party[i].Id, out string? qId)
                         ? (runner.Rules.Find(DefinitionTypes.Spell, qId, out _)?.Name ?? qId)
                         : "none";
                     summary.Add($"{m}. {runner.State.Party[i].Name}: {label}");
@@ -1082,7 +1121,7 @@ public sealed class HotbarDomain : ITalesDomain
                         return;
                     }
 
-                    string label = hotbar.QuickSpells.TryGetValue(directMember, out string? qId)
+                    string label = hotbar.QuickSpells.TryGetValue(runner.State.Party[directMember - 1].Id, out string? qId)
                         ? (runner.Rules.Find(DefinitionTypes.Spell, qId, out _)?.Name ?? qId)
                         : "none";
                     campaign.FactSink.Add(new TextFact($"{runner.State.Party[directMember - 1].Name}'s quick spell: {label}."));
@@ -1120,7 +1159,7 @@ public sealed class HotbarDomain : ITalesDomain
                 {
                     int m = words.Count >= 3 && int.TryParse(words[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed)
                         ? parsed
-                        : hotbar.ActiveMember;
+                        : hotbar.ActiveMemberNumber(runner.State.Party);
                     ClearQuickSpell(runner, hotbar, m, context.Dice, campaign.FactSink);
                     return;
                 }
@@ -1128,7 +1167,7 @@ public sealed class HotbarDomain : ITalesDomain
                 {
                     int m = words.Count >= 3 && int.TryParse(words[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed)
                         ? parsed
-                        : hotbar.ActiveMember;
+                        : hotbar.ActiveMemberNumber(runner.State.Party);
                     string? target = words.Count >= 4 ? string.Join(' ', words.Skip(3)) : null;
                     CastQuickSpell(runner, hotbar, m, target, context.Dice, campaign.FactSink);
                     return;
@@ -1184,7 +1223,7 @@ public sealed class HotbarDomain : ITalesDomain
                 return;
             }
 
-            hotbar.QuickSpells[member] = spellDef.QualifiedId;
+            hotbar.QuickSpells[caster.Id] = spellDef.QualifiedId;
             if (CampaignHook(runner, "assign_command") is string hook && hook.Length > 0)
             {
                 runner.ExecuteNestedCommand(ExpandHook(hook, member, spellDef), dice, facts);
@@ -1203,7 +1242,7 @@ public sealed class HotbarDomain : ITalesDomain
                 return;
             }
 
-            hotbar.QuickSpells.Remove(member);
+            hotbar.QuickSpells.Remove(runner.State.Party[member - 1].Id);
             if (CampaignHook(runner, "clear_command") is string hook && hook.Length > 0)
             {
                 runner.ExecuteNestedCommand(ExpandHook(hook, member, null), dice, facts);
@@ -1223,7 +1262,7 @@ public sealed class HotbarDomain : ITalesDomain
             }
 
             Character caster = runner.State.Party[member - 1];
-            if (!hotbar.QuickSpells.TryGetValue(member, out string? spellId) || string.IsNullOrWhiteSpace(spellId))
+            if (!hotbar.QuickSpells.TryGetValue(caster.Id, out string? spellId) || string.IsNullOrWhiteSpace(spellId))
             {
                 facts.Add(new RefusedFact($"{caster.Name} has no quick spell assigned. Open the Spellbook (B) and click ★ on a spell, or run `quickspell set {member} <spell>`."));
                 return;
@@ -1328,8 +1367,14 @@ public sealed class HotbarDomain : ITalesDomain
         private static string HandleHotbarDrop(CampaignRunner runner, UiDropPayload p, List<PlayFact> facts)
         {
             HotbarState hotbar = StateOf(runner.State.Domains);
+            IReadOnlyList<Character> party = runner.State.Party;
+            if (party.Count == 0)
+            {
+                return Refuse(facts, "There is no active party member.");
+            }
+
             bool shared = p.TargetId.StartsWith("shared:", StringComparison.OrdinalIgnoreCase);
-            int targetMember = hotbar.ActiveMember;
+            int targetMember = hotbar.ActiveMemberNumber(party);
             string slotText;
             if (shared)
             {
@@ -1356,8 +1401,8 @@ public sealed class HotbarDomain : ITalesDomain
                 && int.TryParse(srcSlot[7..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int fromSlot) && fromSlot is >= 1 and <= HotbarState.MaxSlot)
             {
                 int fromMember = p.SourceMember >= 1 ? Math.Clamp(p.SourceMember, 1, Math.Max(1, runner.State.Party.Count)) : targetMember;
-                Dictionary<int, HotbarSlot> fromSlots = hotbar.SlotsForMember(fromMember);
-                Dictionary<int, HotbarSlot> toSlots = shared ? hotbar.Shared : hotbar.SlotsForMember(targetMember);
+                Dictionary<int, HotbarSlot> fromSlots = hotbar.SlotsFor(party[fromMember - 1].Id);
+                Dictionary<int, HotbarSlot> toSlots = shared ? hotbar.Shared : hotbar.SlotsFor(party[targetMember - 1].Id);
                 fromSlots.TryGetValue(fromSlot, out HotbarSlot? a);
                 toSlots.TryGetValue(targetSlot, out HotbarSlot? b);
                 if (b is not null) fromSlots[fromSlot] = b; else fromSlots.Remove(fromSlot);
@@ -1375,7 +1420,7 @@ public sealed class HotbarDomain : ITalesDomain
             }
             else
             {
-                hotbar.SlotsForMember(targetMember)[targetSlot] = entry;
+                hotbar.SlotsFor(party[targetMember - 1].Id)[targetSlot] = entry;
                 facts.Add(new TextFact($"Bound member {targetMember} hotbar slot {targetSlot} to {bindKind} {p.SourceId}."));
             }
 
@@ -1605,23 +1650,27 @@ public sealed class HotbarDomain : ITalesDomain
         int? Y);
 }
 
-/// <summary>Version 1 save section for <see cref="HotbarState"/>.</summary>
+/// <summary>Version 2 save section for <see cref="HotbarState"/>.</summary>
 public sealed class HotbarSection : StateSection<HotbarState>
 {
     public override string Id => "hotbar";
 
-    public override int Version => 1;
+    public override int Version => 2;
 
     public override HotbarState Create() => new();
 
     public override void Write(Utf8JsonWriter writer, HotbarState state)
     {
-        if (state.ActiveMember == 1 && !state.HasAnyBindings() && !state.SeededStartingHotbar && state.SlotCountOverride is null)
+        if (state.ActiveMemberId is null && !state.HasAnyBindings() && !state.SeededStartingHotbar && state.SlotCountOverride is null)
         {
             return;
         }
 
-        writer.WriteNumber("active_member", state.ActiveMember);
+        if (state.ActiveMemberId is string active)
+        {
+            writer.WriteString("active_member", active);
+        }
+
         if (state.SlotCountOverride is int slotCountOverride)
         {
             writer.WriteNumber("slot_count", slotCountOverride);
@@ -1646,14 +1695,14 @@ public sealed class HotbarSection : StateSection<HotbarState>
         if (state.Members.Any(m => m.Value.Count > 0))
         {
             writer.WriteStartObject("members");
-            foreach ((int member, Dictionary<int, HotbarSlot> slots) in state.Members.OrderBy(e => e.Key))
+            foreach ((string member, Dictionary<int, HotbarSlot> slots) in state.Members.OrderBy(e => e.Key, StringComparer.Ordinal))
             {
                 if (slots.Count == 0)
                 {
                     continue;
                 }
 
-                writer.WriteStartObject(member.ToString(CultureInfo.InvariantCulture));
+                writer.WriteStartObject(member);
                 foreach ((int slot, HotbarSlot entry) in slots.OrderBy(e => e.Key))
                 {
                     WriteSlot(writer, slot.ToString(CultureInfo.InvariantCulture), entry);
@@ -1668,11 +1717,11 @@ public sealed class HotbarSection : StateSection<HotbarState>
         if (state.QuickSpells.Count > 0)
         {
             writer.WriteStartObject("quick_spells");
-            foreach ((int member, string spellId) in state.QuickSpells.OrderBy(e => e.Key))
+            foreach ((string member, string spellId) in state.QuickSpells.OrderBy(e => e.Key, StringComparer.Ordinal))
             {
                 if (!string.IsNullOrWhiteSpace(spellId))
                 {
-                    writer.WriteString(member.ToString(CultureInfo.InvariantCulture), spellId);
+                    writer.WriteString(member, spellId);
                 }
             }
 
@@ -1682,11 +1731,11 @@ public sealed class HotbarSection : StateSection<HotbarState>
         if (state.ActiveSlots.Count > 0)
         {
             writer.WriteStartObject("active_slots");
-            foreach ((int member, string slotId) in state.ActiveSlots.OrderBy(e => e.Key))
+            foreach ((string member, string slotId) in state.ActiveSlots.OrderBy(e => e.Key, StringComparer.Ordinal))
             {
                 if (!string.IsNullOrWhiteSpace(slotId))
                 {
-                    writer.WriteString(member.ToString(CultureInfo.InvariantCulture), slotId);
+                    writer.WriteString(member, slotId);
                 }
             }
 
@@ -1715,9 +1764,9 @@ public sealed class HotbarSection : StateSection<HotbarState>
             return state;
         }
 
-        if (json.TryGetProperty("active_member", out JsonElement amEl) && amEl.TryGetInt32(out int am) && am >= 1)
+        if (json.TryGetProperty("active_member", out JsonElement amEl) && amEl.ValueKind == JsonValueKind.String)
         {
-            state.ActiveMember = am;
+            state.ActiveMemberId = amEl.GetString();
         }
 
         if (json.TryGetProperty("slot_count", out JsonElement scEl) && scEl.TryGetInt32(out int sc) && sc is >= 1 and <= HotbarState.MaxSlot)
@@ -1739,10 +1788,9 @@ public sealed class HotbarSection : StateSection<HotbarState>
         {
             foreach (JsonProperty memberProp in membersEl.EnumerateObject())
             {
-                if (int.TryParse(memberProp.Name, NumberStyles.Integer, CultureInfo.InvariantCulture, out int member)
-                    && member >= 1 && memberProp.Value.ValueKind == JsonValueKind.Object)
+                if (memberProp.Value.ValueKind == JsonValueKind.Object)
                 {
-                    ReadSlotMap(memberProp.Value, state.SlotsForMember(member));
+                    ReadSlotMap(memberProp.Value, state.SlotsFor(memberProp.Name));
                 }
             }
         }
@@ -1751,12 +1799,10 @@ public sealed class HotbarSection : StateSection<HotbarState>
         {
             foreach (JsonProperty prop in qsEl.EnumerateObject())
             {
-                if (int.TryParse(prop.Name, NumberStyles.Integer, CultureInfo.InvariantCulture, out int member)
-                    && member >= 1
-                    && prop.Value.ValueKind == JsonValueKind.String
+                if (prop.Value.ValueKind == JsonValueKind.String
                     && !string.IsNullOrWhiteSpace(prop.Value.GetString()))
                 {
-                    state.QuickSpells[member] = prop.Value.GetString()!;
+                    state.QuickSpells[prop.Name] = prop.Value.GetString()!;
                 }
             }
         }
@@ -1765,12 +1811,10 @@ public sealed class HotbarSection : StateSection<HotbarState>
         {
             foreach (JsonProperty prop in asEl.EnumerateObject())
             {
-                if (int.TryParse(prop.Name, NumberStyles.Integer, CultureInfo.InvariantCulture, out int member)
-                    && member >= 1
-                    && prop.Value.ValueKind == JsonValueKind.String
+                if (prop.Value.ValueKind == JsonValueKind.String
                     && !string.IsNullOrWhiteSpace(prop.Value.GetString()))
                 {
-                    state.ActiveSlots[member] = prop.Value.GetString()!;
+                    state.ActiveSlots[prop.Name] = prop.Value.GetString()!;
                 }
             }
         }

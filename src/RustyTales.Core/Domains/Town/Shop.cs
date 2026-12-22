@@ -361,7 +361,7 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        Character? actingMember = ResolveMember(memberToken);
+        Character? actingMember = MemberNamedByPlayer(memberToken);
         if (!string.IsNullOrWhiteSpace(memberToken) && actingMember is null)
         {
             facts.Add(new RefusedFact($"'{memberToken}' is not a party member."));
@@ -389,10 +389,10 @@ public sealed partial class Shop(CampaignRunner runner)
         }
 
         ShopSession session = CurrentOrEmptySession(shop);
-        Character? actingMember = ResolveMember(memberToken);
-        if (!string.IsNullOrWhiteSpace(memberToken) && actingMember is null)
+        if (!TryScriptMember(memberToken, facts, out Character? actingMember)
+            || !KnowsPayee(payerOverride, "payer", facts)
+            || !KnowsPayee(recipientOverride, "recipient", facts))
         {
-            facts.Add(new RefusedFact($"'{memberToken}' is not a party member."));
             return;
         }
 
@@ -588,7 +588,7 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        Character? actingMember = ResolveMember(memberToken);
+        Character? actingMember = MemberNamedByPlayer(memberToken);
         if (!string.IsNullOrWhiteSpace(memberToken) && actingMember is null)
         {
             facts.Add(new RefusedFact($"'{memberToken}' is not a party member."));
@@ -613,10 +613,8 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        Character? actingMember = ResolveMember(memberToken);
-        if (!string.IsNullOrWhiteSpace(memberToken) && actingMember is null)
+        if (!TryScriptMember(memberToken, facts, out Character? actingMember) || !KnowsPayee(payerOverride, "payer", facts))
         {
-            facts.Add(new RefusedFact($"'{memberToken}' is not a party member."));
             return;
         }
 
@@ -642,7 +640,7 @@ public sealed partial class Shop(CampaignRunner runner)
         DiceRoller? dice)
     {
         ShopSession session = CurrentOrEmptySession(shop);
-        Character? seller = actingMember ?? (!string.IsNullOrWhiteSpace(held.Holder) ? ResolveMember(held.Holder) : null);
+        Character? seller = actingMember ?? HolderOf(held);
         string requestedPayer = !string.IsNullOrWhiteSpace(payerOverride) ? payerOverride! : "party";
 
         decimal baseItemPrice = checked(ItemCost(held.Item) * held.Copy.Count);

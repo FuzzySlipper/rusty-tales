@@ -38,33 +38,33 @@ public sealed class TavernDomain : ITalesDomain
         ],
         """{ "type": "event", "id": "gilgamesh", "kind": "tavern", "text": "Welcome to the tavern. Form your party.", "currency": "classic:gold" }""");
 
-    /// <summary><c>{ "op": "roster_add", "roster": "1" }</c>.</summary>
+    /// <summary><c>{ "op": "roster_add", "roster": "cora.3" }</c>.</summary>
     public static DefinitionType RosterAddOp { get; } = new(
         "roster_add",
         "Moves a reserve roster adventurer into the active party while a tavern is open, enforcing party capacity and settling packs.",
         [
-            new("roster", new TextKind(), true, "Reserve roster character token (1-based roster index, stable character ID, or display name)."),
+            new("roster", new TextKind(), true, "The waiting character's ID."),
         ],
-        """{ "op": "roster_add", "roster": "1" }""");
+        """{ "op": "roster_add", "roster": "cora.3" }""");
 
-    /// <summary><c>{ "op": "roster_remove", "member": "2" }</c>.</summary>
+    /// <summary><c>{ "op": "roster_remove", "member": "borin.2" }</c>.</summary>
     public static DefinitionType RosterRemoveOp { get; } = new(
         "roster_remove",
         "Moves an active party member out of the party into the reserve roster while a tavern is open.",
         [
-            new("member", new TextKind(), true, "Active party member token (1-based index, stable character ID, or display name)."),
+            new("member", new TextKind(), true, "The active party member's character ID."),
         ],
-        """{ "op": "roster_remove", "member": "2" }""");
+        """{ "op": "roster_remove", "member": "borin.2" }""");
 
-    /// <summary><c>{ "op": "roster_swap", "member": "1", "roster": "1" }</c>.</summary>
+    /// <summary><c>{ "op": "roster_swap", "member": "ada.1", "roster": "cora.3" }</c>.</summary>
     public static DefinitionType RosterSwapOp { get; } = new(
         "roster_swap",
         "Swaps an active party member with a reserve roster adventurer while a tavern is open.",
         [
-            new("member", new TextKind(), true, "Active party member token (1-based index, stable character ID, or display name)."),
-            new("roster", new TextKind(), true, "Reserve roster character token (1-based roster index, stable character ID, or display name)."),
+            new("member", new TextKind(), true, "The active party member's character ID."),
+            new("roster", new TextKind(), true, "The waiting character's ID."),
         ],
-        """{ "op": "roster_swap", "member": "1", "roster": "1" }""");
+        """{ "op": "roster_swap", "member": "ada.1", "roster": "cora.3" }""");
 
     /// <summary><c>{ "op": "recover_stranded", "index": 1 }</c>.</summary>
     public static DefinitionType RecoverStrandedOp { get; } = new(
@@ -198,73 +198,17 @@ public sealed class TavernDomain : ITalesDomain
         }
     }
 
-    private static int ResolvePartyMember(CampaignContext campaign, JsonElement json, string opName)
-    {
-        if (!json.TryGetProperty("member", out JsonElement el) || el.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(el.GetString()))
-        {
-            throw new ScriptValueException($"{opName} needs member, as non-empty text");
-        }
-
-        string token = el.GetString()!.Trim();
-        if (!CampaignRunner.TryResolveScriptMemberToken(campaign.Campaign.Party, token, out int member, out bool ambiguous))
-        {
-            throw new ScriptRefusedException(ambiguous
-                ? $"{opName}: '{token}' matches multiple active party members; specify a stable character ID or 1-based party index."
-                : $"{opName}: unknown active party member '{token}'.");
-        }
-
-        return member;
-    }
-
     private static int ResolveRosterIndex(CampaignContext campaign, JsonElement json, string opName)
     {
-        if (!json.TryGetProperty("roster", out JsonElement el) || el.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(el.GetString()))
+        string? id = json.TryGetProperty("roster", out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        if (string.IsNullOrWhiteSpace(id))
         {
-            throw new ScriptValueException($"{opName} needs roster, as non-empty text");
+            throw new ScriptValueException($"{opName} needs roster, as a character ID.");
         }
 
-        string token = el.GetString()!.Trim();
-        IReadOnlyList<Character> roster = campaign.Campaign.Roster;
-        for (int i = 0; i < roster.Count; i++)
-        {
-            if (string.Equals(roster[i].EffectiveId, token, StringComparison.OrdinalIgnoreCase))
-            {
-                return i + 1;
-            }
-        }
-
-        if (int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out int numeric))
-        {
-            if (numeric < 1 || numeric > roster.Count)
-            {
-                throw new ScriptRefusedException(roster.Count == 0
-                    ? $"{opName}: the reserve roster is empty."
-                    : $"{opName}: choose a waiting roster member from 1 to {roster.Count}.");
-            }
-
-            return numeric;
-        }
-
-        List<int> byName = [];
-        for (int i = 0; i < roster.Count; i++)
-        {
-            if (string.Equals(roster[i].Name, token, StringComparison.OrdinalIgnoreCase))
-            {
-                byName.Add(i + 1);
-            }
-        }
-
-        if (byName.Count == 1)
-        {
-            return byName[0];
-        }
-
-        if (byName.Count > 1)
-        {
-            throw new ScriptRefusedException($"{opName}: '{token}' matches multiple reserve roster members; specify a stable character ID or 1-based roster index.");
-        }
-
-        throw new ScriptRefusedException($"{opName}: unknown reserve roster member '{token}'.");
+        return ScriptMembers.Find(campaign.Campaign.Roster, id) is Character waiting
+            ? campaign.Campaign.Roster.IndexOf(waiting) + 1
+            : throw new ScriptRefusedException($"{opName}: {ScriptMembers.Unknown(campaign.Campaign.Roster, id, "waiting roster character")}");
     }
 
     private static void ApplyRosterAddOp(DomainContext context, JsonElement json)
@@ -304,7 +248,7 @@ public sealed class TavernDomain : ITalesDomain
             throw new ScriptRefusedException("roster_remove can only be used while inside a tavern.");
         }
 
-        int member = ResolvePartyMember(campaign, json, "roster_remove");
+        int member = ScriptMembers.Require(campaign, json, "roster_remove");
         List<PlayFact> local = [];
         campaign.Runner.Tavern.TavernRemove(member, local);
         if (local.OfType<RefusedFact>().FirstOrDefault() is RefusedFact refused)
@@ -328,7 +272,7 @@ public sealed class TavernDomain : ITalesDomain
             throw new ScriptRefusedException("roster_swap can only be used while inside a tavern.");
         }
 
-        int member = ResolvePartyMember(campaign, json, "roster_swap");
+        int member = ScriptMembers.Require(campaign, json, "roster_swap");
         int rosterIndex = ResolveRosterIndex(campaign, json, "roster_swap");
         List<PlayFact> local = [];
         campaign.Runner.Tavern.TavernSwap(member, rosterIndex, local);

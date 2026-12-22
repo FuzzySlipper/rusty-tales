@@ -1,9 +1,11 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using RustyTales.Core.Characters;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Tests.Beacons;
 
 namespace RustyTales.Tests;
 
@@ -48,6 +50,7 @@ public sealed class CharacterImportFieldsTests
           "look": { "sprite": "art:body", "choices": { "head": "braided" }, "palette": { "primary": "#5f6e44" } },
           "perception": { "scope": "crypt", "mode": "keen" }, "retained_spells": true, "forfeits_experience": true,
           "combat_control": "manual", "tags": ["scout"], "traits": { "gender": "female" }, "story_flags": { "met_king": true },
+          "capabilities": { "temperature": { "version": 1, "state": { "minimum": 10, "maximum": 20, "current": 13 } } },
           "maps": { "affinity": { "smith": 3 } }, "bitsets": { "lore": [1, 4] }, "pools": { "luck": { "current": 2, "max": 5 } }
         }
         """;
@@ -327,7 +330,7 @@ public sealed class CharacterImportFieldsTests
               }
             ]
             """);
-        ModuleSet set = ModuleLoader.Load(campaign, [scratch.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [scratch.Root, Path.Combine(Rules.RepositoryRoot, "modules")], domains: TalesDomains.Build([new TemperatureDomain()]));
         Assert.Empty(set.Diagnostics);
         return set;
     }

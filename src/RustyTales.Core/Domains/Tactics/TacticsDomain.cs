@@ -126,16 +126,20 @@ public sealed class TacticsDomain : ITalesDomain
 
     public static TacticsState StateOf(DomainState state) => state.Get(Section);
 
-    /// <summary>0-based index into <see cref="CampaignState.Party"/> of the active pointman (defaults to 0).</summary>
-    public static int ActiveLeaderIndex(CampaignState state)
+    /// <summary>Where the active pointman stands in <see cref="CampaignState.Party"/>, from 0; the first member when nobody was chosen or who was has left.</summary>
+    public static int ActiveLeaderIndex(CampaignState state) => LeaderIndex(state.Party, Find(state.Domains)?.ActiveLeaderId);
+
+    internal static int LeaderIndex(IReadOnlyList<Characters.Character> party, string? leaderId)
     {
-        if (state.Party.Count == 0)
+        for (int index = 0; index < party.Count; index++)
         {
-            return 0;
+            if (party[index].Id == leaderId)
+            {
+                return index;
+            }
         }
 
-        int raw = Find(state.Domains)?.ActiveLeaderIndex ?? 0;
-        return Math.Clamp(raw, 0, state.Party.Count - 1);
+        return 0;
     }
 
     /// <summary>Active pointman <see cref="Characters.Character"/> (defaults to <c>state.Party[0]</c>).</summary>

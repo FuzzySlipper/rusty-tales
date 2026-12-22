@@ -102,7 +102,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
             foreach (TacticalBody body in world.Bodies)
             {
                 BodyPlacement? placement = world.Setup.ResolvePlacement(body.Id, tactics, campaign.Campaign.Party);
-                if (placement is null || placement.Party || placement.CompanionPartyIndex is not null)
+                if (placement is null || placement.Party || placement.CompanionId is not null)
                 {
                     // Party members and enabled physical companions are owned exclusively by PartyTargetProvider at canonical party:<idx>.
                     continue;
@@ -274,7 +274,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
         }
 
         BodyPlacement? placement = world.Setup.ResolvePlacement(body.Id, tactics, campaign.Campaign.Party);
-        if (placement is null || placement.Party || placement.CompanionPartyIndex is not null)
+        if (placement is null || placement.Party || placement.CompanionId is not null)
         {
             return null;
         }

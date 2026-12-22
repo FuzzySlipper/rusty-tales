@@ -188,7 +188,7 @@ internal static class CoreTargetHelpers
                 }
 
                 bool matches = (placement.Party && memberIndex == world.ActiveLeaderIndex)
-                    || (placement.CompanionPartyIndex is int compIdx && compIdx == memberIndex);
+                    || (placement.CompanionId is string companionId && companionId == state.Party[memberIndex].Id);
                 if (!matches)
                 {
                     continue;

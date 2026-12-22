@@ -36,6 +36,7 @@ public sealed class CurrencyTests
         party[0].Balances["silver"] = 0;
         party[1].Balances["silver"] = 0;
         CampaignRunner runner = new(set.Rules!, CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1));
+        party = [.. runner.State.Party];
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>

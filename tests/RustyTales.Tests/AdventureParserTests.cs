@@ -27,6 +27,7 @@ public sealed class AdventureParserTests
         Character thief = CreateHero(set, "Robin", "thief", climbBonus: 0, throwBonus: 0, magicBonus: 0);
         Definition campDef = set.Rules!.Find(DefinitionTypes.Campaign, "vale", out _)!;
         CampaignState state = CampaignRunner.NewState(set.Rules, campDef, [thief], 17);
+        thief = state.Party[0];
         CampaignRunner runner = new(set.Rules, state);
         ITalesRandom random = DeterministicRandom.Shared;
 
@@ -106,6 +107,7 @@ public sealed class AdventureParserTests
         // 2. Magic User solves via `cast fetch at oak` (pays mana, practices spell.skill = magic, gets ring).
         Character mage = CreateHero(set, "Lyra", "mage", climbBonus: 0, throwBonus: 0, magicBonus: 15);
         CampaignState mageState = CampaignRunner.NewState(set.Rules, campDef, [mage], 29);
+        mage = mageState.Party[0];
         CampaignRunner mageRunner = new(set.Rules, mageState);
 
         IReadOnlyList<PlayFact> castFacts = mageRunner.Execute("cast fetch at oak", random);
@@ -257,6 +259,7 @@ public sealed class AdventureParserTests
         Character mage = CreateHero(set, "Lyra", "mage", climbBonus: 0, throwBonus: 0, magicBonus: 0);
         Definition campDef = set.Rules!.Find(DefinitionTypes.Campaign, "vale", out _)!;
         CampaignState state = CampaignRunner.NewState(set.Rules, campDef, [mage], 51);
+        mage = state.Party[0];
         CampaignRunner runner = new(set.Rules, state);
         ITalesRandom random = DeterministicRandom.Shared;
 

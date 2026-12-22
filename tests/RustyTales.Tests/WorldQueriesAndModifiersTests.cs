@@ -248,7 +248,7 @@ public sealed class WorldQueriesAndModifiersTests
 
     private const string ModifierCommands = """
         command("bless", (w) => { op({ op: "set_modifier", source: "blessing", scope: "stat", target: "might", value: Number(w[1] ?? "3") }); });
-        command("steady", () => { op({ op: "set_modifier", source: "blessing", scope: "check", target: "wq-rules:sneak", member: "Roland", value: 2 }); });
+        command("steady", () => { op({ op: "set_modifier", source: "blessing", scope: "check", target: "wq-rules:sneak", member: "wq-camp.roland", value: 2 }); });
         command("haggle", () => { op({ op: "set_modifier", source: "charm", scope: "price", on: "buy", value: 0.5 }); });
         command("tip", () => { op({ op: "set_modifier", source: "charm", scope: "loot", mode: "add", on: "treasure", value: 5 }); });
         command("unbless", () => { op({ op: "clear_modifier", source: "blessing" }); });

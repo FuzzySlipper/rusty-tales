@@ -805,7 +805,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                 op({ op: "apply_systemic_condition", target: words[1]!, condition: "tc2-rules:siren_fade" });
             });
             command("deactivate-1", () => {
-                op({ op: "manage_roster", action: "deactivate", member: "1" });
+                op({ op: "manage_roster", action: "deactivate", member: "tc2-camp.hero" });
             });
             command("gob-hit", () => {
                 op({ op: "start_action", actor: "gob", action: "tc2-rules:gob_poke" });
@@ -845,8 +845,8 @@ public sealed class SharedWorldSimulationFollowUpTests
         {
             CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
             r.Begin(DeterministicRandom.Shared);
-            r.Execute("op-on tc2-camp:apply_dazed Hero", DeterministicRandom.Shared);
-            r.Execute("op-on tc2-camp:apply_slowed Hero", DeterministicRandom.Shared);
+            r.Execute("op-on tc2-camp:apply_dazed tc2-camp.hero", DeterministicRandom.Shared);
+            r.Execute("op-on tc2-camp:apply_slowed tc2-camp.hero", DeterministicRandom.Shared);
             Assert.Contains(dazed, r.State.Party[0].Conditions);
             Assert.Contains(slowed, r.State.Party[0].Conditions);
 
@@ -866,7 +866,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 2));
             r.Begin(DeterministicRandom.Shared);
             r.Execute("wait 1s", DeterministicRandom.Shared); // ElapsedMs = 1000, Time.GameMs = 60000
-            r.Execute("op-on tc2-camp:apply_siren_2s Hero", DeterministicRandom.Shared);
+            r.Execute("op-on tc2-camp:apply_siren_2s tc2-camp.hero", DeterministicRandom.Shared);
             ActiveCondition? ac = r.State.Party[0].ActiveConditions.Find(siren);
             Assert.NotNull(ac);
             Assert.Equal(62000L, ac!.Expiry.LongValue);
@@ -922,7 +922,7 @@ public sealed class SharedWorldSimulationFollowUpTests
         {
             CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 4));
             r.Begin(DeterministicRandom.Shared);
-            r.Execute("op-on tc2-camp:apply_siren_default Hero", DeterministicRandom.Shared);
+            r.Execute("op-on tc2-camp:apply_siren_default tc2-camp.hero", DeterministicRandom.Shared);
             r.Execute("op-on tc2-camp:apply_siren_default gob", DeterministicRandom.Shared);
 
             List<PlayFact> w = r.Execute("wait 1s", DeterministicRandom.Shared); // 60000 game ms > 2000ms -> both pulses & expiry on both!
@@ -936,7 +936,7 @@ public sealed class SharedWorldSimulationFollowUpTests
         {
             CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 5));
             r.Begin(DeterministicRandom.Shared);
-            List<PlayFact> res = r.Execute("op-on tc2-camp:apply_siren_and_jump Hero", DeterministicRandom.Shared);
+            List<PlayFact> res = r.Execute("op-on tc2-camp:apply_siren_and_jump tc2-camp.hero", DeterministicRandom.Shared);
             Assert.Contains("p=2,0,0|p0=tc2-rules:charred", Diag(r), StringComparison.Ordinal);
             Assert.DoesNotContain(siren, r.State.Party[0].Conditions);
             Assert.Contains(charred, r.State.Party[0].Conditions);
@@ -1805,7 +1805,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                     // BOTH are within 1.0u of crate at (1.5, 1.5, 0) [cell 1,1]!
                     RustyTales.Core.Domains.Tactics.TacticsState tactics = RustyTales.Core.Domains.Tactics.TacticsDomain.StateOf(r.State.Domains);
                     tactics.SquadStance = "hold";
-                    string compBodyId = RustyTales.Core.Domains.Tactics.TacticsArea.CompanionBodyId(1);
+                    string compBodyId = RustyTales.Core.Domains.Tactics.TacticsArea.CompanionBodyId(r.State.Party[1].Id);
                     RustyTales.Core.Domains.Tactics.TacticalBody compBody = tactics.Areas[$"{compCampId}:floor_a"][compBodyId];
                     compBody.X = 1;
                     compBody.Y = 0;
@@ -1817,7 +1817,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                     Assert.False(r.State.Ended);
                     Assert.Equal(0m, r.State.Party[0].Tracks["hp"].Current);
                     Assert.Equal(8m, r.State.Party[1].Tracks["hp"].Current);
-                    Assert.Equal(1, tactics.ActiveLeaderIndex);
+                    Assert.Equal(r.State.Party[1].Id, tactics.ActiveLeaderId);
                     Assert.Contains("down=1|def=0|out=|dmg=1", Diag(r, compCampId), StringComparison.Ordinal);
                 });
             }

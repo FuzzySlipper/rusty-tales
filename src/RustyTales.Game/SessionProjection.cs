@@ -522,7 +522,7 @@ internal static partial class SessionProjection
                     : null;
                 foreach (TacticalBody body in tacticalBodies.Values)
                 {
-                    BodyPlacement? placement = tacticsSetup.ResolvePlacement(body.Id, tacticsState);
+                    BodyPlacement? placement = tacticsSetup.ResolvePlacement(body.Id, tacticsState, state.Party);
                     if (placement is null || placement.Party)
                     {
                         continue;
@@ -2765,10 +2765,8 @@ internal static partial class SessionProjection
         string? quickSpellName = null;
         if (runner is not null)
         {
-            int partyIdx = runner.State.Party.IndexOf(character);
-            if (partyIdx >= 0
-                && HotbarDomain.Find(runner.State.Domains) is HotbarState hotbarState
-                && hotbarState.QuickSpells.TryGetValue(partyIdx + 1, out string? qId)
+            if (HotbarDomain.Find(runner.State.Domains) is HotbarState hotbarState
+                && hotbarState.QuickSpells.TryGetValue(character.Id, out string? qId)
                 && !string.IsNullOrWhiteSpace(qId))
             {
                 Definition? qDef = rules.Find(DefinitionTypes.Spell, qId, out _);

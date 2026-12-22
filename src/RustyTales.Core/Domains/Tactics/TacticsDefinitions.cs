@@ -325,7 +325,7 @@ public sealed record BodyPlacement(
     string? InteractLabel = null,
     double? InteractReach = null,
     bool Corpse = true,
-    int? CompanionPartyIndex = null,
+    string? CompanionId = null,
     (double Lateral, double Back)? CompanionSlot = null,
     bool RagdollOnDeath = false)
 {
@@ -373,22 +373,16 @@ public sealed class TacticsArea
 
     public bool RagdollOnDeath { get; }
 
+    /// <summary>What a companion's body ID starts with; the rest is the companion's permanent character ID.</summary>
     public const string CompanionBodyPrefix = "party_member_";
 
-    public static string CompanionBodyId(int partyIndex) => $"{CompanionBodyPrefix}{partyIndex}";
+    public static string CompanionBodyId(string characterId) => $"{CompanionBodyPrefix}{characterId}";
 
-    public static bool TryParseCompanionBodyId(string bodyId, out int partyIndex)
+    public static bool TryParseCompanionBodyId(string bodyId, out string characterId)
     {
-        if (bodyId.StartsWith(CompanionBodyPrefix, StringComparison.Ordinal)
-            && int.TryParse(bodyId.AsSpan(CompanionBodyPrefix.Length), out int idx)
-            && idx >= 0)
-        {
-            partyIndex = idx;
-            return true;
-        }
-
-        partyIndex = -1;
-        return false;
+        bool companion = bodyId.Length > CompanionBodyPrefix.Length && bodyId.StartsWith(CompanionBodyPrefix, StringComparison.Ordinal);
+        characterId = companion ? bodyId[CompanionBodyPrefix.Length..] : "";
+        return companion;
     }
 
     public IDefinition Definition { get; }
@@ -470,9 +464,9 @@ public sealed class TacticsArea
             return authored;
         }
 
-        if (Companions is { Enabled: true } comp && TryParseCompanionBodyId(bodyId, out int partyIndex))
+        if (Companions is { Enabled: true } comp && TryParseCompanionBodyId(bodyId, out string characterId))
         {
-            return BuildCompanionPlacement(bodyId, partyIndex, comp, state, party);
+            return BuildCompanionPlacement(bodyId, characterId, comp, state, party ?? []);
         }
 
         if (state is null)
@@ -501,7 +495,7 @@ public sealed class TacticsArea
         return BuildSpawnPlacement(bodyId, spawner, new SpatialVec3(rec.X, rec.Y, rec.Z), rec.Yaw);
     }
 
-    private BodyPlacement? BuildCompanionPlacement(string id, int partyIndex, TacticsCompanionsConfig comp, TacticsState? state, IReadOnlyList<Characters.Character>? party)
+    private BodyPlacement? BuildCompanionPlacement(string id, string characterId, TacticsCompanionsConfig comp, TacticsState? state, IReadOnlyList<Characters.Character> party)
     {
         IDefinition? body = comp.Body ?? Party?.Body;
         if (body is null)
@@ -512,12 +506,12 @@ public sealed class TacticsArea
         int stepMs = body.Json.GetProperty("step_ms").GetInt32();
         string faction = Party?.Faction
             ?? (body.Json.TryGetProperty("faction", out JsonElement facEl) ? facEl.GetString()! : "party");
-        string name = party is not null && partyIndex >= 0 && partyIndex < party.Count
-            ? party[partyIndex].Name
-            : $"Companion {partyIndex + 1}";
-        int leaderIdx = state?.ActiveLeaderIndex ?? 0;
-        int ordinal = partyIndex > leaderIdx ? partyIndex - 1 : partyIndex;
-        (double Lateral, double Back) slot = comp.SlotFor(ordinal);
+        // Who the body is comes from its ID; where they walk comes from the party's order.
+        Characters.Character? companion = party.FirstOrDefault(member => member.Id == characterId);
+        string name = companion?.Name ?? characterId;
+        (double Lateral, double Back)? slot = companion is null
+            ? null
+            : comp.SlotFor(party.Where((_, index) => index != TacticsDomain.LeaderIndex(party, state?.ActiveLeaderId)).TakeWhile(member => member != companion).Count());
 
         return new BodyPlacement(
             id,
@@ -550,7 +544,7 @@ public sealed class TacticsArea
             InteractLabel: null,
             InteractReach: null,
             Corpse: true,
-            CompanionPartyIndex: partyIndex,
+            CompanionId: characterId,
             CompanionSlot: slot);
     }
 

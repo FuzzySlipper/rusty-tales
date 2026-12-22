@@ -36,6 +36,7 @@ public sealed class ConsumableItemTests
             set.Rules.Find(DefinitionTypes.Campaign, fifthSrd ? "camp" : "tale", out _)!,
             party,
             7);
+        party = [.. state.Party];
         state.Inventory.Add(item);
         state.Inventory.Add(item);
         CampaignRunner runner = new(set.Rules, state);
@@ -81,6 +82,7 @@ public sealed class ConsumableItemTests
             set.Rules.Find(DefinitionTypes.Campaign, fifthSrd ? "camp" : "tale", out _)!,
             party,
             11);
+        party = [.. state.Party];
         state.Inventory.Add(item);
         CampaignRunner runner = new(set.Rules, state);
 
@@ -126,6 +128,7 @@ public sealed class ConsumableItemTests
         Definition condition = set.Rules!.Find(DefinitionTypes.Condition, "rules:ready", out _)!;
         Definition temple = set.Rules.Find(DefinitionTypes.Event, "tale:shrine", out _)!;
         CampaignState state = CampaignRunner.NewState(set.Rules, set.Rules.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 29);
+        party = [.. state.Party];
         state.Inventory.Add(item);
         party[0].Balances["gold"] = 1;
         CampaignRunner runner = new(set.Rules, state);
@@ -212,6 +215,7 @@ public sealed class ConsumableItemTests
         Definition condition = set.Rules!.Find(DefinitionTypes.Condition, "tale:combat_cleanse", out _)!;
         Definition item = set.Rules.Find(DefinitionTypes.Item, "tale:draught", out _)!;
         CampaignState state = CampaignRunner.NewState(set.Rules, set.Rules.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 31);
+        party = [.. state.Party];
         state.Inventory.Add(item);
         CampaignRunner runner = new(set.Rules, state);
 

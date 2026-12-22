@@ -95,7 +95,7 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
     /// <summary>Presses or releases <paramref name="area"/>'s weighted plates for what now stands on them.</summary>
     public void PressPlates(Definition area) => runner.Puzzles.SyncWeightedTriggers(area, Dice, FactList);
 
-    public override IReadOnlyList<string> Creatures() => runner.State.Party.Select(member => member.Name).ToList();
+    public override IReadOnlyList<string> Creatures() => runner.State.Party.Select(member => member.Id).ToList();
 
     public override string? RunOperations(string operations, string creature)
     {
@@ -116,7 +116,7 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
 
         if (Member(creature) is not Character member)
         {
-            return $"there is no one here called '{creature}'.";
+            return ScriptMembers.Unknown(Campaign.Party, creature, "party member");
         }
 
         bool down = runner.TacticalOperations(owner, "$.operations", member, null, Dice, FactList);
@@ -182,8 +182,7 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
     /// <summary>The tactical world of the area the party is in, at this moment of the step, or null outside one or when the tactics domain isn't registered.</summary>
     private TacticalWorld? World() => State.Find(TacticsDomain.Section) is TacticsState tactics ? TacticalWorld.Open(this, tactics.Now(Campaign.Clock)) : null;
 
-    private Character? Member(string name) =>
-        Campaign.Party.FirstOrDefault(member => member.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+    private Character? Member(string id) => ScriptMembers.Find(Campaign.Party, id);
 
     /// <summary>Sends a wiped party to the nearest tavern, as every command that can empty the party does.</summary>
     public void EnsureEmptyPartyWipeFallback() => runner.PartyStatus.EnsureEmptyPartyWipeFallback(runner.State.Area, Dice, FactList);

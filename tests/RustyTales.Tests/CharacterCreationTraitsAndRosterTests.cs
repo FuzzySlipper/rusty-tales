@@ -831,6 +831,8 @@ public sealed class CharacterCreationTraitsAndRosterTests
         }
     }
 
+    private static string IdOf(CampaignRunner runner, string name) => runner.State.Party.Concat(runner.State.Roster).Single(character => character.Name == name).Id;
+
     [Fact]
     public void SixteenSlotRoster_CreateDeleteInspectRenameActivateSix_PersistsAcrossRestartAndSave()
     {
@@ -945,9 +947,9 @@ public sealed class CharacterCreationTraitsAndRosterTests
         runner.Begin(DeterministicRandom.Shared);
 
         // R12007-7: Deactivating or deleting the ONLY active party member outside a tavern is REFUSED (party.min = 1)!
-        List<PlayFact> refuseDeact = runner.Execute("roster-deactivate Starter", DeterministicRandom.Shared);
+        List<PlayFact> refuseDeact = runner.Execute($"roster-deactivate {IdOf(runner, "Starter")}", DeterministicRandom.Shared);
         Assert.Contains(refuseDeact.OfType<RefusedFact>(), r => r.Reason.Contains("requires at least 1", StringComparison.Ordinal));
-        List<PlayFact> refuseDel = runner.Execute("roster-delete Starter", DeterministicRandom.Shared);
+        List<PlayFact> refuseDel = runner.Execute($"roster-delete {IdOf(runner, "Starter")}", DeterministicRandom.Shared);
         Assert.Contains(refuseDel.OfType<RefusedFact>(), r => r.Reason.Contains("requires at least 1", StringComparison.Ordinal));
         Assert.Single(state.Party);
 
@@ -955,14 +957,14 @@ public sealed class CharacterCreationTraitsAndRosterTests
         runner.Execute("roster-create Leif reserve", DeterministicRandom.Shared);
         string firstLeifId = state.Roster.Single(c => c.Name == "Leif").Id;
         KeyedState.SetMapValue(rules, state, $"character:{firstLeifId}", "affinity", "smith", 42m);
-        runner.Execute("roster-delete Leif", DeterministicRandom.Shared);
+        runner.Execute($"roster-delete {IdOf(runner, "Leif")}", DeterministicRandom.Shared);
         runner.Execute("roster-create Leif reserve", DeterministicRandom.Shared);
         string secondLeifId = state.Roster.Single(c => c.Name == "Leif").Id;
         Assert.NotEqual(firstLeifId, secondLeifId);
         Assert.Equal(0m, KeyedState.GetMapValue(rules, state, $"character:{secondLeifId}", "affinity", "smith"));
-        runner.Execute("roster-rename Leif Leifson", DeterministicRandom.Shared);
-        runner.Execute("roster-activate Leifson", DeterministicRandom.Shared);
-        runner.Execute("set-gender Astrid female", DeterministicRandom.Shared);
+        runner.Execute($"roster-rename {IdOf(runner, "Leif")} Leifson", DeterministicRandom.Shared);
+        runner.Execute($"roster-activate {IdOf(runner, "Leifson")}", DeterministicRandom.Shared);
+        runner.Execute($"set-gender {IdOf(runner, "Astrid")} female", DeterministicRandom.Shared);
 
         // R12007-7: Even with max_active: 99, campaign party.max (6) cannot be exceeded!
         runner.Execute("roster-create-overcap Extra4", DeterministicRandom.Shared);
@@ -986,7 +988,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Assert.Equal(secondLeifId, reloadedState.Party.Single(p => p.Name == "Leifson").Id);
 
         CampaignRunner reloadedRunner = new(rules, reloadedState);
-        reloadedRunner.Execute("roster-delete Leifson", DeterministicRandom.Shared);
+        reloadedRunner.Execute($"roster-delete {IdOf(reloadedRunner, "Leifson")}", DeterministicRandom.Shared);
         reloadedRunner.Execute("roster-create Leif reserve", DeterministicRandom.Shared);
         string thirdLeifId = reloadedState.Roster.Single(c => c.Name == "Leif").Id;
         Assert.NotEqual(firstLeifId, thirdLeifId);
@@ -1920,15 +1922,15 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
         File.WriteAllText(Path.Combine(campDir, "scripts", "camp_ops.ts"), """
             command("spend-fire", () => {
-                op({ op: "set_pool", member: "1", pool: "fire", delta_current: -2 });
+                op({ op: "set_pool", member: party()[0]!.id, pool: "fire", delta_current: -2 });
             });
             command("restore-all", () => {
-                op({ op: "restore_pools", member: "1" });
+                op({ op: "restore_pools", member: party()[0]!.id });
             });
             project("pool_diag", () => {
-                const fire = pool_get("1", "fire");
-                const water = pool_get("1", "water");
-                const earth = pool_get("1", "earth");
+                const fire = pool_get(party()[0]!.id, "fire");
+                const water = pool_get(party()[0]!.id, "water");
+                const earth = pool_get(party()[0]!.id, "earth");
                 return `fire=${fire?.current}/${fire?.max}|water=${water?.current}/${water?.max}|earth=${earth?.current}/${earth?.max}`;
             });
             """);

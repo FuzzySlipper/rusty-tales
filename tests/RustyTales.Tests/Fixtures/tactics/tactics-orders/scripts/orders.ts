@@ -19,8 +19,8 @@ on("tactics.body_defeated", (defeated) => {
 
 // loose: every member of the crew throws a javelin, each where it stands.
 command("loose", () => {
-    for (const member of ["Ada", "Brom"]) {
-        op({ op: "start_action", actor: member, action: "tactics-rules:javelin" });
+    for (const member of party()) {
+        op({ op: "start_action", actor: member.id, action: "tactics-rules:javelin" });
     }
 
     return undefined;

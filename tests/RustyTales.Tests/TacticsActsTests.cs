@@ -115,7 +115,7 @@ public sealed class TacticsActsTests
                 File.WriteAllText(path, File.ReadAllText(path).Replace("\"starting_party\"", "\"wipe\": { \"area\": \"hall\", \"entry\": \"in\" }, \"starting_party\"", StringComparison.Ordinal));
             }
 
-            modules.Write("pyre.script", "pyre Keeper\nlook\n");
+            modules.Write("pyre.script", "pyre\nlook\n");
             using StringWriter output = new();
             TalesCli.Run(["play", "--campaign", campaign, "--seed", "1", "--script", "pyre.script"], output, modules.Root, domains);
             string transcript = output.ToString();
@@ -131,12 +131,12 @@ public sealed class TacticsActsTests
         }
     }
 
-    /// <summary><c>pyre &lt;creature&gt;</c>: a native command running the tale's lethal operations on a creature.</summary>
+    /// <summary><c>pyre</c>: a native command running the tale's lethal operations on the first member.</summary>
     private sealed class Pyre : ITalesDomain
     {
         public string Id => "pyre";
 
-        public string Description => "Test command: runs tale:pyre on a creature.";
+        public string Description => "Test command: runs tale:pyre on the first member.";
 
         public void Register(DomainRegistration domain) => domain.Command(new PyreCommand());
 
@@ -144,18 +144,18 @@ public sealed class TacticsActsTests
         {
             public override string Verb => "pyre";
 
-            public override IReadOnlyList<string> Syntax => ["pyre <creature>"];
+            public override IReadOnlyList<string> Syntax => ["pyre"];
 
-            public override string Description => "Runs tale:pyre on a creature.";
+            public override string Description => "Runs tale:pyre on the first member.";
 
             public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
             {
-                payload = words.Count == 2 ? words[1] : "";
-                return words.Count == 2;
+                payload = "";
+                return words.Count == 1;
             }
 
             public override void Run(DomainContext context, string payload) =>
-                Assert.Null(context.RunOperations("tale:pyre", payload));
+                Assert.Null(context.RunOperations("tale:pyre", context.Creatures()[0]));
         }
     }
 

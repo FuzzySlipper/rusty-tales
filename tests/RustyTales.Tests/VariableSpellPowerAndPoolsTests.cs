@@ -432,19 +432,19 @@ public sealed class VariableSpellPowerAndPoolsTests
         });
 
         command("test-contexts", () => {
-          op({ op: "cast_spell", member: "lyra", spell: "mag-rules:arcane_eye", power: 2, context: "field" });
-          op({ op: "cast_spell", member: "lyra", spell: "mag-rules:arcane_eye", power: 3, context: "character" });
-          op({ op: "cast_spell", member: "lyra", spell: "mag-rules:arcane_eye", power: 1, context: "npc" });
-          op({ op: "cast_spell", member: "lyra", spell: "mag-rules:arcane_eye", power: 4, context: "treasure" });
+          op({ op: "cast_spell", member: "mag-camp.lyra", spell: "mag-rules:arcane_eye", power: 2, context: "field" });
+          op({ op: "cast_spell", member: "mag-camp.lyra", spell: "mag-rules:arcane_eye", power: 3, context: "character" });
+          op({ op: "cast_spell", member: "mag-camp.lyra", spell: "mag-rules:arcane_eye", power: 1, context: "npc" });
+          op({ op: "cast_spell", member: "mag-camp.lyra", spell: "mag-rules:arcane_eye", power: 4, context: "treasure" });
         });
 
         command("restore-and-grow", () => {
-          op({ op: "set_pool", member: "lyra", pool: "fire", delta_max: 10 });
-          op({ op: "set_pool", member: "lyra", pool: "water", max: 20, current: 20 });
-          op({ op: "restore_pools", member: "lyra", pool: "fire" });
+          op({ op: "set_pool", member: "mag-camp.lyra", pool: "fire", delta_max: 10 });
+          op({ op: "set_pool", member: "mag-camp.lyra", pool: "water", max: 20, current: 20 });
+          op({ op: "restore_pools", member: "mag-camp.lyra", pool: "fire" });
           op({ op: "map_set", scope: `character:${party()[0]!.id}`, map: "pending_picks", key: "fire", value: 2 });
-          op({ op: "learn_spell", member: "lyra", spell: "mag-rules:flame_bolt", bypass_checks: true });
-          const p = pool_get("lyra", "fire");
+          op({ op: "learn_spell", member: "mag-camp.lyra", spell: "mag-rules:flame_bolt", bypass_checks: true });
+          const p = pool_get("mag-camp.lyra", "fire");
           const all = pools_of("lyra");
           say(`fire=${p ? p.current : -1}/${p ? p.max : -1}|count=${all.length}`);
         });
@@ -721,7 +721,7 @@ public sealed class VariableSpellPowerAndPoolsTests
             const extra = roll(4);
             const dmg = q.power * 3 + extra;
             op({ op: "apply", creature: q.targets[0], do: { op: "damage", track: "mag2-rules:hp", amount: String(dmg) } });
-            op({ op: "set_pool", member: "vera", pool: "fire", current: 20, max: 20 });
+            op({ op: "set_pool", member: "mag2-camp.vera", pool: "fire", current: 20, max: 20 });
             say(`curse_hit=${dmg}|p=${q.power}|r=${extra}`);
             return true as const;
           }
@@ -1172,13 +1172,13 @@ public sealed class VariableSpellPowerAndPoolsTests
         command("start-a", () => { op({ op: "run_event", event: "mag3-camp:fight_a" }); });
         command("start-b", () => { op({ op: "run_event", event: "mag3-camp:fight_b" }); });
         command("cast-ben-combat", () => {
-          op({ op: "cast_spell", member: "ben", spell: "mag3-rules:rebate_hex", power: 2 });
+          op({ op: "cast_spell", member: "mag3-camp.ben", spell: "mag3-rules:rebate_hex", power: 2 });
         });
         command("cast-ada-combat", () => {
-          op({ op: "cast_spell", member: "ada", spell: "mag3-rules:rebate_hex", power: 2 });
+          op({ op: "cast_spell", member: "mag3-camp.ada", spell: "mag3-rules:rebate_hex", power: 2 });
         });
         command("boost-ada-pool", () => {
-          op({ op: "set_pool", member: "ada", pool: "fire", delta_current: 3 });
+          op({ op: "set_pool", member: "mag3-camp.ada", pool: "fire", delta_current: 3 });
         });
         """);
 

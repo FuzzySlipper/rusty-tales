@@ -182,7 +182,7 @@ public sealed class AutoScriptSurfaceTests
             command("probe", () => {
               const bals = slice("balances") as { totals: Record<string, number> };
               const hasPotion = expr("carried(item.id == 'pure_might') > 0") === true;
-              const might = Number(expr("self.might", "Ada"));
+              const might = Number(expr("self.might", "auto-camp.ada"));
               set("last_gold", bals.totals.gold ?? 0);
               set("last_might", might);
               set("had_potion", hasPotion);
@@ -195,7 +195,7 @@ public sealed class AutoScriptSurfaceTests
               }
               op({
                 op: "apply",
-                creature: "Ada",
+                creature: "auto-camp.ada",
                 operations: [
                   { op: "take_item", item: "auto-rules:pure_might", count: "1" },
                   { op: "alter_stat", stat: "might", amount: "5" },

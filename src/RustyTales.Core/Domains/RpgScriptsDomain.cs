@@ -42,15 +42,15 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "type": "operations", "id": "scald", "operations": [ { "op": "damage", "track": "hp", "amount": "1d4" }, { "op": "apply_condition", "condition": "scalded", "duration_ms": "2000" } ] }""");
 
-    /// <summary><c>{ "op": "run_operations", "operations": "crypt:scald", "creature": "Ada" }</c>.</summary>
+    /// <summary><c>{ "op": "run_operations", "operations": "crypt:scald", "creature": "ada.1" }</c>.</summary>
     public static DefinitionType RunOperationsOp { get; } = new(
         "run_operations",
-        "Runs an operations definition on a creature: a party member by name, or a member of a body in the tactical area by ID (rats.1).",
+        "Runs an operations definition on a creature: a party member by character ID, or a member of a body in the tactical area by ID (rats.1).",
         [
             new("operations", new ReferenceKind("operations"), true, "The operations definition (module:id)."),
-            new("creature", new TextKind(), true, "Who they run on."),
+            new("creature", new TextKind(), true, "The character ID or tactical member ID they run on."),
         ],
-        """{ "op": "run_operations", "operations": "crypt:scald", "creature": "Ada" }""");
+        """{ "op": "run_operations", "operations": "crypt:scald", "creature": "ada.1" }""");
 
     /// <summary><c>{ "op": "run_event", "event": "crypt:collapse" }</c>.</summary>
     public static DefinitionType RunEventOp { get; } = new(
@@ -90,12 +90,12 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "op": "command", "line": "cast Serena fire_bolt" }""");
 
-    /// <summary><c>{ "op": "apply", "creature": "Ada", "do": { "op": "give_currency", "currency": "rules:gold", "amount": "250" } }</c>.</summary>
+    /// <summary><c>{ "op": "apply", "creature": "ada.1", "do": { "op": "give_currency", "currency": "rules:gold", "amount": "250" } }</c>.</summary>
     public static DefinitionType ApplyOp { get; } = new(
         "apply",
-        "Runs one inline OperationTypes entry (\"do\") or a list (\"operations\") directly against a party member (defaults to party leader) or tactical creature, without pre-authoring an operations definition.",
+        "Runs one inline OperationTypes entry (\"do\") or a list (\"operations\") directly against a party member (defaults to the first one) or tactical creature, without pre-authoring an operations definition.",
         [
-            new("creature", new TextKind(), false, "Optional party member name or tactical body member ID (defaults to party leader)."),
+            new("creature", new TextKind(), false, "Optional character ID of a party member, or tactical body member ID (defaults to the first party member)."),
             new("do", new TypeNameKind("InlineOp", "one inline campaign-safe operation"), false, "A single inline operation object."),
             new("operations", new ListKind(new TypeNameKind("InlineOp", "inline campaign-safe operation")), false, "An array of inline operation objects run in order."),
         ],
@@ -181,12 +181,12 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "op": "set_light", "id": "reactor_alarm", "on": true, "color": "#ff2222", "mode": "strobe", "speed": 2.5, "min_intensity": 0.1 }""");
 
-    /// <summary><c>{ "op": "advance_levels", "member": "aria" }</c>.</summary>
+    /// <summary><c>{ "op": "advance_levels", "member": "aria.1" }</c>.</summary>
     public static DefinitionType AdvanceLevelsOp { get; } = new(
         "advance_levels",
         "Applies all due experience levels for one party member (by stable ID, name, or 1-based index) or every ready party member in deterministic 1..N order when member is omitted, firing advancement.level_up once per earned level.",
         [
-            new("member", new TextKind(), false, "Optional party member stable ID, name, or 1-based index; omit to advance every ready party member in order."),
+            new("member", new TextKind(), false, "Optional character ID of a party member; omit to advance every ready party member in order."),
             new("ignore_training", new BooleanKind(), false, "If true, advances even when the ruleset declares advancement.training (default false)."),
         ],
         """{ "op": "advance_levels" }""");
@@ -203,12 +203,12 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "op": "award_xp", "amount": 1200, "source": "combat" }""");
 
-    /// <summary><c>{ "op": "change_class", "member": "aria", "class": "rules:mage" }</c>.</summary>
+    /// <summary><c>{ "op": "change_class", "member": "aria.1", "class": "rules:mage" }</c>.</summary>
     public static DefinitionType ChangeClassOp { get; } = new(
         "change_class",
         "Changes a party member's class outside a training event: checks advancement.class_change_check, resets level/XP, unequips ineligible gear into pack, and raises advancement.class_changed.",
         [
-            new("member", new TextKind(), true, "Party member stable ID, name, or 1-based index."),
+            new("member", new TextKind(), true, "The party member's character ID."),
             new("class", new ReferenceKind("class"), true, "Target class definition (module:id)."),
             new("keep_hp", new BooleanKind(), false, "Whether to retain the current level-track maximum (defaults to advancement.reclass.keep_hp or true)."),
             new("keep_spells", new BooleanKind(), false, "Whether to retain known spells (defaults to advancement.reclass.keep_spells or true)."),
@@ -219,28 +219,28 @@ public sealed class RpgScriptsDomain : ITalesDomain
             new("age_years", new IntegerKind(), false, "Optional explicit age years to add instead of evaluating advancement.reclass.age_years."),
             new("features", new ListKind(new ReferenceKind("feature")), false, "Optional level-1 feature choices required by the target class."),
         ],
-        """{ "op": "change_class", "member": "aria", "class": "rules:mage", "keep_hp": true }""");
+        """{ "op": "change_class", "member": "aria.1", "class": "rules:mage", "keep_hp": true }""");
 
-    /// <summary><c>{ "op": "grant_feature", "member": "aria", "feature": "rules:iron_will" }</c>.</summary>
+    /// <summary><c>{ "op": "grant_feature", "member": "aria.1", "feature": "rules:iron_will" }</c>.</summary>
     public static DefinitionType GrantFeatureOp { get; } = new(
         "grant_feature",
         "Grants a feature definition directly to a party member (adds it to MilestoneFeatures; respects repeatable unless force is true).",
         [
-            new("member", new TextKind(), true, "Party member stable ID, name, or 1-based index."),
+            new("member", new TextKind(), true, "The party member's character ID."),
             new("feature", new ReferenceKind("feature"), true, "Feature definition (module:id)."),
             new("force", new BooleanKind(), false, "If true, grants even when the member already has a non-repeatable copy (default false)."),
         ],
-        """{ "op": "grant_feature", "member": "aria", "feature": "rules:iron_will" }""");
+        """{ "op": "grant_feature", "member": "aria.1", "feature": "rules:iron_will" }""");
 
-    /// <summary><c>{ "op": "remove_feature", "member": "aria", "feature": "rules:iron_will" }</c>.</summary>
+    /// <summary><c>{ "op": "remove_feature", "member": "aria.1", "feature": "rules:iron_will" }</c>.</summary>
     public static DefinitionType RemoveFeatureOp { get; } = new(
         "remove_feature",
         "Removes a feature granted via MilestoneFeatures from a party member.",
         [
-            new("member", new TextKind(), true, "Party member stable ID, name, or 1-based index."),
+            new("member", new TextKind(), true, "The party member's character ID."),
             new("feature", new ReferenceKind("feature"), true, "Feature definition (module:id)."),
         ],
-        """{ "op": "remove_feature", "member": "aria", "feature": "rules:iron_will" }""");
+        """{ "op": "remove_feature", "member": "aria.1", "feature": "rules:iron_will" }""");
 
     public static DefinitionType ScheduleSlotOp { get; } = new(
         "schedule_slot",
@@ -598,7 +598,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
 
         string? creature = json.TryGetProperty("creature", out JsonElement cEl) && !string.IsNullOrWhiteSpace(cEl.GetString())
             ? cEl.GetString()
-            : campaign.Campaign.Party.FirstOrDefault()?.Name;
+            : campaign.Campaign.Party.FirstOrDefault()?.Id;
         if (creature is null)
         {
             campaign.Runner.Operations.ApplyToCreature(
@@ -622,11 +622,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
             return;
         }
 
-        Characters.Character? member = CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, creature, out int resolvedMemberNum)
-            && resolvedMemberNum >= 1
-            && resolvedMemberNum <= campaign.Campaign.Party.Count
-                ? campaign.Campaign.Party[resolvedMemberNum - 1]
-                : campaign.Campaign.Party.FirstOrDefault(m => string.Equals(m.Name, creature, StringComparison.OrdinalIgnoreCase));
+        Characters.Character? member = ScriptMembers.Find(campaign.Campaign.Party, creature);
         if (member is not null)
         {
             int memberNum = campaign.Campaign.Party.IndexOf(member) + 1;
@@ -1078,33 +1074,13 @@ public sealed class RpgScriptsDomain : ITalesDomain
         features.LightOverrides[key] = ov;
     }
 
-    private static int ResolveRequiredMember(CampaignContext campaign, JsonElement json, string opName)
-    {
-        string token = json.TryGetProperty("member", out JsonElement mEl)
-            ? mEl.ValueKind switch
-            {
-                JsonValueKind.String => mEl.GetString() ?? "",
-                JsonValueKind.Number => mEl.GetRawText(),
-                _ => throw new ScriptValueException($"{opName} needs member as a character ID, name, or 1-based index"),
-            }
-            : throw new ScriptValueException($"{opName} needs member");
-        if (!CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, token, out int member)
-            || member < 1
-            || member > campaign.Campaign.Party.Count)
-        {
-            throw new ScriptValueException($"{opName} could not resolve party member \"{token}\"");
-        }
-
-        return member;
-    }
-
     private static void ApplyAdvanceLevels(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
         bool ignoreTraining = json.OptionalBoolean("ignore_training") == true;
         if (json.TryGetProperty("member", out JsonElement mEl) && mEl.ValueKind != JsonValueKind.Null && (mEl.ValueKind != JsonValueKind.String || !string.IsNullOrWhiteSpace(mEl.GetString())))
         {
-            int member = ResolveRequiredMember(campaign, json, "advance_levels");
+            int member = ScriptMembers.Require(campaign, json, "advance_levels");
             List<PlayFact> local = [];
             if (!campaign.Runner.Advancement.Level(member, [], campaign.Dice, local, trained: false, ignoreTraining: ignoreTraining))
             {
@@ -1148,11 +1124,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
             HashSet<int> aliveIndices = [];
             foreach (JsonElement item in survEl.EnumerateArray())
             {
-                string token = item.ValueKind == JsonValueKind.String ? item.GetString() ?? "" : item.GetRawText();
-                if (CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, token, out int m) && m >= 1 && m <= campaign.Campaign.Party.Count)
-                {
-                    aliveIndices.Add(m - 1);
-                }
+                aliveIndices.Add(ScriptMembers.Require(campaign, item.GetString() ?? "", "award_experience") - 1);
             }
 
             standing = Enumerable.Range(0, campaign.Campaign.Party.Count).Select(aliveIndices.Contains).ToList();
@@ -1177,7 +1149,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
     private static void ApplyChangeClass(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        int member = ResolveRequiredMember(campaign, json, "change_class");
+        int member = ScriptMembers.Require(campaign, json, "change_class");
         string classId = Text(json, "class");
         bool? keepHp = json.OptionalBoolean("keep_hp");
         bool? keepSpells = json.OptionalBoolean("keep_spells");
@@ -1221,7 +1193,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
     private static void ApplyGrantFeature(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        int member = ResolveRequiredMember(campaign, json, "grant_feature");
+        int member = ScriptMembers.Require(campaign, json, "grant_feature");
         string featureId = Text(json, "feature");
         Definition feature = campaign.Rules.Find(DefinitionTypes.Feature, featureId, out _)
             ?? throw new ScriptValueException($"grant_feature names \"{featureId}\", which isn't a loaded feature");
@@ -1239,7 +1211,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
     private static void ApplyRemoveFeature(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        int member = ResolveRequiredMember(campaign, json, "remove_feature");
+        int member = ScriptMembers.Require(campaign, json, "remove_feature");
         string featureId = Text(json, "feature");
         Definition feature = campaign.Rules.Find(DefinitionTypes.Feature, featureId, out _)
             ?? throw new ScriptValueException($"remove_feature names \"{featureId}\", which isn't a loaded feature");

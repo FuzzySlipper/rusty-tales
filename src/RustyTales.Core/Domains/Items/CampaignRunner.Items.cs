@@ -58,10 +58,4 @@ public sealed partial class CampaignRunner
 
         return int.TryParse(word, out member);
     }
-
-    /// <summary>Resolves a script member token without interpreting player-only aliases.</summary>
-    public static bool TryResolveScriptMemberToken(IReadOnlyList<Character> party, string token, out int member, out bool ambiguous)
-    {
-        return CharacterSelector.TryPartyMember(party, token, aliases: false, out member, out ambiguous);
-    }
 }

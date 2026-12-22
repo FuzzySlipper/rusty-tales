@@ -36,14 +36,14 @@ public sealed class CharacterCapabilityTests
         List<(string Path, string Message)> errors = [];
         temperature.CheckDefinition(definition, block.RootElement, (path, message) => errors.Add((path, message)));
         Assert.Empty(errors);
-        Character template = rules.Npcs[definition];
+        Character template = CampaignRunner.StartingParty(rules, campaign)!.Single();
         Assert.Null(template.Capabilities.Find(temperature));
         Assert.Null(template.Capabilities.View("temperature"));
         ((ICharacterCapability)temperature).CreateInto(definition, block.RootElement, rules,
             new DiceRoller(DeterministicRandom.Shared, 3, "temperature"), template.Capabilities);
 
-        Character first = CampaignRunner.StartingParty(rules, campaign)!.Single();
-        Character second = CampaignRunner.StartingParty(rules, campaign)!.Single();
+        Character first = CampaignRunner.NewState(rules, campaign, [template], 3).Party.Single();
+        Character second = CampaignRunner.NewState(rules, campaign, [template], 3).Party.Single();
         first.Capabilities.Find(temperature)!.Current = 13;
         Assert.Equal(10, template.Capabilities.Find(temperature)!.Current);
         Assert.Equal(10, second.Capabilities.Find(temperature)!.Current);
@@ -51,6 +51,8 @@ public sealed class CharacterCapabilityTests
         Assert.Equal(13m, view.RecordFields!.Single().Value.One!.Value.Number);
 
         CampaignState state = CampaignRunner.NewState(rules, campaign, [first], 3);
+        first.Capabilities.Find(temperature)!.Current = 17;
+        Assert.Equal(13, state.Party.Single().Capabilities.Find(temperature)!.Current);
         string json = SaveFile.ToJson(state, set);
         List<ModuleDiagnostic> problems = [];
         CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(json), "capability.save.json", set, problems);
@@ -77,7 +79,7 @@ public sealed class CharacterCapabilityTests
         DomainRegistry domains = TalesDomains.Build([new TemperatureDomain()]);
         ModuleSet set = ModuleLoader.Load(campaignPath, [], domains: domains);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics));
-        Character character = set.Rules!.Npcs.Values.Single();
+        Character character = CampaignRunner.StartingParty(set.Rules!, set.Rules!.OfType(DefinitionTypes.Campaign).Single())!.Single();
         character.Capabilities.Set(TemperatureDomain.Temperature, new TemperatureState(10, 20, 13));
 
         JsonObject json = JsonNode.Parse(CharacterFile.ToJson(character))!.AsObject();

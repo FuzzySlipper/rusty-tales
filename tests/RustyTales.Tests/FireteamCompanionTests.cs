@@ -39,16 +39,16 @@ public sealed class FireteamCompanionTests
 
                 // Companions spawn automatically for non-pointman party members (indices 1 and 2).
                 Assert.True(tState.Areas.TryGetValue(areaId, out SortedDictionary<string, TacticalBody>? bodies));
-                Assert.True(bodies!.ContainsKey("party_member_1"));
-                Assert.True(bodies.ContainsKey("party_member_2"));
+                Assert.True(bodies!.ContainsKey(Companion(runner, 1)));
+                Assert.True(bodies.ContainsKey(Companion(runner, 2)));
 
                 // Advance leader east (yaw 90) so formation heading settles along +X and squad trails behind.
                 runner.Execute("move forward 1200ms", DeterministicRandom.Shared);
                 runner.Execute("wait 1000ms", DeterministicRandom.Shared);
 
                 ContinuousPoseState poseAfterWalk = ContinuousWorldDomain.StateOf(runner.State.Domains);
-                TacticalBody c1 = bodies["party_member_1"];
-                TacticalBody c2 = bodies["party_member_2"];
+                TacticalBody c1 = bodies[Companion(runner, 1)];
+                TacticalBody c2 = bodies[Companion(runner, 2)];
 
                 // Followers should trail behind leader (X < leader.X) and maintain personal separation from each other & leader.
                 Assert.True(c1.WorldX!.Value < poseAfterWalk.X, $"Expected c1 behind leader: c1.X={c1.WorldX:F2}, leader.X={poseAfterWalk.X:F2}");
@@ -114,48 +114,48 @@ public sealed class FireteamCompanionTests
                 Assert.Equal("imp_1", tState.SquadFocusTarget);
 
                 List<PlayFact> combatFacts = runner.Execute("wait 1200ms", DeterministicRandom.Shared);
-                Assert.Contains(combatFacts, f => f is ActionPhaseFact apf && apf.Body is "party_member_1" or "party_member_2");
+                Assert.Contains(combatFacts, f => f is ActionPhaseFact apf && apf.Body == Companion(runner, 1) || f is ActionPhaseFact other && other.Body == Companion(runner, 2));
                 Assert.Contains(combatFacts, f => f is BodyHitFact bhf && bhf.Struck == "imp_1");
 
                 // 2. Pointman swap (`lead 2`): camera moves to party_member_1's 3D pose, old leader spawns as party_member_0 at old pose!
                 ContinuousPoseState poseBefore = ContinuousWorldDomain.StateOf(runner.State.Domains);
                 (double oldX, double oldY) = (poseBefore.X, poseBefore.Y);
-                TacticalBody comp1Before = bodies["party_member_1"];
+                TacticalBody comp1Before = bodies[Companion(runner, 1)];
                 (double c1X, double c1Y) = (comp1Before.WorldX!.Value, comp1Before.WorldY!.Value);
 
                 List<PlayFact> leadFacts = runner.Execute("lead 2", DeterministicRandom.Shared);
                 Assert.DoesNotContain(leadFacts, f => f is RefusedFact);
-                Assert.Equal(1, tState.ActiveLeaderIndex);
+                Assert.Equal(runner.State.Party[1].Id, tState.ActiveLeaderId);
                 Assert.Equal(runner.State.Party[1], TacticsDomain.ActiveLeader(runner.State));
-                Assert.False(bodies.ContainsKey("party_member_1"));
-                Assert.True(bodies.ContainsKey("party_member_0"));
+                Assert.False(bodies.ContainsKey(Companion(runner, 1)));
+                Assert.True(bodies.ContainsKey(Companion(runner, 0)));
 
                 ContinuousPoseState poseAfter = ContinuousWorldDomain.StateOf(runner.State.Domains);
                 Assert.InRange(poseAfter.X, c1X - 0.05, c1X + 0.05);
                 Assert.InRange(poseAfter.Y, c1Y - 0.05, c1Y + 0.05);
-                Assert.InRange(bodies["party_member_0"].WorldX!.Value, oldX - 0.05, oldX + 0.05);
-                Assert.InRange(bodies["party_member_0"].WorldY!.Value, oldY - 0.05, oldY + 0.05);
+                Assert.InRange(bodies[Companion(runner, 0)].WorldX!.Value, oldX - 0.05, oldX + 0.05);
+                Assert.InRange(bodies[Companion(runner, 0)].WorldY!.Value, oldY - 0.05, oldY + 0.05);
 
                 // 3. Downed companion + [E] revive: down party[0] (now party_member_0); party stays alive and reticle offers Revive!
                 Character fallen = runner.State.Party[0];
                 fallen.Tracks["hp"].Current = 0m;
                 Assert.True(DefeatedRule.Holds(runner.Rules, fallen));
                 Assert.False(runner.State.Ended);
-                Assert.True(bodies.ContainsKey("party_member_0"));
+                Assert.True(bodies.ContainsKey(Companion(runner, 0)));
 
                 // Look toward party_member_0 and verify WorldInteraction offers "Revive <Name>" and `use` revives them!
-                double dx = bodies["party_member_0"].WorldX!.Value - poseAfter.X;
-                double dy = bodies["party_member_0"].WorldY!.Value - poseAfter.Y;
+                double dx = bodies[Companion(runner, 0)].WorldX!.Value - poseAfter.X;
+                double dy = bodies[Companion(runner, 0)].WorldY!.Value - poseAfter.Y;
                 poseAfter.Yaw = ContinuousAreaConfig.NormalizeYaw(Math.Atan2(dx, -dy) * (180.0 / Math.PI));
                 poseAfter.Pitch = 0;
 
                 WorldInteraction.Evaluation evalDown = WorldInteraction.Evaluate(runner);
-                WorldTargetSummary reviveTarget = Assert.Single(evalDown.Candidates, c => c.Id == "party_member_0");
+                WorldTargetSummary reviveTarget = Assert.Single(evalDown.Candidates, c => c.Id == Companion(runner, 0));
                 Assert.Equal("companion", reviveTarget.Kind);
                 Assert.Contains("Revive", reviveTarget.Label, StringComparison.OrdinalIgnoreCase);
 
-                List<PlayFact> reviveFacts = runner.Execute("use party_member_0", DeterministicRandom.Shared);
-                Assert.Contains(reviveFacts, f => f is WorldInteractionFact { TargetId: "party_member_0", Verb: "revive" });
+                List<PlayFact> reviveFacts = runner.Execute($"use {Companion(runner, 0)}", DeterministicRandom.Shared);
+                Assert.Contains(reviveFacts, f => f is WorldInteractionFact { Verb: "revive" } revived && revived.TargetId == Companion(runner, 0));
                 Assert.False(DefeatedRule.Holds(runner.Rules, fallen));
                 Assert.True(fallen.Tracks["hp"].Current > 0m);
 
@@ -167,11 +167,11 @@ public sealed class FireteamCompanionTests
                 Assert.NotNull(reloaded);
                 Assert.Empty(problems);
                 TacticsState restored = TacticsDomain.StateOf(reloaded!.Domains);
-                Assert.Equal(1, restored.ActiveLeaderIndex);
+                Assert.Equal(runner.State.Party[1].Id, restored.ActiveLeaderId);
                 Assert.Equal("hold", restored.SquadStance);
-                Assert.True(restored.Areas[areaId].ContainsKey("party_member_0"));
-                Assert.True(restored.Areas[areaId].ContainsKey("party_member_2"));
-                Assert.InRange(restored.Areas[areaId]["party_member_0"].WorldX!.Value, oldX - 0.05, oldX + 0.05);
+                Assert.True(restored.Areas[areaId].ContainsKey(Companion(runner, 0)));
+                Assert.True(restored.Areas[areaId].ContainsKey(Companion(runner, 2)));
+                Assert.InRange(restored.Areas[areaId][Companion(runner, 0)].WorldX!.Value, oldX - 0.05, oldX + 0.05);
             }
             finally
             {
@@ -179,6 +179,127 @@ public sealed class FireteamCompanionTests
             }
         });
     }
+
+    [Fact]
+    public void TwinLeadershipRequiresAnUnambiguousSelector()
+    {
+        WithFireteam((runner, moduleSet) =>
+        {
+            Character original = TacticsDomain.ActiveLeader(runner.State)!;
+            Character target = runner.State.Party[2];
+            runner.State.Party[1].Name = target.Name = "Twin";
+            var ambiguous = runner.Execute("lead Twin", DeterministicRandom.Shared);
+            string? afterAmbiguous = TacticsDomain.ActiveLeader(runner.State)?.Id;
+            var explicitId = runner.Execute($"lead {target.Id}", DeterministicRandom.Shared);
+            string? afterExplicit = TacticsDomain.ActiveLeader(runner.State)?.Id;
+            Assert.True(ambiguous.OfType<RefusedFact>().Any() && afterAmbiguous == original.Id
+                && afterExplicit == target.Id && !explicitId.OfType<RefusedFact>().Any(),
+                $"Started with {original.Id}. lead Twin -> {afterAmbiguous} ({string.Join(" | ", ambiguous.Select(f => f.Describe()))}). lead {target.Id} -> {afterExplicit} ({string.Join(" | ", explicitId.Select(f => f.Describe()))}).");
+        });
+    }
+
+    [Fact]
+    public void ReorderDoesNotElectAnotherPointman()
+    {
+        WithFireteam((runner, moduleSet) =>
+        {
+            var leader = runner.State.Party[1];
+            Assert.DoesNotContain(runner.Execute("lead 2", DeterministicRandom.Shared), f => f is RefusedFact);
+            Assert.Same(leader, TacticsDomain.ActiveLeader(runner.State));
+            Assert.DoesNotContain(runner.Execute("reorder 2 3", DeterministicRandom.Shared), f => f is RefusedFact);
+            Assert.Equal(leader.Id, TacticsDomain.ActiveLeader(runner.State)?.Id);
+        });
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void CompanionFinishesActionDespiteReordering(bool reorder, bool reload)
+    {
+        WithFireteam((runner, moduleSet) =>
+        {
+            Character shooter = runner.State.Party[1];
+            var random = DeterministicRandom.Shared;
+            var started = runner.Execute($"act shotgun_fire {shooter.Id}", random);
+            Assert.True(started.OfType<ActionPhaseFact>().Any(f => f.Actor == shooter.Id),
+                $"Start failed {string.Join(" | ", started.Select(f => f.Describe()))}");
+            var firstStep = runner.Advance(50, random);
+            Assert.Contains(firstStep.OfType<ActionPhaseFact>(), f => f.Actor == shooter.Id && f.Phase == "commit" && f.StartMs == 50);
+            if (reorder)
+            {
+                Assert.DoesNotContain(runner.Execute("reorder 2 3", random), f => f is RefusedFact);
+            }
+
+            ReadinessFact.Actor Read(CampaignRunner r)
+            {
+                return Assert.Single(Assert.Single(r.Execute($"ready {shooter.Id}", random).OfType<ReadinessFact>()).Actors);
+            }
+
+            var current = Read(runner);
+            if (reload)
+            {
+                var set = moduleSet;
+                List<ModuleDiagnostic> issues = [];
+                CampaignState? state = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "action.json", set, issues);
+                Assert.Empty(issues);
+                Assert.NotNull(state);
+                runner = new CampaignRunner(set.Rules!, state) { SpatialBackend = runner.SpatialBackend };
+            }
+            var following = Read(runner);
+            var after = runner.Advance(150, random);
+            var phases = started.Concat(firstStep).Concat(after).OfType<ActionPhaseFact>()
+                .Where(f => f.Actor == shooter.Id)
+                .Select(f => $"{f.Phase}@{f.StartMs} ({f.Body})");
+            Assert.True(current.Action == "ft-rules:shotgun_fire" && following.Action == "ft-rules:shotgun_fire",
+                $"Action before reload = {current.Action ?? "none"} on {current.Body}, after = {following.Action ?? "none"} on {following.Body}. {string.Join(" | ", phases)}");
+            Assert.True(after.OfType<ActionPhaseFact>().Any(f => f.Actor == shooter.Id && f.Phase == "effect" && f.StartMs == 100),
+                $"Started {string.Join(" | ", started.Select(f => f.Describe()))}. Followed by {string.Join(" | ", after.Select(f => f.Describe()))}");
+        });
+    }
+
+    [Fact]
+    public void ReorderDoesNotSwapCompanionLocations()
+    {
+        WithFireteam((runner, moduleSet) =>
+        {
+            Character bravo = runner.State.Party[1];
+            (double?, double?) Position()
+            {
+                var target = RustyTales.Core.Domains.Systemic.StimulusEngine.Resolve(runner, "character:" + bravo.Id)!;
+                return (target.WorldX, target.WorldY);
+            }
+            var before = Position();
+            Assert.NotNull(before.Item1);
+            Assert.DoesNotContain(runner.Execute("reorder 2 3", DeterministicRandom.Shared), f => f is RefusedFact);
+            Assert.Equal(before, Position());
+        });
+    }
+
+    private static void WithFireteam(Action<CampaignRunner, ModuleSet> run)
+    {
+        using TempModules scratch = new();
+        string dir = WriteFireteamFixture(scratch, withEnemy: true);
+        ModuleSet set = ModuleLoader.Load(dir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics));
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = StartCampaign(set, 42, new EngineSpatialBackend(engine.Spatial));
+            try
+            {
+                run(runner, set);
+            }
+            finally
+            {
+                runner.DisposeSpatial();
+            }
+        });
+    }
+
+
+    private static string Companion(CampaignRunner runner, int partyIndex) => TacticsArea.CompanionBodyId(runner.State.Party[partyIndex].Id);
 
     private static CampaignRunner StartCampaign(ModuleSet set, ulong seed, ISpatialBackend? spatial = null)
     {

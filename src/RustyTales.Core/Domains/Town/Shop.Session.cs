@@ -538,32 +538,45 @@ public sealed partial class Shop
         Rules.Find(DefinitionTypes.Currency, token, out _)
         ?? (Rules.Currencies.TryGetValue(token, out Definition? byId) ? byId : null);
 
-    internal Character? ResolveMember(string? token, int fallbackIndex = 0)
+    /// <summary>The party member with this exact ID; a payer or recipient a script names.</summary>
+    private Character? MemberById(string? id) => ScriptMembers.Find(State.Party, id);
+
+    /// <summary>The party member a player's command names, by ID, number or unambiguous name.</summary>
+    private Character? MemberNamedByPlayer(string? token) =>
+        token is not null && CharacterSelector.TryPartyMember(State.Party, token, aliases: true, out int number, out _) ? State.Party[number - 1] : null;
+
+    /// <summary>Whether a script's payer or recipient is a mode ("party", "member", "shared") or a party member's ID; refuses it otherwise.</summary>
+    private bool KnowsPayee(string? spec, string field, List<PlayFact> facts)
     {
-        if (State.Party.Count == 0)
+        if (string.IsNullOrWhiteSpace(spec)
+            || spec.Equals("party", StringComparison.OrdinalIgnoreCase)
+            || spec.Equals("member", StringComparison.OrdinalIgnoreCase)
+            || spec.Equals("shared", StringComparison.OrdinalIgnoreCase) && field == "recipient"
+            || MemberById(spec) is not null)
         {
-            return null;
+            return true;
         }
 
-        if (!string.IsNullOrWhiteSpace(token))
-        {
-            string trimmed = token.Trim();
-            if (CampaignRunner.TryResolveMemberToken(State.Party, trimmed, out int resolvedNum)
-                && resolvedNum >= 1 && resolvedNum <= State.Party.Count)
-            {
-                return State.Party[resolvedNum - 1];
-            }
+        facts.Add(new RefusedFact($"{field}: {ScriptMembers.Unknown(State.Party, spec, "party member")}"));
+        return false;
+    }
 
-            Character? byId = State.Party.FirstOrDefault(m =>
-                string.Equals(m.EffectiveId, trimmed, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(m.Name, trimmed, StringComparison.OrdinalIgnoreCase));
-            if (byId is not null)
-            {
-                return byId;
-            }
+    private Character? MemberNumber(int number) => number >= 1 && number <= State.Party.Count ? State.Party[number - 1] : null;
+
+    /// <summary>Who holds a carried item, or null for the shared pack.</summary>
+    private Character? HolderOf(Held held) => MemberById(held.Place?.CharacterId);
+
+    /// <summary>The member a script operation names (null when it names nobody), refusing an ID no party member has.</summary>
+    private bool TryScriptMember(string? id, List<PlayFact> facts, out Character? member)
+    {
+        member = MemberById(id);
+        if (member is null && !string.IsNullOrWhiteSpace(id))
+        {
+            facts.Add(new RefusedFact(ScriptMembers.Unknown(State.Party, id, "party member")));
+            return false;
         }
 
-        return fallbackIndex >= 1 && fallbackIndex <= State.Party.Count ? State.Party[fallbackIndex - 1] : null;
+        return true;
     }
 
     private decimal EffectiveMerchantCash(Definition shop, ShopSession? session)
@@ -676,7 +689,7 @@ public sealed partial class Shop
         }
 
         decision = ReadDecision(answer.DecisionJson, facts);
-        if (decision is null)
+        if (decision is null || !KnowsPayee(decision.Payer, "payer", facts) || !KnowsPayee(decision.Recipient, "recipient", facts))
         {
             return false;
         }
@@ -768,8 +781,8 @@ public sealed partial class Shop
                 Handled: root.TryGetProperty("handled", out JsonElement hEl) && hEl.ValueKind == JsonValueKind.True,
                 Allow: root.TryGetProperty("allow", out JsonElement aEl) && (aEl.ValueKind == JsonValueKind.True || aEl.ValueKind == JsonValueKind.False) ? aEl.GetBoolean() : null,
                 Reason: root.TryGetProperty("reason", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.String ? rEl.GetString() : null,
-                Payer: ReadFlexibleToken(root, "payer"),
-                Recipient: ReadFlexibleToken(root, "recipient"),
+                Payer: ReadText(root, "payer"),
+                Recipient: ReadText(root, "recipient"),
                 UnitPrice: root.TryGetProperty("unit_price", out JsonElement upEl) && upEl.ValueKind == JsonValueKind.Number && upEl.TryGetDecimal(out decimal up) && up >= 0m ? up : null,
                 TotalPrice: root.TryGetProperty("total_price", out JsonElement tpEl) && tpEl.ValueKind == JsonValueKind.Number && tpEl.TryGetDecimal(out decimal tp) && tp >= 0m ? tp : null,
                 Currency: root.TryGetProperty("currency", out JsonElement curEl) && curEl.ValueKind == JsonValueKind.String ? curEl.GetString() : null,
@@ -793,25 +806,8 @@ public sealed partial class Shop
         }
     }
 
-    private static string? ReadFlexibleToken(JsonElement obj, string prop)
-    {
-        if (!obj.TryGetProperty(prop, out JsonElement el))
-        {
-            return null;
-        }
-
-        if (el.ValueKind == JsonValueKind.String)
-        {
-            return el.GetString();
-        }
-
-        if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int num))
-        {
-            return num.ToString(CultureInfo.InvariantCulture);
-        }
-
-        return null;
-    }
+    private static string? ReadText(JsonElement obj, string prop) =>
+        obj.TryGetProperty(prop, out JsonElement value) && value.ValueKind != JsonValueKind.Null ? value.ToString() : null;
 
     private static void ApplyDecisionSessionUpdates(ShopSession session, ShopTransactionDecision decision)
     {
@@ -865,15 +861,9 @@ public sealed partial class Shop
             return State.Party;
         }
 
-        Character? explicitMember = ResolveMember(payerSpec);
-        if (explicitMember is not null)
-        {
-            payerLabel = explicitMember.Name;
-            return [explicitMember];
-        }
-
-        payerLabel = "the party";
-        return State.Party;
+        Character payer = MemberById(payerSpec)!;
+        payerLabel = payer.Name;
+        return [payer];
     }
 
     private Character? ResolveRecipient(string? recipientSpec, Character? actingMember, bool individualPayer)
@@ -894,7 +884,7 @@ public sealed partial class Shop
             return actingMember ?? State.Party.FirstOrDefault();
         }
 
-        return ResolveMember(recipientSpec) ?? actingMember;
+        return MemberById(recipientSpec);
     }
 
     private bool CanPayersAfford(Definition shop, IReadOnlyList<Character> payers, string payerLabel, string itemLabel, Definition currency, decimal price, List<PlayFact> facts)
@@ -926,7 +916,7 @@ public sealed partial class Shop
         }
 
         (ShopOffer offer, Held held) = carried[number - 1];
-        GiveResolved(shop, offer, held, ResolveMember(null, member), dice, facts);
+        GiveResolved(shop, offer, held, MemberNumber(member), dice, facts);
     }
 
     internal void GivePlaceToMerchant(string placeKey, string? memberToken, DiceRoller dice, List<PlayFact> facts)
@@ -934,6 +924,11 @@ public sealed partial class Shop
         if (Opened.Open is not Definition shop)
         {
             facts.Add(new RefusedFact("there is no shop open."));
+            return;
+        }
+
+        if (!TryScriptMember(memberToken, facts, out Character? actingMember))
+        {
             return;
         }
 
@@ -946,14 +941,14 @@ public sealed partial class Shop
         }
 
         (ShopOffer offer, Held held) = carried[idx];
-        GiveResolved(shop, offer, held, ResolveMember(memberToken), dice, facts);
+        GiveResolved(shop, offer, held, actingMember, dice, facts);
     }
 
     private void GiveResolved(Definition shop, ShopOffer offer, Held held, Character? actingMember, DiceRoller dice, List<PlayFact> facts)
     {
         ShopSession session = CurrentOrEmptySession(shop);
         Character? giver = actingMember
-            ?? (!string.IsNullOrWhiteSpace(held.Holder) ? ResolveMember(held.Holder) : State.Party.FirstOrDefault());
+            ?? HolderOf(held) ?? (held.Holder is null ? State.Party.FirstOrDefault() : null);
 
         decimal basePrice = checked(ItemCost(held.Item) * held.Copy.Count);
         if (!AskTransaction(
@@ -989,7 +984,7 @@ public sealed partial class Shop
             return;
         }
 
-        Character targetMember = ResolveMember(null, memberIndex) ?? State.Party[0];
+        Character targetMember = MemberNumber(memberIndex) ?? State.Party[0];
         Definition? chosenCurrency = !string.IsNullOrWhiteSpace(currencyToken) ? ResolveCurrency(currencyToken!) : null;
         if (!string.IsNullOrWhiteSpace(currencyToken) && chosenCurrency is null)
         {
@@ -1015,11 +1010,11 @@ public sealed partial class Shop
 
         if (decision is not null)
         {
-            if (!string.IsNullOrWhiteSpace(decision.Recipient) && ResolveMember(decision.Recipient) is Character overrideTarget)
+            if (!string.IsNullOrWhiteSpace(decision.Recipient) && MemberById(decision.Recipient) is Character overrideTarget)
             {
                 targetMember = overrideTarget;
             }
-            else if (!string.IsNullOrWhiteSpace(decision.Payer) && ResolveMember(decision.Payer) is Character overridePayer)
+            else if (!string.IsNullOrWhiteSpace(decision.Payer) && MemberById(decision.Payer) is Character overridePayer)
             {
                 targetMember = overridePayer;
             }
@@ -1071,7 +1066,7 @@ public sealed partial class Shop
         }
 
         ShopSession session = CurrentOrEmptySession(shop);
-        Character? actor = ResolveMember(null, memberIndex) ?? State.Party.FirstOrDefault();
+        Character? actor = MemberNumber(memberIndex) ?? State.Party.FirstOrDefault();
         if (!AskTransaction(
             shop, session, "negotiate", actor, actor is not null ? "member" : "party",
             null, "", "", 1, 1,
@@ -1125,32 +1120,32 @@ public sealed partial class Shop
             return;
         }
 
+        if (!TryScriptMember(memberToken, facts, out Character? named))
+        {
+            return;
+        }
+
+        int memberNumber = named is null ? 1 : State.Party.IndexOf(named) + 1;
         if (act == "pool")
         {
-            Character? resolved = ResolveMember(memberToken);
-            int idx = resolved is not null ? State.Party.IndexOf(resolved) + 1 : 1;
-            PoolGold(target, idx, dice, facts);
+            PoolGold(target, memberNumber, dice, facts);
             return;
         }
 
         if (act == "negotiate")
         {
-            Character? resolved = ResolveMember(memberToken);
-            int idx = resolved is not null ? State.Party.IndexOf(resolved) + 1 : 1;
-            Negotiate(target ?? "", idx, dice, facts);
+            Negotiate(target ?? "", memberNumber, dice, facts);
             return;
         }
 
         if (act is "pilfer" or "steal" && !string.IsNullOrWhiteSpace(offerHandle))
         {
-            Character? resolved = ResolveMember(memberToken);
-            int idx = resolved is not null ? State.Party.IndexOf(resolved) + 1 : 1;
-            StealOffer(offerHandle!, idx, dice, facts);
+            StealOffer(offerHandle!, memberNumber, dice, facts);
             return;
         }
 
         ShopSession session = CurrentOrEmptySession(shop);
-        Character? actor = ResolveMember(memberToken) ?? State.Party.FirstOrDefault();
+        Character? actor = named ?? State.Party.FirstOrDefault();
         if (!AskTransaction(
             shop, session, act, actor, actor is not null ? "member" : "party",
             null, placeKey ?? "", offerHandle ?? "", Math.Max(1, quantity), 1,

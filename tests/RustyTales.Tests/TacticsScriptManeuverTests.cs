@@ -154,7 +154,7 @@ public sealed class TacticsScriptManeuverTests
             });
 
             command("strike-commander", () => {
-                op({ op: "run_operations", operations: "rules:mortal_blow", creature: "Ada" });
+                op({ op: "run_operations", operations: "rules:mortal_blow", creature: "tale.ada" });
                 return undefined;
             });
             """,

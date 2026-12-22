@@ -460,7 +460,7 @@ public static class OperationTypes
             new("source", new TextKind(), true, "The source tag that owns the modifier (for example \"blessing\" or \"banker_guild\"); clear_modifier removes everything a source set."),
             new("scope", new EnumKind(["stat", "check", "price", "xp", "loot"]), true, "What it modifies."),
             new("target", new TextKind(), false, "stat or check scope: the stat ID or the check's qualified ID it modifies (required)."),
-            new("member", new TextKind(), false, "stat or check scope: the party member's name; omit for every current member."),
+            new("member", new TextKind(), false, "stat or check scope: the party member's character ID; omit for every current member."),
             new("on", new TextKind(), false, "price, xp or loot scope: narrows it to one key; omit for all. price: \"buy\", \"sell\", an item or a shop event ID; xp: the award's source (\"experience\", \"combat\", ...); loot: a currency ID or the award's source (\"treasure\", \"loot_table\", \"corpse\", \"pickup\", \"tactics\")."),
             new("mode", new EnumKind(["multiply", "add"]), false, "price, xp or loot scope: \"multiply\" (default) scales the amount by value; \"add\" adds value after every multiplier. stat and check modifiers always add."),
             new("value", new NumberKind(), true, "The amount added, or the factor (nonnegative) a multiply modifier scales by."),

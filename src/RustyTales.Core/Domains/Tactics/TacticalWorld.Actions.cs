@@ -47,9 +47,8 @@ internal sealed partial class TacticalWorld
             return Campaign.Party.Select(member => new Actor(body, member.Id, member.Name, member)).ToList();
         }
 
-        if (placement.CompanionPartyIndex is int compIdx && compIdx >= 0 && compIdx < Campaign.Party.Count)
+        if (placement.CompanionId is string companionId && Campaign.Party.FirstOrDefault(member => member.Id == companionId) is Character comp)
         {
-            Character comp = Campaign.Party[compIdx];
             return [new Actor(body, comp.Id, comp.Name, comp)];
         }
 
@@ -77,6 +76,11 @@ internal sealed partial class TacticalWorld
 
         return state;
     }
+
+    /// <summary>The actor with this exact ID: a character's, a body member's, or a body that acts as itself.</summary>
+    internal Actor? ActorById(string id) => Bodies.SelectMany(ActorsOf).FirstOrDefault(actor => actor.Id == id);
+
+    private string NoActor(string id) => $"no one here has the ID '{id}'; here are: {string.Join(", ", Bodies.SelectMany(ActorsOf).Select(actor => actor.Id))}.";
 
     /// <summary>
     /// The actor <paramref name="word"/> names: a party member by number or name, or a body
@@ -155,10 +159,9 @@ internal sealed partial class TacticalWorld
     /// </summary>
     public string? Start(string actor, string action, string? at)
     {
-        (Actor? found, string? why) = FindActor(actor, ordered: false);
-        if (found is null)
+        if (ActorById(actor) is not Actor found)
         {
-            return why;
+            return NoActor(actor);
         }
 
         return FindAction(_context.Definitions, [PlacementOf(found.Body).Body], action) is TimedAction named

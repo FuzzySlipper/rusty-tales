@@ -1905,6 +1905,18 @@ internal sealed class GameSession(ModuleLibrary library)
         UpsertStable(engine, active[member], announce: true);
     }
 
+    /// <summary>A campaign plays copies of the characters it is given; the copies save back to the stable entries the originals came from.</summary>
+    private void KeepStableLinks(IReadOnlyList<Character> given, IReadOnlyList<Character> playing)
+    {
+        for (int index = 0; index < given.Count; index++)
+        {
+            if (StableIdOf(given[index]) is string stableId)
+            {
+                _stableLinks[playing[index]] = stableId;
+            }
+        }
+    }
+
     /// <summary>Exports every member of the active party back to the player's persistent character stable.</summary>
     public void ExportPartyToStable(IEngineContext engine)
     {
@@ -2179,6 +2191,8 @@ internal sealed class GameSession(ModuleLibrary library)
                 SpatialBackend = new EngineSpatialBackend(engine.Spatial),
                 VerboseFeedbackOverride = VerboseJournalPicked,
             };
+            KeepStableLinks(Party, Runner.State.Party);
+            KeepStableLinks(_pendingReserves, Runner.State.Roster);
             _pendingReserves.Clear();
             // The Game is the ordinary player-facing host, so party actors
             // wait for a visible choice. Core still owns every rule and

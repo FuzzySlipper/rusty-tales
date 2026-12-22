@@ -142,7 +142,7 @@ internal sealed partial class TacticalWorld
     public IEnumerable<TacticalBody> Bodies => _bodies.Values;
 
     /// <summary>0-based index into <see cref="CampaignState.Party"/> of the active pointman.</summary>
-    internal int ActiveLeaderIndex => Campaign.Party.Count == 0 ? 0 : Math.Clamp(_state.ActiveLeaderIndex, 0, Campaign.Party.Count - 1);
+    internal int ActiveLeaderIndex => Campaign.Party.Count == 0 ? 0 : TacticsDomain.LeaderIndex(Campaign.Party, _state.ActiveLeaderId);
 
     /// <summary>Whether non-pointman party members spawn as physical 3D companion bodies in this area.</summary>
     internal bool CompanionsActive => IsContinuous && Setup.Companions is { Enabled: true } && PartyHere;
@@ -762,7 +762,7 @@ internal sealed partial class TacticalWorld
         }
     }
 
-    /// <summary>Maintains one physical 3D companion body (<c>party_member_&lt;i&gt;</c>) per non-pointman party member.</summary>
+    /// <summary>Maintains one physical 3D companion body (<c>party_member_&lt;character id&gt;</c>) per non-pointman party member.</summary>
     private void SyncCompanions(TacticalBody leaderBody)
     {
         if (Campaign.Party.Count == 0 || Setup.Companions is not { Enabled: true } comp)
@@ -770,15 +770,26 @@ internal sealed partial class TacticalWorld
             return;
         }
 
-        int leaderIdx = ActiveLeaderIndex;
-        _state.ActiveLeaderIndex = leaderIdx;
+        // Whoever leads now keeps leading when the party is reordered.
+        Characters.Character leader = Campaign.Party[ActiveLeaderIndex];
+        _state.ActiveLeaderId = leader.Id;
 
-        // Remove stale companion body for the active leader or any member removed from the party.
-        foreach (string id in _bodies.Keys.ToList())
+        // Remove the companion bodies of the leader and of anyone who left the party.
+        foreach (TacticalBody stale in _bodies.Values.ToList())
         {
-            if (TacticsArea.TryParseCompanionBodyId(id, out int idx) && (idx == leaderIdx || idx >= Campaign.Party.Count))
+            if (!TacticsArea.TryParseCompanionBodyId(stale.Id, out string characterId))
             {
-                _bodies.Remove(id);
+                continue;
+            }
+
+            if (characterId == leader.Id)
+            {
+                MoveActorState(leader.Id, stale, leaderBody);
+                _bodies.Remove(stale.Id);
+            }
+            else if (Campaign.Party.All(member => member.Id != characterId))
+            {
+                _bodies.Remove(stale.Id);
             }
         }
 
@@ -799,14 +810,14 @@ internal sealed partial class TacticalWorld
             }
         }
 
-        for (int i = 0; i < Campaign.Party.Count; i++)
+        foreach (Characters.Character member in Campaign.Party)
         {
-            if (i == leaderIdx)
+            if (member == leader)
             {
                 continue;
             }
 
-            string compId = TacticsArea.CompanionBodyId(i);
+            string compId = TacticsArea.CompanionBodyId(member.Id);
             if (_bodies.ContainsKey(compId))
             {
                 continue;
@@ -817,13 +828,23 @@ internal sealed partial class TacticalWorld
                 continue;
             }
 
-            (double lat, double back) = placement.CompanionSlot ?? comp.SlotFor(i > leaderIdx ? i - 1 : i);
+            (double lat, double back) = placement.CompanionSlot!.Value;
             SpatialVec3 spawnPos = FindPassableRegroupPoint(leaderPos, fwdX, fwdY, rightX, rightY, lat, back, placement, occupied);
             TacticalBody compBody = new(compId) { Slots = [_layout.Slots[0].Id] };
             compBody.SetWorldPose(spawnPos.X, spawnPos.Y, spawnPos.Z, leaderYaw);
             _bodies[compId] = compBody;
+            MoveActorState(member.Id, leaderBody, compBody);
             occupied.Add(spawnPos);
             _state.VisualVersion++;
+        }
+    }
+
+    /// <summary>Takes a character's action in progress and cooldowns along to the body they now act through.</summary>
+    private static void MoveActorState(string characterId, TacticalBody from, TacticalBody to)
+    {
+        if (from.Actors.Remove(characterId, out ActorState? state))
+        {
+            to.Actors[characterId] = state;
         }
     }
 
@@ -851,9 +872,10 @@ internal sealed partial class TacticalWorld
             return $"{nextLeader.Name} is down and cannot take point.";
         }
 
-        int oldIndex = ActiveLeaderIndex;
-        if (oldIndex == targetIndex)
+        Characters.Character oldLeader = Campaign.Party[ActiveLeaderIndex];
+        if (oldLeader == nextLeader)
         {
+            _state.ActiveLeaderId = nextLeader.Id;
             _context.Emit(new TextFact($"{nextLeader.Name} is already on point."));
             return null;
         }
@@ -869,18 +891,23 @@ internal sealed partial class TacticalWorld
 
         SpatialVec3 newPos = oldPos;
         double newYaw = oldYaw;
-        string targetCompId = TacticsArea.CompanionBodyId(targetIndex);
+        string targetCompId = TacticsArea.CompanionBodyId(nextLeader.Id);
         if (CompanionsActive && _bodies.TryGetValue(targetCompId, out TacticalBody? targetBody))
         {
             newPos = WorldPosOf(targetBody);
             newYaw = YawOf(targetBody);
+            if (partyBody is not null)
+            {
+                MoveActorState(nextLeader.Id, targetBody, partyBody);
+            }
+
             _bodies.Remove(targetCompId);
         }
 
-        _state.ActiveLeaderIndex = targetIndex;
+        _state.ActiveLeaderId = nextLeader.Id;
 
         // Keep hotbar active member synced with the new pointman.
-        HotbarDomain.StateOf(Campaign.Domains).ActiveMember = targetIndex + 1;
+        HotbarDomain.StateOf(Campaign.Domains).ActiveMemberId = nextLeader.Id;
 
         if (CompanionsActive)
         {
@@ -897,10 +924,15 @@ internal sealed partial class TacticalWorld
             _state.FormationYaw = contPose.Yaw;
             _state.FormationAnchor = (newPos.X, newPos.Y);
 
-            string oldCompId = TacticsArea.CompanionBodyId(oldIndex);
+            string oldCompId = TacticsArea.CompanionBodyId(oldLeader.Id);
             TacticalBody oldAsCompanion = new(oldCompId) { Slots = [_layout.Slots[0].Id] };
             oldAsCompanion.SetWorldPose(oldPos.X, oldPos.Y, oldPos.Z, oldYaw);
             _bodies[oldCompId] = oldAsCompanion;
+            if (partyBody is not null)
+            {
+                MoveActorState(oldLeader.Id, partyBody, oldAsCompanion);
+            }
+
             _state.VisualVersion++;
         }
 

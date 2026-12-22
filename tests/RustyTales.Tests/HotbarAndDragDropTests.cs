@@ -154,7 +154,7 @@ public sealed class HotbarAndDragDropTests
 
         // starting_hotbar seeded slot 1 -> rules:mend for member 1.
         HotbarState hb = HotbarDomain.StateOf(runner.State.Domains);
-        Assert.Equal("rules:mend", hb.SlotsForMember(1)[1].Id);
+        Assert.Equal("rules:mend", hb.SlotsFor(runner.State.Party[0].Id)[1].Id);
 
         // Bind slot 2 -> tonic, swap 1 and 2, select member 2, bind shared slot 1.
         runner.Execute("hotbar bind 2 item rules:tonic 1", random);
@@ -162,9 +162,9 @@ public sealed class HotbarAndDragDropTests
         runner.Execute("hotbar select 2", random);
         runner.Execute("hotbar bind shared 1 command status", random);
 
-        Assert.Equal("rules:tonic", hb.SlotsForMember(1)[1].Id);
-        Assert.Equal("rules:mend", hb.SlotsForMember(1)[2].Id);
-        Assert.Equal(2, hb.ActiveMember);
+        Assert.Equal("rules:tonic", hb.SlotsFor(runner.State.Party[0].Id)[1].Id);
+        Assert.Equal("rules:mend", hb.SlotsFor(runner.State.Party[0].Id)[2].Id);
+        Assert.Equal(runner.State.Party[1].Id, hb.ActiveMemberId);
         Assert.Equal("status", hb.Shared[1].Id);
 
         // Projection slice exposes active_member, shared, and live member slot counts.
@@ -181,15 +181,15 @@ public sealed class HotbarAndDragDropTests
         Assert.NotNull(loaded);
         Assert.Empty(loadErrors);
         HotbarState loadedHb = HotbarDomain.StateOf(loaded!.Domains);
-        Assert.Equal(2, loadedHb.ActiveMember);
-        Assert.Equal("rules:tonic", loadedHb.SlotsForMember(1)[1].Id);
-        Assert.Equal("rules:mend", loadedHb.SlotsForMember(1)[2].Id);
+        Assert.Equal(loaded.Party[1].Id, loadedHb.ActiveMemberId);
+        Assert.Equal("rules:tonic", loadedHb.SlotsFor(loaded.Party[0].Id)[1].Id);
+        Assert.Equal("rules:mend", loadedHb.SlotsFor(loaded.Party[0].Id)[2].Id);
         Assert.Equal("status", loadedHb.Shared[1].Id);
 
         // Clear slot 2 and verify removal.
         CampaignRunner loadedRunner = new(rules, loaded);
         loadedRunner.Execute("hotbar clear 2 1", random);
-        Assert.False(loadedHb.SlotsForMember(1).ContainsKey(2));
+        Assert.False(loadedHb.SlotsFor(loaded.Party[0].Id).ContainsKey(2));
     }
 
     [Fact]
@@ -219,7 +219,7 @@ public sealed class HotbarAndDragDropTests
 
         // 1. Hotbar drop binds spell to slot 3.
         runner.Execute("ui-drop spell rules:mend hotbar 3 1 -", random);
-        Assert.Equal("rules:mend", HotbarDomain.StateOf(runner.State.Domains).SlotsForMember(1)[3].Id);
+        Assert.Equal("rules:mend", HotbarDomain.StateOf(runner.State.Domains).SlotsFor(runner.State.Party[0].Id)[3].Id);
 
         // 2. Portrait drop transfers flint from Ada (1) to Brom (2), and casts mend from Ada (1) onto Brom (2)!
         Assert.Empty(runner.State.Party[1].Pack.Copies);
@@ -304,23 +304,23 @@ public sealed class HotbarAndDragDropTests
         // Switch active hotbar to Member 2 (Brom).
         runner.Execute("hotbar select 2", random);
         HotbarState hb = HotbarDomain.StateOf(runner.State.Domains);
-        Assert.Equal(2, hb.ActiveMember);
+        Assert.Equal(runner.State.Party[1].Id, hb.ActiveMemberId);
 
         // Dragging an item from Member 1's pack onto slot 1 (without member prefix) binds to ACTIVE member (2), not SourceMember (1)!
         runner.Execute("ui-drop item rules:tonic hotbar 1 1 -", random);
-        Assert.Equal("rules:tonic", hb.SlotsForMember(2)[1].Id);
-        Assert.False(hb.SlotsForMember(1).ContainsKey(1) && hb.SlotsForMember(1)[1].Id == "rules:tonic");
+        Assert.Equal("rules:tonic", hb.SlotsFor(runner.State.Party[1].Id)[1].Id);
+        Assert.False(hb.SlotsFor(runner.State.Party[0].Id).ContainsKey(1) && hb.SlotsFor(runner.State.Party[0].Id)[1].Id == "rules:tonic");
 
         // Dropping onto an ALREADY OCCUPIED slot 1 replaces it on Member 2's hotbar!
         runner.Execute("ui-drop item rules:blade hotbar 2:1 1 -", random);
-        Assert.Equal("rules:blade", hb.SlotsForMember(2)[1].Id);
+        Assert.Equal("rules:blade", hb.SlotsFor(runner.State.Party[1].Id)[1].Id);
 
         // Dropping spell onto slot 2 and dragging hotbar:1 -> hotbar 2 swaps them!
         runner.Execute("ui-drop spell rules:firebolt hotbar 2:2 2 -", random);
-        Assert.Equal("rules:firebolt", hb.SlotsForMember(2)[2].Id);
+        Assert.Equal("rules:firebolt", hb.SlotsFor(runner.State.Party[1].Id)[2].Id);
         runner.Execute("ui-drop item rules:blade hotbar 2:2 2 hotbar:1", random);
-        Assert.Equal("rules:firebolt", hb.SlotsForMember(2)[1].Id);
-        Assert.Equal("rules:blade", hb.SlotsForMember(2)[2].Id);
+        Assert.Equal("rules:firebolt", hb.SlotsFor(runner.State.Party[1].Id)[1].Id);
+        Assert.Equal("rules:blade", hb.SlotsFor(runner.State.Party[1].Id)[2].Id);
 
         // Verify hotbar projection reports real SP cost (2) for rules:firebolt!
         JsonObject? slice = rules.Domains.Slices.Single(s => s.Key == "hotbar").Project(new CampaignContext(runner, null, []))?.AsObject();

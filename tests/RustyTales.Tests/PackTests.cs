@@ -180,6 +180,7 @@ public sealed class PackTests
         Assert.Empty(set.Diagnostics);
         List<Character> party = ShopTests.Party(modules, campaign, set);
         CampaignRunner runner = new(set.Rules!, CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1));
+        party = [.. runner.State.Party];
 
         // No shared pack: what the party buys goes into a member's own pack.
         Assert.False(runner.Packs.Shared);

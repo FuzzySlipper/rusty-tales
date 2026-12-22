@@ -86,6 +86,7 @@ public sealed class InventoryTests
         party[0].Equipment.Add(item);
         party[0].Tracks["hit_points"].Current = 1;
         CampaignState state = CampaignRunner.NewState(set.Rules, set.Rules.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1);
+        party = [.. state.Party];
         state.Inventory.Add(item);
         CampaignRunner runner = new(set.Rules, state);
         using EngineTestHost host = EngineTestHost.Create();

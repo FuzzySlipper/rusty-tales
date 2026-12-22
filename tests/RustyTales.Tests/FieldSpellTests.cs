@@ -73,6 +73,8 @@ public sealed class FieldSpellTests
         fighter.Tracks["hit_points"].Max = 10;
 
         CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [cleric, fighter], 17);
+        cleric = state.Party[0];
+        fighter = state.Party[1];
         CampaignRunner runner = new(rules, state);
         runner.Begin(DeterministicRandom.Shared);
 
@@ -135,6 +137,8 @@ public sealed class FieldSpellTests
         Assert.True(CharacterRules.SetSpells(rules, a, ["rules:map_sense", "rules:party_ward", "rules:recall"], problems));
 
         CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [a, b], 5);
+        a = state.Party[0];
+        b = state.Party[1];
         state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
         state.X = 1;
         state.Y = 0;
@@ -413,6 +417,8 @@ public sealed class FieldSpellTests
         ally.ActiveConditions.Apply(focused, RustyTales.Core.Conditions.ConditionExpiry.Days(5));
 
         CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [caster, ally], 19);
+        caster = state.Party[0];
+        ally = state.Party[1];
         CampaignRunner runner = new(rules, state);
         runner.Begin(DeterministicRandom.Shared);
 
