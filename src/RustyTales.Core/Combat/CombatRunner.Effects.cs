@@ -159,20 +159,21 @@ public sealed partial class CombatRunner
     }
 
     /// <summary>
-    /// Moves a stat of <paramref name="who"/> for good, at once. A shape it has assumed changes too, and the
-    /// change is still there when it takes its own form again.
+    /// Sets a stat of <paramref name="who"/> to <paramref name="set"/>, or moves it by <paramref name="by"/> when that is
+    /// null, for good and at once. A shape it has assumed changes too, and the change is still there when it takes its own
+    /// form again.
     /// </summary>
-    private bool AlterStat(Combatant who, string stat, decimal delta, out decimal applied, out decimal after)
+    internal bool AlterStat(Combatant who, string stat, decimal? set, decimal by, out decimal applied, out decimal after)
     {
         decimal changed = 0;
         decimal now = 0;
-        bool known = InTrueForm(who, () => CharacterMutations.ApplyAlterStat(_rules, who.Character, stat, delta, out changed, out now));
+        bool known = InTrueForm(who, () => CharacterMutations.ChangeStat(_rules, who.Character, stat, set, by, out changed, out now));
         if (known && who.ActiveTransform is CombatTransformRecord form && stat != "age")
         {
             bool track = _rules.TryTrack(stat, out _, out _);
             if (track || form.FormValues.ContainsKey(stat))
             {
-                CharacterMutations.ApplyAlterStatToCreature(_rules, who.Creature, stat, delta, out changed, out now);
+                CharacterMutations.ChangeStat(_rules, who.Creature, stat, set, by, out changed, out now);
                 if (!track)
                 {
                     form.FormValues[stat] = who.Creature.Values[stat];
@@ -186,7 +187,7 @@ public sealed partial class CombatRunner
     }
 
     /// <summary>Takes levels from <paramref name="who"/> for good, at once, with what they gave it. Returns the change made.</summary>
-    private int AlterLevel(Combatant who, int delta, out int level)
+    internal int AlterLevel(Combatant who, int delta, out int level)
     {
         int applied = 0;
         int now = 0;
@@ -215,11 +216,11 @@ public sealed partial class CombatRunner
     /// Makes <paramref name="change"/> to the form <paramref name="who"/> had before it was transformed, whose
     /// track maxima are kept aside meanwhile, and reads its sheet again.
     /// </summary>
-    private static bool InTrueForm(Combatant who, Func<bool> change)
+    internal static T InTrueForm<T>(Combatant who, Func<T> change)
     {
-        if (who.ActiveTransform is not CombatTransformRecord active)
+        if (who.ActiveTransform is not { Lifted: false } active)
         {
-            bool made = change();
+            T made = change();
             who.RefreshSheet();
             return made;
         }
@@ -232,17 +233,24 @@ public sealed partial class CombatRunner
             value.Max = maximum;
         }
 
-        bool changed = change();
-        foreach ((string id, TrackValue held) in shape)
+        active.Lifted = true;
+        try
         {
-            TrackValue value = who.Creature.Track(id);
-            active.OriginalTrackMaximums[id] = value.Max;
-            value.Max = held.Max;
-            value.Current = held.Current;
+            return change();
         }
+        finally
+        {
+            active.Lifted = false;
+            foreach ((string id, TrackValue held) in shape)
+            {
+                TrackValue value = who.Creature.Track(id);
+                active.OriginalTrackMaximums[id] = value.Max;
+                value.Max = held.Max;
+                value.Current = held.Current;
+            }
 
-        who.RefreshSheet();
-        return changed;
+            who.RefreshSheet();
+        }
     }
 
     private void ApplyTransform(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, Combatant who, int before)

@@ -123,6 +123,36 @@ public sealed class FightersAreCharactersTests
         Assert.DoesNotContain(decision.Actions, action => action.Name == "Arrow");
     }
 
+    /// <summary>What a timer changes for good while a fighter wears a shape is still changed when the shape is gone.</summary>
+    [Theory]
+    [InlineData("drained", 1, 50, 10)]
+    [InlineData("withered", 2, 55, 15)]
+    [InlineData("shrunk", 2, 12, 12)]
+    [InlineData("grown", 2, 60, 20)]
+    public void AChangeForGoodReachesTheFormUnderAShape(string timer, int level, int shape, int maximum)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch);
+        StartFight(runner, "fight");
+        string cy = TestFighters.At(runner, 1, 3);
+        if (timer == "grown")
+        {
+            Use(runner, "Drain", cy);
+            runner.State.Party[2].Experience = 100;
+        }
+
+        runner.Execute($"arm {timer} 100", DeterministicRandom.Shared);
+        Use(runner, "Shape", cy);
+        Decision(runner);
+        runner = Reload(set, runner);
+        Assert.Equal((decimal?)shape, runner.State.Party[2].Tracks["hp"].Max);
+        Use(runner, "Win", TestFighters.At(runner, 2, 1), TestFighters.At(runner, 2, 2));
+        Assert.Null(runner.State.PendingCombat);
+        Character member = runner.State.Party[2];
+        Assert.Equal((level, (decimal?)maximum), (member.Level, member.Tracks["hp"].Max));
+        Assert.True(member.Tracks["hp"].Current <= maximum);
+    }
+
     [Theory]
     [InlineData(false, "own")]
     [InlineData(true, "own")]
@@ -323,6 +353,27 @@ public sealed class FightersAreCharactersTests
         Assert.Equal(20, bo.Tracks["hp"].Current);
     }
 
+    /// <summary>What a failed action did to the sheet goes back with the wounds: score, level, experience and items.</summary>
+    [Theory]
+    [InlineData("own")]
+    [InlineData("shared")]
+    public void AFailedActionOnTheMapTakesBackLossesOfEveryKind(string packs)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, packs);
+        Character cy = runner.State.Party[2];
+        string before = SaveFile.ToJson(runner.State, set);
+        Definition action = runner.Rules.Find(DefinitionTypes.Action, "fc-rules:ruin", out _)!;
+        CampaignContext context = new(runner, new DiceRoller(DeterministicRandom.Shared, 3, "map"), []);
+        Assert.Throws<RuleFailure>(() => context.RunCombatAction(action, runner.State.Party[0], null, cy));
+        Assert.Equal(before, SaveFile.ToJson(runner.State, set));
+
+        Definition waste = runner.Rules.Find(DefinitionTypes.Event, "fc-camp:waste", out _)!;
+        (int, decimal, int, int) held = (cy.Level, cy.Attributes["wit"], cy.Pack.Copies.Count(), runner.State.Inventory.Copies.Count());
+        Assert.Throws<RuleFailure>(() => runner.RunEvent(waste, DeterministicRandom.Shared));
+        Assert.Equal(held, (cy.Level, cy.Attributes["wit"], cy.Pack.Copies.Count(), runner.State.Inventory.Copies.Count()));
+    }
+
     private static int Arrows(CampaignRunner runner) =>
         runner.State.Party.SelectMany(member => member.Pack.Copies).Concat(runner.State.Inventory.Copies).Count(copy => copy.Item.Id == "arrow");
 
@@ -364,6 +415,10 @@ public sealed class FightersAreCharactersTests
     private const string Script = """
         command("arm", (words) => { after(Number(words[2]), words[1]); });
         timer("broken", () => op({ op: "run_event", event: "fc-camp:broken" }));
+        for (const event of ["drained", "withered", "shrunk"]) {
+            timer(event, () => op({ op: "run_event", event: `fc-camp:${event}` }));
+        }
+        timer("grown", () => op({ op: "advance_levels", member: party().members[2].id, ignore_training: true }));
         timer("disarm", () => op({ op: "run_event", event: "fc-camp:disarm" }));
         command("daze", (words) => { op({ op: "apply_systemic_condition", target: "character:" + words[1], condition: "fc-rules:dazed", duration_ms: 200 }); });
         command("health", (words) => { op({ op: "set_variable", variable: "fc-camp:seen", value: character(words[1]).vitals.tracks["hp"].current }); });
@@ -407,6 +462,8 @@ public sealed class FightersAreCharactersTests
                   { "op": "damage", "track": "hp", "amount": "3" }, { "op": "alter_stat", "stat": "wit", "amount": "-2" }, { "op": "apply_condition", "condition": "dazed", "rounds": "3" },
                   { "op": "transform", "monster": "ogre", "rounds": "5", "tracks": "replace" }, { "op": "damage", "track": "hp", "amount": "1 / (self.wit - self.wit)" }
                 ] },
+              { "type": "action", "id": "ruin", "name": "Ruin", "cost": { "action": 1 }, "target": "ally",
+                "always": [{ "op": "alter_stat", "stat": "wit", "amount": "-2" }, { "op": "alter_level", "amount": "-1" }, { "op": "damage", "track": "hp", "amount": "1 / (self.wit - self.wit)" }] },
               { "type": "action", "id": "dud", "name": "Dud", "cost": { "action": 1 }, "target": "ally",
                 "always": [{ "op": "damage", "track": "hp", "amount": "3" }, { "op": "damage", "track": "hp", "amount": "1 / (self.wit - self.wit)" }] },
               { "type": "action", "id": "call", "name": "Call", "cost": { "action": 1 }, "target": "self", "always": [{ "op": "summon", "monster": "magpie", "count": "1", "chance": "1" }] },
@@ -452,9 +509,15 @@ public sealed class FightersAreCharactersTests
               { "type": "event", "id": "broken", "kind": "effect", "member": 1, "operations": [{ "op": "damage", "track": "fc-rules:hp", "amount": "1 / campaign.var.divisor" }] },
               { "type": "event", "id": "stumble", "kind": "effect", "member": 1, "operations": [
                 { "op": "damage", "track": "fc-rules:hp", "amount": "3" }, { "op": "damage", "track": "fc-rules:hp", "amount": "1 / campaign.var.divisor" }] },
+              { "type": "event", "id": "waste", "kind": "effect", "member": 3, "operations": [
+                { "op": "alter_stat", "stat": "wit", "amount": "-2" }, { "op": "alter_level", "amount": "-1" }, { "op": "take_item", "item": "fc-rules:arrow" },
+                { "op": "damage", "track": "fc-rules:hp", "amount": "1 / campaign.var.divisor" }] },
               { "type": "event", "id": "collapse", "kind": "effect", "member": 1, "operations": [
                 { "op": "damage", "track": "fc-rules:hp", "amount": "3" }, { "op": "advance_time", "minutes": "1" },
                 { "op": "damage", "track": "fc-rules:hp", "amount": "2" }, { "op": "damage", "track": "fc-rules:hp", "amount": "1 / campaign.var.divisor" }] },
+              { "type": "event", "id": "drained", "kind": "effect", "member": 3, "operations": [{ "op": "alter_level", "amount": "-1" }] },
+              { "type": "event", "id": "withered", "kind": "effect", "member": 3, "operations": [{ "op": "alter_stat", "stat": "max_hp", "amount": "-5" }] },
+              { "type": "event", "id": "shrunk", "kind": "effect", "member": 3, "operations": [{ "op": "set_stat", "stat": "max_hp", "value": "12" }] },
               { "type": "event", "id": "disarm", "kind": "effect", "member": 2, "operations": [{ "op": "take_item", "item": "fc-rules:arrow" }, { "op": "take_item", "item": "fc-rules:arrow" }] },
               {
                 "type": "area", "id": "room", "name": "Room", "clock": { "mode": "stepped" },

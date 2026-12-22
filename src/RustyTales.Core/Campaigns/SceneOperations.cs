@@ -50,7 +50,7 @@ public sealed class SceneOperations(CampaignRunner runner)
         Character selfCharacter = casterCharacter ?? character;
         int selfMember = casterMember ?? member;
         Evaluator evaluator = new(Rules, dice);
-        bool damagedNonCombat = AllOrNothing([creature, self], () => ApplySceneOperationList(
+        bool damagedNonCombat = AllOrNothing([character, selfCharacter], () => ApplySceneOperationList(
             owner,
             operationsPath,
             operations,
@@ -94,26 +94,26 @@ public sealed class SceneOperations(CampaignRunner runner)
         ApplySceneOperationList(owner, operationsPath, operations, null, 0, nobody, null, 0, nobody, null, evaluator, dice, facts, null, null, check: null, outer: null, quietBasic: false);
     }
 
-    // The states operations running now act on, each as it was when they began or time last moved.
-    private readonly List<(Combat.DurableCombatantState Live, Combat.DurableCombatantState Before)> _unsettled = [];
+    // The characters operations running now act on, each as they were when those began or time last moved.
+    private readonly List<Unsettled> _unsettled = [];
 
     /// <summary>
-    /// Runs operations on the creatures' own state. When they fail partway, what they did to it is taken
-    /// back, except what stood before time moved in them (<see cref="Settle"/>).
+    /// Runs operations on characters. When they fail partway, what they did to those characters and to the shared
+    /// pack is taken back, except what stood before time moved in them (<see cref="Settle"/>).
     /// </summary>
-    private bool AllOrNothing(IEnumerable<Creature> creatures, Func<bool> operations)
+    private bool AllOrNothing(IEnumerable<Character> characters, Func<bool> operations)
     {
         int outer = _unsettled.Count;
-        _unsettled.AddRange(creatures.Select(creature => creature.Durable).Distinct().Select(state => (state, state.Copy())));
+        _unsettled.AddRange(characters.Distinct().Select(character => new Unsettled(character, State.Inventory, runner.Fights.FighterOf(character))));
         try
         {
             return operations();
         }
         catch
         {
-            foreach ((Combat.DurableCombatantState live, Combat.DurableCombatantState before) in _unsettled.Skip(outer))
+            foreach (Unsettled one in _unsettled.Skip(outer))
             {
-                before.CopyInto(live);
+                one.TakeBack();
             }
 
             throw;
@@ -127,9 +127,55 @@ public sealed class SceneOperations(CampaignRunner runner)
     /// <summary>Time that has moved can't be taken back, so neither can what stood while it did.</summary>
     private void Settle()
     {
-        foreach ((Combat.DurableCombatantState live, Combat.DurableCombatantState before) in _unsettled)
+        foreach (Unsettled one in _unsettled)
         {
-            live.CopyInto(before);
+            one.Settle();
+        }
+    }
+
+    /// <summary>One character operations are changing, what they can reach in the shared pack, and the shape they have in a fight.</summary>
+    private sealed class Unsettled
+    {
+        private readonly Character _live;
+        private readonly Character _before;
+        private readonly Pack _shared;
+        private readonly Pack _sharedBefore = new();
+        private readonly Combat.Combatant? _fighter;
+        private Combat.CombatTransformRecord? _form;
+        private Action? _restoreForm;
+
+        public Unsettled(Character character, Pack shared, Combat.Combatant? fighter)
+        {
+            _live = character;
+            _before = character.Copy();
+            _shared = shared;
+            _fighter = fighter;
+            KeepRest();
+        }
+
+        public void Settle()
+        {
+            _live.CopyInto(_before);
+            KeepRest();
+        }
+
+        private void KeepRest()
+        {
+            _sharedBefore.Replace(_shared);
+            _form = _fighter?.ActiveTransform;
+            _restoreForm = _form?.Remember();
+        }
+
+        public void TakeBack()
+        {
+            _before.CopyInto(_live);
+            _shared.Replace(_sharedBefore);
+
+            // A shape that ended while time moved stays ended.
+            if (_form is not null && ReferenceEquals(_fighter!.ActiveTransform, _form))
+            {
+                _restoreForm!();
+            }
         }
     }
 
@@ -151,7 +197,7 @@ public sealed class SceneOperations(CampaignRunner runner)
         List<PlayFact> facts)
     {
         bool damagedNonCombat = AllOrNothing(
-            [attacker, defender],
+            [attackerChar, defenderChar],
             () => ResolveCombatAction(combatAction, attacker, attackerChar, attackerMember, weapon, defender, defenderChar, defenderMember, dice, facts));
         Domains.Systemic.SystemicDomain.SyncClockIndex(State, defenderChar);
         if (!ReferenceEquals(attackerChar, defenderChar))
@@ -1320,7 +1366,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     decimal delta = CampaignRunner.Located(owner, $"{path}.amount", () => evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number);
                     if (delta != 0 && affectedCharacter is not null
-                        && CharacterMutations.ApplyAlterStat(Rules, affectedCharacter, stat, delta, out decimal changed, out decimal after))
+                        && runner.Fights.AlterStat(affectedCharacter, stat, null, delta, out decimal changed, out decimal after))
                     {
                         RefreshSheets();
                         facts.Add(new SceneStatAlteredFact(affectedMember, affectedCharacter.Name, stat, changed, after)
@@ -1338,7 +1384,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     decimal targetValue = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.value"), CurrentScope()).Number);
                     if (affectedCharacter is not null
-                        && CharacterMutations.ApplySetStat(Rules, affectedCharacter, stat, targetValue, out decimal delta, out decimal after))
+                        && runner.Fights.AlterStat(affectedCharacter, stat, targetValue, 0, out decimal delta, out decimal after))
                     {
                         RefreshSheets();
                         if (delta != 0)
@@ -1363,7 +1409,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                         break;
                     }
 
-                    int applied = CharacterMutations.ApplyAlterLevel(Rules, affectedCharacter, delta, out int newLevel);
+                    int applied = runner.Fights.AlterLevel(affectedCharacter, delta, out int newLevel);
                     if (applied != 0)
                     {
                         RefreshSheets();

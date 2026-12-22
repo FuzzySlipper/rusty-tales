@@ -248,6 +248,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         catch
         {
             // The turn stands and so does the time that did pass; only the rest is still owed.
+            fight.RefreshFighters();
             SyncPendingCombat(State.PendingCombat!);
             throw;
         }
@@ -323,6 +324,22 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
     /// <summary>Who <paramref name="character"/> is in the fight now running, or null.</summary>
     internal Combatant? FighterOf(Character character) =>
         _combat?.Sides.SelectMany(side => side.Members).FirstOrDefault(member => ReferenceEquals(member.Character, character));
+
+    /// <summary>Changes a stat of <paramref name="character"/> for good, in a fight or out of one (<see cref="CharacterMutations"/>).</summary>
+    internal bool AlterStat(Character character, string stat, decimal? set, decimal by, out decimal delta, out decimal after) =>
+        FighterOf(character) is Combatant fighter
+            ? _combat!.AlterStat(fighter, stat, set, by, out delta, out after)
+            : CharacterMutations.ChangeStat(Rules, character, stat, set, by, out delta, out after);
+
+    /// <summary>Takes levels from <paramref name="character"/> for good, in a fight or out of one.</summary>
+    internal int AlterLevel(Character character, int delta, out int level) =>
+        FighterOf(character) is Combatant fighter
+            ? _combat!.AlterLevel(fighter, delta, out level)
+            : CharacterMutations.ApplyAlterLevel(Rules, character, delta, out level);
+
+    /// <summary>Makes <paramref name="change"/> to <paramref name="character"/> as they are under any shape they have assumed in a fight.</summary>
+    internal T InTrueForm<T>(Character character, Func<T> change) =>
+        FighterOf(character) is Combatant fighter ? CombatRunner.InTrueForm(fighter, change) : change();
 
     /// <summary>Tells the fight, if <paramref name="character"/> is in one, that the clock ended <paramref name="condition"/> on them.</summary>
     internal void ConditionEnded(Character character, Definition condition)

@@ -781,7 +781,7 @@ public sealed class Advancement(CampaignRunner runner)
         int before = dice.Rolls.Count;
         (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
             tryOnly ? default : PreLevelCallbacks(character, trained, dice, facts);
-        if (CharacterRules.AddExperience(
+        if (runner.Fights.InTrueForm(character, () => CharacterRules.AddExperience(
             Rules,
             character,
             0,
@@ -795,7 +795,7 @@ public sealed class Advancement(CampaignRunner runner)
             onLevelGained: tryOnly ? null : gain => RaiseLevelUp(character, gain, trained, dice, facts),
             onBeforeLevelUp: beforeHook,
             resolveLevelHp: hpHook,
-            beginLevelRollback: rollback) is not List<LevelGain> gains)
+            beginLevelRollback: rollback)) is not List<LevelGain> gains)
         {
             facts.Add(new RefusedFact(string.Join(" ", problems.Select(problem => problem.Message))));
             return false;
@@ -846,7 +846,7 @@ public sealed class Advancement(CampaignRunner runner)
             List<ModuleDiagnostic> problems = [];
             (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
                 PreLevelCallbacks(character, trained: false, dice, facts);
-            List<LevelGain>? gains = CharacterRules.AddExperience(
+            List<LevelGain>? gains = runner.Fights.InTrueForm(character, () => CharacterRules.AddExperience(
                 Rules,
                 character,
                 0,
@@ -857,7 +857,7 @@ public sealed class Advancement(CampaignRunner runner)
                 onLevelGained: gain => RaiseLevelUp(character, gain, trained: false, dice, facts),
                 onBeforeLevelUp: beforeHook,
                 resolveLevelHp: hpHook,
-                beginLevelRollback: rollback);
+                beginLevelRollback: rollback));
             if (gains is null)
             {
                 facts.Add(new RefusedFact(string.Join(" ", problems.Select(problem => problem.Message))));
@@ -925,7 +925,7 @@ public sealed class Advancement(CampaignRunner runner)
         options ??= new ChangeClassOptions();
         int before = dice.Rolls.Count;
         List<ModuleDiagnostic> problems = [];
-        ReclassResult? result = CharacterMutations.ChangeClass(
+        ReclassResult? result = runner.Fights.InTrueForm(character, () => CharacterMutations.ChangeClass(
             Rules,
             character,
             newClass,
@@ -934,7 +934,7 @@ public sealed class Advancement(CampaignRunner runner)
             problems,
             options,
             runner.Packs.Columns,
-            runner.Packs.Spaces);
+            runner.Packs.Spaces));
         if (result is null)
         {
             facts.Add(new RefusedFact(string.Join(" ", problems.Select(item => item.Message))));

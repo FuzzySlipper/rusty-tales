@@ -65,7 +65,7 @@ public sealed class PlayedCharacterTests
         Character ada = runner.State.Party[0];
         ada.Levels.Add(new LevelTaken(Find(set, DefinitionTypes.Class, "fighter"), 2, []));
         ada.ActiveConditions.Apply(Find(set, DefinitionTypes.Condition, "hardy"));
-        Assert.True(CharacterMutations.ApplySetStat(rules, ada, "max_hp", 4, out _, out _));
+        Assert.True(CharacterMutations.ChangeStat(rules, ada, "max_hp", 4, 0, out _, out _));
 
         Assert.Equal(-1, CharacterMutations.ApplyAlterLevel(rules, ada, -1, out _));
         Assert.Equal(2, new Evaluator(rules, null).TrackMax(ada.ToCreature(), rules.Tracks["hp"]));
@@ -149,11 +149,11 @@ public sealed class PlayedCharacterTests
             Definition definition = rules.Tracks[track];
             Assert.Equal(start, Max(ada, definition));
 
-            Assert.True(CharacterMutations.ApplyAlterStat(rules, ada, $"max_{track}", 2, out _, out decimal after));
+            Assert.True(CharacterMutations.ChangeStat(rules, ada, $"max_{track}", null, 2, out _, out decimal after));
             Assert.Equal(start + 2, after);
             Assert.Equal(start + 2, Max(ada, definition));
 
-            Assert.True(CharacterMutations.ApplySetStat(rules, ada, $"max_{track}", 9, out decimal delta, out after));
+            Assert.True(CharacterMutations.ChangeStat(rules, ada, $"max_{track}", 9, 0, out decimal delta, out after));
             Assert.Equal((9, 9 - (start + 2)), (after, delta));
             Assert.Equal(9, Max(ada, definition));
         }
@@ -204,7 +204,7 @@ public sealed class PlayedCharacterTests
         Character ada = runner.State.Party[0];
 
         // Weakened below what her first feature asks, and wearing mail her new class forbids.
-        Assert.True(CharacterMutations.ApplyAlterStat(set.Rules!, ada, "might", -4, out _, out _));
+        Assert.True(CharacterMutations.ChangeStat(set.Rules!, ada, "might", null, -4, out _, out _));
         ada.Levels[0] = ada.Levels[0] with { Class = Find(set, DefinitionTypes.Class, "mage") };
         ada.ClassExperience.Clear();
 

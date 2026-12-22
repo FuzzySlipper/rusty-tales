@@ -37,27 +37,16 @@ public sealed record ChangeClassOptions(
 public static class CharacterMutations
 {
     /// <summary>
-    /// Permanently adjusts an attribute (clamped to its [min, max]), a track
-    /// maximum (<c>max_&lt;track&gt;</c>), a numeric derived stat bonus, or
-    /// character <c>age</c>.
+    /// Changes an attribute (clamped to its [min, max]), a track maximum (<c>max_&lt;track&gt;</c>), a numeric derived
+    /// stat's bonus or <c>age</c> of a character for good. Someone who may be in a fight changes through
+    /// <c>Fights.AlterStat</c>, which knows of a shape they have assumed.
     /// </summary>
-    public static bool ApplyAlterStat(RuleSet rules, Character character, string stat, decimal delta, out decimal applied, out decimal after) =>
-        ChangeStat(rules, StatHolder.Of(character), stat, null, delta, out applied, out after);
+    public static bool ChangeStat(RuleSet rules, Character character, string stat, decimal? set, decimal by, out decimal delta, out decimal after) =>
+        ChangeStat(rules, StatHolder.Of(character), stat, set, by, out delta, out after);
 
-    /// <summary>
-    /// Sets an attribute (clamped to its [min, max]), a track maximum (<c>max_&lt;track&gt;</c>),
-    /// a numeric derived stat bonus, or character <c>age</c> directly to <paramref name="value"/>.
-    /// </summary>
-    public static bool ApplySetStat(RuleSet rules, Character character, string stat, decimal value, out decimal delta, out decimal after) =>
-        ChangeStat(rules, StatHolder.Of(character), stat, value, 0, out delta, out after);
-
-    /// <summary>
-    /// Applies <c>alter_stat</c> immediately to an in-combat <see cref="Creature"/>
-    /// so subsequent checks and damage rolls reflect the change during the fight,
-    /// returning both the resulting value and the actual clamped delta applied.
-    /// </summary>
-    public static bool ApplyAlterStatToCreature(RuleSet rules, Creature creature, string stat, decimal delta, out decimal applied, out decimal after) =>
-        ChangeStat(rules, StatHolder.Of(creature), stat, null, delta, out applied, out after);
+    /// <summary>Changes the same of a creature in a fight, so later checks and damage read it.</summary>
+    public static bool ChangeStat(RuleSet rules, Creature creature, string stat, decimal? set, decimal by, out decimal delta, out decimal after) =>
+        ChangeStat(rules, StatHolder.Of(creature), stat, set, by, out delta, out after);
 
     /// <summary>
     /// Sets a stat to <paramref name="set"/>, or moves it by <paramref name="by"/> when that is null.

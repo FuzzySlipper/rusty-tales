@@ -45,6 +45,30 @@ internal sealed class CombatTransformRecord
     public int? RemainingRounds { get; set; }
 
     public bool AppliedThisTurn { get; set; }
+
+    /// <summary>Whether the fighter has its own track maxima back for a moment, for a change to them.</summary>
+    public bool Lifted { get; set; }
+
+    /// <summary>Remembers what permanent changes move in this record; calling the result puts it back.</summary>
+    public Action Remember()
+    {
+        Dictionary<string, decimal> values = new(FormValues);
+        Dictionary<string, decimal?> maximums = new(OriginalTrackMaximums);
+        return () =>
+        {
+            FormValues.Clear();
+            OriginalTrackMaximums.Clear();
+            foreach ((string stat, decimal value) in values)
+            {
+                FormValues[stat] = value;
+            }
+
+            foreach ((string track, decimal? maximum) in maximums)
+            {
+                OriginalTrackMaximums[track] = maximum;
+            }
+        };
+    }
 }
 
 /// <summary>A creature in a fight: its side, state for this combat, and the actions it can take.</summary>

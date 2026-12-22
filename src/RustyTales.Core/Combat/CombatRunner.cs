@@ -1599,7 +1599,7 @@ public sealed partial class CombatRunner
             {
                 string stat = operation.GetProperty("stat").GetString()!;
                 decimal delta = Number(owner, $"{path}.amount", scope);
-                if (delta != 0 && AlterStat(who, stat, delta, out decimal appliedDelta, out decimal after))
+                if (delta != 0 && AlterStat(who, stat, null, delta, out decimal appliedDelta, out decimal after))
                 {
                     Record(new StatAlteredFact(who.DisplayName, stat, appliedDelta, after), before, actor, [who]);
                 }
