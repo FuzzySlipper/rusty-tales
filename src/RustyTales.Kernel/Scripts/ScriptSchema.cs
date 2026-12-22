@@ -246,7 +246,8 @@ public static class ScriptSchema
 {
     public const int MaxDepth = 32;
 
-    public const int MaxNodes = 4096;
+    /// <summary>The most values one structured value may hold: enough for a group of several hundred people with twenty fields each.</summary>
+    public const int MaxNodes = 65_536;
 
     public const string FormatDescription =
         "\"number\", \"boolean\", \"string\" (optionally suffixed with \"?\" for nullable or \"[]\" for lists), " +

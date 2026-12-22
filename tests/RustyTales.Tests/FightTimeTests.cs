@@ -153,6 +153,92 @@ public sealed class FightTimeTests
         Assert.False(runner.Fights.ResumeCombat(DeterministicRandom.Shared).Accepted);
     }
 
+    /// <summary>
+    /// A group's wake that fails stops a turn's time where it is (#12118). Once it is retried, the fight goes on
+    /// by itself and everything ends as if nothing had failed: in the middle of a turn, at its last moment,
+    /// inside a jump that a timer made meanwhile, and before or during a fight that a timer began.
+    /// </summary>
+    [Theory]
+    [InlineData("smite", 500, 500)]
+    [InlineData("smite", 1000, 1000)]
+    [InlineData("smite nap 200", 500, 500)]
+    [InlineData("smite nap 200", 9000, 9000)]
+    [InlineData("wait 3s", 2000, 2000)]
+    [InlineData("wait 3s", 3000, 3000)]
+    [InlineData("wait 3s", 3500, 3500)]
+    [InlineData("wait 3s nap 1000", 1500, 1500)]
+    [InlineData("rush", 2000, 2000)]
+    [InlineData("rush", 3500, 3500)]
+    public void AFailedWakeStopsAFightAndARetryEndsAsIfItHadNotFailed(string play, long wakeAt, long stoppedAt)
+    {
+        string whole = Run(broken: false, save: false);
+        Assert.Equal(whole, Run(broken: true, save: false));
+        Assert.Equal(whole, Run(broken: true, save: true));
+
+        string Run(bool broken, bool save)
+        {
+            using TempModules scratch = new();
+            string[] words = play.Split(' ');
+            bool typed = words[0] == "smite";
+            (ModuleSet set, CampaignRunner runner) = Start(scratch, control: typed ? "manual" : "automatic");
+            runner.State.Variables["divisor"] = Value.Of(broken ? 0 : 1);
+            runner.Execute($"watch {wakeAt}", DeterministicRandom.Shared);
+            if (words.Contains("nap"))
+            {
+                runner.Execute($"arm nap {words[^1]}", DeterministicRandom.Shared);
+            }
+
+            if (typed)
+            {
+                StartFight(runner);
+                Use(runner, "Smite", "side-2-member-1");
+            }
+            else
+            {
+                runner.Execute("arm ambush 1000", DeterministicRandom.Shared);
+                runner.Execute(play.StartsWith("wait", StringComparison.Ordinal) ? "wait 3s" : "rush", DeterministicRandom.Shared);
+            }
+
+            Assert.True(broken == runner.TimeStopped, string.Join(" ", runner.Execute("simulation", DeterministicRandom.Shared).OfType<TextFact>().Select(fact => fact.Text)));
+            if (broken)
+            {
+                Assert.Equal(stoppedAt, runner.State.Time.GameMs);
+                if (typed)
+                {
+                    CampaignCombatCommandResult early = runner.Fights.ResumeCombat(DeterministicRandom.Shared);
+                    Assert.False(early.Accepted);
+                    Assert.Contains("simulation retry", early.Reason, StringComparison.Ordinal);
+                }
+
+                // A retry that fails again changes nothing.
+                runner.Execute("simulation retry", DeterministicRandom.Shared);
+                Assert.True(runner.TimeStopped);
+                Assert.Equal(stoppedAt, runner.State.Time.GameMs);
+                if (save)
+                {
+                    runner = Reload(set, runner);
+                }
+
+                runner.State.Variables["divisor"] = Value.Of(1);
+                runner.Execute("simulation retry", DeterministicRandom.Shared);
+            }
+
+            Assert.False(runner.TimeStopped);
+            Assert.False(runner.Fights.WaitsForClock);
+            if (typed)
+            {
+                // The poison the group asked for landed before the next turn was given out.
+                Assert.Equal("side-1-member-3", Decision(runner).ActorId);
+            }
+            else
+            {
+                Assert.Null(runner.State.PendingCombat);
+            }
+
+            return SaveFile.ToJson(runner.State, set);
+        }
+    }
+
     [Fact]
     public void AnActionThatFailsBeforeItsResultTakesNoTime()
     {
@@ -339,6 +425,22 @@ public sealed class FightTimeTests
         return new CampaignRunner(set.Rules!, state!) { DefaultCombatControl = runner.DefaultCombatControl };
     }
 
+    private const string Script = """
+        command("arm", (words) => { after(Number(words[2]), words[1]); });
+        timer("poison", () => op({ op: "run_event", event: "ft-camp:poison" }));
+        timer("broken", () => op({ op: "run_event", event: "ft-camp:broken" }));
+        timer("ambush", () => op({ op: "run_event", event: "ft-camp:fight" }));
+        timer("nap", () => op({ op: "advance_time", minutes: 1 / 6, reason: "nap" }));
+        command("rush", () => { op({ op: "advance_time", minutes: 0.05, reason: "rush" }); });
+        on("clock.jumped", (event) => { set("jumps", `${state.jumps}${event.reason} ${event.game_ms} at ${read("campaign.now_ms")};`); });
+        command("watch", (words) => { op({ op: "start_group", simulation: "watch", group: "poisoner", state: { woken: 0 }, next: Number(words[1]) }); });
+        simulation("watch", { wake(group) {
+            if (read("vars.divisor") === 0) throw new Error("planted");
+            if (group.replies.length === 0) group.request("poison", { op: "run_event", event: "ft-camp:poison" });
+            return { state: { woken: group.state.woken + 1 } };
+        } });
+        """;
+
     private static (ModuleSet Set, CampaignRunner Runner) Start(TempModules scratch, string control = "manual")
     {
         scratch.Module("ft-art", "assets");
@@ -347,14 +449,9 @@ public sealed class FightTimeTests
         scratch.Manifest("ft-camp", """
             { "format": 1, "id": "ft-camp", "kind": "campaign", "version": "0.1.0", "title": "Fight time",
               "requires": [{ "id": "ft-rules", "version": "^0.1.0" }, { "id": "ft-art", "version": "^0.1.0" }],
-              "provenance": "Test.", "scripts": { "files": ["scripts/timers.ts"] } }
+              "provenance": "Test.", "scripts": { "files": ["scripts/timers.ts"], "state": { "jumps": "string" }, "simulations": { "watch": { "state": { "record": { "woken": "number" } } } } } }
             """);
-        scratch.Write("ft-camp/scripts/out/timers.js", """
-            command("arm", (words) => { after(Number(words[2]), words[1]); });
-            timer("poison", () => op({ op: "run_event", event: "ft-camp:poison" }));
-            timer("broken", () => op({ op: "run_event", event: "ft-camp:broken" }));
-            timer("ambush", () => op({ op: "run_event", event: "ft-camp:fight" }));
-            """);
+        scratch.Write("ft-camp/scripts/out/timers.js", Script);
         scratch.Write("ft-rules/rules.json", """
             [
               { "type": "attribute", "id": "wit", "name": "Wit", "min": 1, "max": 20, "default": 10 },

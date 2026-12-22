@@ -885,6 +885,11 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             .Where(manifest => manifest.Scripts?.BehaviorsOrEmpty.Count > 0)
             .ToList() ?? [];
 
+        List<ModuleManifest> simulationModules = modules?
+            .Select(loaded => loaded.Manifest)
+            .Where(manifest => manifest.Scripts?.SimulationsOrEmpty.Count > 0)
+            .ToList() ?? [];
+
         if (json)
         {
             WriteJson(new
@@ -896,6 +901,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                     : null,
                 exports = exportModules.Count > 0 ? exportModules.Select(ModuleExportsJson) : null,
                 behaviors = behaviorModules.Count > 0 ? behaviorModules.SelectMany(ModuleBehaviorsJson) : null,
+                simulations = simulationModules.Count > 0 ? simulationModules.SelectMany(ModuleSimulationsJson) : null,
             });
             return;
         }
@@ -927,6 +933,59 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         {
             WriteScriptBehaviorsText(behaviorModules);
         }
+
+        if (simulationModules.Count > 0)
+        {
+            WriteScriptSimulationsText(simulationModules);
+        }
+    }
+
+    /// <summary>Prints the simulations loaded modules declare in <c>scripts.simulations</c>, from module.json alone.</summary>
+    public void ScriptSimulations(IReadOnlyList<LoadedModule> modules)
+    {
+        List<ModuleManifest> declaring = modules
+            .Select(loaded => loaded.Manifest)
+            .Where(manifest => manifest.Scripts?.SimulationsOrEmpty.Count > 0)
+            .ToList();
+        if (json)
+        {
+            WriteJson(new { ok = true, simulations = declaring.SelectMany(ModuleSimulationsJson) });
+        }
+        else if (declaring.Count == 0)
+        {
+            writer.WriteLine("No loaded module declares scripts.simulations.");
+        }
+        else
+        {
+            WriteScriptSimulationsText(declaring);
+        }
+    }
+
+    private void WriteScriptSimulationsText(IReadOnlyList<ModuleManifest> declaring)
+    {
+        writer.WriteLine("simulations (declared in module.json; start a group with start_group, and run them alone with `tales sim world`):");
+        foreach (ModuleManifest manifest in declaring)
+        {
+            foreach (ScriptSimulation simulation in manifest.Scripts!.SimulationsOrEmpty)
+            {
+                writer.WriteLine($"  {manifest.Id}:{simulation.Name}{(string.IsNullOrWhiteSpace(simulation.Description) ? "" : $"  — {simulation.Description}")}");
+                writer.WriteLine($"    state:   {simulation.State.ToTypeScript()}");
+                writer.WriteLine($"    message: {simulation.Message?.ToTypeScript() ?? "none"}");
+            }
+        }
+    }
+
+    private static IEnumerable<object> ModuleSimulationsJson(ModuleManifest manifest)
+    {
+        return manifest.Scripts!.SimulationsOrEmpty.Select(simulation => (object)new
+        {
+            id = $"{manifest.Id}:{simulation.Name}",
+            description = simulation.Description,
+            state = simulation.State.ToSchemaJson(),
+            state_ts = simulation.State.ToTypeScript(),
+            message = simulation.Message?.ToSchemaJson(),
+            message_ts = simulation.Message?.ToTypeScript(),
+        });
     }
 
     /// <summary>Prints the behaviors loaded modules declare in <c>scripts.behaviors</c>, with config, state and an attachment example, from module.json alone (a packed module without TypeScript still shows them).</summary>

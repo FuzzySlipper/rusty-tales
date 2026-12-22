@@ -367,6 +367,12 @@ internal sealed class PartyTable
             return null;
         }
 
+        // The host runs the world, so what follows a failed wake is the host's choice.
+        if (verb == "simulation")
+        {
+            return ask.Host || words.Length == 1 ? null : "Only the host can retry a failed wake or set its group aside.";
+        }
+
         CampaignRunner? runner = ask.Session.Runner;
         if (CharacterVerbs.Contains(verb) || (verb == "identify" && (runner is null || RustyTales.Core.Domains.ShopDomain.StateOf(runner.State.Domains).Open is null)))
         {

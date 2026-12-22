@@ -77,7 +77,8 @@ public readonly record struct ClockDeadline(ClockTimeBasis Basis, long AtMs);
 /// A domain's next scheduled work. The runner orders all deadlines together and calls
 /// <see cref="Run"/> at the due instant, then asks again because the work may schedule more.
 /// </summary>
-public sealed record ClockWork(string Name, ClockPhase Phase, Func<DomainContext, ClockDeadline?> Next, Action<DomainContext> Run);
+/// <param name="Unfinished">Whether <see cref="Run"/> stopped partway through work that belongs together; it then runs again before anything else due.</param>
+public sealed record ClockWork(string Name, ClockPhase Phase, Func<DomainContext, ClockDeadline?> Next, Action<DomainContext> Run, Func<DomainContext, bool>? Unfinished = null);
 
 /// <summary>An interval reached by a discrete advance, in both clock bases.</summary>
 public readonly record struct ClockPassage(long FromSimulationMs, long ToSimulationMs, long FromCalendarMs, long ToCalendarMs);

@@ -46,7 +46,7 @@ public sealed class ScriptOperationShapeTests
         List<string> passed = [];
         foreach (ScriptOperation operation in TalesDomains.Default.ScriptOperations)
         {
-            foreach (Field field in operation.Shape.Fields.Where(field => field.Kind is not AnyJsonKind))
+            foreach (Field field in operation.Shape.Fields.Where(field => field.Kind is not (AnyJsonKind or TypeNameKind { Given: null })))
             {
                 FieldKind kind = field.Kind is OrNullKind orNull ? orNull.Inner : field.Kind;
                 JsonElement wrong = kind is BooleanKind or ScalarKind ? list.RootElement : truth.RootElement;

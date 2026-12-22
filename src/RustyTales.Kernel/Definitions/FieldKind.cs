@@ -31,9 +31,10 @@ public abstract record FieldKind
 }
 
 /// <summary>A named TypeScript union/interface emitted in <c>tales.d.ts</c> (such as <c>InlineOp</c> or <c>InlineEvent</c>).</summary>
-public sealed record TypeNameKind(string TypeName, string DescriptionText) : FieldKind
+/// <param name="Given">The JSON it is written as, or null for any.</param>
+public sealed record TypeNameKind(string TypeName, string DescriptionText, JsonValueKind? Given = JsonValueKind.Object) : FieldKind
 {
-    public override string? ShapeError(JsonElement value, string path) => Unless(value.ValueKind == JsonValueKind.Object, value, path);
+    public override string? ShapeError(JsonElement value, string path) => Unless(Given is null || value.ValueKind == Given, value, path);
 
     public override string Describe() => DescriptionText;
 

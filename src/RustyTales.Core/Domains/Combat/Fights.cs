@@ -72,9 +72,9 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
     public CampaignCombatCommandResult SubmitCombat(CombatCommand command, ITalesRandom random)
     {
         ArgumentNullException.ThrowIfNull(command);
-        if (State.PendingCombat is null)
+        if (Refused(random) is CampaignCombatCommandResult refused)
         {
-            return NoCombat();
+            return refused;
         }
 
         List<PlayFact> facts = [];
@@ -93,9 +93,9 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
     /// <summary>Changes one combatant's controller without changing its turn or resources.</summary>
     public CampaignCombatCommandResult SetCombatController(string actorId, CombatControlMode mode, ITalesRandom random)
     {
-        if (State.PendingCombat is null)
+        if (Refused(random) is CampaignCombatCommandResult refused)
         {
-            return NoCombat();
+            return refused;
         }
 
         List<PlayFact> facts = [];
@@ -118,9 +118,9 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
     /// <summary>Temporarily resolves one manual actor's current turn automatically.</summary>
     public CampaignCombatCommandResult StepCombatAutomatically(string actorId, ITalesRandom random)
     {
-        if (State.PendingCombat is null)
+        if (Refused(random) is CampaignCombatCommandResult refused)
         {
-            return NoCombat();
+            return refused;
         }
 
         List<PlayFact> facts = [];
@@ -142,9 +142,9 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
     /// </summary>
     public CampaignCombatCommandResult ResumeCombat(ITalesRandom random)
     {
-        if (State.PendingCombat is null)
+        if (Refused(random) is CampaignCombatCommandResult refused)
         {
-            return NoCombat();
+            return refused;
         }
 
         List<PlayFact> facts = [];
@@ -166,6 +166,12 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
         "The last turn's time hasn't finished playing out; go on with `combat continue` first.",
         _combat!.Observe(),
         []);
+
+    /// <summary>Why no combat command can run now: there is no fight, or a failed wake has stopped time.</summary>
+    private CampaignCombatCommandResult? Refused(ITalesRandom random) =>
+        State.PendingCombat is null ? NoCombat()
+        : runner.TimeStopped ? new CampaignCombatCommandResult(false, runner.StoppedRefusal(), ObserveCombat(random) ?? NoCombatObservation(), [])
+        : null;
 
     private CampaignCombatCommandResult NoCombat() => new(false, "No combat is waiting for a command.", NoCombatObservation(), []);
 
@@ -217,6 +223,8 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
 
     void IFightClock.Commit() => SyncPendingCombat(State.PendingCombat!);
 
+    bool IFightClock.StoppedPartway => runner.FightTimeStopped;
+
     bool IFightClock.Play(CombatRunner fight)
     {
         if (runner.ClockIsMoving)
@@ -259,7 +267,7 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
             }
         }
 
-        return !State.Ended;
+        return !State.Ended && !runner.TimeStopped;
     }
 
     private IEnumerable<(Character Holder, CombatItemCopy Item, ItemCopy Before)> Carried(CombatRunner fight) =>

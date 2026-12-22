@@ -89,6 +89,22 @@ public sealed record ScriptBehavior(
 }
 
 /// <summary>
+/// A simulation a module declares in <c>scripts.simulations</c> and implements with
+/// <c>simulation(name, { wake(group) { ... } })</c>: the shape of the state each of its groups
+/// keeps in saves and of the messages they take. The game starts groups with <c>start_group</c>;
+/// Tales wakes each one when it is due.
+/// </summary>
+/// <param name="Name">The simulation's local name; other modules name it <c>module:name</c>.</param>
+/// <param name="State">The record each group keeps.</param>
+/// <param name="Message">What <c>send</c> delivers to a group, or null when its groups take no messages.</param>
+/// <param name="Description">What it does, for <c>tales module inspect</c> and <c>tales.d.ts</c>.</param>
+public sealed record ScriptSimulation(string Name, ScriptRecordType State, ScriptSchemaType? Message = null, string? Description = null)
+{
+    public const string FormatDescription =
+        "{ \"state\": <record schema, or the name of one in schemas>, \"message\"?: <schema, or the name of one in schemas>, \"description\"?: text }";
+}
+
+/// <summary>
 /// A module's <c>scripts</c> section: its TypeScript files, the state they
 /// keep, and any typed cross-module queries, actions and events they export.
 /// Tools (<c>tales module validate</c>, <c>pack</c>, <c>workspace build</c>)
@@ -100,15 +116,20 @@ public sealed record ScriptBehavior(
 /// <param name="Exports">Optional typed queries, actions and events exported to directly-dependent modules.</param>
 /// <param name="Behaviors">Reusable behaviors campaigns attach to owners in data, each with its config and per-instance state.</param>
 /// <param name="CharacterData">The typed data the scripts may attach to any character, each with the value an attachment starts with when none is given.</param>
+/// <param name="Simulations">Simulations whose groups Tales wakes when they are due, each with the shape of its state and messages.</param>
 public sealed record ModuleScripts(
     IReadOnlyList<string> Files,
     IReadOnlyList<ScriptStateField> State,
     ModuleScriptExports? Exports = null,
     IReadOnlyList<ScriptBehavior>? Behaviors = null,
-    IReadOnlyList<ScriptStateField>? CharacterData = null)
+    IReadOnlyList<ScriptStateField>? CharacterData = null,
+    IReadOnlyList<ScriptSimulation>? Simulations = null)
 {
     /// <summary>The character data the module declares, or none.</summary>
     public IReadOnlyList<ScriptStateField> CharacterDataOrEmpty => CharacterData ?? [];
+
+    /// <summary>The module's declared simulations, or none.</summary>
+    public IReadOnlyList<ScriptSimulation> SimulationsOrEmpty => Simulations ?? [];
 
     /// <summary>The module's declared behaviors, or none.</summary>
     public IReadOnlyList<ScriptBehavior> BehaviorsOrEmpty => Behaviors ?? [];
@@ -126,7 +147,7 @@ public sealed record ModuleScripts(
     public const string CompiledMetadataPath = OutDirectory + "/compiled.json";
 
     public const string FormatDescription =
-        "{ \"files\": [\"scripts/<name>.ts\", ...], \"state\"?: { \"<field>\": <scalar | { \"type\": <schema>, \"default\": <value> }>, ... }, \"exports\"?: { \"queries\"?: ..., \"actions\"?: ..., \"events\"?: ... }, \"character_data\"?: { \"<name>\": { \"type\": <schema>, \"default\": <value> }, ... }, \"behaviors\"?: { \"<name>\": " + ScriptBehavior.FormatDescription + " } }";
+        "{ \"files\": [\"scripts/<name>.ts\", ...], \"state\"?: { \"<field>\": <scalar | { \"type\": <schema>, \"default\": <value> }>, ... }, \"exports\"?: { \"queries\"?: ..., \"actions\"?: ..., \"events\"?: ... }, \"character_data\"?: { \"<name>\": { \"type\": <schema>, \"default\": <value> }, ... }, \"behaviors\"?: { \"<name>\": " + ScriptBehavior.FormatDescription + " }, \"simulations\"?: { \"<name>\": " + ScriptSimulation.FormatDescription + " } }";
 
     /// <summary>The compiled JavaScript of <paramref name="file"/>: <c>scripts/drill.ts</c> → <c>scripts/out/drill.js</c>.</summary>
     public static string CompiledPath(string file) => $"{OutDirectory}/{file[(Directory.Length + 1)..^3]}.js";

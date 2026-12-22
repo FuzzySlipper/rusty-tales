@@ -59,6 +59,9 @@ public static class TalesDomains
         new GridWorldDomain(),
         new WorldCameraDomain(),
         new ScriptsDomain(),
+
+        // After scripts, whose timers run before the groups due at the same moment.
+        new SimulationsDomain(),
         new PanelsDomain(),
         new RpgScriptsDomain(),
     ];

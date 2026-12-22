@@ -47,6 +47,8 @@ public sealed partial class CampaignRunner
         "leave",
         "tick [n]",
         "wait <duration>",
+        "simulation [retry|set_aside]",
+        "simulation bring_back <simulation> <group>",
         "pause",
         "resume",
         "superhot [on|off|toggle]",
@@ -388,6 +390,15 @@ public sealed partial class CampaignRunner
     public List<PlayFact> Execute(string command, ITalesRandom random)
     {
         LastCommandMissedParser = false;
+        if (!_state.Ended && SimulationCommand(command, random) is List<PlayFact> simulationFacts)
+        {
+            return simulationFacts;
+        }
+
+        if (TimeStopped)
+        {
+            return WhileTimeStopped(command, random);
+        }
 
         // The clock's own commands pass time or change what's held; they aren't
         // game commands, so they leave the command count (and its dice) alone,
@@ -429,6 +440,38 @@ public sealed partial class CampaignRunner
         }
 
         return facts;
+    }
+
+    /// <summary>Whether <paramref name="command"/> still runs after a failed wake: it only looks, or it deals with the failure.</summary>
+    public static bool RunsWhileTimeStopped(string command)
+    {
+        string[] words = SplitWords(command);
+        return words.Length > 0
+            && (words[0].ToLowerInvariant() is "simulation" or "status" or "journal" or "codex" or "inspect" or "help" or "view"
+                || (words.Length == 1 && words[0].ToLowerInvariant() is "look" or "pause" or "resume"));
+    }
+
+    /// <summary>
+    /// Takes a command after a failed wake: the game can be looked at, without a script, a queued event or
+    /// the command count (and its dice) taking part, so that a retry finds everything as the wake left it.
+    /// </summary>
+    private List<PlayFact> WhileTimeStopped(string command, ITalesRandom random)
+    {
+        string[] words = SplitWords(command);
+        string verb = words.Length == 0 ? "" : words[0].ToLowerInvariant();
+        if (verb is "pause" or "resume" && words.Length == 1)
+        {
+            return ClockCommand(command, random)!;
+        }
+
+        if (TryRunScriptViewCommand(command) is List<PlayFact> viewFacts)
+        {
+            return viewFacts;
+        }
+
+        return RunsWhileTimeStopped(command)
+            ? WithDice(random, dice => Execute(command, dice))
+            : [new RefusedFact(StoppedRefusal())];
     }
 
     /// <summary>
@@ -1001,7 +1044,8 @@ public sealed partial class CampaignRunner
         List<PlayFact> facts = [];
         string[] words = SplitWords(command);
         string verb = words.Length == 0 ? "" : words[0].ToLowerInvariant();
-        bool startedInExploration = _nestedCommandDepth == 0 && !_state.Ended && _state.PendingCombat is null && !IsAwaitingInput();
+        bool looksOnly = _nestedCommandDepth == 0 && TimeStopped;
+        bool startedInExploration = _nestedCommandDepth == 0 && !looksOnly && !_state.Ended && _state.PendingCombat is null && !IsAwaitingInput();
         if (_state.Ended)
         {
             if (verb == "journal")
@@ -1134,7 +1178,8 @@ public sealed partial class CampaignRunner
         CurrentRawCommand = command;
         try
         {
-        if (!_rules.Domains.TryRun(words, Context(dice, facts), out bool domainCostsTime))
+        CampaignContext commandContext = looksOnly ? new CampaignContext(this, dice, facts, scripts: false) : Context(dice, facts);
+        if (!_rules.Domains.TryRun(words, commandContext, out bool domainCostsTime))
         {
             switch (verb)
             {
@@ -1238,6 +1283,11 @@ public sealed partial class CampaignRunner
         else
         {
             costsTime = domainCostsTime;
+        }
+
+        if (looksOnly)
+        {
+            return facts;
         }
 
         if (!_state.Ended && !IsAwaitingInput() && _state.PendingEvents.Count > 0)

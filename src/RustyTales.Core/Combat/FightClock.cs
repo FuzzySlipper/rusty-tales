@@ -16,9 +16,12 @@ internal interface IFightClock
     /// <summary>Records the fight as it stands, so that a failure later goes back no further than this.</summary>
     void Commit();
 
+    /// <summary>Whether a failed wake stopped the last turn's time and it is to go on now, even with none left to play.</summary>
+    bool StoppedPartway { get; }
+
     /// <summary>
     /// Plays the time <paramref name="fight"/> owes, keeping <see cref="CombatRunner.OwedMs"/> to what is
-    /// left. False when the fight can't go on now: the clock is already moving, or the game ended.
+    /// left. False when the fight can't go on now: the clock is already moving or was stopped, or the game ended.
     /// </summary>
     bool Play(CombatRunner fight);
 }
@@ -31,6 +34,8 @@ internal sealed class LoneFightClock : IFightClock
     public long NowMs => (long)decimal.Floor(_nowMs);
 
     public bool KeepsConditionsOf(Combatant member) => false;
+
+    public bool StoppedPartway => false;
 
     public void Commit()
     {

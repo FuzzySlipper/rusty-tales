@@ -930,6 +930,19 @@ has some reads no values, and removing a character removes them.
 and behaviors, all checked before anyone exists. `character_id` gives the same
 ID beforehand, whoever else is created first.
 
+A world away from the player runs as **simulations**, declared in
+`scripts.simulations` (`{ "<name>": { state, message?, description? } }`) and
+implemented with `simulation(name, { wake })`. A game splits its distant world
+into groups: a floor, a province, a band on the road. Each keeps its own record
+and says when it next matters, and Tales wakes it then, in order with
+everything else that is due, however the time is passed. Groups send each other
+messages, and ask for changes to the world with `group.request`, which answers
+each with one reply. What a group stands for, and every rule about it, is the
+module's. A wake is kept whole or not at all. One that fails stops time for
+everything, because a world that carried on without it could not be replayed:
+the host retries it, or sets the group aside as a recorded command.
+`tales schema scripts` has the whole contract with an example.
+
 Scripts read the world through read-only `world.*` queries over the owners
 that already answer them, with no spatial state of their own: `world.cell`
 (a cell's passability, sight, label, edges with locks, ground, light and
@@ -1861,6 +1874,7 @@ play syntax.
 | `tales gen bake <generator> --module <dir> --seed N [--out <file>] [--force]` | Write the emitted area into the module, once the module validates with it, and its recipe into `source/gen/`. |
 | `tales gen sample <generator> --module <dir> --seeds A..B [--set <path>=<value>] [--check]` | Run many seeds and report attempts, region and feature counts and walking distances; `--check` validates every emitted area. |
 | `tales sim combat --encounter … --party … --seed N [--runs K]` | Run a headless combat, or K of them, and report outcomes and distributions. |
+| `tales sim world <campaign> --days N [--trace] [--until …] [--seeds K] [--check-splits]` | Pass a campaign's time with nobody playing, printing each group's wakes. `--check-splits` proves that jumps, smaller waits, reloads and clock steps give the same world, or names the first moment they don't. |
 | `tales play --campaign … --seed N [--script file] [--fail-on-refusal]` | Play from a command script or stdin and emit a transcript. Use `use <member> <item-id>` for a carried consumable; `--fail-on-refusal` turns a scripted refusal into a diagnostic and exit code 1. |
 | `tales module pack <path> [--output <file> \| --install]` | Validate a module and export it as an independent content container (through the Engine's `rusty pack-content`). |
 | `tales module graph <path>` | Build the campaign navigation graph, 2D area topology, event/scene flow, tilesets, asset usage and reachability diagnostics. |

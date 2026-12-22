@@ -258,7 +258,7 @@ internal static class RpgScriptReads
         domain.ScriptRoot(new ScriptRoot(
             "campaign",
             "Live campaign context: current area ID, steps, turns, days, game clock ms, pause state, clock mode, and party cell/facing.",
-            ["area", "steps", "turns", "days", "now_ms", "paused", "clock_mode", "x", "y", "facing", "transport"],
+            ["area", "steps", "turns", "days", "now_ms", "game_ms", "paused", "clock_mode", "x", "y", "facing", "transport"],
             ReadCampaign));
 
         domain.ScriptQuery(new ScriptQuery(

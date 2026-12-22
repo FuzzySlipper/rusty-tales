@@ -12,7 +12,7 @@ internal static class InspectCommand
     public static readonly CommandOptions Options = new(["--modules", "--extension"], ["--trace"]);
 
     public const string Usage =
-        "Usage: tales module inspect <path> [exports | behaviors | <type> | <id> | <module>:<id>] [--trace] [--modules <dir>]... [--extension <id>]...";
+        "Usage: tales module inspect <path> [exports | behaviors | simulations | <type> | <id> | <module>:<id>] [--trace] [--modules <dir>]... [--extension <id>]...";
 
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
@@ -65,6 +65,12 @@ internal static class InspectCommand
             return TalesCli.Ok;
         }
 
+        if (selector == "simulations")
+        {
+            output.ScriptSimulations(set.LoadOrder);
+            return TalesCli.Ok;
+        }
+
         DefinitionType? type = DefinitionReader.FindType(selector, rules.Domains);
         if (type is not null)
         {
@@ -87,7 +93,7 @@ internal static class InspectCommand
         if (matches.Count == 0)
         {
             string types = string.Join(", ", DefinitionTypes.All.Select(definitionType => definitionType.Name));
-            return output.UsageError($"Nothing matches '{selector}'. Select \"exports\", \"behaviors\", a definition type ({types}), an ID, or module:id. Run without a selector to list everything.");
+            return output.UsageError($"Nothing matches '{selector}'. Select \"exports\", \"behaviors\", \"simulations\", a definition type ({types}), an ID, or module:id. Run without a selector to list everything.");
         }
 
         if (parsed.Has("--trace") && matches.All(definition => definition.Type == DefinitionTypes.CombatBehavior))

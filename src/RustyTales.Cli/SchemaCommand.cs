@@ -995,6 +995,7 @@ internal static class SchemaCommand
                     example = System.Text.Json.JsonDocument.Parse(NativeExample).RootElement,
                 },
                 baked = baked.Select(domain => new { id = domain.Id, type = domain.GetType().FullName, description = domain.Description }),
+                simulations = new { syntax = ScriptSimulation.FormatDescription, example = SimulationExample },
                 text,
             });
             return TalesCli.Ok;
@@ -1076,6 +1077,29 @@ internal static class SchemaCommand
             "                  Tales keeps them in saves, moves them when a carried object changes area, and drops them (cancelling pending",
             "                  timers) when the object is destroyed, so a destroyed barrel's fuse never fires.",
             "",
+            "Simulations: a world away from the player, in groups that each keep a record and say when they next matter (see the example below):",
+            "  module.json:    \"simulations\": { \"floors\": { \"state\": \"Floor\", \"message\": \"FloorMessage\" } }, naming records and tagged schemas in \"schemas\", or giving them inline.",
+            "                  message is optional: without it the groups take none. Inspect with `tales module inspect <path> simulations [--json]`.",
+            "  start_group, stop_group and send are operations. Times are calendar milliseconds, as read(\"campaign.game_ms\") gives.",
+            "  simulation(name, { wake(group) { ...; return { state, next } } })",
+            "                  Tales calls wake at next, or sooner when a message is due, in order with everything else, however the time is passed.",
+            "                  next must be later than now; left out, the group sleeps until a message comes. Each wake is its own call with its own statement budget.",
+            "  group:          { id, now, due, planned, state, messages: [{ at, sent, message }], replies: [{ request, ok, reason }],",
+            "                    roll(sides), draw(purpose, min, max), request(name, op or { action, args }) }.",
+            "                    planned is the time this wake replaces, if a message came first. roll is the group's own sequence; draw gives the same",
+            "                    number for the same purpose (a journey and its leg, say) however often it is asked for.",
+            "  One moment:     conditions, then script timers, then every group due, by simulation and ID: one pass. What they send each other for the same moment",
+            "                  arrives together in the next pass. When several groups want one thing, send what each wants to the group that owns it, and settle",
+            "                  them there by a rule of the game's, never by the order they came in. A moment that takes more than 100 passes is a failed wake.",
+            "  Requests:       op() and action() don't run in a wake. group.request asks for one once the wake is kept, and its reply wakes the group in the",
+            "                  next pass: { request, ok, reason }. Count a change only once its reply says it happened. send(...) needs no reply.",
+            "  Reading:        group_state(simulation, group) is the state as of its last wake, group_value(simulation, group, field) converts one field of it,",
+            "                  and group_status(simulation, group) gives { now, settled, next, running }, to work out what has changed since.",
+            "  A failed wake:  a throw, the budget, a wrong shape or a next that isn't later keeps nothing and stops time for everything. The game can be looked at and",
+            "                  saved. `simulation retry` runs the same wake again (after a fix, as if it had never failed); `simulation set_aside` goes on without",
+            "                  the group, whose messages wait; `simulation bring_back <module:name> <group>` wakes it late, with due the time it missed.",
+            "  Try it alone:   `tales sim world <campaign> --days 30 --trace`, and `--check-splits` to prove that how time is split changes nothing.",
+            "",
             "A script registers handlers at its top level, and does everything else inside them:",
             "  hook(name, (query, state) => answer)          answers a hook point a domain declares, before any C# hook and the domain's",
             "                                                own rule; returning undefined passes the question on (dependent-first along",
@@ -1129,7 +1153,7 @@ internal static class SchemaCommand
             "kernel clock (a real-time area's game time), and randomness from roll(). What a script remembers is its state,",
             "saved in the save's scripts section with its pending timers, so a save taken at any step reloads to the same play.",
             "Numbers are decimals in the game and doubles in a script; a script's number (in set(), a hook answer, exports or an op's fields) comes back rounded to 6 places, and one too large is a failure.",
-            "Structured values are bounded to 32 levels deep and 4096 values.",
+            "Structured values are bounded to 32 levels deep and 65536 values.",
             "A query or event field may be a record (a named interface, listed under Records) or a list of records, frozen like",
             "every field. The domain hands over the list it would weigh itself, uncapped; walking a long one spends the",
             "statement budget. A hook's answer is one value: a script picking a record answers with its ID field.",
@@ -1224,6 +1248,13 @@ internal static class SchemaCommand
         output.Line();
         output.Line("Behavior example (module.json declares timed_explosive as above; scripts/explosives.ts):");
         foreach (string line in BehaviorExample.Split('\n'))
+        {
+            output.Line("  " + line);
+        }
+
+        output.Line();
+        output.Line("Simulation example (three travellers may want one bridge at noon; its group hears them all, then settles once):");
+        foreach (string line in SimulationExample.Split('\n'))
         {
             output.Line("  " + line);
         }
@@ -1417,6 +1448,27 @@ internal static class SchemaCommand
                     say(`${self.owner.name} explodes (radius ${self.config.radius})!`);
                     op({ op: "destroy_object", id: self.owner.object, area: self.owner.area });
                 },
+            },
+        });
+        """;
+
+    private const string SimulationExample = """
+        // module.json: "schemas": {
+        //   "Bridge": { "record": { "open": "boolean", "crossed": { "list": "string" } } },
+        //   "BridgeMessage": { "tagged": { "tag": "kind", "variants": {
+        //     "cross": { "who": "string", "toll": "number" }, "sabotage": { "strength": "number" } } } } },
+        // "scripts": { "simulations": { "bridges": { "state": "Bridge", "message": "BridgeMessage" } } }
+        simulation("bridges", {
+            wake(group) {
+                const wants = group.messages.map((each) => each.message);
+                const damage = wants.reduce((sum, each) => sum + (each.kind === "sabotage" ? each.strength : 0), 0);
+                const open = group.state.open && damage < 10;
+                const offers = wants.flatMap((each) => each.kind === "cross" ? [each] : []);
+                const best = Math.max(0, ...offers.map((each) => each.toll));
+                // The highest toll crosses, and equal ones block each other, so no name or order of arrival ever wins.
+                const highest = offers.filter((each) => each.toll === best);
+                const first = highest.length === 1 ? highest[0] : null;
+                return { state: { open, crossed: open && first ? [...group.state.crossed, first.who] : group.state.crossed } };
             },
         });
         """;

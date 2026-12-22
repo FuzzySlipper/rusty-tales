@@ -42,9 +42,10 @@ public static class ManifestReader
 
     private static readonly string[] NativeFields = ["domain", "game", "sdk"];
 
-    private static readonly string[] ScriptsFields = ["files", "state", "exports", "behaviors", "character_data"];
+    private static readonly string[] ScriptsFields = ["files", "state", "exports", "behaviors", "character_data", "simulations"];
 
     private static readonly string[] BehaviorFields = ["description", "owners", "config", "state"];
+    private static readonly string[] SimulationFields = ["state", "message", "description"];
 
     private static readonly string[] StateObjectFields = ["type", "default"];
 
@@ -589,7 +590,77 @@ public static class ManifestReader
                 }
             }
 
-            return diagnostics.Count > errorsBefore ? null : new ModuleScripts(files, state, exports, behaviors, characterData);
+            List<ScriptSimulation> simulations = [];
+            if (value.TryGetProperty("simulations", out JsonElement simulationsValue))
+            {
+                if (simulationsValue.ValueKind != JsonValueKind.Object)
+                {
+                    Error("manifest.field-type", "$.scripts.simulations", $"\"simulations\" must be an object mapping simulation names to {ScriptSimulation.FormatDescription}, but it is {JsonFiles.Describe(simulationsValue.ValueKind)}.");
+                }
+                else
+                {
+                    foreach (JsonProperty entry in simulationsValue.EnumerateObject())
+                    {
+                        string at = $"$.scripts.simulations.{entry.Name}";
+                        if (!ModuleScripts.IsFieldName(entry.Name))
+                        {
+                            Error("manifest.scripts.simulations", at, $"'{entry.Name}' isn't a simulation name: use a lowercase letter, then lowercase letters, digits and underscores, like \"floors\".");
+                        }
+                        else if (ReadSimulation(entry.Name, entry.Value, at) is ScriptSimulation simulation)
+                        {
+                            simulations.Add(simulation);
+                        }
+                    }
+                }
+            }
+
+            return diagnostics.Count > errorsBefore ? null : new ModuleScripts(files, state, exports, behaviors, characterData, simulations);
+        }
+
+        private ScriptSimulation? ReadSimulation(string name, JsonElement value, string at)
+        {
+            const string Rule = "manifest.scripts.simulations";
+            if (value.ValueKind != JsonValueKind.Object)
+            {
+                Error(Rule, at, $"Simulation '{name}' must be an object {ScriptSimulation.FormatDescription}, but it is {JsonFiles.Describe(value.ValueKind)}.");
+                return null;
+            }
+
+            int before = diagnostics.Count;
+            foreach (JsonProperty property in value.EnumerateObject())
+            {
+                if (!SimulationFields.Contains(property.Name))
+                {
+                    Error("manifest.unknown-field", $"{at}.{property.Name}", $"'{property.Name}' is not a simulation field. Fields are: {string.Join(", ", SimulationFields)}.");
+                }
+            }
+
+            string? description = ReadOptionalDescription(value, at);
+            ScriptRecordType? state = null;
+            if (!value.TryGetProperty("state", out JsonElement stateEl))
+            {
+                Error(Rule, at, $"Simulation '{name}' needs \"state\": the record each of its groups keeps, like {{ \"record\": {{ \"food\": \"number\" }} }} or the name of one in schemas.");
+            }
+            else if (ReadNamedOrInline(stateEl, $"{at}.state") is ScriptSchemaType stateType)
+            {
+                state = stateType as ScriptRecordType;
+                if (state is null || state.Nullable)
+                {
+                    state = null;
+                    Error(Rule, $"{at}.state", $"A simulation's state is a record that is never null, but this is {stateType.Describe()}.");
+                }
+            }
+
+            ScriptSchemaType? message = value.TryGetProperty("message", out JsonElement messageEl)
+                ? ReadNamedOrInline(messageEl, $"{at}.message")
+                : null;
+            return diagnostics.Count > before || state is null ? null : new ScriptSimulation(name, state, message, description);
+
+            // "Floor" names a shape in this module's schemas; anything else is a schema written here.
+            ScriptSchemaType? ReadNamedOrInline(JsonElement schema, string schemaAt) =>
+                schema.ValueKind == JsonValueKind.String && _schemas.TryGetValue(schema.GetString()!, out ScriptSchemaType? named)
+                    ? named
+                    : ScriptSchema.Parse(schema, schemaAt, Error, Rule, _schemas);
         }
 
         private ScriptBehavior? ReadBehavior(string name, JsonElement value, string at)

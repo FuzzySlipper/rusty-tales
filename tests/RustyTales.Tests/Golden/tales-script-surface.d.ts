@@ -1534,6 +1534,9 @@ type Operation = { op: "vault_deposit_coin"; amount: number; currency?: Ids["cur
     | { op: "set_place_switch"; switch: string; visible?: boolean; solid?: boolean; material?: string; area?: Ids["area"]; }
     | { op: "set_place_light"; light: string; action?: string; area?: Ids["area"]; }
     | { op: "travel"; area: Ids["area"]; entry: string; days?: number; currency?: string; cost?: number; text?: string; }
+    | { op: "start_group"; simulation: SimulationName; group: string; state: GroupState; next?: number; }
+    | { op: "stop_group"; simulation: SimulationName; group: string; }
+    | { op: "send"; simulation: SimulationName; group: string; at?: number; message: GroupMessageBody; }
     | { op: "set_variable"; variable: Ids["variable"]; value: number | boolean | string; }
     | { op: "run_operations"; operations: Ids["operations"]; creature: string; }
     | { op: "run_event"; event: Ids["event"]; }
@@ -1584,10 +1587,10 @@ type Operation = { op: "vault_deposit_coin"; amount: number; currency?: Ids["cur
     | { op: "push_party"; direction: "north" | "east" | "south" | "west" | "facing" | "back" | "left" | "right"; distance?: number; failed_text?: string; }
     | { op: "set_actor_state"; actor: string; area?: string; state?: string; sprite?: string; acts_every_turns?: number; add_tag?: string; remove_tag?: string; };
 
-type ReadPath = `vars.${string}` | `area_vars.${string}` | "campaign.area" | "campaign.steps" | "campaign.turns" | "campaign.days" | "campaign.now_ms" | "campaign.paused" | "campaign.clock_mode" | "campaign.x" | "campaign.y" | "campaign.facing" | "campaign.transport";
+type ReadPath = `vars.${string}` | `area_vars.${string}` | "campaign.area" | "campaign.steps" | "campaign.turns" | "campaign.days" | "campaign.now_ms" | "campaign.game_ms" | "campaign.paused" | "campaign.clock_mode" | "campaign.x" | "campaign.y" | "campaign.facing" | "campaign.transport";
 
 /** Live read-only projection slice keys registered by domains, readable via slice(key). */
-type SliceKey = "vault" | "roaming_parties" | "world_interaction" | "automap" | "board" | "calendar" | "systemic" | "dialogue" | "shop" | "temple" | "training" | "reclassClasses" | "tavern" | "strandedHere" | "travel_service" | "crafting" | "skills" | "hotbar" | "tactics" | "formation" | "place_mesh" | "continuous" | "world_camera" | "scripts" | "views" | "panels" | "pack" | "balances";
+type SliceKey = "vault" | "roaming_parties" | "world_interaction" | "automap" | "board" | "calendar" | "systemic" | "dialogue" | "shop" | "temple" | "training" | "reclassClasses" | "tavern" | "strandedHere" | "travel_service" | "crafting" | "skills" | "hotbar" | "tactics" | "formation" | "place_mesh" | "continuous" | "world_camera" | "scripts" | "views" | "simulations" | "panels" | "pack" | "balances";
 type VaultSlice = { readonly text: string; readonly stored: readonly ({ readonly number: number; readonly name: string; readonly identified: boolean; readonly cursed: boolean; readonly item_place: string; readonly state: Readonly<Record<string, string | number | boolean>>; })[]; readonly carried: readonly ({ readonly member: number; readonly who: string; readonly place: number; readonly item_place: string; readonly name: string; readonly identified: boolean; readonly cursed: boolean; readonly state: Readonly<Record<string, string | number | boolean>>; })[]; readonly vaultBalances: Readonly<Record<string, number>>; readonly partyBalances: Readonly<Record<string, number>>; } | null;
 type RoamingPartiesSlice = { id: string; name: string; area: string; x: number; y: number; location: string | null; target_location: string | null; activity: string; health: number; route_index: number; wait_remaining: number; state: string; faction: string | null; hostile: boolean; passable: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number; log: string[] }[];
 type BoardSlice = { area: string; width: number; height: number; turns: number; steps: number; party: { x: number; y: number; facing: string }; objects: Array<{ id: string; kind: string; name: string; x: number; y: number; width: number; height: number; blocking: boolean; movable: boolean; dynamic: boolean; attached: boolean; dx: number | null; dy: number | null; sprite: string | null; tags: string[]; state: Record<string, string> }>; attached: Array<{ id: string; kind: string; name: string; x: number; y: number; width: number; height: number; blocking: boolean; movable: boolean; dynamic: boolean; attached: boolean; dx: number | null; dy: number | null; sprite: string | null; tags: string[]; state: Record<string, string> }>; groups: Array<{ key: string; count: number; ids: string[]; cells: Array<[number, number]>; tags: string[] }>; actors: Array<{ id: string; name: string; x: number; y: number; state: string; movement: string; sprite: string; acts_every_turns: number; turns_until_act: number; passable: boolean; tags: string[] }> };
@@ -1604,6 +1607,7 @@ type HotbarSlice = { active_member: number; slot_count: number; has_bindings: bo
 type PlaceMeshSlice = { area: string; name: string; parts_count: number; triggers_count: number; active_lights_count: number; doors: { id: string; open: boolean; progress: number }[]; switches: { id: string; visible: boolean; solid: boolean; material: string | null }[]; lights: { id: string; on: boolean }[]; triggers: { id: string; kind: string; once: boolean }[] } | null;
 type ContinuousSlice = { area: string; x: number; y: number; z: number; yaw: number; pitch: number; grounded: boolean; flying: boolean; surface: string | null; movement_mode: string } | null;
 type WorldCameraSlice = { preset: string; projection: string; yaw: number; pitch: number; ortho_size: number | null; zoom: number; distance: number; clamp_bounds: boolean; input_mapping: string; follow: string; safe_area_bottom: number | null; active_room: { x: number; y: number; width: number; height: number } | null; pan: [number, number]; target: [number, number, number] | null; selected_cell: [number, number] | null };
+type SimulationsSlice = { readonly groups: readonly { readonly simulation: string; readonly group: string; readonly next: number | null; readonly settled: number; readonly waiting: number; readonly running: boolean }[]; readonly failure: { readonly simulation: string; readonly group: string; readonly at: number; readonly date: string; readonly cause: string } | null } | null;
 type PackSlice = { shared: boolean; spaces: number; items: { place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; count: number; level: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }[]; by_member: Record<string, { place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; count: number; level: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }[]> };
 type BalancesSlice = { totals: Record<string, number>; by_member: Record<string, Record<string, number>> };
 
@@ -1633,6 +1637,7 @@ interface ViewSlices {
     "continuous": ContinuousSlice;
     "world_camera": WorldCameraSlice;
     "scripts": unknown;
+    "simulations": SimulationsSlice;
     "pack": PackSlice;
     "balances": BalancesSlice;
 }
@@ -1860,6 +1865,50 @@ declare function behavior<K extends keyof OwnBehaviors>(name: K, implementation:
     readonly verb?: { readonly decide: (query: BehaviorVerbQuery, self: BehaviorSelfOf<K>) => CommandExtensionDecision; readonly run: (query: BehaviorVerbQuery, self: BehaviorSelfOf<K>) => string | void };
     readonly timers?: { readonly [timer: string]: (self: BehaviorSelfOf<K>, payload?: ScriptJsonValue) => void };
 }): void;
+/** Simulations this module declares in scripts.simulations; implement each with simulation(name, { wake }). */
+interface OwnSimulations {
+}
+
+/** Simulations this module can start, message and read: its own by name, and those of its direct requires as "<module>:<name>". */
+interface Simulations extends OwnSimulations {
+}
+type SimulationName = keyof Simulations;
+type GroupState = Simulations[SimulationName]["state"];
+type GroupMessageBody = Simulations[SimulationName]["message"];
+/** A message a group was sent, when it was due (`at`) and when it was sent, in calendar milliseconds. */
+interface GroupMessage<M> { readonly at: number; readonly sent: number; readonly message: M; }
+/** What became of a request an earlier wake made. */
+interface GroupReply { readonly request: string; readonly ok: boolean; readonly reason: string | null; }
+/** What a request asks for: an operation, or an exported action of a visible module. */
+type GroupRequest = Operation | { readonly action: string; readonly args?: ScriptJsonValue };
+/** A group being woken. Times are calendar milliseconds, as read("campaign.game_ms") gives. */
+interface Group<S, M> {
+    readonly id: string;
+    readonly now: number;
+    /** When it should have woken: earlier than `now` only after it was set aside. */
+    readonly due: number;
+    /** The time its last wake planned, or null; a message may wake it sooner. */
+    readonly planned: number | null;
+    readonly state: S;
+    readonly messages: readonly GroupMessage<M>[];
+    readonly replies: readonly GroupReply[];
+    /** Rolls the group's own dice, which no other group's wakes disturb. */
+    roll(sides: number): number;
+    /** A whole number from min to max that depends only on the seed, the group and `purpose`, however often and in whatever order it is asked for. */
+    draw(purpose: string, min: number, max: number): number;
+    /** Asks for a change to the world once the wake is kept. Its reply, under `name`, wakes the group again at the same moment. */
+    request(name: string, wanted: GroupRequest): void;
+}
+/** Implements a simulation declared in scripts.simulations. `wake` returns the group's new state and when to wake it next (later than now; omitted, it sleeps until a message). It is kept whole or not at all. */
+declare function simulation<K extends keyof OwnSimulations>(name: K, implementation: { readonly wake: (group: Group<OwnSimulations[K]["state"], OwnSimulations[K]["message"]>) => { readonly state: OwnSimulations[K]["state"]; readonly next?: number | null } }): void;
+/** Sends a group a message, due at `at` (now, or a later calendar time). The one operation a wake may use without asking for a reply. */
+declare function send<K extends SimulationName>(message: { readonly simulation: K; readonly group: string; readonly at?: number; readonly message: Simulations[K]["message"] }): void;
+/** A group's whole state as of its last wake, or null when there is no such group. */
+declare function group_state<K extends SimulationName>(simulation: K, group: string): Simulations[K]["state"] | null;
+/** One field of a group's state, without converting the rest; null when there is no such group. */
+declare function group_value<K extends SimulationName, F extends keyof Simulations[K]["state"] & string>(simulation: K, group: string, field: F): Simulations[K]["state"][F] | null;
+/** The time now, when the group last woke, when it is planned to next, and whether it is running (not set aside); null when there is no such group. */
+declare function group_status(simulation: SimulationName, group: string): { readonly now: number; readonly settled: number; readonly next: number | null; readonly running: boolean } | null;
 /** Sets a state field when the handler returns. */
 declare function set<K extends keyof State>(field: K, value: State[K]): void;
 /** Calls the timer handler `name` once `ms` milliseconds of game time have passed (on the kernel clock, in a real-time area). Optional `tag` replaces any pending timer with the same tag; optional JSON-compatible `payload` is passed as argument 1 to the handler. */
@@ -1899,6 +1948,7 @@ declare function slice(key: "hotbar"): HotbarSlice;
 declare function slice(key: "place_mesh"): PlaceMeshSlice;
 declare function slice(key: "continuous"): ContinuousSlice;
 declare function slice(key: "world_camera"): WorldCameraSlice;
+declare function slice(key: "simulations"): SimulationsSlice;
 declare function slice(key: "pack"): PackSlice;
 declare function slice(key: "balances"): BalancesSlice;
 declare function slice(key: SliceKey): unknown;

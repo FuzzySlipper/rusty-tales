@@ -12,6 +12,104 @@ using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Domains;
 
+/// <summary>Time still to pass, left by an advance that a failed wake stopped.</summary>
+/// <param name="GameMs">How much, in exact calendar milliseconds.</param>
+/// <param name="Way">How it was passing.</param>
+/// <param name="Jump">For <see cref="Passing.Jump"/>, the whole jump, which reports itself once when it arrives.</param>
+/// <param name="Within">What it was passing inside of, which goes on after it.</param>
+internal sealed record OwedTime(decimal GameMs, Passing Way, OwedJump? Jump = null, OwedWithin Within = OwedWithin.Nothing)
+{
+    public void Write(Utf8JsonWriter writer)
+    {
+        writer.WriteStartObject();
+        writer.WriteNumber("game_ms", GameMs / 1.0000000000000000000000000000m);
+        writer.WriteString("way", Way.ToString().ToLowerInvariant());
+        if (Within != OwedWithin.Nothing)
+        {
+            writer.WriteString("within", Within.ToString().ToLowerInvariant());
+        }
+
+        if (Jump is not null)
+        {
+            writer.WriteNumber("from_ms", Jump.FromMs);
+            writer.WriteNumber("from_game_ms", Jump.FromGameMs);
+            writer.WriteNumber("total_game_ms", Jump.DeltaGameMs);
+            writer.WriteString("reason", Jump.Reason);
+            writer.WriteBoolean("report", Jump.EmitFact);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    public static OwedTime? Read(JsonElement json, string at, StateReadContext context)
+    {
+        string[] fields = ["game_ms", "way", "within", "from_ms", "from_game_ms", "total_game_ms", "reason", "report"];
+        if (json.ValueKind != JsonValueKind.Object
+            || json.EnumerateObject().Any(property => !fields.Contains(property.Name))
+            || !json.TryGetProperty("game_ms", out JsonElement gameMs) || gameMs.ValueKind != JsonValueKind.Number || !gameMs.TryGetDecimal(out decimal owed) || owed < 0
+            || !json.TryGetProperty("way", out JsonElement wayText) || wayText.ValueKind != JsonValueKind.String || !Enum.TryParse(wayText.GetString(), ignoreCase: true, out Passing way) || !Enum.IsDefined(way))
+        {
+            context.Error(at, "Owed time is { \"game_ms\": n, \"way\": \"steps\", \"turns\", \"calendar\", \"untilfree\", \"fight\" or \"jump\", \"within\"?: \"advance\" or \"fight\" }, and a jump's from_ms, from_game_ms, total_game_ms, reason and report.");
+            return null;
+        }
+
+        OwedWithin within = OwedWithin.Nothing;
+        if (json.TryGetProperty("within", out JsonElement withinText)
+            && (withinText.ValueKind != JsonValueKind.String || !Enum.TryParse(withinText.GetString(), ignoreCase: true, out within) || !Enum.IsDefined(within)))
+        {
+            context.Error(at, "Owed time's within is \"advance\" or \"fight\".");
+            return null;
+        }
+
+        if (way != Passing.Jump)
+        {
+            return new OwedTime(owed, way, Within: within);
+        }
+
+        if (json.TryGetProperty("from_ms", out JsonElement from) && from.ValueKind == JsonValueKind.Number && from.TryGetInt64(out long fromMs) && fromMs >= 0
+            && json.TryGetProperty("from_game_ms", out JsonElement fromGame) && fromGame.ValueKind == JsonValueKind.Number && fromGame.TryGetInt64(out long fromGameMs) && fromGameMs >= 0
+            && json.TryGetProperty("total_game_ms", out JsonElement total) && total.ValueKind == JsonValueKind.Number && total.TryGetInt64(out long totalMs) && totalMs > 0
+            && json.TryGetProperty("reason", out JsonElement reason) && reason.ValueKind == JsonValueKind.String
+            && json.TryGetProperty("report", out JsonElement report) && report.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            return new OwedTime(owed, way, new OwedJump(fromMs, fromGameMs, totalMs, reason.GetString()!, report.GetBoolean()), within);
+        }
+
+        context.Error(at, "An owed jump needs from_ms, from_game_ms, total_game_ms, reason and report.");
+        return null;
+    }
+}
+
+/// <summary>How time passes: in clock steps, in clock steps between the turns of turn-based pacing, along the calendar only, or as one jump.</summary>
+internal enum Passing
+{
+    Steps,
+    Turns,
+    Calendar,
+    Jump,
+
+    /// <summary>In clock steps, as long as the party's own act takes in a stepped area.</summary>
+    UntilFree,
+
+    /// <summary>As a fight's turn plays out. The fight keeps how much is left (<see cref="Combat.CombatRunner.OwedMs"/>).</summary>
+    Fight,
+}
+
+/// <summary>What a stopped advance was made inside of.</summary>
+internal enum OwedWithin
+{
+    Nothing,
+
+    /// <summary>Another advance, made by something that came due during it.</summary>
+    Advance,
+
+    /// <summary>A fight's turn playing out, made by something that came due during it.</summary>
+    Fight,
+}
+
+/// <summary>A whole clock jump, as it reports itself when it arrives.</summary>
+internal sealed record OwedJump(long FromMs, long FromGameMs, long DeltaGameMs, string Reason, bool EmitFact);
+
 /// <summary>A campaign's unified time: calendar milliseconds, fictional days, exploration steps, fixed-step game clock, and dated history.</summary>
 public sealed class CampaignTime
 {
@@ -41,6 +139,12 @@ public sealed class CampaignTime
 
     /// <summary>The fixed-step game clock: steps run so far, discrete jumps, and the time toward the next step.</summary>
     public KernelClock Clock { get; set; } = new(KernelClock.DefaultStepMs);
+
+    /// <summary>
+    /// The time that a failed wake kept from passing, which passes once the host has dealt with the wake
+    /// (<see cref="CampaignRunner.TimeStopped"/>): an advance made on the way comes before the one it was made in.
+    /// </summary>
+    internal List<OwedTime> Owed { get; } = [];
 
     /// <summary>
     /// The clock a save read, in milliseconds, until the save knows the
@@ -434,11 +538,11 @@ public sealed class ClockDomain : ITalesDomain
     /// <summary>The clock section stores elapsed time, the fixed-step remainder, timeline origin, fractional calendar time and history.</summary>
     private sealed class ClockSection : StateSection<CampaignTime>
     {
-        private static readonly string[] Fields = ["days", "steps", "turns", "passes", "elapsed_ms", "remainder_ms", "jump_ms", "game_ms", "game_fraction_ms", "last_periodic_tick", "history"];
+        private static readonly string[] Fields = ["days", "steps", "turns", "passes", "elapsed_ms", "remainder_ms", "jump_ms", "game_ms", "game_fraction_ms", "last_periodic_tick", "owed", "history"];
 
         public override string Id => "clock";
 
-        public override int Version => 2;
+        public override int Version => 3;
 
         public override CampaignTime Create() => new();
 
@@ -483,6 +587,17 @@ public sealed class ClockDomain : ITalesDomain
             if (state.LastPeriodicTick > 0)
             {
                 writer.WriteNumber("last_periodic_tick", state.LastPeriodicTick);
+            }
+
+            if (state.Owed.Count > 0)
+            {
+                writer.WriteStartArray("owed");
+                foreach (OwedTime owed in state.Owed)
+                {
+                    owed.Write(writer);
+                }
+
+                writer.WriteEndArray();
             }
 
             if (state.History.Count > 0)
@@ -603,6 +718,25 @@ public sealed class ClockDomain : ITalesDomain
                 else
                 {
                     time.LastPeriodicTick = lpt;
+                }
+            }
+
+            if (json.TryGetProperty("owed", out JsonElement owedEl))
+            {
+                if (owedEl.ValueKind != JsonValueKind.Array)
+                {
+                    context.Error("$.owed", "owed must be an array of the time a failed wake kept from passing.");
+                }
+                else
+                {
+                    int index = 0;
+                    foreach (JsonElement entry in owedEl.EnumerateArray())
+                    {
+                        if (OwedTime.Read(entry, $"$.owed[{index++}]", context) is OwedTime owed)
+                        {
+                            time.Owed.Add(owed);
+                        }
+                    }
                 }
             }
 

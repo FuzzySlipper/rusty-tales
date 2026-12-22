@@ -33,6 +33,9 @@ public interface IDefinitionLookup
 
     /// <summary>The loaded modules' scripts, when available (used by save loading to validate and evolve persisted script state).</summary>
     Scripts.ScriptSet? Scripts => null;
+
+    /// <summary>The registered domains, when available (used by save loading to find the simulations they declare).</summary>
+    DomainRegistry? Domains => null;
 }
 
 /// <summary>

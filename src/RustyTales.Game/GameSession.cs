@@ -2231,14 +2231,17 @@ internal sealed class GameSession(ModuleLibrary library)
         _passedTime = false;
         Notes.Clear();
         LastRefusal = null;
-        if (Screen == Screen.Combat)
+
+        // A failed wake stops a fight too, so its commands are taken from there.
+        bool simulation = CampaignRunner.SplitWords(command) is [string verb, ..] && verb.Equals("simulation", StringComparison.OrdinalIgnoreCase);
+        if (Screen == Screen.Combat && !simulation)
         {
             LastRefusal = "Continue past the fight first.";
             Notes.Add(LastRefusal);
             return null;
         }
 
-        if (Screen != Screen.Play)
+        if (Screen is not (Screen.Play or Screen.Combat))
         {
             LastRefusal = $"Cannot run play commands on the {Screen.ToString().ToLowerInvariant()} screen.";
             return null;
@@ -2325,8 +2328,9 @@ internal sealed class GameSession(ModuleLibrary library)
 
             // A wait's steps are recorded in place of its words. Any other command that
             // moved the clock did so in a stepped area, running it until the party was
-            // free, and its words replay those steps themselves.
-            bool recordedWait = passesTime && runner.State.Clock.JumpMs == beforeJump && runner.State.Clock.PresentMs > beforePresent;
+            // free, and its words replay those steps themselves. So do a wait's when a
+            // group's wake failed on the way: they also hold the time it still owes.
+            bool recordedWait = passesTime && !runner.TimeStopped && runner.State.Clock.JumpMs == beforeJump && runner.State.Clock.PresentMs > beforePresent;
             if (recordedWait)
             {
                 Recorder.AddClockTime(runner.State.Clock.PresentMs - beforePresent, before);

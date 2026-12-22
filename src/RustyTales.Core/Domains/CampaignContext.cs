@@ -16,10 +16,15 @@ namespace RustyTales.Core.Domains;
 /// plus the running campaign, for domains written for the RPG (the vault, the
 /// grid world). A domain with no RPG code uses only <see cref="DomainContext"/>.
 /// </summary>
-public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, List<PlayFact> facts)
-    : DomainContext(runner.State.Domains, runner.Rules, runner.Rules.Domains, dice, facts, runner.Rules.Scripts)
+/// <param name="scripts">Whether modules' scripts take part; not when the game is only being looked at.</param>
+public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, List<PlayFact> facts, bool scripts = true)
+    : DomainContext(runner.State.Domains, runner.Rules, runner.Rules.Domains, dice, facts, scripts ? runner.Rules.Scripts : null)
 {
     public override long NowMs => runner.State.Clock.PresentMs;
+
+    public override long CalendarMs => runner.State.Time.GameMs;
+
+    public override string CalendarText(long calendarMs) => runner.Calendar.DateAt(calendarMs).Formatted;
 
     public override DomainContext WithoutDice() =>
         DiceOrNull is null ? this : new CampaignContext(runner, null, FactList);

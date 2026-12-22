@@ -113,6 +113,12 @@ public class DomainContext(DomainState state, IDefinitionLookup definitions, Dom
     /// <summary>The game time now, in milliseconds: when a script's <c>after(ms, ...)</c> counts from.</summary>
     public virtual long NowMs => 0;
 
+    /// <summary>The calendar time now, in milliseconds since the game began: what groups are due by.</summary>
+    public virtual long CalendarMs => 0;
+
+    /// <summary>A calendar time as the game shows it.</summary>
+    public virtual string CalendarText(long calendarMs) => $"{calendarMs} ms";
+
     /// <summary>The registered domains: ask a hook point or raise an event point through them.</summary>
     public DomainRegistry Domains => domains;
 

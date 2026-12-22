@@ -218,6 +218,13 @@ internal static class PlayCommand
             foreach (ScriptLine scriptLine in commands)
             {
                 string command = scriptLine.Text;
+
+                // A failed wake ends the run there, unless the script itself looks at it or deals with it.
+                if (runner.TimeStopped && !CampaignRunner.RunsWhileTimeStopped(command))
+                {
+                    break;
+                }
+
                 if (!CombatScript.IsCombatCommand(command))
                 {
                     string effectiveCommand = command;
@@ -304,26 +311,7 @@ internal static class PlayCommand
 
         try
         {
-            if (rules.HasContinuousAreas)
-            {
-                using EngineTestHost host = EngineTestHost.Create();
-                host.Call(engine =>
-                {
-                    runner.SpatialBackend = new EngineSpatialBackend(engine.Spatial);
-                    try
-                    {
-                        ExecuteScript();
-                    }
-                    finally
-                    {
-                        runner.DisposeSpatial();
-                    }
-                });
-            }
-            else
-            {
-                ExecuteScript();
-            }
+            Headless(rules, runner, ExecuteScript);
         }
         catch (RuleFailure failure)
         {
@@ -342,6 +330,11 @@ internal static class PlayCommand
             return output.Problems([problem]);
         }
 
+        if (FailedWake(runner, state) is ModuleDiagnostic failedWake)
+        {
+            refusals.Add(failedWake);
+        }
+
         if (refusals.Count > 0)
         {
             return output.PlayFailure(state, transcript, refusals, includeScriptTraces);
@@ -349,6 +342,41 @@ internal static class PlayCommand
 
         output.PlayTranscript(state, transcript, includeScriptTraces);
         return invalidScript ? TalesCli.Invalid : TalesCli.Ok;
+    }
+
+    /// <summary>Runs <paramref name="play"/> with the spatial Engine a continuous area needs, and without one otherwise.</summary>
+    internal static void Headless(RuleSet rules, CampaignRunner runner, Action play)
+    {
+        if (!rules.HasContinuousAreas)
+        {
+            play();
+            return;
+        }
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            runner.SpatialBackend = new EngineSpatialBackend(engine.Spatial);
+            try
+            {
+                play();
+            }
+            finally
+            {
+                runner.DisposeSpatial();
+            }
+        });
+    }
+
+    /// <summary>What a run that ends with time stopped reports, so that it never passes for a good one.</summary>
+    internal static ModuleDiagnostic? FailedWake(CampaignRunner runner, CampaignState state)
+    {
+        return Core.Domains.SimulationsDomain.FailureIn(state.Domains) is Sdk.Simulations.GroupFailure failure
+            ? new ModuleDiagnostic(
+                "simulation.failed",
+                $"Time stopped at {runner.Calendar.DateAt(failure.AtMs).Formatted}: {failure.Simulation} \"{failure.Group}\" failed: {failure.Cause}. Fix it and use `simulation retry`, or go on without the group with `simulation set_aside`; --save keeps this moment.",
+                failure.Simulation[..failure.Simulation.IndexOf(':', StringComparison.Ordinal)])
+            : null;
     }
 
     private static CampaignCombatCommandResult ExecuteCombat(CampaignRunner runner, CombatScriptCommand command, ITalesRandom random)
@@ -456,7 +484,7 @@ internal static class PlayCommand
             $"line {scriptLine.Number}"));
     }
 
-    private static string? SlotError(string option, string? slot)
+    internal static string? SlotError(string option, string? slot)
     {
         return slot is null || SaveSlots.IsValidName(slot)
             ? null
@@ -464,7 +492,7 @@ internal static class PlayCommand
     }
 
     /// <summary>The save's JSON and where it came from (a file, or a slot in the store), for messages.</summary>
-    private static (byte[] Json, string Location)? ReadSave(string? store, string save, string workingDirectory, List<ModuleDiagnostic> problems)
+    internal static (byte[] Json, string Location)? ReadSave(string? store, string save, string workingDirectory, List<ModuleDiagnostic> problems)
     {
         if (store is null)
         {
@@ -506,7 +534,7 @@ internal static class PlayCommand
         return (json, location);
     }
 
-    private static ModuleDiagnostic? Save(string? store, string save, string json, string workingDirectory)
+    internal static ModuleDiagnostic? Save(string? store, string save, string json, string workingDirectory)
     {
         if (store is null)
         {
@@ -538,7 +566,7 @@ internal static class PlayCommand
         }
     }
 
-    private static CampaignState? NewGame(RuleSet rules, ModuleSet set, string? partyFiles, string? rosterDir, ulong seed, string workingDirectory, List<ModuleDiagnostic> problems)
+    internal static CampaignState? NewGame(RuleSet rules, ModuleSet set, string? partyFiles, string? rosterDir, ulong seed, string workingDirectory, List<ModuleDiagnostic> problems)
     {
         List<Definition> campaigns = rules.OfType(DefinitionTypes.Campaign).Where(campaign => campaign.Module == set.Root!.Id).ToList();
         if (campaigns.Count != 1)

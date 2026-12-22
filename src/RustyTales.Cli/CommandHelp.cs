@@ -20,7 +20,7 @@ internal sealed record CommandHelp(string Name, string Summary, Func<string> Usa
             Checks the module with everything it requires, first typechecking and compiling its scripts (which needs Node.js).
             """),
         new("module deps", "Prints the modules a module loads with, in load order.", () => ModuleLoadUsage("deps")),
-        new("module inspect", "Lists or shows the resolved definitions, stats, exports and behaviors.", () => InspectCommand.Usage, """
+        new("module inspect", "Lists or shows the resolved definitions, stats, exports, behaviors and simulations.", () => InspectCommand.Usage, """
             Lists the resolved definitions and stats, or shows the selected ones. With --trace,
             combat-behavior selections include authored guards, scores, plan steps and source paths.
             """),
@@ -169,11 +169,20 @@ internal sealed record CommandHelp(string Name, string Summary, Func<string> Usa
             show:
               Prints the derived sheet.
             """),
-        new("sim", "Fights a party against an encounter, once or many times.", () => SimCommand.Usage, """
-            Fights the party against the encounter with the ruleset's combat loop. One run
+        new("sim", "Fights a party against an encounter, or runs a campaign's distant world with nobody playing.", () => SimCommand.Usage, """
+            sim combat fights the party against the encounter with the ruleset's combat loop. One run
             prints the transcript; more print outcomes and distributions. --trace adds a
             side-effect-free resolved-action projection. Run k uses the random scope tales.sim.<k>,
             so each run repeats for a seed.
+
+            sim world passes --days of calendar time with nobody playing, waking the simulations'
+            groups (tales schema scripts) and the rest of the world's scheduled work. --trace prints
+            each wake: its cause, messages, replies, changes, requests and next time. --until stops once the
+            moment is over that brings a fact kind (as --json play transcripts name them), a simulation (module:name) or one group
+            (module:name/group). --seeds runs that many seeds, from --seed. A failed wake stops the
+            run, which exits with a failure and saves that moment, to --save or failed-wake.json.
+            --check-splits passes the same time as one jump, in smaller jumps, with saves and reloads
+            on the way, and in clock steps around each wake, and reports the first moment the worlds differ.
             """),
         new("map", "Draws an area as text.", () => MapCommand.Usage, """
             Draws an area: edge walls and doors, entries, event triggers (--player hides secret doors).

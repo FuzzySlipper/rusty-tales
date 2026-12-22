@@ -284,6 +284,10 @@ dotnet run --project src/RustyTales.Cli -- play \
 # Simulate combat balance over 200 seeded runs
 dotnet run --project src/RustyTales.Cli -- sim combat \
   --module modules/classic --party ada.json,brom.json --encounter ogre --runs 200
+
+# Pass 30 days with nobody playing, and check that how they are split changes nothing
+dotnet run --project src/RustyTales.Cli -- sim world my-tale/modules/my-tale \
+  --modules my-tale/modules --days 30 --check-splits
 ```
 
 Play live against your working checkout without installing:
@@ -325,7 +329,9 @@ in its `module.json`) for module-specific hooks, lifecycle handlers, timers, and
 custom commands — all running in stock Tales with zero custom C# build step.
 A module can also declare reusable behaviors (`scripts.behaviors`) that a
 campaign attaches to board objects with per-placement config; `tales module
-inspect <module> behaviors` lists them with an attachment example. Scripts
+inspect <module> behaviors` lists them with an attachment example. A world
+away from the player runs as `scripts.simulations`: groups that Tales wakes when
+they are due (`tales module inspect <module> simulations`). Scripts
 read the map through `world.cell`, `world.path`, `world.raycast`,
 `world.in_sight` and `world.nearby`, and `set_modifier`/`clear_modifier`
 keep keyed runtime modifiers on stats, checks, prices, XP and loot.

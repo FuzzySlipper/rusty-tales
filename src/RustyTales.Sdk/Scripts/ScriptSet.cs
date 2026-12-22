@@ -26,7 +26,7 @@ namespace RustyTales.Sdk.Scripts;
 /// typed events. A call that fails applies nothing and reports a
 /// <see cref="ScriptFailedFact"/>.
 /// </summary>
-public sealed class ScriptSet
+public sealed partial class ScriptSet
 {
     private const int MaxEventDepth = 8;
 
@@ -76,6 +76,7 @@ public sealed class ScriptSet
         _commandForms = commandForms;
         _commandFormCatalog = commandFormCatalog;
         _registry = registry;
+        _simulations = SimulationsOf(modules);
     }
 
     /// <summary>Module-added command syntax forms registered via <c>addCommandForm</c>, for <c>help</c> and <c>tales schema</c>.</summary>
@@ -544,6 +545,8 @@ public sealed class ScriptSet
                         manifest.Source.Location));
                 }
             }
+
+            CheckSimulations(manifest, declared, handlers, registry, problems);
 
             HashSet<string> readableSlices = registry.Slices
                 .Select(slice => slice.Key)
@@ -1189,6 +1192,62 @@ public sealed class ScriptSet
         return mutated;
     }
 
+    /// <summary>The exported action a script names, <c>module:name</c>.</summary>
+    private (ModuleScriptsLoaded Target, ScriptExportAction Action, string Qualified) ExportedAction(ModuleScriptsLoaded caller, JsValue name)
+    {
+        string qualified = Text([name], 0, "action's name");
+        (ModuleScriptsLoaded target, string actionName) = ResolveExportTarget(caller, qualified, "action");
+        ScriptExportAction? declared = target.Declared.ExportsOrEmpty.Actions.FirstOrDefault(action => action.Name == actionName);
+        return declared is not null && target.ExportedActions.Contains(actionName)
+            ? (target, declared, qualified)
+            : throw new ScriptValueException($"action(\"{qualified}\", ...) names no exported action of '{target.Id}'; actions: {Names(target.Declared.ExportsOrEmpty.Actions.Select(action => action.Name))}");
+    }
+
+    /// <summary>The operation a script's object names, with its fields checked against that operation's shape.</summary>
+    private (ScriptOperation Registered, JsonElement Fields) Operation(JsValue operation)
+    {
+        using JsonDocument document = JsonDocument.Parse(operation.IsObject() && !operation.IsArray() ? OperationJson(operation) : "null");
+        string name = document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("op", out JsonElement op) && op.ValueKind == JsonValueKind.String
+            ? op.GetString()!
+            : throw new ScriptValueException("op(...) takes an operation object like { op: \"<name>\", ... }");
+        ScriptOperation registered = _registry.ScriptOperations.FirstOrDefault(candidate => candidate.Shape.Name == name)
+            ?? throw new ScriptValueException($"op \"{name}\" isn't a registered operation; operations: {Names(_registry.ScriptOperations.Select(candidate => candidate.Shape.Name))}");
+        if (Kernel.Definitions.Field.ShapeError(registered.Shape.Fields, document.RootElement, tag: "op") is string wrong)
+        {
+            throw new ScriptValueException($"op {name}: {wrong}.");
+        }
+
+        return (registered, document.RootElement.Clone());
+    }
+
+    /// <summary>Applies an operation for a module's script, reporting what became of it; returns why it wasn't done, or null.</summary>
+    private static string? ApplyOperation(DomainContext context, string moduleId, ScriptOperation registered, JsonElement fields)
+    {
+        string name = registered.Shape.Name;
+        context.Emit(new ScriptOperationFact(moduleId, name, fields.GetRawText()));
+        string? outerModule = context.OperatingModule;
+        context.OperatingModule = moduleId;
+        try
+        {
+            registered.Apply(context, fields);
+            return null;
+        }
+        catch (ScriptValueException mistaken)
+        {
+            context.Emit(new ScriptFailedFact(moduleId, $"op {name}", mistaken.Message));
+            return mistaken.Message;
+        }
+        catch (ScriptRefusedException refused)
+        {
+            context.Emit(new ScriptRefusedFact(moduleId, $"op {name}", refused.Message));
+            return refused.Message;
+        }
+        finally
+        {
+            context.OperatingModule = outerModule;
+        }
+    }
+
     /// <summary>Runs one queued exported cross-module action against the owning module's committed state.</summary>
     private bool RunExportedAction(DomainContext context, string callerModule, ModuleScriptsLoaded targetModule, ScriptExportAction decl, string qualifiedName, JsonElement args)
     {
@@ -1690,12 +1749,12 @@ public sealed class ScriptSet
 
     private static void InstallReadOnlyRefusals(Engine engine, string reason)
     {
-        InstallRefusing(engine, ["set", "after", "cancel_timer", "say", "op", "emitEvent", "action", "roll", .. CharacterHandles.EffectNames], name => $"{name}() can't run here: {reason}, which may only read its state and input");
+        InstallRefusing(engine, ["set", "after", "cancel_timer", "say", "op", "send", "emitEvent", "action", "roll", .. CharacterHandles.EffectNames], name => $"{name}() can't run here: {reason}, which may only read its state and input");
     }
 
     private static void InstallZeroCostRefusals(Engine engine, string reason)
     {
-        InstallRefusing(engine, ["after", "cancel_timer", "op", "emitEvent", "action", "roll"], name => $"{name}() can't run here: {reason}, which may only read state/slices/queries, set() its own script state, and say()");
+        InstallRefusing(engine, ["after", "cancel_timer", "op", "send", "emitEvent", "action", "roll"], name => $"{name}() can't run here: {reason}, which may only read state/slices/queries, set() its own script state, and say()");
     }
 
     private void InstallCall(
@@ -1793,49 +1852,9 @@ public sealed class ScriptSet
         });
         Function(engine, "op", 1, args =>
         {
-            JsValue operation = Arg(args, 0);
-            using JsonDocument document = JsonDocument.Parse(operation.IsObject() && !operation.IsArray() ? OperationJson(operation) : "null");
-            string name = document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("op", out JsonElement op) && op.ValueKind == JsonValueKind.String
-                ? op.GetString()!
-                : throw new ScriptValueException("op(...) takes an operation object like { op: \"<name>\", ... }");
-            ScriptOperation registered = _registry.ScriptOperations.FirstOrDefault(candidate => candidate.Shape.Name == name)
-                ?? throw new ScriptValueException($"op \"{name}\" isn't a registered operation; operations: {Names(_registry.ScriptOperations.Select(candidate => candidate.Shape.Name))}");
-            if (Kernel.Definitions.Field.ShapeError(registered.Shape.Fields, document.RootElement, tag: "op") is string wrong)
-            {
-                throw new ScriptValueException($"op {name}: {wrong}.");
-            }
-
-            JsonElement fields = document.RootElement.Clone();
-            effects.Add(() =>
-            {
-                if (effectContext.TryDeferScriptOperation?.Invoke(module.Id, name, fields) == true)
-                {
-                    return true;
-                }
-
-                effectContext.Emit(new ScriptOperationFact(module.Id, name, fields.GetRawText()));
-                string? outerModule = effectContext.OperatingModule;
-                effectContext.OperatingModule = module.Id;
-                try
-                {
-                    registered.Apply(effectContext, fields);
-                    return true;
-                }
-                catch (ScriptValueException mistaken)
-                {
-                    effectContext.Emit(new ScriptFailedFact(module.Id, $"op {name}", mistaken.Message));
-                    return false;
-                }
-                catch (ScriptRefusedException refused)
-                {
-                    effectContext.Emit(new ScriptRefusedFact(module.Id, $"op {name}", refused.Message));
-                    return false;
-                }
-                finally
-                {
-                    effectContext.OperatingModule = outerModule;
-                }
-            });
+            (ScriptOperation registered, JsonElement fields) = Operation(Arg(args, 0));
+            effects.Add(() => effectContext.TryDeferScriptOperation?.Invoke(module.Id, registered.Shape.Name, fields) == true
+                || ApplyOperation(effectContext, module.Id, registered, fields) is null);
             return JsValue.Undefined;
         });
         Function(engine, "emitEvent", 1, args =>
@@ -1880,18 +1899,12 @@ public sealed class ScriptSet
         });
         Function(engine, "action", 1, args =>
         {
-            string qualified = Text(args, 0, "action's name");
-            (ModuleScriptsLoaded targetModule, string actionName) = ResolveExportTarget(module, qualified, "action");
-            ScriptExportAction? decl = targetModule.Declared.ExportsOrEmpty.Actions.FirstOrDefault(a => a.Name == actionName);
-            if (decl is null || !targetModule.ExportedActions.Contains(actionName))
-            {
-                throw new ScriptValueException($"action(\"{qualified}\", ...) names no exported action of '{targetModule.Id}'; actions: {Names(targetModule.Declared.ExportsOrEmpty.Actions.Select(a => a.Name))}");
-            }
-
+            (ModuleScriptsLoaded targetModule, ScriptExportAction decl, string qualified) = ExportedAction(module, Arg(args, 0));
             JsonElement normalizedArgs = NormalizeOptionalSchemaArg(engine, Arg(args, 1), decl.Params, $"action(\"{qualified}\") args");
             effects.Add(() => RunExportedAction(effectContext, module.Id, targetModule, decl, qualified, normalizedArgs));
             return JsValue.Undefined;
         });
+        InstallGroups(engine, context, module, effects, effectContext, onExternalRead);
         Function(engine, "def", 2, args =>
         {
             string type = Text(args, 0, "def's type");
@@ -2493,7 +2506,7 @@ public sealed class ScriptSet
 
     private const int MaxOperationDepth = 32;
 
-    private const int MaxOperationNodes = 4096;
+    private const int MaxOperationNodes = ScriptSchema.MaxNodes;
 
     /// <summary>
     /// An operation object as JSON, with every number passed through the same
@@ -2616,7 +2629,7 @@ public sealed class ScriptSet
     /// <summary>At load, the top level may only register handlers: the effect functions and live queries refuse.</summary>
     private static void InstallRefusing(Engine engine, DomainRegistry? registry = null)
     {
-        IEnumerable<string> names = ["set", "after", "cancel_timer", "say", "op", "emitEvent", "query", "action", "def", "defs", "roll", "read", "slice"];
+        IEnumerable<string> names = ["set", "after", "cancel_timer", "say", "op", "emitEvent", "query", "action", "def", "defs", "roll", "read", "slice", "send", "group_state", "group_value", "group_status"];
         if (registry is not null)
         {
             names = names.Concat(registry.ScriptQueries.Select(query => query.Name)).Concat(registry.Characters is null ? [] : CharacterHandles.Names);
@@ -2807,6 +2820,9 @@ public sealed class ScriptSet
         public List<CommandFormRegistration> CommandForms { get; } = [];
 
         public Dictionary<string, BehaviorRegistration> Behaviors { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Each simulation's <c>wake</c>.</summary>
+        public Dictionary<string, JsValue> Simulations { get; } = new(StringComparer.Ordinal);
 
         public Dictionary<string, JsValue> Events { get; } = new(StringComparer.Ordinal);
 
@@ -3098,6 +3114,7 @@ public sealed class ScriptSet
 
                 return JsValue.Undefined;
             });
+            RegisterSimulations(engine, handlers.Simulations);
             Register(engine, "on", handlers.Events);
             Register(engine, "timer", handlers.Timers);
             Register(engine, "exportQuery", handlers.ExportedQueries);

@@ -11,14 +11,22 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
-/// <summary><c>tales sim combat</c>: headless fights between a party and an encounter.</summary>
+/// <summary><c>tales sim combat</c>: headless fights between a party and an encounter. <c>tales sim world</c> is <see cref="SimWorldCommand"/>.</summary>
 internal static class SimCommand
 {
     public const string Usage =
+        CombatUsage + "\n" + SimWorldCommand.Usage;
+
+    private const string CombatUsage =
         "Usage: tales sim combat --module <path> --party <file>[,<file>...] --encounter <id> [--combat <id>] [--seed <n>] [--runs <k>] [--max-rounds <n>] [--trace] [--modules <dir>]... [--extension <id>]...";
 
     public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
+        if (args.Count > 0 && args[0] == "world")
+        {
+            return SimWorldCommand.Run(args.Skip(1), output, workingDirectory, domains);
+        }
+
         if (args.Count == 0 || args[0] != "combat")
         {
             return output.UsageError(Usage);

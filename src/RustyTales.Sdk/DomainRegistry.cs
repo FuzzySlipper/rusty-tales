@@ -69,6 +69,7 @@ public sealed class DomainRegistry
         ClockWorkItems = Enum.GetValues<ClockPhase>()
             .SelectMany(phase => registrations.SelectMany(registration => registration.ClockWorkItems.Where(work => work.Phase == phase)))
             .ToList();
+        Simulations = registrations.SelectMany(registration => registration.Simulations).ToList();
         ClockPassageObservers = registrations.SelectMany(registration => registration.ClockPassageObservers).ToList();
         ClockActivityChecks = registrations.SelectMany(registration => registration.ClockActivityChecks).ToList();
         ClockHoldChecks = registrations.SelectMany(registration => registration.ClockHoldChecks).ToList();
@@ -252,6 +253,9 @@ public sealed class DomainRegistry
     public IReadOnlyList<ClockWork> ClockWorkItems { get; }
 
     /// <summary>Domains that update derived state between discrete deadlines.</summary>
+    /// <summary>The simulations C# domains declare; modules declare theirs in <see cref="Scripts.ScriptSet"/>.</summary>
+    public IReadOnlyList<Simulations.Simulation> Simulations { get; }
+
     public IReadOnlyList<ClockPassageObserver> ClockPassageObservers { get; }
 
     /// <summary>Every domain active-time probe, in registration order.</summary>
@@ -374,6 +378,7 @@ public sealed class DomainRegistry
         }
 
         Unique(registrations, registration => registration.RendererKinds.Select(kind => $"{kind.Subject.ToString().ToLowerInvariant()} renderer {kind.Name}"), "renderer kind");
+        Unique(registrations, registration => registration.Simulations.Select(simulation => simulation.Id), "simulation");
         Unique(registrations, registration => registration.MovementSteps.Select(step => step.Name), "movement step");
         Unique(registrations, registration => registration.TargetProviders.Select(provider => provider.Id), "target provider");
         Unique(registrations, registration => registration.TargetProviders.SelectMany(provider => provider.Prefixes), "target place prefix");

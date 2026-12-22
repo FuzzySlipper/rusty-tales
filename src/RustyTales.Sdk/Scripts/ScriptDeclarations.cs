@@ -267,6 +267,7 @@ public static class ScriptDeclarations
         text.AppendLine("declare function project<R>(name: string, handler: ((state: State) => R) & ((state: State) => ValidScriptJson<R>)): void;");
         AppendExportFunctions(text, module, context);
         AppendBehaviors(text, registry, module, context);
+        AppendSimulations(text, module, context);
         text.AppendLine("/** Sets a state field when the handler returns. */");
         text.AppendLine("declare function set<K extends keyof State>(field: K, value: State[K]): void;");
         text.AppendLine("/** Calls the timer handler `name` once `ms` milliseconds of game time have passed (on the kernel clock, in a real-time area). Optional `tag` replaces any pending timer with the same tag; optional JSON-compatible `payload` is passed as argument 1 to the handler. */");
@@ -703,6 +704,74 @@ public static class ScriptDeclarations
         text.AppendLine("    readonly verb?: { readonly decide: (query: BehaviorVerbQuery, self: BehaviorSelfOf<K>) => CommandExtensionDecision; readonly run: (query: BehaviorVerbQuery, self: BehaviorSelfOf<K>) => string | void };");
         text.AppendLine("    readonly timers?: { readonly [timer: string]: (self: BehaviorSelfOf<K>, payload?: ScriptJsonValue) => void };");
         text.AppendLine("}): void;");
+    }
+
+    private static void AppendSimulations(StringBuilder text, ModuleManifest module, ScriptDeclarationContext context)
+    {
+        text.AppendLine("/** Simulations this module declares in scripts.simulations; implement each with simulation(name, { wake }). */");
+        text.AppendLine("interface OwnSimulations {");
+        foreach (ScriptSimulation simulation in module.Scripts?.SimulationsOrEmpty ?? [])
+        {
+            AppendSimulation(text, simulation.Name, simulation);
+        }
+
+        text.AppendLine("}");
+        text.AppendLine();
+        text.AppendLine("/** Simulations this module can start, message and read: its own by name, and those of its direct requires as \"<module>:<name>\". */");
+        text.AppendLine("interface Simulations extends OwnSimulations {");
+        foreach (ModuleManifest visible in context.VisibleModules.OrderBy(m => m.Id, StringComparer.Ordinal))
+        {
+            foreach (ScriptSimulation simulation in visible.Scripts?.SimulationsOrEmpty ?? [])
+            {
+                AppendSimulation(text, $"{visible.Id}:{simulation.Name}", simulation);
+            }
+        }
+
+        text.AppendLine("}");
+        text.AppendLine("type SimulationName = keyof Simulations;");
+        text.AppendLine("type GroupState = Simulations[SimulationName][\"state\"];");
+        text.AppendLine("type GroupMessageBody = Simulations[SimulationName][\"message\"];");
+        text.AppendLine("/** A message a group was sent, when it was due (`at`) and when it was sent, in calendar milliseconds. */");
+        text.AppendLine("interface GroupMessage<M> { readonly at: number; readonly sent: number; readonly message: M; }");
+        text.AppendLine("/** What became of a request an earlier wake made. */");
+        text.AppendLine("interface GroupReply { readonly request: string; readonly ok: boolean; readonly reason: string | null; }");
+        text.AppendLine("/** What a request asks for: an operation, or an exported action of a visible module. */");
+        text.AppendLine("type GroupRequest = Operation | { readonly action: string; readonly args?: ScriptJsonValue };");
+        text.AppendLine("/** A group being woken. Times are calendar milliseconds, as read(\"campaign.game_ms\") gives. */");
+        text.AppendLine("interface Group<S, M> {");
+        text.AppendLine("    readonly id: string;");
+        text.AppendLine("    readonly now: number;");
+        text.AppendLine("    /** When it should have woken: earlier than `now` only after it was set aside. */");
+        text.AppendLine("    readonly due: number;");
+        text.AppendLine("    /** The time its last wake planned, or null; a message may wake it sooner. */");
+        text.AppendLine("    readonly planned: number | null;");
+        text.AppendLine("    readonly state: S;");
+        text.AppendLine("    readonly messages: readonly GroupMessage<M>[];");
+        text.AppendLine("    readonly replies: readonly GroupReply[];");
+        text.AppendLine("    /** Rolls the group's own dice, which no other group's wakes disturb. */");
+        text.AppendLine("    roll(sides: number): number;");
+        text.AppendLine("    /** A whole number from min to max that depends only on the seed, the group and `purpose`, however often and in whatever order it is asked for. */");
+        text.AppendLine("    draw(purpose: string, min: number, max: number): number;");
+        text.AppendLine("    /** Asks for a change to the world once the wake is kept. Its reply, under `name`, wakes the group again at the same moment. */");
+        text.AppendLine("    request(name: string, wanted: GroupRequest): void;");
+        text.AppendLine("}");
+        text.AppendLine("/** Implements a simulation declared in scripts.simulations. `wake` returns the group's new state and when to wake it next (later than now; omitted, it sleeps until a message). It is kept whole or not at all. */");
+        text.AppendLine("declare function simulation<K extends keyof OwnSimulations>(name: K, implementation: { readonly wake: (group: Group<OwnSimulations[K][\"state\"], OwnSimulations[K][\"message\"]>) => { readonly state: OwnSimulations[K][\"state\"]; readonly next?: number | null } }): void;");
+        text.AppendLine("/** Sends a group a message, due at `at` (now, or a later calendar time). The one operation a wake may use without asking for a reply. */");
+        text.AppendLine("declare function send<K extends SimulationName>(message: { readonly simulation: K; readonly group: string; readonly at?: number; readonly message: Simulations[K][\"message\"] }): void;");
+        text.AppendLine("/** A group's whole state as of its last wake, or null when there is no such group. */");
+        text.AppendLine("declare function group_state<K extends SimulationName>(simulation: K, group: string): Simulations[K][\"state\"] | null;");
+        text.AppendLine("/** One field of a group's state, without converting the rest; null when there is no such group. */");
+        text.AppendLine("declare function group_value<K extends SimulationName, F extends keyof Simulations[K][\"state\"] & string>(simulation: K, group: string, field: F): Simulations[K][\"state\"][F] | null;");
+        text.AppendLine("/** The time now, when the group last woke, when it is planned to next, and whether it is running (not set aside); null when there is no such group. */");
+        text.AppendLine("declare function group_status(simulation: SimulationName, group: string): { readonly now: number; readonly settled: number; readonly next: number | null; readonly running: boolean } | null;");
+    }
+
+    private static void AppendSimulation(StringBuilder text, string name, ScriptSimulation simulation)
+    {
+        AppendDocComment(text, simulation.Description, "    ");
+        text.Append("    ").Append(Quote(name)).Append(": { readonly state: ").Append(simulation.State.ToTypeScript())
+            .Append("; readonly message: ").Append(simulation.Message?.ToTypeScript() ?? "never").AppendLine("; };");
     }
 
     private static bool IsOptionalRecord(ScriptSchemaType schema) =>

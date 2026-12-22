@@ -46,6 +46,8 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<ClockWork> ClockWorkItems => _clockWorkItems;
 
+    public IReadOnlyList<Simulations.Simulation> Simulations => _simulations;
+
     public IReadOnlyList<ClockPassageObserver> ClockPassageObservers => _clockPassageObservers;
 
     public IReadOnlyList<ClockActivityCheck> ClockActivityChecks => _clockActivityChecks;
@@ -129,6 +131,8 @@ public sealed class DomainRegistration
 
     private readonly List<ClockWork> _clockWorkItems = [];
 
+    private readonly List<Simulations.Simulation> _simulations = [];
+
     private readonly List<ClockPassageObserver> _clockPassageObservers = [];
 
     private readonly List<ClockActivityCheck> _clockActivityChecks = [];
@@ -208,6 +212,9 @@ public sealed class DomainRegistration
 
     /// <summary>Registers work that is due at an absolute simulation or calendar time.</summary>
     public void ClockWork(ClockWork work) => _clockWorkItems.Add(work);
+
+    /// <summary>A simulation whose groups the clock wakes when they are due; its ID starts with the domain's, <c>domain:name</c>.</summary>
+    public void Simulation(Simulations.Simulation simulation) => _simulations.Add(simulation);
 
     /// <summary>Registers state that follows the intervals between discrete deadlines.</summary>
     public void ClockPassage(ClockPassageObserver observer) => _clockPassageObservers.Add(observer);

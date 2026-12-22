@@ -9,6 +9,7 @@ using RustyTales.Kernel.Clock;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Simulations;
 
 namespace RustyTales.Core.Campaigns;
 
@@ -74,7 +75,11 @@ public readonly record struct ClockAdvanceResult(
     long ReachedSimulationMs,
     long ReachedCalendarMs,
     long RemainingMs,
-    string? StopReason);
+    string? StopReason)
+{
+    /// <summary>What is left in exact calendar milliseconds, whatever the deadline's basis.</summary>
+    public decimal RemainingGameMs { get; init; }
+}
 
 public sealed partial class CampaignRunner
 {
@@ -102,9 +107,16 @@ public sealed partial class CampaignRunner
     /// area mode, <see cref="Paused"/>, <see cref="SuperhotMode"/>, held inputs,
     /// registered domain <see cref="ClockActivityCheck"/> and <see cref="ClockHoldCheck"/> probes,
     /// campaign end / awaiting-input gates, and any host-level <paramref name="externalHold"/>
-    /// (such as a presentation-only modal overlay or open inventory).
+    /// (such as a presentation-only modal overlay or open inventory). A failed wake
+    /// (<see cref="TimeStopped"/>) holds it too.
     /// </summary>
     public ClockStatus GetClockStatus(bool externalHold = false)
+    {
+        ClockStatus status = StatusBesidesFailure(externalHold);
+        return status with { Holding = status.Holding || TimeStopped };
+    }
+
+    private ClockStatus StatusBesidesFailure(bool externalHold = false)
     {
         AreaClock clock = EvaluateClock(_state.Area);
         bool hasActivity = _inExplicitWait || HasHeldClockInput() || AnyDomainClockActivity();
@@ -221,7 +233,7 @@ public sealed partial class CampaignRunner
 
         CalendarConfig calendar = Calendar;
         long deltaGameMs = calendar.DaysToGameMs(days);
-        JumpInternal(deltaGameMs, reason, dice, facts, emitFact);
+        JumpTime(deltaGameMs, reason, dice, facts, emitFact);
     }
 
     /// <summary>
@@ -234,21 +246,30 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        JumpInternal(deltaGameMs, reason, dice, facts, emitFact);
+        Jump(deltaGameMs, new OwedJump(_state.Clock.PresentMs, _state.Time.GameMs, deltaGameMs, reason, emitFact), dice, facts);
     }
 
     internal bool SuppressRoamingClockJump { get; set; }
 
-    private void JumpInternal(long deltaGameMs, string reason, DiceRoller dice, List<PlayFact> facts, bool emitFact)
+    /// <summary>Passes what is left of a jump, which reports itself when it arrives.</summary>
+    private void Jump(decimal leftGameMs, OwedJump whole, DiceRoller dice, List<PlayFact> facts, Func<string?>? stopReason = null)
     {
+        ClockAdvanceResult result = Owing(AdvanceCalendar(leftGameMs, dice, facts, discretePassage: true, stopReason), Passing.Jump, whole);
+        if (result.StopReason == FailedWake)
+        {
+            return;
+        }
+
         CalendarConfig calendar = Calendar;
-        long fromMs = _state.Clock.PresentMs;
+        (long fromMs, long fromGameMs, long deltaGameMs, string reason, bool emitFact) = whole;
+
         // This jump's own time: one made on the way by a timer has already reported its share.
-        long reachedGameMs = deltaGameMs - AdvanceCalendarTime(deltaGameMs, dice, facts, discretePassage: true).RemainingMs;
+        long reachedGameMs = deltaGameMs - result.RemainingMs;
         long toMs = _state.Clock.PresentMs;
         decimal reachedDays = calendar.GameMsToDays(reachedGameMs);
 
-        CampaignContext context = new(this, dice, facts);
+        // What follows a jump rolls on the jump's own dice, so one that was stopped on the way rolls the same.
+        CampaignContext context = new(this, dice.Keyed(_state.Seed, $"tales.jump.{fromGameMs}.{deltaGameMs}.{reason}"), facts);
         ClockJump jump = new(fromMs, toMs, reachedGameMs, reachedDays, reason);
         foreach (ClockJumpHandler handler in _rules.Domains.ClockJumpHandlers)
         {
@@ -392,19 +413,24 @@ public sealed partial class CampaignRunner
     /// </summary>
     public List<PlayFact> Advance(int deltaMs, ITalesRandom random) => Advance(deltaMs, random, out _);
 
-    /// <summary>As <see cref="Advance(int, ITalesRandom)"/>, with how much of <paramref name="deltaMs"/> ran before a hold stopped it.</summary>
+    /// <summary>
+    /// As <see cref="Advance(int, ITalesRandom)"/>, with how much of <paramref name="deltaMs"/> ran before a hold stopped it.
+    /// All of it counts when a failed wake did, since the rest passes once the host has dealt with that.
+    /// </summary>
     public List<PlayFact> Advance(int deltaMs, ITalesRandom random, out long ranMs)
     {
         ranMs = 0;
         List<PlayFact> facts = [];
-        if (Paused)
+        if (Paused || TimeStopped)
         {
             return facts;
         }
 
         if (!ClockBlocked() && deltaMs > 0)
         {
-            ranMs = deltaMs - AdvanceClockBy(deltaMs, random, facts, () => ClockBlocked() ? "held" : null).RemainingMs;
+            // After a failed wake the rest is owed, not dropped, so all of it counts as run.
+            ClockAdvanceResult result = PassSteps(deltaMs * TimelineScale, random, facts);
+            ranMs = result.StopReason == FailedWake ? deltaMs : deltaMs - result.RemainingMs;
         }
 
         return facts;
@@ -413,7 +439,8 @@ public sealed partial class CampaignRunner
     /// <summary>True while turn-based pacing is explicitly advancing the clock to the next actor's turn.</summary>
     internal bool InPacingAdvance { get; set; }
 
-    private bool ClockBlocked() => IsClockHolding();
+    // A failed wake stops an advance by itself, and the clock step it happened in still finishes.
+    private bool ClockBlocked() => StatusBesidesFailure().Holding;
 
     /// <summary>
     /// Under Superhot active-time mode in a real-time area, advances the clock by one deterministic
@@ -431,6 +458,12 @@ public sealed partial class CampaignRunner
         AreaClock clock = EvaluateClock(_state.Area);
         if (!clock.IsRealTime || clock.SuperhotActionMs <= 0)
         {
+            return;
+        }
+
+        if (TimeStopped)
+        {
+            Owe(clock.SuperhotActionMs * TimelineScale, Passing.Steps);
             return;
         }
 
@@ -461,17 +494,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        bool prior = InPacingAdvance;
-        InPacingAdvance = true;
-        try
-        {
-            AdvanceClockBy(deltaMs, random, facts,
-                () => _state.Ended ? "ended" : IsAwaitingInput() ? "input" : null);
-        }
-        finally
-        {
-            InPacingAdvance = prior;
-        }
+        PassTurns(deltaMs * TimelineScale, random, facts);
     }
 
     /// <summary>
@@ -484,6 +507,7 @@ public sealed partial class CampaignRunner
     {
         Definition area = _state.Area;
         while (!_state.Ended
+            && !TimeStopped
             && !IsAwaitingInput()
             && !Paused
             && _state.Area == area
@@ -492,6 +516,11 @@ public sealed partial class CampaignRunner
         {
             long steps = Math.Max(1, (until - _state.Clock.PresentMs + _state.Clock.StepMs - 1) / _state.Clock.StepMs);
             facts.AddRange(Advance(_state.Clock.MillisecondsUntil(steps), random));
+        }
+
+        if (TimeStopped)
+        {
+            Owe(0, Passing.UntilFree);
         }
     }
 
@@ -663,10 +692,90 @@ public sealed partial class CampaignRunner
         }
 
         List<PlayFact> facts = [];
-        using ITalesRandomStream stream = random.CreateScoped(_state.Seed, $"tales.jump.{_state.Time.GameMs}.{deltaGameMs}");
-        DiceRoller dice = new(random, stream);
-        JumpTime(deltaGameMs, "wait", dice, facts, emitFact: true);
+        JumpTime(deltaGameMs, "wait", new DiceRoller(random, _state.Seed, "tales.clock.advance"), facts, emitFact: true);
         return facts;
+    }
+
+    /// <summary>
+    /// <c>simulation</c> and what follows a failed wake: <c>simulation retry</c>, <c>simulation set_aside</c> and
+    /// <c>simulation bring_back</c>. Like the clock's commands they aren't game commands and use none of their
+    /// dice. Null when <paramref name="command"/> is none of them.
+    /// </summary>
+    private List<PlayFact>? SimulationCommand(string command, ITalesRandom random)
+    {
+        string[] words = SplitWords(command);
+        if (words.Length == 0
+            || !words[0].Equals("simulation", StringComparison.OrdinalIgnoreCase)
+            || _state.Domains.Find(SimulationsSection.Instance) is not SimulationsState simulations)
+        {
+            return null;
+        }
+
+        List<PlayFact> facts = [];
+        switch (words.Length > 1 ? words[1].ToLowerInvariant() : "")
+        {
+            case "":
+                facts.Add(new TextFact(DescribeSimulations(simulations)));
+                return facts;
+            case "retry" when words.Length == 2:
+                if (simulations.Failure is null)
+                {
+                    return [new RefusedFact("no group's wake has failed.")];
+                }
+
+                Groups.Retry(simulations);
+                PassOwedTime(random, facts);
+                return facts;
+            case "set_aside" when words.Length == 2:
+                if (Groups.SetAside(simulations) is not GroupState aside)
+                {
+                    return [new RefusedFact("no group's wake has failed; only a group whose wake failed can be set aside.")];
+                }
+
+                facts.Add(new TextFact($"{aside.Simulation} \"{aside.Id}\" is set aside: it isn't woken, and what is sent to it waits. `simulation bring_back {aside.Simulation} {aside.Id}` wakes it again."));
+                PassOwedTime(random, facts);
+                return facts;
+            case "bring_back" when words.Length == 4:
+                if (TimeStopped)
+                {
+                    return [new RefusedFact(StoppedRefusal())];
+                }
+
+                if (Groups.BringBack(simulations, words[2], words[3]) is string refusal)
+                {
+                    return [new RefusedFact(refusal)];
+                }
+
+                PassOwedTime(random, facts);
+                return facts;
+            default:
+                return [new RefusedFact("Usage: simulation, simulation retry, simulation set_aside, or simulation bring_back <module:name> <group>.")];
+        }
+    }
+
+    private string DescribeSimulations(SimulationsState simulations)
+    {
+        List<string> lines = [];
+        if (simulations.Failure is not null)
+        {
+            lines.Add(char.ToUpperInvariant(StoppedRefusal()[0]) + StoppedRefusal()[1..]);
+        }
+
+        foreach ((string simulation, SortedDictionary<string, GroupState> groups) in simulations.Simulations)
+        {
+            string next = groups.Values.Where(group => !group.SetAside).Min(group => group.NextMs) is long at ? $", next due {Calendar.DateAt(at).Formatted}" : "";
+            string aside = string.Join(", ", groups.Values.Where(group => group.SetAside).Select(group => $"\"{group.Id}\""));
+            lines.Add($"{simulation}: {groups.Count} {(groups.Count == 1 ? "group" : "groups")}{next}{(aside.Length > 0 ? $"; set aside: {aside}" : "")}.");
+        }
+
+        return lines.Count == 0 ? "No simulation has a group running." : string.Join(" ", lines);
+    }
+
+    /// <summary>Why a command that would change the world is refused after a failed wake.</summary>
+    internal string StoppedRefusal()
+    {
+        GroupFailure failure = SimulationsDomain.FailureIn(_state.Domains)!;
+        return $"time stopped at {Calendar.DateAt(failure.AtMs).Formatted}, when {failure.Simulation} \"{failure.Group}\" failed: {failure.Cause}. Use `simulation retry` to run it again, or `simulation set_aside` to go on without it.";
     }
 
     /// <summary>A discrete jump duration in game milliseconds: <c>30m</c>, <c>8h</c>, <c>2d</c>. Null when it isn't one.</summary>
