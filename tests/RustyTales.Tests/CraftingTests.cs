@@ -140,6 +140,32 @@ public sealed class CraftingTests
         }
     }
 
+    /// <summary>
+    /// Using up the supply frees a cell where the beam would fit, and there it would leave no room for the post. Both go
+    /// where there was room before that, and neither to the smith.
+    /// </summary>
+    [Theory]
+    [InlineData("iron", 1)]
+    [InlineData("nails", 3)]
+    public void WhatIsMadeStaysTogetherWhenItsSuppliesLeaveTheSamePack(string supply, int count)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, spaces: 8, columns: 4);
+        Definition Item(string id) => set.Rules!.OfType(DefinitionTypes.Item).Single(item => item.Id == id);
+        Pack pack = runner.State.Inventory;
+        pack.Put(1, ItemCopy.Default(Item(supply)).WithCount(count));
+        foreach (int cell in new[] { 2, 3, 5 })
+        {
+            pack.Put(cell, Item("hammer"));
+        }
+
+        int smiths = Who(runner, Smith).Pack.Count;
+        Do(runner, $"frame {supply}");
+        Assert.Equal(("post", "beam"), (pack[0]?.Id, pack[6]?.Id));
+        Assert.Equal(count == 1 ? null : count - 1, pack.CopyAt(1)?.Count);
+        Assert.Equal(smiths, Who(runner, Smith).Pack.Count);
+    }
+
     /// <summary>The player's craft command is the same operation: it raises the same event and gives the same practice.</summary>
     [Fact]
     public void ThePlayersCraftCommandIsTheSameWork()
@@ -186,12 +212,17 @@ public sealed class CraftingTests
         return new CampaignRunner(set.Rules!, state!);
     }
 
-    private static (ModuleSet Set, CampaignRunner Runner) Start(TempModules scratch, int spaces = 24)
+    private static (ModuleSet Set, CampaignRunner Runner) Start(TempModules scratch, int spaces = 24, int columns = 1)
     {
         scratch.Module("cr-art", "assets");
         scratch.Module("cr-rules", "ruleset");
         scratch.Write("cr-rules/rules.json", """
             [
+              { "type": "item", "id": "beam", "name": "Beam", "kind": "gear", "cost": 1, "currency": "gold", "weight": 1, "size": [2, 1] },
+              { "type": "item", "id": "post", "name": "Post", "kind": "gear", "cost": 1, "currency": "gold", "weight": 1, "size": [1, 2] },
+              { "type": "item", "id": "nails", "name": "Nails", "kind": "gear", "cost": 1, "currency": "gold", "weight": 1, "stackable": true, "max_stack": 9 },
+              { "type": "recipe", "id": "iron_frame", "name": "Iron Frame", "inputs": [{ "item": "iron" }], "outputs": [{ "item": "beam" }, { "item": "post" }] },
+              { "type": "recipe", "id": "nails_frame", "name": "Nailed Frame", "inputs": [{ "item": "nails" }], "outputs": [{ "item": "beam" }, { "item": "post" }] },
               { "type": "attribute", "id": "smithing", "name": "Smithing", "min": 0, "max": 100, "default": 10 },
               { "type": "track", "id": "hp", "name": "Health", "min": "0", "max": "10" },
               { "type": "track", "id": "stamina", "name": "Stamina", "min": "0", "max": "10" },
@@ -242,6 +273,7 @@ public sealed class CraftingTests
               const plan = can_craft(job);
               say(`${plan.possible} ${plan.reason}`);
             });
+            command("frame", (words) => op({ op: "craft", character: smith, recipe: `cr-rules:${words[1]}_frame`, from: ["pack"], to: "pack" }));
             command("scrap", () => op({ op: "apply", creature: "cr-town.hero", do: { op: "take_item", item: "cr-rules:iron" } }));
             command("make", (words) => op({ op: "craft", character: smith, recipe: `cr-rules:${words[1]}` }));
             command("tire", (words) => op({ op: "apply", creature: words[1], do: { op: "damage", track: "cr-rules:hp", amount: "50" } }));
@@ -261,7 +293,7 @@ public sealed class CraftingTests
                 "type": "area", "id": "forge", "name": "Forge", "map": ["+--+--+--+--+", "|           |", "+--+--+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } },
                 "objects": [{ "id": "chest", "at": [3, 0], "name": "Chest", "container": { "spaces": 4 } }, { "id": "box", "at": [2, 0], "name": "Box", "container": { "spaces": 1 } }]
               },
-              { "type": "campaign", "id": "town", "name": "Town", "start": { "area": "forge", "entry": "start" }, "party": { "min": 1, "max": 3 }, "inventory": { "columns": 1, "spaces": {{spaces}} }, "starting_party": ["hero"] }
+              { "type": "campaign", "id": "town", "name": "Town", "start": { "area": "forge", "entry": "start" }, "party": { "min": 1, "max": 3 }, "inventory": { "columns": {{columns}}, "spaces": {{spaces}} }, "starting_party": ["hero"] }
             ]
             """);
         ModuleSet set = ModuleLoader.Load(path, [scratch.Root]);

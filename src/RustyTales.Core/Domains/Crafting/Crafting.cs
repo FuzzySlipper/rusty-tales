@@ -364,11 +364,21 @@ public sealed class Crafting(CampaignRunner runner)
         }
 
         bool spends = succeeded || !(recipe.Json.TryGetProperty("refund_on_failure", out JsonElement refund) && refund.GetBoolean());
+        List<Supply> used = spends ? [.. plan.Items.Where(need => !need.Tool).SelectMany(need => Choose(supplies, need.Item, need.Needed))] : [];
+        if (succeeded && destination is ItemDestination place)
+        {
+            // The room for it was found with the supplies still in place, so it goes in before they are used up.
+            foreach (ItemCopy copy in made)
+            {
+                place.TryAdd(copy, refused);
+            }
+        }
+
         if (spends)
         {
-            foreach (CraftItem need in plan.Items.Where(need => !need.Tool))
+            foreach (Supply supply in used)
             {
-                TakeFrom(supplies, need.Item, need.Needed);
+                UseUp(supply);
             }
 
             foreach (CraftTrack cost in plan.Tracks)
@@ -378,19 +388,16 @@ public sealed class Crafting(CampaignRunner runner)
         }
 
         List<(Definition Track, decimal Amount)> restored = succeeded ? Restore(crafter, recipe, dice) : [];
-        if (succeeded)
+        if (!succeeded)
+        {
+            made.Clear();
+        }
+        else if (destination is null)
         {
             foreach (ItemCopy copy in made)
             {
-                if (destination is not ItemDestination place || !place.TryAdd(copy, refused))
-                {
-                    PutInPack(crafter, copy);
-                }
+                PutInPack(crafter, copy);
             }
-        }
-        else
-        {
-            made.Clear();
         }
 
         SystemicDomain.MarkClockIndexDirty(State);
@@ -430,20 +437,36 @@ public sealed class Crafting(CampaignRunner runner)
 
     private static int CountIn(IEnumerable<ItemCopy> copies, Definition item) => copies.Where(copy => copy.Item == item).Sum(copy => copy.Count);
 
-    /// <summary>Uses up <paramref name="count"/> of <paramref name="item"/>, from the first place that has it on. Part of a stack leaves the rest where it was.</summary>
-    private static void TakeFrom(IReadOnlyList<ItemSource> supplies, Definition item, int count)
+    /// <summary>A copy to use up, or as many of its stack as <paramref name="Count"/>.</summary>
+    private readonly record struct Supply(ItemSource Source, ItemCopy Copy, int Count);
+
+    /// <summary>What to use up for <paramref name="count"/> of <paramref name="item"/>, from the first place that has it on.</summary>
+    private static List<Supply> Choose(IReadOnlyList<ItemSource> supplies, Definition item, int count)
     {
+        List<Supply> chosen = [];
         foreach (ItemSource source in supplies)
         {
-            while (count > 0 && source.First(item) is ItemCopy copy && source.Take(copy))
+            foreach (ItemCopy copy in source.Copies().Where(copy => copy.Item == item))
             {
-                if (copy.Count > count)
+                if (count <= 0)
                 {
-                    source.PutBack(copy.WithCount(copy.Count - count));
+                    return chosen;
                 }
 
+                chosen.Add(new Supply(source, copy, Math.Min(count, copy.Count)));
                 count -= copy.Count;
             }
+        }
+
+        return chosen;
+    }
+
+    /// <summary>Takes <paramref name="supply"/> away. The rest of a stack stays with whoever had it.</summary>
+    private static void UseUp(Supply supply)
+    {
+        if (supply.Source.Take(supply.Copy) && supply.Copy.Count > supply.Count)
+        {
+            supply.Source.PutBack(supply.Copy.WithCount(supply.Copy.Count - supply.Count));
         }
     }
 
