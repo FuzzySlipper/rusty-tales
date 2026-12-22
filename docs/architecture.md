@@ -569,8 +569,8 @@ kind (whose `Run` opens it), a gate with the verbs it allows while open
 (`buy`, `sell`, `identify`, `uncurse`, `repair`, `steal`; `serve`; `train`, `reclass`; `add`,
 `remove`, `swap`, `pool`, `divvy`; `board`), its commands, its fact, and a save section
 of the same name (`OpenEventSection`, version 1: `open`, the open event's
-ID, left out when closed; `ShopDomain` also records `restocked` day markers for
-`restock_days`). A gate's `Refusal` is a function of the context,
+ID, left out when closed; `ShopSection` adds the open shop's `session` and the
+`restocked` day markers for `restock_days`). A gate's `Refusal` is a function of the context,
 so the shop's names the open shop's verbs and the trainer's reads the
 ruleset's advancement; its `Leave` runs the event's `next` and the empty-party
 fallback. The behaviour is `Shop`, `Temple`, `Trainer` and `Tavern` over the
