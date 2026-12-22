@@ -3,6 +3,7 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Clock;
 using RustyTales.Kernel.Facts;
@@ -787,6 +788,8 @@ public static class StimulusEngine
     {
         KernelClock clock = runner.State.Clock;
         long? outerCatchUp = clock.CatchingUpAtMs;
+        TacticsState? tactics = TacticsDomain.Find(runner.State.Domains);
+        (long nowSet, long nowSetAt) = (tactics?.NowMs ?? 0, tactics?.NowSetAtMs ?? -1);
         try
         {
             CatchUp(runner, nowMs, dice, index, facts);
@@ -794,6 +797,13 @@ public static class StimulusEngine
         finally
         {
             clock.CatchingUpAtMs = outerCatchUp;
+
+            // A pulse that touched a body left the tactics clock at the time it was due. What happens next is at the present.
+            if (TacticsDomain.Find(runner.State.Domains) is TacticsState after)
+            {
+                after.NowMs = nowSet;
+                after.NowSetAtMs = nowSetAt;
+            }
         }
     }
 

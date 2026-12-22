@@ -345,7 +345,9 @@ public static class CharacterImport
         bool sameRace = race is null || (sourceRace is not null && rules.Find(DefinitionTypes.Race, sourceRace, out _) == race);
         bool aged = source.ContainsKey("age");
         MapLifepath(source, rules, log);
-        (bool trimmed, List<string> lostBoosts) = MapLevels(source, rules, race, effectivePolicy, log);
+        ModuleStamp? sourceRuleset = knownRuleset ?? sourceStamps.FirstOrDefault(stamp => stamp.Id == targetRuleset.Id);
+        bool sameRuleset = sourceRuleset?.Version == targetRuleset.Version;
+        (bool trimmed, List<string> lostBoosts) = MapLevels(source, rules, race, sameRuleset, effectivePolicy, log);
 
         using JsonDocument mapped = JsonDocument.Parse(source.ToJsonString());
         Character? character = CharacterFile.ReadForImport(mapped.RootElement, rules, targetStamps, (path, message) => log.Add($"{path}: {message}"));
@@ -356,8 +358,7 @@ public static class CharacterImport
         }
 
         // A race's limits are for making a character: play may have taken one past them since.
-        ModuleStamp? sourceRuleset = knownRuleset ?? sourceStamps.FirstOrDefault(stamp => stamp.Id == targetRuleset.Id);
-        bool asMade = trimmed || !sameRace || sourceRuleset?.Version != targetRuleset.Version;
+        bool asMade = trimmed || !sameRace || !sameRuleset;
         FitAttributes(rules, character, asMade, log);
         CharacterMutations.ReverseBoosts(rules, character, lostBoosts);
         FitTerms(character, aged);
@@ -532,10 +533,11 @@ public static class CharacterImport
 
     /// <summary>
     /// Gives every level a class the target allows the race, and takes away the levels past
-    /// the campaign's policy or a class's last. Returns whether the policy took any, and the
-    /// boosts of every level taken, first to last.
+    /// the campaign's policy or a class's last. A promotion can turn more levels into a class
+    /// than it has, so under the same ruleset only a level given another class here is held to
+    /// the class's last. Returns whether any were taken, and their boosts, first to last.
     /// </summary>
-    private static (bool Trimmed, List<string> LostBoosts) MapLevels(JsonObject source, RuleSet rules, Definition? race, CharacterImportPolicy policy, List<string> log)
+    private static (bool Trimmed, List<string> LostBoosts) MapLevels(JsonObject source, RuleSet rules, Definition? race, bool sameRuleset, CharacterImportPolicy policy, List<string> log)
     {
         List<Definition> classes = rules.OfType(DefinitionTypes.Class).ToList();
         List<Definition> allowed = classes;
@@ -570,7 +572,8 @@ public static class CharacterImport
             {
                 string? named = TextOf(level, "class");
                 Definition? characterClass = named is null ? null : rules.Find(DefinitionTypes.Class, named, out _);
-                if (characterClass is null || !allowed.Contains(characterClass))
+                bool replaced = characterClass is null || !allowed.Contains(characterClass);
+                if (characterClass is null || replaced)
                 {
                     log.Add(characterClass is null
                         ? $"Class '{named ?? "(none)"}' not found in target ruleset; mapped to '{fallback.Name}'."
@@ -580,7 +583,7 @@ public static class CharacterImport
                 }
 
                 int count = taken.GetValueOrDefault(characterClass) + 1;
-                if (CharacterRules.ClassMaxLevel(rules, characterClass) is int cap && count > cap)
+                if ((replaced || !sameRuleset) && CharacterRules.ClassMaxLevel(rules, characterClass) is int cap && count > cap)
                 {
                     lostBoosts.AddRange(BoostsOf(level));
                     log.Add($"Trimmed excess level in '{characterClass.Name}' (target ruleset caps '{characterClass.Name}' at level {cap}).");
@@ -593,16 +596,15 @@ public static class CharacterImport
             kept.Add(level);
         }
 
-        bool trimmed = levels.Count > max;
-        if (trimmed)
+        if (levels.Count > max)
         {
             log.Add(policy.AllowHigherLevel
-                ? $"Scaled character from level {levels.Count} down to level {max} (campaign max import level)."
+                ? $"Scaled character from level {levels.Count} down to level {kept.Count} (campaign max import level)."
                 : $"Scaled character from level {levels.Count} down to level 1 (campaign starts imported characters at level 1).");
         }
 
         source["levels"] = new JsonArray([.. kept.Select(level => level.DeepClone())]);
-        return (trimmed, lostBoosts);
+        return (kept.Count < levels.Count, lostBoosts);
     }
 
     private static IEnumerable<string> BoostsOf(JsonObject level)

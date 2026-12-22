@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -96,6 +98,42 @@ public sealed class PlayedCharacterTests
         CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "game.json", set, problems);
         Assert.Empty(problems);
         Assert.Equal(2, loaded!.Party[0].ClassLevels()[Find(set, DefinitionTypes.Class, "captain")]);
+    }
+
+    [Fact]
+    public void APromotionIntoAClassWithFewerLevelsImports()
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch);
+        Character ada = runner.State.Party[0];
+        Definition captain = Find(set, DefinitionTypes.Class, "captain");
+        ada.Levels.Add(new LevelTaken(Find(set, DefinitionTypes.Class, "fighter"), 5, []));
+        ada.Tracks["hp"].Max = 15;
+        Assert.Contains(runner.Execute("promote 1 captain", DeterministicRandom.Shared), fact => fact is ClassPromotedFact);
+        JsonObject saved = JsonNode.Parse(CharacterFile.ToJson(ada))!.AsObject();
+
+        CharacterImportResult same = Import(saved);
+        Assert.Equal(2, same.Character!.ClassLevels()[captain]);
+        Assert.Equal([10, 5], same.Character.Levels.Select(level => level.Gain));
+        Assert.Equal(15, same.Character.Tracks["hp"].Max);
+        Assert.DoesNotContain(same.Log, line => line.Contains("level", StringComparison.OrdinalIgnoreCase));
+
+        // Another version of the ruleset holds the character to the class's levels, and what they gave goes with them.
+        JsonObject stamp = saved["modules"]!.AsArray().Select(node => node!.AsObject()).Single(node => (string?)node["id"] == captain.Module);
+        stamp["version"] = "0.1.1";
+        CharacterImportResult other = Import(saved);
+        Assert.Equal(1, other.Character!.ClassLevels()[captain]);
+        Assert.Equal(10, other.Character.Tracks["hp"].Max);
+        Assert.Contains("Trimmed excess level in 'Captain' (target ruleset caps 'Captain' at level 1).", other.Log);
+        Assert.Contains("Changed the maximum Hit points from 15 to 10, for level 1.", other.Log);
+
+        CharacterImportResult Import(JsonObject character)
+        {
+            using JsonDocument document = JsonDocument.Parse(character.ToJsonString());
+            CharacterImportResult result = CharacterImport.Import(document.RootElement, "ada.json", set, policy: new CharacterImportPolicy(AllowHigherLevel: true));
+            Assert.Empty(result.Problems);
+            return result;
+        }
     }
 
     [Fact]
