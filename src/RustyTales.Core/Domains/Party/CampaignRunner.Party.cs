@@ -14,6 +14,11 @@ public sealed partial class CampaignRunner
     /// <summary>Party tags, checks, skill practice, status and the wipe fallback.</summary>
     internal PartyStatus PartyStatus => _partyStatus ??= new(this);
 
+    private Parties? _parties;
+
+    /// <summary>Every party of the campaign: its members, its place and its stash.</summary>
+    internal Parties Parties => _parties ??= new(this);
+
     private PartyMembers? _partyMembers;
     private Advancement? _advancement;
 

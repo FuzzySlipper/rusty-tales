@@ -21,7 +21,8 @@ The rule only has to hold once. From then on:
 - It is down, whatever its tracks say, in every kind of fight and outside one.
 - Saves keep it (`"dead": true` in the character).
 
-A campaign that respawns a defeated party (the `party.defeat` hook) brings its dead back with it.
+A campaign that respawns a defeated party (the `party.defeat` hook) brings its dead back with it, as long as what they recover
+lets them stand ([any-group-is-a-party.md](any-group-is-a-party.md#what-defeat-costs)).
 
 ## New operations
 

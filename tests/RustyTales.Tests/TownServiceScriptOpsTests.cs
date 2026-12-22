@@ -302,8 +302,7 @@ public sealed class TownServiceScriptOpsTests
 
         // 3) recover_stranded at current cell:
         Character strandedBorin = runner.State.Roster[0];
-        runner.State.Roster.RemoveAt(0);
-        runner.State.Stranded.Add(strandedBorin);
+        runner.State.Characters.Wait(strandedBorin, Waiting.Rescue);
         runner.State.Characters.AllCharacters.Place(strandedBorin, new CharacterPosition(runner.State.Area, runner.State.X, runner.State.Y));
         Assert.DoesNotContain(runner.Execute("recover-first", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
         Assert.Equal([adaId, borinId], runner.State.Party.Select(c => c.Id).ToArray());

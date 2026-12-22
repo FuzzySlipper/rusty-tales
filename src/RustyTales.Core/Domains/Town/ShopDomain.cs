@@ -173,7 +173,7 @@ public sealed class ShopDomain : ITalesDomain
             new("speaker_id", ExprType.Text, "Active speaker ID, or \"\"."),
             new("speaker_name", ExprType.Text, "Active speaker name, or \"\"."),
             new("speaker_faction", ExprType.Text, "Active speaker faction, or \"\"."),
-            new("roaming_party_id", ExprType.Text, "Active roaming party ID, or \"\"."),
+            new("speaker_party", ExprType.Text, "ID of the party the speaker is in, or \"\"."),
             new("attitude", ExprType.Number, "Active speaker's dialogue attitude."),
             ScriptField.ScalarMap("data", "Transient per-interaction scalar data map."),
         ]);
@@ -424,7 +424,7 @@ public sealed class ShopDomain : ITalesDomain
         }
 
         ShopSession? session = campaign.Runner.Shop.CurrentSession;
-        (string speakerId, string speakerName, string speakerFaction, string roamingPartyId, int attitude) = campaign.Runner.Shop.ActiveSpeakerContext();
+        (string speakerId, string speakerName, string speakerFaction, string partyId, int attitude) = campaign.Runner.Shop.ActiveSpeakerContext();
         return ScriptArg.Record(
             ("shop", ScriptArg.Of(openShop.QualifiedId)),
             ("greeting", session?.Greeting is string g ? ScriptArg.Of(g) : ScriptArg.Null),
@@ -435,7 +435,7 @@ public sealed class ShopDomain : ITalesDomain
             ("speaker_id", ScriptArg.Of(speakerId)),
             ("speaker_name", ScriptArg.Of(speakerName)),
             ("speaker_faction", ScriptArg.Of(speakerFaction)),
-            ("roaming_party_id", ScriptArg.Of(roamingPartyId)),
+            ("speaker_party", ScriptArg.Of(partyId)),
             ("attitude", ScriptArg.Of(attitude)),
             ("data", ScriptArg.Map(session?.Data ?? new Dictionary<string, Value>(StringComparer.Ordinal))));
     }

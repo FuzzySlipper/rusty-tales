@@ -280,7 +280,7 @@ public sealed partial class TacticsSection
             writer.WriteEndObject();
         }
 
-        if (body.Members.Count == 0 || body.IsPerson)
+        if (body.Members.Count == 0 || (body.IsPerson && body.Members.Count == 1 && body.Members.ContainsKey(body.Id)))
         {
             return;
         }

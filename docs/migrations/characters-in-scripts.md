@@ -116,7 +116,6 @@ A behavior can belong to a character. List `"character"` in its `owners` and pas
 `behaviors`. Its `start(self)` runs once, `self.owner.character` is the ID, and timers work as for objects. A behavior
 that lists both kinds of owner must check `self.owner.kind`.
 
-## Not changed yet
+## Releases
 
-`roaming_parties()` stays until roaming parties are made of characters too. Old saves
-load, but a packed module that calls `party()` or `slice("party")` needs the changes above and a new release.
+A packed module that calls `party()` or `slice("party")` needs the changes above and a new release.

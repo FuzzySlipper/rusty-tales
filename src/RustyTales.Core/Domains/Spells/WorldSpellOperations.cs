@@ -1008,6 +1008,24 @@ internal static class WorldSpellOperations
             return true;
         }
 
+        if (fromSpec.StartsWith("party:", StringComparison.OrdinalIgnoreCase))
+        {
+            string id = fromSpec["party:".Length..].Trim();
+            if (runner.Parties.Find(id) is not CharacterParty party || runner.Parties.StashOf(id) is not Pack stash)
+            {
+                facts.Add(new RefusedFact($"no party has the ID '{id}'."));
+                return false;
+            }
+
+            source = new TransferSource(
+                "party", id, party.Name,
+                () => stash.Copies.FirstOrDefault(Matches),
+                copy => RemoveCopyFromPack(stash, copy),
+                copy => stash.Add(copy),
+                runner.Parties.IsPlayers(party) || party.Leader is not Character leader ? "party" : runner.AreaObjects.GoodsOwner(leader));
+            return true;
+        }
+
         facts.Add(new RefusedFact(targeted ? "there is no creature targeted to transfer an item from." : $"unknown transfer source '{fromSpec}'."));
         return false;
     }
@@ -1104,7 +1122,7 @@ internal static class WorldSpellOperations
         out TransferDestination dest)
     {
         dest = default;
-        if (string.Equals(toSpec, "pack", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(toSpec, "pack", StringComparison.OrdinalIgnoreCase) || string.Equals(toSpec, $"party:{runner.State.Characters.Id}", StringComparison.OrdinalIgnoreCase))
         {
             dest = new TransferDestination(
                 "pack",
@@ -1181,6 +1199,25 @@ internal static class WorldSpellOperations
                 "vault",
                 (_, _) => true,
                 (item, _) => { vault.Stored.Add(item); return true; });
+            return true;
+        }
+
+        if (toSpec.StartsWith("party:", StringComparison.OrdinalIgnoreCase) && toSpec["party:".Length..].Trim() is string partyId && partyId != runner.State.Characters.Id)
+        {
+            if (runner.Parties.Find(partyId) is not CharacterParty party)
+            {
+                facts.Add(new RefusedFact($"no party has the ID '{partyId}'."));
+                return false;
+            }
+
+            dest = new TransferDestination(
+                party.Name,
+                (_, _) => true,
+                (item, _) =>
+                {
+                    party.Stash.AddRect(item, runner.Packs.Columns, runner.Packs.Spaces);
+                    return true;
+                });
             return true;
         }
 

@@ -110,7 +110,7 @@ internal sealed class ShopSession
 
     public string SpeakerFaction { get; set; } = "";
 
-    public string RoamingPartyId { get; set; } = "";
+    public string SpeakerPartyId { get; set; } = "";
 
     public Dictionary<string, Value> Data { get; } = new(StringComparer.Ordinal);
 }
@@ -181,7 +181,7 @@ public sealed partial class Shop
             session.CharacterId = ask.ActiveCharacterId;
             session.SpeakerName = ask.ActiveSpeakerName ?? "";
             session.SpeakerFaction = ask.ActiveSpeakerFaction ?? "";
-            session.RoamingPartyId = ask.ActiveRoamingPartyId ?? "";
+            session.SpeakerPartyId = ask.ActivePartyId ?? "";
         }
 
         Opened.Session = session;
@@ -202,20 +202,20 @@ public sealed partial class Shop
         return fallback;
     }
 
-    internal (string SpeakerId, string SpeakerName, string SpeakerFaction, string RoamingPartyId, int Attitude) ActiveSpeakerContext()
+    internal (string SpeakerId, string SpeakerName, string SpeakerFaction, string SpeakerPartyId, int Attitude) ActiveSpeakerContext()
     {
         ShopSession? session = CurrentSession;
         string speakerId = session?.SpeakerId ?? "";
         string speakerName = session?.SpeakerName ?? "";
         string speakerFaction = session?.SpeakerFaction ?? "";
-        string roamingPartyId = session?.RoamingPartyId ?? "";
+        string partyId = session?.SpeakerPartyId ?? "";
         int attitude = !string.IsNullOrWhiteSpace(speakerId) ? runner.Asking.SpeakerAttitude(speakerId) : 0;
-        return (speakerId, speakerName, speakerFaction, roamingPartyId, attitude);
+        return (speakerId, speakerName, speakerFaction, partyId, attitude);
     }
 
     private void PopulateDynamicStock(Definition shop, ShopSession session, DiceRoller? dice, List<PlayFact> facts)
     {
-        (string speakerId, string speakerName, string speakerFaction, string roamingPartyId, int attitude) = ActiveSpeakerContext();
+        (string speakerId, string speakerName, string speakerFaction, string partyId, int attitude) = ActiveSpeakerContext();
         CalendarDate cal = runner.CurrentDate;
         List<string> partyIds = State.Party.Select(member => member.Id).ToList();
         List<string> partyNames = State.Party.Select(member => member.Name).ToList();
@@ -225,7 +225,7 @@ public sealed partial class Shop
             speakerId,
             speakerName,
             speakerFaction,
-            roamingPartyId,
+            partyId,
             attitude,
             State.Area.QualifiedId,
             State.X,
@@ -671,7 +671,7 @@ public sealed partial class Shop
         out ShopTransactionDecision? decision)
     {
         decision = null;
-        (string speakerId, _, string speakerFaction, string roamingPartyId, int attitude) = ActiveSpeakerContext();
+        (string speakerId, _, string speakerFaction, string partyId, int attitude) = ActiveSpeakerContext();
 
         ShopTransactionQuery query = new(
             shop.QualifiedId,
@@ -691,7 +691,7 @@ public sealed partial class Shop
             remaining ?? -1m,
             speakerId,
             speakerFaction,
-            roamingPartyId,
+            partyId,
             attitude,
             EffectiveMerchantCash(shop, session),
             session.Markup ?? 1m,

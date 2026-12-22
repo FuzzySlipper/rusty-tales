@@ -2015,19 +2015,16 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "start": { "area": "dock", "entry": "start" },
                 "inventory": { "shared": false, "spaces": 12 },
                 "party": { "min": 0, "max": 2 },
-                "starting_party": ["hero"],
-                "roaming_parties": [
-                  {
-                    "id": "raiders",
-                    "name": "Raiders",
-                    "sprite": "nm-art:npc_fig",
-                    "faction": "guild",
-                    "attitude": 3,
-                    "hostile": false,
-                    "event": "talk_noop",
-                    "route": [ { "area": "dock", "at": [1, 3], "wait": 99 } ]
-                  }
-                ]
+                "starting_party": ["hero"]
+              },
+              { "type": "character", "id": "raider", "name": "Raider", "vitals": { "tracks": { "hp": "4" } }, "look": { "sprite": "nm-art:npc_fig" }, "faction": { "id": "guild" } },
+              {
+                "type": "party",
+                "id": "raiders",
+                "name": "Raiders",
+                "members": [ { "character": "raider", "count": 2 } ],
+                "talk": "talk_noop",
+                "position": { "area": "dock", "at": [1, 3] }
               }
             ]
             """);
@@ -2044,7 +2041,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                 op({ op: "move_character", character: "nm-camp.dock.ferryman", at: [5, 0] });
             });
             command("row-raider", () => {
-                op({ op: "move_character", character: "raiders", at: [1, 2] });
+                op({ op: "move_character", character: "nm-camp.raiders", at: [1, 2] });
             });
             command("tp-on-guard", () => {
                 set("teleport_on_guard", true);
@@ -2124,14 +2121,14 @@ public sealed class SharedWorldSimulationFollowUpTests
         Assert.Equal(3, runner.State.Party[0].Pack.Count);
         Assert.Null(runner.State.PendingCombat);
 
-        // 2. Multi-step directional move_actor (ferryman (5,3) -> (5,1), 2 cells) + blocked move into wall + zero-displacement explicit at + roaming party decline (R12016-3):
+        // 2. Multi-step directional move_actor (ferryman (5,3) -> (5,1), 2 cells) + blocked move into wall + zero-displacement explicit at + a party that moves as one (R12016-3):
         runner.Execute("clear-log", DeterministicRandom.Shared);
         runner.Execute("row-north2", DeterministicRandom.Shared);
         string afterTwo = Diag(runner);
         Assert.Contains("n=1|ferry=5,1", afterTwo, StringComparison.Ordinal);
         Assert.Contains("character:nm-camp.dock.ferryman|character|nm-camp:dock|5,3->5,1|live=5,1|d=2|s=0|c=5,2;5,1|i=false", afterTwo, StringComparison.Ordinal);
 
-        // Move one more north to (5,0), then blocked north into wall, zero-displacement explicit at, and roaming party move_actor MUST emit ZERO events:
+        // Move one more north to (5,0), then blocked north into wall, and zero-displacement explicit at MUST emit ZERO events; a party moves like anyone:
         runner.Execute("clear-log", DeterministicRandom.Shared);
         runner.Execute("row-north", DeterministicRandom.Shared);
         Assert.Contains("n=1|ferry=5,0", Diag(runner), StringComparison.Ordinal);
@@ -2139,9 +2136,10 @@ public sealed class SharedWorldSimulationFollowUpTests
         runner.Execute("clear-log", DeterministicRandom.Shared);
         runner.Execute("row-north", DeterministicRandom.Shared); // blocked at top wall!
         runner.Execute("row-same", DeterministicRandom.Shared);  // zero-displacement at [5,0]!
-        List<PlayFact> raiderRefused = runner.Execute("row-raider", DeterministicRandom.Shared); // A roaming party isn't a character.
         Assert.Contains("n=0|ferry=5,0", Diag(runner), StringComparison.Ordinal);
-        Assert.Contains(raiderRefused, f => f.Describe().Contains("no character has the ID 'raiders'", StringComparison.Ordinal));
+        runner.Execute("row-raider", DeterministicRandom.Shared);
+        Assert.Contains("n=1|ferry=5,0", Diag(runner), StringComparison.Ordinal);
+        Assert.Contains("party:nm-camp.raiders|", Diag(runner), StringComparison.Ordinal);
 
         // 3. Autonomous patrol move via `tick 1`: guard moves (2,2)->(2,1), guard2 moves (4,2)->(4,1), emits once each, zero party costs!
         runner.Execute("clear-log", DeterministicRandom.Shared);

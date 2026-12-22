@@ -54,6 +54,7 @@ internal static class BoardOperations
                 fields.GetProperty("character").GetString()!,
                 fields.OptionalText("state"),
                 fields.OptionalText("sprite"),
+                fields.OptionalBoolean("passable"),
                 fields.OptionalInt32("acts_every_turns"),
                 campaign.FactSink),
             "set_service" => Services.Set(campaign.Runner, fields, campaign.FactSink),

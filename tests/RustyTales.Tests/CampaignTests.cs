@@ -772,7 +772,7 @@ public sealed class CampaignTests
         edited["commands"] = -1;
         edited["sections"]!["choice"]!["state"]!["menu"] = 5;
         edited["sections"]!["events"]!["state"]!["fired"] = new System.Text.Json.Nodes.JsonArray(3);
-        edited["sections"]!["party"]!["state"]!["members"] = new System.Text.Json.Nodes.JsonArray();
+        edited["sections"]!["party"]!["state"]!["parties"]![0]!["members"] = new System.Text.Json.Nodes.JsonArray();
         File.WriteAllText(Path.Combine(scratch.Root, "bad.json"), edited.ToJsonString());
 
         File.WriteAllText(Path.Combine(scratch.Root, "empty.script"), "");

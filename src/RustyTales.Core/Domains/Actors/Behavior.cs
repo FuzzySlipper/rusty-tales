@@ -21,6 +21,9 @@ public sealed class CharacterBehavior
     /// <summary>The sprite it has been given in place of its own, or null.</summary>
     public string? Sprite { get; set; }
 
+    /// <summary>Whether it has been told to let others walk through where it stands, or null while its definition says.</summary>
+    public bool? Passable { get; set; }
+
     /// <summary>It takes one turn in this many.</summary>
     public int ActsEveryTurns { get; set; } = 1;
 
@@ -35,7 +38,7 @@ public sealed class CharacterBehavior
 
     /// <summary>
     /// The part of its schedule its position belongs to, <see cref="NoSlot"/> when none was running, or null while it
-    /// has only ever stood where its schedule says.
+    /// has only ever stood where its schedule says. <see cref="Away"/> when it fell while its schedule had it on no map.
     /// </summary>
     public int? Slot { get; set; }
 
@@ -47,6 +50,9 @@ public sealed class CharacterBehavior
 
     /// <summary>The <see cref="Slot"/> of a time its schedule says nothing about.</summary>
     public const int NoSlot = -1;
+
+    /// <summary>The <see cref="Slot"/> of someone last known to be on no map, whose position is only where they were before.</summary>
+    public const int Away = -2;
 }
 
 /// <summary>How a character goes about by itself: its <c>behavior</c> block and <see cref="CharacterBehavior"/>.</summary>
@@ -88,6 +94,7 @@ public sealed class BehaviorCapability : CharacterCapability<CharacterBehavior>
             new("chase_range", new IntegerKind(), false, "How near the party must be for it to give chase, in cells; without it, any distance."),
             new("chase_sight", new BooleanKind(), false, "true: it chases only while it can see the party."),
             new("on_contact", new BooleanKind(), false, "true: it starts talking by itself when it ends a step beside the party or the party bumps into it."),
+            new("passable", new BooleanKind(), false, "true: others walk through the cell it stands in, like someone who has stepped aside, and can still talk to it (default false). set_behavior changes it."),
             new("acts_every_turns", new IntegerKind(), false, "It takes one turn in this many (default 1)."),
             new("initial_state", new TextKind(), false, "The name of what it is doing at the start (default \"default\"). character.turn and expressions read it, and set_behavior changes it."),
             new("state_sprites", new MapKind(new TextKind(), new ReferenceKind("asset", "figure")), false, "The figure it is drawn with in each state, by the state's name, instead of look.sprite."),
@@ -200,6 +207,11 @@ public sealed class BehaviorCapability : CharacterCapability<CharacterBehavior>
             writer.WriteString("sprite", state.Sprite);
         }
 
+        if (state.Passable is bool passable)
+        {
+            writer.WriteBoolean("passable", passable);
+        }
+
         if (state.ActsEveryTurns != 1)
         {
             writer.WriteNumber("acts_every_turns", state.ActsEveryTurns);
@@ -245,6 +257,7 @@ public sealed class BehaviorCapability : CharacterCapability<CharacterBehavior>
     [
         new("state", new TextKind(), false, ""),
         new("sprite", new TextKind(), false, ""),
+        new("passable", new BooleanKind(), false, ""),
         new("acts_every_turns", new IntegerKind(), false, ""),
         new("turns_until_act", new IntegerKind(), false, ""),
         new("waypoint", new IntegerKind(), false, ""),
@@ -265,6 +278,7 @@ public sealed class BehaviorCapability : CharacterCapability<CharacterBehavior>
 
         state.State = json.TryGetProperty("state", out JsonElement name) ? name.GetString()! : DefaultState;
         state.Sprite = json.TryGetProperty("sprite", out JsonElement sprite) ? sprite.GetString() : null;
+        state.Passable = json.OptionalBoolean("passable");
         state.ActsEveryTurns = Math.Max(1, Whole("acts_every_turns") ?? 1);
         state.TurnsUntilAct = Whole("turns_until_act");
         state.Waypoint = Math.Max(0, Whole("waypoint") ?? 0);
@@ -325,6 +339,7 @@ public sealed class BehaviorCapability : CharacterCapability<CharacterBehavior>
         {
             State = state.State,
             Sprite = state.Sprite,
+            Passable = state.Passable,
             ActsEveryTurns = state.ActsEveryTurns,
             TurnsUntilAct = state.TurnsUntilAct,
             Waypoint = state.Waypoint,

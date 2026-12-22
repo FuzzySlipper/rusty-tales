@@ -264,7 +264,7 @@ public sealed class CharacterHandleTests
         Assert.Contains("vitals", Failure(runner, "capability"), StringComparison.Ordinal);
         Assert.Equal(["Sentry,Sentry"], Said(runner, "area"));
         Assert.Contains("nowhere", Failure(runner, "no-area"), StringComparison.Ordinal);
-        Assert.Contains("the player's party", Failure(runner, "no-party"), StringComparison.Ordinal);
+        Assert.Contains("no party has that ID", Failure(runner, "no-party"), StringComparison.Ordinal);
     }
 
     // As in tales-rifles: an order for one of two soldiers with the same name.
@@ -432,7 +432,7 @@ public sealed class CharacterHandleTests
     }
 
     private static readonly string[] CharacterHandlesNames =
-        ["character(", "character_exists(", "characters(", "party(", "character_id(", "set_character_data<", "remove_character_data("];
+        ["character(", "character_exists(", "characters(", "party(", "party_exists(", "parties(", "party_id(", "character_id(", "set_character_data<", "remove_character_data("];
 
     private static List<PlayFact> Run(CampaignRunner runner, string line) => runner.Execute(line, DeterministicRandom.Shared);
 

@@ -661,20 +661,15 @@ public sealed class ShopDynamicCommerceTests
                 "type": "campaign", "id": "main", "name": "SP",
                 "start": { "area": "town", "entry": "start" },
                 "inventory": { "shared": false, "spaces": 12 },
-                "party": { "min": 1, "max": 4 }, "starting_party": ["aria"],
-                "roaming_parties": [
-                  {
-                    "id": "guild_broker",
-                    "name": "Guild Broker",
-                    "sprite": "sp-art:broker_fig",
-                    "faction": "merchants",
-                    "attitude": 3,
-                    "hostile": false,
-                    "event": "broker_talk",
-                    "route": [ { "area": "town", "at": [1, 0], "wait": 99 } ]
-                  }
-                ]
-              }
+                "party": { "min": 1, "max": 4 }, "starting_party": ["aria"]
+              },
+              {
+                "type": "character", "id": "broker", "vitals": { "tracks": { "hp": "4" } }, "name": "Guild Broker",
+                "look": { "sprite": "sp-art:broker_fig" },
+                "faction": { "id": "merchants" },
+                "services": { "talk": "broker_talk" }
+              },
+              { "type": "party", "id": "guild_broker", "name": "Guild Broker", "members": [ { "character": "broker" } ], "position": { "area": "town", "at": [1, 0] } }
             ]
             """);
         Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
@@ -700,12 +695,14 @@ public sealed class ShopDynamicCommerceTests
         CampaignRunner runner = new(rules, state);
         runner.Begin(DeterministicRandom.Shared);
 
-        // Talk to Guild Broker -> broker_talk opens -> ask trade -> opens bazaar bound to guild_broker / merchants / attitude 3!
+        state.Ask.Speakers["sp-camp.broker"] = new() { Attitude = 3 };
+
+        // Talk to Guild Broker -> broker_talk opens -> ask trade -> opens bazaar bound to the broker / merchants / attitude 3!
         runner.Execute("talk guild", DeterministicRandom.Shared);
         runner.Execute("ask trade", DeterministicRandom.Shared);
-        Assert.StartsWith("StockFor:guild_broker:merchants", runner.Shop.Snapshot()!.Text);
+        Assert.StartsWith("StockFor:sp-camp.broker:merchants", runner.Shop.Snapshot()!.Text);
         string bound = string.Join(" ", runner.Execute("view sp-camp:who", DeterministicRandom.Shared).Select(f => f.Describe()));
-        Assert.Contains("speaker=guild_broker|faction=merchants|att=3", bound, StringComparison.Ordinal);
+        Assert.Contains("speaker=sp-camp.broker|faction=merchants|att=3", bound, StringComparison.Ordinal);
 
         // Leave shop, then leave conversation -> open standalone shop -> MUST have empty speaker/faction/attitude!
         runner.Execute("leave", DeterministicRandom.Shared);
@@ -1225,21 +1222,15 @@ public sealed class ShopDynamicCommerceTests
                 "type": "campaign", "id": "main", "name": "PM",
                 "start": { "area": "town", "entry": "start" },
                 "inventory": { "shared": false, "spaces": 12 },
-                "party": { "min": 1, "max": 4 }, "starting_party": ["aria"],
-                "roaming_parties": [
-                  {
-                    "id": "riddler", "name": "Riddler", "sprite": "pm-art:npc_fig",
-                    "faction": "guild", "attitude": 4, "hostile": false,
-                    "event": "riddle_prompt",
-                    "route": [ { "area": "town", "at": [1, 0], "wait": 99 } ]
-                  },
-                  {
-                    "id": "peddler", "name": "Peddler", "sprite": "pm-art:npc_fig",
-                    "faction": "merchants", "attitude": 3, "hostile": false,
-                    "event": "trade_menu",
-                    "route": [ { "area": "town", "at": [1, 0], "wait": 99 } ]
-                  }
-                ]
+                "party": { "min": 1, "max": 4 }, "starting_party": ["aria"]
+              },
+              {
+                "type": "character", "id": "riddler", "name": "Riddler", "look": { "sprite": "pm-art:npc_fig" },
+                "faction": { "id": "guild" }, "services": { "talk": "riddle_prompt" }, "position": { "area": "town", "at": [1, 0] }
+              },
+              {
+                "type": "character", "id": "peddler", "name": "Peddler", "look": { "sprite": "pm-art:npc_fig" },
+                "faction": { "id": "merchants" }, "services": { "talk": "trade_menu" }, "position": { "area": "town", "at": [1, 0] }
               }
             ]
             """);
@@ -1263,6 +1254,9 @@ public sealed class ShopDynamicCommerceTests
         CampaignRunner runner = new(rules, state);
         runner.Begin(DeterministicRandom.Shared);
 
+        state.Ask.Speakers["pm-camp.riddler"] = new() { Attitude = 4 };
+        state.Ask.Speakers["pm-camp.peddler"] = new() { Attitude = 3 };
+
         // 1. Talk to Riddler -> opens cancelable prompt -> cancel -> open standalone shop -> MUST have empty speaker/faction/attitude!
         runner.Execute("talk riddler", DeterministicRandom.Shared);
         Assert.NotNull(state.PendingPrompt);
@@ -1283,6 +1277,6 @@ public sealed class ShopDynamicCommerceTests
         CampaignRunner reloadedRunner = new(rules, loaded);
         reloadedRunner.Execute("choose 1", DeterministicRandom.Shared);
         string afterReloadMenu = string.Join(" ", reloadedRunner.Execute("view pm-camp:who", DeterministicRandom.Shared).Select(f => f.Describe()));
-        Assert.Contains("speaker=peddler|faction=merchants|att=3", afterReloadMenu, StringComparison.Ordinal);
+        Assert.Contains("speaker=pm-camp.peddler|faction=merchants|att=3", afterReloadMenu, StringComparison.Ordinal);
     }
 }

@@ -120,7 +120,7 @@ internal sealed partial class TacticalWorld
     {
         if (body.IsPerson)
         {
-            if (Characters.Find(body.Id) is Character who && !Campaign.Party.Contains(who))
+            foreach (Character who in body.Members.Values.Select(Characters.Find).OfType<Character>().Where(who => !Campaign.Party.Contains(who)).ToList())
             {
                 Depart(who);
             }
@@ -228,13 +228,13 @@ internal sealed partial class TacticalWorld
             string? memberName = hitActor?.Member is not null && (placement.Members.Count != 1) ? hitActor.Name : null;
             string? memberId = hitActor?.Member?.Id;
             _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, memberName, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, projectile, struck.X, struck.Y, NowMs, memberId));
+            if (struck.IsPerson && by is not null && memberId is not null)
+            {
+                _context.Emit(FaultAt("attack", struck, by.Id, memberId));
+            }
+
             if (index == 0)
             {
-                if (struck.IsPerson && by is not null)
-                {
-                    _context.Emit(FaultAt("attack", struck, by.Id, struck.Id));
-                }
-
                 ProvokeAround(struck, by);
             }
 
@@ -440,6 +440,11 @@ internal sealed partial class TacticalWorld
 
         _context.Emit(new MemberDownFact(Area.QualifiedId, body.Id, placement.Name, actor.Id, actor.Name, NowMs));
         _context.Raise(TacticsHooks.MemberDown, new MemberDownRaised(Area.QualifiedId, body.Id, actor.Id, InParty(actor), MadeFrom(actor), by?.Body.Id ?? "", by?.Id ?? "", NowMs));
+        if (body.IsPerson)
+        {
+            _context.Emit(FaultAt("kill", body, by?.Id, actor.Id));
+        }
+
         bool isCompanion = placement.CompanionId is not null;
         bool vitalDown = (placement.Party || isCompanion)
             && actor.Member is Character fallen
@@ -555,13 +560,8 @@ internal sealed partial class TacticalWorld
         }
 
         _context.Emit(new BodyDefeatedFact(Area.QualifiedId, body.Id, placement.Name, body.X, body.Y, NowMs));
-        if (body.IsPerson)
-        {
-            _context.Emit(FaultAt("kill", body, by?.Id, body.Id));
-        }
-
         int ttlMs = placement.CorpseTtlMs ?? Setup.CorpseTtlMs;
-        PayFor(body, placement, searchable: ttlMs > 0);
+        PayFor(body, placement, by, searchable: ttlMs > 0);
         if (ttlMs > 0)
         {
             Lay(body, placement, ttlMs);

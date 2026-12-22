@@ -400,11 +400,14 @@ public sealed record TradeFact(bool Bought, string Item, Definition Currency, de
     public override string Describe() => $"The party {(Bought ? "buys" : "sells")} {Item} for {N(Amount)} {Currency.Name.ToLowerInvariant()}.";
 }
 
-public sealed record PartyFact(bool Joined, Definition Definition, string Name, int Members) : PlayFact
+/// <summary>Someone joined a party or left it, which now has <paramref name="Members"/> members.</summary>
+/// <param name="Definition">The character's definition, or null for one a player made.</param>
+/// <param name="PartyName">What the party is called, or null for the player's.</param>
+public sealed record PartyFact(bool Joined, string Character, Definition? Definition, string Name, int Members, string Party, string? PartyName) : PlayFact
 {
-    public override string Kind => Joined ? "joined" : "dismissed";
+    public override string Kind => Joined ? "joined" : "left";
 
-    public override string Describe() => $"{Name} {(Joined ? "joins" : "leaves")} the party ({Members} members).";
+    public override string Describe() => $"{Name} {(Joined ? "joins" : "leaves")} {PartyName ?? "the party"} ({Members} member{(Members == 1 ? "" : "s")}).";
 }
 
 /// <summary>The party changed its marching/formation order.</summary>
@@ -457,15 +460,16 @@ public sealed record FightFact(string Encounter, Definition Track, IReadOnlyList
     };
 }
 
-/// <summary>Experience the party earned, and each character's share.</summary>
+/// <summary>Experience a party earned, and each character's share.</summary>
 /// <param name="Shares">Each share, forfeited when the character called on a former class this adventure.</param>
-public sealed record ExperienceFact(IReadOnlyList<(string Who, decimal Amount, bool Forfeited)> Shares) : PlayFact
+/// <param name="Party">What the party is called, or null for the player's.</param>
+public sealed record ExperienceFact(IReadOnlyList<(string Who, decimal Amount, bool Forfeited)> Shares, string? Party = null) : PlayFact
 {
     public override string Kind => "experience";
 
     public override string Describe() => Shares.Count == 0
         ? "No one is standing to share the experience."
-        : $"Experience: {string.Join(", ", Shares.Select(share => $"{share.Who} {N(share.Amount)}{(share.Forfeited ? " (forfeited: called on a former class)" : "")}"))}.";
+        : $"{(Party is null ? "Experience" : $"Experience for {Party}")}: {string.Join(", ", Shares.Select(share => $"{share.Who} {N(share.Amount)}{(share.Forfeited ? " (forfeited: called on a former class)" : "")}"))}.";
 }
 
 /// <summary>A level a character gained in play, or one it has the experience for but needs choices to take.</summary>

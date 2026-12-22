@@ -242,7 +242,7 @@ internal sealed partial class TacticalWorld
         foreach (Actor actor in ActorsOf(body).Where(actor => actor.Member is not null && !Down(actor)).ToList())
         {
             Character member = actor.Member!;
-            if (Attitudes.Personal(member, attacker.Member?.Id, byParty, attackerFaction) is null && Feels(actor, attacker) != Attitude.Hostile)
+            if (Attitudes.Personal(member, attacker.Member, byParty, attackerFaction) is null && Feels(actor, attacker) != Attitude.Hostile)
             {
                 member.Attitudes[toward] = new PersonalAttitude(Attitude.Hostile, Attacked, UntilCalm: true);
                 _context.Raise(RpgHooks.CharacterProvoked, new CharacterProvokedRaised(member.Id, attacker.Member?.Id, attacker.Body.Id, Area.QualifiedId, NowMs));

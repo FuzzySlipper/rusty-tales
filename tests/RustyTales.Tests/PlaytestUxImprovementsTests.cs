@@ -20,7 +20,7 @@ namespace RustyTales.Tests;
 /// 2. Unknown commands return concise usage/suggestions instead of dumping ~200 commands, plus <c>help [command]</c>.
 /// 3. <c>map</c> adds coordinate rulers and legend on classic grid maps while keeping raw <see cref="Lighting.RenderPlayerMap"/> intact.
 /// 4. <c>look</c> reports adjacent actors without <c>event</c> and classic grid areas expose non-null <c>terrainMap</c> + <c>map</c> in <c>tales.observe</c>.
-/// 5. Roaming parties support <c>passable: true</c> (initial + <c>set_roaming_state</c> + save/load) so they can step aside while remaining talkable.
+/// 5. People can be <c>passable</c> (<c>set_behavior</c> + save/load) so they can step aside while remaining talkable.
 /// </summary>
 public sealed class PlaytestUxImprovementsTests
 {
@@ -101,9 +101,9 @@ public sealed class PlaytestUxImprovementsTests
               {
                 "type": "event",
                 "id": "step_aside",
-                "kind": "set_roaming_state",
-                "party": "patrol",
-                "passable": true,
+                "kind": "effect",
+                "member": 1,
+                "operations": [ { "op": "set_behavior", "character": "ux-camp.patrol", "passable": true } ],
                 "next": "patrol_aside_text"
               },
               {
@@ -157,29 +157,19 @@ public sealed class PlaytestUxImprovementsTests
                 "name": "UX Fixture",
                 "start": { "area": "hall", "entry": "start" },
                 "party": { "min": 1, "max": 4 },
-                "starting_party": ["hero"],
-                "roaming_parties": [
-                  {
-                    "id": "patrol",
-                    "name": "Umpani Patrol",
-                    "sprite": "ux-art:guard_fig",
-                    "state": "waiting",
-                    "event": "patrol_talk",
-                    "route": [
-                      { "area": "hall", "at": [1, 1], "wait": 99 }
-                    ]
-                  },
-                  {
-                    "id": "silent_sentinel",
-                    "name": "Silent Sentinel",
-                    "sprite": "ux-art:guard_fig",
-                    "state": "waiting",
-                    "hostile": true,
-                    "route": [
-                      { "area": "hall", "at": [0, 2], "wait": 99 }
-                    ]
-                  }
-                ]
+                "starting_party": ["hero"]
+              },
+              {
+                "type": "character", "id": "patrol", "name": "Umpani Patrol",
+                "look": { "sprite": "ux-art:guard_fig" },
+                "position": { "area": "hall", "at": [1, 1] },
+                "services": { "talk": "patrol_talk" }
+              },
+              {
+                "type": "character", "id": "silent_sentinel", "name": "Silent Sentinel",
+                "look": { "sprite": "ux-art:guard_fig" },
+                "position": { "area": "hall", "at": [0, 2] },
+                "faction": { "id": "sentinels", "attitudes": [ { "toward": "party", "attitude": "hostile" } ] }
               }
             ]
             """);
@@ -291,7 +281,7 @@ public sealed class PlaytestUxImprovementsTests
         LocalNavExit northExit = Assert.Single(localNav!.Exits, e => e.Direction == "north");
         Assert.False(northExit.Passable);
         Assert.Equal("wall", northExit.Kind);
-        Assert.Contains(localNav.Landmarks, l => l.Id == "patrol" && l.Dx == 1 && l.Dy == 0 && l.Distance == 1);
+        Assert.Contains(localNav.Landmarks, l => l.Id == "ux-camp.patrol" && l.Dx == 1 && l.Dy == 0 && l.Distance == 1);
         Assert.Contains("Exits:", localNav.FormatSummary(), StringComparison.Ordinal);
 
         List<string> containers = new[] { "ux-rules", "ux-art", "ux-camp" }
@@ -321,7 +311,7 @@ public sealed class PlaytestUxImprovementsTests
     }
 
     [Fact]
-    public void RoamingPartyPassableFlagLetsPartyWalkThroughWhileStillTalkableAndPersistsAcrossSaves()
+    public void SomeoneWhoStepsAsideIsWalkedThroughWhileStillTalkableAndAcrossSaves()
     {
         using TempModules scratch = new();
         (CampaignRunner runner, RuleSet rules, ModuleSet set) = BuildFixture(scratch);
@@ -331,7 +321,7 @@ public sealed class PlaytestUxImprovementsTests
         Assert.Contains("Umpani Patrol", blocked.Reason, StringComparison.Ordinal);
         Assert.Equal((0, 1), (runner.State.X, runner.State.Y));
 
-        // Talk to the patrol and choose "Ask them to step aside" (runs set_roaming_state passable: true).
+        // Talk to the patrol and choose "Ask them to step aside" (runs set_behavior passable: true).
         runner.Execute("talk patrol", DeterministicRandom.Shared);
         List<PlayFact> chosen = runner.Execute("choose 1", DeterministicRandom.Shared);
         Assert.Contains(chosen.OfType<TextFact>(), t => t.Text.Contains("steps aside", StringComparison.Ordinal));

@@ -9,6 +9,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk.Scripts;
 using Xunit;
 
 namespace RustyTales.Tests;
@@ -44,9 +45,9 @@ public sealed class ExplorationRestAndRoamingTests
         Assert.Contains("\"roaming.turn\"", dts, StringComparison.Ordinal);
         Assert.Contains("\"start_combat\"", dts, StringComparison.Ordinal);
         Assert.Contains("\"advance_roaming\"", dts, StringComparison.Ordinal);
-        Assert.Contains("\"update_roaming\"", dts, StringComparison.Ordinal);
-        Assert.Contains("\"engage_roaming\"", dts, StringComparison.Ordinal);
-        Assert.Contains("roaming_parties(", dts, StringComparison.Ordinal);
+        Assert.Contains("\"set_party\"", dts, StringComparison.Ordinal);
+        Assert.Contains("\"engage\"", dts, StringComparison.Ordinal);
+        Assert.Contains("declare function parties(", dts, StringComparison.Ordinal);
 
         using (StringWriter restSchema = new())
         {
@@ -121,11 +122,11 @@ public sealed class ExplorationRestAndRoamingTests
         Assert.Equal(50m, state.Party[0].Tracks["hp"].Current);
 
         // 3. Autonomous roaming party moved along abstract graph during rest check ticks (node_a -> node_b -> node_c),
-        //    picked up quest map, updated activity/health/log/data, and survives save/load with ZERO duplication!
+        //    picked up quest map, and survives save/load with ZERO duplication!
         IReadOnlyList<PlayFact> roamReport = runner.Execute("inspect-roaming", DeterministicRandom.Shared);
         string roamLine = string.Join(" | ", roamReport.Select(f => f.Describe()));
         Assert.Contains("count=1", roamLine, StringComparison.Ordinal);
-        Assert.Contains("rival_1:loc=node_c:act=seeking:hp=85:items=1:log=", roamLine, StringComparison.Ordinal);
+        Assert.Contains("wld-camp.rival:loc=node_c:to=node_c:items=1", roamLine, StringComparison.Ordinal);
 
         string savedJson = SaveFile.ToJson(state, set);
         List<ModuleDiagnostic> loadProblems = [];
@@ -135,10 +136,9 @@ public sealed class ExplorationRestAndRoamingTests
         IReadOnlyList<PlayFact> reloadedReport = reloaded.Execute("inspect-roaming", DeterministicRandom.Shared);
         string reloadedLine = string.Join(" | ", reloadedReport.Select(f => f.Describe()));
         Assert.Contains("count=1", reloadedLine, StringComparison.Ordinal);
-        Assert.Contains("rival_1:loc=node_c:act=seeking:hp=85:items=1:log=", reloadedLine, StringComparison.Ordinal);
-        Assert.Contains("quest_map=true", reloadedLine, StringComparison.Ordinal);
+        Assert.Contains("wld-camp.rival:loc=node_c:to=node_c:items=1", reloadedLine, StringComparison.Ordinal);
 
-        //    - Trade handoff AND meeting handoff via engage_roaming (R12005-8):
+        //    - Trade handoff AND meeting handoff via engage (R12005-8):
         IReadOnlyList<PlayFact> tradeFacts = reloaded.Execute("trade-rival", DeterministicRandom.Shared);
         Assert.Contains(tradeFacts.Select(f => f.Describe()), t => t.Contains("Rival Scout offers to trade", StringComparison.Ordinal));
         IReadOnlyList<PlayFact> meetFacts = reloaded.Execute("meet-rival", DeterministicRandom.Shared);
@@ -199,7 +199,7 @@ public sealed class ExplorationRestAndRoamingTests
         Assert.Contains(afterWolfAttack.Facts.OfType<DamageFact>(), d => d.Amount == 5m);
         Assert.Equal(37m, afterWolfAttack.Combatants.Single(c => c.Name == "Aria").Tracks["hp"]);
 
-        // Win the dynamic ambush fight, then test scripted engage_roaming(mode="fight") + mid-roaming-fight save/load + victory spoils deduplication! (R12005-8)
+        // Win the dynamic ambush fight, then test start_combat against a party + mid-roaming-fight save/load + victory spoils deduplication! (R12005-8)
         WinActiveFight(resumedFightRunner);
         Assert.Null(resumedFightRunner.State.PendingCombat);
 
@@ -216,20 +216,21 @@ public sealed class ExplorationRestAndRoamingTests
         CampaignRunner rivalRunner = new(freshSet2.Rules!, rivalReloadedState!);
 
         WinActiveFight(rivalRunner);
-        // Roaming party must now be defeated, its carried quest_map awarded ONCE, and re-fighting refused!
+        // The party has fallen where it met the player, its quest map is found on it ONCE, and re-fighting is refused!
+        rivalRunner.Execute("loot", DeterministicRandom.Shared);
         IReadOnlyList<PlayFact> afterWinReport = rivalRunner.Execute("inspect-roaming", DeterministicRandom.Shared);
         string afterWinLine = string.Join(" | ", afterWinReport.Select(f => f.Describe()));
-        Assert.Contains("rival_1:loc=node_c:act=seeking:hp=85:items=0:", afterWinLine, StringComparison.Ordinal);
+        Assert.Contains("wld-camp.rival:loc=node_c:to=node_c:items=0", afterWinLine, StringComparison.Ordinal);
         Assert.Equal(1, CountCarriedItem(rivalRunner.State, "wld-rules:quest_map"));
         IReadOnlyList<PlayFact> secondFight = rivalRunner.Execute("fight-rival", DeterministicRandom.Shared);
-        Assert.Contains(secondFight, f => f is RefusedFact r && r.Reason.Contains("defeated", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(secondFight, f => f is ScriptRefusedFact);
         Assert.Equal(1, CountCarriedItem(rivalRunner.State, "wld-rules:quest_map"));
     }
 
     [Fact]
     public void RestTickOpeningModalShop_StopsTimedRestImmediatelyWithoutRecoveryOrNext()
     {
-        // Covers R12005-1: rest.tick -> advance_roaming -> roaming.turn -> engage_roaming opens a modal shop;
+        // Covers R12005-1: rest.tick -> advance_roaming -> roaming.turn -> engage opens a modal shop;
         // timed rest must stop immediately at that tick with exact elapsed time, NO recovery, NO next chain, and shop open!
         using TempModules scratch = new();
         WriteRestModalInterruptFixture(scratch);
@@ -622,22 +623,17 @@ public sealed class ExplorationRestAndRoamingTests
                 "start": { "area": "road", "entry": "start" },
                 "party": { "min": 1, "max": 4 },
                 "starting_party": ["aria", "borin"],
-                "roaming_auto_advance": false,
-                "roaming_parties": [
-                  {
-                    "id": "rival_1",
-                    "name": "Rival Scout",
-                    "sprite": "wld-art:rival_fig",
-                    "location": "node_a",
-                    "activity": "patrol",
-                    "health": 100,
-                    "members": ["wld-rules:wolf"],
-                    "event": "rival_trade",
-                    "route": [
-                      { "area": "hills", "at": [0, 0], "wait": 2 }
-                    ]
-                  }
-                ]
+                "roaming_auto_advance": false
+              },
+              {
+                "type": "party",
+                "id": "rival",
+                "name": "Rival Scout",
+                "sprite": "wld-art:rival_fig",
+                "members": [ { "character": "wld-rules:wolf", "count": 1 } ],
+                "location": "node_a",
+                "talk": "rival_trade",
+                "route": [ { "area": "hills", "at": [0, 0], "wait": 2 } ]
               }
             ]
             """);
@@ -657,10 +653,10 @@ public sealed class ExplorationRestAndRoamingTests
             });
 
             command("inspect-roaming", () => {
-                const list = roaming_parties();
+                const list = parties().filter((group) => group.id !== party().id);
                 say(`count=${list.length}`);
                 for (const p of list) {
-                    say(`${p.id}:loc=${p.location}:act=${p.activity}:hp=${p.health}:items=${p.items.length}:log=${p.log.join(",")}:quest_map=${String(p.data["has_map"] ?? false)}`);
+                    say(`${p.id}:loc=${p.location}:to=${p.target_location}:items=${items_in(`party:${p.id}`).length}`);
                 }
             });
 
@@ -669,15 +665,16 @@ public sealed class ExplorationRestAndRoamingTests
             });
 
             command("trade-rival", () => {
-                op({ op: "engage_roaming", party: "rival_1", mode: "trade" });
+                op({ op: "engage", who: "wld-camp.rival" });
             });
 
             command("meet-rival", () => {
-                op({ op: "engage_roaming", party: "rival_1", mode: "meet", event: "wld-camp:rival_meeting" });
+                op({ op: "engage", who: "wld-camp.rival", event: "wld-camp:rival_meeting" });
             });
 
             command("fight-rival", () => {
-                op({ op: "engage_roaming", party: "rival_1", mode: "fight" });
+                op({ op: "set_position", party: "wld-camp.rival", position: null });
+                op({ op: "start_combat", against: ["wld-camp.rival"] });
             });
 
             on("turn.after", () => {
@@ -751,7 +748,7 @@ public sealed class ExplorationRestAndRoamingTests
             });
 
             hook("roaming.turn", (q) => {
-                if (q.party !== "rival_1") {
+                if (q.party !== "wld-camp.rival") {
                     return false;
                 }
                 const turns = Number(read("vars.roaming_turns")) + 1;
@@ -760,19 +757,10 @@ public sealed class ExplorationRestAndRoamingTests
                 const period = Number(read("vars.last_rest_period"));
                 op({ op: "set_variable", variable: "wld-camp:roaming_turn_ticks", value: prevTicks.length === 0 ? String(period) : `${prevTicks},${period}` });
                 const nextNode = q.location === "node_a" ? "node_b" : "node_c";
-                const pickedMap = nextNode === "node_c" && q.data["has_map"] !== true;
-                op({
-                    op: "update_roaming",
-                    party: q.party,
-                    location: nextNode,
-                    target_location: "node_c",
-                    activity: "seeking",
-                    health: 85,
-                    add_item: pickedMap ? "wld-rules:quest_map" : undefined,
-                    data: pickedMap ? { has_map: true } : { visited: nextNode },
-                    append_log: `moved_to_${nextNode}`,
-                    max_log: 5
-                });
+                if (nextNode === "node_c" && items_in("party:wld-camp.rival").length === 0) {
+                    op({ op: "apply", do: { op: "give_item", item: "wld-rules:quest_map", place: "party:wld-camp.rival" } });
+                }
+                op({ op: "set_party", party: q.party, location: nextNode, target_location: "node_c" });
                 return true;
             });
             """);
@@ -855,16 +843,16 @@ public sealed class ExplorationRestAndRoamingTests
                 "start": { "area": "camp_area", "entry": "start" },
                 "party": { "min": 1, "max": 4 },
                 "starting_party": ["hero"],
-                "roaming_auto_advance": false,
-                "roaming_parties": [
-                  {
-                    "id": "trader_1",
-                    "name": "Traveling Trader",
-                    "sprite": "rm-art:npc_fig",
-                    "event": "merchant_shop",
-                    "route": [ { "area": "camp_area", "at": [0, 0] } ]
-                  }
-                ]
+                "roaming_auto_advance": false
+              },
+              { "type": "character", "id": "trader", "name": "Trader", "vitals": { "tracks": { "hp": "4" } }, "look": { "sprite": "rm-art:npc_fig" } },
+              {
+                "type": "party",
+                "id": "traders",
+                "name": "Traveling Trader",
+                "members": [ { "character": "trader" } ],
+                "talk": "merchant_shop",
+                "route": [ { "area": "camp_area", "at": [0, 0] } ]
               }
             ]
             """);
@@ -883,7 +871,7 @@ public sealed class ExplorationRestAndRoamingTests
             });
 
             hook("roaming.turn", (q) => {
-                op({ op: "engage_roaming", party: q.party, mode: "trade" });
+                op({ op: "engage", who: q.party });
                 return true;
             });
 

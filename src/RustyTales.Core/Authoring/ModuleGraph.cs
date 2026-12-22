@@ -499,7 +499,7 @@ public static partial class ModuleGraphBuilder
                 introEventId,
                 partyMin,
                 partyMax,
-                campaignDef.Json.TryGetProperty("starting_party", out _),
+                RustyTales.Core.Domains.PartyDomain.NamesStarters(campaignDef),
                 TryString(campaignDef.Json, "combat_presentation"),
                 TryRef(rules, campaignDef, "$.skin")?.QualifiedId);
         }

@@ -9,7 +9,7 @@ namespace RustyTales.Core.Domains;
 
 /// <summary>
 /// Where a character is: the one answer sight, targets, reach, effects and scripts all use. It is that of the party
-/// or tactics body they travel in, else their own <see cref="Character.Position"/> as their schedule has it, else nowhere. Only one of these
+/// that travels together or the tactics body they travel in, else their own <see cref="Character.Position"/> as their schedule has it, else nowhere. Only one of these
 /// is ever stored.
 /// </summary>
 /// <param name="Area">The area's qualified ID.</param>
@@ -40,6 +40,11 @@ public readonly record struct Whereabouts(string Area, int CellX, int CellY, dou
                     ? new Whereabouts(area, body.X, body.Y, body.WorldX!.Value, body.WorldY!.Value, body.WorldZ!.Value, body.Facing)
                     : new Whereabouts(area, body.X, body.Y, body.X, body.Y, 0.0, body.Facing);
             }
+        }
+
+        if (character.Party is { Together: true } party)
+        {
+            return party.Position is CharacterPosition shared ? Of(context.Runner, shared) : null;
         }
 
         return context.Runner.Actors.GoingOf(character) is Going going ? Of(context.Runner, going.At) : null;
@@ -73,10 +78,11 @@ public readonly record struct Whereabouts(string Area, int CellX, int CellY, dou
     }
 
     /// <summary>
-    /// Everyone standing in <paramref name="area"/> by themselves, in ID order: not the party, nor anyone in an authored
-    /// or spawned tactics body. Nobody elsewhere is looked at.
+    /// Everyone standing in <paramref name="area"/> by themselves or with a party of their own: not the player's
+    /// characters, nor anyone in an authored or spawned tactics body. Nobody elsewhere is looked at.
     /// </summary>
-    internal static IEnumerable<Character> StandingIn(CampaignRunner runner, string area) => runner.Actors.GoingAbout(area).Select(going => going.Character);
+    internal static IEnumerable<Character> StandingIn(CampaignRunner runner, string area) =>
+        runner.Actors.GoingAbout(area).SelectMany(going => going.Party?.Members.ToList() ?? [going.Character]);
 
     /// <summary>The IDs of everyone in <paramref name="area"/>, in ID order.</summary>
     internal static IEnumerable<string> IdsIn(CampaignContext context, string area)

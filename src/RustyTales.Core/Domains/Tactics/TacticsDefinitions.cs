@@ -465,11 +465,11 @@ public sealed partial class TacticsArea
                 return Attitude.Hostile;
             }
         }
-        else if (Attitudes.Personal(who, about?.Id, toParty, toFaction) is Attitude own)
+        else if (Attitudes.Personal(who, about, toParty, toFaction) is Attitude own)
         {
             return own;
         }
-        else if (toParty && party.Contains(who))
+        else if ((toParty && party.Contains(who)) || (who.Party is not null && who.Party == about?.Party))
         {
             return Attitude.Friendly;
         }
@@ -530,9 +530,15 @@ public sealed partial class TacticsArea
 
         if ((state.Areas.GetValueOrDefault(Area.QualifiedId)?.GetValueOrDefault(bodyId) ?? state.FallenWith(bodyId)?.Body) is { IsPerson: true } person)
         {
-            if (person.Person is null && campaign?.Characters.AllCharacters.Find(bodyId) is Character who)
+            if (person.Person is null && campaign?.Characters.AllCharacters is CharacterCollection characters)
             {
-                person.Person = PersonPlacement(who, who.Position ?? new CharacterPosition((Definition)Area, person.X, person.Y), null);
+                List<Character> members = [.. person.Members.Values.Select(characters.Find).OfType<Character>()];
+                CharacterParty? party = characters.FindParty(bodyId);
+                if ((party?.Leader ?? members.FirstOrDefault()) is Character who)
+                {
+                    CharacterPosition home = (party is null ? who.Position : party.Position) ?? new CharacterPosition((Definition)Area, person.X, person.Y);
+                    person.Person = PersonPlacement(bodyId, party?.Name ?? who.Name, who, members, home, null);
+                }
             }
 
             return person.Person;

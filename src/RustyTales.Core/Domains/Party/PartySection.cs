@@ -10,20 +10,33 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
-/// <summary>Writes each character once and stores party memberships by character ID.</summary>
+/// <summary>
+/// Writes each character once, then the parties, whose members are character IDs. <c>player</c> is the player's party
+/// (<c>{ "party": "party.1" }</c>), or their one character (<c>{ "character": "tale.hero" }</c>).
+/// </summary>
 public sealed class PartySection : StateSection<CampaignParty>
 {
-    private static readonly string[] Fields = ["party_id", "characters", "members", "dismissed", "roster", "stranded", "positions", "selected", "next_character_number", "used_character_ids"];
+    private static readonly string[] Fields = ["player", "characters", "parties", "waiting", "positions", "selected", "next_character_number", "used_character_ids"];
 
     public override string Id => "party";
 
-    public override int Version => 8;
+    public override int Version => 9;
 
     public override CampaignParty Create() => new();
 
     public override void Write(Utf8JsonWriter writer, CampaignParty state)
     {
-        writer.WriteString("party_id", state.Id);
+        writer.WriteStartObject("player");
+        if (state.PlayerParty is CharacterParty played)
+        {
+            writer.WriteString("party", played.Id);
+        }
+        else
+        {
+            writer.WriteString("character", state.Members.Ids.FirstOrDefault());
+        }
+
+        writer.WriteEndObject();
         writer.WriteNumber("next_character_number", state.Ids.NextNumber);
         writer.WriteStartArray("used_character_ids");
         foreach (CharacterSource source in state.Ids.Named.Values)
@@ -52,10 +65,20 @@ public sealed class PartySection : StateSection<CampaignParty>
         }
 
         writer.WriteEndArray();
-        WriteIds(writer, "members", state.Members);
-        WriteIds(writer, "dismissed", state.Dismissed);
-        WriteIds(writer, "roster", state.Roster);
-        WriteIds(writer, "stranded", state.Stranded);
+        writer.WriteStartArray("parties");
+        foreach (CharacterParty party in state.AllCharacters.Parties)
+        {
+            WriteParty(writer, party);
+        }
+
+        writer.WriteEndArray();
+        writer.WriteStartObject("waiting");
+        foreach (Character character in state.AllWaiting)
+        {
+            writer.WriteString(character.Id, NameOf(character.Waits));
+        }
+
+        writer.WriteEndObject();
         WritePositions(writer, state);
         if (state.SelectedId is string selected)
         {
@@ -74,24 +97,113 @@ public sealed class PartySection : StateSection<CampaignParty>
                 continue;
             }
 
-            writer.WriteStartObject(character.Id);
-            writer.WriteString("area", position.Area.QualifiedId);
-            writer.WriteStartArray("at");
-            writer.WriteNumberValue(position.X);
-            writer.WriteNumberValue(position.Y);
+            writer.WritePropertyName(character.Id);
+            WritePosition(writer, position);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void WritePosition(Utf8JsonWriter writer, CharacterPosition position)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("area", position.Area.QualifiedId);
+        writer.WriteStartArray("at");
+        writer.WriteNumberValue(position.X);
+        writer.WriteNumberValue(position.Y);
+        writer.WriteEndArray();
+        if (position.Point is SpatialVec3 point)
+        {
+            writer.WriteStartArray("pos");
+            writer.WriteNumberValue(point.X);
+            writer.WriteNumberValue(point.Y);
+            writer.WriteNumberValue(point.Z);
             writer.WriteEndArray();
-            if (position.Point is SpatialVec3 point)
+        }
+
+        if (position.Facing is Facing facing)
+        {
+            writer.WriteString("facing", Facings.Name(facing));
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static string NameOf(Waiting waits) => waits.ToString().ToLowerInvariant();
+
+    /// <summary>One party. The player's has no position or stash here: the campaign keeps those.</summary>
+    private static void WriteParty(Utf8JsonWriter writer, CharacterParty party)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("id", party.Id);
+        writer.WriteString("name", party.Name);
+        if (party.Definition is Definition definition)
+        {
+            writer.WriteString("definition", definition.QualifiedId);
+        }
+
+        WriteIds(writer, "members", party.Members);
+        if (party.LeaderId is string leader)
+        {
+            writer.WriteString("leader", leader);
+        }
+
+        writer.WriteBoolean("together", party.Together);
+        writer.WriteBoolean("on_route", party.OnRoute);
+        if (party.Anchor is (int x, int y))
+        {
+            writer.WriteStartArray("anchor");
+            writer.WriteNumberValue(x);
+            writer.WriteNumberValue(y);
+            writer.WriteEndArray();
+        }
+
+        writer.WriteString("fallen", PartyFields.Fallen(party));
+        if (party.Position is CharacterPosition position)
+        {
+            writer.WritePropertyName("position");
+            WritePosition(writer, position);
+        }
+
+        if (party.Formation is Definition formation)
+        {
+            writer.WriteString("formation", formation.QualifiedId);
+        }
+
+        if (party.Location is string location)
+        {
+            writer.WriteString("location", location);
+        }
+
+        if (party.TargetLocation is string target)
+        {
+            writer.WriteString("target_location", target);
+        }
+
+        if (party.Stash.Count > 0)
+        {
+            writer.WriteStartArray("stash");
+            foreach (ItemCopy? copy in party.Stash.CopyCells)
             {
-                writer.WriteStartArray("pos");
-                writer.WriteNumberValue(point.X);
-                writer.WriteNumberValue(point.Y);
-                writer.WriteNumberValue(point.Z);
-                writer.WriteEndArray();
+                if (copy is null)
+                {
+                    writer.WriteNullValue();
+                }
+                else
+                {
+                    CharacterFile.WriteItemCopy(writer, copy);
+                }
             }
 
-            if (position.Facing is Facing facing)
+            writer.WriteEndArray();
+        }
+
+        if (party.Balances.Count > 0)
+        {
+            writer.WriteStartObject("balances");
+            foreach ((string currency, decimal amount) in party.Balances.OrderBy(balance => balance.Key, StringComparer.Ordinal))
             {
-                writer.WriteString("facing", Facings.Name(facing));
+                writer.WriteNumber(currency, amount);
             }
 
             writer.WriteEndObject();
@@ -126,15 +238,6 @@ public sealed class PartySection : StateSection<CampaignParty>
         }
 
         ReadIds(json, party, context);
-        if (!json.TryGetProperty("party_id", out JsonElement partyId) || partyId.ValueKind != JsonValueKind.String
-            || !EntityPlace.TryParse($"stash:{partyId.GetString()}:0", out _))
-        {
-            context.Error("$.party_id", "Expected a party ID that can address its stash.");
-        }
-        else
-        {
-            party.Id = partyId.GetString()!;
-        }
         RuleSet rules = CampaignContext.RulesOf(context.Definitions);
         if (!json.TryGetProperty("characters", out JsonElement characters) || characters.ValueKind != JsonValueKind.Array)
         {
@@ -162,11 +265,8 @@ public sealed class PartySection : StateSection<CampaignParty>
             }
         }
 
-        HashSet<string> memberships = new(StringComparer.Ordinal);
-        ReadMembers(json, "members", party.Members, party, memberships, context);
-        ReadMembers(json, "dismissed", party.Dismissed, party, memberships, context);
-        ReadMembers(json, "roster", party.Roster, party, memberships, context);
-        ReadMembers(json, "stranded", party.Stranded, party, memberships, context);
+        ReadParties(json, party, rules, context);
+        ReadWaiting(json, party, context);
         ReadPositions(json, party, rules, context);
 
         if (json.TryGetProperty("selected", out JsonElement selected))
@@ -247,41 +347,193 @@ public sealed class PartySection : StateSection<CampaignParty>
         }
     }
 
-    private static Character? ReadReference(JsonElement value, string at, CampaignParty party, HashSet<string> memberships, StateReadContext context)
+    /// <summary>Reads who the player is, then every party.</summary>
+    private static void ReadParties(JsonElement json, CampaignParty state, RuleSet rules, StateReadContext context)
     {
-        string? id = value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-        if (id is null || party.AllCharacters.Find(id) is not Character character)
+        string? played = json.TryGetProperty("player", out JsonElement player) ? Text(player, "party") : null;
+        HashSet<string> taken = new(StringComparer.Ordinal);
+        if (played is not null && EntityPlace.TryParse($"stash:{played}:0", out _))
         {
-            context.Error(at, $"Expected an ID in characters; '{id}' does not name a saved character.");
-            return null;
+            state.RestoreId(played);
+        }
+        else if (player.ValueKind == JsonValueKind.Object && player.TryGetProperty("character", out JsonElement alone))
+        {
+            state.PlayAlone();
+            if (alone.ValueKind != JsonValueKind.Null)
+            {
+                Add(alone, "$.player.character", state.Members);
+            }
+        }
+        else
+        {
+            context.Error("$.player", "Expected { \"party\": \"<party ID>\" }, or { \"character\": \"<character ID>\" } for a player with one character.");
         }
 
-        if (!memberships.Add(id))
+        if (!json.TryGetProperty("parties", out JsonElement parties) || parties.ValueKind != JsonValueKind.Array)
         {
-            context.Error(at, $"Character '{id}' appears in more than one membership location.");
-            return null;
-        }
-
-        return character;
-    }
-
-    private static void ReadMembers(JsonElement json, string field, CharacterList destination, CampaignParty party, HashSet<string> memberships, StateReadContext context)
-    {
-        if (!json.TryGetProperty(field, out JsonElement list) || list.ValueKind != JsonValueKind.Array)
-        {
-            context.Error($"$.{field}", $"Expected an array of character IDs for {field}.");
+            context.Error("$.parties", "Expected an array of parties.");
             return;
         }
 
         int index = 0;
-        foreach (JsonElement item in list.EnumerateArray())
+        bool found = played is null;
+        foreach (JsonElement saved in parties.EnumerateArray())
         {
-            if (ReadReference(item, $"$.{field}[{index}]", party, memberships, context) is Character character)
+            string at = $"$.parties[{index++}]";
+            if (Text(saved, "id") is not string id || (id != played && state.AllCharacters.FindParty(id) is not null))
             {
-                destination.Add(character);
+                context.Error($"{at}.id", "Each saved party must have a distinct ID.");
+                continue;
             }
 
-            index++;
+            found |= id == played;
+            CharacterParty party = id == played ? state.PlayerParty! : state.AllCharacters.AddParty(id, id);
+            CheckIdentity(id, state.Ids, context, at);
+            ReadParty(saved, at, party, state, rules, context, Add);
+        }
+
+        if (!found)
+        {
+            context.Error("$.parties", $"The player's party '{played}' is missing.");
+        }
+
+        void Add(JsonElement value, string at, CharacterList members)
+        {
+            string? id = value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            if (id is null || state.AllCharacters.Find(id) is not Character character)
+            {
+                context.Error(at, $"Expected an ID in characters; '{id}' does not name a saved character.");
+            }
+            else if (!taken.Add(id))
+            {
+                context.Error(at, $"Character '{id}' is in more than one party.");
+            }
+            else
+            {
+                members.Add(character);
+            }
+        }
+    }
+
+    private static void ReadParty(JsonElement json, string at, CharacterParty party, CampaignParty state, RuleSet rules, StateReadContext context, Action<JsonElement, string, CharacterList> add)
+    {
+        party.Name = Text(json, "name") ?? party.Name;
+        party.Together = !json.TryGetProperty("together", out JsonElement together) || together.ValueKind != JsonValueKind.False;
+        party.OnRoute = !json.TryGetProperty("on_route", out JsonElement onRoute) || onRoute.ValueKind != JsonValueKind.False;
+        party.Anchor = json.TryGetProperty("anchor", out JsonElement anchor) && anchor.ValueKind == JsonValueKind.Array && anchor.GetArrayLength() == 2
+            && anchor[0].TryGetInt32(out int x) && anchor[1].TryGetInt32(out int y) ? (x, y) : null;
+        party.LeavesFallen = Text(json, "fallen") == PartyFields.Left;
+        party.LeaderId = Text(json, "leader");
+        party.Location = Text(json, "location");
+        party.TargetLocation = Text(json, "target_location");
+        party.Definition = Named("definition", DefinitionTypes.Party);
+        party.Formation = Named("formation", Tactics.TacticsFormations.Formation);
+        if (json.TryGetProperty("members", out JsonElement members) && members.ValueKind == JsonValueKind.Array)
+        {
+            int index = 0;
+            foreach (JsonElement member in members.EnumerateArray())
+            {
+                add(member, $"{at}.members[{index++}]", party.Members);
+            }
+        }
+        else
+        {
+            context.Error($"{at}.members", "Expected an array of character IDs.");
+        }
+
+        if (party == state.PlayerParty)
+        {
+            return;
+        }
+
+        if (json.TryGetProperty("position", out JsonElement place) && ReadPosition(place, $"{at}.position", party.Name, rules, context) is CharacterPosition position)
+        {
+            state.AllCharacters.Place(party, position);
+        }
+
+        if (json.TryGetProperty("stash", out JsonElement stash) && stash.ValueKind == JsonValueKind.Array)
+        {
+            int cell = 0;
+            foreach (JsonElement entry in stash.EnumerateArray())
+            {
+                bool dropped = false;
+                void Drop(string path, string message)
+                {
+                    dropped = true;
+                    context.Dropped(path, message);
+                }
+
+                if (entry.ValueKind != JsonValueKind.Null
+                    && CharacterFile.ReadItemCopy(entry, $"{at}.stash[{cell}]", rules, Drop, Drop) is ItemCopy copy
+                    && !dropped)
+                {
+                    party.Stash.Put(cell, copy);
+                }
+
+                cell++;
+            }
+        }
+
+        if (json.TryGetProperty("balances", out JsonElement balances) && balances.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty balance in balances.EnumerateObject())
+            {
+                if (!rules.Currencies.ContainsKey(balance.Name) || balance.Value.ValueKind != JsonValueKind.Number)
+                {
+                    context.Dropped($"{at}.balances.{balance.Name}", $"'{balance.Name}' isn't an amount of a currency in the module set.");
+                }
+                else
+                {
+                    party.Balances[balance.Name] = balance.Value.GetDecimal();
+                }
+            }
+        }
+
+        Definition? Named(string field, DefinitionType type)
+        {
+            if (Text(json, field) is not string id)
+            {
+                return null;
+            }
+
+            Definition? named = rules.Find(type, id, out string? unknown);
+            if (named is null)
+            {
+                context.Dropped($"{at}.{field}", unknown!);
+            }
+
+            return named;
+        }
+    }
+
+    private static void ReadWaiting(JsonElement json, CampaignParty state, StateReadContext context)
+    {
+        if (!json.TryGetProperty("waiting", out JsonElement waiting) || waiting.ValueKind != JsonValueKind.Object)
+        {
+            context.Error("$.waiting", "Expected an object of who waits for the player's party, by character ID.");
+            return;
+        }
+
+        foreach (JsonProperty entry in waiting.EnumerateObject())
+        {
+            string at = $"$.waiting.{entry.Name}";
+            Waiting? how = entry.Value.ValueKind == JsonValueKind.String ? Array.Find([Waiting.Tavern, Waiting.Rescue], known => NameOf(known) == entry.Value.GetString()) : null;
+            if (state.AllCharacters.Find(entry.Name) is not Character character)
+            {
+                context.Error(at, $"'{entry.Name}' is not a character in the save.");
+            }
+            else if (how is null or Waiting.No)
+            {
+                context.Error(at, "Expected tavern or rescue.");
+            }
+            else if (character.Party is not null || state.Members.Contains(character))
+            {
+                context.Error(at, $"{character.Name} is in a party already.");
+            }
+            else
+            {
+                state.Wait(character, how.Value);
+            }
         }
     }
 
@@ -302,31 +554,37 @@ public sealed class PartySection : StateSection<CampaignParty>
                 continue;
             }
 
-            if (party.Members.Contains(character))
+            if (party.Members.Contains(character) || character.Party is { Together: true })
             {
-                context.Error(at, $"{character.Name} is in the party, which says where they are.");
-                continue;
+                context.Error(at, $"{character.Name} travels with a party, which says where they are.");
             }
-
-            if (Placing.Shape(entry.Value, at) is string misshapen)
-            {
-                context.Error(at, misshapen);
-                continue;
-            }
-
-            string areaId = entry.Value.GetProperty("area").GetString()!;
-            if (rules.Find(DefinitionTypes.Area, areaId, out string? unknown) is not Definition area)
-            {
-                context.Dropped($"{at}.area", $"{unknown} {character.Name} is on no map now.");
-            }
-            else if (Placing.Read(rules, entry.Value, area, out string? problem) is CharacterPosition position)
+            else if (ReadPosition(entry.Value, at, character.Name, rules, context) is CharacterPosition position)
             {
                 party.AllCharacters.Place(character, position);
             }
-            else
-            {
-                context.Dropped(at, $"{problem} {character.Name} is on no map now.");
-            }
         }
+    }
+
+    private static CharacterPosition? ReadPosition(JsonElement json, string at, string name, RuleSet rules, StateReadContext context)
+    {
+        if (Placing.Shape(json, at) is string misshapen)
+        {
+            context.Error(at, misshapen);
+            return null;
+        }
+
+        if (rules.Find(DefinitionTypes.Area, json.GetProperty("area").GetString()!, out string? unknown) is not Definition area)
+        {
+            context.Dropped($"{at}.area", $"{unknown} {name} is on no map now.");
+            return null;
+        }
+
+        if (Placing.Read(rules, json, area, out string? problem) is not CharacterPosition position)
+        {
+            context.Dropped(at, $"{problem} {name} is on no map now.");
+            return null;
+        }
+
+        return position;
     }
 }

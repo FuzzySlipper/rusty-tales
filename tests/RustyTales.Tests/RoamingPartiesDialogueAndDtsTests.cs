@@ -15,10 +15,10 @@ namespace RustyTales.Tests;
 /// <summary>
 /// End-to-end verification of:
 /// - tales.d.ts ergonomics: Number.isFinite/isNaN without shadowing + typed slice(...) overloads.
-/// - #11715: Persistent roaming NPC parties cycling across areas on the clock/turn tick, single-area occupancy,
-///   save/load, talk/contact, move_roaming_party/set_roaming_state, and combat defeat + loot.
+/// - #11715: Parties going round their routes across areas on the clock/turn tick, single-area occupancy,
+///   save/load, talk/contact, set_position/set_attitude, and combat defeat + loot.
 /// - #11716: Reusable topic-table registry, per-speaker asked/once memory and attitude persisting across areas &amp; saves,
-///   speaker_id/speaker_faction/speaker_roaming_party/speaker_attitude/topic_asked/topic_known expressions,
+///   speaker_id/speaker_faction/speaker_party/speaker_attitude/topic_asked/topic_known expressions,
 ///   `topics` command, and attitude-driven shop price multiplier hook.
 /// </summary>
 public sealed class RoamingPartiesDialogueAndDtsTests
@@ -107,30 +107,33 @@ public sealed class RoamingPartiesDialogueAndDtsTests
         scratch.Write("w7-camp/scripts/w7_bridge.ts", """
             hook("shop.price_multiplier", () => {
               const dlg = slice("dialogue");
-              const att = dlg.speakers["umpani_patrol"]?.attitude ?? 0;
+              const att = dlg.speakers["w7-camp.rodan"]?.attitude ?? 0;
               return att >= 2 ? 0.75 : 1.0;
             });
 
             command("probe-slices", () => {
               const balances = slice("balances");
               const pack = slice("pack");
-              const roaming = slice("roaming_parties");
               const dlg = slice("dialogue");
 
               const parsed = Number("42");
               const finiteOk = Number.isFinite(parsed) && !Number.isNaN(parsed);
               const leadClass = party().members[0]?.progression.class_id ?? "";
               const goldTotal = balances.totals["gold"] ?? 0;
-              const patrol = roaming.find((p) => p.id === "umpani_patrol");
+              const patrol = party("w7-camp.umpani_patrol").position;
 
               set("probe_ok", finiteOk && leadClass === "w7-rules:fighter" && pack.shared && goldTotal >= 0);
               set("last_patrol_area", patrol?.area ?? "");
-              set("last_attitude", dlg.speakers["umpani_patrol"]?.attitude ?? 0);
-              say(`probe finite=${finiteOk} patrol=${patrol?.area}@${patrol?.x},${patrol?.y} att=${dlg.speakers["umpani_patrol"]?.attitude ?? 0}`);
+              set("last_attitude", dlg.speakers["w7-camp.rodan"]?.attitude ?? 0);
+              say(`probe finite=${finiteOk} patrol=${patrol?.area}@${patrol?.x},${patrol?.y} att=${dlg.speakers["w7-camp.rodan"]?.attitude ?? 0}`);
+            });
+
+            command("patrol-home", () => {
+              op({ op: "set_position", party: "w7-camp.umpani_patrol", position: { area: "w7-camp:road", at: [1, 0] } });
             });
 
             command("provoke-patrol", () => {
-              op({ op: "apply", do: { op: "set_roaming_state", party: "umpani_patrol", hostile: true } });
+              op({ op: "set_attitude", character: "w7-camp.rodan", toward: party().id, attitude: "hostile" });
             });
             """);
 
@@ -159,7 +162,7 @@ public sealed class RoamingPartiesDialogueAndDtsTests
                   },
                   {
                     "keywords": ["secret"],
-                    "requires": "speaker_attitude() >= 2 and speaker_faction() == 'umpani' and speaker_roaming_party() == 'umpani_patrol'",
+                    "requires": "speaker_attitude() >= 2 and speaker_faction() == 'umpani' and speaker_party() == 'w7-camp.umpani_patrol'",
                     "text": "Rodan: Since we trust you, our base lies north of New City."
                   },
                   {
@@ -246,40 +249,40 @@ public sealed class RoamingPartiesDialogueAndDtsTests
                 "name": "W7 Test",
                 "start": { "area": "road", "entry": "start" },
                 "party": { "min": 1, "max": 4 },
-                "starting_party": ["hero"],
-                "roaming_parties": [
-                  {
-                    "id": "umpani_patrol",
-                    "name": "Umpani Patrol",
-                    "sprite": "w7-art:scout_fig",
-                    "faction": "umpani",
-                    "attitude": 0,
-                    "hostile": false,
-                    "members": ["w7-rules:umpani_scout"],
-                    "items": ["w7-rules:ration"],
-                    "currency": "w7-rules:gold",
-                    "currency_amount": 50,
-                    "event": "patrol_talk",
-                    "route": [
-                      { "area": "road", "at": [1, 0], "wait": 2 },
-                      { "area": "forest", "at": [1, 0], "wait": 2 }
-                    ]
-                  },
-                  {
-                    "id": "hostile_raiders",
-                    "name": "Rattkin Raiders",
-                    "sprite": "w7-art:scout_fig",
-                    "faction": "rattkin",
-                    "hostile": true,
-                    "members": ["w7-rules:umpani_scout"],
-                    "items": ["w7-rules:ration"],
-                    "currency": "w7-rules:gold",
-                    "currency_amount": 50,
-                    "route": [
-                      { "area": "forest", "at": [2, 0], "wait": 5 }
-                    ]
-                  }
+                "starting_party": ["hero"]
+              },
+              {
+                "extends": "w7-rules:umpani_scout", "type": "character", "id": "rodan", "name": "Rodan",
+                "look": { "sprite": "w7-art:scout_fig" },
+                "faction": { "id": "umpani" }
+              },
+              {
+                "type": "party",
+                "id": "umpani_patrol",
+                "name": "Umpani Patrol",
+                "members": [{ "character": "rodan" }],
+                "items": ["w7-rules:ration"],
+                "money": { "w7-rules:gold": 50 },
+                "talk": "patrol_talk",
+                "route": [
+                  { "area": "road", "at": [1, 0], "wait": 2 },
+                  { "area": "forest", "at": [1, 0], "wait": 2 }
                 ]
+              },
+              {
+                "extends": "w7-rules:umpani_scout", "type": "character", "id": "raider", "name": "Rattkin Raider",
+                "look": { "sprite": "w7-art:scout_fig" },
+                "faction": { "id": "rattkin", "attitudes": [{ "toward": "party", "attitude": "hostile" }] }
+              },
+              {
+                "type": "party",
+                "id": "hostile_raiders",
+                "name": "Rattkin Raiders",
+                "members": [{ "character": "raider", "count": 1 }],
+                "items": ["w7-rules:ration"],
+                "money": { "w7-rules:gold": 50 },
+                "on_contact": true,
+                "position": { "area": "forest", "at": [2, 0] }
               }
             ]
             """);
@@ -292,7 +295,7 @@ public sealed class RoamingPartiesDialogueAndDtsTests
         string dts = File.ReadAllText(Path.Combine(campDir, "scripts", "out", "tales.d.ts"));
         Assert.Contains("declare function party(id?: string): PartyHandle;", dts, StringComparison.Ordinal);
         Assert.Contains("declare function slice(key: \"balances\"):", dts, StringComparison.Ordinal);
-        Assert.Contains("declare function slice(key: \"roaming_parties\"):", dts, StringComparison.Ordinal);
+        Assert.Contains("declare function parties(): readonly PartyHandle[];", dts, StringComparison.Ordinal);
         Assert.Contains("declare function slice(key: \"dialogue\"):", dts, StringComparison.Ordinal);
 
         ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
@@ -306,8 +309,8 @@ public sealed class RoamingPartiesDialogueAndDtsTests
         Definition forest = rules.Find(DefinitionTypes.Area, "w7-camp:forest", out _)!;
 
         // 2. Roaming party starts in `road` ONLY (never duplicated in `forest`).
-        Assert.Contains(runner.Actors.InArea(road), a => a.Id == "umpani_patrol" && a.X == 1 && a.Y == 0);
-        Assert.DoesNotContain(runner.Actors.InArea(forest), a => a.Id == "umpani_patrol");
+        Assert.Contains(runner.Actors.InArea(road), a => a.Id == "w7-camp.umpani_patrol" && a.X == 1 && a.Y == 0);
+        Assert.DoesNotContain(runner.Actors.InArea(forest), a => a.Id == "w7-camp.umpani_patrol");
 
         // 3. Talk to Umpani Patrol in `road` -> opens scene with topic-table + speaker context!
         runner.Execute("talk umpani", DeterministicRandom.Shared);
@@ -322,8 +325,8 @@ public sealed class RoamingPartiesDialogueAndDtsTests
         // Asking `rumor`: runs once, grants +2 attitude, unlocks `astral dominae`!
         List<PlayFact> rumorFacts = runner.Execute("ask rumor", DeterministicRandom.Shared);
         Assert.Contains(rumorFacts.OfType<TextFact>(), t => t.Text.Contains("Dark Savant"));
-        Assert.Equal(2, runner.Asking.SpeakerAttitude("umpani_patrol"));
-        Assert.True(runner.Asking.HasAskedTopic("rumor", "umpani_patrol"));
+        Assert.Equal(2, runner.Asking.SpeakerAttitude("w7-camp.rodan"));
+        Assert.True(runner.Asking.HasAskedTopic("rumor", "w7-camp.rodan"));
         Assert.True(runner.Asking.IsTopicKnown("astral dominae"));
 
         // Now `rumor` is spent (once: true) so it disappears from `topics`, while `secret` and `astral dominae` appear!
@@ -345,8 +348,8 @@ public sealed class RoamingPartiesDialogueAndDtsTests
 
         // 5. Two hours pass -> Umpani Patrol moves from `road` to `forest` [1,0] while player stays in `road`!
         runner.Execute("wait 2h", DeterministicRandom.Shared);
-        Assert.DoesNotContain(runner.Actors.InArea(road), a => a.Id == "umpani_patrol");
-        Assert.Contains(runner.Actors.InArea(forest), a => a.Id == "umpani_patrol" && a.X == 1 && a.Y == 0);
+        Assert.DoesNotContain(runner.Actors.InArea(road), a => a.Id == "w7-camp.umpani_patrol");
+        Assert.Contains(runner.Actors.InArea(forest), a => a.Id == "w7-camp.umpani_patrol" && a.X == 1 && a.Y == 0);
 
         // 6. Save/load preserves roaming party position + per-speaker memory/attitude + known topics!
         string saved = SaveFile.ToJson(runner.State, set);
@@ -371,11 +374,11 @@ public sealed class RoamingPartiesDialogueAndDtsTests
         Assert.Contains(secretReply.OfType<TextFact>(), t => t.Text.Contains("north of New City"));
         restored.Execute("bye", DeterministicRandom.Shared);
 
-        // 7. Hostile roaming party combat handoff: move Umpani Patrol out of the way, move onto [1,0] adjacent to hostile_raiders at [2,0] -> starts combat, wins, marks defeated, awards 50 gold + ration!
-        restored.Actors.MoveRoamingParty("umpani_patrol", road, 1, 0, 0, []);
+        // 7. Hostile party combat handoff: move Umpani Patrol out of the way, move onto [1,0] beside the raiders at [2,0] -> starts combat, wins, and what they carried is on them!
+        restored.Execute("patrol-home", DeterministicRandom.Shared);
         decimal goldBeforeFight = restored.State.Party[0].Balances["gold"];
         int rationsBeforeFight = restored.State.CarriedCopies.Count(c => c.Item.Id == "ration");
-        restored.Execute("east", DeterministicRandom.Shared); // steps onto [1,0], adjacent to hostile_raiders [2,0] -> contact combat!
+        restored.Execute("east", DeterministicRandom.Shared); // steps onto [1,0], beside the raiders at [2,0] -> contact combat!
         // Resolve combat if pending (auto-fighter or one attack)
         int guard = 0;
         while (restored.State.PendingCombat is not null && guard++ < 10)
@@ -384,8 +387,8 @@ public sealed class RoamingPartiesDialogueAndDtsTests
         }
 
         Assert.Null(restored.State.PendingCombat);
-        Assert.DoesNotContain(restored.Actors.InArea(forest), a => a.Id == "hostile_raiders");
-        Assert.Equal("defeated", ActorsDomain.StateOf(restored.State.Domains).RoamingParties["hostile_raiders"].Status);
+        Assert.True(Assert.Single(restored.Actors.InArea(forest), a => a.Id == "w7-camp.hostile_raiders").Down);
+        restored.Execute("loot", DeterministicRandom.Shared);
         Assert.Equal(goldBeforeFight + 50m, restored.State.Party[0].Balances["gold"]);
         Assert.Equal(rationsBeforeFight + 1, restored.State.CarriedCopies.Count(c => c.Item.Id == "ration"));
     }

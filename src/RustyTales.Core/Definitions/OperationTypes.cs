@@ -569,11 +569,11 @@ public static class OperationTypes
 
     public static DefinitionType TransferItem { get; } = new(
         "transfer_item",
-        "Two-way item transfer between party pack, member packs (\"pack:<member>\"), map container objects (\"object:<id>\"), another character's pack (\"character:<id>\", or a targeted spell's creature), floor cells (\"floor:<x>,<y>\"), and the town vault (\"vault\"), preserving per-copy state and enforcing ownership/container rules. Pass opaque \"place\" to move one exact copy from any holder.",
+        "Two-way item transfer between party pack, member packs (\"pack:<member>\"), map container objects (\"object:<id>\"), another character's pack (\"character:<id>\", or a targeted spell's creature), what a party carries in common (\"party:<id>\"), floor cells (\"floor:<x>,<y>\"), and the town vault (\"vault\"), preserving per-copy state and enforcing ownership/container rules. Pass opaque \"place\" to move one exact copy from any holder.",
         [
             new("place", new TextKind(), false, "Optional opaque EntityPlace key (returned by pack/party/items_in/shop_offers; re-read after moving) naming the exact item copy to move. Overrides \"from\" and \"item\"."),
-            new("from", new TextKind(), false, "Source container: \"pack\", \"pack:<member>\", \"object:<id>\", \"character:<id>\", \"floor:<x>,<y>\", \"vault\", or \"target\" (default when targeted by a spell and \"place\" is omitted)."),
-            new("to", new TextKind(), false, "Destination container: \"pack\" (default), \"pack:<member>\", \"object:<id>\", \"character:<id>\", \"floor:<x>,<y>\", \"vault\", or \"target\"."),
+            new("from", new TextKind(), false, "Source container: \"pack\", \"pack:<member>\", \"object:<id>\", \"character:<id>\", \"party:<id>\", \"floor:<x>,<y>\", \"vault\", or \"target\" (default when targeted by a spell and \"place\" is omitted)."),
+            new("to", new TextKind(), false, "Destination container: \"pack\" (default), \"pack:<member>\", \"object:<id>\", \"character:<id>\", \"party:<id>\", \"floor:<x>,<y>\", \"vault\", or \"target\"."),
             new("item", new ReferenceKind("item"), false, "Optional specific item ID to transfer; without it (and without \"place\"), takes the first available item."),
             new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional number of copies to transfer (default 1; ignored when \"place\" targets a single copy)."),
             new("policy", new EnumKind(["default", "allow", "refuse", "ignore_owner"]), false, "Ownership check policy when taking from an owned source: \"default\" (source object's theft_policy), \"allow\", \"refuse\", or \"ignore_owner\"."),
@@ -643,6 +643,7 @@ public static class OperationTypes
             new("owner", new TextKind(), false, "Optional owner stamp for each created copy (for example \"party\")."),
             new("state", new MapKind(new TextKind(), new ExpressionKind(null, ActionRoots)), false, "Optional per-copy item_state overrides evaluated when creating each copy (identified, cursed, charges, or declared item_state IDs)."),
             To,
+            new("place", new TextKind(), false, "Give them to someone outside the party, or put them in an object, instead: \"character:<id>\", \"party:<id>\" for what a party carries in common, or \"object:<area>@<id>\"."),
         ],
         """{ "op": "give_item", "item": "rules:short_sword", "count": "1", "state": { "prefix": "'Fine'", "bonus_dmg": "2" } }""");
 
@@ -664,7 +665,7 @@ public static class OperationTypes
             new("currency", new ReferenceKind("currency"), true, "The currency definition to grant."),
             new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Amount to grant (>= 0)."),
             To,
-            new("place", new TextKind(), false, "Give it to someone outside the party or put it in an object instead: \"character:<id>\" or \"object:<area>@<id>\"."),
+            new("place", new TextKind(), false, "Give it to someone outside the party or put it in an object instead: \"character:<id>\", \"party:<id>\" for what a party holds in common, or \"object:<area>@<id>\"."),
         ],
         """{ "op": "give_currency", "currency": "rules:gold", "amount": "250" }""");
 
@@ -674,7 +675,7 @@ public static class OperationTypes
         [
             new("currency", new ReferenceKind("currency"), true, "The currency definition to spend."),
             new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Amount to deduct (>= 0)."),
-            new("place", new TextKind(), false, "Take it from someone outside the party or from an object instead: \"character:<id>\" or \"object:<area>@<id>\"."),
+            new("place", new TextKind(), false, "Take it from someone outside the party or from an object instead: \"character:<id>\", \"party:<id>\" for what a party holds in common, or \"object:<area>@<id>\"."),
         ],
         """{ "op": "take_currency", "currency": "rules:gold", "amount": "50" }""");
 
@@ -748,38 +749,15 @@ public static class OperationTypes
         ],
         """{ "op": "set_transport", "transport": "world:horse" }""");
 
-    public static DefinitionType MoveRoamingParty { get; } = new(
-        "move_roaming_party",
-        "Relocates a persistent campaign roaming party to a specific area and [x, y] cell (and optional route stop index), persisted across saves.",
-        [
-            new("party", new TextKind(), true, "The roaming party ID declared in campaign.roaming_parties."),
-            new("area", new ReferenceKind("area"), true, "Destination area."),
-            new("at", new ListKind(new IntegerKind(), 2), true, "Destination [x, y] cell in that area."),
-            new("route_index", new IntegerKind(), false, "Optional 0-based route stop index to resume from."),
-        ],
-        """{ "op": "move_roaming_party", "party": "umpani_patrol", "area": "world:road", "at": [3, 2] }""");
-
-    public static DefinitionType SetRoamingState { get; } = new(
-        "set_roaming_state",
-        "Updates a persistent campaign roaming party's lifecycle state (roaming, waiting, departed, defeated, joined), hostility, passability, or faction.",
-        [
-            new("party", new TextKind(), true, "The roaming party ID declared in campaign.roaming_parties."),
-            new("state", new EnumKind(["roaming", "waiting", "departed", "defeated", "joined"]), false, "Optional new lifecycle state."),
-            new("hostile", new BooleanKind(), false, "Optional new hostility flag."),
-            new("passable", new BooleanKind(), false, "Optional passability flag; when true the party can walk through this roaming party's cell while still talking to it."),
-            new("faction", new TextKind(), false, "Optional new faction ID."),
-        ],
-        """{ "op": "set_roaming_state", "party": "umpani_patrol", "state": "departed" }""");
-
     public static DefinitionType SetSpeakerAttitude { get; } = new(
         "set_speaker_attitude",
         "Adjusts or sets a speaker's persisted dialogue attitude (defaults to the active conversation speaker when speaker is omitted).",
         [
-            new("speaker", new TextKind(), false, "Optional speaker or roaming party ID; defaults to the active speaker."),
+            new("speaker", new TextKind(), false, "ID of the character spoken to; without it, the active speaker."),
             new("delta", new IntegerKind(), false, "Optional integer adjustment added to the speaker's attitude."),
             new("value", new IntegerKind(), false, "Optional explicit integer attitude value."),
         ],
-        """{ "op": "set_speaker_attitude", "speaker": "umpani_patrol", "delta": 2 }""");
+        """{ "op": "set_speaker_attitude", "speaker": "road.rodan", "delta": 2 }""");
 
     public static DefinitionType UnlockTopic { get; } = new(
         "unlock_topic",
@@ -854,11 +832,12 @@ public static class OperationTypes
 
     public static DefinitionType SetBehavior { get; } = new(
         "set_behavior",
-        "Changes what a character is doing (for example \"larva\" to \"adult\"), the figure it is drawn with, or how often it acts. Its behavior's state_sprites give the figure for each state.",
+        "Changes what a character is doing (for example \"larva\" to \"adult\"), the figure it is drawn with, whether others can walk through it, or how often it acts. Its behavior's state_sprites give the figure for each state.",
         [
             new("character", new TextKind(), true, "The character's ID."),
             new("state", new TextKind(), false, "The name of what it does now, which behavior_state(id) reads."),
             new("sprite", new TextKind(), false, "The asset (module:id) it is drawn with whatever its state, or \"\" to go back to what its definition says."),
+            new("passable", new BooleanKind(), false, "Whether others can walk through the cell it stands in from now on, and still talk to it."),
             new("acts_every_turns", new IntegerKind(), false, "It acts once every this many turns from now on (at least 1)."),
         ],
         """{ "op": "set_behavior", "character": "wild.cave.cocoon", "state": "adult" }""");
@@ -1005,8 +984,6 @@ public static class OperationTypes
         (BitSet, OperationScope.World),
         (BitToggle, OperationScope.World),
         (SetTransport, OperationScope.World),
-        (MoveRoamingParty, OperationScope.World),
-        (SetRoamingState, OperationScope.World),
         (SetSpeakerAttitude, OperationScope.World),
         (UnlockTopic, OperationScope.World),
         (SetTile, OperationScope.World),

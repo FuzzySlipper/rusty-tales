@@ -9,15 +9,17 @@ using RustyTales.Core.Rules;
 namespace RustyTales.Core.Domains;
 
 /// <summary>
-/// Goods and money kept in one place: a character's own pack and purse, or what an object in an area holds. Whoever
+/// Goods and money kept in one place: a character's own pack and purse, what a party carries in common, or what an object in an area holds. Whoever
 /// trades from it, what they sell or earn is there once.
 /// </summary>
 internal sealed class Goods
 {
     /// <summary>How a definition or operation names such a place.</summary>
-    public const string Forms = "\"own\" is the character's own pack and purse, \"object:counter\" an object of the area it lives in, \"object:forge@counter\" one of another area, and \"character:<id>\" someone else's pack and purse.";
+    public const string Forms = "\"own\" is the character's own pack and purse, \"object:counter\" an object of the area it lives in, \"object:forge@counter\" one of another area, \"character:<id>\" someone else's pack and purse, and \"party:<id>\" what a party carries in common and the money it holds.";
 
-    private readonly Character? _holder;
+    private const string PartyPrefix = "party:";
+
+    private readonly Pack? _pack;
     private readonly List<ItemCopy>? _contents;
     private readonly int _spaces;
     private readonly decimal? _maxWeight;
@@ -26,8 +28,15 @@ internal sealed class Goods
     private Goods(string name, Character holder)
     {
         Name = name;
-        _holder = holder;
+        _pack = holder.Pack;
         Balances = holder.Balances;
+    }
+
+    private Goods(CharacterParty party)
+    {
+        Name = party.Name;
+        _pack = party.Stash;
+        Balances = party.Balances;
     }
 
     private Goods(string name, WorldObjectState state, List<ItemCopy> contents, int spaces, decimal? maxWeight, string? owner)
@@ -47,10 +56,10 @@ internal sealed class Goods
     public Dictionary<string, decimal> Balances { get; }
 
     /// <summary>The items there, not those inside them.</summary>
-    public IEnumerable<ItemCopy> Items => _contents ?? _holder!.Pack.Copies;
+    public IEnumerable<ItemCopy> Items => _contents ?? _pack!.Copies;
 
     /// <summary>
-    /// The place <paramref name="text"/> names, written in full (<c>character:&lt;id&gt;</c> or
+    /// The place <paramref name="text"/> names, written in full (<c>character:&lt;id&gt;</c>, <c>party:&lt;id&gt;</c> or
     /// <c>object:&lt;area&gt;@&lt;id&gt;</c>), or null and why it is none.
     /// </summary>
     public static string? PlaceOf(RuleSet rules, string text, string module, Definition? home, string own, out string? problem)
@@ -61,7 +70,8 @@ internal sealed class Goods
             return $"character:{own}";
         }
 
-        if (text.StartsWith("character:", StringComparison.Ordinal) && text.Length > "character:".Length)
+        if ((text.StartsWith("character:", StringComparison.Ordinal) && text.Length > "character:".Length)
+            || (text.StartsWith(PartyPrefix, StringComparison.Ordinal) && text.Length > PartyPrefix.Length))
         {
             return text;
         }
@@ -104,6 +114,12 @@ internal sealed class Goods
     /// <summary>What is kept at <paramref name="place"/>, written in full, or null when there is no such person or object now.</summary>
     public static Goods? At(CampaignRunner runner, string? place)
     {
+        if (place?.StartsWith(PartyPrefix, StringComparison.Ordinal) == true)
+        {
+            // The player's own characters hold their money, so their party is no place to trade from.
+            return runner.Parties.Find(place[PartyPrefix.Length..]) is CharacterParty party && !runner.Parties.IsPlayers(party) ? new Goods(party) : null;
+        }
+
         if (!EntityPlace.TryParse(place, out EntityPlace? parsed))
         {
             return null;
@@ -140,7 +156,7 @@ internal sealed class Goods
         }
         else
         {
-            _holder!.Pack.AddRect(kept, runner.Packs.Columns, runner.Packs.Spaces);
+            _pack!.AddRect(kept, runner.Packs.Columns, runner.Packs.Spaces);
         }
     }
 
@@ -153,8 +169,8 @@ internal sealed class Goods
             return;
         }
 
-        int cell = Enumerable.Range(0, _holder!.Pack.CopyCells.Count).First(index => copy.Equals(_holder.Pack.CopyAt(index)));
-        _holder.Pack.RemoveAt(cell);
+        int cell = Enumerable.Range(0, _pack!.CopyCells.Count).First(index => copy.Equals(_pack.CopyAt(index)));
+        _pack.RemoveAt(cell);
     }
 
     /// <summary>Adds money, or takes it when <paramref name="amount"/> is less than 0.</summary>

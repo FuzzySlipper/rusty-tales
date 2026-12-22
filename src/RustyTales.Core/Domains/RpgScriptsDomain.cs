@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
@@ -199,7 +200,8 @@ public sealed class RpgScriptsDomain : ITalesDomain
             new("amount", new NumberKind(), true, "Base experience amount (>= 0)."),
             new("each", new BooleanKind(), false, "If true, requests giving the full amount to each eligible member rather than splitting (default false)."),
             new("source", new TextKind(), false, "Optional award origin label passed to progression hooks (default \"script\")."),
-            new("survivors", new ListKind(new TextKind()), false, "Optional list of surviving party member IDs/names/indices; when omitted, standing status is derived from each member's tracks (level track > 0)."),
+            new("party", new TextKind(), false, "ID of the party that earns it. Without it, the player's. Only members with progression take a share."),
+            new("survivors", new ListKind(new TextKind()), false, "Optional list of surviving party member IDs (names or indices too, for the player's party); when omitted, standing status is derived from each member's tracks (level track > 0)."),
         ],
         """{ "op": "award_xp", "amount": 1200, "source": "combat" }""");
 
@@ -343,8 +345,9 @@ public sealed class RpgScriptsDomain : ITalesDomain
 
     public static DefinitionType StartCombatOp { get; } = new(
         "start_combat",
-        "Starts a turn-based combat from a named encounter OR dynamically composed groups (with custom counts, rows, group indices, and level overrides).",
+        "Starts a turn-based combat against people already in the campaign (against), a named encounter, or dynamically composed groups (with custom counts, rows, group indices, and level overrides). against goes with either of the others.",
         [
+            new("against", new ListKind(new TextKind()), false, "IDs of characters and parties to fight. They fight as themselves: afterwards they are where they were, with the wounds they took, and whoever fell lies there with their belongings."),
             new("encounter", new ReferenceKind("encounter"), false, "Optional named encounter (module:id). Omit when supplying groups."),
             new("name", new TextKind(), false, "Optional display name for a dynamically composed encounter."),
             new("combat", new ReferenceKind("combat"), false, "Optional combat definition (module:id); defaults to the ruleset's combat."),
@@ -362,48 +365,20 @@ public sealed class RpgScriptsDomain : ITalesDomain
 
     public static DefinitionType AdvanceRoamingOp { get; } = new(
         "advance_roaming",
-        "Gives every active roaming party one or more turns now, on top of those the calendar brings (asking roaming.turn before default route stepping).",
+        "Gives every party with a route one or more turns now, on top of those the calendar brings (asking roaming.turn before default route stepping).",
         [
             new("ticks", new IntegerKind(), false, "Number of simulation ticks to advance (default 1)."),
         ],
         """{ "op": "advance_roaming", "ticks": 1 }""");
 
-    public static DefinitionType UpdateRoamingOp { get; } = new(
-        "update_roaming",
-        "Mutates a persistent roaming party's location, area/cell, target_location, activity, lifecycle state, hostility, health, carried items, currency, event log, and arbitrary key-value data.",
+    public static DefinitionType EngageOp { get; } = new(
+        "engage",
+        "Has a character, or a party through whoever leads it, start talking to the player's party, wherever they are: it becomes the speaker and its event runs. Refused while the player is busy with something else. To fight them, start_combat with against.",
         [
-            new("party", new TextKind(), true, "Roaming party ID declared in campaign.roaming_parties."),
-            new("area", new ReferenceKind("area"), false, "Optional destination area (module:id)."),
-            new("at", new ListKind(new IntegerKind(), 2), false, "Optional destination [x, y] cell."),
-            new("location", new TextKind(), false, "Optional abstract graph location node ID (empty string clears)."),
-            new("target_location", new TextKind(), false, "Optional abstract destination node ID (empty string clears)."),
-            new("activity", new TextKind(), false, "Optional rule-defined activity tag."),
-            new("state", new EnumKind(["roaming", "waiting", "departed", "defeated", "joined"]), false, "Optional lifecycle state."),
-            new("hostile", new BooleanKind(), false, "Optional hostility flag."),
-            new("passable", new BooleanKind(), false, "Optional passability flag."),
-            new("faction", new TextKind(), false, "Optional faction ID (empty string clears)."),
-            new("health", new NumberKind(), false, "Optional numeric health/strength metric."),
-            new("route_index", new IntegerKind(), false, "Optional 0-based route stop index."),
-            new("wait_remaining", new IntegerKind(), false, "Optional ticks remaining before next default route advance."),
-            new("add_item", new TextKind(), false, "Optional item ID to add to the roaming party's carried items."),
-            new("remove_item", new TextKind(), false, "Optional item ID to remove from the roaming party's carried items."),
-            new("currency_amount", new NumberKind(), false, "Optional new carried currency amount."),
-            new("data", new MapKind(new TextKind(), new ScalarKind()), false, "Optional key-value scalar updates merged into the roaming party's persisted data map."),
-            new("append_log", new TextKind(), false, "Optional log entry appended to the roaming party's persisted event log."),
-            new("max_log", new IntegerKind(), false, "Optional maximum log length (drops oldest entries when exceeded, for example 5)."),
+            new("who", new TextKind(), true, "ID of a character or a party."),
+            new("event", new ReferenceKind("event"), false, "The event or scene to run. Without it, the party's talk, else the character's services.talk."),
         ],
-        """{ "op": "update_roaming", "party": "rival_1", "location": "crossroads", "activity": "seeking", "append_log": "Arrived at crossroads", "max_log": 5 }""");
-
-    public static DefinitionType EngageRoamingOp { get; } = new(
-        "engage_roaming",
-        "Hands off a roaming party interaction into a meeting/dialogue event, trade/shop event, or roaming combat (preserving roaming combat spoils and defeated status).",
-        [
-            new("party", new TextKind(), true, "Roaming party ID."),
-            new("mode", new EnumKind(["meet", "trade", "fight"]), false, "Interaction mode: \"meet\" (default), \"trade\", or \"fight\"."),
-            new("event", new ReferenceKind("event"), false, "Optional event/scene to run for meet or trade (defaults to the roaming party's declared event/scene)."),
-            new("encounter", new ReferenceKind("encounter"), false, "Optional encounter override for mode \"fight\"."),
-        ],
-        """{ "op": "engage_roaming", "party": "rival_1", "mode": "fight" }""");
+        """{ "op": "engage", "who": "tale.merchants", "event": "tale:roadside_offer" }""");
 
     public string Id => "rpg-scripts";
 
@@ -498,8 +473,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(ResistSaveOp, ApplyScriptResistSave));
         domain.ScriptOperation(new ScriptOperation(StartCombatOp, ApplyStartCombat));
         domain.ScriptOperation(new ScriptOperation(AdvanceRoamingOp, ApplyAdvanceRoaming));
-        domain.ScriptOperation(new ScriptOperation(UpdateRoamingOp, ApplyUpdateRoaming));
-        domain.ScriptOperation(new ScriptOperation(EngageRoamingOp, ApplyEngageRoaming));
+        domain.ScriptOperation(new ScriptOperation(EngageOp, ApplyEngage));
         PresentationCues.Register(domain);
         domain.ScriptOperation(BoardOperation(OperationTypes.MoveCharacter));
         domain.ScriptOperation(BoardOperation(OperationTypes.PushParty));
@@ -1121,21 +1095,27 @@ public sealed class RpgScriptsDomain : ITalesDomain
         string source = json.TryGetProperty("source", out JsonElement srcEl) && !string.IsNullOrWhiteSpace(srcEl.GetString())
             ? srcEl.GetString()!
             : "script";
+        IReadOnlyList<Character> to = campaign.Campaign.Party;
+        bool players = true;
+        if (json.OptionalText("party") is string partyId)
+        {
+            CharacterParty party = campaign.Runner.Parties.Find(partyId) ?? throw new ScriptRefusedException($"award_xp: no party has the ID '{partyId}'.");
+            players = campaign.Runner.Parties.IsPlayers(party);
+            to = [.. party.Members];
+        }
+
         List<bool> standing;
         if (json.TryGetProperty("survivors", out JsonElement survEl))
         {
-            HashSet<int> aliveIndices = [];
-            foreach (JsonElement item in survEl.EnumerateArray())
-            {
-                aliveIndices.Add(ScriptMembers.Require(campaign, item.GetString() ?? "", "award_experience") - 1);
-            }
-
-            standing = Enumerable.Range(0, campaign.Campaign.Party.Count).Select(aliveIndices.Contains).ToList();
+            HashSet<string> up = [.. survEl.EnumerateArray().Select(item => item.GetString() ?? "")
+                .Select(named => players ? to[ScriptMembers.Require(campaign, named, "award_xp") - 1].Id
+                    : to.FirstOrDefault(who => who.Id == named)?.Id ?? throw new ScriptValueException($"award_xp: '{named}' is not in that party"))];
+            standing = [.. to.Select(who => up.Contains(who.Id))];
         }
         else
         {
             Definition? levelTrack = campaign.Rules.LevelTrack;
-            standing = campaign.Campaign.Party.Select(c =>
+            standing = to.Select(c =>
             {
                 if (levelTrack is null)
                 {
@@ -1146,7 +1126,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
             }).ToList();
         }
 
-        campaign.Runner.Advancement.AwardFromSource(campaign.Campaign.Area, "$", source, amount, each, standing, campaign.Dice, campaign.FactSink);
+        campaign.Runner.Advancement.AwardFromSource(campaign.Campaign.Area, "$", source, amount, each, standing, campaign.Dice, campaign.FactSink, to: to);
     }
 
     private static void ApplyChangeClass(DomainContext context, JsonElement json)
@@ -1360,15 +1340,18 @@ public sealed class RpgScriptsDomain : ITalesDomain
             throw new ScriptRefusedException("start_combat requires a loaded combat definition.");
         }
 
+        List<Character> opponents = [];
+        if (json.TryGetProperty("against", out JsonElement against))
+        {
+            opponents = campaign.Runner.Fights.Opponents(against.EnumerateArray().Select(id => id.GetString()!), out string? problem)
+                ?? throw new ScriptRefusedException($"start_combat: {problem}");
+        }
+
         if (json.TryGetProperty("encounter", out JsonElement encEl) && !string.IsNullOrWhiteSpace(encEl.GetString()))
         {
             Definition encounter = campaign.Rules.Find(DefinitionTypes.Encounter, encEl.GetString()!, out _)
                 ?? throw new ScriptValueException($"start_combat names unknown encounter \"{encEl.GetString()}\".");
-            if (campaign.Runner.Fights.StartFight(null, encounter, combatDef, campaign.Dice, campaign.FactSink) is Definition next)
-            {
-                campaign.Runner.Chain.Run(next, campaign.Dice, campaign.FactSink);
-            }
-
+            Start(encounter);
             return;
         }
 
@@ -1383,15 +1366,24 @@ public sealed class RpgScriptsDomain : ITalesDomain
                 throw new ScriptValueException($"start_combat could not compose encounter: {error}");
             }
 
-            if (campaign.Runner.Fights.StartFight(null, compiled, combatDef, campaign.Dice, campaign.FactSink) is Definition next)
-            {
-                campaign.Runner.Chain.Run(next, campaign.Dice, campaign.FactSink);
-            }
-
+            Start(compiled);
             return;
         }
 
-        throw new ScriptValueException("start_combat requires either \"encounter\" or a non-empty \"groups\" array.");
+        if (opponents.Count == 0)
+        {
+            throw new ScriptValueException("start_combat needs against, encounter or a non-empty groups array.");
+        }
+
+        Start(null);
+
+        void Start(Definition? encounter)
+        {
+            if (campaign.Runner.Fights.StartFightWith(null, encounter, opponents, combatDef, campaign.Dice, campaign.FactSink) is Definition next)
+            {
+                campaign.Runner.Chain.Run(next, campaign.Dice, campaign.FactSink);
+            }
+        }
     }
 
     private static void ApplyAdvanceRoaming(DomainContext context, JsonElement json)
@@ -1403,67 +1395,15 @@ public sealed class RpgScriptsDomain : ITalesDomain
         campaign.Runner.Actors.AdvanceRoamingParties(ticks, campaign.Dice, campaign.FactSink);
     }
 
-    private static void ApplyUpdateRoaming(DomainContext context, JsonElement json)
+    private static void ApplyEngage(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        string party = Text(json, "party");
-        Definition? area = json.TryGetProperty("area", out JsonElement aEl) && !string.IsNullOrWhiteSpace(aEl.GetString())
-            ? campaign.Rules.Find(DefinitionTypes.Area, aEl.GetString()!, out _)
-                ?? throw new ScriptValueException($"update_roaming names unknown area \"{aEl.GetString()}\".")
+        Definition? evt = json.OptionalText("event") is string id
+            ? campaign.Rules.Find(DefinitionTypes.Event, id, out string? unknown) ?? throw new ScriptValueException($"engage: {unknown}")
             : null;
-        (int X, int Y)? cell = json.TryGetProperty("at", out JsonElement atEl)
-            ? (atEl[0].GetInt32(), atEl[1].GetInt32())
-            : null;
-        string? location = json.OptionalText("location");
-        string? targetLocation = json.OptionalText("target_location");
-        string? activity = json.OptionalText("activity");
-        string? status = json.OptionalText("state");
-        bool? hostile = json.OptionalBoolean("hostile");
-        bool? passable = json.OptionalBoolean("passable");
-        string? faction = json.OptionalText("faction");
-        decimal? health = json.OptionalDecimal("health");
-        int? routeIndex = json.OptionalInt32("route_index");
-        int? waitRemaining = json.OptionalInt32("wait_remaining");
-        string? addItem = json.OptionalText("add_item");
-        string? removeItem = json.OptionalText("remove_item");
-        decimal? currencyAmount = json.OptionalDecimal("currency_amount");
-        string? appendLog = json.OptionalText("append_log");
-        int? maxLog = json.OptionalInt32("max_log");
-
-        Dictionary<string, Value>? dataUpdates = null;
-        if (json.TryGetProperty("data", out JsonElement dataEl))
+        if (campaign.Runner.Actors.Engage(Text(json, "who"), evt, campaign.Dice, campaign.FactSink) is string problem)
         {
-            dataUpdates = new Dictionary<string, Value>(StringComparer.Ordinal);
-            foreach (JsonProperty entry in dataEl.EnumerateObject())
-            {
-                dataUpdates[entry.Name] = entry.Value.ValueKind switch
-                {
-                    JsonValueKind.True => Value.Of(true),
-                    JsonValueKind.False => Value.Of(false),
-                    JsonValueKind.Number when entry.Value.TryGetDecimal(out decimal num) => Value.Of(num),
-                    JsonValueKind.String => Value.Of(entry.Value.GetString()!),
-                    _ => Value.Of(entry.Value.GetRawText()),
-                };
-            }
+            throw new ScriptRefusedException($"engage: {problem}");
         }
-
-        campaign.Runner.Actors.UpdateRoamingParty(
-            party, area, cell, location, targetLocation, activity, status, hostile, passable, faction,
-            health, routeIndex, waitRemaining, addItem, removeItem, currencyAmount, dataUpdates,
-            appendLog, maxLog, campaign.FactSink);
-    }
-
-    private static void ApplyEngageRoaming(DomainContext context, JsonElement json)
-    {
-        CampaignContext campaign = CampaignContext.Of(context);
-        string party = Text(json, "party");
-        string mode = json.OptionalText("mode") ?? "meet";
-        Definition? evt = json.TryGetProperty("event", out JsonElement eEl) && !string.IsNullOrWhiteSpace(eEl.GetString())
-            ? campaign.Rules.Find(DefinitionTypes.Event, eEl.GetString()!, out _)
-            : null;
-        Definition? enc = json.TryGetProperty("encounter", out JsonElement encEl) && !string.IsNullOrWhiteSpace(encEl.GetString())
-            ? campaign.Rules.Find(DefinitionTypes.Encounter, encEl.GetString()!, out _)
-            : null;
-        campaign.Runner.Actors.EngageRoamingParty(party, mode, evt, enc, campaign.Dice, campaign.FactSink);
     }
 }

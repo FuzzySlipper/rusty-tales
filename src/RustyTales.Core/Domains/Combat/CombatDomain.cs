@@ -37,7 +37,8 @@ public sealed class CombatDomain : ITalesDomain
         "combat",
         "Fights an encounter with the ruleset's combat loop. The party keeps the damage it takes.",
         [
-            new("encounter", new ReferenceKind("encounter"), true, "Who the party fights."),
+            new("encounter", new ReferenceKind("encounter"), false, "Who the party fights: characters made for this fight, who are gone after it. Needed unless against says who."),
+            new("against", new ListKind(new TextKind()), false, "IDs of characters and parties already in the campaign whom the party fights, alone or beside the encounter's. They fight as themselves: afterwards they are where they were, with the wounds they took, and whoever fell lies there with their belongings. Whoever is down already stays out of it."),
             new("combat", new ReferenceKind("combat"), false, "The combat definition; needed only when the module set has more than one."),
             new("party_start", new ListKind(new IntegerKind(), 2), false, "On a combat field, the party's starting cell [x, y]; members deploy outward from it. Without it, the combat definition chooses the party's edge."),
             new("enemies_start", new ListKind(new IntegerKind(), 2), false, "On a combat field, the enemies' starting cell [x, y]; members deploy outward from it. Without it, the combat definition chooses the characters' edge."),
@@ -116,6 +117,11 @@ public sealed class CombatDomain : ITalesDomain
 
             Definition? combat = null;
             rules.References.TryGetValue((definition, "$.encounter"), out Definition? encounter);
+            if (definition.Json.TryGetProperty("against", out JsonElement against) ? against.GetArrayLength() == 0 : !definition.Json.TryGetProperty("encounter", out _))
+            {
+                Error(definition, "event.combat", "$", "A fight needs an encounter, or against with the ID of at least one character or party.");
+            }
+
             if (definition.Json.TryGetProperty("combat", out _))
             {
                 rules.References.TryGetValue((definition, "$.combat"), out combat);

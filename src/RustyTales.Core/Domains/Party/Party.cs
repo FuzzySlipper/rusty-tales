@@ -14,76 +14,106 @@ public sealed class PartyMembers(CampaignRunner runner)
 
     private RuleSet Rules => runner.Rules;
 
+    /// <summary>Runs a join or dismiss event, for the player's party or the one it names.</summary>
     internal Definition? Change(Definition evt, List<PlayFact> facts)
     {
         Definition definition = Rules.Reference(evt, "$.character");
-        Character? present = State.Party.FirstOrDefault(character => character.Template == definition);
-        Character? stranded = State.Stranded.FirstOrDefault(character => character.Template == definition);
         bool joining = evt.Json.GetProperty("kind").GetString() == "join";
-        (int Min, int Max) size = PartyDomain.SizeOf(State.Campaign);
-        string? refused = joining
-            ? present is not null ? $"{present.Name} is already in the party."
-                : stranded is not null ? $"{stranded.Name} is stranded in {stranded.Position?.Area.Name ?? "parts unknown"} and must be rescued before rejoining."
-                : State.Party.Count >= size.Max ? "The party is at its campaign maximum; dismiss a member before recruiting." : null
-            : present is null ? $"{Rules.Prototypes[definition].Name} is not in the party."
-                : State.Party.Count <= size.Min ? "Dismissal would take the party below its campaign minimum." : null;
+        string? refused = evt.Json.OptionalText("party") is string id && id != State.Characters.Id
+            ? ChangeOther(id, definition, joining, facts)
+            : ChangePlayers(definition, joining, facts);
         if (refused is not null)
         {
             facts.Add(new RefusedFact(refused));
-            return runner.Chain.Next(evt, "$.on_refused");
         }
 
-        Character character;
+        return runner.Chain.Next(evt, refused is null ? "$.next" : "$.on_refused");
+    }
+
+    private string? ChangeOther(string id, Definition definition, bool joining, List<PlayFact> facts)
+    {
+        if (runner.Parties.Find(id) is not CharacterParty party)
+        {
+            return $"no party has the ID '{id}'.";
+        }
+
         if (joining)
         {
-            Character? inRoster = State.Roster.FirstOrDefault(candidate => candidate.Template == definition);
-            Character? absent = inRoster is null ? State.Dismissed.FirstOrDefault(candidate => candidate.Template == definition) : null;
-            if (inRoster is not null)
-            {
-                character = inRoster;
-                State.Roster.Remove(character);
-            }
-            else if (absent is not null)
-            {
-                character = absent;
-                State.Dismissed.Remove(character);
-            }
-            else if (State.Characters.AllCharacters.Find(new CharacterSource(definition.QualifiedId).Id) is Character resident)
-            {
-                character = resident;
-                Whereabouts.Set(runner, character, null);
-            }
-            else
-            {
-                character = Rules.Prototypes[definition].Copy();
-                if (!State.Characters.AllCharacters.AddNew(character, out string problem))
-                {
-                    facts.Add(new RefusedFact(problem));
-                    return runner.Chain.Next(evt, "$.on_refused");
-                }
-
-                CharacterMaker.Finish(Rules, character, State.Seed);
-            }
-
-            State.Party.Add(character);
-            runner.Packs.Settle(State);
+            return Recruit(definition, out string? problem) is Character recruit ? runner.Parties.Join(party, recruit, null, facts) : problem;
         }
-        else
+
+        return party.Members.FirstOrDefault(member => member.Template == definition) is Character present
+            ? runner.Parties.Leave(present, facts)
+            : $"{Rules.Prototypes[definition].Name} is not in {party.Name}.";
+    }
+
+    private string? ChangePlayers(Definition definition, bool joining, List<PlayFact> facts)
+    {
+        if (State.Characters.PlayerParty is not CharacterParty party)
         {
-            character = present!;
-            State.Party.Remove(character);
-            Systemic.SystemicDomain.MarkClockIndexDirty(State);
-            State.Dismissed.Add(character);
-            runner.Actors.SendHome(character);
-            if (ReferenceEquals(State.ViewedCharacter, character))
-            {
-                State.ViewedCharacter = null;
-                State.Picture = null;
-            }
+            return "the player has one character here, and no party to join or leave.";
         }
 
-        facts.Add(new PartyFact(joining, definition, character.Name, State.Party.Count));
-        return runner.Chain.Next(evt, "$.next");
+        Character? present = State.Party.FirstOrDefault(character => character.Template == definition);
+        (int Min, int Max) size = PartyDomain.SizeOf(State.Campaign);
+        if (!joining)
+        {
+            if (present is null)
+            {
+                return $"{Rules.Prototypes[definition].Name} is not in the party.";
+            }
+
+            if (State.Party.Count <= size.Min)
+            {
+                return "Dismissal would take the party below its campaign minimum.";
+            }
+
+            string? kept = runner.Parties.Leave(present, facts);
+            if (kept is null)
+            {
+                runner.Actors.SendHome(present);
+            }
+
+            return kept;
+        }
+
+        if (present is not null)
+        {
+            return $"{present.Name} is already in the party.";
+        }
+
+        if (State.Stranded.FirstOrDefault(character => character.Template == definition) is Character stranded)
+        {
+            return $"{stranded.Name} is stranded in {stranded.Position?.Area.Name ?? "parts unknown"} and must be rescued before rejoining.";
+        }
+
+        if (State.Party.Count >= size.Max)
+        {
+            return "The party is at its campaign maximum; dismiss a member before recruiting.";
+        }
+
+        return Recruit(definition, out string? problem) is Character recruit ? runner.Parties.Join(party, recruit, null, facts) : problem;
+    }
+
+    /// <summary>Who <paramref name="definition"/> means when they are asked to join: whoever waits at the tavern, else the one person it describes, made now if they never were.</summary>
+    private Character? Recruit(Definition definition, out string? problem)
+    {
+        problem = null;
+        if ((State.Roster.FirstOrDefault(candidate => candidate.Template == definition)
+            ?? State.Characters.AllCharacters.Find(new CharacterSource(definition.QualifiedId).Id)) is Character known)
+        {
+            return known;
+        }
+
+        Character character = Rules.Prototypes[definition].Copy();
+        if (!State.Characters.AllCharacters.AddNew(character, out string taken))
+        {
+            problem = taken;
+            return null;
+        }
+
+        CharacterMaker.Finish(Rules, character, State.Seed);
+        return character;
     }
 
     internal void Reorder(string[] args, List<PlayFact> facts)

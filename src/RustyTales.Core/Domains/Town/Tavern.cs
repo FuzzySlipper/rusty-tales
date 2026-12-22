@@ -66,7 +66,6 @@ public sealed class Tavern(CampaignRunner runner)
         }
 
         Character incoming = State.Roster[rosterIndex - 1];
-        State.Roster.RemoveAt(rosterIndex - 1);
         State.Party.Add(incoming);
         runner.Packs.Settle(State);
         facts.Add(new RosterFact("added", incoming.Name));
@@ -92,7 +91,7 @@ public sealed class Tavern(CampaignRunner runner)
         Character outgoing = State.Party[memberIndex - 1];
         State.Party.RemoveAt(memberIndex - 1);
         Systemic.SystemicDomain.MarkClockIndexDirty(State);
-        State.Roster.Add(outgoing);
+        State.Characters.Wait(outgoing, Waiting.Tavern);
         facts.Add(new RosterFact("removed", outgoing.Name));
         facts.Add(Snapshot()!);
     }
@@ -120,7 +119,7 @@ public sealed class Tavern(CampaignRunner runner)
         Character outgoing = State.Party[memberIndex - 1];
         Character incoming = State.Roster[rosterIndex - 1];
         State.Party[memberIndex - 1] = incoming;
-        State.Roster[rosterIndex - 1] = outgoing;
+        State.Characters.Wait(outgoing, Waiting.Tavern);
         runner.Packs.Settle(State);
         facts.Add(new RosterFact("swapped", $"{outgoing.Name} <-> {incoming.Name}"));
         facts.Add(Snapshot()!);
@@ -279,7 +278,6 @@ public sealed class Tavern(CampaignRunner runner)
 
         foreach (Character character in targets)
         {
-            State.Stranded.Remove(character);
             State.Party.Add(character);
             facts.Add(new RecoveredFact(character.Name, State.Area.Name, State.X, State.Y));
         }

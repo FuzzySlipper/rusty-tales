@@ -372,6 +372,20 @@ nothing until a `revive` operation. Every combat says when someone is dead, or
 with the character's ID; a turn-based fight raises them as the turn ends
 ([migrations/down-and-dead.md](migrations/down-and-dead.md)).
 
+A **party** is some characters who belong together: the player's, a wolf pack, a
+merchant's crew. A `party` definition starts with the campaign, and a script
+makes others with `create_party`. A character is in at most one, and joins and
+leaves by the same operations whoever's it is. A party that travels `together`
+has one position for everyone in it, and follows its definition's `route` as the
+calendar passes; otherwise each member stands by themselves. Its dead are carried
+as members who can't act, or stay where they fell. What it holds in common is its
+stash and money. When it meets the player to talk, its leader speaks; when it
+fights, its members fight as themselves and are afterwards as the fight left
+them. The player's party differs only in what the player needs of it: a size
+limit, commands, and a defeat that a `party.defeat` hook may turn into waking
+somewhere else at a cost. A campaign can also have one `player` character and no
+party ([migrations/any-group-is-a-party.md](migrations/any-group-is-a-party.md)).
+
 How one character feels about another is an **attitude**: `hostile`, `neutral`
 or `friendly`. It goes one way, so a wolf can hunt a porter who isn't its enemy.
 The first of these decides: the character's own attitude to the other, to the
@@ -1277,7 +1291,7 @@ shop does.
   success/failure modes, with an optional check modifier. Each active character
   owns one persisted scope/mode result. Repeating the same scope keeps that
   result; changing scope or authoring `reset: true` clears the results of members,
-  present and dismissed, before resolving active members through the normal evaluator and
+  in the party and out of it, before resolving active members through the normal evaluator and
   Engine dice. A text event may supply `views` with distinct mode, text and
   optional picture fields. `view <member>` selects that member's presentation;
   the area, routes, variables and consequences remain shared. Saves retain the
@@ -1634,8 +1648,10 @@ stores nothing for it. `tales schema character-capabilities` lists what is
 registered.
 
 The `party` section writes each campaign character once in `characters`.
-Its party, reserve, dismissed and stranded lists contain character IDs, and the
-selected member is also an ID. `positions` says where each character who is
+Each of its `parties` holds its members' IDs in order, its leader, where it is
+and what it carries in common; one of them is the player's, unless the campaign
+has a single `player`. The reserve and stranded lists contain character IDs, and
+the selected member is also an ID. `positions` says where each character who is
 somewhere by itself stands. The saved
 counter and the record of what each named ID was given to keep a removed
 character's ID from being given to someone else. Character-scoped maps and bitsets address this

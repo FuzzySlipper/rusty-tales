@@ -104,6 +104,56 @@ public sealed class PositionTests
         Assert.Contains(runner.Execute($"lift {Porter}", DeterministicRandom.Shared), fact => fact is ScriptRefusedFact refused && refused.Describe().Contains("goes where it goes", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WhoeverFallsAwayFromHomeLiesWhereTheirDayHadThem(bool inAFight)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, Lives + """ "behavior": { "schedule": [{ "when": "campaign.var.shift == 1", "area": "cellar", "at": [1, 0] }, { "when": "campaign.var.shift == 2", "present": false }] },""");
+        Assert.Equal("ps-camp:yard 2,0 east", Say(runner, $"where {Porter}"));
+        runner.Execute("shift 1", DeterministicRandom.Shared);
+        Assert.Equal("ps-camp:cellar 1,0 null", Say(runner, $"where {Porter}"));
+
+        // Nobody has been in the cellar. They fall there, and stay there with the rope, whatever the time.
+        Fell(runner, inAFight);
+        Assert.Equal("ps-camp:cellar 1,0 null", Say(runner, $"where {Porter}"));
+        runner.Execute("shift 0", DeterministicRandom.Shared);
+        runner = Reload(set, runner);
+        Assert.Equal("ps-camp:cellar 1,0 null", Say(runner, $"where {Porter}"));
+        Assert.Equal((Porter, ""), (Say(runner, "who cellar"), Say(runner, "who yard")));
+        Assert.Equal("Rope", runner.State.Characters.AllCharacters.Find(Porter)!.Pack.Copies.Single().DisplayName);
+
+        // Up again, their day goes on.
+        runner.Execute($"mend {Porter}", DeterministicRandom.Shared);
+        Assert.Equal("ps-camp:yard 2,0 east", Say(runner, $"where {Porter}"));
+    }
+
+    [Fact]
+    public void WhoeverFallsWhileTheirDayHasThemOffTheMapLiesOnNone()
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, Lives + """ "behavior": { "schedule": [{ "when": "campaign.var.shift == 2", "present": false }] },""");
+        runner.Execute("shift 2", DeterministicRandom.Shared);
+        Fell(runner, inAFight: false);
+        runner = Reload(set, runner);
+        Assert.Equal(("nowhere", ""), (Say(runner, $"where {Porter}"), Say(runner, "who yard")));
+        runner.Execute("shift 0", DeterministicRandom.Shared);
+        Assert.Equal("nowhere", Say(runner, $"where {Porter}"));
+        runner.Execute($"mend {Porter}", DeterministicRandom.Shared);
+        Assert.Equal("ps-camp:yard 2,0 east", Say(runner, $"where {Porter}"));
+    }
+
+    private static void Fell(CampaignRunner runner, bool inAFight)
+    {
+        for (int blow = 0; blow < (inAFight ? 1 : 4); blow++)
+        {
+            runner.Execute(inAFight ? $"brawl {Porter}" : $"hurt {Porter}", DeterministicRandom.Shared);
+        }
+
+        Assert.Equal(0, Health(runner, Porter));
+    }
+
     [Fact]
     public void ASaveMeetsTheResidentsItsModulesHaveAddedAndForgetsNobodyRemoved()
     {
@@ -163,6 +213,9 @@ public sealed class PositionTests
         command("lift", (words) => op({ op: "set_position", character: words[1], position: null }));
         command("here", (words) => op({ op: "set_position", character: words[1], position: {} }));
         command("hurt", (words) => op({ op: "apply", creature: words[1], do: { op: "damage", track: "ps-rules:hp", amount: "3" } }));
+        command("mend", (words) => op({ op: "apply", creature: words[1], do: { op: "heal", track: "ps-rules:hp", amount: "10" } }));
+        command("shift", (words) => op({ op: "set_variable", variable: "ps-camp:shift", value: Number(words[1]) }));
+        command("brawl", (words) => op({ op: "start_combat", against: [words[1]] }));
         command("kindle", () => op({ op: "deliver_stimulus", stimulus: "ps-rules:fire", amount: 2, target: "object:ps-camp:yard@crate" }));
         command("make", (words) => {
           const made = { op: "create_character", definition: "ps-camp:guest", key: words[1] };
@@ -207,6 +260,7 @@ public sealed class PositionTests
                 "initiative": "self.wit", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "budget": [{ "id": "action", "per_turn": 1 }]
               },
+              { "type": "action", "id": "punch", "name": "Punch", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "damage", "amount": "10" }] },
               { "type": "body", "id": "walker", "name": "Walker", "faction": "folk", "step_ms": 500, "turn_ms": 250 }
             ]
             """);
@@ -215,11 +269,12 @@ public sealed class PositionTests
               { "type": "character", "id": "porter", "name": "Porter", {{resident}} "vitals": { "tracks": { "hp": "10" } }, "belongings": { "pack": ["ps-rules:rope"] } },
               { "type": "character", "id": "guest", "name": "Guest", "vitals": { "tracks": { "hp": "10" } } },
               { "type": "character", "id": "wolf", "name": "Wolf", "vitals": { "tracks": { "hp": "10" } } },
-              { "type": "character", "id": "hero", "name": "Hero", "vitals": { "tracks": { "hp": { "current": 10 } } } },
+              { "type": "character", "id": "hero", "name": "Hero", "vitals": { "tracks": { "hp": { "current": 10 } } }, "combat": { "actions": [{ "action": "ps-rules:punch" }] } },
               {
                 "type": "campaign", "id": "camp", "name": "Yard", "clock": { "mode": "stepped", "step_ms": 500 },
                 "start": { "area": "yard", "entry": "start" }, "party": { "min": 1, "max": 2 }, "starting_party": ["hero"]
               },
+              { "type": "variable", "id": "shift", "value_type": "number", "initial": 0 },
               { "type": "event", "id": "recruit", "kind": "join", "character": "porter" },
               {
                 "type": "area", "id": "yard", "name": "Yard", "clock": { "mode": "stepped" },

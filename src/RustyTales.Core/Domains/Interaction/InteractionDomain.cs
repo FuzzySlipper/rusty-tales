@@ -57,7 +57,7 @@ public sealed class AskWait
     /// <summary>Topic keywords unlocked in this conversation, in the order they were found.</summary>
     public List<string> Keywords { get; } = [];
 
-    /// <summary>Persistent speaker ID for the active conversation (actor ID or roaming party ID).</summary>
+    /// <summary>Persistent speaker ID for the active conversation (a character's).</summary>
     public string? ActiveSpeakerId { get; set; }
 
     /// <summary>The ID of the character the party talks to, which an event's own <c>speaker_id</c> doesn't change; null for nobody in particular.</summary>
@@ -69,8 +69,8 @@ public sealed class AskWait
     /// <summary>Faction of the active speaker (if any).</summary>
     public string? ActiveSpeakerFaction { get; set; }
 
-    /// <summary>Roaming party ID of the active speaker (if any).</summary>
-    public string? ActiveRoamingPartyId { get; set; }
+    /// <summary>ID of the party the active speaker is in, if any.</summary>
+    public string? ActivePartyId { get; set; }
 
     /// <summary>True when a currently pending menu/prompt was opened directly from an active speaker interaction (so choosing an option that opens a shop retains merchant speaker context).</summary>
     internal bool SpeakerBoundWait { get; set; }
@@ -115,7 +115,7 @@ public sealed class InteractionDomain : ITalesDomain
         [
             new("text", new TextKind(), true, "Prompt shown when the conversation opens."),
             new("speaker", new TextKind(), false, "Optional speaker name shown on the dialogue panel."),
-            new("speaker_id", new TextKind(), false, "Optional persistent speaker memory key (defaults to the actor or roaming party talked to)."),
+            new("speaker_id", new TextKind(), false, "Optional persistent speaker memory key (defaults to the ID of the character talked to)."),
             new("scripted", new BooleanKind(), false, "If true, input is handled by `dialogue.input` script hooks (allows zero static topics/topic_tables and enables bare free-text input)."),
             new("allow_free_text", new BooleanKind(), false, "If true, players may type free-text replies directly without prefixing `ask `."),
             new("topic_tables", new ListKind(new ReferenceKind("topic-table")), false, "Optional reusable topic-table definitions merged with local topics."),
@@ -208,7 +208,7 @@ public sealed class InteractionDomain : ITalesDomain
         domain.Command(new AskCommand("tell"));
         domain.Command(new TopicsCommand());
         domain.Command(new ByeCommand());
-        const string dialogueSliceType = "{ speaker_id: string | null; speaker_name: string | null; faction: string | null; roaming_party_id: string | null; attitude: number; known_topics: string[]; asked_topics: string[]; session: { event_id: string | null; turn: number; speaker: string | null; prompt: string | null; topics: string[] | null; data: Record<string, boolean | number | string> } | null; speakers: Record<string, { attitude: number; meetings: number; last_area: string | null; last_step: number; asked_topics: string[]; once_topics: string[]; data: Record<string, boolean | number | string> }> }";
+        const string dialogueSliceType = "{ speaker_id: string | null; speaker_name: string | null; faction: string | null; speaker_party: string | null; attitude: number; known_topics: string[]; asked_topics: string[]; session: { event_id: string | null; turn: number; speaker: string | null; prompt: string | null; topics: string[] | null; data: Record<string, boolean | number | string> } | null; speakers: Record<string, { attitude: number; meetings: number; last_area: string | null; last_step: number; asked_topics: string[]; once_topics: string[]; data: Record<string, boolean | number | string> }> }";
         domain.ProjectionSlice(new ProjectionSlice("dialogue", context => CampaignContext.Of(context).Runner.Asking.ProjectDialogue(), dialogueSliceType));
         foreach (string verb in new[] { "interact", "read", "press", "pull", "examine" })
         {
@@ -240,7 +240,7 @@ public sealed class InteractionDomain : ITalesDomain
             new("character", ExprType.Text, "The ID of the character the party is talking to, whatever speaker_id the event gives its memory; null when it talks to nobody in particular.", Nullable: true),
             new("speaker_name", ExprType.Text, "Active speaker display name, or \"\"."),
             new("speaker_faction", ExprType.Text, "Active speaker faction, or \"\"."),
-            new("roaming_party_id", ExprType.Text, "Active roaming party ID, or \"\"."),
+            new("speaker_party", ExprType.Text, "ID of the party the speaker is in, or \"\"."),
             new("attitude", ExprType.Number, "Current speaker's persisted dialogue attitude."),
             new("turn", ExprType.Number, "Number of turns taken in this conversation session."),
             new("prompt", ExprType.Text, "Current ask prompt text."),
@@ -936,9 +936,9 @@ public sealed class AskSection : StateSection<AskWait>
                 writer.WriteString("faction", state.ActiveSpeakerFaction);
             }
 
-            if (state.ActiveRoamingPartyId is not null)
+            if (state.ActivePartyId is not null)
             {
-                writer.WriteString("roaming_party", state.ActiveRoamingPartyId);
+                writer.WriteString("party", state.ActivePartyId);
             }
 
             writer.WriteEndObject();
@@ -1071,7 +1071,7 @@ public sealed class AskSection : StateSection<AskWait>
             wait.ActiveCharacterId = activeEl.TryGetProperty("character", out JsonElement who) && who.ValueKind == JsonValueKind.String ? who.GetString() : null;
             wait.ActiveSpeakerName = activeEl.TryGetProperty("name", out JsonElement sname) && sname.ValueKind == JsonValueKind.String ? sname.GetString() : null;
             wait.ActiveSpeakerFaction = activeEl.TryGetProperty("faction", out JsonElement sfac) && sfac.ValueKind == JsonValueKind.String ? sfac.GetString() : null;
-            wait.ActiveRoamingPartyId = activeEl.TryGetProperty("roaming_party", out JsonElement srp) && srp.ValueKind == JsonValueKind.String ? srp.GetString() : null;
+            wait.ActivePartyId = activeEl.TryGetProperty("party", out JsonElement srp) && srp.ValueKind == JsonValueKind.String ? srp.GetString() : null;
         }
 
         if (json.TryGetProperty("known_topics", out JsonElement knownEl) && knownEl.ValueKind == JsonValueKind.Array)

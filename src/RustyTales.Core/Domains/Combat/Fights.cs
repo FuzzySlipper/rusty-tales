@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
@@ -506,14 +507,78 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
     internal Definition? Fight(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
-        Definition encounter = Rules.Reference(evt, "$.encounter");
         Definition combat = evt.Json.TryGetProperty("combat", out _)
             ? Rules.Reference(evt, "$.combat")
             : Rules.OfType(DefinitionTypes.Combat).Single();
-        return StartFight(evt, encounter, combat, dice, facts);
+        Definition? encounter = Rules.TryReference(evt, "$.encounter");
+        if (!evt.Json.TryGetProperty("against", out JsonElement against))
+        {
+            return StartFight(evt, encounter!, combat, dice, facts);
+        }
+
+        if (Opponents(against.EnumerateArray().Select(id => id.GetString()!), out string? problem) is not List<Character> opponents)
+        {
+            facts.Add(new RefusedFact(problem!));
+            return null;
+        }
+
+        return StartFightWith(evt, encounter, opponents, combat, dice, facts);
     }
 
-    internal Definition? StartFight(Definition? evt, Definition encounter, Definition combat, DiceRoller dice, List<PlayFact> facts)
+    /// <summary>
+    /// The characters <paramref name="ids"/> name who can fight the player's: characters, and everyone in the parties
+    /// named, who isn't down. Null, and why, when one of the IDs names nobody or nobody is up.
+    /// </summary>
+    internal List<Character>? Opponents(IEnumerable<string> ids, out string? problem)
+    {
+        List<Character> found = [];
+        foreach (string id in ids)
+        {
+            IEnumerable<Character> named;
+            if (State.Characters.AllCharacters.Find(id) is Character one)
+            {
+                named = [one];
+            }
+            else if (runner.Parties.Find(id) is CharacterParty party)
+            {
+                named = party.Members;
+            }
+            else
+            {
+                problem = $"no character or party has the ID '{id}'.";
+                return null;
+            }
+
+            found.AddRange(named.Where(who => !found.Contains(who) && !(who.HasVitals && DefeatedRule.Holds(Rules, who))));
+        }
+
+        if (found.FirstOrDefault(State.Party.Contains) is Character own)
+        {
+            problem = $"{own.Name} is one of the player's own.";
+            return null;
+        }
+
+        problem = found.Count == 0 ? "nobody there can fight." : null;
+        return found.Count == 0 ? null : found;
+    }
+
+    /// <summary>
+    /// Fights people who already exist, with whoever <paramref name="encounter"/> adds, if there is one. They fight as
+    /// themselves, and what happens to them stays: afterwards they are where they were, as the fight left them.
+    /// </summary>
+    internal Definition? StartFightWith(Definition? evt, Definition? encounter, List<Character> opponents, Definition combat, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (encounter is null)
+        {
+            string name = opponents[0].Party is CharacterParty party && opponents.All(who => who.Party == party) ? party.Name : opponents[0].Name;
+            string json = new JsonObject { ["type"] = "encounter", ["id"] = "against", ["name"] = name, ["members"] = new JsonArray() }.ToJsonString();
+            encounter = Rules.CompileInlineDefinition("encounter", json, out string? problem) ?? throw new InvalidOperationException(problem);
+        }
+
+        return StartFight(evt, encounter, combat, dice, facts, opponents);
+    }
+
+    internal Definition? StartFight(Definition? evt, Definition encounter, Definition combat, DiceRoller dice, List<PlayFact> facts, IReadOnlyList<Character>? opponents = null)
     {
         if (State.PendingCombat is not null)
         {
@@ -530,7 +595,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         // rolls the same fight whether members are manual or automatic, and a
         // saved fight resumes without replaying the caller's command stream.
         DiceRoller combatDice = dice.Keyed(State.Seed, CombatScope(evt ?? encounter, combatSequence));
-        foreach (Conditions.ActiveCondition held in State.Party.SelectMany(character => character.ActiveConditions.Entries))
+        foreach (Conditions.ActiveCondition held in State.Party.Concat(opponents ?? []).SelectMany(character => character.ActiveConditions.Entries))
         {
             // The fight's turns run it from here.
             held.NextTurnMs = null;
@@ -550,6 +615,20 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                     party[index].Board = (position.X, position.Y);
                     party[index].ExplicitRow = row + 1;
                 }
+            }
+        }
+
+        foreach (Character opponent in opponents ?? [])
+        {
+            runner.Actors.KeepPlace(opponent);
+        }
+
+        List<Combatant> standing = [.. (opponents ?? []).Select(character => Combatant.FromCharacter(Rules, character))];
+        foreach (IGrouping<CharacterParty?, Combatant> group in standing.GroupBy(member => member.Character.Party))
+        {
+            if (CombatRunner.BoardWidth(combat) is not null && group.Key?.Formation is Definition formation)
+            {
+                FormationShape.Read(Rules, formation).Stand([.. group]);
             }
         }
 
@@ -576,12 +655,9 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         _combatDice = combatDice;
         try
         {
-            sides = Encounters.Distinct(
-            [
-                new CombatSide("Party", party),
-                new CombatSide(encounter.Name, Encounters.Spawn(Rules, encounter, combatDice, (definition, name, level) => Make(definition, name, level, created))),
-            ]);
-            foreach (Combatant enemy in sides[1].Members)
+            List<Combatant> made = Encounters.Spawn(Rules, encounter, combatDice, (definition, name, level) => Make(definition, name, level, created));
+            sides = Encounters.Distinct([new CombatSide("Party", party), new CombatSide(encounter.Name, [.. standing, .. made])]);
+            foreach (Combatant enemy in made)
             {
                 enemy.Character.Name = enemy.Name;
             }
@@ -737,7 +813,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         }
 
         CombatResult result = _combat.Result();
-        EndFightConditions(result.Sides[0], facts);
+        EndFightConditions(result.Sides.SelectMany(side => side.Members).Select(member => member.Character), facts);
         bool drawFlees = result.Winner is null && pending.Event?.Json.TryGetProperty("flee_on_draw", out JsonElement draw) == true && draw.GetBoolean();
         FightOutcome outcome = result.FledSide is not null || drawFlees
             ? FightOutcome.Fled
@@ -752,7 +828,6 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             .ToList();
         pending.Ended = result.Sides.SelectMany(side => side.Members).Select(member => member.Character.Copy()).ToList();
         facts.Add(new FightFact(pending.Encounter.Name, result.Track, members, result.Facts, outcome, result.FledSide, _combat.Observe(), pending));
-        runner.Actors.OnRoamingCombatCompleted(outcome, dice, facts);
 
         if (result.TriggerVariableChanges is { Count: > 0 } triggerVars)
         {
@@ -771,16 +846,33 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             }
         }
 
-        // An enemy pays as who it is, whatever shape it fell in.
+        // An enemy pays as who it is, whatever shape it fell in, and once until it stands again.
         List<(Character Who, Definition Template, bool Felled)> enemies = result.Sides.Skip(1).Take(1).SelectMany(side => side.Members)
             .Where(member => member.Character.Template?.Type == DefinitionTypes.Character)
-            .Select(member => (member.Character, member.Character.Template!, member.Defeated && !member.Escaped))
+            .Select(member => (member.Character, member.Character.Template!, member.Defeated && !member.Escaped && !member.Character.Durable.SpoilsPaid))
             .ToList();
+        // Whoever was there before the fight lies where they stood, with their belongings on them.
+        List<Character> lying = [.. enemies.Where(enemy => enemy.Felled && !pending.Created.Contains(enemy.Who.Id) && Whereabouts.Of(new CampaignContext(runner, dice, facts), enemy.Who) is not null).Select(enemy => enemy.Who)];
+        foreach ((Character who, _, _) in enemies.Where(enemy => enemy.Felled))
+        {
+            who.Durable.SpoilsPaid = true;
+        }
+
         List<Definition> felled = enemies.Where(enemy => enemy.Felled).Select(enemy => enemy.Template).ToList();
         decimal earned = felled.Sum(CharacterDefinitions.ExperienceFor);
         if (earned > 0)
         {
             runner.Advancement.Award(pending.Event ?? pending.Encounter, pending.Event is null ? "$" : "$.encounter", earned, false, result.Sides[0].Members.Select(member => !member.Defeated).ToList(), dice, facts, distributionSource: "combat");
+        }
+
+        // Those who were there before the fight earn as the party does, for whoever they felled.
+        List<Combatant> theirs = [.. result.Sides.Skip(1).Take(1).SelectMany(side => side.Members).Where(member => !pending.Created.Contains(member.Character.Id))];
+        List<Character> beaten = [.. result.Sides[0].Members.Where(member => member.Defeated && !member.Character.Durable.SpoilsPaid).Select(member => member.Character)];
+        beaten.ForEach(who => who.Durable.SpoilsPaid = true);
+        decimal worth = beaten.Sum(who => who.Template is Definition template ? CharacterDefinitions.ExperienceFor(template) : 0);
+        if (worth > 0 && theirs.Count > 0)
+        {
+            runner.Advancement.Award(pending.Event ?? pending.Encounter, pending.Event is null ? "$" : "$.encounter", worth, false, theirs.Select(member => !member.Defeated).ToList(), dice, facts, distributionSource: "combat", to: theirs.Select(member => member.Character).ToList());
         }
 
         if (outcome == FightOutcome.Won)
@@ -791,7 +883,11 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 lootTables.Add(Rules.Reference(pending.Encounter, "$.loot_table"));
             }
 
-            lootTables.AddRange(CharacterDefinitions.LootTables(Rules, felled));
+            lootTables.AddRange(CharacterDefinitions.LootTables(Rules, enemies.Where(enemy => enemy.Felled && !lying.Contains(enemy.Who)).Select(enemy => enemy.Template)));
+            foreach (Character body in lying)
+            {
+                runner.Loot.RollOnto(body, dice);
+            }
 
             bool deferLoot = pending.Event?.Json.TryGetProperty("defer_loot", out JsonElement deferEl) == true && deferEl.GetBoolean();
             if (deferLoot)
@@ -800,7 +896,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 lootTables.Clear();
             }
 
-            runner.Loot.RollLootTables(lootTables, dice, facts, enemies.Where(enemy => enemy.Felled).Select(enemy => enemy.Who).ToList());
+            runner.Loot.RollLootTables(lootTables, dice, facts, enemies.Where(enemy => enemy.Felled && !lying.Contains(enemy.Who)).Select(enemy => enemy.Who).ToList());
         }
 
         pending.Finalized = true;
@@ -834,12 +930,15 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         }
         DropFight();
 
-        // The fight's turns ran the party's conditions; from here the clock does.
-        foreach (Character character in State.Party)
+        // The fight's turns ran its fighters' conditions; from here the clock does.
+        List<Character> remaining = [.. State.Party.Union(result.Sides.SelectMany(side => side.Members).Select(member => member.Character)).Where(character => State.Characters.AllCharacters.Find(character.Id) == character)];
+        foreach (Character character in remaining)
         {
             Systemic.SystemicDomain.SyncClockIndex(State, character);
+            runner.Parties.LeaveIfDead(character, dice, facts);
         }
 
+        LayDownHere(remaining);
         List<string> present = enemies.Select(enemy => enemy.Template.QualifiedId).ToList();
         List<string> defeated = felled.Select(template => template.QualifiedId).ToList();
         string outcomeText = outcome switch
@@ -888,28 +987,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
             if (State.Campaign.Json.TryGetProperty("wipe", out JsonElement wipe))
             {
-                Definition strandedArea = State.Area;
-                int sx = State.X;
-                int sy = State.Y;
-                List<string> fallen = [];
-                List<Character> left = [.. State.Party];
-                State.Party.Clear();
-                foreach (Character character in left)
-                {
-                    State.Stranded.Add(character);
-                    Whereabouts.Set(runner, character, new CharacterPosition(strandedArea, sx, sy));
-                    fallen.Add(character.Name);
-                }
-                facts.Add(new StrandedFact(strandedArea.Name, sx, sy, fallen));
-                runner.PartyStatus.RaiseDefeated(strandedArea, "stranded", dice, facts);
-                if (wipe.TryGetProperty("text", out JsonElement wipeText) && wipeText.GetString() is string narration && !string.IsNullOrWhiteSpace(narration))
-                {
-                    facts.Add(new TextFact(narration));
-                }
-
-                Definition hubArea = Rules.Reference(State.Campaign, "$.wipe.area");
-                string hubEntry = wipe.GetProperty("entry").GetString()!;
-                runner.MovePartyToArea(hubArea, hubEntry, dice, facts, carry: false);
+                Definition hubArea = runner.PartyStatus.Strand(wipe, dice, facts);
                 if (wipe.TryGetProperty("event", out _))
                 {
                     next = Rules.Reference(State.Campaign, "$.wipe.event");
@@ -941,15 +1019,40 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         return next;
     }
 
-    /// <summary>Ends the conditions its fighters bring out of a fight that last only as long as one (<c>"outside_combat": "end"</c>).</summary>
-    private void EndFightConditions(CombatSide partySide, List<PlayFact> facts)
+    /// <summary>Has whoever fell against the player, and was on no map when they met, lie where the player is.</summary>
+    private void LayDownHere(IEnumerable<Character> fighters)
     {
-        foreach (Character character in partySide.Members.Select(member => member.Character))
+        if (runner.PartyAway)
+        {
+            return;
+        }
+
+        CampaignContext context = new(runner, null, []);
+        foreach (Character fallen in fighters.Where(character => !State.Party.Contains(character) && DefeatedRule.Holds(Rules, character) && Whereabouts.Of(context, character) is null))
+        {
+            if (fallen.Party is not { Together: true } party)
+            {
+                Whereabouts.Set(runner, fallen, runner.Parties.PlayerPosition());
+            }
+            else if (!runner.Parties.Stands(party))
+            {
+                runner.Parties.Place(party, runner.Parties.PlayerPosition());
+            }
+        }
+    }
+
+    /// <summary>Ends the conditions its fighters bring out of a fight that last only as long as one (<c>"outside_combat": "end"</c>).</summary>
+    private void EndFightConditions(IEnumerable<Character> fighters, List<PlayFact> facts)
+    {
+        foreach (Character character in fighters)
         {
             foreach (Definition condition in character.Conditions.Where(condition => Conditions.ActiveCondition.OutsideCombat(condition) == "end").ToList())
             {
                 character.ActiveConditions.Remove(condition);
-                facts.Add(new SceneConditionFact(State.Party.IndexOf(character) + 1, character.Name, condition.Name, false));
+                if (State.Party.IndexOf(character) is >= 0 and int member)
+                {
+                    facts.Add(new SceneConditionFact(member + 1, character.Name, condition.Name, false));
+                }
             }
         }
     }

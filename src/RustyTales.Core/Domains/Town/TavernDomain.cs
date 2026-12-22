@@ -207,7 +207,7 @@ public sealed class TavernDomain : ITalesDomain
         }
 
         return ScriptMembers.Find(campaign.Campaign.Roster, id) is Character waiting
-            ? campaign.Campaign.Roster.IndexOf(waiting) + 1
+            ? campaign.Campaign.Roster.ToList().IndexOf(waiting) + 1
             : throw new ScriptRefusedException($"{opName}: {ScriptMembers.Unknown(campaign.Campaign.Roster, id, "waiting roster character")}");
     }
 

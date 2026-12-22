@@ -173,8 +173,8 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
         {
             JsonElement savedParty = document.RootElement.GetProperty("sections").GetProperty("party").GetProperty("state");
             Assert.Equal(2, savedParty.GetProperty("characters").GetArrayLength());
-            Assert.Equal(id1, savedParty.GetProperty("members")[0].GetString());
-            Assert.Equal(id0, savedParty.GetProperty("members")[1].GetString());
+            Assert.Equal(id1, savedParty.GetProperty("parties")[0].GetProperty("members")[0].GetString());
+            Assert.Equal(id0, savedParty.GetProperty("parties")[0].GetProperty("members")[1].GetString());
             Assert.Equal(id0, savedParty.GetProperty("selected").GetString());
         }
         List<ModuleDiagnostic> problems = [];

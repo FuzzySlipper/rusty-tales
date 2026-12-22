@@ -858,8 +858,10 @@ public sealed partial class ScriptSet
                     return false;
                 }
 
-                Value? value = result.IsNull() && point.AnswerMayBeNull ? null : ScriptValues.FromScript(result, point.Answer, $"hook {point.Name}'s answer");
-                produced = point.AnswerFromScript(value);
+                string said = $"hook {point.Name}'s answer";
+                produced = point.AnswerObject is ScriptRecordType shape && result.IsObject()
+                    ? point.AnswerFromScript(ScriptSchema.FromScript(result, shape, said))
+                    : point.AnswerFromScript(result.IsNull() && point.AnswerMayBeNull ? null : ScriptValues.FromScript(result, point.Answer, said));
                 answered = true;
                 return true;
             }, readOnly: point.ReadOnly ? $"hook {point.Name} is a query" : null, noDiceReason: noDiceReason);

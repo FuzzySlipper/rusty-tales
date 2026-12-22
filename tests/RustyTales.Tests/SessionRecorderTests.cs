@@ -191,7 +191,7 @@ public sealed class SessionRecorderTests
         JsonElement partyState = replayState.GetProperty("sections").GetProperty("party").GetProperty("state");
         Dictionary<string, JsonElement> characters = partyState.GetProperty("characters").EnumerateArray()
             .ToDictionary(character => character.GetProperty("id").GetString()!);
-        List<JsonElement> members = partyState.GetProperty("members").EnumerateArray()
+        List<JsonElement> members = partyState.GetProperty("parties")[0].GetProperty("members").EnumerateArray()
             .Select(id => characters[id.GetString()!]).ToList();
         List<decimal> replayXp = members
             .Select(member => member.GetProperty("experience").GetDecimal())

@@ -205,9 +205,14 @@ public sealed partial class CampaignRunner
             && journalEl.TryGetProperty("verbose", out JsonElement verboseEl)
             && verboseEl.ValueKind == JsonValueKind.True);
 
-    /// <summary>Clones the campaign's authored <c>starting_party</c> into a fresh party, or null when the campaign uses party creation.</summary>
+    /// <summary>Clones the campaign's authored <c>starting_party</c>, or its one <c>player</c>, into a fresh party, or null when the campaign uses party creation.</summary>
     public static List<Character>? StartingParty(RuleSet rules, Definition campaign)
     {
+        if (PartyDomain.PlaysAlone(campaign))
+        {
+            return [rules.Prototypes[rules.Reference(campaign, "$.player")].Copy()];
+        }
+
         if (!campaign.Json.TryGetProperty("starting_party", out JsonElement entries))
         {
             return null;
@@ -240,7 +245,7 @@ public sealed partial class CampaignRunner
                 "$.party"));
         }
 
-        void AddStartingCharacter(Character template, CharacterList destination)
+        Character AddStartingCharacter(Character template, bool waiting)
         {
             Character character = template.Copy();
 
@@ -255,12 +260,30 @@ public sealed partial class CampaignRunner
             }
 
             CharacterMaker.Finish(rules, character, seed);
-            destination.Add(character);
+            if (waiting)
+            {
+                state.Characters.Wait(character, Waiting.Tavern);
+            }
+            else
+            {
+                state.Party.Add(character);
+            }
+
+            return character;
+        }
+
+        if (PartyDomain.PlaysAlone(campaign))
+        {
+            state.Characters.PlayAlone();
+        }
+        else if (campaign.Json.TryGetProperty("party", out JsonElement sized) && sized.TryGetProperty("fallen", out JsonElement fallen))
+        {
+            state.Characters.PlayerParty!.LeavesFallen = fallen.GetString() == PartyFields.Left;
         }
 
         foreach (Character member in party)
         {
-            AddStartingCharacter(member, state.Party);
+            AddStartingCharacter(member, waiting: false);
         }
 
         Domains.Tactics.PartyFormation.Settle(rules, state);
@@ -293,8 +316,7 @@ public sealed partial class CampaignRunner
 
             foreach (Character reserve in roster)
             {
-                AddStartingCharacter(reserve, state.Roster);
-                state.Roster[^1].ForfeitsExperience = reserve.UsesFormerClasses;
+                AddStartingCharacter(reserve, waiting: true).ForfeitsExperience = reserve.UsesFormerClasses;
             }
         }
 
@@ -309,7 +331,7 @@ public sealed partial class CampaignRunner
                     continue;
                 }
 
-                AddStartingCharacter(rules.Prototypes[definition], state.Roster);
+                AddStartingCharacter(rules.Prototypes[definition], waiting: true);
             }
         }
 
@@ -1605,7 +1627,7 @@ public sealed partial class CampaignRunner
         bool hasRecipes = rules.OfType(CraftingDomain.Recipe).Any();
         bool hasClassesOrAdvancement = hasParty && (rules.OfType(DefinitionTypes.Class).Any() || rules.OfType(DefinitionTypes.Advancement).Any());
         bool hasActors = rules.OfType(DefinitionTypes.Character).Any(character => character.TryGet("position", out _))
-            || (campaign?.Json.TryGetProperty("roaming_parties", out JsonElement rp) == true && rp.ValueKind == JsonValueKind.Array && rp.GetArrayLength() > 0);
+            || rules.OfType(DefinitionTypes.Party).Any();
         bool hasObjects = areas.Any(a => a.Json.TryGetProperty("objects", out JsonElement el) && el.ValueKind == JsonValueKind.Array && el.GetArrayLength() > 0);
         bool hasInteractables = areas.Any(a => a.Json.TryGetProperty("interactables", out JsonElement el) && el.ValueKind == JsonValueKind.Array && el.GetArrayLength() > 0);
         bool hasInteractiveCells = areas.Any(a =>
@@ -2269,7 +2291,7 @@ public sealed partial class CampaignRunner
     private void ResolvePerception(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
         string scope = evt.Json.GetProperty("scope").GetString()!;
-        List<Character> all = _state.Party.Concat(_state.Dismissed).Distinct().ToList();
+        List<Character> all = _state.Party.Union(_state.Characters.AllCharacters.All).ToList();
         bool changedScope = all
             .Select(character => character.Perception?.Scope)
             .Where(existing => existing is not null)

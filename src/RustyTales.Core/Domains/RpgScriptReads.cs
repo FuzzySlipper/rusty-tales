@@ -197,33 +197,6 @@ internal static class RpgScriptReads
             new("decay", ExprType.Number, "Power decay per tick/round."),
         ]);
 
-    public static ScriptRecord RoamingPartyInfo { get; } = new(
-        "RoamingPartyInfo",
-        "Persisted live state of one campaign roaming party (world-graph location, area/cell, activity, health, items, log, and custom key-value data).",
-        [
-            new("id", ExprType.Text, "Unique roaming party ID."),
-            new("name", ExprType.Text, "Display name."),
-            new("area", ExprType.Text, "Current area (module:id)."),
-            new("x", ExprType.Number, "Current X coordinate."),
-            new("y", ExprType.Number, "Current Y coordinate."),
-            new("location", ExprType.Text, "Abstract world-graph location node ID, or null.", Nullable: true),
-            new("target_location", ExprType.Text, "Abstract destination node ID, or null.", Nullable: true),
-            new("activity", ExprType.Text, "Rule-defined activity tag."),
-            new("status", ExprType.Text, "Lifecycle status (roaming, waiting, departed, defeated, joined)."),
-            new("hostile", ExprType.Boolean, "True when hostile."),
-            new("passable", ExprType.Boolean, "True when passable."),
-            new("faction", ExprType.Text, "Faction ID, or null.", Nullable: true),
-            new("health", ExprType.Number, "Persisted health/strength metric."),
-            new("route_index", ExprType.Number, "Current 0-based route stop index."),
-            new("wait_remaining", ExprType.Number, "Ticks remaining before default route advance."),
-            new("next_stop", ExprType.Number, "0-based route stop it goes to then, or the first after it whose when holds. send to actors:roaming changes it."),
-            new("items", ExprType.Text, "Carried item qualified IDs.", List: true),
-            new("currency", ExprType.Text, "Carried currency qualified ID, or null.", Nullable: true),
-            new("currency_amount", ExprType.Number, "Carried currency amount."),
-            new("log", ExprType.Text, "Persisted event log entries.", List: true),
-            ScriptField.ScalarMap("data", "Arbitrary persisted key-value simulation state."),
-        ]);
-
     public static void Register(DomainRegistration domain)
     {
         domain.ScriptRoot(new ScriptRoot(
@@ -293,7 +266,7 @@ internal static class RpgScriptReads
 
         domain.ScriptQuery(new ScriptQuery(
             "items_in",
-            "Returns every existing item copy in a holder with its opaque place handle (re-read after moving), 1-based display cell/member/slot/slot_position, and full per-copy item_state. holder: \"pack\" (shared or active party packs), \"shared\", \"member:<character id>\", \"equipment:<character id>\", \"object:<id>\" or \"object:<area>@<id>\", \"character:<id>\" (what it wears and carries), \"floor:<x>,<y>\", \"vault\", or \"inside:<container_place>\" (or a container item copy's opaque place handle directly) for nested bag/container contents. area defaults to the current area.",
+            "Returns every existing item copy in a holder with its opaque place handle (re-read after moving), 1-based display cell/member/slot/slot_position, and full per-copy item_state. holder: \"pack\" (shared or active party packs), \"shared\", \"member:<character id>\", \"equipment:<character id>\", \"object:<id>\" or \"object:<area>@<id>\", \"character:<id>\" (what it wears and carries), \"party:<id>\" (what a party carries in common), \"floor:<x>,<y>\", \"vault\", or \"inside:<container_place>\" (or a container item copy's opaque place handle directly) for nested bag/container contents. area defaults to the current area.",
             [("holder", ExprType.Text), ("area", ExprType.Text)],
             ScriptField.RecordOf("items", ItemCopyInfo, "Existing item copies in the requested holder.", list: true),
             (context, args) => QueryItemsIn(CampaignContext.Of(context), args),
@@ -334,13 +307,6 @@ internal static class RpgScriptReads
             ScriptField.RecordOf("effects", CombatTimedEffectInfo, "Active timed combat effects.", list: true),
             (context, args) => QueryCombatEffects(CampaignContext.Of(context), args),
             OptionalCount: 2));
-
-        domain.ScriptQuery(new ScriptQuery(
-            "roaming_parties",
-            "Returns the live persisted snapshot of every campaign roaming party (world-graph location, area/cell, activity, health, carried items, log, and custom data).",
-            [],
-            ScriptField.RecordOf("parties", RoamingPartyInfo, "All campaign roaming parties.", list: true),
-            (context, _) => QueryRoamingParties(CampaignContext.Of(context))));
 
         const string itemCopyType = "{ place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; count: number; level: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }";
         string packType = "{ shared: boolean; spaces: number; items: " + itemCopyType + "[]; by_member: Record<string, " + itemCopyType + "[]> }";
@@ -731,6 +697,11 @@ internal static class RpgScriptReads
                 ? ItemPlaceResolver.EnumerateCarried(campaign.Rules, carrier)
                 : [];
         }
+        else if (holder.StartsWith("party:", StringComparison.OrdinalIgnoreCase))
+        {
+            string id = holder["party:".Length..].Trim();
+            copies = campaign.Runner.Parties.StashOf(id) is Pack stash ? ItemPlaceResolver.EnumeratePack(stash, id, null, shared: true) : [];
+        }
         else if (holder.StartsWith("inside:", StringComparison.OrdinalIgnoreCase))
         {
             copies = ItemPlaceResolver.EnumerateNested(campaign.Runner, holder[7..].Trim());
@@ -753,7 +724,7 @@ internal static class RpgScriptReads
         }
         else
         {
-            throw new Kernel.Scripts.ScriptValueException($"items_in(\"{holder}\"): unknown holder. Expected pack, shared, vault, member:<character id>, equipment:<character id>, object:<id>, character:<id>, floor:<x>,<y>, or inside:<container_place>.");
+            throw new Kernel.Scripts.ScriptValueException($"items_in(\"{holder}\"): unknown holder. Expected pack, shared, vault, member:<character id>, equipment:<character id>, object:<id>, character:<id>, party:<id>, floor:<x>,<y>, or inside:<container_place>.");
         }
 
         return ItemCopies(campaign, copies);
@@ -1157,41 +1128,6 @@ internal static class RpgScriptReads
                 ("tick_at", eff.TickAt is int ta ? ScriptArg.Of(ta) : ScriptArg.Null),
                 ("tick_phase", ScriptArg.Of(eff.TickPhase)),
                 ("decay", ScriptArg.Of(eff.DecayPerRound)),
-            ]);
-        }
-
-        return ScriptArg.Records(records);
-    }
-
-    private static ScriptArg QueryRoamingParties(CampaignContext campaign)
-    {
-        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = [];
-        foreach ((string id, string name, RoamingPartyState rp) in campaign.Runner.Actors.AllRoamingParties())
-        {
-            RoamingPlan plan = campaign.Runner.Actors.PlanOf(id);
-            records.Add(
-            [
-                ("id", ScriptArg.Of(id)),
-                ("name", ScriptArg.Of(name)),
-                ("area", ScriptArg.Of(rp.AreaId)),
-                ("x", ScriptArg.Of(rp.X)),
-                ("y", ScriptArg.Of(rp.Y)),
-                ("location", rp.Location is not null ? ScriptArg.Of(rp.Location) : ScriptArg.Null),
-                ("target_location", rp.TargetLocation is not null ? ScriptArg.Of(rp.TargetLocation) : ScriptArg.Null),
-                ("activity", ScriptArg.Of(rp.Activity)),
-                ("status", ScriptArg.Of(rp.Status)),
-                ("hostile", ScriptArg.Of(rp.Hostile)),
-                ("passable", ScriptArg.Of(rp.Passable)),
-                ("faction", rp.Faction is not null ? ScriptArg.Of(rp.Faction) : ScriptArg.Null),
-                ("health", ScriptArg.Of(rp.Health)),
-                ("route_index", ScriptArg.Of(plan.Stop)),
-                ("wait_remaining", ScriptArg.Of(plan.Wait)),
-                ("next_stop", ScriptArg.Of(plan.NextStop)),
-                ("items", ScriptArg.List(rp.CarriedItems)),
-                ("currency", rp.CurrencyId is not null ? ScriptArg.Of(rp.CurrencyId) : ScriptArg.Null),
-                ("currency_amount", ScriptArg.Of(rp.CurrencyAmount)),
-                ("log", ScriptArg.List(rp.Log)),
-                ("data", ScriptArg.Map(rp.Data)),
             ]);
         }
 

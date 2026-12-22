@@ -82,9 +82,9 @@ public sealed class ShopSection() : OpenEventSection<OpenShop>("shop", "shop")
             writer.WriteString("speaker_faction", session.SpeakerFaction);
         }
 
-        if (!string.IsNullOrEmpty(session.RoamingPartyId))
+        if (!string.IsNullOrEmpty(session.SpeakerPartyId))
         {
-            writer.WriteString("roaming_party_id", session.RoamingPartyId);
+            writer.WriteString("speaker_party", session.SpeakerPartyId);
         }
 
         if (session.HasDynamicStock)
@@ -197,7 +197,7 @@ public sealed class ShopSection() : OpenEventSection<OpenShop>("shop", "shop")
             SpeakerId = el.TryGetProperty("speaker_id", out JsonElement sidEl) && sidEl.ValueKind == JsonValueKind.String ? sidEl.GetString() ?? "" : "",
             SpeakerName = el.TryGetProperty("speaker_name", out JsonElement snEl) && snEl.ValueKind == JsonValueKind.String ? snEl.GetString() ?? "" : "",
             SpeakerFaction = el.TryGetProperty("speaker_faction", out JsonElement sfEl) && sfEl.ValueKind == JsonValueKind.String ? sfEl.GetString() ?? "" : "",
-            RoamingPartyId = el.TryGetProperty("roaming_party_id", out JsonElement rpEl) && rpEl.ValueKind == JsonValueKind.String ? rpEl.GetString() ?? "" : "",
+            SpeakerPartyId = el.TryGetProperty("speaker_party", out JsonElement rpEl) && rpEl.ValueKind == JsonValueKind.String ? rpEl.GetString() ?? "" : "",
         };
 
         if (el.TryGetProperty("data", out JsonElement dataEl) && dataEl.ValueKind == JsonValueKind.Object)

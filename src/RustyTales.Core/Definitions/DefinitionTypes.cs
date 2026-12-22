@@ -17,7 +17,7 @@ public static partial class DefinitionTypes
         IReadOnlyList<DefinitionType> targetTypes =
         [
             Attribute, Track, Currency, Derived, Table, Data, Race, Class, Advancement, Character, CombatBehavior,
-            Feature, Reaction, Check, Condition, ItemState, Item, Slot, Economy, Spell, Action, Encounter, Combat,
+            Feature, Reaction, Check, Condition, ItemState, Item, Slot, Economy, Spell, Action, Encounter, Combat, Party,
             CharacterCreation, Variable, Asset, ParahumanBundle, SoundBank, SoundCue, Fx, FxCue, Attachment, Prefab, Vignette, Tileset, TopicTable, Transport, Area, Event, Scene, Campaign, Figure, Skin, Lifepath,
             Generator, Fragment,
         ];

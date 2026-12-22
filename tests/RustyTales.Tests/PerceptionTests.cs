@@ -89,7 +89,7 @@ public sealed class PerceptionTests
             using JsonDocument json = JsonDocument.Parse(save);
             Assert.Equal("tale:mirror", json.RootElement.GetProperty("sections").GetProperty("events").GetProperty("state").GetProperty("view_event").GetString());
             JsonElement savedParty = json.RootElement.GetProperty("sections").GetProperty("party").GetProperty("state");
-            string firstId = savedParty.GetProperty("members")[0].GetString()!;
+            string firstId = savedParty.GetProperty("parties")[0].GetProperty("members")[0].GetString()!;
             JsonElement savedFirst = savedParty.GetProperty("characters").EnumerateArray().Single(character => character.GetProperty("id").GetString() == firstId);
             Assert.Equal("entry-1", savedFirst.GetProperty("perception").GetProperty("scope").GetString());
             List<ModuleDiagnostic> problems = [];
@@ -144,7 +144,6 @@ public sealed class PerceptionTests
             Character absentGuide = restored.Party[1];
             Assert.NotNull(absentGuide.Template);
             restored.Party.Remove(absentGuide);
-            restored.Dismissed.Add(absentGuide);
 
             CampaignRunner resumed = new(set.Rules, restored);
             resumed.Execute("back", new EngineRandom(engine.Random));

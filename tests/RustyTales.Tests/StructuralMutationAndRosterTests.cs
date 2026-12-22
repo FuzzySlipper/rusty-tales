@@ -818,8 +818,12 @@ public sealed class StructuralMutationAndRosterTests
         // Send weak Pip alone into Dungeon Level 1 against the Elder Wyrm!
         Character pip = StartingMember(rules, campaign, "Pip");
         CampaignState state = CampaignRunner.NewState(rules, campaign, [pip], 99);
-        // Remove Pip from Roster since Pip is in Party.
-        state.Roster.RemoveAll(c => c.Name == "Pip");
+        // The Pip who waits at the tavern is another; only the one in the party plays here.
+        foreach (Character other in state.Roster.Where(character => character.Name == "Pip").ToList())
+        {
+            state.Characters.AllCharacters.Remove(other);
+        }
+
         state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
         state.X = 0;
         state.Y = 0;
@@ -1058,8 +1062,7 @@ public sealed class StructuralMutationAndRosterTests
         Character scout = StartingMember(rules, campaign, "Pip");
         CampaignState state = CampaignRunner.NewState(rules, campaign, [scout], 5);
         Character rescuer = state.Roster.Single(character => character.Name == "Bryn");
-        state.Roster.Clear();
-        state.Roster.Add(rescuer);
+        KeepWaiting(state, rescuer);
         state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
         state.X = 0;
         state.Y = 0;
@@ -1133,8 +1136,7 @@ public sealed class StructuralMutationAndRosterTests
         Character scout = StartingMember(rules, campaign, "Pip");
         CampaignState state = CampaignRunner.NewState(rules, campaign, [scout], 5);
         Character rescuer = state.Roster.Single(character => character.Name == "Bryn");
-        state.Roster.Clear();
-        state.Roster.Add(rescuer);
+        KeepWaiting(state, rescuer);
         state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
         state.X = 0;
         state.Y = 0;
@@ -1207,8 +1209,7 @@ public sealed class StructuralMutationAndRosterTests
         Character scout = StartingMember(rules, campaign, "Pip");
         CampaignState state = CampaignRunner.NewState(rules, campaign, [scout], 5);
         Character rescuer = state.Roster.Single(character => character.Name == "Bryn");
-        state.Roster.Clear();
-        state.Roster.Add(rescuer);
+        KeepWaiting(state, rescuer);
         state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
         state.X = 0;
         state.Y = 0;
@@ -1435,7 +1436,7 @@ public sealed class StructuralMutationAndRosterTests
         // Now strand Mira in the maze and try to run join_scholar -> must refuse and keep her stranded!
         Character mira = state.Party[1];
         state.Party.RemoveAt(1);
-        state.Stranded.Add(mira);
+        state.Characters.Wait(mira, Waiting.Rescue);
         state.Characters.AllCharacters.Place(mira, new CharacterPosition(rules.Find(DefinitionTypes.Area, "tale:maze", out _)!, 1, 0));
 
         IReadOnlyList<PlayFact> strandedJoinFacts = runner.RunEvent(joinScholarEv, DeterministicRandom.Shared);
@@ -1585,5 +1586,14 @@ public sealed class StructuralMutationAndRosterTests
         Assert.Equal(stateA.Party[0].Levels.Count, stateB.Party[0].Levels.Count);
         Assert.Equal(stateA.Party[0].Tracks["hit_points"].Max, stateB.Party[0].Tracks["hit_points"].Max);
         Assert.Equal(stateA.Party[0].Tracks["hit_points"].Current, stateB.Party[0].Tracks["hit_points"].Current);
+    }
+
+    /// <summary>Leaves <paramref name="only"/> as the one who waits at the tavern.</summary>
+    private static void KeepWaiting(CampaignState state, Character only)
+    {
+        foreach (Character other in state.Roster.Where(character => character != only).ToList())
+        {
+            state.Characters.AllCharacters.Remove(other);
+        }
     }
 }

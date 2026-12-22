@@ -272,8 +272,8 @@ public sealed class Continuous3DTargetsAndObstructionTests
             Assert.Equal(3.5, highZ, 3);
             ActiveActor balconyActor = runner.Actors.InArea(keep).Single(a => a.ShortName == "balcony_herald");
             ActiveActor hallActor = runner.Actors.InArea(keep).Single(a => a.ShortName == "hall_herald");
-            Assert.Equal(3.5, runner.Actors.PoseOf(keep, balconyActor).Z, 3);
-            Assert.Equal(0.0, runner.Actors.PoseOf(keep, hallActor).Z, 3);
+            Assert.Equal(3.5, runner.Actors.PoseOf(balconyActor).Z, 3);
+            Assert.Equal(0.0, runner.Actors.PoseOf(hallActor).Z, 3);
 
             // R11997-3: Emitting condition on an upper-floor area.actors NPC's carried item emits at the NPC's Z (3.5),
             // hitting upper_herald_crate on the upper floor while NOT hitting lower_herald_crate below the solid floor!

@@ -266,6 +266,12 @@ internal static class ItemPlaceResolver
         bool fallen = IsOnTheFallen(runner, place);
         Character? carrier = place.CharacterId is string carrierId ? state.Characters.AllCharacters.Find(carrierId) : null;
         bool stranger = carrier is not null && !fallen && !state.Party.Contains(carrier);
+        if (place.IsStash && place.PartyId != state.Characters.Id)
+        {
+            carrier = runner.Parties.Find(place.PartyId!)?.Leader;
+            stranger = carrier is not null;
+        }
+
         string goodsOwner = fallen ? "none" : stranger ? runner.AreaObjects.GoodsOwner(carrier!) : "party";
         switch (place.Kind)
         {
@@ -274,10 +280,10 @@ internal static class ItemPlaceResolver
                 Pack? pack;
                 string label;
                 string? memberName = null;
-                if (place.IsStash && place.PartyId == state.Characters.Id)
+                if (place.IsStash && runner.Parties.StashOf(place.PartyId) is Pack stash)
                 {
-                    pack = state.Inventory;
-                    label = "pack";
+                    pack = stash;
+                    label = place.PartyId == state.Characters.Id ? "pack" : $"what {runner.Parties.Find(place.PartyId!)!.Name} carries";
                 }
                 else if (!place.IsStash && place.CharacterId is string id && state.Characters.AllCharacters.Find(id) is Character member)
                 {
@@ -322,7 +328,7 @@ internal static class ItemPlaceResolver
                     },
                     holderLabel: label,
                     sourceKind: fallen ? "corpse" : stranger ? "character" : "pack",
-                    sourceId: fallen || stranger ? place.CharacterId! : memberName ?? "pack",
+                    sourceId: fallen || stranger ? place.CharacterId ?? carrier!.Id : memberName ?? "pack",
                     sourceOwner: goodsOwner,
                     theftPolicy: "allow",
                     onTheft: null,

@@ -35,7 +35,7 @@ seed 1
   Company? [1] Recruit  [2] Dismiss
 > choose 2
   The party chooses 2: Dismiss.
-  Guide leaves the party (1 members).
+  Guide leaves the party (1 member).
   Company? [1] Recruit  [2] Dismiss
 > choose 1
   The party chooses 1: Recruit.

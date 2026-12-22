@@ -281,6 +281,18 @@ public sealed record FormationShape(IDefinition Definition, string Name, IReadOn
                 : null;
     }
 
+    /// <summary>Stands <paramref name="members"/> on this board for a fight, in the order it fills: the leading line is row 1. Whoever finds no position stands where the fight puts them.</summary>
+    internal void Stand(IReadOnlyList<Combatant> members)
+    {
+        List<int> lines = [.. Positions.Select(position => position.Y).Distinct().Order()];
+        for (int index = 0; index < members.Count && index < Fill.Count; index++)
+        {
+            FormationPosition position = Positions.First(position => position.Key == Fill[index]);
+            members[index].Board = (position.X, position.Y);
+            members[index].ExplicitRow = lines.IndexOf(position.Y) + 1;
+        }
+    }
+
     public static FormationShape Read(IDefinitionLookup definitions, IDefinition definition)
     {
         JsonElement json = definition.Json;

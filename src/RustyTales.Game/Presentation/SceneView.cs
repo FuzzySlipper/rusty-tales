@@ -2455,7 +2455,7 @@ internal sealed class SceneView : IDisposable
         {
             foreach (ActiveActor a in active.Values)
             {
-                continuousPoses[a.Id] = runner.Actors.PoseOf(area, a);
+                continuousPoses[a.Id] = runner.Actors.PoseOf(a);
             }
         }
 
@@ -2505,7 +2505,7 @@ internal sealed class SceneView : IDisposable
 
             if (dynActor.Sprite is Definition drawn && AreaFigure(rules, set, drawn, overheadArea, dynActor.Character) is IFigure dynFigure)
             {
-                _actors.Add(new ActorVisual(dynActor.Id, drawn, dynFigure, overheadArea, Shown: Pose(dynFigure, dynActor.Passable), Down: dynActor.Passable));
+                _actors.Add(new ActorVisual(dynActor.Id, drawn, dynFigure, overheadArea, Shown: Pose(dynFigure, dynActor.Down), Down: dynActor.Down));
                 residentIds.Add(dynActor.Id);
             }
         }
@@ -2552,12 +2552,12 @@ internal sealed class SceneView : IDisposable
                     if (actor.Sprite is Definition now && now != visual.Sprite && AreaFigure(rules, set, now, visual.Overhead, actor.Character) is IFigure next)
                     {
                         visual.Figure.Retire(_retired);
-                        visual = new ActorVisual(visual.Id, now, next, visual.Overhead, Shown: Pose(next, actor.Passable), Down: actor.Passable);
+                        visual = new ActorVisual(visual.Id, now, next, visual.Overhead, Shown: Pose(next, actor.Down), Down: actor.Down);
                         _actors[i] = visual;
                     }
-                    else if (visual.Down != actor.Passable)
+                    else if (visual.Down != actor.Down)
                     {
-                        visual = visual with { Shown = Pose(visual.Figure, actor.Passable), Down = actor.Passable };
+                        visual = visual with { Shown = Pose(visual.Figure, actor.Down), Down = actor.Down };
                         _actors[i] = visual;
                     }
 

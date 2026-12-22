@@ -55,65 +55,138 @@ public sealed class PartyStatus(CampaignRunner runner)
         return false;
     }
 
+    /// <summary>Set while a defeated party is brought back, so that what hurts it on the way doesn't defeat it again before it has arrived.</summary>
+    private bool _waking;
+
     /// <summary>
-    /// Asks <see cref="RpgHooks.PartyDefeat"/> before a wipe policy or game-over runs. When a
-    /// hook answers <c>"area/entry"</c> naming a valid area and entry, restores the party's
-    /// tracks to maximum, clears durable conditions, places it there, syncs tactics and raises
-    /// <c>party.defeated</c> with outcome <c>respawned</c>.
+    /// Asks <see cref="RpgHooks.PartyDefeat"/> before a wipe policy or game-over runs. When a hook answers with a place,
+    /// brings everyone back to life with what the answer says they recover (everything, unless it says otherwise), passes
+    /// the time it says while they are on no map, puts them there and raises <c>party.defeated</c> with outcome
+    /// <c>respawned</c>. False when nobody answers, or when nobody could stand: the defeat stands.
     /// </summary>
     internal bool TryRespawn(DiceRoller dice, List<PlayFact> facts)
     {
         CampaignContext context = new(runner, dice, facts);
+        Dictionary<Character, List<Definition>> fellWith = State.Party.ToDictionary(member => member, member => member.Conditions.ToList());
         // A hook that failed can't bring the party back: the defeat stands.
         if (!Rules.Domains.TryAsk(RpgHooks.PartyDefeat, context, new PartyDefeatQuery(State.Area.QualifiedId, State.Clock.PresentMs), out PartyDefeatAnswer? answer)
-            || answer?.Restore is not string restore
-            || string.IsNullOrWhiteSpace(restore))
+            || answer is null
+            || string.IsNullOrWhiteSpace(answer.Restore))
         {
             return false;
         }
 
-        int slash = restore.IndexOf('/', StringComparison.Ordinal);
-        if (slash <= 0 || slash >= restore.Length - 1)
+        if (Unusable(answer) is string problem)
         {
-            return false;
-        }
-
-        string areaRef = restore[..slash];
-        string entryName = restore[(slash + 1)..];
-        if (Rules.Find(DefinitionTypes.Area, areaRef, out _) is not Definition targetArea
-            || !targetArea.Json.TryGetProperty("entries", out JsonElement entries)
-            || !entries.TryGetProperty(entryName, out _))
-        {
+            facts.Add(new RefusedFact($"party.defeat can't bring the party back: {problem}"));
             return false;
         }
 
         Definition fallenArea = State.Area;
-        Evaluator evaluator = new(Rules, null);
+        List<Character> dead = [.. State.Party.Where(member => member.Durable.Dead)];
         foreach (Character character in State.Party)
         {
-            character.ActiveConditions.Clear();
-            character.Durable.Dead = false;
-            Creature creature = character.ToCreature();
-            foreach (Definition track in Rules.Tracks.Values)
-            {
-                if (evaluator.KnownTrackMax(creature, track) is decimal max)
-                {
-                    decimal current = creature.Track(track.Id).Current ?? 0;
-                    if (current < max)
-                    {
-                        TrackOperations.Heal(evaluator, creature, track, max - current);
-                        character.Tracks[track.Id] = creature.Track(track.Id);
-                    }
-                }
-            }
+            Recover(character, answer, fellWith.GetValueOrDefault(character) ?? []);
         }
 
         Systemic.SystemicDomain.MarkClockIndexDirty(State);
-        runner.NoteFalls(State.Party, dice, facts);
+        if (!Stand())
+        {
+            return StillFallen();
+        }
 
-        runner.MovePartyToArea(targetArea, entryName, dice, facts, carry: false);
+        runner.NoteFalls(State.Party, dice, facts);
+        _waking = true;
+        try
+        {
+            runner.JumpTimeAway(answer.PassMs, "defeat", dice, facts);
+        }
+        finally
+        {
+            _waking = false;
+        }
+
+        if (!Stand())
+        {
+            return StillFallen();
+        }
+
+        (Definition area, string entry) = Place(answer.Restore)!.Value;
+        runner.MovePartyToArea(area, entry, dice, facts, carry: false);
         RaiseDefeated(fallenArea, "respawned", dice, facts);
         return true;
+
+        bool Stand() => State.Party.Any(member => !DefeatedRule.Holds(Rules, member));
+
+        bool StillFallen()
+        {
+            foreach (Character character in dead)
+            {
+                character.Durable.Dead = true;
+            }
+
+            facts.Add(new RefusedFact("party.defeat can't bring the party back: with what it recovers, nobody could stand."));
+            return false;
+        }
+    }
+
+    /// <summary>What in <paramref name="answer"/> names something that isn't there, or null.</summary>
+    private string? Unusable(PartyDefeatAnswer answer)
+    {
+        if (Place(answer.Restore!) is null)
+        {
+            return $"'{answer.Restore}' is no area and entry. Give \"<area>/<entry>\".";
+        }
+
+        foreach (string track in answer.Tracks?.Keys ?? [])
+        {
+            if (Rules.Find(DefinitionTypes.Track, track, out string? unknown) is null)
+            {
+                return unknown;
+            }
+        }
+
+        foreach (string condition in answer.Conditions ?? [])
+        {
+            if (Rules.Find(DefinitionTypes.Condition, condition, out string? unknown) is null)
+            {
+                return unknown;
+            }
+        }
+
+        return null;
+    }
+
+    private (Definition Area, string Entry)? Place(string areaAndEntry)
+    {
+        int slash = areaAndEntry.IndexOf('/', StringComparison.Ordinal);
+        if (slash <= 0 || Rules.Find(DefinitionTypes.Area, areaAndEntry[..slash], out _) is not Definition area)
+        {
+            return null;
+        }
+
+        string entry = areaAndEntry[(slash + 1)..];
+        return area.Json.TryGetProperty("entries", out JsonElement entries) && entries.TryGetProperty(entry, out _) ? (area, entry) : null;
+    }
+
+    private void Recover(Character character, PartyDefeatAnswer answer, IReadOnlyList<Definition> fellWith)
+    {
+        character.Durable.Dead = false;
+        foreach (Definition condition in answer.Conditions?.Select(id => Rules.Find(DefinitionTypes.Condition, id, out _)!) ?? fellWith)
+        {
+            character.ActiveConditions.Remove(condition);
+        }
+
+        Evaluator evaluator = new(Rules, null);
+        Creature creature = character.ToCreature();
+        IEnumerable<(Definition Track, decimal Amount)> recovering = answer.Tracks is null
+            ? Rules.Tracks.Values.Select(track => (track, (evaluator.KnownTrackMax(creature, track) ?? 0) - (creature.Track(track.Id).Current ?? 0)))
+            : answer.Tracks.Select(given => (Rules.Find(DefinitionTypes.Track, given.Key, out _)!, given.Value));
+        foreach ((Definition track, decimal amount) in recovering.Where(recovery => recovery.Amount > 0).ToList())
+        {
+            TrackOperations.Heal(evaluator, creature, track, amount);
+            character.Tracks[track.Id] = creature.Track(track.Id);
+        }
     }
 
     /// <summary>
@@ -140,28 +213,7 @@ public sealed class PartyStatus(CampaignRunner runner)
             return;
         }
 
-        Definition strandedArea = State.Area;
-        (int sx, int sy) = (State.X, State.Y);
-        List<string> fallen = [];
-        List<Character> left = [.. State.Party];
-        State.Party.Clear();
-        foreach (Character character in left)
-        {
-            State.Stranded.Add(character);
-            Whereabouts.Set(runner, character, new CharacterPosition(strandedArea, sx, sy));
-            fallen.Add(character.Name);
-        }
-        Systemic.SystemicDomain.MarkClockIndexDirty(State);
-        facts.Add(new StrandedFact(strandedArea.Name, sx, sy, fallen));
-        RaiseDefeated(strandedArea, "stranded", dice, facts);
-        if (wipe.TryGetProperty("text", out JsonElement wipeText) && wipeText.GetString() is string narration && !string.IsNullOrWhiteSpace(narration))
-        {
-            facts.Add(new TextFact(narration));
-        }
-
-        Definition hubArea = Rules.Reference(State.Campaign, "$.wipe.area");
-        string hubEntry = wipe.GetProperty("entry").GetString()!;
-        runner.MovePartyToArea(hubArea, hubEntry, dice, facts, carry: false);
+        Definition hubArea = Strand(wipe, dice, facts);
         if (wipe.TryGetProperty("event", out _))
         {
             runner.Chain.Run(Rules.Reference(State.Campaign, "$.wipe.event"), dice, facts);
@@ -170,6 +222,32 @@ public sealed class PartyStatus(CampaignRunner runner)
         {
             runner.Chain.Run(fallback, dice, facts);
         }
+    }
+
+    /// <summary>The campaign's wipe policy: everyone waits for rescue where they fell, and the player goes on from the wipe area, which is returned.</summary>
+    internal Definition Strand(JsonElement wipe, DiceRoller dice, List<PlayFact> facts)
+    {
+        Definition area = State.Area;
+        CharacterPosition here = new(area, State.X, State.Y);
+        List<Character> left = [.. State.Party];
+        State.Party.Clear();
+        foreach (Character character in left)
+        {
+            State.Characters.Wait(character, Waiting.Rescue);
+            Whereabouts.Set(runner, character, here);
+        }
+
+        Systemic.SystemicDomain.MarkClockIndexDirty(State);
+        facts.Add(new StrandedFact(area.Name, here.X, here.Y, left.Select(character => character.Name).ToList()));
+        RaiseDefeated(area, "stranded", dice, facts);
+        if (wipe.TryGetProperty("text", out JsonElement wipeText) && wipeText.GetString() is string narration && !string.IsNullOrWhiteSpace(narration))
+        {
+            facts.Add(new TextFact(narration));
+        }
+
+        Definition hub = Rules.Reference(State.Campaign, "$.wipe.area");
+        runner.MovePartyToArea(hub, wipe.GetProperty("entry").GetString()!, dice, facts, carry: false);
+        return hub;
     }
 
     /// <summary>Raises party.defeated: the whole party fell in <paramref name="area"/>, stranded by the wipe policy or with the game ended.</summary>
@@ -182,7 +260,7 @@ public sealed class PartyStatus(CampaignRunner runner)
     /// </summary>
     internal bool CheckNonCombatPartyDefeat(DiceRoller dice, List<PlayFact> facts)
     {
-        if (State.Ended || State.PendingCombat is not null || State.Party.Count == 0)
+        if (_waking || State.Ended || State.PendingCombat is not null || State.Party.Count == 0)
         {
             return false;
         }

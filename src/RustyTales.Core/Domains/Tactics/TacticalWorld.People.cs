@@ -8,9 +8,9 @@ using RustyTales.Sdk;
 namespace RustyTales.Core.Domains.Tactics;
 
 /// <summary>
-/// The people who stand in the area by themselves. Each has a body here while the party is in the area
+/// The people who stand in the area by themselves, and the parties that travel together here. Each has a body here while the party is in the area
 /// (<see cref="TacticsArea.PersonPlacement"/>), so they act, are struck and fall as any other body does. Where they are
-/// stays the character's own position, which the body follows and writes back to as it moves; when their schedule or a
+/// stays the character's or party's own position, which the body follows and writes back to as it moves; when their schedule or a
 /// script moves them, the body goes along.
 /// </summary>
 internal sealed partial class TacticalWorld
@@ -52,20 +52,20 @@ internal sealed partial class TacticalWorld
         HashSet<string> here = new(StringComparer.Ordinal);
         foreach (Going going in _context.Runner.Actors.GoingAbout(Area.QualifiedId))
         {
-            Character who = going.Character;
-            TacticalBody? body = Body(who.Id);
+            TacticalBody? body = Body(going.Id);
+            IReadOnlyList<Character> members = going.Members;
             if (body is { IsPerson: false }
-                || Campaign.Stranded.Contains(who)
-                || Setup.PersonPlacement(who, going.Anchor ?? going.At, body?.Person) is not BodyPlacement placement
-                || (body is null && (_state.FallenWith(who.Id) is not null || (who.HasVitals && DefeatedRule.Holds(_context.Rules, who)))))
+                || Campaign.Stranded.Contains(going.Character)
+                || Setup.PersonPlacement(going.Id, going.Name, going.Character, members, going.Anchor ?? going.At, body?.Person) is not BodyPlacement placement
+                || (body is null && (members.Any(who => _state.FallenWith(who.Id) is not null) || members.All(IsDown))))
             {
                 continue;
             }
 
             if (body is null)
             {
-                body = new TacticalBody(who.Id) { IsPerson = true, Person = placement, Facing = going.At.Facing ?? Facing.North };
-                body.Members[who.Id] = who.Id;
+                body = new TacticalBody(going.Id) { IsPerson = true, Person = placement, Facing = going.At.Facing ?? Facing.North };
+                Gather(body, members);
                 _bodies[body.Id] = body;
                 if (!Stand(body, going.At))
                 {
@@ -78,16 +78,39 @@ internal sealed partial class TacticalWorld
             else
             {
                 body.Person = placement;
+                Gather(body, members);
                 Stand(body, going.At);
             }
 
-            here.Add(who.Id);
+            here.Add(going.Id);
         }
 
         foreach (TacticalBody gone in _bodies.Values.Where(body => body.IsPerson && !here.Contains(body.Id)).ToList())
         {
             _bodies.Remove(gone.Id);
             _state.VisualVersion++;
+        }
+    }
+
+    private bool IsDown(Character who) => who.HasVitals && DefeatedRule.Holds(_context.Rules, who);
+
+    /// <summary>Makes <paramref name="members"/> the ones in <paramref name="body"/>.</summary>
+    private static void Gather(TacticalBody body, IReadOnlyList<Character> members)
+    {
+        if (body.Members.Count == members.Count && members.All(member => body.Members.ContainsKey(member.Id)))
+        {
+            return;
+        }
+
+        body.Members.Clear();
+        foreach (Character member in members)
+        {
+            body.Members[member.Id] = member.Id;
+        }
+
+        foreach (string gone in body.Actors.Keys.Where(id => !body.Members.ContainsKey(id)).ToList())
+        {
+            body.Actors.Remove(gone);
         }
     }
 
@@ -132,20 +155,20 @@ internal sealed partial class TacticalWorld
     /// <summary>Someone whose body has moved now stands where it is.</summary>
     private void KeepPlace(TacticalBody body)
     {
-        if (!body.IsPerson || Characters.Find(body.Id) is not Character who)
+        if (!body.IsPerson)
         {
             return;
         }
 
         bool seen = _state.PeopleSeen == (Area.QualifiedId, _state.NowMs, Characters.Moves);
-        _context.Runner.Actors.Stand(who, new CharacterPosition((Definition)Area, body.X, body.Y, body.Facing, IsContinuous ? WorldPosOf(body) : null));
+        _context.Runner.Actors.Stand(body.Id, new CharacterPosition((Definition)Area, body.X, body.Y, body.Facing, IsContinuous ? WorldPosOf(body) : null));
         if (seen)
         {
             _state.PeopleSeen = (Area.QualifiedId, _state.NowMs, Characters.Moves);
         }
     }
 
-    /// <summary>The body <paramref name="word"/> names: its ID, or for someone who stands here by themselves the short name or name only they have.</summary>
+    /// <summary>The body <paramref name="word"/> names: its ID, or for someone who stands here by themselves or with their party the short name or name only they have.</summary>
     public TacticalBody? BodyNamed(string word)
     {
         if (Body(word) is TacticalBody named)
@@ -153,16 +176,27 @@ internal sealed partial class TacticalWorld
             return named;
         }
 
-        List<TacticalBody> called = [.. _bodies.Values.Where(body => body.IsPerson && Characters.Find(body.Id) is Character who && IsCalled(who, word))];
+        List<TacticalBody> called = [.. _bodies.Values.Where(body => body.IsPerson && IsCalled(body, word))];
         return called.Count == 1 ? called[0] : null;
     }
+
+    private bool IsCalled(TacticalBody body, string word) =>
+        (Characters.FindParty(body.Id) is CharacterParty party
+            && (word.Equals(party.Name, StringComparison.OrdinalIgnoreCase)
+                || (party.Definition is Definition definition && word.Equals(ActiveActor.ShortNameOf(definition), StringComparison.OrdinalIgnoreCase))))
+        || body.Members.Values.Any(id => Characters.Find(id) is Character who && IsCalled(who, word));
 
     private static bool IsCalled(Character who, string word) =>
         word.Equals(who.Name, StringComparison.OrdinalIgnoreCase)
         || (who.Template is Definition template && word.Equals(ActiveActor.ShortNameOf(template), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>What <paramref name="body"/> is called where a mover is named.</summary>
-    private static string MoverOf(TacticalBody body) => body.IsPerson ? $"character:{body.Id}" : $"body:{body.Id}";
+    private string MoverOf(TacticalBody body) =>
+        !body.IsPerson ? $"body:{body.Id}" : Characters.FindParty(body.Id) is null ? $"character:{body.Id}" : $"party:{body.Id}";
+
+    /// <summary>How many turns whoever leads <paramref name="body"/>, which goes about by itself, takes over one step.</summary>
+    private int TurnsPerStep(TacticalBody body) =>
+        _context.Runner.Actors.GoingOf(body.Id) is Going going ? Math.Max(1, BehaviorCapability.Of(going.Character).ActsEveryTurns) : 1;
 
     /// <summary>Whether someone goes about their day now: their behavior, if they run one, has them patrol, and nothing else keeps them.</summary>
     private bool OnTheirRound(TacticalBody body) =>
@@ -182,10 +216,9 @@ internal sealed partial class TacticalWorld
         foreach (TacticalBody body in walkers)
         {
             BodyPlacement placement = PlacementOf(body);
-            Character who = Characters.Find(body.Id)!;
             DiceRoller dice = _context.Dice.Keyed(Campaign.Seed, $"tactics.round:{Area.QualifiedId}:{body.Id}:{NowMs}");
-            body.RestsUntilMs = NowMs + ((long)placement.StepMs * Math.Max(1, BehaviorCapability.Of(who).ActsEveryTurns));
-            if (_context.Runner.Actors.NextStep(who, taken, dice) is not (int X, int Y) next)
+            body.RestsUntilMs = NowMs + ((long)placement.StepMs * TurnsPerStep(body));
+            if (_context.Runner.Actors.NextStep(body.Id, taken, dice) is not (int X, int Y) next)
             {
                 continue;
             }
@@ -218,11 +251,10 @@ internal sealed partial class TacticalWorld
     /// <summary>Someone in a continuous area walks on toward wherever their day has them go, and may start talking when that brings them beside the party.</summary>
     private void WalkRound(TacticalBody body, BehaviorMind mind, double seconds)
     {
-        Character who = Characters.Find(body.Id)!;
         BodyPlacement placement = PlacementOf(body);
         SpatialVec3 from = WorldPosOf(body);
-        double pace = 1.0 / Math.Max(1, BehaviorCapability.Of(who).ActsEveryTurns);
-        AreaActors.Errand errand = _context.Runner.Actors.ErrandOf(who, cell => Math.Sqrt(Math.Pow(cell.X + 0.5 - from.X, 2) + Math.Pow(cell.Y + 0.5 - from.Y, 2)) <= Arrived);
+        double pace = 1.0 / TurnsPerStep(body);
+        AreaActors.Errand errand = _context.Runner.Actors.ErrandOf(body.Id, cell => Math.Sqrt(Math.Pow(cell.X + 0.5 - from.X, 2) + Math.Pow(cell.Y + 0.5 - from.Y, 2)) <= Arrived);
         if (errand.Wanders)
         {
             DoContinuousWander(body, placement, RoundState with { Radius = errand.Radius ?? 0, SpeedScale = pace, PauseMinMs = 1200, PauseMaxMs = 3500 }, mind, seconds);
@@ -264,12 +296,56 @@ internal sealed partial class TacticalWorld
         }
     }
 
-    /// <summary>Someone whose dead body can no longer be searched is on no map any more. Whoever is only down lies on where they fell.</summary>
+    /// <summary>
+    /// Someone whose dead body can no longer be searched is on no map any more, and neither is a party that travelled
+    /// together once all of it is dead. Whoever is only down lies on where they fell.
+    /// </summary>
     private void Depart(Character who)
     {
-        if (who.Durable.Dead)
+        if (!who.Durable.Dead)
+        {
+            return;
+        }
+
+        if (who.Party is not { Together: true } party)
         {
             Characters.Place(who, null);
+        }
+        else if (party.Members.All(member => member.Durable.Dead))
+        {
+            Characters.Place(party, null);
+        }
+    }
+
+    /// <summary>
+    /// <paramref name="who"/>, dead, has just been left behind where they stand: they lie there with what was theirs, to be
+    /// searched: for as long as the area keeps its corpses, or without an end where it keeps none.
+    /// <paramref name="pays"/> is false for one of the player's own.
+    /// </summary>
+    internal static void LeaveBehind(CampaignContext context, Character who, bool pays)
+    {
+        who.Durable.SpoilsPaid |= !pays;
+        if (who.Position is not CharacterPosition at
+            || at.Area != context.Campaign.Area
+            || TacticsDomain.Find(context.State) is not TacticsState tactics
+            || TacticsArea.Find(context.Definitions, at.Area.QualifiedId) is not TacticsArea setup
+            || setup.PersonPlacement(who.Id, who.Name, who, [who], at, null) is not BodyPlacement placement)
+        {
+            return;
+        }
+
+        TacticalWorld world = new(context, setup, tactics.Now(context.Campaign.Clock), skipSetup: true);
+        TacticalBody body = new(who.Id) { IsPerson = true, Person = placement, X = at.X, Y = at.Y, Facing = at.Facing ?? Facing.North };
+        body.Members[who.Id] = who.Id;
+        if (world.IsContinuous)
+        {
+            world.Stand(body, at);
+        }
+
+        world.PayFor(body, placement, null, searchable: true);
+        if ((placement.CorpseTtlMs ?? setup.CorpseTtlMs) is int ttlMs and > 0)
+        {
+            world.Lay(body, placement, ttlMs);
         }
     }
 }

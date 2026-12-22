@@ -376,7 +376,7 @@ public sealed class ItemPlaceAndShopOfferTests
         Assert.Equal("first", StimulusEngine.Resolve(runner, firstPack)!.ItemCopy!.State["engraving"].Text);
         Assert.Equal("first", StimulusEngine.Resolve(runner, firstWorn)!.ItemCopy!.State["engraving"].Text);
         Assert.DoesNotContain(Exec(runner, "dismiss-ada"), fact => fact is RefusedFact or ScriptFailedFact or ScriptRefusedFact);
-        Assert.Null(StimulusEngine.Resolve(runner, firstCharacter)!.AreaId);
+        Assert.Equal("place-camp:hall", StimulusEngine.Resolve(runner, firstCharacter)!.AreaId); // Left where the party was.
         Assert.Contains(Exec(runner, $"drop {firstWorn}"), fact => fact is RefusedFact);
         Assert.Equal("first", StimulusEngine.Resolve(runner, firstWorn)!.ItemCopy!.State["engraving"].Text);
         Assert.Contains(Exec(runner, $"identify 1 {firstPack}"), fact => fact is RefusedFact);
@@ -387,7 +387,8 @@ public sealed class ItemPlaceAndShopOfferTests
         Exec(runner, "leave");
 
         CampaignRunner reloaded = SaveAndReload(set, runner);
-        Character savedFirst = reloaded.State.Dismissed.Single(character => character.Id == firstId);
+        Character savedFirst = reloaded.State.Characters.AllCharacters.Find(firstId)!;
+        Assert.Null(savedFirst.Party);
         Assert.Equal("first", StimulusEngine.Resolve(reloaded, firstPack)!.ItemCopy!.State["engraving"].Text);
         Assert.Equal("first", StimulusEngine.Resolve(reloaded, firstWorn)!.ItemCopy!.State["engraving"].Text);
         Assert.Contains(marked, savedFirst.Conditions);
@@ -396,7 +397,6 @@ public sealed class ItemPlaceAndShopOfferTests
         Assert.DoesNotContain(marked, savedFirst.Conditions);
         Assert.DoesNotContain(marked, reloaded.State.Party[0].Conditions);
 
-        reloaded.State.Dismissed.Remove(savedFirst);
         Assert.True(reloaded.State.Characters.AllCharacters.Remove(savedFirst));
         Assert.Null(StimulusEngine.Resolve(reloaded, firstPack));
         Assert.Null(StimulusEngine.Resolve(reloaded, firstWorn));
@@ -406,7 +406,7 @@ public sealed class ItemPlaceAndShopOfferTests
         replacement.Template = null;
         replacement.Name = "Captain Ada";
         replacement.Pack.Put(0, secondWand);
-        reloaded.State.Roster.Add(replacement);
+        reloaded.State.Characters.Wait(replacement, Waiting.Tavern);
         Assert.NotEqual(firstId, replacement.Id);
         Assert.Null(StimulusEngine.Resolve(reloaded, firstPack));
         Assert.Equal("second", StimulusEngine.Resolve(reloaded, EntityPlace.PackItem(replacement.Id, 0))!.ItemCopy!.State["engraving"].Text);
@@ -463,7 +463,7 @@ public sealed class ItemPlaceAndShopOfferTests
         Assert.Equal(stash, EntityPlace.StashItem(reloaded.State.Characters.Id, 0).Key);
         Assert.Equal("stash", StimulusEngine.Resolve(reloaded, stash)!.ItemCopy!.State["engraving"].Text);
         Assert.Equal("worn", StimulusEngine.Resolve(reloaded, worn)!.ItemCopy!.State["engraving"].Text);
-        Assert.Equal(ada.Id, reloaded.State.Dismissed.Single().Id);
+        Assert.Null(reloaded.State.Characters.AllCharacters.Find(ada.Id)!.Party);
     }
 
     [Fact]

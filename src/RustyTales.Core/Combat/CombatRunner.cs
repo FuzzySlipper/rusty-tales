@@ -795,7 +795,7 @@ public sealed partial class CombatRunner
         actor.Controller == CombatControlMode.Automatic
         && Attitudes.Personal(
             actor.Character,
-            other.Character.Id,
+            other.Character,
             World.InParty(other.Character),
             other.Character.Faction ?? (World.InParty(other.Character) ? Attitudes.PartyFaction : null)) is Attitude.Neutral or Attitude.Friendly;
 

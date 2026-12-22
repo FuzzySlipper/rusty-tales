@@ -13,8 +13,8 @@ public sealed record CharacterField(ScriptField Shape, Func<DomainContext, strin
 /// <param name="Has">Whether the character with that ID has this part.</param>
 public sealed record CharacterView(string Id, string TypeName, string Description, IReadOnlyList<CharacterField> Fields, Func<DomainContext, string, bool> Has);
 
-/// <summary>A party as scripts read it: its ID and its members' character IDs, in order.</summary>
-public sealed record PartyMembership(string Id, IReadOnlyList<string> Members);
+/// <summary>A party as scripts read it: its ID, its members' character IDs in order, and the ID of who leads it now.</summary>
+public sealed record PartyMembership(string Id, IReadOnlyList<string> Members, string? Leader);
 
 /// <summary>
 /// The host's characters, looked up by permanent ID: what <c>character(id)</c>, <c>characters(...)</c>,
@@ -40,8 +40,17 @@ public interface ICharacterDirectory
     /// <summary>The IDs of the characters in the area with the qualified ID <paramref name="area"/>, in ID order, however they travel.</summary>
     IEnumerable<string> IdsIn(DomainContext context, string area);
 
-    /// <summary>The party with that ID, or the player's party for null.</summary>
-    PartyMembership Party(DomainContext context, string? id);
+    /// <summary>What else scripts read of a party, each looked up by the party's ID.</summary>
+    IReadOnlyList<CharacterField> PartyFields { get; }
+
+    /// <summary>The party with that ID, or null; for a null ID the player's, whose own ID is empty when the player has one character and no party.</summary>
+    PartyMembership? Party(DomainContext context, string? id);
+
+    /// <summary>Every party's ID, in ID order.</summary>
+    IEnumerable<string> PartyIds(DomainContext context);
+
+    /// <summary>The ID a party made by <paramref name="module"/> with <paramref name="key"/> has or would have.</summary>
+    string KeyedPartyId(DomainContext context, string module, string key, string? definition);
 
     /// <summary>The ID a character created from <paramref name="definition"/> by <paramref name="module"/> with <paramref name="key"/> has or would have.</summary>
     string KeyedId(DomainContext context, string module, string definition, string key);

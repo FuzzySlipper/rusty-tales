@@ -7,7 +7,7 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains.Tactics;
 
-/// <summary>What body someone who stands in the area by themselves has here: their own (<c>behavior.body</c>), else the area's <c>people</c>.</summary>
+/// <summary>What body someone who stands in the area by themselves, or a party that travels together, has here: their own, or their leader's (<c>behavior.body</c>), else the area's <c>people</c>.</summary>
 public sealed partial class TacticsArea
 {
     private readonly ConcurrentDictionary<IDefinition, (IDefinition? Body, IDefinition? Behavior)> _peopleBodies = new();
@@ -19,10 +19,10 @@ public sealed partial class TacticsArea
     public IDefinition? PeopleBehavior { get; }
 
     /// <summary>
-    /// The placement of <paramref name="who"/>, whose place here is <paramref name="home"/>, or null when they have no
-    /// body. <paramref name="before"/> is given back while it still holds.
+    /// The placement of <paramref name="who"/>, or of the party called <paramref name="name"/> they lead, whose place here
+    /// is <paramref name="home"/>, or null when they have no body. <paramref name="before"/> is given back while it still holds.
     /// </summary>
-    internal BodyPlacement? PersonPlacement(Character who, CharacterPosition home, BodyPlacement? before)
+    internal BodyPlacement? PersonPlacement(string id, string name, Character who, IReadOnlyList<Character> members, CharacterPosition home, BodyPlacement? before)
     {
         (IDefinition? body, IDefinition? behavior) = who.Template is IDefinition template
             ? _peopleBodies.GetOrAdd(template, OwnBody)
@@ -35,16 +35,17 @@ public sealed partial class TacticsArea
         JsonElement json = body.Json;
         string faction = who.Faction ?? (json.TryGetProperty("faction", out JsonElement own) ? own.GetString()! : "neutral");
         if (before is not null
-            && before.Body == body && before.Behavior == behavior && before.Name == who.Name && before.Faction == faction
-            && before.At == (home.X, home.Y) && before.Pos == home.Point)
+            && before.Body == body && before.Behavior == behavior && before.Name == name && before.Faction == faction
+            && before.At == (home.X, home.Y) && before.Pos == home.Point
+            && before.Members.Select(member => (member.Id, member.Name)).SequenceEqual(members.Select(member => (member.Id, member.Name))))
         {
             return before;
         }
 
         int stepMs = json.GetProperty("step_ms").GetInt32();
         return new BodyPlacement(
-            who.Id,
-            who.Name,
+            id,
+            name,
             body,
             json.TryGetProperty("size", out JsonElement size) ? size.GetInt32() : 1,
             faction,
@@ -57,7 +58,7 @@ public sealed partial class TacticsArea
             Facing: home.Facing ?? Facing.North,
             Route: [],
             Behavior: behavior,
-            Members: [new MemberPlacement(who.Id, who.Name, who.Template)],
+            Members: [.. members.Select(member => new MemberPlacement(member.Id, member.Name, member.Template))],
             Pos: home.Point,
             MoveSpeed: json.TryGetProperty("move_speed", out JsonElement speed) ? speed.GetDouble() : 0,
             Flying: json.TryGetProperty("flying", out JsonElement flying) && flying.GetBoolean(),

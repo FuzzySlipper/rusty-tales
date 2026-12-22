@@ -281,7 +281,7 @@ public sealed class LargePartyTests
         using (JsonDocument save = JsonDocument.Parse(File.ReadAllText(Path.Combine(scratch.Root, "party.json"))))
         {
             JsonElement party = save.RootElement.GetProperty("sections").GetProperty("party").GetProperty("state");
-            JsonElement members = party.GetProperty("members");
+            JsonElement members = party.GetProperty("parties")[0].GetProperty("members");
             Dictionary<string, JsonElement> characters = party.GetProperty("characters").EnumerateArray()
                 .ToDictionary(character => character.GetProperty("id").GetString()!);
             Assert.Equal(12, members.GetArrayLength());

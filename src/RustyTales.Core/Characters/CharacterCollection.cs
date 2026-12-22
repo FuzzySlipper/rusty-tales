@@ -12,12 +12,17 @@ public sealed class CharacterCollection
     /// <summary>Who stands in each area by themselves, by qualified area ID: worked out from their positions, never saved.</summary>
     private readonly Dictionary<string, SortedSet<string>> _byArea = new(StringComparer.Ordinal);
 
+    private readonly SortedDictionary<string, CharacterParty> _parties = new(StringComparer.Ordinal);
+
+    /// <summary>The parties that travel together in each area, as <see cref="_byArea"/> has characters.</summary>
+    private readonly Dictionary<string, SortedSet<string>> _partiesByArea = new(StringComparer.Ordinal);
+
     public CharacterIds Ids { get; } = new();
 
     /// <summary>Goes up whenever someone is added or removed, for whatever is worked out from who there is.</summary>
     internal long Arrivals { get; private set; }
 
-    /// <summary>Goes up whenever anyone is placed somewhere or taken off the map.</summary>
+    /// <summary>Goes up whenever anyone is placed somewhere or taken off the map, alone or with a party.</summary>
     internal long Moves { get; private set; }
 
     /// <summary>Characters in deterministic ID order, including those outside the party.</summary>
@@ -31,23 +36,60 @@ public sealed class CharacterCollection
     /// <summary>Stands a stored character somewhere by itself, or nowhere for null.</summary>
     public void Place(Character character, CharacterPosition? position)
     {
+        Moved(_byArea, character.Id, character.Position, position);
+        character.Position = position;
+    }
+
+    /// <summary>The parties in ID order, the player's among them.</summary>
+    public IEnumerable<CharacterParty> Parties => _parties.Values;
+
+    public CharacterParty? FindParty(string id) => _parties.GetValueOrDefault(id);
+
+    /// <summary>The parties that travel together in <paramref name="area"/>, in ID order, without the player's.</summary>
+    internal IReadOnlyList<CharacterParty> PartiesIn(string area) =>
+        _partiesByArea.TryGetValue(area, out SortedSet<string>? ids) ? [.. ids.Select(id => _parties[id])] : [];
+
+    /// <summary>Puts a party that travels together somewhere, or on no map for null.</summary>
+    internal void Place(CharacterParty party, CharacterPosition? position)
+    {
+        Moved(_partiesByArea, party.Id, party.Position, position);
+        party.Position = position;
+    }
+
+    private void Moved(Dictionary<string, SortedSet<string>> byArea, string id, CharacterPosition? from, CharacterPosition? to)
+    {
         Moves++;
-        if (character.Position is CharacterPosition left && _byArea.TryGetValue(left.Area.QualifiedId, out SortedSet<string>? before))
+        if (from is not null && byArea.TryGetValue(from.Area.QualifiedId, out SortedSet<string>? before))
         {
-            before.Remove(character.Id);
+            before.Remove(id);
         }
 
-        character.Position = position;
-        if (position is not null)
+        if (to is not null)
         {
-            if (!_byArea.TryGetValue(position.Area.QualifiedId, out SortedSet<string>? here))
+            if (!byArea.TryGetValue(to.Area.QualifiedId, out SortedSet<string>? here))
             {
                 here = new SortedSet<string>(StringComparer.Ordinal);
-                _byArea[position.Area.QualifiedId] = here;
+                byArea[to.Area.QualifiedId] = here;
             }
 
-            here.Add(character.Id);
+            here.Add(id);
         }
+    }
+
+    /// <summary>Makes a party with no members under an ID already taken from <see cref="Ids"/>.</summary>
+    internal CharacterParty AddParty(string id, string name)
+    {
+        CharacterParty party = new(id, name, this);
+        _parties.Add(id, party);
+        return party;
+    }
+
+    /// <summary>Ends a party. Whoever is still in it is on their own, and on no map if they travelled together.</summary>
+    internal void Remove(CharacterParty party)
+    {
+        party.Members.Clear();
+        Place(party, null);
+        _parties.Remove(party.Id);
     }
 
     internal bool AddLoaded(Character character) => !string.IsNullOrWhiteSpace(character.Id) && Store(character);
@@ -135,6 +177,7 @@ public sealed class CharacterCollection
     /// <summary>Removes the character but keeps its issued identity reserved.</summary>
     public bool Remove(Character character)
     {
+        character.Party?.Members.Remove(character);
         Place(character, null);
         Arrivals++;
         return _characters.Remove(character.Id) && _byId.Remove(character.Id);
@@ -147,9 +190,12 @@ public sealed class CharacterCollection
     }
 }
 
-/// <summary>An ordered list of character IDs, presented to runtime callers as their current characters.</summary>
-/// <param name="travelling">Whether they go about together, so that whoever is added no longer stands anywhere by themselves.</param>
-public sealed class CharacterList(CharacterCollection characters, bool travelling = false) : IList<Character>, IReadOnlyList<Character>
+/// <summary>
+/// An ordered list of character IDs, presented to runtime callers as their current characters: a party's members, or
+/// the one character the player has instead of a party. Whoever is added leaves the party they were in, and stands
+/// nowhere by themselves unless the party's members do.
+/// </summary>
+public sealed class CharacterList(CharacterCollection characters, CharacterParty? party = null) : IList<Character>, IReadOnlyList<Character>
 {
     private readonly List<string> _ids = [];
 
@@ -164,8 +210,13 @@ public sealed class CharacterList(CharacterCollection characters, bool travellin
         get => characters.Find(_ids[index])!;
         set
         {
+            Character replaced = this[index];
             Take(value);
             _ids[index] = value.Id;
+            if (!_ids.Contains(replaced.Id))
+            {
+                Release(replaced);
+            }
         }
     }
 
@@ -178,10 +229,33 @@ public sealed class CharacterList(CharacterCollection characters, bool travellin
     private void Take(Character character)
     {
         characters.Add(character);
-        if (travelling)
+        if (character.Party is CharacterParty before && before != party)
+        {
+            before.Members.Remove(character);
+        }
+
+        character.Party = party;
+        character.Waits = Waiting.No;
+        if (party is not { Together: false })
         {
             characters.Place(character, null);
         }
+    }
+
+    private void Release(Character character)
+    {
+        if (character.Party == party)
+        {
+            character.Party = null;
+        }
+    }
+
+    /// <summary>Puts the members in the order of <paramref name="ids"/>, which has each of them once.</summary>
+    internal void Arrange(IEnumerable<string> ids)
+    {
+        List<string> order = [.. ids];
+        _ids.Clear();
+        _ids.AddRange(order);
     }
 
     public void AddRange(IEnumerable<Character> members)
@@ -192,7 +266,18 @@ public sealed class CharacterList(CharacterCollection characters, bool travellin
         }
     }
 
-    public void Clear() => _ids.Clear();
+    public void Clear()
+    {
+        foreach (string id in _ids)
+        {
+            if (characters.Find(id) is Character character)
+            {
+                Release(character);
+            }
+        }
+
+        _ids.Clear();
+    }
 
     public bool Contains(Character character) => _ids.Contains(character.Id);
 
@@ -225,7 +310,16 @@ public sealed class CharacterList(CharacterCollection characters, bool travellin
         _ids.Insert(index, character.Id);
     }
 
-    public bool Remove(Character character) => _ids.Remove(character.Id);
+    public bool Remove(Character character)
+    {
+        if (!_ids.Remove(character.Id))
+        {
+            return false;
+        }
+
+        Release(character);
+        return true;
+    }
 
     public int RemoveAll(Predicate<Character> match)
     {
@@ -234,7 +328,7 @@ public sealed class CharacterList(CharacterCollection characters, bool travellin
         {
             if (match(this[i]))
             {
-                _ids.RemoveAt(i);
+                RemoveAt(i);
                 removed++;
             }
         }
@@ -242,7 +336,7 @@ public sealed class CharacterList(CharacterCollection characters, bool travellin
         return removed;
     }
 
-    public void RemoveAt(int index) => _ids.RemoveAt(index);
+    public void RemoveAt(int index) => Remove(this[index]);
 
     public IEnumerator<Character> GetEnumerator() => _ids.Select(id => characters.Find(id)!).GetEnumerator();
 

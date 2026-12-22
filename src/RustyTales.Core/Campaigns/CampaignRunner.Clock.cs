@@ -265,6 +265,20 @@ public sealed partial class CampaignRunner
         Jump(deltaGameMs, new OwedJump(_state.Clock.PresentMs, _state.Time.GameMs, deltaGameMs, reason, emitFact), dice, facts);
     }
 
+    /// <summary>A <see cref="JumpTime"/> the party spends on no map, like a journey: nothing where it was reaches it, and nobody meets it.</summary>
+    internal void JumpTimeAway(long deltaGameMs, string reason, DiceRoller dice, List<PlayFact> facts)
+    {
+        _travelling++;
+        try
+        {
+            JumpTime(deltaGameMs, reason, dice, facts);
+        }
+        finally
+        {
+            _travelling--;
+        }
+    }
+
     /// <summary>Passes what is left of a jump, which reports itself when it arrives.</summary>
     private JumpEnd Jump(decimal leftGameMs, OwedJump whole, DiceRoller dice, List<PlayFact> facts, Func<string?>? stopReason = null, bool paced = false)
     {

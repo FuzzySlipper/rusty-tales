@@ -30,7 +30,7 @@ What changed without you asking for it:
 - **A trainer gives the level at the end of the lesson,** not before its days pass. The line "trains for" comes first, and
   "'s training is done" last. A trainee who dies, leaves the party or loses the experience meanwhile gets no level, and
   the fee is spent.
-- **On a journey the party is on no map.** Roaming parties can't meet it, and a hazard where it set out can't hurt it. Its own conditions go on.
+- **On a journey the party is on no map.** Other parties can't meet it, and a hazard where it set out can't hurt it. Its own conditions go on.
 - **If something on the way moves the party to another area,** it stays there and doesn't also arrive.
 - **A `travel` event's `next` and a rest's `next`** run when the journey or rest ends, also if a failed wake held it up.
 - **A script's `travel` with `days`, and a rest that a script begins, start once the handler is done.** Operations after one in the

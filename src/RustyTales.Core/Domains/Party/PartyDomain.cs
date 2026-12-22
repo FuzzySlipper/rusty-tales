@@ -14,40 +14,70 @@ using RustyTales.Sdk.Scripts;
 namespace RustyTales.Core.Domains;
 
 /// <summary>
-/// The campaign's characters: the party in its marching order, the characters who
-/// left it, the reserve roster waiting at a tavern, the characters stranded
-/// where a wiped party fell, and the member a scene or payment last chose.
+/// The campaign's characters and parties, whom of them the player controls, and the member a scene or payment last chose.
 /// </summary>
 public sealed class CampaignParty
 {
     public CampaignParty()
     {
-        Id = Ids.Numbered("party");
-        Members = new CharacterList(AllCharacters, travelling: true);
-        Dismissed = new CharacterList(AllCharacters);
-        Roster = new CharacterList(AllCharacters);
-        Stranded = new CharacterList(AllCharacters);
+        PlayerParty = AllCharacters.AddParty(Ids.Numbered("party"), "The party");
+        Members = PlayerParty.Members;
     }
 
-    /// <summary>All campaign characters, including those outside any membership list.</summary>
+    /// <summary>All campaign characters, in a party or not, and every party.</summary>
     public CharacterCollection AllCharacters { get; } = new();
 
     /// <summary>Identity allocation for the lifetime of this campaign.</summary>
     public CharacterIds Ids => AllCharacters.Ids;
 
-    /// <summary>The player's party identity; its stash keeps this identity as members change.</summary>
-    public string Id { get; internal set; }
+    /// <summary>The player's party, or null in a campaign whose player is one character (<see cref="PlayAlone"/>).</summary>
+    public CharacterParty? PlayerParty { get; private set; }
 
-    public CharacterList Members { get; }
+    /// <summary>The player's party's ID, or "" when the player has none. Its stash keeps this ID as members change.</summary>
+    public string Id => PlayerParty?.Id ?? "";
 
-    /// <summary>characters currently outside the party; the same character moves between these and <see cref="Members"/>.</summary>
-    public CharacterList Dismissed { get; }
+    /// <summary>The characters the player controls, in order: their party's members, or the one character they play.</summary>
+    public CharacterList Members { get; private set; }
 
-    /// <summary>Reserve adventurers waiting at the campaign's town tavern, available to add or swap into the active party.</summary>
-    public CharacterList Roster { get; }
+    /// <summary>The characters who wait at the campaign's tavern for the player's party to take them along, whoever has waited longest first.</summary>
+    public IReadOnlyList<Character> Roster => WhoWait(Waiting.Tavern);
 
-    /// <summary>The characters a non-fatal party wipe left where they fell; each one's own position says where.</summary>
-    public CharacterList Stranded { get; }
+    /// <summary>The characters a wiped party left where they fell, whoever has waited longest first; each one's own position says where.</summary>
+    public IReadOnlyList<Character> Stranded => WhoWait(Waiting.Rescue);
+
+    // Whoever has begun to wait, in that order. Someone who has joined a party or is gone since stays listed but no longer counts.
+    private readonly List<string> _waiting = [];
+
+    /// <summary>Everyone who waits for the player's party, whoever has waited longest first.</summary>
+    internal IEnumerable<Character> AllWaiting => _waiting.Select(AllCharacters.Find).OfType<Character>().Where(character => character.Waits != Waiting.No);
+
+    private List<Character> WhoWait(Waiting how) => [.. AllWaiting.Where(character => character.Waits == how)];
+
+    /// <summary>Has <paramref name="character"/>, who is in no party, wait for the player's party, adding a new one to the campaign.</summary>
+    public void Wait(Character character, Waiting how)
+    {
+        AllCharacters.Add(character);
+        character.Party?.Members.Remove(character);
+        character.Waits = how;
+        _waiting.Remove(character.Id);
+        _waiting.Add(character.Id);
+    }
+
+    /// <summary>The player has one character and no party. For a campaign that has neither yet.</summary>
+    internal void PlayAlone()
+    {
+        AllCharacters.Remove(PlayerParty!);
+        PlayerParty = null;
+        Members = new CharacterList(AllCharacters);
+    }
+
+    /// <summary>Gives the player's party the ID it was saved with.</summary>
+    internal void RestoreId(string id)
+    {
+        AllCharacters.Remove(PlayerParty!);
+        PlayerParty = AllCharacters.AddParty(id, PlayerParty!.Name);
+        Members = PlayerParty.Members;
+    }
 
     /// <summary>The character a scene or payment last chose, if any.</summary>
     public string? SelectedId { get; set; }
@@ -76,24 +106,25 @@ public sealed class PartyDomain : ITalesDomain
     /// <summary>The join event kind: a character joins the party.</summary>
     public static DefinitionType Join { get; } = new(
         "join",
-        "Adds a predefined character to the party, within the campaign maximum. An absent character rejoins with its existing state; one already present is refused.",
-        [new("character", new ReferenceKind("character"), true, "The character."), EventTypes.Next, new("on_refused", new ReferenceKind("event"), false, "Fallback when the party is full or the character already present; without it the chain ends.")],
+        "Adds the character a definition describes to a party: whoever waits at the tavern, else the one person it is, wherever they are, with everything they have. Whoever is in another party leaves it. The player's party takes people up to its campaign maximum; one already present is refused.",
+        [new("character", new ReferenceKind("character"), true, "The character."), new("party", new TextKind(), false, "ID of the party. Without it, the player's."), EventTypes.Next, new("on_refused", new ReferenceKind("event"), false, "Fallback when the party is full or the character already present; without it the chain ends.")],
         """{ "type": "event", "id": "recruit", "kind": "join", "character": "guide", "next": "gate", "on_refused": "gate" }""");
 
     /// <summary>The dismiss event kind: a character leaves the party.</summary>
     public static DefinitionType Dismiss { get; } = new(
         "dismiss",
-        "Moves a character out of the party, preserving it for later rejoining and saves. The party cannot fall below its campaign minimum.",
-        [new("character", new ReferenceKind("character"), true, "The character to remove; player characters are unaffected."), EventTypes.Next, new("on_refused", new ReferenceKind("event"), false, "Fallback when absent or at the minimum; without it the chain ends.")],
+        "Takes a character out of a party. From the player's, they go back to where they live, or to no map, and the party cannot fall below its campaign minimum. From another party, they stay standing where it is.",
+        [new("character", new ReferenceKind("character"), true, "The character to remove; player characters are unaffected."), new("party", new TextKind(), false, "ID of the party. Without it, the player's."), EventTypes.Next, new("on_refused", new ReferenceKind("event"), false, "Fallback when absent or at the minimum; without it the chain ends.")],
         """{ "type": "event", "id": "dismiss_guide", "kind": "dismiss", "character": "guide", "next": "gate" }""");
 
     /// <summary>The experience event kind: the party is awarded experience.</summary>
     public static DefinitionType Experience { get; } = new(
         "experience",
-        "Awards experience to the party, as for a quest done or a puzzle solved. Characters gain the levels it reaches that need no choice; the others wait for a level command.",
+        "Awards experience to a party, as for a quest done or a puzzle solved. Characters gain the levels it reaches that need no choice; the others wait for a level command.",
         [
             new("amount", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), true, "Experience awarded, for example \"500\"; split as fights' awards are (see the advancement's experience_to) unless each is true."),
             new("each", new BooleanKind(), false, "If true, every character gets the whole amount. Without it, the amount is shared."),
+            new("party", new TextKind(), false, "ID of the party that earns it. Without it, the player's. Only members with progression take a share."),
             new("text", new TextKind(), false, "What the party sees first."),
             EventTypes.Next,
         ],
@@ -164,10 +195,15 @@ public sealed class PartyDomain : ITalesDomain
 
     /// <summary>
     /// The campaign's party size: its <c>party</c> field, which a module set with
-    /// this domain must give, or none (0 to 0) in a campaign without a party.
+    /// this domain must give, one for a player who plays one character, or none (0 to 0) in a campaign without a party.
     /// </summary>
     public static (int Min, int Max) SizeOf(Definition campaign)
     {
+        if (PlaysAlone(campaign))
+        {
+            return (1, 1);
+        }
+
         if (!campaign.Json.TryGetProperty("party", out JsonElement party))
         {
             return (0, 0);
@@ -175,6 +211,12 @@ public sealed class PartyDomain : ITalesDomain
 
         return (party.GetProperty("min").GetInt32(), party.GetProperty("max").GetInt32());
     }
+
+    /// <summary>Whether the campaign names one character for the player (<c>player</c>), who has no party.</summary>
+    public static bool PlaysAlone(Definition campaign) => campaign.Json.TryGetProperty("player", out _);
+
+    /// <summary>Whether the campaign says who the player starts as: its <c>player</c> or its <c>starting_party</c>.</summary>
+    public static bool NamesStarters(Definition campaign) => PlaysAlone(campaign) || campaign.Json.TryGetProperty("starting_party", out _);
 
     /// <summary>Whether <paramref name="domains"/> has this domain: without it the campaign has no party.</summary>
     public static bool IsIn(DomainRegistry domains) => domains.Sections.Contains(Section);
@@ -198,8 +240,9 @@ public sealed class PartyDomain : ITalesDomain
         domain.Command(new MilestoneCommand());
         domain.Command(new ImproveCommand());
         domain.Command(new FormerCommand());
-        domain.Fact("joined", "A character joins the party.");
-        domain.Fact("dismissed", "A character leaves the party, kept for rejoining.");
+        domain.Fact("joined", "A character joins a party: its ID, the character's and the number of members now.");
+        domain.Fact("left", "A character leaves a party.");
+        domain.Fact("party_placed", "A party that travels together was placed on a map or taken off it.");
         domain.Fact("party_order", "The party's new marching order.");
         domain.Fact("view", "What a member perceives of the current event's view.");
         domain.Fact("experience", "Experience shared out to the party.");
@@ -387,7 +430,7 @@ public sealed class PartyDomain : ITalesDomain
                 }
                 else
                 {
-                    state.Roster.Add(created);
+                    state.Characters.Wait(created, Waiting.Tavern);
                 }
 
                 break;
@@ -502,7 +545,7 @@ public sealed class PartyDomain : ITalesDomain
                 }
                 else
                 {
-                    state.Roster.Add(imported.Character);
+                    state.Characters.Wait(imported.Character, Waiting.Tavern);
                 }
 
                 break;
@@ -529,9 +572,6 @@ public sealed class PartyDomain : ITalesDomain
                     Domains.Tactics.PartyFormation.Settle(campaign.Rules, state);
                 }
 
-                state.Roster.Remove(target);
-                state.Characters.Dismissed.Remove(target);
-                state.Stranded.Remove(target);
                 Whereabouts.Set(campaign.Runner, target, null);
 
                 if (state.Characters.SelectedId == target.Id)
@@ -587,7 +627,6 @@ public sealed class PartyDomain : ITalesDomain
                     return;
                 }
 
-                state.Roster.Remove(target);
                 state.Party.Add(target);
                 Systemic.SystemicDomain.MarkClockIndexDirty(state);
                 PackRules.Of(state.Campaign, state.Domains).Settle(state);
@@ -616,7 +655,7 @@ public sealed class PartyDomain : ITalesDomain
 
                 state.Party.Remove(target);
                 Systemic.SystemicDomain.MarkClockIndexDirty(state);
-                state.Roster.Add(target);
+                state.Characters.Wait(target, Waiting.Tavern);
                 Domains.Tactics.PartyFormation.Settle(campaign.Rules, state);
                 break;
             }

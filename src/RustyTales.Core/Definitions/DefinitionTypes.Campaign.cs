@@ -869,7 +869,7 @@ public static partial class DefinitionTypes
 
     public static DefinitionType TopicTable { get; } = new(
         "topic-table",
-        "A reusable keyword/topic dialogue registry shared across characters and roaming parties (referenced via ask.topic_tables or scene.ask.topic_tables), with per-topic requires, once, attitude_delta, and unlocks.",
+        "A reusable keyword/topic dialogue registry shared across characters (referenced via ask.topic_tables or scene.ask.topic_tables), with per-topic requires, once, attitude_delta, and unlocks.",
         [
             new("name", new TextKind(), true, "Display name of this topic table."),
             new("topics", new ListKind(AskTopicFieldKind), true, "Reusable keyword topic entries."),
@@ -1078,41 +1078,6 @@ public static partial class DefinitionTypes
         new("cursor", new EnumKind(["unlocked", "confined"]), false, "The mouse cursor while playing: \"unlocked\" (the default) moves freely in and out of the window; \"confined\" keeps it inside the game window."),
     ]);
 
-    internal static readonly ObjectKind RoamingPartyRouteStopFieldKind = new(
-    [
-        new("area", new ReferenceKind("area"), true, "Area this route stop lies in."),
-        new("at", new ListKind(new IntegerKind(), 2), true, "Anchor cell [x, y] in that area."),
-        new("wait", new IntegerKind(), false, "Number of its turns the roaming party waits at this stop before advancing (whole number >= 1; defaults to 1). A turn is an hour unless the campaign sets roaming_turn_minutes."),
-        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; this route stop is eligible only while true."),
-        new("arrive", new ReferenceKind("event"), false, "Optional event run when the roaming party arrives at this stop while the player is in the same area."),
-        new("depart", new ReferenceKind("event"), false, "Optional event run when the roaming party departs this stop while the player is in the same area."),
-    ]);
-
-    internal static readonly ListKind RoamingPartiesFieldKind = new(new ObjectKind(
-    [
-        new("id", new TextKind(), true, "Unique persistent ID for this roaming party across the campaign."),
-        new("name", new TextKind(), true, "Display name shown in look, talk, and dialogue."),
-        new("sprite", new ReferenceKind("asset", "figure"), true, "Figure sheet asset drawn whenever this roaming party is in the current area."),
-        new("faction", new TextKind(), false, "Optional faction identifier (for example \"umpani\" or \"trynnies\"), passed into dialogue and slices."),
-        new("attitude", new IntegerKind(), false, "Initial persisted attitude toward the party (whole number; defaults to 0)."),
-        new("hostile", new BooleanKind(), false, "If true, contacting this roaming party starts combat unless an authored dialogue/contact event intercepts it."),
-        new("passable", new BooleanKind(), false, "If true, the party can walk through this roaming party's cell (for example after stepping aside) while still talking to it."),
-        new("state", new EnumKind(["roaming", "waiting", "departed", "defeated", "joined"]), false, "Starting lifecycle state: \"roaming\" (default, advances along route), \"waiting\" (stationary in place), \"departed\", \"defeated\", or \"joined\"."),
-        new("location", new TextKind(), false, "Optional initial abstract world-graph node ID for script-driven roaming simulation."),
-        new("activity", new TextKind(), false, "Optional initial rule-defined activity tag (for example \"patrol\", \"seeking\", \"trading\")."),
-        new("health", new NumberKind(), false, "Optional initial numeric health/strength metric for offscreen simulation."),
-        new("members", new ListKind(new ReferenceKind("character")), false, "Optional character roster used if this roaming party enters combat without an explicit encounter reference."),
-        new("encounter", new ReferenceKind("encounter"), false, "Optional encounter started when this roaming party fights."),
-        new("combat", new ReferenceKind("combat"), false, "Optional combat definition used when this roaming party fights; defaults to the ruleset's sole combat."),
-        new("items", new ListKind(new ReferenceKind("item")), false, "Optional items carried by this roaming party (awarded as spoils if defeated in combat)."),
-        new("currency", new ReferenceKind("currency"), false, "Optional currency carried by this roaming party."),
-        new("currency_amount", new NumberKind(), false, "Optional starting currency amount carried by this roaming party."),
-        new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene) run when talking to or contacting this roaming party."),
-        new("scene", new ReferenceKind("event"), false, "Optional scene ID (alias for event) run when talking to or contacting this roaming party."),
-        new("on_contact", new BooleanKind(), false, "If true, automatically triggers contact (event/scene or hostile combat) when adjacent or colliding with the party."),
-        new("route", new ListKind(RoamingPartyRouteStopFieldKind), true, "Ordered list of cross-area route stops, cycled as the calendar passes."),
-    ]));
-
     public static DefinitionType Campaign { get; } = new(
         "campaign",
         "Where a campaign starts and who may play it. A campaign module has exactly one.",
@@ -1127,7 +1092,9 @@ public static partial class DefinitionTypes
             [
                 new("min", new IntegerKind(), true, "Fewest characters (0 for party-free campaigns)."),
                 new("max", new IntegerKind(), true, "Most characters (0 for party-free campaigns)."),
+                new("fallen", new EnumKind([Domains.PartyFields.Carried, Domains.PartyFields.Left]), false, "What happens to its dead: \"carried\" (the default) keeps them in the party, unable to act; \"left\" takes them out of it, lying where they died with their belongings, while anyone else in it still stands."),
             ]), false, "Optional party size (0 <= min <= max). Omit (or set min: 0, max: 0) for a party-free campaign."),
+            new("player", new ReferenceKind("character"), false, "The one character the player plays, instead of a party: they carry their own pack, and nobody can join them. Goes without party, starting_party, starting_roster and wipe."),
             new("inventory", new ObjectKind(
             [
                 new("shared", new BooleanKind(), false, "If true (the default), the party carries one pack between them; if false, each character carries their own, and what the party finds or buys goes to the first member with room."),
@@ -1165,9 +1132,8 @@ public static partial class DefinitionTypes
                 ]), false, "Optional command hooks synchronizing native per-member Quick Spells with a ruleset's custom quick-spell script commands."),
             ]), false, "Optional Spellbook drawer configuration, including quick-spell hooks."),
             new("starting_roster", new ListKind(new ReferenceKind("character")), false, "Optional pre-authored characters who start in the campaign's reserve roster, ready to be added at a tavern event."),
-            new("roaming_parties", RoamingPartiesFieldKind, false, "Optional persistent campaign-level roaming character parties that travel across areas along deterministic routes as the calendar passes, persist across saves, and integrate with talk, on_contact, dialogue memory, and combat."),
-            new("roaming_auto_advance", new BooleanKind(), false, "Whether roaming parties take their turns as calendar time passes, by steps, waits, rests or travel alike (default true; set false when scripts drive roaming cadence via advance_roaming)."),
-            new("roaming_turn_minutes", new NumberKind(), false, "Game minutes from one turn of a roaming party to the next, counted from the start of the game (more than 0; defaults to an hour). Set it to clock.minutes_per_step for parties that move once an exploration step."),
+            new("roaming_auto_advance", new BooleanKind(), false, "Whether parties with a route take their turns as calendar time passes, by steps, waits, rests or travel alike (default true; set false when scripts drive roaming cadence via advance_roaming)."),
+            new("roaming_turn_minutes", new NumberKind(), false, "Game minutes from one turn of a party with a route to the next, counted from the start of the game (more than 0; defaults to an hour). Set it to clock.minutes_per_step for parties that move once an exploration step."),
             new("wipe", new ObjectKind(
             [
                 new("area", new ReferenceKind("area"), true, "The hub area to return to after a party wipe."),
@@ -1372,7 +1338,7 @@ public static partial class DefinitionTypes
     private static readonly ObjectKind SceneAsk = new(
     [
         new("prompt", new TextKind(), false, "Prompt shown when waiting for a topic; defaults to the node's \"say\" line or \"What would you ask?\"."),
-        new("speaker_id", new TextKind(), false, "Optional persistent speaker memory key (defaults to the actor or roaming party talked to)."),
+        new("speaker_id", new TextKind(), false, "Optional persistent speaker memory key (defaults to the character talked to)."),
         new("scripted", new BooleanKind(), false, "If true, input is handled by `dialogue.input` script hooks (allows zero static keywords/topic_tables and enables bare free-text input)."),
         new("allow_free_text", new BooleanKind(), false, "If true, players may type free-text replies directly without prefixing `ask `."),
         new("topic_tables", new ListKind(new ReferenceKind("topic-table")), false, "Optional reusable topic-table definitions merged with this node's keywords."),

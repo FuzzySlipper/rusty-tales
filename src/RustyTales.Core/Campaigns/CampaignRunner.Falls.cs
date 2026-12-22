@@ -29,7 +29,13 @@ public sealed partial class CampaignRunner
                 Domains.Tactics.TacticalWorld.Rise(Context(dice, facts), character);
             }
 
+            if (down && character.Durable.FallRaised == Fall.None)
+            {
+                Actors.KeepPlace(character);
+            }
+
             RaiseFall(character, down, _state.Party.Contains(character), _state.Clock.PresentMs, () => Context(dice, facts), _rules.Domains);
+            Parties.LeaveIfDead(character, dice, facts);
         }
     }
 

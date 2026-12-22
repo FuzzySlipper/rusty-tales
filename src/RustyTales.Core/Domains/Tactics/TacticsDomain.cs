@@ -378,6 +378,15 @@ public sealed class TacticsDomain : ITalesDomain
             domain.Command(command);
         }
 
+        // A blow on the map defeats the party as it lands; this is for what no body did, such as a script's own damage.
+        domain.ClockStep(new ClockStep(ClockPhase.Input, "tactics.party_fell", (context, _) =>
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (TacticsArea.Find(campaign.Rules, campaign.Campaign.Area.QualifiedId) is not null)
+            {
+                campaign.Runner.PartyStatus.CheckNonCombatPartyDefeat(campaign.Dice, campaign.FactSink);
+            }
+        }));
         domain.ClockStep(new ClockStep(ClockPhase.Input, "tactics.held", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.EndMs - tick.StepMs)?.Held(tick.Held)));
         domain.ClockStep(new ClockStep(ClockPhase.Ai, "tactics.think", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.EndMs - tick.StepMs)?.Think()));
         domain.ClockStep(new ClockStep(ClockPhase.Ai, "tactics.routes", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.EndMs - tick.StepMs)?.WalkRoutes()));

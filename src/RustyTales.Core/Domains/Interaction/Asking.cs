@@ -33,7 +33,7 @@ public sealed partial class Asking(CampaignRunner runner)
         || State.PendingCheck is not null
         || State.PendingPay is not null;
 
-    /// <summary>True while an active character/roaming speaker interaction is running or waiting on a speaker-bound prompt/menu/check/pay/ask (R12009-3, R12009-8, R12008-5).</summary>
+    /// <summary>True while an active speaker interaction is running or waiting on a speaker-bound prompt/menu/check/pay/ask (R12009-3, R12009-8, R12008-5).</summary>
     internal bool IsInSpeakerInteraction =>
         _speakerInteractionDepth > 0
         || State.PendingAsk is not null
@@ -58,14 +58,14 @@ public sealed partial class Asking(CampaignRunner runner)
 
     private readonly record struct ResolvedTopic(Definition Owner, string BasePath, JsonElement Json, string PrimaryKeyword);
 
-    /// <summary>Records the active speaker context when talking to someone or a roaming party.</summary>
-    internal void SetActiveSpeaker(string id, string name, string? character, string? faction, string? roamingPartyId, Definition area, long step)
+    /// <summary>Records the active speaker context when talking to someone.</summary>
+    internal void SetActiveSpeaker(string id, string name, string? character, string? faction, string? partyId, Definition area, long step)
     {
         Ask.ActiveCharacterId = character;
         Ask.ActiveSpeakerId = id;
         Ask.ActiveSpeakerName = name;
         Ask.ActiveSpeakerFaction = faction;
-        Ask.ActiveRoamingPartyId = roamingPartyId;
+        Ask.ActivePartyId = partyId;
         SpeakerMemory mem = Ask.GetOrCreateSpeaker(id);
         mem.Meetings++;
         mem.LastArea = area.QualifiedId;
@@ -397,7 +397,7 @@ public sealed partial class Asking(CampaignRunner runner)
             if (!string.Equals(Ask.ActiveSpeakerId, sid, StringComparison.Ordinal))
             {
                 string spkName = ask.Json.TryGetProperty("speaker", out JsonElement spk) && spk.ValueKind == JsonValueKind.String ? spk.GetString()! : sid;
-                SetActiveSpeaker(sid, spkName, State.Characters.AllCharacters.Find(sid)?.Id ?? Ask.ActiveCharacterId, faction: null, roamingPartyId: null, State.Area, State.ElapsedSteps);
+                SetActiveSpeaker(sid, spkName, State.Characters.AllCharacters.Find(sid)?.Id ?? Ask.ActiveCharacterId, faction: null, partyId: null, State.Area, State.ElapsedSteps);
             }
         }
         else if (!fromSpeakerInteraction && ask.Json.TryGetProperty("speaker", out JsonElement standaloneSpk) && standaloneSpk.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(standaloneSpk.GetString()))
@@ -405,7 +405,7 @@ public sealed partial class Asking(CampaignRunner runner)
             string spkName = standaloneSpk.GetString()!.Trim();
             if (!string.Equals(Ask.ActiveSpeakerId, spkName, StringComparison.Ordinal))
             {
-                SetActiveSpeaker(spkName, spkName, character: null, faction: null, roamingPartyId: null, State.Area, State.ElapsedSteps);
+                SetActiveSpeaker(spkName, spkName, character: null, faction: null, partyId: null, State.Area, State.ElapsedSteps);
             }
         }
 
@@ -809,7 +809,7 @@ public sealed partial class Asking(CampaignRunner runner)
             ["speaker_id"] = speakerId,
             ["speaker_name"] = Ask.ActiveSpeakerName,
             ["faction"] = Ask.ActiveSpeakerFaction,
-            ["roaming_party_id"] = Ask.ActiveRoamingPartyId,
+            ["speaker_party"] = Ask.ActivePartyId,
             ["attitude"] = activeMem?.Attitude ?? 0,
             ["known_topics"] = new JsonArray(Ask.KnownTopics.Order(StringComparer.OrdinalIgnoreCase).Select(t => (JsonNode)t).ToArray()),
             ["asked_topics"] = activeMem is not null

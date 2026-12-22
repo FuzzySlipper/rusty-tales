@@ -309,7 +309,11 @@ public sealed partial class TacticsState
     {
         if (body.IsPerson)
         {
-            return true;
+            // A party's body goes on with the others.
+            body.Members.Remove(id);
+            body.Places.Remove(id);
+            body.Actors.Remove(id);
+            return body.Members.Count == 0;
         }
 
         string member = body.Members.First(entry => entry.Value == id).Key;
@@ -329,7 +333,7 @@ public sealed partial class TacticsState
     /// <summary>The area, moment and <see cref="Characters.CharacterCollection.Moves"/> that people's bodies were last brought in line with; not saved.</summary>
     internal (string Area, long AtMs, long Moves)? PeopleSeen { get; set; }
 
-    /// <summary>Whether the character <paramref name="id"/>, who is in <paramref name="area"/> by themselves, has a body there, standing or fallen.</summary>
+    /// <summary>Whether the character or party <paramref name="id"/>, which goes about <paramref name="area"/> by itself, has a body there, standing or fallen.</summary>
     internal bool HasBody(string area, string id) =>
         (Areas.TryGetValue(area, out SortedDictionary<string, TacticalBody>? bodies) && bodies.TryGetValue(id, out TacticalBody? body) && body.IsPerson)
         || Fallen.Any(fallen => fallen.Body.IsPerson && fallen.Body.Id == id && fallen.Area == area);
@@ -566,7 +570,18 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
             return null;
         }
 
-        body.Members[id] = id;
+        if (!json.TryGetProperty("members", out JsonElement members))
+        {
+            body.Members[id] = id;
+        }
+        else
+        {
+            foreach (JsonProperty member in members.EnumerateObject())
+            {
+                body.Members[member.Name] = member.Name;
+            }
+        }
+
         ReadBodyContinuous(body, json);
         return body;
     }

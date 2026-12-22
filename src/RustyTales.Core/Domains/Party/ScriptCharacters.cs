@@ -69,7 +69,7 @@ internal sealed class ScriptCharacters : ICharacterDirectory
             new("reason", ExprType.Text, "Why it can't be cast, or null.", Nullable: true),
         ]);
 
-    private static readonly ScriptRecord Position = new(
+    internal static readonly ScriptRecord Position = new(
         "CharacterPosition",
         "Where a character is.",
         [
@@ -159,6 +159,7 @@ internal sealed class ScriptCharacters : ICharacterDirectory
             "A character, by its permanent ID; create_character attaches them. self.owner is { kind, key, character, name }.",
             OwnerView));
         domain.ScriptOperation(new ScriptOperation(CreateCharacter, Create));
+        PartyScripts.Register(domain);
         domain.Fact("character_created", "A script created a character: its ID, name and definition.");
     }
 
@@ -171,7 +172,7 @@ internal sealed class ScriptCharacters : ICharacterDirectory
         Field(new("tags", ExprType.Text, "Its tags.", List: true), (_, character) => ScriptArg.List(character.Tags.Order(StringComparer.Ordinal))),
         Field(new("traits", ExprType.Text, "Its traits, such as traits[\"gender\"].", Map: true), (_, character) => Map(character.Traits, value => ScriptArg.Of(value))),
         Field(new("party", ExprType.Text, "ID of the party it is in, or null.", Nullable: true), (campaign, character) =>
-            campaign.Campaign.Party.Contains(character) ? ScriptArg.Of(campaign.Campaign.Characters.Id) : ScriptArg.Null),
+            TextOrNull(character.Party?.Id)),
         Field(ScriptField.RecordOf("position", Position, "Where it is, on its own or with the party or tactics body it is in. Null when it is on no map.", nullable: true), PositionOf),
     ];
 
@@ -185,12 +186,27 @@ internal sealed class ScriptCharacters : ICharacterDirectory
 
     public IEnumerable<string> IdsIn(DomainContext context, string area) => Whereabouts.IdsIn(CampaignContext.Of(context), area);
 
-    public PartyMembership Party(DomainContext context, string? id)
+    public IReadOnlyList<CharacterField> PartyFields => PartyScripts.Fields;
+
+    public PartyMembership? Party(DomainContext context, string? id)
     {
-        CampaignParty party = CampaignContext.Of(context).Campaign.Characters;
-        return id is null || id == party.Id
-            ? new PartyMembership(party.Id, party.Members.Ids.ToList())
-            : throw new ScriptValueException($"party(\"{id}\"): no party has that ID; there is {party.Id}, the player's party");
+        CampaignContext campaign = CampaignContext.Of(context);
+        CampaignParty players = campaign.Campaign.Characters;
+        CharacterParty? party = id is null ? players.PlayerParty : campaign.Runner.Parties.Find(id);
+        return party is not null ? new PartyMembership(party.Id, [.. party.Members.Ids], campaign.Runner.Parties.ActingLeader(party)?.Id)
+            : id is null ? new PartyMembership("", [.. players.Members.Ids], players.Members.FirstOrDefault()?.Id)
+            : null;
+    }
+
+    public IEnumerable<string> PartyIds(DomainContext context) => All(context).Parties.Select(party => party.Id);
+
+    public string KeyedPartyId(DomainContext context, string module, string key, string? definition)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        CharacterSource source = PartyScripts.SourceOf(module, definition is null ? null : PartyScripts.DefinitionNamed(campaign, "party_id", definition), key);
+        return (source.Problem ?? campaign.Campaign.Characters.Ids.Conflict(source)) is string problem
+            ? throw new ScriptValueException($"party_id(\"{key}\"): {problem}")
+            : source.Id;
     }
 
     public string KeyedId(DomainContext context, string module, string definition, string key)
@@ -259,7 +275,10 @@ internal sealed class ScriptCharacters : ICharacterDirectory
     }
 
     private static ScriptArg PositionOf(CampaignContext campaign, Character character) =>
-        Whereabouts.Of(campaign, character) is Whereabouts at
+        PositionRecord(Whereabouts.Of(campaign, character));
+
+    internal static ScriptArg PositionRecord(Whereabouts? where) =>
+        where is Whereabouts at
             ? ScriptArg.Record(
                 ("area", ScriptArg.Of(at.Area)),
                 ("x", ScriptArg.Of(at.CellX)),

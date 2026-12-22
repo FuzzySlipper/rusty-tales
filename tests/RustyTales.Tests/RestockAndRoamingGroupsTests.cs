@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
@@ -15,7 +16,7 @@ using RustyTales.Sdk.Simulations;
 namespace RustyTales.Tests;
 
 /// <summary>
-/// Shops restock and roaming parties move as groups of the distant world (#12119): at the same moments
+/// Shops restock and parties go round their routes as groups of the distant world (#12119): at the same moments
 /// however time is split, saved and reloaded.
 /// </summary>
 public sealed class RestockAndRoamingGroupsTests
@@ -26,7 +27,7 @@ public sealed class RestockAndRoamingGroupsTests
 
     /// <summary>A cart that moves one stop an hour, seen arriving and leaving only in the hall.</summary>
     private const string Cart = """
-        { "id": "cart", "name": "Cart", "sprite": "tiny-art:cart_fig", "event": "cart_stall", "route": [
+        { "type": "party", "id": "cart", "name": "Cart", "members": [{ "character": "carter", "count": 1 }], "sprite": "tiny-art:cart_fig", "talk": "cart_stall", "route": [
           { "area": "hall", "at": [2, 0], "arrive": "cart_arrives", "depart": "cart_leaves" },
           { "area": "yard", "at": [0, 0] },
           { "area": "yard", "at": [1, 0], "wait": 2 } ] }
@@ -35,20 +36,19 @@ public sealed class RestockAndRoamingGroupsTests
     private const string Script = """
         command("sell-out", () => { op({ op: "set_variable", variable: "road:stock", value: 0 }); op({ op: "set_variable", variable: "road:cash", value: 0 }); });
         command("turn-now", (words) => { op({ op: "advance_roaming", ticks: Number(words[1]) }); });
-        command("cart-state", (words) => { op({ op: "apply", do: { op: "set_roaming_state", party: "cart", state: words[1] as "roaming" } }); });
+        command("cart-off", () => { op({ op: "set_position", party: "road.cart", position: null }); });
+        command("cart-on", () => { op({ op: "set_position", party: "road.cart", position: { area: "road:yard", at: [0, 0] } }); });
         command("send-word", (words) => {
           const given = (word: string | undefined) => word === undefined || word === "-" ? null : Number(word);
           const message = { next_stop: given(words[2]), wait: given(words[3]) };
-          if (words[4]) send({ simulation: "actors:roaming", group: words[1]!, at: Number(words[4]) * 60000, message });
-          else send({ simulation: "actors:roaming", group: words[1]!, message });
+          if (words[4]) send({ simulation: "actors:roaming", group: `road.${words[1]}`, at: Number(words[4]) * 60000, message });
+          else send({ simulation: "actors:roaming", group: `road.${words[1]}`, message });
         });
         command("plan", () => {
-          const party = roaming_parties().find((p) => p.id === "cart")!;
-          say(`${JSON.stringify(group_state("actors:roaming", "cart"))} ${party.route_index} ${party.wait_remaining} ${party.next_stop}`);
+          say(JSON.stringify(group_state("actors:roaming", "road.cart")));
         });
-        command("reroute", (words) => { op({ op: "update_roaming", party: "cart", route_index: Number(words[1]) }); });
-        command("stop-cart", () => { op({ op: "stop_group", simulation: "actors:roaming", group: "cart" }); });
-        command("start-cart", () => { op({ op: "start_group", simulation: "actors:roaming", group: "cart", state: { stop: 0, wait: 1, next_stop: 1 } }); });
+        command("stop-cart", () => { op({ op: "stop_group", simulation: "actors:roaming", group: "road.cart" }); });
+        command("start-cart", () => { op({ op: "start_group", simulation: "actors:roaming", group: "road.cart", state: { stop: 0, wait: 1, next_stop: 1 } }); });
         command("break", (words) => { op({ op: "set_variable", variable: "road:broken", value: words[1] === "yes" }); });
         command("clerk", (words) => { op({ op: "start_group", simulation: "clerks", group: "clerk", state: {}, next: Number(words[1]) * 60000 }); });
         simulation("clerks", { wake(group) {
@@ -90,6 +90,7 @@ public sealed class RestockAndRoamingGroupsTests
               { "type": "variable", "id": "left", "scope": "campaign", "value_type": "number", "initial": "0" },
               { "type": "variable", "id": "broken", "scope": "campaign", "value_type": "boolean", "initial": "false" },
               { "type": "variable", "id": "shelf", "scope": "area", "value_type": "number", "initial": "3" },
+              { "type": "character", "id": "carter", "vitals": { "tracks": { "hp": "4" } }, "name": "Carter" },
               { "type": "event", "id": "stall", "kind": "shop", "text": "Nails.", "restock_days": 7,
                 "items": [{ "item": "tiny-rules:nail", "stock": "stock" }], "buying": { "currency": "tiny-rules:gold", "balance": "cash" } },
               { "type": "event", "id": "shelf_stall", "kind": "shop", "text": "Nails.", "restock_days": 0.5, "items": [{ "item": "tiny-rules:nail", "stock": "shelf" }] },
@@ -102,7 +103,8 @@ public sealed class RestockAndRoamingGroupsTests
               { "type": "event", "id": "nap", "kind": "rest", "text": "You nap.", "resting": "tiny-rules:nap", "periods": 9, "tracks": [] },
               { "type": "area", "id": "hall", "name": "Hall", {{clock}} "map": ["+--+--+--+", "|        |", "+--+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } },
               { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } },
-              { "type": "campaign", "id": "quest", "name": "Quest", "start": { "area": "hall", "entry": "start" }, "party": { "min": 0, "max": 4 }, {{campaign}} "roaming_parties": [{{parties}}] }
+              { "type": "campaign", "id": "quest", "name": "Quest", "start": { "area": "hall", "entry": "start" }, {{campaign}} "party": { "min": 0, "max": 4 } },
+              {{parties}}
             ]
             """);
         scratch.Write(Path.Combine("road", "scripts", "road.ts"), script);
@@ -139,10 +141,10 @@ public sealed class RestockAndRoamingGroupsTests
 
         public SimulationsState Groups => Runner.State.Domains.Get(SimulationsSection.Instance);
 
-        public RoamingPartyState Party(string id) => ActorsDomain.StateOf(Runner.State.Domains).RoamingParties[id];
+        public CharacterPosition Where(string id) => Runner.State.Characters.AllCharacters.FindParty(id)!.Position!;
 
         /// <summary>Which stop the cart is at and how many turns it still waits there.</summary>
-        public (int Stop, int Wait) Cart => (StopOf("cart"), (int)Plan("cart").GetProperty("wait").GetDecimal());
+        public (int Stop, int Wait) Cart => (StopOf("road.cart"), (int)Plan("road.cart").GetProperty("wait").GetDecimal());
 
         public int StopOf(string id) => (int)Plan(id).GetProperty("stop").GetDecimal();
 
@@ -267,7 +269,7 @@ public sealed class RestockAndRoamingGroupsTests
             }
         }
 
-        Assert.Equal(Enumerable.Range(1, play.Wakes.Count(wake => wake.Group == "cart")).Select(n => n * Hour), play.Wakes.Where(wake => wake.Group == "cart").Select(wake => wake.NowMs));
+        Assert.Equal(Enumerable.Range(1, play.Wakes.Count(wake => wake.Group == "road.cart")).Select(n => n * Hour), play.Wakes.Where(wake => wake.Group == "road.cart").Select(wake => wake.NowMs));
         Assert.Equal((1m, hours >= 5 ? 2m : 1m), (play.Var("seen"), play.Var("left")));
     }
 
@@ -293,7 +295,7 @@ public sealed class RestockAndRoamingGroupsTests
         play = new(other, Write(other, campaign: "\"roaming_auto_advance\": false,"));
         play.Do("wait 3d", "east");
         Assert.Equal((0, 1), play.Cart);
-        Assert.Empty(play.WakesOf("cart"));
+        Assert.Empty(play.WakesOf("road.cart"));
         play.Do("turn-now 2");
         Assert.Equal((2, 2), play.Cart);
 
@@ -353,9 +355,9 @@ public sealed class RestockAndRoamingGroupsTests
     {
         using TempModules scratch = new();
         Play play = new(scratch, Write(scratch));
-        play.Do("wait 90m", "cart-state departed", "reload");
-        Assert.Null(play.Groups.Find("actors:roaming", "cart")!.NextMs);
-        play.Do("wait 2d", "wait 15m", "cart-state roaming");
+        play.Do("wait 90m", "cart-off", "reload");
+        Assert.Null(play.Groups.Find("actors:roaming", "road.cart")!.NextMs);
+        play.Do("wait 2d", "wait 15m", "cart-on");
         Assert.Equal((1, 1), play.Cart);
         play.Do("wait 15m");
         Assert.Equal((2, 2), play.Cart);
@@ -378,10 +380,10 @@ public sealed class RestockAndRoamingGroupsTests
         string[] all = commands.Split(", ");
         play.Do(all[..^1]);
         Assert.Equal((0, 1), play.Cart);
-        Assert.Equal("road:hall", play.Party("cart").AreaId);
+        Assert.Equal("road:hall", play.Where("road.cart").Area.QualifiedId);
         play.Do(all[^1]);
         Assert.Equal((1 * Hour, (2, 2)), (play.Runner.State.Time.GameMs, play.Cart));
-        Assert.Equal(("road:yard", 1), (play.Party("cart").AreaId, play.Party("cart").X));
+        Assert.Equal(("road:yard", 1), (play.Where("road.cart").Area.QualifiedId, play.Where("road.cart").X));
         Assert.Equal((0m, 1m), (play.Var("seen"), play.Var("left")));
 
         // Its route goes on from there: two turns at stop 2, then the hall.
@@ -393,22 +395,20 @@ public sealed class RestockAndRoamingGroupsTests
     }
 
     [Fact]
-    public void Messages_operations_and_reads_share_one_plan()
+    public void Messages_and_reads_share_one_plan()
     {
         using TempModules scratch = new();
         Play play = new(scratch, Write(scratch));
         string Plan() => Assert.Single(play.Do("plan")).Describe();
-        Assert.Equal("""{"stop":0,"wait":1,"next_stop":1} 0 1 1""", Plan());
+        Assert.Equal("""{"stop":0,"wait":1,"next_stop":1}""", Plan());
         play.Do("send-word cart - 3", "wait 1h");
-        Assert.Equal("""{"stop":0,"wait":2,"next_stop":1} 0 2 1""", Plan());
-        play.Do("reroute 1");
-        Assert.Equal("""{"stop":1,"wait":2,"next_stop":2} 1 2 2""", Plan());
+        Assert.Equal("""{"stop":0,"wait":2,"next_stop":1}""", Plan());
 
         // Told while off the map, it does as told once it is back.
-        play.Do("cart-state departed", "send-word cart 0 1", "wait 5h", "reload", "cart-state roaming");
-        Assert.Equal("""{"stop":1,"wait":1,"next_stop":0} 1 1 0""", Plan());
+        play.Do("cart-off", "send-word cart 2 1", "wait 5h", "reload", "cart-on");
+        Assert.Equal("""{"stop":0,"wait":1,"next_stop":2}""", Plan());
         play.Do("wait 1h");
-        Assert.Equal((0, 1), play.Cart);
+        Assert.Equal((2, 2), play.Cart);
 
         // The save has it once, in the party's group.
         Assert.Equal(1, play.Save.Split("next_stop").Length - 1);
@@ -436,7 +436,7 @@ public sealed class RestockAndRoamingGroupsTests
         Play play = new(scratch, Write(scratch));
         List<PlayFact> facts = play.Runner.Execute(command, DeterministicRandom.Shared);
         Assert.Contains("actors:roaming is Tales' own", Assert.Single(facts.OfType<ScriptFailedFact>()).Reason, StringComparison.Ordinal);
-        Assert.NotNull(play.Groups.Find("actors:roaming", "cart"));
+        Assert.NotNull(play.Groups.Find("actors:roaming", "road.cart"));
     }
 
     /// <summary>
@@ -453,15 +453,15 @@ public sealed class RestockAndRoamingGroupsTests
         Play play = new(scratch, Write(scratch, $"{Cart}, {Like("dray")}, {Like("van")}", Script + """
 
             hook("roaming.turn", (q) => {
-                if (q.party === "van") return false;
-                op({ op: "engage_roaming", party: q.party, mode: "trade" });
+                if (q.party === "road.van") return false;
+                op({ op: "engage", who: q.party });
                 return true;
             });
             """));
         List<PlayFact> facts = play.Do(wait.Split(", "));
         Assert.Equal(1 * Hour, play.Runner.State.Time.GameMs);
-        Assert.Equal((0, 0, 1), (play.StopOf("cart"), play.StopOf("dray"), play.StopOf("van")));
-        Assert.Single(facts, fact => fact is RefusedFact { Reason: "Cart finds the party busy." });
+        Assert.Equal((0, 0, 1), (play.StopOf("road.cart"), play.StopOf("road.dray"), play.StopOf("road.van")));
+        Assert.Single(facts, fact => fact.Describe().Contains("finds the party busy", StringComparison.Ordinal));
         Assert.Equal("road:cart_stall", ShopDomain.StateOf(play.Runner.State.Domains).Open?.QualifiedId);
         Assert.Equal(0m, play.Var("left"));
 
@@ -481,6 +481,43 @@ public sealed class RestockAndRoamingGroupsTests
         play.Do("leave", "wait 1h");
         Assert.Null(ShopDomain.StateOf(play.Runner.State.Domains).Open);
         Assert.Equal((2, 2), play.Cart);
+    }
+
+    /// <summary>
+    /// A band on its way keeps its people, their wounds, its stash and its next stop through a save. Whoever is taken
+    /// from it on the way stays behind, and it goes on as before.
+    /// </summary>
+    [Fact]
+    public void A_band_keeps_its_people_wounds_stash_and_plan_across_a_save_and_a_capture()
+    {
+        using TempModules scratch = new();
+        string band = """
+            { "type": "party", "id": "band", "name": "Band", "members": [{ "character": "carter", "count": 3 }], "items": ["tiny-rules:nail"], "money": { "tiny-rules:gold": 12 }, "route": [
+              { "area": "hall", "at": [2, 0] }, { "area": "yard", "at": [0, 0] }, { "area": "yard", "at": [1, 0], "wait": 2 } ] },
+            { "type": "party", "id": "captors", "name": "Captors", "members": [{ "character": "carter", "count": 1 }], "position": { "area": "hall", "at": [1, 0] } }
+            """;
+        Play play = new(scratch, Write(scratch, band, Script.Replace("road.cart", "road.band", StringComparison.Ordinal) + """
+
+            command("wound", (words) => { op({ op: "apply", creature: party("road.band").members[Number(words[1])]!.id, do: { op: "damage", track: "tiny-rules:hp", amount: words[2]! } }); });
+            command("capture", () => { op({ op: "join_party", party: "road.captors", character: party("road.band").members[1]!.id }); });
+            """));
+        CharacterParty Band() => play.Runner.State.Characters.AllCharacters.FindParty("road.band")!;
+        string Told() => string.Join(' ', Band().Members.Select(member => $"{member.Id}:{member.Tracks["hp"].Current}"))
+            + $" {Band().Stash.Copies.Count()} {Band().Balances["gold"]} {Band().Position!.Area.Id} {play.StopOf("road.band")}";
+
+        List<string> people = [.. Band().Members.Ids];
+        play.Do("wound 0 1", "wound 2 3", "wait 1h");
+        string before = Told();
+        Assert.Equal($"{people[0]}:3 {people[1]}:4 {people[2]}:1 1 12 yard 1", before);
+        play.Do("reload");
+        Assert.Equal(before, Told());
+
+        play.Do("send-word band 0", "capture", "reload", "wait 1h");
+        Assert.Equal($"{people[0]}:3 {people[2]}:1 1 12 hall 0", Told());
+        Assert.Equal("hall", play.Runner.State.Characters.AllCharacters.Find(people[1])!.Party!.Position!.Area.Id);
+        Assert.Equal("road.captors", play.Runner.State.Characters.AllCharacters.Find(people[1])!.Party!.Id);
+        play.Do("wait 1h");
+        Assert.Equal($"{people[0]}:3 {people[2]}:1 1 12 yard 1", Told());
     }
 
     /// <summary>On a journey the player's party is on no map, so nobody comes or goes in front of it (#12120).</summary>

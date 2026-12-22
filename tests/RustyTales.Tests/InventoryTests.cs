@@ -60,7 +60,8 @@ public sealed class InventoryTests
         party.RemoveAt(1);
         absent.Equipment.Add(item);
         CampaignState state = CampaignRunner.NewState(set.Rules, set.Rules.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1);
-        state.Dismissed.Add(absent);
+        state.Party.Add(absent);
+        state.Party.Remove(absent);
         state.Inventory.Add(item);
         CampaignRunner runner = new(set.Rules, state);
         using EngineTestHost host = EngineTestHost.Create();

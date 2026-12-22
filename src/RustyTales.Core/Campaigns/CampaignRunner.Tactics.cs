@@ -131,15 +131,19 @@ public sealed partial class CampaignRunner
         return NewlyDown(member, wasDown, inParty);
     }
 
-    /// <summary>Pays <paramref name="felled"/>'s <c>xp</c>, shared among the party members still standing as a won fight's is.</summary>
-    internal void PayTacticalXp(IReadOnlyList<Character> felled, DiceRoller dice, List<PlayFact> facts)
+    /// <summary>
+    /// Pays <paramref name="felled"/>'s <c>xp</c> to the party of <paramref name="by"/> who felled them, or the player's
+    /// when nobody did, shared among the members still standing as a won fight's is.
+    /// </summary>
+    internal void PayTacticalXp(IReadOnlyList<Character> felled, Character? by, DiceRoller dice, List<PlayFact> facts)
     {
-        List<bool> standing = _state.Party.Select(member => !DefeatedRule.Holds(_rules, member)).ToList();
+        IReadOnlyList<Character> earners = Advancement.EarnersFor(by);
+        List<bool> standing = earners.Select(member => !DefeatedRule.Holds(_rules, member)).ToList();
         foreach (IGrouping<Definition, Definition> kind in felled.Select(member => member.Template).OfType<Definition>().GroupBy(template => template))
         {
             if (CharacterDefinitions.ExperienceFor(kind.Key) * kind.Count() is decimal total && total > 0)
             {
-                Advancement.Award(kind.Key, "$.combat.xp", total, false, standing, dice, facts);
+                Advancement.Award(kind.Key, "$.combat.xp", total, false, standing, dice, facts, to: earners);
             }
         }
     }
@@ -176,6 +180,7 @@ public sealed partial class CampaignRunner
             return (0, 0m, null);
         }
 
+        Parties.YieldStash(from);
         List<string> taken = [];
         string? refusal = null;
         bool Take(ItemCopy copy)

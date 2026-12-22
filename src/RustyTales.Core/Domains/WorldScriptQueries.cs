@@ -65,7 +65,7 @@ internal static class WorldScriptQueries
             new("party", ExprType.Boolean, "True when the party stands on the cell."),
             new("object", ExprType.Text, "The board object on the cell (the blocking one first), or null.", Nullable: true),
             new("object_blocks", ExprType.Boolean, "True when a blocking board object covers the cell."),
-            new("character", ExprType.Text, "The ID of whoever stands on the cell by themselves (a character, or a roaming party), or null.", Nullable: true),
+            new("character", ExprType.Text, "The ID of whoever stands on the cell by themselves (a character, or a party that travels together), or null.", Nullable: true),
         ]);
 
     public static ScriptRecord PathInfo { get; } = new(

@@ -164,6 +164,19 @@ public sealed partial class RuleSetBuilder
                     }
                 }
 
+                if (RustyTales.Core.Domains.PartyDomain.PlaysAlone(definition))
+                {
+                    if (!hasParty)
+                    {
+                        Error(definition, "campaign.player", "$.player", "player names the character the player plays, and this module set has no party domain, which holds characters; remove it or add the domain.");
+                    }
+
+                    foreach (string field in new[] { "party", "starting_party", "starting_roster", "wipe" }.Where(field => definition.Json.TryGetProperty(field, out _)))
+                    {
+                        Error(definition, "campaign.player", $"$.{field}", $"A campaign with a player has no party, so it takes no {field}. Remove {field}, or give the character as starting_party instead.");
+                    }
+                }
+
                 foreach (string field in new[] { "starting_party", "starting_roster" }.Where(field => !hasParty && definition.Json.TryGetProperty(field, out _)))
                 {
                     Error(definition, $"campaign.{field.Replace('_', '-')}", $"$.{field}", $"{field} names party characters, and this module set has no party domain; remove it or add the domain.");
@@ -3277,7 +3290,7 @@ public sealed partial class RuleSetBuilder
             {
                 Error(campaign, "campaign.title_screen", "$.title_screen.party_mode", "party_mode \"choice\" requires campaign.starting_party so players can choose between the default party and a custom party.");
             }
-            else if (mode == "skip" && !hasStartingParty)
+            else if (mode == "skip" && !Domains.PartyDomain.NamesStarters(campaign))
             {
                 (int min, _) = Domains.PartyDomain.SizeOf(campaign);
                 if (min > 0)

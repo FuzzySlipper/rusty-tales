@@ -55,8 +55,18 @@ internal sealed record Routine(Definition Definition, JsonElement Behavior, Char
 /// </summary>
 /// <param name="Anchor">The place it keeps to, or null when it has none.</param>
 /// <param name="At">Where it is.</param>
-internal sealed record Going(Character Character, Routine? Routine, int Index, CharacterPosition? Anchor, CharacterPosition At)
+/// <param name="Party">The party <paramref name="Character"/> leads there, which all of it goes about as, or null for someone alone.</param>
+internal sealed record Going(Character Character, Routine? Routine, int Index, CharacterPosition? Anchor, CharacterPosition At, CharacterParty? Party = null)
 {
+    /// <summary>The ID of who this is: the party's, or the character's.</summary>
+    public string Id => Party?.Id ?? Character.Id;
+
+    /// <summary>What it is called: the party's name, or the character's.</summary>
+    public string Name => Party?.Name ?? Character.Name;
+
+    /// <summary>Everyone who goes: the party's members in order, or the character alone.</summary>
+    public IReadOnlyList<Character> Members => Party is null ? [Character] : [.. Party.Members];
+
     /// <summary>The part of its schedule that runs, or null.</summary>
     public RoutineSlot? Slot => Index >= 0 ? Routine!.Slots[Index] : null;
 
@@ -108,7 +118,7 @@ public sealed partial class AreaActors
     /// <summary>
     /// Where <paramref name="character"/> is by itself, following its schedule, or null when it is on no map.
     /// Its stored position holds for the part of the schedule it was stored in. In the next part it walks from there
-    /// when that is in the same area, and is simply there when it isn't.
+    /// when that is in the same area, and is simply there when it isn't. Someone who travels with a party goes where it does (<see cref="GoingOf(CharacterParty)"/>).
     /// </summary>
     internal Going? GoingOf(Character character)
     {
@@ -126,9 +136,15 @@ public sealed partial class AreaActors
         // Whoever is down lies where they fell, whatever their day would have had them do.
         if (routine.Varies && character.HasVitals && Combat.DefeatedRule.Holds(runner.Rules, character))
         {
-            return new Going(character, routine, CharacterBehavior.NoSlot, stored, stored);
+            return BehaviorCapability.Of(character).Slot == CharacterBehavior.Away ? null : new Going(character, routine, CharacterBehavior.NoSlot, stored, stored);
         }
 
+        return GoingUpright(character, routine, stored);
+    }
+
+    /// <summary>Where the schedule of <paramref name="character"/> has it, as if it weren't down, or null when that is on no map.</summary>
+    private Going? GoingUpright(Character character, Routine routine, CharacterPosition stored)
+    {
         if (SlotNow(character, routine, stored) is not int index)
         {
             return null;
@@ -147,7 +163,54 @@ public sealed partial class AreaActors
         }
 
         CharacterPosition anchor = active?.Place ?? routine.Home ?? stored;
-        return new Going(character, routine, index, anchor, state.Slot is not null && (state.Slot == index || stored.Area == anchor.Area) ? stored : anchor);
+        return new Going(character, routine, index, anchor, state.Slot is not null and not CharacterBehavior.Away && (state.Slot == index || stored.Area == anchor.Area) ? stored : anchor);
+    }
+
+    /// <summary>
+    /// Writes down where the schedule of <paramref name="character"/> has it now. Someone who falls, or may in a fight,
+    /// lies there from then on, and may never have been seen there.
+    /// </summary>
+    internal void KeepPlace(Character character)
+    {
+        if (character.Position is not CharacterPosition stored || RoutineOf(character) is not { Varies: true } routine)
+        {
+            return;
+        }
+
+        if (GoingUpright(character, routine, stored) is Going going)
+        {
+            Step(going, going.At);
+        }
+        else
+        {
+            CharacterBehavior state = BehaviorCapability.For(character);
+            state.Slot = CharacterBehavior.Away;
+            state.Held = false;
+        }
+    }
+
+    /// <summary>
+    /// Where a party that travels together is, or null when it is on no map. Its leader goes for all of them: they move
+    /// as the leader's behavior has it, without the schedule the leader keeps when alone.
+    /// </summary>
+    internal Going? GoingOf(CharacterParty party)
+    {
+        if (!party.Together || party.Position is not CharacterPosition at || runner.Parties.ActingLeader(party) is not Character leader)
+        {
+            return null;
+        }
+
+        CharacterPosition anchor = party.Anchor is (int x, int y) ? at with { X = x, Y = y, Point = null } : at;
+        return new Going(leader, RoutineOf(leader), CharacterBehavior.NoSlot, anchor, at, party);
+    }
+
+    /// <summary>Where the character or party with this ID goes about, or null.</summary>
+    internal Going? GoingOf(string id)
+    {
+        CharacterCollection characters = State.Characters.AllCharacters;
+        return characters.Find(id) is Character character ? GoingOf(character)
+            : characters.FindParty(id) is CharacterParty party ? GoingOf(party)
+            : null;
     }
 
     /// <summary>The part of its schedule that runs, <see cref="CharacterBehavior.NoSlot"/> for none, or null when it isn't about at all.</summary>
@@ -187,7 +250,7 @@ public sealed partial class AreaActors
         }
     }
 
-    /// <summary>Everyone by themselves in <paramref name="area"/> now, in ID order.</summary>
+    /// <summary>Everyone by themselves in <paramref name="area"/> now, in ID order, then the parties that travel together there.</summary>
     internal IEnumerable<Going> GoingAbout(string area)
     {
         CharacterCollection characters = State.Characters.AllCharacters;
@@ -200,6 +263,14 @@ public sealed partial class AreaActors
             if (GoingOf(character) is Going going && going.At.Area.QualifiedId == area)
             {
                 yield return going;
+            }
+        }
+
+        foreach (CharacterParty party in characters.PartiesIn(area))
+        {
+            if (GoingOf(party) is Going together)
+            {
+                yield return together;
             }
         }
     }
@@ -239,21 +310,35 @@ public sealed partial class AreaActors
     /// <summary>Stands <paramref name="going"/>'s character in a cell of the area it is in, as part of what it is doing.</summary>
     private void Step(Going going, int x, int y) => Step(going, going.At with { X = x, Y = y, Point = null });
 
-    /// <summary>Its tactics body has taken <paramref name="character"/> to <paramref name="at"/>, as part of what it is doing.</summary>
-    internal void Stand(Character character, CharacterPosition at)
+    /// <summary>The tactics body of the character or party with this ID has taken it to <paramref name="at"/>, as part of what it is doing.</summary>
+    internal void Stand(string id, CharacterPosition at)
     {
-        if (GoingOf(character) is { Routine: not null } going)
+        CharacterCollection characters = State.Characters.AllCharacters;
+        if (characters.FindParty(id) is CharacterParty party)
         {
-            Step(going, at);
+            characters.Place(party, at);
         }
-        else
+        else if (characters.Find(id) is Character character)
         {
-            State.Characters.AllCharacters.Place(character, at);
+            if (GoingOf(character) is { Routine: not null } going)
+            {
+                Step(going, at);
+            }
+            else
+            {
+                characters.Place(character, at);
+            }
         }
     }
 
     private void Step(Going going, CharacterPosition at)
     {
+        if (going.Party is CharacterParty party)
+        {
+            State.Characters.AllCharacters.Place(party, at);
+            return;
+        }
+
         CharacterBehavior state = BehaviorCapability.For(going.Character);
         state.Held &= state.Slot == going.Index;
         state.Slot = going.Index;

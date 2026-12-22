@@ -583,25 +583,29 @@ internal static partial class TacticsCommands
         }
     }
 
-    /// <summary><c>loot [character|body]</c>: searches a defeated body nearby.</summary>
+    /// <summary><c>loot [character|body]</c>: searches someone lying nearby.</summary>
     private sealed class LootCorpseCommand : Command<string?>
     {
         public override string Verb => "loot";
 
         public override IReadOnlyList<string> Syntax => ["loot [character|body]"];
 
-        public override string Description => "Searches a defeated body near the party and takes what its members carried: the one a character ID, character: place or body ID names, else the nearest with anything on it.";
+        public override string Description => "Searches someone lying dead or down near the party and takes what they carried: the one a name, character ID, character: place, party ID or body ID names, else the nearest with anything on them.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
         {
             payload = words.Count == 2 ? words[1] : null;
-            return words.Count is 1 or 2 && words[0].Equals("loot", StringComparison.OrdinalIgnoreCase) && HasTactics(context);
+            return words.Count is 1 or 2 && words[0].Equals("loot", StringComparison.OrdinalIgnoreCase)
+                && (HasTactics(context) || CampaignContext.Of(context).Runner.Actors.Lying().Count > 0);
         }
 
         public override void Run(DomainContext context, string? payload)
         {
-            TacticalWorld world = World(context)!;
-            if (world.Loot(payload) is string why)
+            CampaignContext campaign = CampaignContext.Of(context);
+            AreaActors actors = campaign.Runner.Actors;
+            IReadOnlyList<Characters.Character> lying = actors.LyingInReach(payload);
+            string? refused = lying.Count == 0 && HasTactics(context) ? World(context)!.Loot(payload) : actors.Search(lying, payload, campaign.FactSink);
+            if (refused is string why)
             {
                 context.Emit(new RefusedFact(why));
             }

@@ -129,6 +129,12 @@ public sealed class Character
     /// </summary>
     public CharacterPosition? Position { get; internal set; }
 
+    /// <summary>The party it is in, or null. The campaign keeps it, and copies start without one. Set by <see cref="CharacterList"/>.</summary>
+    public CharacterParty? Party { get; internal set; }
+
+    /// <summary>Whether it waits for the player's party to fetch it. The campaign keeps it, and copies start without it.</summary>
+    public Waiting Waits { get; internal set; }
+
     /// <summary>Whether it has anything to lose. Someone made from a definition without <c>vitals</c> hasn't, and is never down.</summary>
     public bool HasVitals => Template is not Definition definition || definition.TryGet("vitals", out _);
 

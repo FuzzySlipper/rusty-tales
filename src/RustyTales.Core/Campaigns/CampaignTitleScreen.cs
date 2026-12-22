@@ -87,7 +87,7 @@ public static class CampaignTitleScreen
             return null;
         }
 
-        bool hasStartingParty = campaign.Json.TryGetProperty("starting_party", out _);
+        bool hasStartingParty = Domains.PartyDomain.NamesStarters(campaign);
         bool isPartyFree = Domains.PartyDomain.SizeOf(campaign).Max == 0;
         string title = OptionalText(ts, "title") ?? campaign.Name;
         string? subtitle = OptionalText(ts, "subtitle");

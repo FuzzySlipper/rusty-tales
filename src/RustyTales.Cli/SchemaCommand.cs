@@ -516,7 +516,7 @@ internal static class SchemaCommand
                 module = new { id = set.Root!.Id, kind = ModuleKinds.Name(set.Root.Kind), version = set.Root.Version.ToString() },
                 ruleset = rulesetModule?.Manifest.Id,
                 combatPresentation = presentation,
-                hasStartingParty = campaign?.Json.TryGetProperty("starting_party", out _) == true,
+                hasStartingParty = campaign is not null && PartyDomain.NamesStarters(campaign),
                 combats = combats.Select(def => new
                 {
                     id = def.QualifiedId,
@@ -571,7 +571,9 @@ internal static class SchemaCommand
 
         if (campaign is not null)
         {
-            string partyMode = campaign.Json.TryGetProperty("starting_party", out JsonElement sp)
+            string partyMode = PartyDomain.PlaysAlone(campaign)
+                ? "one character, the campaign's player"
+                : campaign.Json.TryGetProperty("starting_party", out JsonElement sp)
                 ? $"fixed starting_party ({sp.GetArrayLength()} characters)"
                 : campaign.Json.TryGetProperty("party", out _) ? $"custom party ({PartyDomain.SizeOf(campaign).Min}..{PartyDomain.SizeOf(campaign).Max})"
                 : "no party";
@@ -1097,8 +1099,8 @@ internal static class SchemaCommand
             "                  with days): that is refused, since the reply is due at this moment. Return a later next instead.",
             "  Reading:        group_state(simulation, group) is the state as of its last wake, group_value(simulation, group, field) converts one field of it,",
             "                  and group_status(simulation, group) gives { now, settled, next, running }, to work out what has changed since.",
-            "  Tales' own:     actors:roaming has a group for each of the campaign's roaming parties, by its ID, which scripts can read and message but not start or",
-            "                  stop: send({ simulation: \"actors:roaming\", group: \"patrol\", message: { next_stop: 2, wait: null } }) sends the patrol to route stop 2 on",
+            "  Tales' own:     actors:roaming has a group for each party with a route, by its ID, which scripts can read and message but not start or",
+            "                  stop: send({ simulation: \"actors:roaming\", group: \"tale.patrol\", message: { next_stop: 2, wait: null } }) sends the patrol to route stop 2 on",
             "                  the turn it would have left anyway. A message gives it no extra turn.",
             "  A failed wake:  a throw, the budget, a wrong shape or a next that isn't later keeps nothing and stops time for everything. The game can be looked at and",
             "                  saved. `simulation retry` runs the same wake again (after a fix, as if it had never failed); `simulation set_aside` goes on without",
@@ -1191,7 +1193,7 @@ internal static class SchemaCommand
                     example = System.Text.Json.JsonDocument.Parse(ScriptsExample).RootElement,
                 },
                 typescript = ScriptDeclarations.TypeScriptPackage,
-                hooks = domains.HookPoints.Select(point => new { name = point.Name, description = point.Description, query = point.Query.Select(ScriptFieldJson), answer = AnswerType(point), readOnly = point.ReadOnly, csharpHooks = domains.Hooks.Where(hook => hook.Point == point).Reverse().Select(hook => hook.Id) }),
+                hooks = domains.HookPoints.Select(point => new { name = point.Name, description = point.Description, query = point.Query.Select(ScriptFieldJson), answer = ScriptDeclarations.AnswerType(point), readOnly = point.ReadOnly, csharpHooks = domains.Hooks.Where(hook => hook.Point == point).Reverse().Select(hook => hook.Id) }),
                 events = domains.EventPoints.Select(point => new { name = point.Name, description = point.Description, fields = point.Fields.Select(ScriptFieldJson), csharpHandlers = domains.EventHandlers.Where(handler => handler.Point == point).Select(handler => handler.Id) }),
                 records = ScriptDeclarations.Records(domains).Select(record => new { name = record.Name, description = record.Description, fields = record.Fields.Select(ScriptFieldJson) }),
                 characters = domains.Characters is not ICharacterDirectory characters ? null : new
@@ -1277,7 +1279,7 @@ internal static class SchemaCommand
         foreach (HookPoint point in domains.HookPoints)
         {
             List<string> csharp = domains.Hooks.Where(hook => hook.Point == point).Reverse().Select(hook => hook.Id).ToList();
-            output.Line($"  {point.Name}({string.Join(", ", point.Query.Select(ScriptFieldText))}) => {AnswerType(point)}{(point.ReadOnly ? " (query)" : "")}: {point.Description}{(csharp.Count == 0 ? "" : $" C# hooks: {string.Join(", ", csharp)}.")}");
+            output.Line($"  {point.Name}({string.Join(", ", point.Query.Select(ScriptFieldText))}) => {ScriptDeclarations.AnswerType(point)}{(point.ReadOnly ? " (query)" : "")}: {point.Description}{(csharp.Count == 0 ? "" : $" C# hooks: {string.Join(", ", csharp)}.")}");
         }
 
         output.Line(domains.EventPoints.Count == 0 ? "Events: none registered." : "Events (C# handlers listed run first, then scripts):");
@@ -1396,8 +1398,6 @@ internal static class SchemaCommand
     }
 
     private static string ScriptFieldText(ScriptField field) => $"{field.Name}: {ScriptTypeText(field)}";
-
-    private static string AnswerType(HookPoint point) => ScriptValues.TypeName(point.Answer) + (point.AnswerMayBeNull ? " | null" : "");
 
     private const string ScriptsExample = """
         {

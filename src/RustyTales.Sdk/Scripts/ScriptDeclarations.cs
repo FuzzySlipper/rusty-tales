@@ -104,7 +104,7 @@ public static class ScriptDeclarations
         {
             text.Append("    /** ").Append(point.Description).Append(point.ReadOnly ? " A query: the handler may only read." : "").AppendLine(" */");
             text.Append("    ").Append(Quote(point.Name)).Append(": (query: ").Append(Fields(point.Query, types)).Append(", state: State) => ")
-                .Append(ScriptValues.TypeName(point.Answer)).Append(point.AnswerMayBeNull ? " | null" : "").AppendLine(" | undefined;");
+                .Append(AnswerType(point)).AppendLine(" | undefined;");
         }
 
         text.AppendLine("}");
@@ -557,7 +557,10 @@ public static class ScriptDeclarations
         ("character(id: string): CharacterHandle", "A handle on the character with this permanent ID. It holds only the ID: every field is read from the game as it is now, before this handler's own changes. Reading a field of a character that doesn't exist is an error.", "character(event.character_id).vitals.tracks[\"hp\"]?.current"),
         ("character_exists(id: string): boolean", "Whether a character with this ID exists now.", "if (character_exists(state.porter)) say(character(state.porter).name);"),
         ("characters(filter?: CharacterFilter): readonly CharacterHandle[]", "Every character that fits the filter, in ID order, in and out of the party. data lists the ones this module has attached that data to, without reading any of it.", "for (const person of characters({ data: \"person\" })) say(person.name);"),
-        ("party(id?: string): PartyHandle", "A party and its members in order; the player's party without an ID.", "const leader = party().members[0];"),
+        ("party(id?: string): PartyHandle", "A party, as it is now; the player's without an ID. In a campaign whose player has one character and no party, party() has an empty id, that character as its only member and nothing else. An ID no party has is an error.", "const leader = party().leader;"),
+        ("party_exists(id: string): boolean", "Whether a party with this ID exists now. One ends when its last member leaves.", "if (party_exists(state.crew)) say(party(state.crew).name);"),
+        ("parties(): readonly PartyHandle[]", "Every party in ID order, the player's among them.", "for (const band of parties()) say(`${band.name}: ${band.members.length}`);"),
+        ("party_id(key: string, definition?: PARTY): string", "The ID a party this module makes with this key has, whether or not it exists yet.", "op({ op: \"create_party\", key: \"crew\", members: [porter] }); set(\"crew\", party_id(\"crew\"));"),
         ("character_id(definition: DEFINITION, key: string): string", "The ID a character this module creates from the definition with this key has, whether or not it exists yet.", "op({ op: \"create_character\", definition: \"rules:porter\", key: \"reed_house\", data: { person: { household: \"reed\" } } }); set(\"porter\", character_id(\"rules:porter\", \"reed_house\"));"),
         ("set_character_data<K extends keyof CharacterData>(id: string, name: K, value?: CharacterData[K]): void", "Attaches this module's data (scripts.character_data) to a character, or replaces it, when the handler returns. Without a value it attaches the declared default. The data is saved, and goes when the character is removed.", "set_character_data(porter, \"person\", { household: \"reed\" });"),
         ("remove_character_data(id: string, name: keyof CharacterData): void", "Takes this module's data off a character when the handler returns.", "remove_character_data(porter, \"person\");"),
@@ -569,6 +572,12 @@ public static class ScriptDeclarations
         ("has(capability: CharacterCapability): boolean", "Whether the character has this part.", "if (person.has(\"progression\")) say(`${person.name} is level ${person.progression.level}`);"),
         ("data<K extends keyof CharacterData>(name: K): CharacterData[K] | null", "This module's data on the character, or null when none was attached.", "const household = character(state.porter).data(\"person\")?.household;"),
     ];
+
+    /// <summary>What a script's handler of <paramref name="point"/> may return, besides undefined.</summary>
+    public static string AnswerType(HookPoint point) =>
+        ScriptValues.TypeName(point.Answer)
+        + (point.AnswerObject is ScriptRecordType shape ? $" | {shape.ToTypeScript(optionalNullableFields: true)}" : "")
+        + (point.AnswerMayBeNull ? " | null" : "");
 
     private static void AppendCharacterTypes(StringBuilder text, DomainRegistry registry, ModuleManifest module, HashSet<string> types)
     {
@@ -624,7 +633,15 @@ public static class ScriptDeclarations
         }
 
         text.AppendLine("}");
-        text.AppendLine("interface PartyHandle { readonly id: string; readonly members: readonly CharacterHandle[]; }");
+        text.AppendLine("/** A party as it was when it was read. */");
+        text.AppendLine("interface PartyHandle {");
+        text.AppendLine("    readonly id: string;");
+        AppendDocComment(text, "Its members, in order.", "    ");
+        text.AppendLine("    readonly members: readonly CharacterHandle[];");
+        AppendDocComment(text, "Who leads it now: its leader, or the first member still up while the leader is down. Null when it has no members.", "    ");
+        text.AppendLine("    readonly leader: CharacterHandle | null;");
+        AppendFields(characters.PartyFields);
+        text.AppendLine("}");
         text.AppendLine("/** Which characters characters() lists: those in this area, with all of these parts, with this data of the module's own. */");
         text.AppendLine("interface CharacterFilter { readonly area?: string; readonly with?: readonly CharacterCapability[]; readonly data?: keyof CharacterData; }");
         text.AppendLine();
@@ -641,7 +658,7 @@ public static class ScriptDeclarations
         foreach ((string signature, string description, string example) in CharacterCalls)
         {
             AppendDocComment(text, $"{description} Example: `{example}`");
-            text.Append("declare function ").Append(signature.Replace("DEFINITION", definition, StringComparison.Ordinal)).AppendLine(";");
+            text.Append("declare function ").Append(signature.Replace("DEFINITION", definition, StringComparison.Ordinal).Replace("PARTY", types.Contains("party") ? "Ids[\"party\"]" : "never", StringComparison.Ordinal)).AppendLine(";");
         }
     }
 

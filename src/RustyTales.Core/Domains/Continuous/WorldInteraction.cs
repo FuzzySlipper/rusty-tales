@@ -1472,7 +1472,7 @@ public static class WorldInteraction
         AddDoors(runner, area, reticle, byPrefix["door"], result);
         if (runner.State.Domains.Find(TacticsDomain.Section) is TacticsState tactics)
         {
-            foreach (WorldTarget corpse in byPrefix["character"].Where(target => target.Kind == TacticsTargetProvider.CorpseKind && target.OwnerPayload is Systemic.ResolvedEntity { Character: Character fallen } && FallenBody.Carries(fallen)))
+            foreach (WorldTarget corpse in byPrefix["character"].Where(target => target.Kind == TacticsTargetProvider.CorpseKind && target.OwnerPayload is Systemic.ResolvedEntity { Character: Character fallen } && runner.Parties.HasBelongings(fallen)))
             {
                 result.Add(new Candidate(corpse.LocalId!, corpse.Name, "corpse", reticle.Reach, $"Loot {corpse.Name}", corpse, Once: true, IsCorpse: true));
             }

@@ -52,7 +52,7 @@ public sealed partial class Asking
                     ? spkEl.GetString()!
                     : (Ask.ActiveSpeakerName ?? "")),
             Ask.ActiveSpeakerFaction ?? "",
-            Ask.ActiveRoamingPartyId ?? "",
+            Ask.ActivePartyId ?? "",
             speakerMem?.Attitude ?? 0,
             rawInput,
             normalizedInput.ToLowerInvariant(),
@@ -310,7 +310,7 @@ public sealed partial class Asking
             ("character", Ask.ActiveCharacterId is string who ? ScriptArg.Of(who) : ScriptArg.Null),
             ("speaker_name", ScriptArg.Of(speakerName)),
             ("speaker_faction", ScriptArg.Of(Ask.ActiveSpeakerFaction ?? "")),
-            ("roaming_party_id", ScriptArg.Of(Ask.ActiveRoamingPartyId ?? "")),
+            ("speaker_party", ScriptArg.Of(Ask.ActivePartyId ?? "")),
             ("attitude", ScriptArg.Of(mem?.Attitude ?? 0)),
             ("turn", ScriptArg.Of(sess?.Turn ?? 0)),
             ("prompt", ScriptArg.Of(prompt)),

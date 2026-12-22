@@ -57,10 +57,10 @@ public sealed partial class CampaignRunner
     /// <summary>With nobody playing, what else ends the advance; null in play.</summary>
     private Func<string?>? _unplayed;
 
-    /// <summary>How many journeys are under way in this call.</summary>
+    /// <summary>How many journeys, and wakings of a defeated party, are under way in this call.</summary>
     private int _travelling;
 
-    /// <summary>Whether the party is on a journey, and so on no map.</summary>
+    /// <summary>Whether the party is on a journey, or has yet to wake after a defeat, and so is on no map.</summary>
     public bool PartyAway => _travelling > 0 || _state.Time.Owed.Any(IsJourney);
 
     /// <summary>Whether time can't go on in this call: a wake failed, or the rest is left for <see cref="ContinuePassing"/>.</summary>

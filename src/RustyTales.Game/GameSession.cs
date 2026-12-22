@@ -185,8 +185,8 @@ internal sealed class GameSession(ModuleLibrary library)
 
     public string? StableIdOf(Character character) => _stableLinks.TryGetValue(character, out string? id) ? id : null;
 
-    /// <summary>True when the open campaign declares a pre-authored <c>starting_party</c>.</summary>
-    public bool HasFixedStartingParty => Campaign is Definition campaign && campaign.Json.TryGetProperty("starting_party", out _);
+    /// <summary>True when the open campaign says who the player starts as.</summary>
+    public bool HasFixedStartingParty => Campaign is Definition campaign && PartyDomain.NamesStarters(campaign);
 
     public bool IsPartyFree => Campaign is Definition campaign && PartyDomain.SizeOf(campaign).Max == 0;
 

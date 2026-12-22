@@ -47,20 +47,22 @@ internal static class Placing
         true,
         "Where it goes, with at, entry or pos; {} is where the player's party is, and null takes it off the map.");
 
-    private static readonly Field CharacterField = new("character", new TextKind(), true, "The character's ID.");
+    private static readonly Field CharacterField = new("character", new TextKind(), false, "The character's ID. Give this or party.");
 
-    private const string About = "Places a character, moves it to another area or takes it off the map; nothing else about it changes. It leaves the tactics body it was in. Someone in the player's party goes where the party goes, so placing them is refused.";
+    private static readonly Field PartyField = new("party", new TextKind(), false, "The ID of a party, to place all of it: as one when it travels together, else each member.");
+
+    private const string About = "Places a character or a party, moves it to another area or takes it off the map; nothing else about it changes. Whoever is placed leaves the tactics body they were in. Someone in a party that travels together goes where it goes, so placing them alone is refused; so is placing the player's party, which teleport_party moves.";
 
     private static readonly DefinitionType Op = new(
         "set_position",
         About,
-        [CharacterField, PositionField],
+        [CharacterField, PartyField, PositionField],
         """{ "op": "set_position", "character": "tale.porter", "position": { "area": "tale:sluice", "at": [4, 2] } }""");
 
     private static readonly DefinitionType EventKind = new(
         "set_position",
         About,
-        [CharacterField, PositionField, EventTypes.Next],
+        [CharacterField, PartyField, PositionField, EventTypes.Next],
         """{ "type": "event", "id": "porter_leaves", "kind": "set_position", "character": "tale.porter", "position": null }""");
 
     public static void Register(DomainRegistration domain)
@@ -84,6 +86,7 @@ internal static class Placing
             return campaign.Next((Definition)evt, "$.next");
         }));
         domain.SetCheck("character.position", Check);
+        domain.SetCheck("party", PartyFields.Check);
         domain.Fact("character_placed", "A character was placed on a map or taken off it.");
     }
 
@@ -94,15 +97,45 @@ internal static class Placing
     private static string? Apply(CampaignContext campaign, JsonElement json, Func<string, Definition> areaOf)
     {
         CampaignState state = campaign.Campaign;
-        string id = json.GetProperty("character").GetString()!;
-        if (state.Characters.AllCharacters.Find(id) is not Character character)
+        string? characterId = json.OptionalText("character");
+        string? partyId = json.OptionalText("party");
+        if (characterId is null == partyId is null)
         {
-            return $"no character has the ID '{id}'.";
+            return "give character or party, one of them.";
         }
 
-        if (state.Party.Contains(character))
+        Character? character = null;
+        CharacterParty? party = null;
+        if (partyId is not null)
         {
-            return $"{character.Name} is in the party and goes where it goes.";
+            party = campaign.Runner.Parties.Find(partyId);
+            if (party is null)
+            {
+                return $"no party has the ID '{partyId}'.";
+            }
+
+            if (campaign.Runner.Parties.IsPlayers(party))
+            {
+                return "the player's party is moved with teleport_party.";
+            }
+        }
+        else
+        {
+            character = state.Characters.AllCharacters.Find(characterId!);
+            if (character is null)
+            {
+                return $"no character has the ID '{characterId}'.";
+            }
+
+            if (state.Party.Contains(character))
+            {
+                return $"{character.Name} is in the party and goes where it goes.";
+            }
+
+            if (character.Party is { Together: true } theirs)
+            {
+                return $"{character.Name} travels with {theirs.Name} ({theirs.Id}) and goes where it goes; place the party, or have them leave it first.";
+            }
         }
 
         JsonElement position = json.GetProperty("position");
@@ -113,16 +146,25 @@ internal static class Placing
             return problem;
         }
 
-        Whereabouts? from = Whereabouts.Of(campaign, character);
-        Whereabouts.Set(campaign.Runner, character, to);
-        campaign.Emit(new CharacterPlacedFact(character.Id, character.Name, to?.Area.QualifiedId, to?.X, to?.Y));
-        if (to is not null && from is Whereabouts left && Whereabouts.Of(campaign, character) is Whereabouts now
+        Whereabouts? from = At();
+        if (party is not null)
+        {
+            campaign.Runner.Parties.Place(party, to);
+            campaign.Emit(new PartyPlacedFact(party.Id, party.Name, to?.Area.QualifiedId, to?.X, to?.Y));
+        }
+        else
+        {
+            Whereabouts.Set(campaign.Runner, character!, to);
+            campaign.Emit(new CharacterPlacedFact(character!.Id, character.Name, to?.Area.QualifiedId, to?.X, to?.Y));
+        }
+
+        if (to is not null && from is Whereabouts left && At() is Whereabouts now
             && left.Area == now.Area && (left.X, left.Y, left.Z) != (now.X, now.Y, now.Z))
         {
             // To whoever watches the map, a move within an area is movement like any other.
             GridExploration.CommitMoverMovement(
                 campaign.Runner,
-                $"character:{character.Id}",
+                party is null ? $"character:{character!.Id}" : $"party:{party.Id}",
                 to.Area,
                 new WorldPoint(left.Area, left.X, left.Y, left.Z),
                 new WorldPoint(now.Area, now.X, now.Y, now.Z),
@@ -134,6 +176,10 @@ internal static class Placing
         }
 
         return null;
+
+        // A party whose members travel apart is in no one place.
+        Whereabouts? At() => character is not null ? Whereabouts.Of(campaign, character)
+            : campaign.Runner.Parties.At(party!);
     }
 
     /// <summary>The place <paramref name="position"/> names in play, where <c>{}</c> is the party's own, or null and why there is none.</summary>
@@ -229,7 +275,7 @@ internal static class Placing
         definition.TryGet("position", out JsonElement position) ? Read(rules, position, rules.Reference(definition, "$.position.area"), out _) : null;
 
     /// <summary>
-    /// Makes everyone whose definition says where they live and who has never been in this campaign: at its start, and
+    /// Makes everyone whose definition says where they live, and every party, that has never been in this campaign: at its start, and
     /// when a save is first played with a module that adds them.
     /// </summary>
     internal static void Settle(RuleSet rules, CampaignState state)
@@ -255,6 +301,21 @@ internal static class Placing
             CharacterMaker.Finish(rules, resident, state.Seed);
             state.Characters.AllCharacters.Place(resident, Written(rules, definition));
         }
+
+        PartyFields.Settle(rules, state);
+    }
+
+    /// <summary>Reports what is wrong with the position <paramref name="definition"/> writes for whatever <paramref name="what"/> names.</summary>
+    internal static void CheckWritten(RuleSet rules, Definition definition, JsonElement position, string what, Action<string, string> error)
+    {
+        if (!position.TryGetProperty("area", out _) || !NamesPlace(position))
+        {
+            error("$.position", $"{what} needs its area, and at, entry or pos in it.");
+        }
+        else if (rules.TryReference(definition, "$.position.area") is Definition area && Read(rules, position, area, out string? problem) is null)
+        {
+            error("$.position", problem!);
+        }
     }
 
     private static void Check(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
@@ -273,30 +334,20 @@ internal static class Placing
                 continue;
             }
 
-            if (!position.TryGetProperty("area", out _) || !NamesPlace(position))
-            {
-                Error(definition, "$.position", "A character's position needs its area, and at, entry or pos in it.");
-            }
-            else
-            {
-                CheckPlace(definition, position);
-            }
+            CheckWritten(rules, definition, position, "A character's position", (path, message) => Error(definition, path, message));
         }
 
         foreach (Definition evt in rules.OfType(DefinitionTypes.Event).Where(evt => evt.Json.GetProperty("kind").GetString() == EventKind.Name))
         {
+            if (evt.Json.TryGetProperty("character", out _) == evt.Json.TryGetProperty("party", out _))
+            {
+                Error(evt, "$", "set_position needs character or party, one of them.");
+            }
+
             if (evt.Json.TryGetProperty("position", out JsonElement position) && position.ValueKind == JsonValueKind.Object
                 && position.TryGetProperty("area", out _) && NamesPlace(position))
             {
-                CheckPlace(evt, position);
-            }
-        }
-
-        void CheckPlace(Definition definition, JsonElement position)
-        {
-            if (rules.TryReference(definition, "$.position.area") is Definition area && Read(rules, position, area, out string? problem) is null)
-            {
-                Error(definition, "$.position", problem!);
+                CheckWritten(rules, evt, position, "A position", (path, message) => Error(evt, path, message));
             }
         }
     }

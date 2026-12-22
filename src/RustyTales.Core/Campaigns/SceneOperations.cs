@@ -715,7 +715,14 @@ public sealed class SceneOperations(CampaignRunner runner)
                         : null;
                     bool hasStateOverrides = operation.TryGetProperty("state", out JsonElement stateMap) && stateMap.ValueKind == JsonValueKind.Object;
                     Character? recipient = ResolveRecipient(operation).AffectedCharacter ?? State.Party.FirstOrDefault();
-                    Pack targetPack = runner.Packs.Shared || recipient is null ? State.Inventory : recipient.Pack;
+                    Pack targetPack = recipient is null ? State.Inventory : runner.Packs.PackOf(State, recipient);
+                    Domains.Goods? there = null;
+                    if (operation.TryGetProperty("place", out JsonElement put)
+                        && (there = GoodsAt(put.GetString()!, facts)) is null)
+                    {
+                        break;
+                    }
+
                     ItemCopy? lastCopy = null;
                     for (int n = 0; n < count; n++)
                     {
@@ -739,11 +746,21 @@ public sealed class SceneOperations(CampaignRunner runner)
                             }
                         }
 
+                        if (there is not null)
+                        {
+                            there.Put(copy, runner);
+                            continue;
+                        }
+
                         targetPack.Add(copy);
                         lastCopy = copy;
                     }
 
-                    if (count > 0)
+                    if (there is not null)
+                    {
+                        Domains.Systemic.SystemicDomain.MarkClockIndexDirty(State);
+                    }
+                    else if (count > 0)
                     {
                         facts.Add(new TextFact($"Received {count}x {lastCopy?.DisplayName ?? itemDef.Name}."));
                     }
@@ -912,7 +929,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                             FilterPackInPlace(recipient.Pack, ShouldKeep);
                         }
 
-                        if (runner.Packs.Shared)
+                        if (recipient is null ? runner.Packs.Shared : runner.Packs.SharesIn(State, recipient))
                         {
                             FilterPackInPlace(State.Inventory, ShouldKeep);
                         }
@@ -996,25 +1013,6 @@ public sealed class SceneOperations(CampaignRunner runner)
                         runner.Chain.Run(hookEvent, dice, facts);
                     }
 
-                    break;
-                }
-                case "move_roaming_party":
-                {
-                    string partyId = operation.GetProperty("party").GetString()!;
-                    Definition targetArea = Rules.Reference(owner, $"{path}.area");
-                    JsonElement atEl = operation.GetProperty("at");
-                    int? routeIndex = operation.TryGetProperty("route_index", out JsonElement ri) ? ri.GetInt32() : null;
-                    runner.Actors.MoveRoamingParty(partyId, targetArea, atEl[0].GetInt32(), atEl[1].GetInt32(), routeIndex, facts);
-                    break;
-                }
-                case "set_roaming_state":
-                {
-                    string partyId = operation.GetProperty("party").GetString()!;
-                    string? nextState = operation.TryGetProperty("state", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.String ? stEl.GetString() : null;
-                    bool? hostile = operation.TryGetProperty("hostile", out JsonElement hEl) && hEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? hEl.GetBoolean() : null;
-                    bool? passable = operation.TryGetProperty("passable", out JsonElement pEl) && pEl.ValueKind is JsonValueKind.True or JsonValueKind.False ? pEl.GetBoolean() : null;
-                    string? faction = operation.TryGetProperty("faction", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String ? fEl.GetString() : null;
-                    runner.Actors.SetRoamingPartyState(partyId, nextState, hostile, faction, facts, passable);
                     break;
                 }
                 case "set_speaker_attitude":
@@ -1616,14 +1614,11 @@ public sealed class SceneOperations(CampaignRunner runner)
     private bool HurtsOutsideFight(Character? character) =>
         character is not null && State.PendingCombat is null && Domains.Tactics.TacticsArea.Find(Rules, State.Area.QualifiedId) is null;
 
-    /// <summary>After an operation: whether it left someone dead by the ruleset's rule. A fighter's own fight says when it dies.</summary>
     /// <summary>Gives money to someone or something at a place, or takes it when <paramref name="amount"/> is less than 0.</summary>
     private void PayAt(string place, Definition currency, decimal amount, List<PlayFact> facts)
     {
-        if (Domains.Goods.PlaceOf(Rules, place, State.Campaign.Module, State.Area, State.Ask.ActiveCharacterId ?? "", out string? problem) is not string at
-            || Domains.Goods.At(runner, at) is not Domains.Goods goods)
+        if (GoodsAt(place, facts) is not Domains.Goods goods)
         {
-            facts.Add(new RefusedFact(problem ?? $"Nobody and nothing is at \"{place}\"."));
             return;
         }
 
@@ -1636,6 +1631,20 @@ public sealed class SceneOperations(CampaignRunner runner)
         goods.Pay(currency.Id, amount);
     }
 
+    /// <summary>What is kept at the place an operation names, or null once it was refused.</summary>
+    private Domains.Goods? GoodsAt(string place, List<PlayFact> facts)
+    {
+        string? at = Domains.Goods.PlaceOf(Rules, place, State.Campaign.Module, State.Area, State.Ask.ActiveCharacterId ?? "", out string? problem);
+        if (at is null || Domains.Goods.At(runner, at) is not Domains.Goods goods)
+        {
+            facts.Add(new RefusedFact(problem ?? $"Nobody and nothing is at \"{place}\"."));
+            return null;
+        }
+
+        return goods;
+    }
+
+    /// <summary>After an operation: whether it left someone dead by the ruleset's rule. A fighter's own fight says when it dies.</summary>
     private void NoteDeath(Character? character, int member, Creature creature, Evaluator evaluator, List<PlayFact> facts)
     {
         if (character is not null
@@ -1713,7 +1722,7 @@ public sealed class SceneOperations(CampaignRunner runner)
         if (operation.TryGetProperty("pack_index", out JsonElement idxEl) && idxEl.ValueKind == JsonValueKind.Number)
         {
             int packIndex = idxEl.GetInt32();
-            Pack pack = runner.Packs.Shared || who is null ? runner.State.Inventory : who.Pack;
+            Pack pack = who is null ? runner.State.Inventory : runner.Packs.PackOf(runner.State, who);
             if (packIndex >= 0 && packIndex < pack.Count)
             {
                 return MakePackHeld(pack, packIndex);
@@ -1736,7 +1745,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                 }
             }
 
-            Pack pack = runner.Packs.Shared || who is null ? runner.State.Inventory : who.Pack;
+            Pack pack = who is null ? runner.State.Inventory : runner.Packs.PackOf(runner.State, who);
             for (int i = 0; i < pack.Count; i++)
             {
                 if (pack[i] == itemDef)
@@ -1789,7 +1798,7 @@ public sealed class SceneOperations(CampaignRunner runner)
         }
 
         IdentifyPack(character.Pack, who, facts);
-        if (runner.Packs.Shared)
+        if (runner.Packs.SharesIn(State, character))
         {
             IdentifyPack(State.Inventory, who, facts);
         }
@@ -1820,7 +1829,7 @@ public sealed class SceneOperations(CampaignRunner runner)
         }
 
         UncursePack(character.Pack, who, facts);
-        if (runner.Packs.Shared)
+        if (runner.Packs.SharesIn(State, character))
         {
             UncursePack(State.Inventory, who, facts);
         }
@@ -1868,7 +1877,7 @@ public sealed class SceneOperations(CampaignRunner runner)
             FaultCount: filter => Domains.ActorsDomain.StateOf(State.Domains).CountFaults(filter),
             SpeakerId: runner.Asking.ResolveSpeakerId(State.PendingAsk) ?? "",
             SpeakerFaction: State.Ask.ActiveSpeakerFaction ?? "",
-            SpeakerRoamingParty: State.Ask.ActiveRoamingPartyId ?? "",
+            SpeakerParty: State.Ask.ActivePartyId ?? "",
             SpeakerAttitude: id => runner.Asking.SpeakerAttitude(id),
             TopicAsked: (topic, id) => runner.Asking.HasAskedTopic(topic, id),
             TopicKnown: topic => runner.Asking.IsTopicKnown(topic),

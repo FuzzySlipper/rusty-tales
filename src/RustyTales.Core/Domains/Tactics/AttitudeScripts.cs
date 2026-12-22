@@ -16,7 +16,7 @@ internal static class AttitudeScripts
         "CharacterAttitude",
         "An attitude a character has of its own, whatever its party and faction say.",
         [
-            new("toward", ExprType.Text, "Whom it is toward: \"character:<id>\", \"party\" or \"faction:<id>\"."),
+            new("toward", ExprType.Text, "Whom it is toward: \"character:<id>\", \"party:<id>\", \"party\" (the player's) or \"faction:<id>\"."),
             new("attitude", ExprType.Text, "hostile, neutral or friendly."),
             new("reason", ExprType.Text, "Why, or null.", Nullable: true),
         ]);
@@ -90,12 +90,12 @@ internal static class AttitudeScripts
     {
         IReadOnlyList<Character> party = campaign.Campaign.Party;
         string? faction = FactionOf(campaign, about);
-        if (Attitudes.Personal(who, about.Id, party.Contains(about), faction) is Attitude own)
+        if (Attitudes.Personal(who, about, party.Contains(about), faction) is Attitude own)
         {
             return own;
         }
 
-        if (who == about || (party.Contains(who) && party.Contains(about)))
+        if (who == about || (who.Party is not null && who.Party == about.Party))
         {
             return Attitude.Friendly;
         }

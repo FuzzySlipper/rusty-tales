@@ -889,7 +889,7 @@ public sealed class GameTests
             Assert.Equal(2, session.Runner!.State.Party.Count);
             Run(session, engine, """{ "action": "play", "command": "choose 3" }""");
             Assert.Single(session.Runner.State.Party);
-            Assert.Single(session.Runner.State.Dismissed);
+            Assert.Null(session.Runner.State.Characters.AllCharacters.Find(guide.Id)!.Party);
             Run(session, engine, """{ "action": "save", "slot": "npc-absent" }""");
             session.Quit();
             Run(session, engine, """{ "action": "load", "slot": "npc-absent" }""");

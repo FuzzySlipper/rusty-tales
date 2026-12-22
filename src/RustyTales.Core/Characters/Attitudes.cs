@@ -20,8 +20,9 @@ public enum Attitude
 public sealed record PersonalAttitude(Attitude Attitude, string? Reason = null, bool UntilCalm = false);
 
 /// <summary>
-/// What a personal attitude can be toward: <c>character:&lt;id&gt;</c>, <c>party</c> (whoever is in the player's
-/// party) or <c>faction:&lt;id&gt;</c>, and which of a character's own applies to someone.
+/// What a personal attitude can be toward: <c>character:&lt;id&gt;</c>, <c>party:&lt;id&gt;</c> (whoever is in that
+/// party), <c>party</c> (whoever is in the player's) or <c>faction:&lt;id&gt;</c>, and which of a character's own
+/// applies to someone.
 /// </summary>
 public static class Attitudes
 {
@@ -35,9 +36,10 @@ public static class Attitudes
     internal const string None = "none";
 
     /// <summary>What <c>toward</c> may say, for descriptions and errors.</summary>
-    internal const string TowardForms = "\"character:<id>\", \"party\" (whoever is in the player's party) or \"faction:<id>\"";
+    internal const string TowardForms = "\"character:<id>\", \"party:<id>\" (whoever is in that party), \"party\" (whoever is in the player's party) or \"faction:<id>\"";
 
     private const string CharacterPrefix = "character:";
+    private const string PartyPrefix = "party:";
     private const string FactionPrefix = "faction:";
 
     /// <summary>The attitudes by name, from worst to best.</summary>
@@ -56,14 +58,18 @@ public static class Attitudes
     public static bool IsToward(string? toward) => toward is not null
         && (toward == Party
             || (toward.StartsWith(CharacterPrefix, StringComparison.Ordinal) && toward.Length > CharacterPrefix.Length)
+            || (toward.StartsWith(PartyPrefix, StringComparison.Ordinal) && toward.Length > PartyPrefix.Length)
             || (toward.StartsWith(FactionPrefix, StringComparison.Ordinal) && toward.Length > FactionPrefix.Length));
 
     /// <summary>
-    /// The attitude <paramref name="who"/> has of its own to someone: to the character with that ID, else to the player's
-    /// party when they are in it, else to their faction. Null when it has none.
+    /// The attitude <paramref name="who"/> has of its own to someone: to <paramref name="about"/> themselves, else to the
+    /// party they are in, else to the player's party when they are in it, else to their faction. Null when it has none.
     /// </summary>
-    public static Attitude? Personal(Character who, string? id, bool inParty, string? faction)
+    public static Attitude? Personal(Character who, Character? about, bool inParty, string? faction)
     {
+        string? id = about?.Id;
+        string? party = about?.Party?.Id;
+        PersonalAttitude? toTheirs = null;
         // Asked of every pair in view each time a creature looks around, so it builds no keys.
         PersonalAttitude? toParty = null;
         PersonalAttitude? toFaction = null;
@@ -76,7 +82,11 @@ public static class Attitudes
                 return own.Attitude;
             }
 
-            if (inParty && toward == Party)
+            if (Is(toward, PartyPrefix, party))
+            {
+                toTheirs = own;
+            }
+            else if (inParty && toward == Party)
             {
                 toParty = own;
             }
@@ -86,7 +96,7 @@ public static class Attitudes
             }
         }
 
-        return (toParty ?? toFaction)?.Attitude;
+        return (toTheirs ?? toParty ?? toFaction)?.Attitude;
 
         static bool Is(string toward, string prefix, string? id) => id is not null
             && toward.Length == prefix.Length + id.Length
@@ -132,7 +142,7 @@ public static class Attitudes
         string towardName = toward == Party ? "the party"
             : toward.StartsWith(CharacterPrefix, StringComparison.Ordinal)
                 ? nameOf(toward[CharacterPrefix.Length..]) ?? toward[CharacterPrefix.Length..]
-                : toward[FactionPrefix.Length..];
+                : toward[(toward.IndexOf(':', StringComparison.Ordinal) + 1)..];
         return new AttitudeSetFact(who.Id, who.Name, toward, towardName, attitude, reason);
     }
 

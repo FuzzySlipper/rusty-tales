@@ -224,16 +224,19 @@ public sealed class Upkeep(CampaignRunner runner)
             ExpireCharacterConditions(State.Party[index], index + 1, facts);
         }
 
-        foreach (Character character in State.Dismissed)
+        foreach (Character character in State.Characters.AllCharacters.All)
         {
-            ExpireCharacterConditions(character, null, facts);
+            if (!State.Party.Contains(character))
+            {
+                ExpireCharacterConditions(character, null, facts);
+            }
         }
     }
 
     internal ClockDeadline? NextDayDeadline()
     {
         long? earliest = null;
-        foreach (Character character in State.Party.Concat(State.Dismissed))
+        foreach (Character character in State.Characters.AllCharacters.All)
         {
             foreach (Conditions.ActiveCondition condition in character.ActiveConditions.Entries)
             {

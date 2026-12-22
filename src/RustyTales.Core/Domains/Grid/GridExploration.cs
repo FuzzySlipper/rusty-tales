@@ -240,10 +240,10 @@ public sealed class GridExploration(CampaignRunner runner)
                 return false;
             }
 
-            ActiveActor? contactActor = blockingActors.FirstOrDefault(a => a.OnContact && (a.Event is not null || (a.IsHostile && a.RoamingPartyId is not null)));
+            ActiveActor? contactActor = blockingActors.FirstOrDefault(a => a.OnContact && (a.Event is not null || a.IsHostile));
             if (contactActor is not null)
             {
-                runner.Actors.EngageRoamingActor(contactActor, dice, facts);
+                runner.Actors.Engage(contactActor, dice, facts);
                 return false;
             }
 

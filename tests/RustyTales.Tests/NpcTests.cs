@@ -47,16 +47,16 @@ public sealed class NpcTests
             runner = new(set.Rules, restored);
             runner.Execute("choose 2", new EngineRandom(engine.Random));
             Assert.Single(runner.State.Party);
-            Assert.Single(runner.State.Dismissed);
+            Assert.Null(runner.State.Characters.AllCharacters.Find(guide.Id)!.Party);
             restored = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "save", set, problems)!;
             Assert.Empty(problems);
             runner = new(set.Rules, restored);
-            guide = Assert.Single(restored.Dismissed);
+            guide = restored.Characters.AllCharacters.Find(guide.Id)!;
+            Assert.Null(guide.Party);
             Assert.Equal(new PerceptionState("brugh-entry", "truth"), guide.Perception);
             List<PlayFact> rejoined = runner.Execute("choose 1", new EngineRandom(engine.Random));
             Assert.DoesNotContain(rejoined, fact => fact is PerceptionFact);
             Assert.Same(guide, restored.Party[1]);
-            Assert.Empty(restored.Dismissed);
             Assert.Equal(new PerceptionState("brugh-entry", "truth"), restored.Party[1].Perception);
             Assert.Equal(0, guide.Balances["gold"]);
             Assert.Equal(1, guide.Tracks["hit_points"].Current);
@@ -84,7 +84,6 @@ public sealed class NpcTests
             runner.State.Party.RemoveAt(0);
             Assert.Contains(runner.Execute("choose 2", new EngineRandom(engine.Random)), fact => fact is RefusedFact);
             Assert.Single(runner.State.Party);
-            Assert.Empty(runner.State.Dismissed);
         });
     }
 
@@ -107,10 +106,13 @@ public sealed class NpcTests
         host.Call(engine => { runner.Begin(new EngineRandom(engine.Random)); runner.Execute("choose 1", new EngineRandom(engine.Random)); });
         JsonObject saved = JsonNode.Parse(SaveFile.ToJson(runner.State, set))!.AsObject();
         JsonNode savedParty = saved["sections"]!["party"]!["state"]!;
-        savedParty["dismissed"]!.AsArray().Add(savedParty["members"]![1]!.DeepClone());
+        JsonArray parties = savedParty["parties"]!.AsArray();
+        JsonNode twice = parties[0]!.DeepClone();
+        twice["id"] = "tale.others";
+        parties.Add(twice);
         List<ModuleDiagnostic> problems = [];
         Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(saved.ToJsonString()), "bad-save", set, problems));
-        Assert.Contains(problems, problem => problem.JsonPath == "$.sections.party.state.dismissed[0]" && problem.Message.Contains("more than one membership", StringComparison.Ordinal));
+        Assert.Contains(problems, problem => problem.JsonPath == "$.sections.party.state.parties[1].members[0]" && problem.Message.Contains("more than one party", StringComparison.Ordinal));
     }
 
     [Fact]

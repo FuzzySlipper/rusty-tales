@@ -1,5 +1,9 @@
 # Shops and roaming parties follow the calendar
 
+*Roaming parties have since become ordinary parties, and `roaming_parties`, `update_roaming`, `engage_roaming` and
+`roaming_parties()` below are gone: see [any-group-is-a-party.md](any-group-is-a-party.md). When their turns come is as
+described here.*
+
 Shops with `restock_days` and the campaign's `roaming_parties` now run as groups of the distant world. They act at set
 moments, whether time passes by steps, in one long wait or through a save and reload.
 

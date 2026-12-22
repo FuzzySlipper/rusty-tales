@@ -1,4 +1,6 @@
+using System.Text.Json;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Scripts;
 
 namespace RustyTales.Sdk;
 
@@ -21,7 +23,7 @@ namespace RustyTales.Sdk;
 /// set, schedule, say, ask for operations or roll. The generated
 /// <c>tales.d.ts</c> and <c>tales schema scripts</c> are built from it.
 /// </remarks>
-public abstract class HookPoint(string name, string description, IReadOnlyList<ScriptField> query, ExprType answer, bool answerMayBeNull, bool readOnly, bool nullPasses = false, bool falsePasses = false)
+public abstract class HookPoint(string name, string description, IReadOnlyList<ScriptField> query, ExprType answer, bool answerMayBeNull, bool readOnly, bool nullPasses = false, bool falsePasses = false, ScriptRecordType? answerObject = null)
 {
     public string Name { get; } = name;
 
@@ -32,6 +34,9 @@ public abstract class HookPoint(string name, string description, IReadOnlyList<S
 
     /// <summary>The answer's type, as a script gives it.</summary>
     public ExprType Answer { get; } = answer;
+
+    /// <summary>The object a script may answer instead of a plain <see cref="Answer"/>, to say more; null when the point takes only the plain answer.</summary>
+    public ScriptRecordType? AnswerObject { get; } = answerObject;
 
     /// <summary>Whether a script may answer null (a real answer: "none"), as well as a value.</summary>
     public bool AnswerMayBeNull { get; } = answerMayBeNull;
@@ -61,6 +66,9 @@ public abstract class HookPoint(string name, string description, IReadOnlyList<S
     /// <summary>The script's answer (null when it answered null) as the point's typed answer.</summary>
     internal abstract object AnswerFromScript(Value? answer);
 
+    /// <summary>The script's <see cref="AnswerObject"/> as the point's typed answer.</summary>
+    internal abstract object AnswerFromScript(JsonElement answer);
+
     /// <summary>A typed query as the fields a script sees.</summary>
     internal abstract IReadOnlyList<(string Name, ScriptArg Value)> QueryForScript(object query);
 }
@@ -68,6 +76,7 @@ public abstract class HookPoint(string name, string description, IReadOnlyList<S
 /// <summary>A hook point asked with <typeparamref name="TQuery"/>, answered with <typeparamref name="TAnswer"/> (null: no answer, ask the next one).</summary>
 /// <param name="queryForScript">The query's fields for a script, in the order <paramref name="query"/> declares them.</param>
 /// <param name="answerFromScript">A script's answer (null when it answered null) as a <typeparamref name="TAnswer"/>.</param>
+/// <param name="answerFromObject">A script's <paramref name="answerObject"/>, already checked against that shape, as a <typeparamref name="TAnswer"/>.</param>
 public sealed class HookPoint<TQuery, TAnswer>(
     string name,
     string description,
@@ -78,11 +87,15 @@ public sealed class HookPoint<TQuery, TAnswer>(
     bool answerMayBeNull = false,
     bool readOnly = false,
     bool nullPasses = false,
-    bool falsePasses = false)
-    : HookPoint(name, description, query, answer, answerMayBeNull, readOnly, nullPasses, falsePasses)
+    bool falsePasses = false,
+    ScriptRecordType? answerObject = null,
+    Func<JsonElement, TAnswer>? answerFromObject = null)
+    : HookPoint(name, description, query, answer, answerMayBeNull, readOnly, nullPasses, falsePasses, answerObject)
     where TAnswer : class
 {
     internal override object AnswerFromScript(Value? answer) => answerFromScript(answer);
+
+    internal override object AnswerFromScript(JsonElement answer) => answerFromObject!(answer);
 
     internal override IReadOnlyList<(string Name, ScriptArg Value)> QueryForScript(object query) => queryForScript((TQuery)query);
 

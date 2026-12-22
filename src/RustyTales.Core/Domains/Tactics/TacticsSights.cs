@@ -114,9 +114,13 @@ internal static class TacticsSights
 
         foreach (TacticalBody body in bodies?.Values.Where(body => body.IsPerson).ToList() ?? [])
         {
-            if (context.Campaign.Characters.AllCharacters.Find(body.Id) is Character who && setup.ResolvePlacement(body.Id, state, context.Campaign) is BodyPlacement placement)
+            Dictionary<string, Character> members = body.Members.Values
+                .Select(context.Campaign.Characters.AllCharacters.Find)
+                .OfType<Character>()
+                .ToDictionary(member => member.Id, StringComparer.Ordinal);
+            if (members.Count > 0 && setup.ResolvePlacement(body.Id, state, context.Campaign) is BodyPlacement placement)
             {
-                yield return new Seen(body.Id, body.X, body.Y, placement, new Dictionary<string, Character>(StringComparer.Ordinal) { [who.Id] = who });
+                yield return new Seen(body.Id, body.X, body.Y, placement, members);
             }
         }
     }

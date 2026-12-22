@@ -12,16 +12,18 @@ using RustyTales.Sdk;
 namespace RustyTales.Core.Domains;
 
 /// <summary>
-/// Someone standing on an area's map by themselves, or a roaming party there, with the running part of their schedule
-/// applied.
+/// Someone standing on an area's map by themselves with the running part of their schedule applied, or a party that
+/// travels together there.
 /// </summary>
-/// <param name="Id">The character's ID, or the roaming party's.</param>
-/// <param name="Character">The character, or null for a roaming party.</param>
+/// <param name="Id">The character's ID, or the party's.</param>
+/// <param name="Character">The character, or who leads the party now.</param>
 /// <param name="Sprite">The figure it is drawn with, or null when it has none.</param>
 /// <param name="HomeX">The cell it keeps to: its schedule's, else where it lives.</param>
+/// <param name="Passable">Whether others walk through its cell: it lies there, or stands aside.</param>
 public sealed record ActiveActor(
     string Id,
     string Name,
+    Characters.Character Character,
     int X,
     int Y,
     Definition? Sprite,
@@ -29,7 +31,6 @@ public sealed record ActiveActor(
     Definition? Event,
     int HomeX,
     int HomeY,
-    Characters.Character? Character = null,
     int? Radius = null,
     IReadOnlyList<(int X, int Y)>? Waypoints = null,
     int? ChaseRange = null,
@@ -37,28 +38,33 @@ public sealed record ActiveActor(
     bool OnContact = false,
     bool HasSchedule = false,
     int AwarenessRadius = 8,
-    string? RoamingPartyId = null,
     string? Faction = null,
     bool IsHostile = false,
     bool Passable = false,
+    bool Down = false,
     string BehaviorState = BehaviorCapability.DefaultState,
     int ActsEveryTurns = 1,
     int TurnsUntilAct = 1,
     IReadOnlyList<string>? Tags = null)
 {
-    /// <summary>The routine a character is following, or null for a roaming party.</summary>
-    internal Going? Going { get; init; }
+    /// <summary>What it is following on the map.</summary>
+    internal Going Going { get; init; } = null!;
+
+    /// <summary>The party this is, or null for someone alone.</summary>
+    public Characters.CharacterParty? Party => Going.Party;
 
     /// <summary>Whether a tactics body, standing or fallen, is drawn, listed and hit in its place on this map.</summary>
     public bool HasBody { get; init; }
 
-    /// <summary>What players may call it besides its name: the last part of its definition's ID, or a roaming party's ID.</summary>
-    public string ShortName => Character is null ? Id : Character.Template is Definition definition ? ShortNameOf(definition) : Character.Name;
+    /// <summary>What players may call it besides its name: the last part of its definition's ID.</summary>
+    public string ShortName => (Party is null ? Character.Template : Party.Definition) is Definition definition ? ShortNameOf(definition) : Name;
 
     internal static string ShortNameOf(Definition definition) => definition.Id[(definition.Id.LastIndexOf('.') + 1)..];
 
-    /// <summary>What it is called where a mover is named: <c>character:&lt;id&gt;</c> or <c>roaming:&lt;id&gt;</c>.</summary>
-    public string Mover => Character is null ? $"roaming:{Id}" : $"character:{Id}";
+    /// <summary>What it is called where a mover is named: <c>character:&lt;id&gt;</c> or <c>party:&lt;id&gt;</c>.</summary>
+    public string Mover => MoverOf(Going);
+
+    internal static string MoverOf(Going going) => going.Party is null ? $"character:{going.Id}" : $"party:{going.Id}";
 }
 
 /// <summary>
@@ -73,8 +79,8 @@ public sealed partial class AreaActors(CampaignRunner runner)
     private ActorPlaces Places => ActorsDomain.StateOf(State.Domains);
 
     /// <summary>
-    /// Everyone standing by themselves in <paramref name="area"/> (or the current area), in ID order, then the roaming
-    /// parties there. Party members left stranded wait to be found, and aren't among them.
+    /// Everyone standing by themselves in <paramref name="area"/> (or the current area), in ID order, then the parties
+    /// that travel together there. The player's own who were left stranded wait to be found, and aren't among them.
     /// </summary>
     public IReadOnlyList<ActiveActor> InArea(Definition? area = null)
     {
@@ -82,34 +88,25 @@ public sealed partial class AreaActors(CampaignRunner runner)
         List<ActiveActor> list = [];
         foreach (Going going in GoingAbout(here.QualifiedId))
         {
-            if (!State.Stranded.Contains(going.Character))
+            if (going.Character.Waits != Characters.Waiting.Rescue)
             {
                 list.Add(Describe(going));
             }
         }
 
-        list.AddRange(ActiveRoamingActorsInArea(here));
         return list;
     }
 
-    /// <summary>The point in the world <paramref name="actor"/> stands at in <paramref name="area"/>.</summary>
-    public (double X, double Y, double Z) PoseOf(Definition area, ActiveActor actor)
+    /// <summary>The point in the world <paramref name="actor"/> stands at.</summary>
+    public (double X, double Y, double Z) PoseOf(ActiveActor actor)
     {
-        if (actor.Going is Going going)
-        {
-            Whereabouts at = Whereabouts.Of(runner, going.At);
-            return (at.X, at.Y, at.Z);
-        }
-
-        (double x, double y) = (actor.X + 0.5, actor.Y + 0.5);
-        return (x, y, runner.World.Ground(new WorldPoint(area.QualifiedId, x, y)));
+        Whereabouts at = Whereabouts.Of(runner, actor.Going.At);
+        return (at.X, at.Y, at.Z);
     }
 
-    /// <summary>The character with this ID as it stands by itself now, wherever that is, or null.</summary>
+    /// <summary>The character or party with this ID as it goes about on its own now, wherever that is, or null.</summary>
     internal ActiveActor? Find(string id) =>
-        State.Characters.AllCharacters.Find(id) is Characters.Character character && !State.Stranded.Contains(character) && GoingOf(character) is Going going
-            ? Describe(going)
-            : null;
+        GoingOf(id) is Going going && going.Character.Waits != Characters.Waiting.Rescue ? Describe(going) : null;
 
     private ActiveActor Describe(Going going)
     {
@@ -120,8 +117,9 @@ public sealed partial class AreaActors(CampaignRunner runner)
         int? Whole(string name) => Has(name, out JsonElement value) ? value.GetInt32() : null;
         bool Holds(string name) => Has(name, out JsonElement value) && value.GetBoolean();
         return new ActiveActor(
-            character.Id,
-            character.Name,
+            going.Id,
+            going.Party?.Name ?? character.Name,
+            character,
             going.At.X,
             going.At.Y,
             SpriteOf(going, state),
@@ -129,34 +127,48 @@ public sealed partial class AreaActors(CampaignRunner runner)
             down ? null : TalkOf(going),
             (going.Anchor ?? going.At).X,
             (going.Anchor ?? going.At).Y,
-            character,
             Whole("radius"),
             Has("waypoints", out JsonElement waypoints) ? [.. waypoints.EnumerateArray().Select(point => (point[0].GetInt32(), point[1].GetInt32()))] : [],
             Whole("chase_range"),
             Holds("chase_sight"),
-            !down && Holds("on_contact"),
-            !down && going.Routine is { Slots.Count: > 0 },
+            !down && (OfParty("on_contact") is JsonElement contact ? contact.GetBoolean() : Holds("on_contact")),
+            !down && going.Party is null && going.Routine is { Slots.Count: > 0 },
             down ? 0 : Math.Max(0, Whole("awareness_radius") ?? Witnesses.DefaultAwareness),
             Faction: character.Faction,
-            Passable: down,
+            IsHostile: !down && IsHostileToPlayer(going),
+            Passable: down || (state.Passable ?? Holds("passable")),
+            Down: down,
             BehaviorState: state.State,
             ActsEveryTurns: state.ActsEveryTurns,
             TurnsUntilAct: state.TurnsUntilAct ?? state.ActsEveryTurns,
             Tags: [.. character.Tags.Order(StringComparer.Ordinal)])
         {
             Going = going,
-            HasBody = Tactics.TacticsDomain.Find(State.Domains)?.HasBody(going.At.Area.QualifiedId, character.Id) == true,
+            HasBody = Tactics.TacticsDomain.Find(State.Domains)?.HasBody(going.At.Area.QualifiedId, going.Id) == true,
         };
+
+        JsonElement? OfParty(string field) => going.Party?.Definition is Definition party && party.Json.TryGetProperty(field, out JsonElement value) ? value : null;
+    }
+
+    /// <summary>Whether anyone up in who goes about there is hostile to one of the player's characters. Only someone with a faction or attitudes of their own can be.</summary>
+    private bool IsHostileToPlayer(Going going)
+    {
+        CampaignContext context = new(runner, null, []);
+        return (going.Party?.Members ?? (IEnumerable<Characters.Character>)[going.Character])
+            .Where(who => who.Attitudes.Count > 0 || who.Faction is not null)
+            .Any(who => State.Party.Any(mine => Tactics.AttitudeScripts.Between(context, who, mine) == Characters.Attitude.Hostile)
+                && !(who.HasVitals && Combat.DefeatedRule.Holds(runner.Rules, who)));
     }
 
     /// <summary>What talking to it runs: the running part of its schedule's, else its own.</summary>
     private Definition? TalkOf(Going going) =>
-        (going.Slot is RoutineSlot slot && Services.Talks(going.Character) ? runner.Rules.TryReference(going.Routine!.Definition, $"{slot.Path}.talk") : null)
+        (going.Party?.Definition is Definition party ? runner.Rules.TryReference(party, "$.talk") : null)
+        ?? (going.Slot is RoutineSlot slot && Services.Talks(going.Character) ? runner.Rules.TryReference(going.Routine!.Definition, $"{slot.Path}.talk") : null)
         ?? Services.TalkOf(runner.Rules, going.Character);
 
-    /// <summary>The figure someone who stands by themselves is drawn with now, or null when nothing says.</summary>
+    /// <summary>The figure the character or party with this ID, which goes about on its own, is drawn with now, or null when nothing says.</summary>
     public Definition? SpriteOf(string character) =>
-        State.Characters.AllCharacters.Find(character) is Characters.Character who && GoingOf(who) is Going going ? SpriteOf(going, BehaviorCapability.Of(who)) : null;
+        GoingOf(character) is Going going ? SpriteOf(going, BehaviorCapability.Of(going.Character)) : null;
 
     /// <summary>The figure it is drawn with: one it was given, its state's, its schedule's, else its own look.</summary>
     private Definition? SpriteOf(Going going, CharacterBehavior state)
@@ -164,6 +176,11 @@ public sealed partial class AreaActors(CampaignRunner runner)
         if (state.Sprite is string given && runner.Rules.Find(DefinitionTypes.Asset, given, out _) is Definition asset)
         {
             return asset;
+        }
+
+        if (going.Party?.Definition is Definition party && runner.Rules.TryReference(party, "$.sprite") is Definition shown)
+        {
+            return shown;
         }
 
         if (going.Routine is Routine routine)
@@ -266,7 +283,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
         AreaMap map = runner.Grid.Map(area);
         CellOccupancy taken = new((State.X, State.Y), MaxPerCell(area), runner.Board.BlockingCells(area));
         static bool Stays(ActiveActor actor) =>
-            !actor.HasSchedule || actor.Going is not Going going || (BehaviorCapability.Of(going.Character) is CharacterBehavior { Held: true } state && state.Slot == going.Index);
+            !actor.HasSchedule || (BehaviorCapability.Of(actor.Character) is CharacterBehavior { Held: true } state && state.Slot == actor.Going.Index);
         foreach (ActiveActor actor in actors.Where(actor => Stays(actor) && !actor.Passable))
         {
             taken.Add(actor.X, actor.Y);
@@ -294,8 +311,8 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 }
             }
 
-            Step(actor.Going!, tx, ty);
-            CharacterBehavior state = BehaviorCapability.For(actor.Going!.Character);
+            Step(actor.Going, tx, ty);
+            CharacterBehavior state = BehaviorCapability.For(actor.Character);
             state.Station = (actor.HomeX, actor.HomeY);
             taken.Add(tx, ty);
             if (actor.Movement == "patrol")
@@ -329,21 +346,22 @@ public sealed partial class AreaActors(CampaignRunner runner)
     }
 
     /// <summary>
-    /// Where the character or roaming party with this ID is, for expressions: in <paramref name="areaFilter"/> when it
+    /// Where the character or party with this ID is, for expressions: in <paramref name="areaFilter"/> when it
     /// names an area (<c>""</c> is <paramref name="currentArea"/>), else anywhere. Null when it is not there.
     /// </summary>
     public (string AreaId, int X, int Y)? LocateForExpression(string id, string? areaFilter, Definition? currentArea = null)
     {
         (Definition Area, int X, int Y)? at = null;
-        if (State.Characters.AllCharacters.Find(id) is Characters.Character character)
+        Characters.CharacterParty? party = runner.Parties.Find(id);
+        if (party is { Together: true } && !runner.Parties.IsPlayers(party))
+        {
+            at = party.Position is Characters.CharacterPosition shared ? (shared.Area, shared.X, shared.Y) : null;
+        }
+        else if ((party?.Leader ?? State.Characters.AllCharacters.Find(id)) is Characters.Character character)
         {
             at = Whereabouts.Of(new CampaignContext(runner, null, []), character) is Whereabouts here && runner.Rules.Find(DefinitionTypes.Area, here.Area, out _) is Definition area
                 ? (area, here.CellX, here.CellY)
                 : null;
-        }
-        else if (Places.RoamingParties.TryGetValue(id, out RoamingPartyState? party) && party.IsOnMap && runner.Rules.Find(DefinitionTypes.Area, party.AreaId, out _) is Definition roamed)
-        {
-            at = (roamed, party.X, party.Y);
         }
 
         if (at is not (Definition found, int x, int y))
@@ -373,22 +391,10 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
     /// <summary>
     /// The IDs of those who see something <paramref name="by"/> does at <paramref name="place"/>, or the party for null
-    /// (see <see cref="Witnesses.Seeing"/>), and of roaming parties that do.
+    /// (see <see cref="Witnesses.Seeing"/>).
     /// </summary>
-    internal List<string> WitnessesOf(string? by, Definition area, WorldPoint place, int radius, bool requireLos = true)
-    {
-        List<string> ids = [.. Witnesses.Seeing(new CampaignContext(runner, null, []), by, area, place, radius, requireLos).Select(who => who.Id)];
-        foreach (ActiveActor roaming in ActiveRoamingActorsInArea(area))
-        {
-            WorldPoint from = GridWorld.Point(area, roaming.X, roaming.Y);
-            if (runner.World.Distance(from, place) <= Math.Min(radius, roaming.AwarenessRadius) && (!requireLos || from == place || runner.World.InSight(from, place)))
-            {
-                ids.Add(roaming.Id);
-            }
-        }
-
-        return ids;
-    }
+    internal List<string> WitnessesOf(string? by, Definition area, WorldPoint place, int radius, bool requireLos = true) =>
+        [.. Witnesses.Seeing(new CampaignContext(runner, null, []), by, area, place, radius, requireLos).Select(who => who.Id)];
 
     /// <summary>Where the party is in the current area.</summary>
     internal WorldPoint PartyPlace()
@@ -397,10 +403,11 @@ public sealed partial class AreaActors(CampaignRunner runner)
         return new WorldPoint(party.Area, party.X, party.Y, party.Z);
     }
 
-    /// <summary>Whether the character with this ID stands in <paramref name="area"/> by itself, aware, and can see the party.</summary>
+    /// <summary>Whether the character with this ID goes about in <paramref name="area"/>, by itself or with its party, is aware, and can see the party.</summary>
     public bool IsInSightOfParty(Definition area, string id)
     {
-        ActiveActor? actor = InArea(area).FirstOrDefault(a => a.Id == id);
+        string going = State.Characters.AllCharacters.Find(id)?.Party is { Together: true } party ? party.Id : id;
+        ActiveActor? actor = InArea(area).FirstOrDefault(a => a.Id == going);
         if (actor is null || actor.AwarenessRadius <= 0)
         {
             return false;
@@ -479,8 +486,8 @@ public sealed partial class AreaActors(CampaignRunner runner)
     }
 
     /// <summary>
-    /// What a character (by ID, or as an owner is written, <c>character:&lt;id&gt;</c>), a <c>faction:&lt;id&gt;</c> or a
-    /// roaming party remembers under <paramref name="key"/>, or null.
+    /// What a character (by ID, or as an owner is written, <c>character:&lt;id&gt;</c>) or a <c>faction:&lt;id&gt;</c>
+    /// remembers under <paramref name="key"/>, or null.
     /// </summary>
     internal Kernel.Expressions.Value? Memory(string who, string key) =>
         MemoryOf(who, write: false) is IDictionary<string, Kernel.Expressions.Value> memory && memory.TryGetValue(key, out Kernel.Expressions.Value value) ? value : null;
@@ -493,7 +500,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             return (write ? BehaviorCapability.For(character) : BehaviorCapability.Of(character)).Memory;
         }
 
-        return who.StartsWith("faction:", StringComparison.Ordinal) || Places.RoamingParties.ContainsKey(who) ? Places.MemoryOf(who) : null;
+        return who.StartsWith("faction:", StringComparison.Ordinal) ? Places.MemoryOf(who) : null;
     }
 
     private void IncrementMemory(string who, string key)
@@ -551,7 +558,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
     {
         (int px, int py) = area == State.Area ? (State.X, State.Y) : (-1, -1);
         CellOccupancy occupied = new((px, py), MaxPerCell(area), runner.Board.BlockingCells(area));
-        foreach (ActiveActor actor in actors.Where(actor => actor.Character is null || !actor.Passable))
+        foreach (ActiveActor actor in actors.Where(actor => !actor.Passable))
         {
             occupied.Add(actor.X, actor.Y);
         }
@@ -579,23 +586,22 @@ public sealed partial class AreaActors(CampaignRunner runner)
         CellOccupancy occupied = BuildOccupancy(startArea, actors);
         bool heard = runner.Rules.Domains.HasEventListeners(RpgHooks.CharacterTurn, runner.Rules.Scripts);
         bool followed = runner.Rules.Domains.HasEventListeners(MovementHooks.Committed, runner.Rules.Scripts);
-        foreach (Characters.Character character in actors.Select(actor => actor.Character).OfType<Characters.Character>())
+        foreach (string id in actors.Select(actor => actor.Id))
         {
             // Whoever acted before may have sent this one away or moved it.
-            if (GoingOf(character) is not Going going || going.At.Area != startArea || State.Stranded.Contains(character))
+            if (Find(id) is not ActiveActor actor || actor.Going.At.Area != startArea)
             {
                 continue;
             }
 
-            ActiveActor actor = Describe(going);
-            if (actor.Passable)
+            if (actor.Down)
             {
                 continue;
             }
 
             if (actor.ActsEveryTurns > 1)
             {
-                CharacterBehavior waiting = BehaviorCapability.For(character);
+                CharacterBehavior waiting = BehaviorCapability.For(actor.Character);
                 if (actor.TurnsUntilAct > 1)
                 {
                     waiting.TurnsUntilAct = actor.TurnsUntilAct - 1;
@@ -615,12 +621,12 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 }
 
                 occupied = BuildOccupancy(startArea, InArea(startArea));
-                if (GoingOf(character) is not Going after || after.At.Area != startArea || (after.At.X, after.At.Y) != (actor.X, actor.Y))
+                if (Find(id) is not ActiveActor after || after.Going.At.Area != startArea || (after.X, after.Y) != (actor.X, actor.Y))
                 {
                     continue;
                 }
 
-                actor = Describe(after);
+                actor = after;
             }
 
             if (NextStep(actor, map, tilemap, grid, occupied, dice) is not (int targetX, int targetY) || (targetX, targetY) == (actor.X, actor.Y) || occupied.IsBlocked(targetX, targetY))
@@ -628,10 +634,10 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 continue;
             }
 
-            Step(actor.Going!, targetX, targetY);
+            Step(actor.Going, targetX, targetY);
             if (actor.HasSchedule && (targetX, targetY) == (actor.HomeX, actor.HomeY))
             {
-                BehaviorCapability.For(character).Station = (actor.HomeX, actor.HomeY);
+                BehaviorCapability.For(actor.Character).Station = (actor.HomeX, actor.HomeY);
             }
 
             int told = facts.Count;
@@ -675,22 +681,15 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
         if (beside)
         {
-            if (Find(only!) is not { OnContact: true, Event: not null } close)
-            {
-                return false;
-            }
-
-            EngageRoamingActor(close, dice, facts);
-            return true;
+            return Find(only!) is { OnContact: true, Event: not null } close && Engage(close, dice, facts);
         }
 
         AreaGrid grid = new(runner, State.Area);
         foreach ((ActiveActor nearby, Facing dir) in Adjacent().Where(entry => only is null || entry.Actor.Id == only))
         {
-            if (nearby.OnContact && (nearby.Event is not null || (nearby.IsHostile && nearby.RoamingPartyId is not null)) && grid.CanCross(nearby.X, nearby.Y, Facings.Turn(dir, 2)))
+            if (nearby.OnContact && (nearby.Event is not null || nearby.IsHostile) && grid.CanCross(nearby.X, nearby.Y, Facings.Turn(dir, 2)))
             {
-                EngageRoamingActor(nearby, dice, facts);
-                return true;
+                return Engage(nearby, dice, facts);
             }
         }
 
@@ -702,7 +701,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
     {
         if (actor.HasSchedule && (actor.X, actor.Y) == (actor.HomeX, actor.HomeY))
         {
-            BehaviorCapability.For(actor.Character!).Station = (actor.HomeX, actor.HomeY);
+            BehaviorCapability.For(actor.Character).Station = (actor.HomeX, actor.HomeY);
         }
     }
 
@@ -729,16 +728,16 @@ public sealed partial class AreaActors(CampaignRunner runner)
         return occupied;
     }
 
-    /// <summary>The cell <paramref name="who"/>, in a tactics body on a grid, steps to next as their day has it, or null to stay.</summary>
-    internal (int X, int Y)? NextStep(Characters.Character who, CellOccupancy occupied, DiceRoller dice)
+    /// <summary>The cell the character or party with this ID, in a tactics body on a grid, steps to next as their day has it, or null to stay.</summary>
+    internal (int X, int Y)? NextStep(string who, CellOccupancy occupied, DiceRoller dice)
     {
-        if (Find(who.Id) is not ActiveActor actor)
+        if (Find(who) is not ActiveActor actor)
         {
             return null;
         }
 
         Settle(actor);
-        Definition area = actor.Going!.At.Area;
+        Definition area = actor.Going.At.Area;
         runner.Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap);
         (int X, int Y)? next = NextStep(actor, runner.Grid.Map(area), tilemap, new AreaGrid(runner, area), occupied, dice);
         return next == (actor.X, actor.Y) ? null : next;
@@ -747,13 +746,15 @@ public sealed partial class AreaActors(CampaignRunner runner)
     /// <summary>What someone in a continuous area is about: wandering within <paramref name="Radius"/> of their place, or walking to a cell or after the party.</summary>
     internal readonly record struct Errand(bool Wanders, int? Radius, (int X, int Y)? Goal, bool AfterParty);
 
-    /// <summary>What <paramref name="who"/> does next in a continuous area as their day has it. <paramref name="at"/> says whether they have reached a cell.</summary>
-    internal Errand ErrandOf(Characters.Character who, Func<(int X, int Y), bool> at)
+    /// <summary>What the character or party with this ID does next in a continuous area as their day has it. <paramref name="at"/> says whether they have reached a cell.</summary>
+    internal Errand ErrandOf(string id, Func<(int X, int Y), bool> at)
     {
-        if (Find(who.Id) is not ActiveActor actor)
+        if (Find(id) is not ActiveActor actor)
         {
             return default;
         }
+
+        Characters.Character who = actor.Character;
 
         (int X, int Y) home = (actor.HomeX, actor.HomeY);
         bool settled = !actor.HasSchedule || BehaviorCapability.Of(who).Station == home;
@@ -788,13 +789,13 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
     private WorldPoint PlaceOf(ActiveActor actor)
     {
-        (double x, double y, double z) = PoseOf(State.Area, actor);
+        (double x, double y, double z) = PoseOf(actor);
         return new WorldPoint(State.Area.QualifiedId, x, y, z);
     }
 
     private (int X, int Y)? StepWandering(ActiveActor actor, AreaMap map, ResolvedTilemap? tilemap, AreaGrid grid, CellOccupancy occupied, DiceRoller dice)
     {
-        if (actor.HasSchedule && BehaviorCapability.For(actor.Character!) is CharacterBehavior state && state.Station != (actor.HomeX, actor.HomeY))
+        if (actor.HasSchedule && BehaviorCapability.For(actor.Character) is CharacterBehavior state && state.Station != (actor.HomeX, actor.HomeY))
         {
             // It walks to where this part of its schedule is spent before it wanders there.
             state.Station = null;
@@ -852,7 +853,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             return null;
         }
 
-        CharacterBehavior state = BehaviorCapability.For(actor.Character!);
+        CharacterBehavior state = BehaviorCapability.For(actor.Character);
         int wpIndex = state.Waypoint % waypoints.Count;
         if ((actor.X, actor.Y) == waypoints[wpIndex])
         {
@@ -1099,13 +1100,10 @@ public sealed partial class AreaActors(CampaignRunner runner)
     private void BeginTalk(ActiveActor actor, Facing direction, DiceRoller dice, List<PlayFact> facts)
     {
         State.Facing = direction;
-        if (actor.Event is null && !(actor.IsHostile && actor.RoamingPartyId is not null))
+        if (!Engage(actor, dice, facts))
         {
             facts.Add(new RefusedFact($"{actor.Name} has nothing to say."));
-            return;
         }
-
-        EngageRoamingActor(actor, dice, facts);
     }
 
     /// <summary>
@@ -1117,8 +1115,9 @@ public sealed partial class AreaActors(CampaignRunner runner)
         List<(ActiveActor Actor, Service Service)> offered =
         [
             .. InArea()
-                .Where(actor => !actor.Passable && Math.Max(Math.Abs(actor.X - State.X), Math.Abs(actor.Y - State.Y)) <= 2)
-                .SelectMany(actor => (State.Characters.AllCharacters.Find(actor.Id) is Characters.Character who ? Services.OffersOf(runner.Rules, who) : [])
+                .Where(actor => !actor.Down && Math.Max(Math.Abs(actor.X - State.X), Math.Abs(actor.Y - State.Y)) <= 2)
+                .SelectMany(EachOf)
+                .SelectMany(actor => Services.OffersOf(runner.Rules, actor.Character)
                     .Where(service => service.On)
                     .Select(service => (actor, service))),
         ];
@@ -1134,16 +1133,20 @@ public sealed partial class AreaActors(CampaignRunner runner)
         {
             (ActiveActor actor, Service service) = fitting[0];
             State.Facing = actor.X == State.X && actor.Y == State.Y ? State.Facing : AreaObjects.DirectionFromTo(State.X, State.Y, actor.X, actor.Y);
-            EngageRoamingActor(actor with { Event = service.Event }, dice, facts);
+            Engage(actor with { Event = service.Event }, dice, facts);
             return;
         }
 
         string list = string.Join("; ", (fitting.Count > 0 ? fitting : offered)
-            .GroupBy(entry => entry.Actor.Id)
+            .GroupBy(entry => entry.Actor.Character)
             .Select(group => $"{group.First().Actor.Name} offers {string.Join(", ", group.Select(entry => entry.Service.Name))}"));
         facts.Add(words.Length == 0
             ? new TextFact($"{list}. Use one with `service <name> <service>`.")
             : new RefusedFact(fitting.Count == 0 ? $"nobody nearby offers '{words}': {list}." : $"which one? {list}. Use `service <name> <service>`."));
+
+        // Each member of a party offers their own.
+        IEnumerable<ActiveActor> EachOf(ActiveActor actor) => actor.Party is null ? [actor]
+            : actor.Party.Members.Where(member => !(member.HasVitals && Combat.DefeatedRule.Holds(runner.Rules, member))).Select(member => actor with { Character = member, Name = member.Name });
 
         static bool Fits(string words, ActiveActor actor, Service service)
         {
@@ -1196,7 +1199,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
         State.Characters.AllCharacters.Find(id) is Characters.Character character ? BehaviorCapability.Of(character).State : "";
 
     /// <summary>
-    /// Moves a character standing by itself to a cell of the area it is in, or some steps in a direction. When
+    /// Moves a character standing by itself, or a party that travels together, to a cell of the area it is in, or some steps in a direction. When
     /// <paramref name="checkCollision"/> is true, walls, tiles, the party, other people and blocking objects stop it.
     /// Returns what stopped it, or null.
     /// </summary>
@@ -1213,10 +1216,10 @@ public sealed partial class AreaActors(CampaignRunner runner)
         {
             return State.Characters.AllCharacters.Find(id) is Characters.Character character
                 ? $"{character.Name} isn't standing on a map alone; whoever is in a party or a tactics body moves with it."
-                : $"no character has the ID '{id}'.";
+                : $"no character or party on a map has the ID '{id}'.";
         }
 
-        Definition area = actor.Going!.At.Area;
+        Definition area = actor.Going.At.Area;
         int startX = actor.X;
         int startY = actor.Y;
         AreaMap map = runner.Grid.Map(area);
@@ -1488,8 +1491,8 @@ public sealed partial class AreaActors(CampaignRunner runner)
         return null;
     }
 
-    /// <summary>Changes what a character is doing, the figure it is drawn with, or how often it acts. Returns what is wrong, or null.</summary>
-    internal string? SetBehavior(string id, string? doing, string? sprite, int? actsEveryTurns, List<PlayFact> facts)
+    /// <summary>Changes what a character is doing, the figure it is drawn with, whether others walk through it, or how often it acts. Returns what is wrong, or null.</summary>
+    internal string? SetBehavior(string id, string? doing, string? sprite, bool? passable, int? actsEveryTurns, List<PlayFact> facts)
     {
         if (State.Characters.AllCharacters.Find(id) is not Characters.Character character)
         {
@@ -1520,6 +1523,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
         CharacterBehavior state = BehaviorCapability.For(character);
         state.State = doing ?? state.State;
         state.Sprite = sprite is null ? state.Sprite : drawn;
+        state.Passable = passable ?? state.Passable;
         if (actsEveryTurns is int cadence)
         {
             (state.ActsEveryTurns, state.TurnsUntilAct) = (cadence, cadence);

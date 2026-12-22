@@ -16,10 +16,10 @@ internal sealed partial class TacticalWorld
 {
     /// <summary>
     /// What beating <paramref name="body"/> gives, for each member not already paid for since it last stood: its xp,
-    /// and its loot table. Where a body can be searched the loot joins what the character carries; else the party
+    /// to the party of <paramref name="by"/> who felled it, and its loot table. Where a body can be searched the loot joins what the character carries; else the party
     /// gets it at once, or it falls to the ground, with what was in the character's pack and purse.
     /// </summary>
-    private void PayFor(TacticalBody body, BodyPlacement placement, bool searchable)
+    private void PayFor(TacticalBody body, BodyPlacement placement, Actor? by, bool searchable)
     {
         List<Character> felled = placement.Members
             .Select(member => MemberOf(body, member))
@@ -27,10 +27,15 @@ internal sealed partial class TacticalWorld
             .Where(member => !member.Durable.SpoilsPaid && !Campaign.Party.Contains(member))
             .ToList();
         felled.ForEach(member => member.Durable.SpoilsPaid = true);
+        if (!searchable)
+        {
+            felled.ForEach(_context.Runner.Parties.YieldStash);
+        }
+
         bool pickups = IsContinuous && placement.DropPickups && WorldInteractionDomain.Find(Campaign.Domains) is not null;
         if (IsPartyArea)
         {
-            _context.Runner.PayTacticalXp(felled, _context.Dice, _context.FactSink);
+            _context.Runner.PayTacticalXp(felled, by?.Member, _context.Dice, _context.FactSink);
             if (!searchable && !pickups)
             {
                 _context.Runner.PayTacticalLoot(felled, _context.Dice, _context.FactSink);
@@ -95,6 +100,7 @@ internal sealed partial class TacticalWorld
                 continue;
             }
 
+            members.ForEach(_context.Runner.Parties.YieldStash);
             if (Setup.DropUnlooted)
             {
                 DropGear(fallen.Body, members);
@@ -182,7 +188,7 @@ internal sealed partial class TacticalWorld
             }
         }
 
-        List<(FallenBody Body, Character Who)> laden = here.Where(lying => FallenBody.Carries(lying.Who)).ToList();
+        List<(FallenBody Body, Character Who)> laden = here.Where(lying => _context.Runner.Parties.HasBelongings(lying.Who)).ToList();
         if (laden.Count == 0)
         {
             return wanted is null ? "the bodies here have nothing left on them." : $"{here[0].Body.NameOf(here[0].Who)} has nothing left on them.";

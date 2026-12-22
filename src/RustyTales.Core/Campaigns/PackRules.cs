@@ -170,13 +170,15 @@ public sealed record PackRules(
 
     public static PackRules Of(Definition campaign)
     {
+        // One character alone has nobody to share a pack with.
+        bool canShare = !Domains.PartyDomain.PlaysAlone(campaign);
         if (!campaign.Json.TryGetProperty("inventory", out JsonElement inventory))
         {
-            return new PackRules(true, DefaultSpaces, DefaultColumns);
+            return new PackRules(canShare, DefaultSpaces, DefaultColumns);
         }
 
         return new PackRules(
-            !inventory.TryGetProperty("shared", out JsonElement shared) || shared.GetBoolean(),
+            canShare && (!inventory.TryGetProperty("shared", out JsonElement shared) || shared.GetBoolean()),
             inventory.TryGetProperty("spaces", out JsonElement spaces) ? spaces.GetInt32() : DefaultSpaces,
             inventory.TryGetProperty("columns", out JsonElement columns) ? columns.GetInt32() : DefaultColumns,
             inventory.TryGetProperty("max_weight", out _),
@@ -245,7 +247,10 @@ public sealed record PackRules(
     }
 
     /// <summary>The pack <paramref name="character"/> carries from: the party's when packs are shared, else their own.</summary>
-    public Pack PackOf(CampaignState state, Character character) => Shared ? state.Inventory : character.Pack;
+    public Pack PackOf(CampaignState state, Character character) => SharesIn(state, character) ? state.Inventory : character.Pack;
+
+    /// <summary>Whether <paramref name="character"/> carries from the pack the player's party shares.</summary>
+    public bool SharesIn(CampaignState state, Character character) => Shared && state.Party.Contains(character);
 
     /// <summary>
     /// Where a found or bought item goes: the shared pack, or the first member
@@ -393,7 +398,8 @@ public sealed record PackRules(
     /// </summary>
     public static string? Take(CampaignState state, Definition item, int count, Character? first = null)
     {
-        List<Pack> packs = [state.Inventory, .. state.Party.Where(member => member != first).Select(member => member.Pack)];
+        bool outsider = first is not null && !state.Party.Contains(first);
+        List<Pack> packs = outsider ? [] : [state.Inventory, .. state.Party.Where(member => member != first).Select(member => member.Pack)];
         if (first is not null)
         {
             packs.Insert(0, first.Pack);
@@ -402,7 +408,7 @@ public sealed record PackRules(
         int available = packs.Sum(pack => pack.Copies.Count(copy => copy.Item == item));
         if (available < count)
         {
-            return $"The party lacks {count}x {item.Name} (has {available}).";
+            return $"{(outsider ? first!.Name : "The party")} lacks {count}x {item.Name} (has {available}).";
         }
 
         int remaining = count;

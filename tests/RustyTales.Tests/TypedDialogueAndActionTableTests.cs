@@ -176,19 +176,14 @@ public sealed class TypedDialogueAndActionTableTests
                 "start": { "area": "square", "entry": "start" },
                 "inventory": { "shared": false, "spaces": 12 },
                 "party": { "min": 1, "max": 4 },
-                "starting_party": ["aria", "bran"],
-                "roaming_parties": [
-                  {
-                    "id": "vex_broker",
-                    "name": "Vex",
-                    "sprite": "td-art:npc_fig",
-                    "faction": "brokers",
-                    "attitude": 1,
-                    "hostile": false,
-                    "event": "broker_scene",
-                    "route": [ { "area": "square", "at": [1, 0], "wait": 99 } ]
-                  }
-                ]
+                "starting_party": ["aria", "bran"]
+              },
+              {
+                "type": "character", "id": "vex", "name": "Vex",
+                "look": { "sprite": "td-art:npc_fig" },
+                "position": { "area": "square", "at": [1, 0] },
+                "faction": { "id": "brokers" },
+                "services": { "talk": "broker_scene" }
               }
             ]
             """);
@@ -343,7 +338,7 @@ public sealed class TypedDialogueAndActionTableTests
         CampaignRunner reloaded = new(rules, loadedState);
 
         string diagAfterLoad = string.Join(" ", reloaded.Execute("view td-camp:dlg", DeterministicRandom.Shared).Select(f => f.Describe()));
-        Assert.Contains("open:true|spk:vex_broker|fac:brokers|att:2|turn:5|it:relic|known:true", diagAfterLoad, StringComparison.Ordinal);
+        Assert.Contains("open:true|spk:td-camp.vex|fac:brokers|att:1|turn:5|it:relic|known:true", diagAfterLoad, StringComparison.Ordinal);
 
         // Pronoun input ("about it") on reloaded runner resolves via saved session.data.pronoun_it!
         List<PlayFact> turn2 = reloaded.Execute("about it", DeterministicRandom.Shared);
@@ -414,7 +409,7 @@ public sealed class TypedDialogueAndActionTableTests
         Assert.Null(loadedPayState.PendingAsk);
         string afterBye = string.Join(" ", payRunner.Execute("view td-camp:dlg", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Contains("dlg=null", afterBye, StringComparison.Ordinal);
-        Assert.True(loadedPayState.Ask.Speakers["vex_broker"].Data["asked_relic"].Boolean);
+        Assert.True(loadedPayState.Ask.Speakers["td-camp.vex"].Data["asked_relic"].Boolean);
 
         // 2. Verify full deterministic `tales play` CLI transcript end-to-end!
         string scriptPath = Path.Combine(scratch.Root, "play.txt");

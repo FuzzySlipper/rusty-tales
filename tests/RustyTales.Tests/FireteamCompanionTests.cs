@@ -42,6 +42,14 @@ public sealed class FireteamCompanionTests
                 Assert.True(bodies!.ContainsKey(Companion(runner, 1)));
                 Assert.True(bodies.ContainsKey(Companion(runner, 2)));
 
+                // The party's place is where its leader stands, whoever else has a body of their own (#12111).
+                List<PlayFact> RunNamed(string id) => runner.RunEvent(runner.Rules.Find(DefinitionTypes.Event, id, out _)!, DeterministicRandom.Shared);
+                FaultFact seen = Assert.Single(RunNamed("ft-camp:racket").OfType<FaultFact>());
+                Assert.Equal((6, 6), (seen.X, seen.Y));
+                RunNamed("ft-camp:call_cook");
+                CharacterPosition cook = runner.State.Characters.AllCharacters.Find("ft-camp.cook")!.Position!;
+                Assert.Equal(("hangar", 6, 6), (cook.Area.Id, cook.X, cook.Y));
+
                 // Advance leader east (yaw 90) so formation heading settles along +X and squad trails behind.
                 runner.Execute("move forward 1200ms", DeterministicRandom.Shared);
                 runner.Execute("wait 1000ms", DeterministicRandom.Shared);
@@ -508,6 +516,9 @@ public sealed class FireteamCompanionTests
                 },
                 "belongings": { "balances": { "credits": 0 }, "equipment": ["ft-rules:plasma"] }
               },
+              { "type": "character", "id": "cook", "name": "Cook", "position": { "area": "hangar", "pos": [20.0, 3.0, 0.0] } },
+              { "type": "event", "id": "racket", "kind": "observe", "fault": "custom" },
+              { "type": "event", "id": "call_cook", "kind": "set_position", "character": "ft-camp.cook", "position": {} },
               {
                 "type": "area",
                 "id": "hangar",

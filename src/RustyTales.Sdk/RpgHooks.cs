@@ -1,4 +1,6 @@
+using System.Text.Json;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Scripts;
 
 namespace RustyTales.Sdk;
 
@@ -22,10 +24,10 @@ public static class RpgHooks
         ],
         raised => [("event", ScriptArg.Of(raised.Event)), ("kind", ScriptArg.Of(raised.Kind)), ("x", ScriptArg.Of(raised.X)), ("y", ScriptArg.Of(raised.Y))]);
 
-    /// <summary>Asked before the campaign's wipe policy runs when the whole party falls; returning "area/entry" restores and respawns the party there instead.</summary>
+    /// <summary>Asked before the campaign's wipe policy runs when the whole party falls; answering "area/entry" restores the party there instead, and an object also says what that costs.</summary>
     public static HookPoint<PartyDefeatQuery, PartyDefeatAnswer> PartyDefeat { get; } = new(
         "party.defeat",
-        "Asked when the whole party is defeated, before the campaign's wipe policy or game-over runs. Return \"<area>/<entry>\" (for example \"module:hub/bay\") to restore the party's tracks and respawn it there instead, or null/undefined to follow the campaign's normal wipe policy.",
+        "Asked when the whole party is defeated, before the campaign's wipe policy or game-over runs. Return \"<area>/<entry>\" (for example \"module:hub/bay\") to bring everyone back there with full tracks and no conditions, or null/undefined to follow the campaign's normal wipe policy. Return an object to say what defeat costs: to is the area and entry; tracks how much each track recovers, by track ID (one not listed keeps what it has, {} recovers nothing, left out fills every track); conditions the IDs of those that end ([] ends none, left out ends every one they fell with); pass_ms the game time that goes by before they arrive, during which they are on no map and what they still have ages, ends and hurts as usual. Operations the handler asks for happen first, so all of it is settled when area.entered is raised. If nobody could stand afterwards, the defeat stands.",
         [
             new("area", ExprType.Text, "The area the party fell in (module:id).", "area"),
             new("now_ms", ExprType.Number, "The game time, in milliseconds."),
@@ -34,7 +36,15 @@ public static class RpgHooks
         ExprType.Text,
         answer => new PartyDefeatAnswer(answer?.Text),
         answerMayBeNull: true,
-        nullPasses: true);
+        nullPasses: true,
+        answerObject: new ScriptRecordType(
+        [
+            new("to", ScriptPrimitiveType.String),
+            new("tracks", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+            new("conditions", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+            new("pass_ms", new ScriptPrimitiveType(ScriptPrimitive.Number, Nullable: true)),
+        ]),
+        answerFromObject: PartyDefeatAnswer.Read);
 
     /// <summary>Raised when the whole party is defeated, in any kind of fight.</summary>
     public static EventPoint<PartyDefeatedRaised> PartyDefeated { get; } = new(
@@ -232,10 +242,10 @@ public static class RpgHooks
         "Asked when a shop opens (or refreshes via set_shop_session). Return a JSON array of stock rows ([{ item, count?, remaining?, price?, currency?, charges?, identified?, cursed?, owner?, display_name?, state?, offer? }]) or a JSON object ({ stock?, cash?, markup?, sell_rate?, greeting?, data? }) to populate the transient per-interaction shop session, or null/undefined to use the shop's authored items list.",
         [
             new("shop", ExprType.Text, "The shop event (module:id).", "event"),
-            new("speaker_id", ExprType.Text, "Active speaker ID (actor or roaming party), or \"\"."),
+            new("speaker_id", ExprType.Text, "ID of the character who speaks, or \"\"."),
             new("speaker_name", ExprType.Text, "Active speaker display name, or \"\"."),
             new("speaker_faction", ExprType.Text, "Active speaker faction, or \"\"."),
-            new("roaming_party_id", ExprType.Text, "Active roaming party ID, or \"\"."),
+            new("speaker_party", ExprType.Text, "ID of the party the speaker is in, or \"\"."),
             new("attitude", ExprType.Number, "Active speaker's dialogue attitude (0 when none)."),
             new("area", ExprType.Text, "Current area (module:id).", "area"),
             new("x", ExprType.Number, "Current party grid X coordinate."),
@@ -257,7 +267,7 @@ public static class RpgHooks
             ("speaker_id", ScriptArg.Of(query.SpeakerId)),
             ("speaker_name", ScriptArg.Of(query.SpeakerName)),
             ("speaker_faction", ScriptArg.Of(query.SpeakerFaction)),
-            ("roaming_party_id", ScriptArg.Of(query.RoamingPartyId)),
+            ("speaker_party", ScriptArg.Of(query.SpeakerPartyId)),
             ("attitude", ScriptArg.Of(query.Attitude)),
             ("area", ScriptArg.Of(query.Area)),
             ("x", ScriptArg.Of(query.X)),
@@ -300,7 +310,7 @@ public static class RpgHooks
             new("remaining", ExprType.Number, "Remaining stock count, or -1 when unlimited or not applicable."),
             new("speaker_id", ExprType.Text, "Active speaker ID, or \"\"."),
             new("speaker_faction", ExprType.Text, "Active speaker faction, or \"\"."),
-            new("roaming_party_id", ExprType.Text, "Active roaming party ID, or \"\"."),
+            new("speaker_party", ExprType.Text, "ID of the party the speaker is in, or \"\"."),
             new("attitude", ExprType.Number, "Active speaker's dialogue attitude (0 when none)."),
             new("merchant_cash", ExprType.Number, "Current transient merchant cash or authored buying balance, or -1 when unlimited."),
             new("markup", ExprType.Number, "Current transient merchant buy markup multiplier (default 1)."),
@@ -327,7 +337,7 @@ public static class RpgHooks
             ("remaining", ScriptArg.Of(query.Remaining)),
             ("speaker_id", ScriptArg.Of(query.SpeakerId)),
             ("speaker_faction", ScriptArg.Of(query.SpeakerFaction)),
-            ("roaming_party_id", ScriptArg.Of(query.RoamingPartyId)),
+            ("speaker_party", ScriptArg.Of(query.SpeakerPartyId)),
             ("attitude", ScriptArg.Of(query.Attitude)),
             ("merchant_cash", ScriptArg.Of(query.MerchantCash)),
             ("markup", ScriptArg.Of(query.Markup)),
@@ -868,7 +878,7 @@ public static class RpgHooks
             new("party_y", ExprType.Number, "Current party cell Y coordinate."),
             new("distance", ExprType.Number, "Manhattan distance from the party cell to the clicked cell."),
             new("object_id", ExprType.Text, "ID of the board object occupying the clicked cell, or empty string."),
-            new("actor_id", ExprType.Text, "ID of whoever stands by themselves in the clicked cell (a character, or a roaming party), or empty string."),
+            new("actor_id", ExprType.Text, "ID of whoever stands by themselves in the clicked cell (a character, or a party that travels together), or empty string."),
             new("passable", ExprType.Boolean, "True when the clicked cell is orthogonally adjacent and passable for stepping."),
         ],
         query =>
@@ -914,7 +924,7 @@ public static class RpgHooks
         "dialogue.topic_asked",
         "Raised after a player asks a matched keyword topic during a scene or ask conversation (including topic-table entries), after attitude_delta and once-tracking are recorded and before any topic next event runs.",
         [
-            new("speaker", ExprType.Text, "Resolved speaker ID (for example a roaming party ID, speaker_id, or speaker name; empty when unnamed)."),
+            new("speaker", ExprType.Text, "Resolved speaker ID (the ID of the character who speaks, an authored speaker_id, or a speaker name; empty when unnamed)."),
             new("topic", ExprType.Text, "Matched topic primary keyword (normalized lowercase)."),
             new("query", ExprType.Text, "Raw keyword query entered by the player."),
             new("table", ExprType.Text, "Qualified ID (module:id) of the topic-table that supplied the topic, or \"\" for a scene/event-local topic."),
@@ -939,10 +949,10 @@ public static class RpgHooks
         "Asked when a player submits typed input during an open ask/scene conversation (via `ask <text>`, `tell <text>`, or bare typed text when `scripted` / `allow_free_text` is enabled), before static keyword topic matching. Return a JSON object ({ handled?, text?, lines?, speaker?, prompt?, topics?, unlocks?, attitude_delta?, session?, persistent?, clear_session?, exit?, next? }) to handle the turn with full conversation and speaker state access, or null/undefined (or { handled: false }) to fall through to authored topic matching.",
         [
             new("event_id", ExprType.Text, "The open ask event (module:id).", "event"),
-            new("speaker_id", ExprType.Text, "Resolved speaker ID (roaming party ID, speaker_id, or speaker name; \"\" when unnamed)."),
+            new("speaker_id", ExprType.Text, "Resolved speaker ID (the ID of the character who speaks, an authored speaker_id, or a speaker name; \"\" when unnamed)."),
             new("speaker_name", ExprType.Text, "Active speaker display name, or \"\"."),
             new("speaker_faction", ExprType.Text, "Active speaker faction, or \"\"."),
-            new("roaming_party_id", ExprType.Text, "Active roaming party ID, or \"\"."),
+            new("speaker_party", ExprType.Text, "ID of the party the speaker is in, or \"\"."),
             new("attitude", ExprType.Number, "Current speaker's persisted dialogue attitude (0 when none)."),
             new("raw_input", ExprType.Text, "Exact player-entered text."),
             new("normalized_input", ExprType.Text, "Trimmed, punctuation-stripped lowercase text."),
@@ -956,7 +966,7 @@ public static class RpgHooks
             ("speaker_id", ScriptArg.Of(query.SpeakerId)),
             ("speaker_name", ScriptArg.Of(query.SpeakerName)),
             ("speaker_faction", ScriptArg.Of(query.SpeakerFaction)),
-            ("roaming_party_id", ScriptArg.Of(query.RoamingPartyId)),
+            ("speaker_party", ScriptArg.Of(query.SpeakerPartyId)),
             ("attitude", ScriptArg.Of(query.Attitude)),
             ("raw_input", ScriptArg.Of(query.RawInput)),
             ("normalized_input", ScriptArg.Of(query.NormalizedInput)),
@@ -1547,54 +1557,44 @@ public static class RpgHooks
         answerMayBeNull: true,
         nullPasses: true);
 
-    /// <summary>Asked per roaming party per world simulation tick before default fixed-route stepping.</summary>
+    /// <summary>Asked at each turn of each party that has a route, before it follows it.</summary>
     public static HookPoint<RoamingTurnQuery, RoamingTurnAnswer> RoamingTurn { get; } = new(
         "roaming.turn",
-        "Asked at each turn of each roaming party on the map (before default fixed-route stepping): every hour of calendar time, or the campaign's roaming_turn_minutes, and on advance_roaming. Handlers may run autonomous graph movement (move_roaming_party), mutate location/target_location/activity/health/items/log/data (set_roaming_state), or hand off meetings/trades/fights (engage_roaming). Return true if this hook handled the party's turn (skipping default route movement); return false/null to run the default route schedule.",
+        "Asked at each turn of each party that has a route (before default fixed-route stepping): every hour of calendar time, or the campaign's roaming_turn_minutes, and on advance_roaming. A handler may move it on the map (set_position) or in the module's own world (set_party with location), trade its goods (transfer_item, give_currency), or have it meet the player (engage, start_combat with against). Return true if this hook handled the party's turn (skipping default route movement); return false/null to run the default route schedule.",
         [
-            new("party", ExprType.Text, "Roaming party ID."),
-            new("name", ExprType.Text, "Roaming party display name."),
-            new("area", ExprType.Text, "Current area (module:id).", "area"),
-            new("x", ExprType.Number, "Current X coordinate."),
-            new("y", ExprType.Number, "Current Y coordinate."),
-            new("location", ExprType.Text, "Abstract graph location node ID (empty if unset)."),
-            new("target_location", ExprType.Text, "Abstract destination graph node ID (empty if unset)."),
-            new("activity", ExprType.Text, "Rule-defined activity tag (empty if unset)."),
-            new("status", ExprType.Text, "Lifecycle status (roaming, waiting, departed, defeated, joined)."),
-            new("hostile", ExprType.Boolean, "True when hostile."),
-            new("faction", ExprType.Text, "Faction ID (empty if unset)."),
-            new("health", ExprType.Number, "Persisted party health/strength metric (0 if unset)."),
-            new("route_index", ExprType.Number, "Current 0-based route stop index."),
-            new("wait_remaining", ExprType.Number, "Ticks remaining before default route advance."),
-            new("next_stop", ExprType.Number, "0-based route stop it goes to then, or the first after it whose when holds."),
-            new("items", ExprType.Text, "Qualified IDs of carried items/quest tokens.", List: true),
-            new("log", ExprType.Text, "Persisted event log entries for this roaming party.", List: true),
-            ScriptField.ScalarMap("data", "Arbitrary persisted key-value simulation state on this roaming party."),
+            new("party", ExprType.Text, "The party's ID."),
+            new("name", ExprType.Text, "Its name."),
+            new("members", ExprType.Text, "IDs of its members, in order.", List: true),
+            new("leader", ExprType.Text, "ID of the member who leads it now."),
+            new("area", ExprType.Text, "Its area (module:id), or \"\" when it is on no map.", "area"),
+            new("x", ExprType.Number, "Its X coordinate."),
+            new("y", ExprType.Number, "Its Y coordinate."),
+            new("location", ExprType.Text, "Where it is in the module's own idea of the world, or \"\"."),
+            new("target_location", ExprType.Text, "Where it is going in the module's own idea of the world, or \"\"."),
+            new("on_route", ExprType.Boolean, "Whether it follows its route."),
+            new("route_index", ExprType.Number, "The route stop it is at, from 0."),
+            new("wait_remaining", ExprType.Number, "Turns until it leaves that stop."),
+            new("next_stop", ExprType.Number, "The stop it goes to then, or the first after it whose when holds."),
             new("player_area", ExprType.Text, "Player party's current area (module:id).", "area"),
             new("player_x", ExprType.Number, "Player party's X coordinate."),
             new("player_y", ExprType.Number, "Player party's Y coordinate."),
-            new("same_area", ExprType.Boolean, "True when this roaming party is in the player's current area."),
+            new("same_area", ExprType.Boolean, "Whether it is in the player's current area."),
         ],
         query =>
         [
             ("party", ScriptArg.Of(query.Party)),
             ("name", ScriptArg.Of(query.Name)),
+            ("members", ScriptArg.List(query.Members)),
+            ("leader", ScriptArg.Of(query.Leader)),
             ("area", ScriptArg.Of(query.Area)),
             ("x", ScriptArg.Of(query.X)),
             ("y", ScriptArg.Of(query.Y)),
             ("location", ScriptArg.Of(query.Location)),
             ("target_location", ScriptArg.Of(query.TargetLocation)),
-            ("activity", ScriptArg.Of(query.Activity)),
-            ("status", ScriptArg.Of(query.Status)),
-            ("hostile", ScriptArg.Of(query.Hostile)),
-            ("faction", ScriptArg.Of(query.Faction)),
-            ("health", ScriptArg.Of(query.Health)),
+            ("on_route", ScriptArg.Of(query.OnRoute)),
             ("route_index", ScriptArg.Of(query.RouteIndex)),
             ("wait_remaining", ScriptArg.Of(query.WaitRemaining)),
             ("next_stop", ScriptArg.Of(query.NextStop)),
-            ("items", ScriptArg.List(query.Items)),
-            ("log", ScriptArg.List(query.Log)),
-            ("data", ScriptArg.Map(query.Data)),
             ("player_area", ScriptArg.Of(query.PlayerArea)),
             ("player_x", ScriptArg.Of(query.PlayerX)),
             ("player_y", ScriptArg.Of(query.PlayerY)),
@@ -1633,8 +1633,23 @@ public sealed record CampaignEventRaised(string Event, string Kind, int X = -1, 
 /// <summary>The whole party fell in <paramref name="Area"/> (module:id) at <paramref name="NowMs"/>.</summary>
 public sealed record PartyDefeatQuery(string Area, long NowMs);
 
-/// <summary>Optional "<c>area/entry</c>" to restore and respawn the party there instead of wiping.</summary>
-public sealed record PartyDefeatAnswer(string? Restore);
+/// <summary>Where a defeated party wakes, and what is left of its hurts; nothing when it doesn't wake.</summary>
+/// <param name="Restore">"<c>area/entry</c>", or null to follow the campaign's wipe policy.</param>
+/// <param name="Tracks">How much each track recovers, by ID; null fills them all.</param>
+/// <param name="Conditions">IDs of the conditions that end; null ends all they fell with.</param>
+/// <param name="PassMs">Game time that goes by before they arrive.</param>
+public sealed record PartyDefeatAnswer(string? Restore, IReadOnlyDictionary<string, decimal>? Tracks = null, IReadOnlyList<string>? Conditions = null, long PassMs = 0)
+{
+    internal static PartyDefeatAnswer Read(JsonElement answer) => new(
+        answer.GetProperty("to").GetString(),
+        answer.TryGetProperty("tracks", out JsonElement tracks) && tracks.ValueKind == JsonValueKind.Object
+            ? tracks.EnumerateObject().ToDictionary(track => track.Name, track => track.Value.GetDecimal(), StringComparer.Ordinal)
+            : null,
+        answer.TryGetProperty("conditions", out JsonElement conditions) && conditions.ValueKind == JsonValueKind.Array
+            ? [.. conditions.EnumerateArray().Select(condition => condition.GetString()!)]
+            : null,
+        answer.TryGetProperty("pass_ms", out JsonElement pass) && pass.ValueKind == JsonValueKind.Number ? checked((long)pass.GetDecimal()) : 0);
+}
 
 /// <summary>An attack in <paramref name="Area"/> by <paramref name="By"/> (null for a body with no character) made <paramref name="Character"/> hostile to it at <paramref name="NowMs"/>.</summary>
 public sealed record CharacterProvokedRaised(string Character, string? By, string ByBody, string Area, long NowMs);
@@ -1686,7 +1701,7 @@ public sealed record ShopStockQuery(
     string SpeakerId,
     string SpeakerName,
     string SpeakerFaction,
-    string RoamingPartyId,
+    string SpeakerPartyId,
     int Attitude,
     string Area,
     int X,
@@ -1724,7 +1739,7 @@ public sealed record ShopTransactionQuery(
     decimal Remaining,
     string SpeakerId,
     string SpeakerFaction,
-    string RoamingPartyId,
+    string SpeakerPartyId,
     int Attitude,
     decimal MerchantCash,
     decimal Markup,
@@ -2190,32 +2205,27 @@ public sealed record WanderingSelectQuery(
 /// <summary>Optional encounter ID, "none", or JSON group composition returned by <see cref="RpgHooks.WanderingSelectEncounter"/>.</summary>
 public sealed record WanderingSelectAnswer(string? Selection);
 
-/// <summary>Asked once per roaming party per world simulation tick.</summary>
+/// <summary>Asked at each turn of a party that has a route.</summary>
 public sealed record RoamingTurnQuery(
     string Party,
     string Name,
+    IReadOnlyList<string> Members,
+    string Leader,
     string Area,
     int X,
     int Y,
     string Location,
     string TargetLocation,
-    string Activity,
-    string Status,
-    bool Hostile,
-    string Faction,
-    decimal Health,
+    bool OnRoute,
     int RouteIndex,
     int WaitRemaining,
     int NextStop,
-    IReadOnlyList<string> Items,
-    IReadOnlyList<string> Log,
-    IReadOnlyDictionary<string, Value> Data,
     string PlayerArea,
     int PlayerX,
     int PlayerY,
     bool SameArea);
 
-/// <summary>True when a script handled this roaming party's simulation tick; false/null runs default fixed-route movement.</summary>
+/// <summary>True when a script handled this party's turn; false or null has it follow its route.</summary>
 public sealed record RoamingTurnAnswer(bool? Handled);
 
 /// <summary>Asked when a player submits typed input in an open ask/scene conversation.</summary>
@@ -2224,7 +2234,7 @@ public sealed record DialogueInputQuery(
     string SpeakerId,
     string SpeakerName,
     string SpeakerFaction,
-    string RoamingPartyId,
+    string SpeakerPartyId,
     int Attitude,
     string RawInput,
     string NormalizedInput,

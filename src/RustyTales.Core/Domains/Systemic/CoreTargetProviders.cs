@@ -145,13 +145,15 @@ internal static class CoreTargetHelpers
 
     /// <summary>
     /// Returns the live grid cell and world coordinates of party member <paramref name="memberIndex"/>,
-    /// reading their physical companion body when tactics companions are active in the current area.
+    /// reading their physical companion body when tactics companions are active in the current area, or of the party
+    /// itself for −1.
     /// </summary>
     public static (int CellX, int CellY, double WorldX, double WorldY, double WorldZ) PartyMemberWorldLocation(CampaignContext campaign, int memberIndex)
     {
         CampaignRunner runner = campaign.Runner;
         CampaignState state = runner.State;
-        if (Domains.Tactics.TacticsDomain.Find(campaign.State) is Domains.Tactics.TacticsState tactics
+        if (memberIndex >= 0
+            && Domains.Tactics.TacticsDomain.Find(campaign.State) is Domains.Tactics.TacticsState tactics
             && Domains.Tactics.TacticalWorld.OpenReadOnlyForArea(campaign, state.Area.QualifiedId, tactics.Now(state.Clock)) is Domains.Tactics.TacticalWorld world
             && world.CompanionsActive)
         {
@@ -473,7 +475,7 @@ internal sealed class PackItemTargetProvider : IWorldTargetProvider
         RuleSet rules = runner.Rules;
         Character? member = parsed.CharacterId is string id ? state.Characters.AllCharacters.Find(id) : null;
         Pack? pack = parsed.IsStash
-            ? (parsed.PartyId == state.Characters.Id ? state.Inventory : null)
+            ? runner.Parties.StashOf(parsed.PartyId)
             : member?.Pack;
         if (pack is null || pack.CopyAt(parsed.Index) is not ItemCopy root)
         {
@@ -486,7 +488,7 @@ internal sealed class PackItemTargetProvider : IWorldTargetProvider
             return null;
         }
 
-        Whereabouts? at = CoreTargetHelpers.CarriedAt(CampaignContext.Of(context), member);
+        Whereabouts? at = parsed.IsStash ? runner.Parties.At(runner.Parties.Find(parsed.PartyId!)!) : CoreTargetHelpers.CarriedAt(CampaignContext.Of(context), member);
         ResolvedEntity resolved = new()
         {
             Place = parsed,
@@ -580,15 +582,18 @@ internal sealed class PackItemTargetProvider : IWorldTargetProvider
             }
         }
 
-        IReadOnlyList<ItemCopy?> shared = state.Inventory.CopyCells;
-        for (int c = 0; c < shared.Count; c++)
+        foreach (CharacterParty party in state.Characters.AllCharacters.Parties)
         {
-            if (shared[c] is ItemCopy copy)
+            IReadOnlyList<ItemCopy?> shared = (party == state.Characters.PlayerParty ? state.Inventory : party.Stash).CopyCells;
+            for (int c = 0; c < shared.Count; c++)
             {
-                int cc = c;
-                foreach (string key in CoreTargetHelpers.EnumerateItemTreeConditionPlaces(copy, path => EntityPlace.StashItem(state.Characters.Id, cc, path)))
+                if (shared[c] is ItemCopy copy)
                 {
-                    yield return key;
+                    int cc = c;
+                    foreach (string key in CoreTargetHelpers.EnumerateItemTreeConditionPlaces(copy, path => EntityPlace.StashItem(party.Id, cc, path)))
+                    {
+                        yield return key;
+                    }
                 }
             }
         }

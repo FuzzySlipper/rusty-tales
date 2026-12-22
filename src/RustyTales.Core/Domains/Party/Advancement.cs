@@ -115,7 +115,15 @@ public sealed class Advancement(CampaignRunner runner)
 
         decimal amount = CampaignRunner.Located(evt, "$.amount", () => runner.Evaluate(evt, "$.amount", dice).Number);
         bool each = evt.Json.TryGetProperty("each", out JsonElement everyone) && everyone.GetBoolean();
-        Award(evt, "$.amount", amount, each, State.Party.Select(_ => true).ToList(), dice, facts);
+        CharacterParty? party = null;
+        if (evt.Json.TryGetProperty("party", out JsonElement named) && (party = runner.Parties.Find(named.GetString()!)) is null)
+        {
+            facts.Add(new RefusedFact($"no party has the ID '{named.GetString()}'."));
+            return runner.Chain.Next(evt, "$.next");
+        }
+
+        IReadOnlyList<Character> to = party is null ? State.Party : [.. party.Members];
+        Award(evt, "$.amount", amount, each, to.Select(_ => true).ToList(), dice, facts, to: to);
         return runner.Chain.Next(evt, "$.next");
     }
 
@@ -211,24 +219,38 @@ public sealed class Advancement(CampaignRunner runner)
     }
 
     /// <summary>
-    /// Gives experience to the party: the whole amount to each (an event's
+    /// Gives experience to the player's party, or to those of <paramref name="to"/> who have progression: the whole amount to each (an event's
     /// each, or experience_to "each"), or an even share (rounding down) to
     /// those the ruleset's experience_to names
     /// (<paramref name="standing"/> for survivors). Levels that need no
     /// choice come at once; the others wait for a level command.
     /// </summary>
-    internal void Award(Definition owner, string path, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts, string? distributionSource = null)
+    internal void Award(Definition owner, string path, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts, string? distributionSource = null, IReadOnlyList<Character>? to = null)
     {
         string source = owner.Type == DefinitionTypes.Event
             && owner.Json.TryGetProperty("kind", out JsonElement kindEl)
             && kindEl.ValueKind == JsonValueKind.String
             ? kindEl.GetString()!
             : owner.Type.Name;
-        AwardFromSource(owner, path, source, amount, each, standing, dice, facts, distributionSource);
+        AwardFromSource(owner, path, source, amount, each, standing, dice, facts, distributionSource, to);
     }
 
-    internal void AwardFromSource(Definition owner, string path, string source, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts, string? distributionSource = null)
+    internal void AwardFromSource(Definition owner, string path, string source, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts, string? distributionSource = null, IReadOnlyList<Character>? to = null)
     {
+        IReadOnlyList<Character> earners = to ?? State.Party;
+        bool players = earners.All(State.Party.Contains);
+        if (!players)
+        {
+            // Those who can't advance take no share.
+            List<(Character Who, bool Stands)> able = [.. earners.Select((who, index) => (who, standing[index])).Where(entry => CanAdvance(entry.who))];
+            earners = [.. able.Select(entry => entry.Who)];
+            standing = [.. able.Select(entry => entry.Stands)];
+            if (earners.Count == 0)
+            {
+                return;
+            }
+        }
+
         decimal? xpMult = Rules.Domains.Ask(
             RustyTales.Sdk.RpgHooks.ProgressionXpMultiplier,
             new CampaignContext(runner, dice, facts),
@@ -245,25 +267,25 @@ public sealed class Advancement(CampaignRunner runner)
             amount = decimal.Floor(modified);
         }
 
-        string? to = Rules.Advancement?.Json.TryGetProperty("experience_to", out JsonElement split) == true ? split.GetString() : null;
-        each = each || to == "each";
-        bool toParty = to == "party";
+        string? split = Rules.Advancement?.Json.TryGetProperty("experience_to", out JsonElement how) == true ? how.GetString() : null;
+        each = each || split == "each";
+        bool toParty = split == "party";
 
-        List<decimal>? customShares = ResolveXpDistribution(distributionSource ?? source, amount, each, standing, dice, facts);
+        List<decimal>? customShares = ResolveXpDistribution(earners, distributionSource ?? source, amount, each, standing, dice, facts);
         if (customShares is not null)
         {
             List<(string Who, decimal Share, bool Forfeited)> shareFacts = [];
-            for (int index = 0; index < State.Party.Count; index++)
+            for (int index = 0; index < earners.Count; index++)
             {
                 decimal memberShare = index < customShares.Count ? Math.Max(0m, customShares[index]) : 0m;
                 if (memberShare > 0m)
                 {
-                    shareFacts.Add((State.Party[index].Name, memberShare, State.Party[index].ForfeitsExperience));
+                    shareFacts.Add((earners[index].Name, memberShare, earners[index].ForfeitsExperience));
                 }
             }
 
-            facts.Add(new ExperienceFact(shareFacts));
-            for (int index = 0; index < State.Party.Count; index++)
+            facts.Add(new ExperienceFact(shareFacts, PartyName(earners, players)));
+            for (int index = 0; index < earners.Count; index++)
             {
                 decimal memberShare = index < customShares.Count ? Math.Max(0m, customShares[index]) : 0m;
                 if (memberShare <= 0m)
@@ -271,8 +293,8 @@ public sealed class Advancement(CampaignRunner runner)
                     continue;
                 }
 
-                Character character = State.Party[index];
-                int memberNumber = index + 1;
+                Character character = earners[index];
+                int memberNumber = players ? index + 1 : 0;
                 int before = dice.Rolls.Count;
                 (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
                     PreLevelCallbacks(character, trained: false, dice, facts);
@@ -294,19 +316,19 @@ public sealed class Advancement(CampaignRunner runner)
             return;
         }
 
-        List<int> sharing = Enumerable.Range(0, State.Party.Count).Where(index => each || toParty || standing[index]).ToList();
+        List<int> sharing = Enumerable.Range(0, earners.Count).Where(index => each || toParty || standing[index]).ToList();
         if (sharing.Count == 0)
         {
-            facts.Add(new ExperienceFact([]));
+            facts.Add(new ExperienceFact([], PartyName(earners, players)));
             return;
         }
 
         decimal share = each ? amount : decimal.Floor(amount / sharing.Count);
-        facts.Add(new ExperienceFact(sharing.Select(index => (State.Party[index].Name, share, State.Party[index].ForfeitsExperience)).ToList()));
+        facts.Add(new ExperienceFact(sharing.Select(index => (earners[index].Name, share, earners[index].ForfeitsExperience)).ToList(), PartyName(earners, players)));
         foreach (int index in sharing)
         {
-            Character character = State.Party[index];
-            int memberNumber = index + 1;
+            Character character = earners[index];
+            int memberNumber = players ? index + 1 : 0;
             int before = dice.Rolls.Count;
             (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
                 PreLevelCallbacks(character, trained: false, dice, facts);
@@ -326,20 +348,20 @@ public sealed class Advancement(CampaignRunner runner)
         }
     }
 
-    private List<decimal>? ResolveXpDistribution(string source, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts)
+    private List<decimal>? ResolveXpDistribution(IReadOnlyList<Character> earners, string source, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts)
     {
-        List<string> members = State.Party.Select(c => c.Id).ToList();
+        List<string> members = earners.Select(c => c.Id).ToList();
         List<string> survivors = [];
         List<string> nonSurvivors = [];
-        for (int index = 0; index < State.Party.Count; index++)
+        for (int index = 0; index < earners.Count; index++)
         {
             if (index < standing.Count && standing[index])
             {
-                survivors.Add(State.Party[index].Id);
+                survivors.Add(earners[index].Id);
             }
             else
             {
-                nonSurvivors.Add(State.Party[index].Id);
+                nonSurvivors.Add(earners[index].Id);
             }
         }
 
@@ -350,7 +372,7 @@ public sealed class Advancement(CampaignRunner runner)
                 source,
                 amount,
                 each,
-                State.Party.Count,
+                earners.Count,
                 survivors.Count,
                 nonSurvivors.Count,
                 members,
@@ -374,7 +396,7 @@ public sealed class Advancement(CampaignRunner runner)
 
         using (doc)
         {
-            List<decimal> result = Enumerable.Repeat(0m, State.Party.Count).ToList();
+            List<decimal> result = Enumerable.Repeat(0m, earners.Count).ToList();
             if (doc.RootElement.ValueKind == JsonValueKind.Array)
             {
                 int idx = 0;
@@ -405,10 +427,10 @@ public sealed class Advancement(CampaignRunner runner)
                         continue;
                     }
 
-                    int member = State.Party.FindIndex(character => character.Id == prop.Name);
+                    int member = earners.Select(character => character.Id).ToList().IndexOf(prop.Name);
                     if (member < 0)
                     {
-                        facts.Add(new TextFact($"Warning: progression.xp_distribute gave experience to '{prop.Name}', but {ScriptMembers.Unknown(State.Party, prop.Name, "active party member")}"));
+                        facts.Add(new TextFact($"Warning: progression.xp_distribute gave experience to '{prop.Name}', but {ScriptMembers.Unknown([.. earners], prop.Name, "active party member")}"));
                         continue;
                     }
 
@@ -421,6 +443,19 @@ public sealed class Advancement(CampaignRunner runner)
             return null;
         }
     }
+
+    /// <summary>Whether <paramref name="who"/> has progression, so experience is any use to them.</summary>
+    private static bool CanAdvance(Character who) => who.Template is not Definition template || template.TryGet("progression", out _);
+
+    /// <summary>What the other party that earns is called, or null for the player's.</summary>
+    private static string? PartyName(IReadOnlyList<Character> earners, bool players) => players ? null : earners[0].Party?.Name;
+
+    /// <summary>
+    /// Who earns for beating someone in the area the player's party is in: the party of whoever did it, or they alone,
+    /// or the player's party when nobody did.
+    /// </summary>
+    internal IReadOnlyList<Character> EarnersFor(Character? by) =>
+        by is null || State.Party.Contains(by) ? State.Party : by.Party is CharacterParty party ? [.. party.Members] : [by];
 
     private (Action<CharacterRules.BeforeLevelUp>? Before, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? LevelHp, Func<Action>? Rollback) PreLevelCallbacks(
         Character character,
@@ -1127,7 +1162,7 @@ public sealed class Advancement(CampaignRunner runner)
             facts.Add(index == 0 ? fact with { Rolls = dice.Rolls.Skip(rollsBefore).ToList() } : fact);
         }
 
-        if (CharacterRules.ReadyToLevel(Rules, character))
+        if (member > 0 && CharacterRules.ReadyToLevel(Rules, character))
         {
             facts.Add(CharacterRules.RequiresTraining(Rules)
                 ? new TextFact($"{character.Name} has the experience for a new level; use train {member} at a training event.")

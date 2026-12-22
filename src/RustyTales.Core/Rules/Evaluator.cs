@@ -78,7 +78,7 @@ public sealed record Scope(
     Func<string?, int>? FaultCount = null,
     string? SpeakerId = null,
     string? SpeakerFaction = null,
-    string? SpeakerRoamingParty = null,
+    string? SpeakerParty = null,
     Func<string?, int>? SpeakerAttitude = null,
     Func<string, string?, bool>? TopicAsked = null,
     Func<string, bool>? TopicKnown = null,
@@ -1329,9 +1329,9 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 return Value.Of(scope.SpeakerFaction ?? "");
             }
 
-            if (call.Function == "speaker_roaming_party")
+            if (call.Function == "speaker_party")
             {
-                return Value.Of(scope.SpeakerRoamingParty ?? "");
+                return Value.Of(scope.SpeakerParty ?? "");
             }
 
             if (call.Function == "speaker_attitude")
