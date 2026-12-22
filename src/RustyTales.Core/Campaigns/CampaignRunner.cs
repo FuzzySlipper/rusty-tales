@@ -14,6 +14,7 @@ using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
+using RustyTales.Sdk.Simulations;
 
 namespace RustyTales.Core.Campaigns;
 
@@ -174,6 +175,10 @@ public sealed partial class CampaignRunner
         }
 
         Domains.Systemic.SystemicDomain.RebuildIndex(this);
+        foreach (Simulation simulation in _rules.Domains.Simulations)
+        {
+            simulation.Open?.Invoke(new CampaignContext(this, null, []));
+        }
     }
 
     public CampaignState State => _state;

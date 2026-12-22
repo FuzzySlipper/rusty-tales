@@ -9,7 +9,9 @@ using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Grids;
 using RustyTales.Kernel.Random;
+using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Simulations;
 
 namespace RustyTales.Core.Domains;
 
@@ -64,6 +66,9 @@ public sealed class RoamingPartyState
 
 public sealed partial class AreaActors
 {
+    /// <summary>Whether the player was already busy when the roaming turn being taken came round.</summary>
+    private bool _playerBusyAtRoamingTurn;
+
     internal void EnsureRoamingPartiesInitialized()
     {
         Definition campaign = State.Campaign;
@@ -212,156 +217,215 @@ public sealed partial class AreaActors
         }
     }
 
-    /// <summary>Advances all active roaming parties along their cross-area routes deterministically.</summary>
+    /// <summary>One group for each roaming party on the map, which wakes when the party's next turn is due.</summary>
+    internal static Simulation Roaming { get; } = new(
+        "actors:roaming",
+        ScriptRecordType.Empty,
+        null,
+        static wake =>
+        {
+            CampaignContext campaign = CampaignContext.Of(wake.Context);
+            AreaActors actors = campaign.Runner.Actors;
+            if (!(actors.Places.RoamingHeldUntilMs >= wake.NowMs))
+            {
+                wake.Then(() => actors.TakeRoamingTurn(wake.Id, campaign.Dice, campaign.FactSink));
+            }
+
+            return new GroupResult(wake.State, Groups.NextMark(wake.NowMs, actors.RoamingTurnMs));
+        },
+        static context =>
+        {
+            AreaActors actors = CampaignContext.Of(context).Runner.Actors;
+            actors.EnsureRoamingPartiesInitialized();
+            foreach (string id in actors.Places.RoamingParties.Keys.Order(StringComparer.Ordinal))
+            {
+                actors.ScheduleRoamingTurns(id);
+            }
+        });
+
+    /// <summary>The calendar time between one roaming turn and the next: <c>roaming_turn_minutes</c>, else an hour.</summary>
+    private long RoamingTurnMs =>
+        State.Campaign.Json.TryGetProperty("roaming_turn_minutes", out JsonElement minutes)
+            ? Math.Max(1L, (long)Math.Round(minutes.GetDecimal() * runner.Calendar.MsPerMinute))
+            : runner.Calendar.MsPerHour;
+
+    /// <summary>Starts or stops a roaming party's turns, after anything that may have put it on the map or taken it off.</summary>
+    private void ScheduleRoamingTurns(string id)
+    {
+        CampaignContext context = new(runner, null, []);
+        bool takesTurns = Places.RoamingParties[id].IsOnMap
+            && FindRoamingPartyDef(id) is not null
+            && !(State.Campaign.Json.TryGetProperty("roaming_auto_advance", out JsonElement auto) && auto.ValueKind == JsonValueKind.False);
+        if (takesTurns)
+        {
+            // Refused when it has its group already, which is as it should be.
+            Groups.Start(context, Roaming, id, ScriptRecordType.EmptyValue, Groups.NextMark(context.CalendarMs, RoamingTurnMs));
+        }
+        else
+        {
+            Groups.Stop(context, Roaming.Id, id);
+        }
+    }
+
+    /// <summary>Gives every roaming party <paramref name="ticks"/> turns now, whatever the time is, until something needs the player.</summary>
     internal void AdvanceRoamingParties(int ticks, DiceRoller dice, List<PlayFact> facts)
     {
-        if (ticks <= 0 || !State.Campaign.Json.TryGetProperty("roaming_parties", out JsonElement partiesEl))
+        if (!State.Campaign.Json.TryGetProperty("roaming_parties", out JsonElement partiesEl))
         {
             return;
         }
 
         EnsureRoamingPartiesInitialized();
-        Definition campaign = State.Campaign;
         for (int t = 0; t < ticks; t++)
         {
-            if (State.Ended || runner.IsAwaitingInput())
-            {
-                break;
-            }
-
             for (int i = 0; i < partiesEl.GetArrayLength(); i++)
             {
                 if (State.Ended || runner.IsAwaitingInput())
                 {
-                    break;
+                    return;
                 }
 
-                JsonElement party = partiesEl[i];
-                string id = party.GetProperty("id").GetString()!;
-                if (!Places.RoamingParties.TryGetValue(id, out RoamingPartyState? rp)
-                    || rp.Status is "defeated" or "departed" or "joined")
-                {
-                    continue;
-                }
-
-                // Ask roaming.turn hook before default fixed-route movement so rulesets can drive
-                // autonomous graph simulation, activities, meetings, and trades without duplicating parties.
-                string displayName = party.GetProperty("name").GetString()!;
-                bool turnClaimed = runner.Rules.Domains.TryAsk(
-                    RpgHooks.RoamingTurn,
-                    new CampaignContext(runner, dice, facts),
-                    new RoamingTurnQuery(
-                        id,
-                        displayName,
-                        rp.AreaId,
-                        rp.X,
-                        rp.Y,
-                        rp.Location ?? string.Empty,
-                        rp.TargetLocation ?? string.Empty,
-                        rp.Activity,
-                        rp.Status,
-                        rp.Hostile,
-                        rp.Faction ?? string.Empty,
-                        rp.Health,
-                        rp.RouteIndex,
-                        rp.WaitRemaining,
-                        rp.CarriedItems.ToList(),
-                        rp.Log.ToList(),
-                        new Dictionary<string, Value>(rp.Data, StringComparer.Ordinal),
-                        State.Area.QualifiedId,
-                        State.X,
-                        State.Y,
-                        string.Equals(rp.AreaId, State.Area.QualifiedId, StringComparison.Ordinal)),
-                    out RoamingTurnAnswer? turnAnswer);
-                if (State.Ended || runner.IsAwaitingInput())
-                {
-                    break;
-                }
-
-                // A hook that failed has spent the party's turn: it stays where it is.
-                if (turnAnswer is null ? turnClaimed : turnAnswer.Handled == true)
-                {
-                    continue;
-                }
-
-                if (rp.Status != "roaming")
-                {
-                    continue;
-                }
-
-                string partyPath = $"$.roaming_parties[{i}]";
-                JsonElement route = party.GetProperty("route");
-                int routeCount = route.GetArrayLength();
-                if (routeCount == 0)
-                {
-                    continue;
-                }
-
-                rp.WaitRemaining--;
-                if (rp.WaitRemaining > 0)
-                {
-                    continue;
-                }
-
-                int currentStopIdx = Math.Clamp(rp.RouteIndex, 0, routeCount - 1);
-                int nextIdx = FindNextEligibleStop(campaign, partyPath, route, currentStopIdx);
-                if (nextIdx < 0)
-                {
-                    rp.WaitRemaining = 1;
-                    continue;
-                }
-
-                string departPath = $"{partyPath}.route[{currentStopIdx}].depart";
-                if (string.Equals(rp.AreaId, State.Area.QualifiedId, StringComparison.Ordinal)
-                    && runner.Rules.References.TryGetValue((campaign, departPath), out Definition? departEvt))
-                {
-                    runner.Chain.Run(departEvt, dice, facts);
-                    if (State.Ended || runner.IsAwaitingInput())
-                    {
-                        break;
-                    }
-                }
-
-                JsonElement nextStop = route[nextIdx];
-                Definition destArea = runner.Rules.Reference(campaign, $"{partyPath}.route[{nextIdx}].area");
-                JsonElement at = nextStop.GetProperty("at");
-                int destX = at[0].GetInt32();
-                int destY = at[1].GetInt32();
-                int nextWait = nextStop.TryGetProperty("wait", out JsonElement wEl) ? Math.Max(1, wEl.GetInt32()) : 1;
-
-                bool collidedWithPlayer = string.Equals(destArea.QualifiedId, State.Area.QualifiedId, StringComparison.Ordinal)
-                    && destX == State.X
-                    && destY == State.Y;
-                if (collidedWithPlayer && FindAdjacentFreeCell(destArea, destX, destY) is (int adjX, int adjY))
-                {
-                    destX = adjX;
-                    destY = adjY;
-                }
-
-                rp.AreaId = destArea.QualifiedId;
-                rp.X = destX;
-                rp.Y = destY;
-                rp.RouteIndex = nextIdx;
-                rp.WaitRemaining = nextWait;
-
-                string arrivePath = $"{partyPath}.route[{nextIdx}].arrive";
-                if (string.Equals(destArea.QualifiedId, State.Area.QualifiedId, StringComparison.Ordinal)
-                    && runner.Rules.References.TryGetValue((campaign, arrivePath), out Definition? arriveEvt))
-                {
-                    runner.Chain.Run(arriveEvt, dice, facts);
-                }
-
-                if (collidedWithPlayer && !State.Ended && !runner.IsAwaitingInput())
-                {
-                    ActiveActor? actor = ActiveRoamingActorsInArea(State.Area).FirstOrDefault(a => a.Id == id);
-                    if (actor is not null && actor.OnContact)
-                    {
-                        EngageRoamingActor(actor, dice, facts);
-                    }
-                }
+                TakeRoamingTurn(partiesEl[i].GetProperty("id").GetString()!, dice, facts);
             }
         }
     }
+
+    /// <summary>
+    /// One turn of one roaming party: the <c>roaming.turn</c> hook's, or else its next step along its route.
+    /// The player may be busy already, in a fight that plays on or with what another party due at this
+    /// moment brought; then this one still moves, its events wait, and it can't engage the player.
+    /// </summary>
+    private void TakeRoamingTurn(string id, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (State.Ended
+            || !Places.RoamingParties.TryGetValue(id, out RoamingPartyState? rp)
+            || !rp.IsOnMap
+            || FindRoamingPartyDef(id) is not (JsonElement party, int index))
+        {
+            return;
+        }
+
+        _playerBusyAtRoamingTurn = runner.IsAwaitingInput();
+        try
+        {
+            if (!HookTakesRoamingTurn(id, party.GetProperty("name").GetString()!, rp, dice, facts)
+                && !State.Ended
+                && rp.Status == "roaming"
+                && (_playerBusyAtRoamingTurn || !runner.IsAwaitingInput()))
+            {
+                FollowRoute(id, party, $"$.roaming_parties[{index}]", rp, dice, facts);
+            }
+        }
+        finally
+        {
+            _playerBusyAtRoamingTurn = false;
+        }
+    }
+
+    /// <summary>
+    /// Asks <c>roaming.turn</c> before the route is followed, so rulesets can drive simulation, activities,
+    /// meetings and trades. A hook that fails has spent the turn: the party stays where it is.
+    /// </summary>
+    private bool HookTakesRoamingTurn(string id, string name, RoamingPartyState rp, DiceRoller dice, List<PlayFact> facts)
+    {
+        bool claimed = runner.Rules.Domains.TryAsk(
+            RpgHooks.RoamingTurn,
+            new CampaignContext(runner, dice, facts),
+            new RoamingTurnQuery(
+                id,
+                name,
+                rp.AreaId,
+                rp.X,
+                rp.Y,
+                rp.Location ?? string.Empty,
+                rp.TargetLocation ?? string.Empty,
+                rp.Activity,
+                rp.Status,
+                rp.Hostile,
+                rp.Faction ?? string.Empty,
+                rp.Health,
+                rp.RouteIndex,
+                rp.WaitRemaining,
+                rp.CarriedItems.ToList(),
+                rp.Log.ToList(),
+                new Dictionary<string, Value>(rp.Data, StringComparer.Ordinal),
+                State.Area.QualifiedId,
+                State.X,
+                State.Y,
+                string.Equals(rp.AreaId, State.Area.QualifiedId, StringComparison.Ordinal)),
+            out RoamingTurnAnswer? answer);
+        return answer is null ? claimed : answer.Handled == true;
+    }
+
+    /// <summary>Waits one more turn at this stop, or leaves it for the next one.</summary>
+    private void FollowRoute(string id, JsonElement party, string partyPath, RoamingPartyState rp, DiceRoller dice, List<PlayFact> facts)
+    {
+        Definition campaign = State.Campaign;
+        JsonElement route = party.GetProperty("route");
+        rp.WaitRemaining--;
+        if (rp.WaitRemaining > 0)
+        {
+            return;
+        }
+
+        int stop = Math.Clamp(rp.RouteIndex, 0, route.GetArrayLength() - 1);
+        int next = FindNextEligibleStop(campaign, partyPath, route, stop);
+        if (next < 0)
+        {
+            rp.WaitRemaining = 1;
+            return;
+        }
+
+        RunStopEvent($"{partyPath}.route[{stop}].depart", rp, dice, facts);
+        if (State.Ended || rp.Status != "roaming")
+        {
+            return;
+        }
+
+        JsonElement nextStop = route[next];
+        Definition destination = runner.Rules.Reference(campaign, $"{partyPath}.route[{next}].area");
+        JsonElement at = nextStop.GetProperty("at");
+        int x = at[0].GetInt32();
+        int y = at[1].GetInt32();
+        bool meetsPlayer = destination == State.Area && x == State.X && y == State.Y;
+        if (meetsPlayer && FindAdjacentFreeCell(destination, x, y) is (int besideX, int besideY))
+        {
+            (x, y) = (besideX, besideY);
+        }
+
+        (rp.AreaId, rp.X, rp.Y) = (destination.QualifiedId, x, y);
+        rp.RouteIndex = next;
+        rp.WaitRemaining = nextStop.TryGetProperty("wait", out JsonElement wait) ? wait.GetInt32() : 1;
+        RunStopEvent($"{partyPath}.route[{next}].arrive", rp, dice, facts);
+        if (meetsPlayer
+            && !State.Ended
+            && !runner.IsAwaitingInput()
+            && ActiveRoamingActorsInArea(State.Area).FirstOrDefault(actor => actor.Id == id) is { OnContact: true } met)
+        {
+            EngageRoamingActor(met, dice, facts);
+        }
+    }
+
+    /// <summary>Runs a route stop's <c>depart</c> or <c>arrive</c> event if the player is there to see it, once they are free.</summary>
+    private void RunStopEvent(string path, RoamingPartyState rp, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (rp.AreaId != State.Area.QualifiedId || !runner.Rules.References.TryGetValue((State.Campaign, path), out Definition? evt))
+        {
+            return;
+        }
+
+        if (runner.IsWorldHeld())
+        {
+            State.PendingEvents.Add(evt);
+        }
+        else
+        {
+            runner.Chain.Run(evt, dice, facts);
+        }
+    }
+
+    /// <summary>Keeps roaming parties still through a rest that lasts until <paramref name="untilMs"/>.</summary>
+    internal void HoldRoamingTurnsUntil(long untilMs) => Places.RoamingHeldUntilMs = untilMs;
 
     private int FindNextEligibleStop(Definition campaign, string partyPath, JsonElement route, int currentIdx)
     {
@@ -455,6 +519,8 @@ public sealed partial class AreaActors
         {
             rp.Faction = faction;
         }
+
+        ScheduleRoamingTurns(partyId);
     }
 
     internal bool UpdateRoamingParty(
@@ -608,6 +674,7 @@ public sealed partial class AreaActors
             }
         }
 
+        ScheduleRoamingTurns(partyId);
         return true;
     }
 
@@ -628,6 +695,12 @@ public sealed partial class AreaActors
         }
 
         string name = party.GetProperty("name").GetString()!;
+        if (_playerBusyAtRoamingTurn)
+        {
+            facts.Add(new RefusedFact($"{name} finds the party busy."));
+            return false;
+        }
+
         runner.Asking.SetActiveSpeaker(partyId, name, rp.Faction, partyId, State.Area, State.ElapsedSteps);
 
         if (string.Equals(mode, "fight", StringComparison.OrdinalIgnoreCase))
@@ -778,6 +851,7 @@ public sealed partial class AreaActors
         }
 
         rp.Status = "defeated";
+        ScheduleRoamingTurns(partyId);
         if (State.Party.Count == 0)
         {
             return;

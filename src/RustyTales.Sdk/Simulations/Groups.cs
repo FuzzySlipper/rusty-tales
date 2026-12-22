@@ -52,6 +52,12 @@ public static class Groups
         return null;
     }
 
+    /// <summary>
+    /// The first multiple of <paramref name="everyMs"/> after <paramref name="nowMs"/>, counted from the start of the
+    /// game: when a group that acts at a regular interval acts next, however late it was started or woken.
+    /// </summary>
+    public static long NextMark(long nowMs, long everyMs) => checked(((nowMs / everyMs) + 1) * everyMs);
+
     /// <summary>Stops a group for good, with what is waiting for it; returns why it can't, or null.</summary>
     public static string? Stop(DomainContext context, string simulation, string id)
     {

@@ -575,8 +575,8 @@ kind (whose `Run` opens it), a gate with the verbs it allows while open
 (`buy`, `sell`, `identify`, `uncurse`, `repair`, `steal`; `serve`; `train`, `reclass`; `add`,
 `remove`, `swap`, `pool`, `divvy`; `board`), its commands, its fact, and a save section
 of the same name (`OpenEventSection`, version 1: `open`, the open event's
-ID, left out when closed; `ShopSection` adds the open shop's `session` and the
-`restocked` day markers for `restock_days`). A gate's `Refusal` is a function of the context,
+ID, left out when closed; `ShopSection` adds the open shop's `session`). A shop with
+`restock_days` restocks as a group of the distant world. A gate's `Refusal` is a function of the context,
 so the shop's names the open shop's verbs and the trainer's reads the
 ruleset's advancement; its `Leave` runs the event's `next` and the empty-party
 fallback. The behaviour is `Shop`, `Temple`, `Trainer` and `Tavern` over the
@@ -1205,7 +1205,7 @@ calendar milliseconds, ordinary `GameMs` condition expiries use simulation
 milliseconds, and calendar periods use calendar milliseconds. Scheduled dice are scoped by the work's
 identity and due time. `ClockPassageObserver` lets a domain update derived
 state between discrete deadlines; scheduled area actors use it when time
-jumps. Shops and roaming parties still use their jump handlers.
+jumps.
 
 A separate-screen fight uses the same routine. `CombatRunner.Time.cs` works out
 what each turn owes and asks its `IFightClock` to play it; in a campaign that is
@@ -1235,6 +1235,14 @@ from running between two groups of a pass. A wake returns its new state and queu
 effects (`GroupWake.Then`, `Request`), which run only once it is kept, and each request
 puts one reply in the group's inbox. Its dice are keyed by the group and how many wakes
 it has had, and `GroupWake.Draw` by a purpose.
+
+Two built-in domains use it. `shop:restock` has a group for each shop with `restock_days`,
+and `actors:roaming` one for each roaming party on the map, which gives the party its turn
+every hour (`roaming_turn_minutes`). Their `Simulation.Open` starts the groups a game
+should have when it is opened, and `Groups.NextMark` keeps them on whole multiples of
+their interval. These groups have no record: a roaming party's stop and the turns it still
+waits stay with the party in the `actors` section, because `advance_roaming`,
+`update_roaming` and the like change them between wakes.
 
 A wake that throws, or a moment that takes more than 100 passes, sets
 `SimulationsState.Failure`. `CampaignRunner.TimeStopped` then stops `AdvanceTimeline`

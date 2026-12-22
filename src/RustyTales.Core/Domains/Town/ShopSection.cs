@@ -5,12 +5,9 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
-/// <summary>The shop the party is inside, its stock and terms while it is open, and when each shop last restocked.</summary>
+/// <summary>The shop the party is inside, and its stock and terms while it is open.</summary>
 public sealed class OpenShop : OpenEvent
 {
-    /// <summary>The day each shop with <c>restock_days</c> last restocked, by shop ID.</summary>
-    public Dictionary<string, decimal> LastRestockDays { get; } = new(StringComparer.Ordinal);
-
     /// <summary>
     /// The open shop's stock rows, cash, markup, sell rate, greeting, speaker and scalar data,
     /// saved so a load inside a shop finds it as it was without asking <c>shop.stock</c> again.
@@ -18,10 +15,12 @@ public sealed class OpenShop : OpenEvent
     internal ShopSession? Session { get; set; }
 }
 
-/// <summary><c>{ "open"?: "module:event", "restocked"?: { ... }, "session"?: { ... } }</c>.</summary>
+/// <summary><c>{ "open"?: "module:event", "session"?: { ... } }</c>.</summary>
 public sealed class ShopSection() : OpenEventSection<OpenShop>("shop", "shop")
 {
-    protected override IReadOnlyList<string> OwnFields { get; } = ["restocked", "session"];
+    public override int Version => 2;
+
+    protected override IReadOnlyList<string> OwnFields { get; } = ["session"];
 
     protected override void WriteOwn(Utf8JsonWriter writer, OpenShop state)
     {
@@ -29,32 +28,10 @@ public sealed class ShopSection() : OpenEventSection<OpenShop>("shop", "shop")
         {
             WriteShopSession(writer, session);
         }
-
-        if (state.LastRestockDays.Count > 0)
-        {
-            writer.WriteStartObject("restocked");
-            foreach ((string key, decimal day) in state.LastRestockDays.OrderBy(entry => entry.Key, StringComparer.Ordinal))
-            {
-                writer.WriteNumber(key, day);
-            }
-
-            writer.WriteEndObject();
-        }
     }
 
     protected override void ReadOwn(JsonElement json, OpenShop state, StateReadContext context)
     {
-        if (json.TryGetProperty("restocked", out JsonElement restocked) && restocked.ValueKind == JsonValueKind.Object)
-        {
-            foreach (JsonProperty entry in restocked.EnumerateObject())
-            {
-                if (entry.Value.ValueKind == JsonValueKind.Number && entry.Value.TryGetDecimal(out decimal day))
-                {
-                    state.LastRestockDays[entry.Name] = day;
-                }
-            }
-        }
-
         if (state.Open is Definition open && json.TryGetProperty("session", out JsonElement session) && session.ValueKind == JsonValueKind.Object)
         {
             state.Session = ReadShopSession(session, open, CampaignContext.RulesOf(context.Definitions));

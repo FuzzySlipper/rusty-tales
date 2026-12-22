@@ -17,7 +17,11 @@ namespace RustyTales.Sdk.Simulations;
 /// what it wants done to the world goes through <see cref="GroupWake.Request"/> and <see cref="GroupWake.Then"/>,
 /// which run once the wake has been kept. Throws <see cref="GroupFailedException"/> when it can't finish.
 /// </param>
-public sealed record Simulation(string Id, ScriptRecordType State, ScriptSchemaType? Message, Func<GroupWake, GroupResult> Wake);
+/// <param name="Open">
+/// For a C# domain whose groups follow from what the modules define: starts the ones a game should have and
+/// hasn't. Called whenever a game is opened, new or loaded, before anything else happens in it.
+/// </param>
+public sealed record Simulation(string Id, ScriptRecordType State, ScriptSchemaType? Message, Func<GroupWake, GroupResult> Wake, Action<DomainContext>? Open = null);
 
 /// <summary>What a wake leaves its group with.</summary>
 /// <param name="NextMs">When to wake it next, in calendar milliseconds later than now; null to sleep until a message comes.</param>

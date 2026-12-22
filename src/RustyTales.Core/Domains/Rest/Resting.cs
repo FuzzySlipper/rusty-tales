@@ -62,34 +62,22 @@ public sealed class Resting(CampaignRunner runner)
             int periods = json.GetProperty("periods").GetInt32();
             string unitLabel = unit == "minutes" && unitMinutes > 1 ? $"{unitMinutes} minutes" : unit;
             long elapsedMs = 0L;
+            long periodEndsMs = State.Time.GameMs;
             for (int period = 0; period < periods; period++)
             {
-                bool prevSuppress = runner.SuppressRoamingClockJump;
-                if (!advanceRoaming)
+                CampaignRunner.Located(evt, "$.periods", () =>
                 {
-                    runner.SuppressRoamingClockJump = true;
-                }
-
-                try
-                {
-                    CampaignRunner.Located(evt, "$.periods", () =>
+                    long periodMs = tickMs ?? calendar.DaysToGameMs(days);
+                    if (!advanceRoaming)
                     {
-                        if (tickMs is long periodMs)
-                        {
-                            runner.JumpTime(periodMs, "rest", dice, facts, emitFact: false);
-                        }
-                        else
-                        {
-                            runner.JumpDays(days, "rest", dice, facts, emitFact: false);
-                        }
+                        // After a failed wake the clock stands still here, and each period's time follows the last one's.
+                        periodEndsMs = Math.Max(periodEndsMs, State.Time.GameMs) + periodMs;
+                        runner.Actors.HoldRoamingTurnsUntil(periodEndsMs);
+                    }
 
-                        return true;
-                    });
-                }
-                finally
-                {
-                    runner.SuppressRoamingClockJump = prevSuppress;
-                }
+                    runner.JumpTime(periodMs, "rest", dice, facts, emitFact: false);
+                    return true;
+                });
 
                 if (tickMs is long addedMs)
                 {

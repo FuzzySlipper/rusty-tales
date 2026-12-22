@@ -843,17 +843,6 @@ public sealed partial class AreaActors(CampaignRunner runner)
     /// </summary>
     internal bool Step(DiceRoller dice, List<PlayFact> facts)
     {
-        bool autoAdvanceRoaming = !State.Campaign.Json.TryGetProperty("roaming_auto_advance", out JsonElement autoEl)
-            || autoEl.ValueKind != JsonValueKind.False;
-        if (autoAdvanceRoaming)
-        {
-            AdvanceRoamingParties(1, dice, facts);
-            if (State.Ended || runner.IsAwaitingInput())
-            {
-                return true;
-            }
-        }
-
         Definition startArea = State.Area;
         IReadOnlyList<ActiveActor> actors = InArea(startArea);
         if (actors.Count == 0)

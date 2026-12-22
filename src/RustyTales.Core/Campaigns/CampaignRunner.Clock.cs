@@ -249,8 +249,6 @@ public sealed partial class CampaignRunner
         Jump(deltaGameMs, new OwedJump(_state.Clock.PresentMs, _state.Time.GameMs, deltaGameMs, reason, emitFact), dice, facts);
     }
 
-    internal bool SuppressRoamingClockJump { get; set; }
-
     /// <summary>Passes what is left of a jump, which reports itself when it arrives.</summary>
     private void Jump(decimal leftGameMs, OwedJump whole, DiceRoller dice, List<PlayFact> facts, Func<string?>? stopReason = null)
     {

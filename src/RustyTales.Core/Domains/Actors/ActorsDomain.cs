@@ -169,23 +169,7 @@ public sealed class ActorsDomain : ITalesDomain
         domain.Kind(new DefinitionKind("event", SetActorState, RunSetActorState));
         domain.Kind(new DefinitionKind("event", MoveRoamingParty, RunMoveRoamingParty));
         domain.Kind(new DefinitionKind("event", SetRoamingState, RunSetRoamingState));
-        domain.ClockJump(new ClockJumpHandler("roaming-parties", (context, jump) =>
-        {
-            CampaignContext campaign = CampaignContext.Of(context);
-            if (campaign.Runner.SuppressRoamingClockJump)
-            {
-                return;
-            }
-
-            if (campaign.Campaign.Campaign.Json.TryGetProperty("roaming_auto_advance", out JsonElement autoEl)
-                && autoEl.ValueKind == JsonValueKind.False)
-            {
-                return;
-            }
-
-            int ticks = Math.Max(1, (int)Math.Floor(jump.DeltaDays * 24m));
-            campaign.Runner.Actors.AdvanceRoamingParties(ticks, context.Dice, campaign.FactSink);
-        }));
+        domain.Simulation(AreaActors.Roaming);
         domain.ClockPassage(new ClockPassageObserver("scheduled-actors", (context, _) =>
         {
             CampaignContext campaign = CampaignContext.Of(context);
@@ -312,15 +296,20 @@ public sealed class ActorsDomain : ITalesDomain
         RuleSet rules = CampaignContext.RulesOf(definitions);
         foreach (Definition campaign in rules.OfType(DefinitionTypes.Campaign))
         {
-            if (!campaign.Json.TryGetProperty("roaming_parties", out JsonElement partiesEl))
-            {
-                continue;
-            }
-
             void Error(string path, string message)
             {
                 (string module, string file, string jsonPath) = campaign.DiagnosticLocation(path);
                 report(new ModuleDiagnostic("campaign.roaming-parties", message, module, file, jsonPath));
+            }
+
+            if (campaign.Json.TryGetProperty("roaming_turn_minutes", out JsonElement turn) && turn.GetDecimal() <= 0m)
+            {
+                Error("$.roaming_turn_minutes", "roaming_turn_minutes must be more than 0. To move roaming parties only from scripts, set roaming_auto_advance to false.");
+            }
+
+            if (!campaign.Json.TryGetProperty("roaming_parties", out JsonElement partiesEl))
+            {
+                continue;
             }
 
             HashSet<string> seenIds = new(StringComparer.Ordinal);
@@ -351,7 +340,7 @@ public sealed class ActorsDomain : ITalesDomain
                     string stopPath = $"{partyPath}.route[{r}]";
                     if (stop.TryGetProperty("wait", out JsonElement waitEl) && waitEl.GetInt32() < 1)
                     {
-                        Error($"{stopPath}.wait", "Route stop wait must be at least 1 tick.");
+                        Error($"{stopPath}.wait", "Route stop wait must be at least 1 turn.");
                     }
 
                     if (rules.References.TryGetValue((campaign, $"{stopPath}.area"), out Definition? stopArea))
@@ -452,6 +441,13 @@ public sealed class ActorPlaces
 
     /// <summary>If a live combat was started against a roaming party, its ID so victory marks it defeated.</summary>
     public string? ActiveRoamingCombatId { get; set; }
+
+    /// <summary>
+    /// The end of the last rest that kept roaming parties still: they take no turn that comes due up to then.
+    /// A time rather than a flag, so it holds for as long as the rest's time takes to pass, even when a failed
+    /// wake stops it partway and it goes on after a reload.
+    /// </summary>
+    public long? RoamingHeldUntilMs { get; set; }
 
     public Value? GetMemory(string entity, string key) =>
         Memory.TryGetValue(entity, out Dictionary<string, Value>? entries) && entries.TryGetValue(key, out Value value)
@@ -846,6 +842,11 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
             writer.WriteEndObject();
         }
 
+        if (state.RoamingHeldUntilMs is long held)
+        {
+            writer.WriteNumber("$roaming_held_until", held);
+        }
+
         if (state.ActiveRoamingCombatId is not null)
         {
             writer.WriteString("$active_roaming_combat", state.ActiveRoamingCombatId);
@@ -879,6 +880,12 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
             if (areaEntry.Name == "$roaming")
             {
                 ReadRoaming(areaEntry.Value, state, context);
+                continue;
+            }
+
+            if (areaEntry.Name == "$roaming_held_until")
+            {
+                state.RoamingHeldUntilMs = areaEntry.Value.GetInt64();
                 continue;
             }
 

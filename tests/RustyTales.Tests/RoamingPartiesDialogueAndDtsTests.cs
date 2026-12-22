@@ -350,8 +350,8 @@ public sealed class RoamingPartiesDialogueAndDtsTests
         Assert.Equal(25m, runner.State.Party[0].Balances["gold"]); // 100 - 75 = 25!
         runner.Execute("leave", DeterministicRandom.Shared);
 
-        // 5. Advance 2 ticks -> Umpani Patrol moves from `road` to `forest` [1,0] while player stays in `road`!
-        runner.Execute("tick 2", DeterministicRandom.Shared);
+        // 5. Two hours pass -> Umpani Patrol moves from `road` to `forest` [1,0] while player stays in `road`!
+        runner.Execute("wait 2h", DeterministicRandom.Shared);
         Assert.DoesNotContain(runner.Actors.InArea(road), a => a.Id == "umpani_patrol");
         Assert.Contains(runner.Actors.InArea(forest), a => a.Id == "umpani_patrol" && a.X == 1 && a.Y == 0);
 

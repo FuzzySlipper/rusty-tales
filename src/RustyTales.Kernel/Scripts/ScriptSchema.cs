@@ -160,6 +160,9 @@ public sealed record ScriptRecordType(IReadOnlyList<ScriptRecordField> Fields, b
 {
     public static ScriptRecordType Empty { get; } = new([]);
 
+    /// <summary>The value of a record with no fields.</summary>
+    public static JsonElement EmptyValue { get; } = JsonDocument.Parse("{}").RootElement;
+
     public override string Describe()
     {
         string body = Fields.Count == 0

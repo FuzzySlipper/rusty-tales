@@ -1125,7 +1125,7 @@ public static partial class DefinitionTypes
     [
         new("area", new ReferenceKind("area"), true, "Area this route stop lies in."),
         new("at", new ListKind(new IntegerKind(), 2), true, "Anchor cell [x, y] in that area."),
-        new("wait", new IntegerKind(), false, "Number of clock/turn ticks the roaming party waits at this stop before advancing (whole number >= 1; defaults to 1)."),
+        new("wait", new IntegerKind(), false, "Number of its turns the roaming party waits at this stop before advancing (whole number >= 1; defaults to 1). A turn is an hour unless the campaign sets roaming_turn_minutes."),
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; this route stop is eligible only while true."),
         new("arrive", new ReferenceKind("event"), false, "Optional event run when the roaming party arrives at this stop while the player is in the same area."),
         new("depart", new ReferenceKind("event"), false, "Optional event run when the roaming party departs this stop while the player is in the same area."),
@@ -1153,7 +1153,7 @@ public static partial class DefinitionTypes
         new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene) run when talking to or contacting this roaming party."),
         new("scene", new ReferenceKind("event"), false, "Optional scene ID (alias for event) run when talking to or contacting this roaming party."),
         new("on_contact", new BooleanKind(), false, "If true, automatically triggers contact (event/scene or hostile combat) when adjacent or colliding with the party."),
-        new("route", new ListKind(RoamingPartyRouteStopFieldKind), true, "Ordered list of cross-area route stops cycled deterministically on the campaign clock/turn tick."),
+        new("route", new ListKind(RoamingPartyRouteStopFieldKind), true, "Ordered list of cross-area route stops, cycled as the calendar passes."),
     ]));
 
     public static DefinitionType Campaign { get; } = new(
@@ -1208,8 +1208,9 @@ public static partial class DefinitionTypes
                 ]), false, "Optional command hooks synchronizing native per-member Quick Spells with a ruleset's custom quick-spell script commands."),
             ]), false, "Optional Spellbook drawer configuration, including quick-spell hooks."),
             new("starting_roster", new ListKind(new ReferenceKind("npc")), false, "Optional pre-authored NPC characters who start in the campaign's reserve roster, ready to be added at a tavern event."),
-            new("roaming_parties", RoamingPartiesFieldKind, false, "Optional persistent campaign-level roaming NPC parties that travel across areas along deterministic routes on the campaign clock/turn tick, persist across saves, and integrate with talk, on_contact, dialogue memory, and combat."),
-            new("roaming_auto_advance", new BooleanKind(), false, "Whether movement steps and discrete clock jumps automatically advance roaming parties (default true; set false when scripts drive roaming cadence via advance_roaming)."),
+            new("roaming_parties", RoamingPartiesFieldKind, false, "Optional persistent campaign-level roaming NPC parties that travel across areas along deterministic routes as the calendar passes, persist across saves, and integrate with talk, on_contact, dialogue memory, and combat."),
+            new("roaming_auto_advance", new BooleanKind(), false, "Whether roaming parties take their turns as calendar time passes, by steps, waits, rests or travel alike (default true; set false when scripts drive roaming cadence via advance_roaming)."),
+            new("roaming_turn_minutes", new NumberKind(), false, "Game minutes from one turn of a roaming party to the next, counted from the start of the game (more than 0; defaults to an hour). Set it to clock.minutes_per_step for parties that move once an exploration step."),
             new("wipe", new ObjectKind(
             [
                 new("area", new ReferenceKind("area"), true, "The hub area to return to after a party wipe."),

@@ -26,7 +26,7 @@ public sealed class RestDomain : ITalesDomain
             new("resting", new ReferenceKind("resting"), false, "A ruleset policy for timed recovery. Without it, named tracks restore immediately as before."),
             new("periods", new IntegerKind(), false, "With resting, how many whole periods to attempt; required and positive."),
             new("check_every", new IntegerKind(), false, "Optional cadence (positive integer, default 1 or policy.check_every) controlling which rest ticks run wandering/ambush checks and set is_check_tick=true on rest.tick."),
-            new("advance_roaming", new BooleanKind(), false, "Whether timed rest clock jumps automatically advance roaming parties (default true or policy.advance_roaming; set false when rest.tick drives advance_roaming explicitly)."),
+            new("advance_roaming", new BooleanKind(), false, "Whether roaming parties take their turns while this rest's time passes (default true or policy.advance_roaming; set false when rest.tick drives advance_roaming explicitly)."),
             new("wandering", new ObjectKind(
             [
                 new("when", EventTypes.Guard, true, "Checked once per attempted period; may roll dice. If true, that period grants no recovery, rest stops and the event runs."),
@@ -58,7 +58,7 @@ public sealed class RestDomain : ITalesDomain
             new("unit", new EnumKind(["rounds", "minutes", "hours", "days"]), true, "The duration of one period."),
             new("unit_minutes", new IntegerKind(), false, "With unit \"minutes\", how many game minutes one period lasts (positive integer, default 1; for example 10 for 10-minute rest ticks)."),
             new("check_every", new IntegerKind(), false, "Optional default periodic check cadence in periods (positive integer, default 1; for example 6 to check every 6th tick)."),
-            new("advance_roaming", new BooleanKind(), false, "Optional default for whether timed rest ticks automatically advance roaming parties via clock jumps (default true; set false when rest.tick calls advance_roaming on its own cadence)."),
+            new("advance_roaming", new BooleanKind(), false, "Optional default for whether roaming parties take their turns while a rest's time passes (default true; set false when rest.tick calls advance_roaming on its own cadence)."),
             new("combat", new ReferenceKind("combat"), false, "With rounds, the combat definition that owns round_seconds; required. Otherwise omit it."),
             new("restore", new ListKind(new ObjectKind(
             [

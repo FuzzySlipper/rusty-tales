@@ -1496,7 +1496,7 @@ public static class RpgHooks
     /// <summary>Asked per roaming party per world simulation tick before default fixed-route stepping.</summary>
     public static HookPoint<RoamingTurnQuery, RoamingTurnAnswer> RoamingTurn { get; } = new(
         "roaming.turn",
-        "Asked once per active roaming party on each roaming simulation tick (before default fixed-route stepping). Handlers may run autonomous graph movement (move_roaming_party), mutate location/target_location/activity/health/items/log/data (set_roaming_state), or hand off meetings/trades/fights (engage_roaming). Return true if this hook handled the party's tick (skipping default route movement); return false/null to run the default route schedule.",
+        "Asked at each turn of each roaming party on the map (before default fixed-route stepping): every hour of calendar time, or the campaign's roaming_turn_minutes, and on advance_roaming. Handlers may run autonomous graph movement (move_roaming_party), mutate location/target_location/activity/health/items/log/data (set_roaming_state), or hand off meetings/trades/fights (engage_roaming). Return true if this hook handled the party's turn (skipping default route movement); return false/null to run the default route schedule.",
         [
             new("party", ExprType.Text, "Roaming party ID."),
             new("name", ExprType.Text, "Roaming party display name."),

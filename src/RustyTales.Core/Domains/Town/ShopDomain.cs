@@ -10,7 +10,9 @@ using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
+using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Simulations;
 
 namespace RustyTales.Core.Domains;
 
@@ -46,7 +48,7 @@ public sealed class ShopDomain : ITalesDomain
             new("uncurse_fraction", new NumberKind(), false, "Optional fraction of an item's cost (from 0 to 1) charged to uncurse a cursed carried/equipped item via `uncurse <n>`."),
             new("repair_fraction", new NumberKind(), false, "Optional fraction of an item's cost (from 0 to 1) charged to repair a broken/damaged carried or equipped item via `repair <n>`."),
             new("repair_state", new TextKind(), false, "Optional per-copy item_state key representing damage/breakage (default \"broken\": true -> false; numeric keys restore to the item's declared start value)."),
-            new("restock_days", new NumberKind(), false, "Optional positive number of campaign days between automatic stock and buying-cash refreshes on discrete clock jumps."),
+            new("restock_days", new NumberKind(), false, "Optional positive number of campaign days between automatic stock and buying-cash refreshes, counted from the start of the game: 7 restocks on days 7, 14 and 21."),
             new("owner", new TextKind(), false, "Optional owner of this shop's stock (for example \"actor:smith\" or \"faction:britain\"). Purchased items transfer ownership to \"party\"; stolen items retain this owner."),
             new("theft", new ObjectKind(
             [
@@ -185,6 +187,9 @@ public sealed class ShopDomain : ITalesDomain
             ScriptField.RecordOf("carried", ShopCarriedOfferInfo, "Carried item copies priced for sale.", list: true),
         ]);
 
+    /// <summary>One group for each shop with <c>restock_days</c>, which wakes when the shop restocks.</summary>
+    private static Simulation Restock { get; } = new("shop:restock", ScriptRecordType.Empty, null, WakeRestock, StartRestocking);
+
     public string Id => "shop";
 
     public string Description => "Shops: the shop event kind, buy, sell, identify and uncurse while one is open, and the open shop in saves.";
@@ -226,7 +231,7 @@ public sealed class ShopDomain : ITalesDomain
             "shop",
             context => ProjectShop(CampaignContext.Of(context)),
             ScriptType: "{ readonly text: string; readonly balances: Readonly<Record<string, number>>; readonly stock: readonly ({ readonly number: number; readonly id: string; readonly name: string; readonly price: number; readonly currency: string; readonly holder: string | null; readonly remaining: number | null; readonly sellable: boolean; readonly refusalReason: string | null; readonly identified: boolean; readonly cursed: boolean; readonly charges: number | null; readonly count: number; readonly offer: string | null; readonly place: string | null; readonly cell: number | null; readonly slot: string | null; readonly slot_position: number | null; readonly owner: string | null; readonly state: Readonly<Record<string, string | number | boolean>> | null; })[]; readonly carried: readonly ({ readonly number: number; readonly id: string; readonly name: string; readonly price: number; readonly currency: string; readonly holder: string | null; readonly remaining: number | null; readonly sellable: boolean; readonly refusalReason: string | null; readonly identified: boolean; readonly cursed: boolean; readonly charges: number | null; readonly count: number; readonly offer: string | null; readonly place: string | null; readonly cell: number | null; readonly slot: string | null; readonly slot_position: number | null; readonly owner: string | null; readonly state: Readonly<Record<string, string | number | boolean>> | null; })[]; readonly buyingCurrency: string | null; readonly buyingMaxValue: number | null; readonly merchantCash: number | null; readonly markup: number | null; readonly sellRate: number | null; readonly canIdentify: boolean; readonly canUncurse: boolean; readonly canRepair: boolean; readonly canSteal: boolean; } | null"));
-        domain.ClockJump(new ClockJumpHandler("shop.restock", RestockShops));
+        domain.Simulation(Restock);
         domain.ScriptOperation(new ScriptOperation(BuyOfferOp, ApplyBuyOffer));
         domain.ScriptOperation(new ScriptOperation(SellItemOp, ApplySellItem));
         domain.ScriptOperation(new ScriptOperation(SetShopSessionOp, ApplySetShopSession));
@@ -497,57 +502,78 @@ public sealed class ShopDomain : ITalesDomain
             ("carried", ScriptArg.Records(carried)));
     }
 
-    private static void RestockShops(DomainContext context, ClockJump jump)
+    /// <summary>Starts a restocking group for each shop with <c>restock_days</c> that has none yet.</summary>
+    private static void StartRestocking(DomainContext context)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        RuleSet rules = campaign.Rules;
-        CampaignState state = campaign.Campaign;
-        OpenShop shopState = StateOf(state.Domains);
-        Evaluator evaluator = new(rules, null);
-
-        foreach (Definition shop in rules.OfType(DefinitionTypes.Event).Where(evt => evt.Json.GetProperty("kind").GetString() == Kind.Name))
+        foreach (Definition shop in campaign.Rules.OfType(DefinitionTypes.Event))
         {
-            if (!shop.Json.TryGetProperty("restock_days", out JsonElement rdEl)
-                || !rdEl.TryGetDecimal(out decimal restockDays)
-                || restockDays <= 0m)
+            if (RestockMs(campaign, shop) is long every)
             {
-                continue;
-            }
-
-            decimal lastRestock = shopState.LastRestockDays.GetValueOrDefault(shop.QualifiedId, 0m);
-            if (state.ElapsedDays - lastRestock < restockDays)
-            {
-                continue;
-            }
-
-            shopState.LastRestockDays[shop.QualifiedId] = state.ElapsedDays;
-
-            // Reset finite stock variables and optional merchant buying balance back to their declared initial values.
-            void ResetVariable(Definition? variable)
-            {
-                if (variable is null)
-                {
-                    return;
-                }
-
-                Value initial = evaluator.Evaluate(rules.Expression(variable, "$.initial"), campaign.Runner.Operations.Scope(null));
-                campaign.Runner.SetVariable(variable, initial, campaign.FactSink);
-            }
-
-            JsonElement items = shop.Json.GetProperty("items");
-            for (int i = 0; i < items.GetArrayLength(); i++)
-            {
-                if (rules.References.TryGetValue((shop, $"$.items[{i}].stock"), out Definition? stockVar))
-                {
-                    ResetVariable(stockVar);
-                }
-            }
-
-            if (rules.References.TryGetValue((shop, "$.buying.balance"), out Definition? balanceVar))
-            {
-                ResetVariable(balanceVar);
+                Groups.Start(context, Restock, shop.QualifiedId, ScriptRecordType.EmptyValue, Groups.NextMark(context.CalendarMs, every));
             }
         }
+    }
+
+    /// <summary>How often <paramref name="evt"/> restocks, or null when it isn't a shop that does.</summary>
+    private static long? RestockMs(CampaignContext campaign, Definition evt) =>
+        evt.Json.GetProperty("kind").GetString() == Kind.Name
+        && evt.Json.TryGetProperty("restock_days", out JsonElement days)
+        && days.GetDecimal() is > 0m and decimal every
+            ? Math.Max(1L, campaign.Runner.Calendar.DaysToGameMs(every))
+            : null;
+
+    /// <summary>Puts a shop's finite stock and buying cash back to what they were declared with.</summary>
+    private static GroupResult WakeRestock(GroupWake wake)
+    {
+        CampaignContext campaign = CampaignContext.Of(wake.Context);
+        RuleSet rules = campaign.Rules;
+        if (rules.Find(DefinitionTypes.Event, wake.Id, out _) is not Definition shop || RestockMs(campaign, shop) is not long every)
+        {
+            // The module was changed since the game was saved, and this shop no longer restocks.
+            wake.Then(() => Groups.Stop(wake.Context, Restock.Id, wake.Id));
+            return new GroupResult(wake.State);
+        }
+
+        List<string> paths = Enumerable.Range(0, shop.Json.GetProperty("items").GetArrayLength()).Select(index => $"$.items[{index}].stock").ToList();
+        paths.Add("$.buying.balance");
+        Evaluator evaluator = new(rules, null);
+        foreach (string path in paths)
+        {
+            if (rules.References.TryGetValue((shop, path), out Definition? variable))
+            {
+                Value initial;
+                try
+                {
+                    initial = evaluator.Evaluate(rules.Expression(variable, "$.initial"), campaign.Runner.Operations.Scope(null));
+                }
+                catch (RuleFailure failure)
+                {
+                    throw new GroupFailedException(failure.Message);
+                }
+
+                wake.Then(() => Refill(campaign, variable, initial));
+            }
+        }
+
+        return new GroupResult(wake.State, Groups.NextMark(wake.NowMs, every));
+    }
+
+    /// <summary>Sets a stock or cash variable, in every area that has its own value when each area keeps one.</summary>
+    private static void Refill(CampaignContext campaign, Definition variable, Value initial)
+    {
+        if (!campaign.Rules.AreaVariables.ContainsValue(variable))
+        {
+            campaign.Runner.SetVariable(variable, initial, campaign.FactSink);
+            return;
+        }
+
+        foreach (Dictionary<string, Value> values in campaign.Campaign.AreaVariables.Values)
+        {
+            values[variable.Id] = initial;
+        }
+
+        campaign.Emit(new VariableFact(variable.Id, initial));
     }
 
     private static void Check(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)

@@ -362,7 +362,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
 
     public static DefinitionType AdvanceRoamingOp { get; } = new(
         "advance_roaming",
-        "Advances all active roaming parties by one or more world simulation ticks (asking roaming.turn before default route stepping).",
+        "Gives every active roaming party one or more turns now, on top of those the calendar brings (asking roaming.turn before default route stepping).",
         [
             new("ticks", new IntegerKind(), false, "Number of simulation ticks to advance (default 1)."),
         ],
