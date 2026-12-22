@@ -65,7 +65,10 @@ public readonly record struct ClockStatus(
     public bool Advancing => IsRealTime && !Holding;
 }
 
-/// <summary>The outcome of advancing toward an absolute deadline, in the deadline's own time basis.</summary>
+/// <summary>
+/// The outcome of advancing the clock, in the requested deadline's own time basis. For an advance by an
+/// amount of time, a jump made on the way moves the deadline by as much.
+/// </summary>
 public readonly record struct ClockAdvanceResult(
     ClockDeadline Requested,
     long ReachedSimulationMs,
@@ -239,10 +242,9 @@ public sealed partial class CampaignRunner
     {
         CalendarConfig calendar = Calendar;
         long fromMs = _state.Clock.PresentMs;
-        long fromGameMs = _state.Time.GameMs;
-        AdvanceCalendarTime(deltaGameMs, dice, facts, discretePassage: true);
+        // This jump's own time: one made on the way by a timer has already reported its share.
+        long reachedGameMs = deltaGameMs - AdvanceCalendarTime(deltaGameMs, dice, facts, discretePassage: true).RemainingMs;
         long toMs = _state.Clock.PresentMs;
-        long reachedGameMs = _state.Time.GameMs - fromGameMs;
         decimal reachedDays = calendar.GameMsToDays(reachedGameMs);
 
         CampaignContext context = new(this, dice, facts);
@@ -387,8 +389,12 @@ public sealed partial class CampaignRunner
     /// dice keyed by the step's index. Time doesn't run while paused, while the
     /// game waits on the player, in a turn-based area, or once the game ends.
     /// </summary>
-    public List<PlayFact> Advance(int deltaMs, ITalesRandom random)
+    public List<PlayFact> Advance(int deltaMs, ITalesRandom random) => Advance(deltaMs, random, out _);
+
+    /// <summary>As <see cref="Advance(int, ITalesRandom)"/>, with how much of <paramref name="deltaMs"/> ran before a hold stopped it.</summary>
+    public List<PlayFact> Advance(int deltaMs, ITalesRandom random, out long ranMs)
     {
+        ranMs = 0;
         List<PlayFact> facts = [];
         if (Paused)
         {
@@ -397,7 +403,7 @@ public sealed partial class CampaignRunner
 
         if (!ClockBlocked() && deltaMs > 0)
         {
-            AdvanceClockBy(deltaMs, random, facts, () => ClockBlocked() ? "held" : null);
+            ranMs = deltaMs - AdvanceClockBy(deltaMs, random, facts, () => ClockBlocked() ? "held" : null).RemainingMs;
         }
 
         return facts;

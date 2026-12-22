@@ -520,7 +520,8 @@ public sealed class ScriptTimerOrderingAndPayloadTests
         Assert.Equal(["first_ran", "fuse_ran", "second_ran:after_jump"], said1);
         List<ScriptTimer> pendingAfterPass1 = runner.State.Domains.Get(ScriptsSection.Instance).Of("reenter-camp").Timers;
         Assert.Empty(pendingAfterPass1);
-        Assert.Equal(61_000, runner.State.Clock.PresentMs);
+        // The minute asked for and the timer's own minute.
+        Assert.Equal(120_000, runner.State.Clock.PresentMs);
     }
 
     [Fact]

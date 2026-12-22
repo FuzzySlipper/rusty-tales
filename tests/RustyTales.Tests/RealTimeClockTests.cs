@@ -680,8 +680,8 @@ public sealed class RealTimeClockTests
 
     [Theory]
     [InlineData("")]
-    [InlineData("op({ op: \"advance_time\", minutes: 1 });")] // past the end of the frame it runs in
-    [InlineData("op({ op: \"advance_time\", minutes: 6 / 60000 });")] // within it
+    [InlineData("op({ op: \"advance_time\", minutes: 1 });")] // longer than the frame it runs in
+    [InlineData("op({ op: \"advance_time\", minutes: 6 / 60000 });")] // shorter
     public void ASubStepTimerAndTheFollowingCommandReplayToTheSameSave(string timerAlso)
     {
         using TempModules scratch = new();
@@ -723,7 +723,6 @@ public sealed class RealTimeClockTests
                 }
                 else
                 {
-                    // Frames after the jump are replayed from where it ended.
                     long landed = session.Runner!.State.Clock.PresentMs;
                     session.AdvanceClock(engine, 1, 1.0 / 60.0);
                     Assert.Equal(landed + 17, session.Runner.State.Clock.PresentMs);
@@ -739,7 +738,7 @@ public sealed class RealTimeClockTests
         string scriptPath = Path.Combine(scratch.Root, "substep-replay.script");
         using StringWriter exportOut = new();
         Assert.Equal(TalesCli.Ok, TalesCli.Run(["replay", "export", logPath!, "--out", scriptPath, "--json"], exportOut, scratch.Root));
-        Assert.Contains("wait 16ms", File.ReadAllText(scriptPath), StringComparison.Ordinal);
+        Assert.Contains(timerAlso.Length == 0 ? "wait 16ms" : "wait 33ms", File.ReadAllText(scriptPath), StringComparison.Ordinal);
         string savePath = Path.Combine(scratch.Root, "substep-replayed.json");
         using StringWriter playOut = new();
         int code = TalesCli.Run(["play", "--campaign", packs[2], "--modules", packsDir, "--seed", "42", "--script", scriptPath, "--save", savePath, "--fail-on-refusal"], playOut, scratch.Root);

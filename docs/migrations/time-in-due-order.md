@@ -12,6 +12,9 @@ are those of that moment, not of the jump's end. Remove any code that worked out
 Before, each jump ran one link. The same is true of a timer that calls `advance_time`: whatever falls due on the
 way runs before `advance_time` returns, so call `cancel_timer` before it, not after.
 
+**A jump inside passing time is added to it.** If a timer advances an hour during `wait 8h`, nine hours pass, and
+`clock.jumped` is raised for the one hour and then for the eight.
+
 **At one moment,** conditions and pulses run before calendar periods and script timers.
 
 **`clock.periodic` is raised once per period,** and `periods_crossed` is gone. A handler that multiplied by it should

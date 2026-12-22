@@ -21,20 +21,25 @@ public sealed partial class CampaignRunner
         return AdvanceTimeline(new ClockDeadline(ClockTimeBasis.Simulation, deadlineMs), CalendarInstantAtSimulation(deadlineMs), dice, random, facts, stopReason);
     }
 
-    /// <summary>Advances by simulation milliseconds while retaining any fractional position left by a scaled calendar.</summary>
+    /// <summary>
+    /// Advances by simulation milliseconds while retaining any fractional position left by a scaled calendar.
+    /// Time a timer jumps on the way is added to <paramref name="durationMs"/>, not taken out of it, so
+    /// one 16 ms frame and two of 8 ms end at the same moment.
+    /// </summary>
     public ClockAdvanceResult AdvanceClockBy(long durationMs, ITalesRandom random, List<PlayFact> facts, Func<string?>? stopReason = null)
     {
         long duration = Math.Max(0, durationMs);
         long deadline = checked(_state.Clock.PresentMs + duration);
         decimal target = ExactCalendarTime + (duration * TimelineScale);
         DiceRoller dice = new(random, _state.Seed, "tales.clock.advance");
-        return AdvanceTimeline(new ClockDeadline(ClockTimeBasis.Simulation, deadline), target, dice, random, facts, stopReason);
+        return AdvanceTimeline(new ClockDeadline(ClockTimeBasis.Simulation, deadline), target, dice, random, facts, stopReason, relative: true);
     }
 
+    /// <summary>Advances by calendar milliseconds; as in <see cref="AdvanceClockBy"/>, a jump on the way comes on top.</summary>
     internal ClockAdvanceResult AdvanceCalendarTime(long deltaGameMs, DiceRoller dice, List<PlayFact> facts, bool discretePassage = false)
     {
         ClockDeadline deadline = new(ClockTimeBasis.Calendar, checked(_state.Time.GameMs + deltaGameMs));
-        return AdvanceTimeline(deadline, ExactCalendarTime + deltaGameMs, dice, null, facts, null, discretePassage);
+        return AdvanceTimeline(deadline, ExactCalendarTime + deltaGameMs, dice, null, facts, null, discretePassage, relative: true);
     }
 
     /// <summary>How much due work may run at one moment before the game stops with a report instead of never moving on.</summary>
@@ -58,10 +63,14 @@ public sealed partial class CampaignRunner
         ITalesRandom? stepRandom,
         List<PlayFact> facts,
         Func<string?>? stopReason,
-        bool discretePassage = false)
+        bool discretePassage = false,
+        bool relative = false)
     {
         CalendarConfig calendar = Calendar;
         targetExactGame = Math.Max(ExactCalendarTime, targetExactGame);
+        ClockDeadline LeftAt(ClockTimeBasis basis) => new(basis, basis == ClockTimeBasis.Simulation ? _state.Clock.PresentMs : _state.Time.GameMs);
+        ClockDeadline left = LeftAt(requested.Basis);
+        decimal leftExact = ExactCalendarTime;
         CampaignContext context = new(this, dice, facts);
         string? stopped = _state.Ended ? "ended" : stopReason?.Invoke();
 
@@ -69,6 +78,13 @@ public sealed partial class CampaignRunner
         while (stopped is null)
         {
             RunDueClockWork(context);
+            if (relative)
+            {
+                // Whatever moved the clock since this loop last did is a jump made by the work it ran.
+                targetExactGame += ExactCalendarTime - leftExact;
+                requested = requested with { AtMs = requested.AtMs + LeftAt(requested.Basis).AtMs - left.AtMs };
+            }
+
             stopped = _state.Ended ? "ended" : stopReason?.Invoke();
             if (stopped is not null || ExactCalendarTime >= targetExactGame)
             {
@@ -108,6 +124,8 @@ public sealed partial class CampaignRunner
             _state.Time.GameMs = checked((long)decimal.Floor(nextExact));
             _state.Time.GameFractionMs = nextExact - _state.Time.GameMs;
             _state.ElapsedDays = calendar.GameMsToDays(_state.Time.GameMs);
+            leftExact = nextExact;
+            left = LeftAt(requested.Basis);
             long nextGame = _state.Time.GameMs;
             if (discretePassage && (nextSim != nowSim || nextGame != nowGame))
             {
@@ -141,8 +159,8 @@ public sealed partial class CampaignRunner
             }
         }
 
-        long reached = requested.Basis == ClockTimeBasis.Simulation ? _state.Clock.PresentMs : _state.Time.GameMs;
-        return new ClockAdvanceResult(requested, _state.Clock.PresentMs, _state.Time.GameMs, Math.Max(0, requested.AtMs - reached), stopped);
+        decimal remaining = Math.Max(0, targetExactGame - ExactCalendarTime) / (requested.Basis == ClockTimeBasis.Simulation ? TimelineScale : 1);
+        return new ClockAdvanceResult(requested, _state.Clock.PresentMs, _state.Time.GameMs, checked((long)decimal.Ceiling(remaining)), stopped);
     }
 
     private void RunDueClockWork(CampaignContext context, ClockPhase? throughPhase = null)

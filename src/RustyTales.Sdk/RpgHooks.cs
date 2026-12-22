@@ -73,7 +73,7 @@ public static class RpgHooks
         "Raised after a discrete clock jump (rest, multi-hour wait, travel, training, or advance_time) updates game time and expires timers.",
         [
             new("reason", ExprType.Text, "Why time jumped (rest, wait, travel, train, advance_time, ...)."),
-            new("delta_game_ms", ExprType.Number, "Elapsed game milliseconds jumped."),
+            new("delta_game_ms", ExprType.Number, "Game milliseconds this jump asked for and passed. A jump made on the way by a timer raises its own event."),
             new("delta_days", ExprType.Number, "Elapsed fractional campaign days jumped."),
             new("game_ms", ExprType.Number, "New total elapsed game milliseconds."),
             new("date", ExprType.Text, "Formatted calendar date and time after the jump."),

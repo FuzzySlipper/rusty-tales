@@ -482,6 +482,63 @@ public sealed class ClockJumpDeathTests
         return new CampaignRunner(set.Rules!, state!);
     }
 
+    /// <summary>A timer's own jump is added to the time that was passing, so how that time is split doesn't matter (#12117).</summary>
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(60, false)]
+    [InlineData(60, true)]
+    public void ATimersJumpComesOnTopHoweverTheTimeAroundItIsSplit(int scale, bool reload)
+    {
+        string Run(bool jump, params int[] parts)
+        {
+            using TempModules scratch = new();
+            (ModuleSet set, CampaignRunner runner) = Start(scratch, calendar: $$"""{ "type": "calendar", "id": "paced", "time_scale": {{scale}} },""", probe: true);
+            List<PlayFact> facts = [.. runner.Execute("nested-jump", DeterministicRandom.Shared)];
+            DiceRoller dice = new(DeterministicRandom.Shared, 7, "nested-jump");
+            foreach (int ms in parts)
+            {
+                if (reload)
+                {
+                    runner = Reload(set, runner);
+                }
+
+                if (jump)
+                {
+                    runner.JumpTime(ms * scale, "rest", dice, facts);
+                }
+                else
+                {
+                    facts.AddRange(runner.Advance(ms, DeterministicRandom.Shared, out long ran));
+                    Assert.Equal(ms, ran);
+                }
+            }
+
+            Assert.DoesNotContain(facts, fact => fact is ScriptFailedFact or RefusedFact);
+            return $"{runner.State.Clock.PresentMs}/{runner.State.Time.GameMs}+{runner.State.Clock.RemainderMs}: {string.Join(",", facts.OfType<ScriptSaidFact>().Select(fact => fact.Text).Where(text => !text.StartsWith("jumped:", StringComparison.Ordinal)))}";
+        }
+
+        // 16 ms of play, or of a longer jump, and the timer's 6 ms.
+        string played = $"22/{22 * scale}+16: jump:7,end:18";
+        string jumped = $"22/{22 * scale}+0: jump:7,end:18";
+        Assert.Equal(played, Run(false, 16));
+        Assert.Equal(played, Run(false, 8, 8));
+        Assert.Equal(played, Run(false, 7, 9));
+        Assert.Equal(jumped, Run(true, 16));
+        Assert.Equal(jumped, Run(true, 8, 8));
+        Assert.Equal(jumped, Run(true, 7, 9));
+    }
+
+    [Fact]
+    public void AJumpInsideAnotherReportsEachPartOnce()
+    {
+        using TempModules scratch = new();
+        (_, CampaignRunner runner) = Start(scratch, probe: true);
+        List<PlayFact> facts = [.. runner.Execute("nested-jump", DeterministicRandom.Shared)];
+        runner.JumpTime(16, "rest", new DiceRoller(DeterministicRandom.Shared, 7, "nested-jump"), facts);
+        Assert.Equal(["jumped:script:6", "jumped:rest:16"], facts.OfType<ScriptSaidFact>().Select(fact => fact.Text).Where(text => text.StartsWith("jumped:", StringComparison.Ordinal)));
+    }
+
     private static (ModuleSet Set, CampaignRunner Runner) Start(TempModules scratch, string calendar = "", string every = "\"every_seconds\": 3", bool probe = false, bool turn = false, bool scheduleProbe = false, DomainRegistry? domains = null, string tacticsFields = "")
     {
         scratch.Module("jr-art", "assets");
@@ -500,6 +557,10 @@ public sealed class ClockJumpDeathTests
                     const hp = body?.members[0]?.tracks.find(track => track.id === "hp")?.current ?? 0;
                     say(`${label}:${read("campaign.now_ms")}:${hp}:${roll(100)}`);
                 }
+                command("nested-jump", () => { after(7, "jump_once"); after(18, "observe_end"); });
+                timer("jump_once", () => { const now = read("campaign.now_ms"); const scale = slice("calendar").game_ms / now; say(`jump:${now}`); op({ op: "advance_time", minutes: 6 * scale / 60000 }); });
+                timer("observe_end", () => { say("end:" + read("campaign.now_ms")); });
+                on("clock.jumped", (event) => { if (event.delta_game_ms < 100 && event.reason !== "test") { say(`jumped:${event.reason}:${event.delta_game_ms}`); } });
                 command("arm", () => { after(12000, "first"); after(21000, "second"); });
                 timer("first", () => { observe("first"); after(9000, "third"); });
                 timer("second", () => observe("second"));
