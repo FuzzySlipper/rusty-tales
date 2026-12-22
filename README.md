@@ -352,7 +352,7 @@ boundaries, auto-bridged TS APIs, cross-module panel reads, and Asset Studio
 integration). External C# module baking (`"native"` in `module.json`,
 `tales schema native`) is currently shelved in favor of Data + bounded TS +
 promoting shared mechanisms into Tales C#; existing fixtures still verify with
-`dotnet build src/RustyTales.Cli -p:TalesWorkspaces=tests/Fixtures/volley-workspace`.
+`dotnet build src/RustyTales.Cli -p:TalesWorkspaces=$PWD/tests/Fixtures/volley-workspace`.
 
 ### 6. Import a Dungeon Craft (UAF) or FRUA (.DSN) design
 

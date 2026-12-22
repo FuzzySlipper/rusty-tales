@@ -307,7 +307,7 @@ build a baked `tales` from the fixture workspace (the default build bakes
 nothing):
 
 ```bash
-dotnet build src/RustyTales.Cli -p:TalesWorkspaces=tests/Fixtures/volley-workspace
+dotnet build src/RustyTales.Cli -p:TalesWorkspaces=$PWD/tests/Fixtures/volley-workspace
 ```
 
 Golden transcripts live in `tests/RustyTales.Tests/Golden/`. After an

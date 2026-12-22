@@ -483,7 +483,7 @@ Existing fixture domains (`tests/Fixtures/volley-workspace`) remain supported
 and verified by CI:
 
 ```bash
-dotnet build src/RustyTales.Cli -p:TalesWorkspaces=tests/Fixtures/volley-workspace
+dotnet build src/RustyTales.Cli -p:TalesWorkspaces=$PWD/tests/Fixtures/volley-workspace
 TALES_WORKSPACES=$PWD/tests/Fixtures/volley-workspace rusty dev
 ```
 
