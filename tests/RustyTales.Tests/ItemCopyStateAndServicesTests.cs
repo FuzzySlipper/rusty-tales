@@ -8,6 +8,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
@@ -986,6 +987,7 @@ public sealed class ItemCopyStateAndServicesTests
         void AssertUsesBobsBell(string command)
         {
             string place = EntityPlace.PackItem(bob.Id, 2).Key;
+            state.Variables["last_use"] = Value.Of("");
             runner.Execute(command, DeterministicRandom.Shared);
             Assert.Equal($"field target {bob.Id} place {place}", state.Variables["last_use"].Text);
             Assert.True(EntityPlace.TryParse(place, out EntityPlace? parsed));
