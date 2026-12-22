@@ -735,6 +735,8 @@ internal sealed partial class TacticalWorld
                     Strike(actor, action, entered);
                 }
 
+                _state.Pacing.Orders.RemoveAll(order => order.Begun && order.Key == TacticsRounds.KeyOf(actor));
+
                 _state.Moment?.Landing.Remove(TacticsRounds.KeyOf(actor));
 
                 if (!Over && _bodies.ContainsKey(actor.Body.Id) && ReferenceEquals(state.Action, entered))

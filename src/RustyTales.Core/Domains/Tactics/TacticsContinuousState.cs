@@ -14,6 +14,12 @@ public sealed class TacticsPacingState
     /// <summary>Whether turn-based rounds are played with everyone's orders at once (<see cref="TacticsRounds"/>).</summary>
     public bool Simultaneous { get; set; }
 
+    /// <summary>Whether the pacing was chosen or has been taken from the ruleset's combat, which says how fights begin until someone chooses.</summary>
+    public bool Chosen { get; set; }
+
+    /// <summary>Whether the party fell in the round of simultaneous turns being played: nobody acts any more, and its defeat is dealt with as the round ends.</summary>
+    public bool PartyFell { get; set; }
+
     /// <summary>The orders given for a round of simultaneous turns, then those still to begin as it plays.</summary>
     public List<RoundOrder> Orders { get; } = [];
 
@@ -54,6 +60,7 @@ public sealed class TacticsPacingState
         CurrentActor = null;
         Orders.Clear();
         RoundEndsMs = 0;
+        PartyFell = false;
         ActedAtMoment.Clear();
         SkippedThisRound.Clear();
         WaitingThisRound.Clear();
@@ -222,11 +229,12 @@ public sealed partial class TacticsSection
 
     private static void WriteContinuousExtensions(Utf8JsonWriter writer, TacticsState state)
     {
-        if (state.Pacing.TurnBased)
+        if (state.Pacing.TurnBased || state.Pacing.Chosen)
         {
             TacticsPacingState p = state.Pacing;
             writer.WriteStartObject("pacing");
-            writer.WriteBoolean("turn_based", true);
+            writer.WriteBoolean("turn_based", p.TurnBased);
+            if (p.PartyFell) writer.WriteBoolean("party_fell", true);
             if (p.Simultaneous) writer.WriteBoolean("simultaneous", true);
             if (p.RoundEndsMs > 0) writer.WriteNumber("round_ends_ms", p.RoundEndsMs);
             if (p.Orders.Count > 0)
@@ -432,6 +440,8 @@ public sealed partial class TacticsSection
         if (json.TryGetProperty("pacing", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.Object)
         {
             TacticsPacingState p = state.Pacing;
+            p.Chosen = true;
+            p.PartyFell = pEl.TryGetProperty("party_fell", out JsonElement fellEl) && fellEl.GetBoolean();
             p.TurnBased = pEl.TryGetProperty("turn_based", out JsonElement tbEl) && tbEl.GetBoolean();
             p.Simultaneous = pEl.TryGetProperty("simultaneous", out JsonElement simEl) && simEl.GetBoolean();
             p.RoundEndsMs = pEl.TryGetProperty("round_ends_ms", out JsonElement endsEl) ? endsEl.GetInt64() : 0;

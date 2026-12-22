@@ -199,9 +199,15 @@ public sealed class PartyStatus(CampaignRunner runner)
     /// The whole party is down outside a turn-based fight: asks <see cref="RpgHooks.PartyDefeat"/>
     /// first (allowing a respawn), else the campaign's wipe policy strands it where it fell and
     /// sends it to the wipe area, else the game ends. Either way party.defeated is raised.
+    /// In a round of simultaneous turns on the map, all of that comes as the round ends.
     /// </summary>
     internal void Defeat(DiceRoller dice, List<PlayFact> facts)
     {
+        if (Tactics.TacticsRounds.DefeatWaits(runner))
+        {
+            return;
+        }
+
         State.PendingLootTables.Clear();
         State.PendingEvents.Clear();
         if (TryRespawn(dice, facts))

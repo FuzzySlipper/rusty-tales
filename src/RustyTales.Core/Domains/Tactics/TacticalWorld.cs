@@ -78,8 +78,11 @@ internal sealed partial class TacticalWorld
     /// <summary>Whether the party is currently in this tactical area (even in party-free campaigns).</summary>
     private bool IsPartyArea => Campaign.Area == Area;
 
-    /// <summary>Whether this moment's world is done with: the game ended, or the party fell or left mid-step.</summary>
-    private bool Over => Campaign.Ended || !PartyHere;
+    /// <summary>
+    /// Whether this moment's world is done with: the game ended, or the party fell or left mid-step. What lands at the
+    /// moment the party falls in a round of simultaneous turns still does.
+    /// </summary>
+    private bool Over => Campaign.Ended || !PartyHere || (_state.Pacing.PartyFell && _state.Moment is null);
 
     /// <summary>Whether active tactical simulation must stop (campaign ended, left this area, or awaiting blocking input), supporting empty-party campaigns (#12016).</summary>
     private bool SimulationHalted => Campaign.Ended || !IsPartyArea || _context.Runner.IsWorldHeld() || _context.Runner.SettingOut;

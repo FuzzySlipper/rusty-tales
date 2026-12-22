@@ -28,6 +28,10 @@ public static class DefeatedRule
     public static decimal? RoundMs(RuleSet rules) =>
         DefaultCombat(rules) is Definition combat ? combat.Json.GetProperty("round_seconds").GetDecimal() * 1000m : null;
 
+    /// <summary>Whether that combat's fighters all act at once (<c>"turns": "simultaneous"</c>).</summary>
+    public static bool SimultaneousTurns(RuleSet rules) =>
+        DefaultCombat(rules) is Definition combat && combat.Json.TryGetProperty("turns", out System.Text.Json.JsonElement turns) && turns.ValueEquals("simultaneous");
+
     /// <summary>Whether the fallen still take the turns their conditions act on (that combat's <c>downed_conditions</c>).</summary>
     public static bool DownedConditions(RuleSet rules) =>
         DefaultCombat(rules)?.Json.TryGetProperty("downed_conditions", out System.Text.Json.JsonElement downed) == true && downed.GetBoolean();

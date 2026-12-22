@@ -1,3 +1,4 @@
+using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 
 namespace RustyTales.Core.Domains.Tactics;
@@ -5,6 +6,34 @@ namespace RustyTales.Core.Domains.Tactics;
 /// <summary>A round of simultaneous turns as it plays out (<see cref="TacticsRounds"/>): its orders begin, and what lands at one moment lands together.</summary>
 internal sealed partial class TacticalWorld
 {
+    /// <summary>How long a round of the ruleset's combat is on the simulation clock, or null in a ruleset with no combat.</summary>
+    internal long? CombatRoundMs => DefeatedRule.RoundMs(_context.Rules) is decimal gameMs
+        ? Math.Max(1, (long)decimal.Ceiling(gameMs / _context.Runner.TimelineScale))
+        : null;
+
+    /// <summary>Whether a foe standing here is after one of the player's people, or perceives them now.</summary>
+    internal bool IsPlayerNoticed()
+    {
+        List<TacticalBody> players = Bodies.Where(body => PlacementOf(body).Player && !IsBodyDown(body)).ToList();
+        return Bodies.Any(body => !PlacementOf(body).Player && !IsBodyDown(body) && Notices(body));
+
+        bool Notices(TacticalBody body)
+        {
+            List<TacticalBody> foes = players.Where(player => IsHostile(body, player) || IsHostile(player, body)).ToList();
+            if (foes.Count == 0)
+            {
+                return false;
+            }
+
+            if (BehaviorOf(body) is not TacticalBehavior behavior)
+            {
+                return foes.Any(player => (IsContinuous ? SeesContinuous(body, player) : Sees(body, player)).Seen);
+            }
+
+            return foes.Any(player => player.Id == body.Mind?.Target) || Look(body, behavior).Any(seen => foes.Any(player => player.Id == seen.Body));
+        }
+    }
+
     /// <summary>Why <paramref name="actor"/> can't be given <paramref name="order"/>, to begin at <paramref name="atMs"/>.</summary>
     internal string? OrderRefusal(Actor actor, RoundOrder order, long atMs)
     {
@@ -25,7 +54,7 @@ internal sealed partial class TacticalWorld
     /// </summary>
     internal void PlayMoment(long atMs)
     {
-        while (!SimulationHalted && (LandTogether(atMs) || BeginOrders(atMs)))
+        while (!Over && !SimulationHalted && (LandTogether(atMs) || BeginOrders(atMs)))
         {
         }
     }
@@ -133,7 +162,7 @@ internal sealed partial class TacticalWorld
             TimedAction action = ActionNamed(order.Action);
             if (StartAction(actor, action, at: order.Target, ordered: true) is not string why)
             {
-                if (order.Otherwise is not null)
+                if (order.Otherwise is not null || order.Target is not null)
                 {
                     orders.Add(order with { Begun = true });
                 }
@@ -170,22 +199,29 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>
-    /// <paramref name="actor"/>'s action no longer reaches whom it was aimed at as it lands. With a fallback in the order,
-    /// it ends there and the fallback begins once they are ready; without one, the action goes on as it would anyway.
+    /// <paramref name="actor"/>'s action no longer reaches whom it was aimed at as it lands. An order that named them is
+    /// lost and strikes no one else. With a fallback in the order, the action ends there and the fallback begins once they
+    /// are ready. Returns false for anything else, which aims again.
     /// </summary>
-    private bool FallBack(Actor actor, ActorState state)
+    private bool LosesOrder(Actor actor, RunningAction running)
     {
         List<RoundOrder> orders = _state.Pacing.Orders;
         string key = TacticsRounds.KeyOf(actor);
-        if (orders.FirstOrDefault(order => order.Begun && order.Key == key) is not { Otherwise: RoundOrder otherwise } order)
+        if (orders.FirstOrDefault(order => order.Begun && order.Key == key) is not RoundOrder order)
         {
             return false;
         }
 
         orders.Remove(order);
-        state.Action = null;
-        ReportLost(actor, order, "its target is out of reach", otherwise);
-        orders.Add(otherwise with { AtMs = Math.Max(NowMs, state.ReadyMs) });
+        string why = running.Target is string target && Body(target) is null && ActorById(target) is null ? "its target is gone" : "its target is out of reach";
+        ReportLost(actor, order, why, order.Otherwise);
+        if (order.Otherwise is RoundOrder otherwise)
+        {
+            ActorState state = actor.Body.Actors[actor.Id];
+            state.Action = null;
+            orders.Add(otherwise with { AtMs = Math.Max(NowMs, state.ReadyMs) });
+        }
+
         return true;
     }
 

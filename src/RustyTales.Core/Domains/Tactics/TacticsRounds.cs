@@ -1,4 +1,5 @@
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Combat;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
@@ -40,6 +41,67 @@ internal sealed class RoundMoment
 /// </summary>
 internal static class TacticsRounds
 {
+    /// <summary>
+    /// In a ruleset whose combat has simultaneous turns, or where they were chosen: begins a round as soon as a foe
+    /// notices the player's people, so that the clock holds for their orders. Until then time runs as the area has it.
+    /// </summary>
+    public static void Meet(CampaignContext context)
+    {
+        CampaignRunner runner = context.Runner;
+        if (TacticsDomain.Find(context.State) is not TacticsState { Pacing: TacticsPacingState p } state)
+        {
+            return;
+        }
+
+        if (!p.Chosen && DefeatedRule.SimultaneousTurns(runner.Rules))
+        {
+            p.Chosen = p.TurnBased = p.Simultaneous = true;
+        }
+
+        if (!p.TurnBased || !p.Simultaneous || p.Phase != "none"
+            || context.Campaign.Ended || runner.IsWorldHeld() || runner.SettingOut || !runner.EvaluateClock().RunsClock)
+        {
+            return;
+        }
+
+        long nowMs = state.Now(context.Campaign.Clock);
+        if (TacticalWorld.OpenReadOnly(context, nowMs) is not TacticalWorld world || !world.IsPlayerNoticed())
+        {
+            return;
+        }
+
+        TacticsPacing.BeginRound(world, p, round: 1, nowMs);
+        if (p.Phase != "orders")
+        {
+            return;
+        }
+
+        // With everyone busy for longer than the round, it waits until someone can be given an order.
+        if (Waiting(world, p).Count == 0)
+        {
+            p.ResetRoundState();
+            return;
+        }
+
+        context.Emit(State(world, p));
+    }
+
+    /// <summary>
+    /// Whether the party's defeat waits, because a round of simultaneous turns is being played: the round passes whole.
+    /// Nobody acts in what is left of it.
+    /// </summary>
+    public static bool DefeatWaits(CampaignRunner runner)
+    {
+        if (TacticsDomain.Find(runner.State.Domains)?.Pacing is not { TurnBased: true, Simultaneous: true, Phase: "landing" } p)
+        {
+            return false;
+        }
+
+        p.PartyFell = true;
+        p.Orders.Clear();
+        return true;
+    }
+
     /// <summary>The player's fighters who can act in this round and have neither an order nor passed.</summary>
     public static List<TacticalWorld.Actor> Waiting(TacticalWorld world, TacticsPacingState p) =>
         Orderable(world)
@@ -169,7 +231,7 @@ internal static class TacticsRounds
     /// <summary>When the round's next order begins or next action moves on, while one plays; null while the world is held.</summary>
     public static ClockDeadline? NextMoment(CampaignContext context)
     {
-        if (Playing(context) is not TacticsPacingState p || context.Runner.IsWorldHeld() || context.Runner.SettingOut)
+        if (Playing(context) is not TacticsPacingState { PartyFell: false } p || context.Runner.IsWorldHeld() || context.Runner.SettingOut)
         {
             return null;
         }
@@ -192,10 +254,25 @@ internal static class TacticsRounds
     public static ClockDeadline? NextRoundEnd(CampaignContext context) =>
         Playing(context) is TacticsPacingState p ? new ClockDeadline(ClockTimeBasis.Simulation, p.RoundEndsMs) : null;
 
-    /// <summary>The round is over: the party moves, or, with no one left to fight, the clock runs on.</summary>
+    /// <summary>The round is over: the party moves, or, with no one left to fight, the clock runs on. A party that fell in it is now defeated.</summary>
     public static void EndRound(CampaignContext context)
     {
-        TacticsPacingState p = TacticsDomain.StateOf(context.State).Pacing;
+        TacticsState state = TacticsDomain.StateOf(context.State);
+        TacticsPacingState p = state.Pacing;
+        if (p.PartyFell)
+        {
+            p.ResetRoundState();
+            string area = context.Campaign.Area.QualifiedId;
+            state.Projectiles.RemoveAll(shot => shot.Area == area);
+            foreach (ActorState actor in state.Areas.GetValueOrDefault(area)?.Values.SelectMany(body => body.Actors.Values) ?? [])
+            {
+                actor.Action = null;
+            }
+
+            context.DefeatParty();
+            return;
+        }
+
         if (TacticalWorld.Open(context, context.NowMs) is not TacticalWorld world || !TacticsPacing.IsEngaged(world))
         {
             p.ResetRoundState();

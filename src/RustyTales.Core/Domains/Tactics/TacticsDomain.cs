@@ -58,7 +58,7 @@ public sealed class TacticsDomain : ITalesDomain
         "set_tactics_pacing",
         "Switches live combat pacing between real time, recovery-ordered turns and simultaneous turns over the current tactical area.",
         [
-            new("mode", new EnumKind(["turn", "simultaneous", "real_time", "toggle"]), true, "Target pacing mode: \"turn\" (one fighter at a time, by recovery), \"simultaneous\" (everyone is given an order, then all act at once), \"real_time\", or \"toggle\" (between real time and \"turn\")."),
+            new("mode", new EnumKind(["turn", "simultaneous", "real_time", "toggle"]), true, "Target pacing mode: \"turn\" (one fighter at a time, by recovery), \"simultaneous\" (everyone is given an order, then all act at once), \"real_time\", or \"toggle\" (between real time and turns). A game starts in \"simultaneous\" when the ruleset's combat has turns \"simultaneous\", else in real time."),
         ],
         """{ "op": "set_tactics_pacing", "mode": "turn" }""");
 
@@ -399,6 +399,7 @@ public sealed class TacticsDomain : ITalesDomain
             CampaignRunner runner = CampaignContext.Of(context).Runner;
             return !runner.InPacingAdvance && TacticsPacing.IsHoldingClock(runner);
         }));
+        domain.ClockStep(new ClockStep(ClockPhase.Events, "tactics.meet", (context, _) => TacticsRounds.Meet(CampaignContext.Of(context))));
         // In simultaneous turns every action moves on at its exact moment, before whatever else is due then.
         domain.ClockWork(new ClockWork("tactics.moment", ClockPhase.Actions, context => TacticsRounds.NextMoment(CampaignContext.Of(context)), context =>
             TacticalWorld.Open(CampaignContext.Of(context), context.NowMs)?.PlayMoment(context.NowMs)));

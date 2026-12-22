@@ -694,17 +694,20 @@ rules that make this fair and repeatable:
   themselves do so last, from the same starting position.
 - Everything that lands at one moment lands before anyone falls to it, so two
   equally fast killing blows both kill. Whether an order is possible is asked
-  once for the whole moment, before any of it is carried out. Reactions happen
-  inside the order they answer.
+  once for the whole moment, before any of it is carried out. A fighter with
+  two orders due then carries out both, even if killed or stunned by another's
+  at that moment. Reactions happen inside the order they answer.
 - What the clock had due at that moment (a poison's pulse, a timer) comes after
   the orders of the moment. What was due earlier has already happened, and may
   have stopped them.
 - An order that has become impossible (its target gone, its fighter down or
   stunned) is lost and reported as `order_lost`, unless it was given with
   another to fall back on.
-- A fight in which everyone falls is lost for the party.
+- A fight in which everyone falls is lost for the party. The round it ends in
+  still passes whole.
 
-The same way to play exists on the map, as a pacing (see Runtime).
+Fights on the map take the turns and the round length of the ruleset's first
+combat, so they are planned the same way there (see Runtime).
 
 A combat can declare `flee` rules that test at the start of a creature's turn,
 and an action can use the `flee` operation. Escaping marks the creature out of
@@ -1521,12 +1524,19 @@ between commands, and `hold` and `tick` are refused there.
 A fight on the map can also be taken in turns without leaving it, in any clocked
 area: `pacing turn` holds the clock at whoever of the party is ready next, and
 `pacing simultaneous` holds it until each of the party has an order (`act`, with
-`--else` for a fallback; `pass`; `take-back`), then plays one round for everyone.
+`--else` for a fallback; `pass`; `take-back`), then plays one round for everyone,
+`round_seconds` of the ruleset's first combat long. When that combat has
+`"turns": "simultaneous"`, this is how fights on the map begin without anyone asking:
+time runs until a foe notices the party, then the clock holds for orders. A player
+or script can choose another pacing, and the choice is kept.
 Actions keep the timing they have in real time, so a quick one lands before a
 slow one, and the rules for one moment are those of simultaneous turns on a
 separate screen: all blows of a moment land, then the fallen fall, then what else
 was due happens. A foe that isn't in reach comes closer and acts in the same
-round if it still can. A shot in flight strikes when it arrives. After either
+round if it still can. A shot in flight strikes when it arrives. An order at someone by
+name is lost if they are gone when it lands, and strikes no one else; one that named nobody
+aims again. If the party falls, nobody acts for the rest of the round, and its defeat
+comes as the round ends. After either
 kind of round the party may move for `turn_movement_ms`.
 
 Rest, travel and training take time and have their result at the end of it. The fare or fee is paid first, and the party

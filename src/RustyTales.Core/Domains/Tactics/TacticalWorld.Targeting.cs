@@ -434,7 +434,13 @@ internal sealed partial class TacticalWorld
         if (shape.IsAlly)
         {
             List<Actor> allies = EligibleAllies(actor, shape);
-            Actor? targetAlly = allies.FirstOrDefault(ally => ally.Id == running.Target) ?? DefaultAlly(actor, allies);
+            Actor? targetAlly = allies.FirstOrDefault(ally => ally.Id == running.Target);
+            if (targetAlly is null && LosesOrder(actor, running))
+            {
+                return;
+            }
+
+            targetAlly ??= DefaultAlly(actor, allies);
             if (targetAlly is null)
             {
                 _context.Emit(new ActionMissedFact(Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, "no target", NowMs));
@@ -450,7 +456,9 @@ internal sealed partial class TacticalWorld
             return;
         }
 
-        if (IsContinuous && !shape.IsArea && (shape.IsCrosshair || shape.Pellets > 1 || !shape.RequireTarget))
+        // A shot along the way its shooter faces aims at no one, unless an order named someone.
+        bool free = IsContinuous && !shape.IsArea && (shape.IsCrosshair || shape.Pellets > 1 || !shape.RequireTarget);
+        if (free && (_state.Moment is null || running.Target is null))
         {
             StrikeContinuousCrosshair(actor, action, running, shape);
             return;
@@ -458,6 +466,18 @@ internal sealed partial class TacticalWorld
 
         // What lands at one moment of simultaneous turns reaches whoever it could as that moment began.
         List<Reach> aimable = _state.Moment?.Landing.GetValueOrDefault(TacticsRounds.KeyOf(actor)) ?? Aimable(actor, shape, running.Target);
+        TacticalBody? target = aimable.FirstOrDefault(reach => reach.Body.Id == running.Target)?.Body;
+        if (target is null && LosesOrder(actor, running))
+        {
+            return;
+        }
+
+        if (free)
+        {
+            StrikeContinuousCrosshair(actor, action, running, shape);
+            return;
+        }
+
         if (shape.IsArea)
         {
             if (aimable.Count == 0)
@@ -479,14 +499,8 @@ internal sealed partial class TacticalWorld
             return;
         }
 
-        TacticalBody? target = aimable.FirstOrDefault(reach => reach.Body.Id == running.Target)?.Body;
         if (target is null)
         {
-            if (FallBack(actor, actor.Body.Actors[actor.Id]))
-            {
-                return;
-            }
-
             if (Select(actor, action, aimable) is not string chosen)
             {
                 _context.Emit(new ActionMissedFact(Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, "no target", NowMs));

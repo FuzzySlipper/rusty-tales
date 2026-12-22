@@ -301,6 +301,15 @@ public sealed partial class CombatRunner
         }
     }
 
+    /// <summary>Takes what <see cref="GiveBack"/> gave.</summary>
+    private static void TakeBack(Combatant actor, IReadOnlyDictionary<string, int> cost)
+    {
+        foreach ((string budget, int amount) in cost)
+        {
+            actor.Budget[budget] -= amount;
+        }
+    }
+
     /// <summary><paramref name="actor"/> gets away: at once, or in simultaneous turns as its order for the round.</summary>
     private void Flee(Combatant actor)
     {
@@ -414,17 +423,18 @@ public sealed partial class CombatRunner
     }
 
     /// <summary>
-    /// Finds out which orders can be carried out at this moment, before any of them is. Each fighter has one of them at
-    /// a time: a second one due at the same moment lands after everyone's first.
+    /// Finds out which orders can be carried out at this moment, before any of them is. A fighter's second one lands after
+    /// everyone's first, whatever those did to the fighter.
     /// </summary>
     private void GatherOrders(RoundPlan plan)
     {
-        List<PlannedOrder> due = plan.Orders
+        List<(PlannedOrder Order, int Place)> due = plan.Orders
             .Where(order => order.LandsAtMs <= _roundElapsedMs)
             .GroupBy(order => order.ActorId)
-            .Select(orders => orders.First())
+            .SelectMany(orders => orders.Select((order, place) => (Order: order, Place: place)))
+            .OrderBy(entry => entry.Place)
             .ToList();
-        foreach (PlannedOrder order in due)
+        foreach ((PlannedOrder order, int place) in due)
         {
             plan.Orders.Remove(order);
             Combatant actor = Find(order.ActorId)!;
@@ -432,6 +442,15 @@ public sealed partial class CombatRunner
             if (problem is null && order.Use is null)
             {
                 plan.Landing.Add(new LandingOrder(order, null));
+                continue;
+            }
+
+            if (problem is null && place > 0)
+            {
+                GiveBack(actor, order.Cost);
+                CheckLanding(actor, order, out LandingOrder? atFirst);
+                TakeBack(actor, order.Cost);
+                plan.Landing.Add(new LandingOrder(order, null, Later: true, atFirst));
                 continue;
             }
 
@@ -528,7 +547,11 @@ public sealed partial class CombatRunner
         Combatant actor = Find(order.ActorId)!;
         _activeActor = actor;
         _turn = actor;
-        if (landing.Choice is not CombatActionChoice choice)
+        if (landing.Later)
+        {
+            CarryOutLater(actor, landing);
+        }
+        else if (landing.Choice is not CombatActionChoice choice)
         {
             Escape(actor);
         }
@@ -538,6 +561,41 @@ public sealed partial class CombatRunner
         }
 
         FinishCurrentTurn();
+    }
+
+    /// <summary>
+    /// Carries out an order that follows another of the same fighter's at the same moment: as it is possible after that
+    /// one, else as it was when the moment began, else its fallback.
+    /// </summary>
+    private void CarryOutLater(Combatant actor, LandingOrder landing)
+    {
+        PlannedOrder order = landing.Order;
+        GiveBack(actor, order.Cost);
+        string? reason = CheckLanding(actor, order, out LandingOrder? now);
+        foreach (LandingOrder possible in new[] { now, landing.AtFirst }.OfType<LandingOrder>())
+        {
+            Spend(actor, UseOf(actor, possible.Order)!.Action);
+            string? refused = Perform(actor, possible.Order, possible.Choice!);
+            if (refused is null)
+            {
+                return;
+            }
+
+            reason ??= refused;
+        }
+
+        if (order.Otherwise is not PlannedOrder otherwise || CheckLanding(actor, otherwise, out LandingOrder? instead) is not null)
+        {
+            Record(new OrderLostFact(actor.DisplayName, order.Name, reason!), subject: actor);
+            return;
+        }
+
+        Record(new OrderLostFact(actor.DisplayName, order.Name, reason!, otherwise.Name), subject: actor);
+        Spend(actor, UseOf(actor, instead!.Order)!.Action);
+        if (Perform(actor, instead.Order, instead.Choice!) is string failed)
+        {
+            Record(new OrderLostFact(actor.DisplayName, otherwise.Name, failed), subject: actor);
+        }
     }
 
     /// <summary>Returns why the order came to nothing after all, or null once it has been carried out.</summary>

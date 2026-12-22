@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
@@ -92,17 +93,25 @@ internal static class TacticsPacing
 
     /// <summary>
     /// Switches between real time, recovery-ordered turns (<c>turn</c>) and simultaneous turns over the same
-    /// <see cref="TacticsState"/>; <c>toggle</c> leaves turns, or takes them one by one. A change drops the round and its orders; actions already begun go on.
+    /// <see cref="TacticsState"/>; <c>toggle</c> leaves turns, or takes them as the ruleset's combat does. A change drops the round and its orders; actions already begun go on.
     /// </summary>
     public static void SetMode(TacticalWorld world, CampaignRunner runner, string mode, DiceRoller dice, List<PlayFact> facts)
     {
         TacticsPacingState p = TacticsDomain.StateOf(runner.State.Domains).Pacing;
         bool turnBased = mode == "toggle" ? !p.TurnBased : mode != "real_time";
-        bool simultaneous = turnBased && mode == "simultaneous";
+        bool simultaneous = turnBased && (mode == "simultaneous" || (mode == "toggle" && DefeatedRule.SimultaneousTurns(runner.Rules)));
+        p.Chosen = true;
         if (p.Simultaneous != simultaneous)
         {
+            bool fell = p.PartyFell;
             p.ResetRoundState();
             p.Simultaneous = simultaneous;
+            if (fell)
+            {
+                p.TurnBased = turnBased;
+                runner.PartyStatus.Defeat(dice, facts);
+                return;
+            }
         }
 
         if (!turnBased)
@@ -334,12 +343,13 @@ internal static class TacticsPacing
         return engaged.Any(e => e.IsParty) && engaged.Any(e => !e.IsParty);
     }
 
-    private static void BeginRound(TacticalWorld world, TacticsPacingState p, int round, long nowMs)
+    public static void BeginRound(TacticalWorld world, TacticsPacingState p, int round, long nowMs)
     {
         List<(TacticalWorld.Actor Actor, bool IsParty)> engaged = EngagedActors(world);
         bool hasHostile = engaged.Any(e => !e.IsParty);
         bool hasParty = engaged.Any(e => e.IsParty);
-        if (!hasHostile || !hasParty)
+        bool over = p.Simultaneous && round > 1 && !world.IsPlayerNoticed();
+        if (!hasHostile || !hasParty || over)
         {
             p.ResetRoundState();
             return;
@@ -359,7 +369,7 @@ internal static class TacticsPacing
         p.Phase = p.Simultaneous ? "orders" : "action";
         p.Orders.Clear();
         p.RoundElapsedMs = 0;
-        p.RoundLengthMs = maxRecovery;
+        p.RoundLengthMs = (p.Simultaneous ? world.CombatRoundMs : null) ?? maxRecovery;
         p.MovementLeftMs = 0;
         p.CurrentActor = null;
         p.ActedAtMoment.Clear();

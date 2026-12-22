@@ -502,7 +502,7 @@ internal static partial class TacticsCommands
 
         public override IReadOnlyList<string> Syntax => ["pacing [turn|simultaneous|real_time|toggle|status]"];
 
-        public override string Description => "Switches live combat pacing between real time, recovery-ordered turns and simultaneous turns (the clock holds while everyone is given an order with act, then all act at once over one round), or reports the current pacing state.";
+        public override string Description => "Switches live combat pacing between real time, recovery-ordered turns and simultaneous turns (the clock holds while everyone is given an order with act, then all act at once over one round), or reports the current pacing state. A ruleset whose combat has turns \"simultaneous\" starts with those.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
         {

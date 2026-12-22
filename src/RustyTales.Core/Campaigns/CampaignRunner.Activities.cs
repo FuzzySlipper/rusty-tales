@@ -180,6 +180,7 @@ public sealed partial class CampaignRunner
         try
         {
             InScope(random, facts, call);
+            Domains.Tactics.TacticsRounds.Meet(new CampaignContext(this, null, facts));
         }
         finally
         {

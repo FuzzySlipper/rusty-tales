@@ -206,6 +206,43 @@ public sealed class SimultaneousTurnsTests
         Assert.Equal(10, Health(seen, ann));
     }
 
+    /// <summary>
+    /// Ann has two orders for the moment the first ogre's order at her lands. Killed or stunned by it, she still carries
+    /// out both, since both were due by then. One that lands later is lost.
+    /// </summary>
+    [Theory]
+    [InlineData("blow", "blow", "blow", 2, false)]
+    [InlineData("blow", "blow", "blow", 2, true)]
+    [InlineData("stun", "stun", "stun", 2, false)]
+    [InlineData("blow", "blow", "hammer", 1, false)]
+    [InlineData("stun", "stun", "blow", 1, false)]
+    public void EverythingDueAtOneMomentLandsWhateverHappensToItsFighter(string foes, string first, string then, int landed, bool save)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, reactions: save ? """, "reactions": ["parry"]""" : "", actions: 2);
+        StartFight(runner);
+        (string ann, string bo, string ogre, string other) = (At(runner, 1, 1), At(runner, 1, 2), At(runner, 2, 1), At(runner, 2, 2));
+        Order(runner, ann, first, ogre);
+        Order(runner, ann, then, other);
+        End(runner, bo);
+        End(runner, other);
+        Order(runner, ogre, foes, ann);
+        CombatObservation seen = Submit(runner, new CombatCommand.EndTurn(ogre)).Observation;
+        if (save)
+        {
+            // Ann may parry, so the fight waits with her second order still to come.
+            Assert.Equal((CombatPhase.AwaitingInterrupt, ann), (seen.Phase, seen.PendingDecision!.ActorId));
+            runner = Reload(set, runner);
+            CombatObservation asked = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+            seen = Submit(runner, new CombatCommand.Decide(asked.PendingDecision!.Id, asked.PendingDecision.Options![0].Id)).Observation;
+        }
+
+        List<string> hurt = seen.Combatants.Where(member => member.Id != ann && (Health(seen, member.Id) == 0 || member.Conditions is { Count: > 0 })).Select(member => member.Id).ToList();
+        Assert.Equal(landed == 2 ? [ogre, other] : [ogre], hurt);
+        Assert.Equal(2 - landed, Facts<OrderLostFact>(seen).Count);
+        Assert.Equal(Round, runner.State.Time.GameMs);
+    }
+
     [Fact]
     public void OrdersCanBeTakenBackUntilEveryoneIsReady()
     {
@@ -355,10 +392,10 @@ public sealed class SimultaneousTurnsTests
         timer("broken", () => op({ op: "run_event", event: "st-camp:broken" }));
         """;
 
-    private static (ModuleSet Set, CampaignRunner Runner) Start(TempModules scratch, bool manual = true, string reactions = "") =>
-        Begin(Load(scratch, reactions: reactions), manual);
+    private static (ModuleSet Set, CampaignRunner Runner) Start(TempModules scratch, bool manual = true, string reactions = "", int actions = 1) =>
+        Begin(Load(scratch, reactions: reactions, actions: actions), manual);
 
-    private static ModuleSet Load(TempModules scratch, string combat = "", string reactions = "")
+    private static ModuleSet Load(TempModules scratch, string combat = "", string reactions = "", int actions = 1)
     {
         scratch.Module("st-art", "assets");
         scratch.Module("st-rules", "ruleset");
@@ -384,7 +421,7 @@ public sealed class SimultaneousTurnsTests
               { "type": "character", "id": "ogre", "name": "Ogre", "vitals": { "tracks": { "hp": "10", "parries": "0" } }, "combat": { "actions": [{ "action": "blow" }] } },
               {
                 "type": "combat", "id": "fight", "name": "Fight", "round_seconds": 10, "track": "hp", "defeated": "self.hp <= 0", "dead": "never", {{combat}}
-                "turns": "simultaneous", "budget": [{ "id": "action", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 }],
+                "turns": "simultaneous", "budget": [{ "id": "action", "per_turn": {{actions}} }, { "id": "reaction", "per_turn": 1 }],
                 "actions": [{ "action": "strike" }, { "action": "hammer" }, { "action": "flail" }, { "action": "stun" }]
               }
             ]

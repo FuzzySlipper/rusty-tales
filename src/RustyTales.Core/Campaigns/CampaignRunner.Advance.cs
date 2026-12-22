@@ -367,7 +367,7 @@ public sealed partial class CampaignRunner
     /// <summary>How much due work may run at one moment before the game stops with a report instead of never moving on.</summary>
     private const int ClockWorkRunsPerInstant = 100_000;
 
-    private decimal TimelineScale => (decimal)Calendar.TimeScale;
+    internal decimal TimelineScale => (decimal)Calendar.TimeScale;
 
     private decimal ExactCalendarTime => _state.Time.GameMs + _state.Time.GameFractionMs;
 

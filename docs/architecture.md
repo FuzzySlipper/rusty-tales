@@ -1168,8 +1168,11 @@ over `ISpatialSession`:
   with a party movement-budget phase (`turn_movement_ms`, `end-move`). While the
   clock is held, a step in a grid area is done at once and paid from that budget.
 - **Simultaneous turns on the map** (`TacticsRounds.cs`,
-  `TacticalWorld.Rounds.cs`): `pacing simultaneous` works in grid and
-  continuous areas alike. `TacticsPacingState` goes through `orders` (clock
+  `TacticalWorld.Rounds.cs`): they work in grid and continuous areas alike.
+  `TacticsRounds.Meet` takes the pacing from the ruleset's first combat until
+  someone chooses one (`Chosen`), and begins a round when a foe notices the
+  party. It runs as each call from outside ends and at the end of each clock step
+  (`tactics.meet`). `TacticsPacingState` goes through `orders` (clock
   held; `Orders` saved), `landing` and `movement`. When nobody is left to ask,
   `TacticsRounds.Play` sets the orders in body and actor order, adds one for
   every other fighter to choose for themselves, and advances the clock by the
@@ -1179,7 +1182,8 @@ over `ISpatialSession`:
   `TacticalWorld.PlayMoment` lands what is due together: a `RoundMoment` holds
   back falls and interruptions, and whom each blow could reach, until all of the
   moment has landed. It is never saved, since nothing waits inside a moment. A
-  clock failure after it leaves the round to go on from there.
+  clock failure after it leaves the round to go on from there. While a round is
+  played `PartyStatus.Defeat` only marks `PartyFell`, and `EndRound` deals with it.
   `round_order` facts report orders given and lost.
 - **3D navigation AI, factions & provocation:** Ground bodies steer through
   Engine `ISpatialSession.BuildNavigation` / `EvaluateNavigationStep`
@@ -1647,7 +1651,7 @@ round's start and ends with it. The `RoundPlan` (saved with the fight) collects
 `PlannedOrder`s while the clock is held, works out their moments once everyone is
 ready, and lands them moment by moment: the clock moves to the moment, the
 orders that are still possible are carried out in listing order with falls and
-escapes held back, those are settled, and only then does the clock run what was
+escapes held back (a fighter's second order after everyone's first), those are settled, and only then does the clock run what was
 due there. Budgets are spent as orders are given; spells, pools and items as
 they land. A creature's turn runs start-of-turn condition
 operations, a flee rule when one matches, a skip if a condition prevents

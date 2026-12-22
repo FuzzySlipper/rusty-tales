@@ -46,7 +46,12 @@ public sealed record PlannedOrder(
 }
 
 /// <summary>An order found possible at its moment, with the choice it was found possible as, which stands until it is carried out.</summary>
-public sealed record LandingOrder(PlannedOrder Order, CombatActionChoice? Choice);
+/// <param name="Later">
+/// Whether its fighter carries out another order at the same moment first, which may bring this one within reach. It is
+/// then looked at once more after that one.
+/// </param>
+/// <param name="AtFirst">For such a one, what it was found possible as when the moment began, if it was.</param>
+public sealed record LandingOrder(PlannedOrder Order, CombatActionChoice? Choice, bool Later = false, LandingOrder? AtFirst = null);
 
 /// <summary>Someone who fell to an enemy's order, and whose allies may react.</summary>
 public sealed record PlannedFall(string FallenId, string ById);

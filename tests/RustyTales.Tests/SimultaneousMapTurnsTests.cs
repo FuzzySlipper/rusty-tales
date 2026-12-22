@@ -15,7 +15,7 @@ namespace RustyTales.Tests;
 
 /// <summary>
 /// Simultaneous turns on the map (#12110): the clock holds while each of the party is given an order, then everyone
-/// acts over one round of a second. Ann and Bo stand before an ogre. Every hit takes ten of someone's ten health; a jab
+/// acts over one round, as long as the combat says (three seconds in the fixture's own rules). Ann and Bo stand before an ogre. Every hit takes ten of someone's ten health; a jab
 /// lands after 300 ms, a blow (all the ogre has) after 500 ms, a hammer after 800 ms.
 /// </summary>
 public sealed class SimultaneousMapTurnsTests
@@ -38,7 +38,7 @@ public sealed class SimultaneousMapTurnsTests
         Assert.Equal(began, runner.State.Clock.ElapsedMs);
         runner = save ? Reload(set, runner) : runner;
         IReadOnlyList<PlayFact> facts = Do(runner, "pass");
-        Assert.Equal(began + 1_000, runner.State.Clock.ElapsedMs);
+        Assert.Equal(began + Round(runner), runner.State.Clock.ElapsedMs);
         Assert.Equal(2, facts.OfType<BodyHitFact>().Count());
         Assert.True(Down(runner, Ogre));
         Assert.Single(runner.State.Party, who => Down(runner, who.Id));
@@ -73,6 +73,77 @@ public sealed class SimultaneousMapTurnsTests
         Assert.Equal(2, facts.OfType<BodyHitFact>().Count());
         Assert.True(Down(runner, Ogre));
         Assert.True(runner.State.Ended);
+        Assert.Equal(3_000, runner.State.Clock.ElapsedMs);
+    }
+
+    /// <summary>However the party falls, the round it falls in passes whole, once, and nobody acts in the rest of it.</summary>
+    [Theory]
+    [InlineData("poison", 499, false)]
+    [InlineData("broken", 500, false)]
+    [InlineData("broken", 500, true)]
+    public void ARoundThePartyFallsInPassesWhole(string timer, int at, bool save)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, party: "\"ann\"");
+        Do(runner, $"arm {timer} {at}");
+        IReadOnlyList<PlayFact> facts;
+        if (timer == "poison")
+        {
+            facts = Do(runner, "act blow");
+            Assert.Empty(facts.OfType<BodyHitFact>());
+        }
+        else
+        {
+            Assert.ThrowsAny<Exception>(() => Do(runner, "act blow"));
+            Assert.Equal((500, false), (runner.State.Clock.ElapsedMs, runner.State.Ended));
+            runner = save ? Reload(set, runner) : runner;
+            runner.State.Variables["divisor"] = Kernel.Expressions.Value.Of(1);
+            facts = Do(runner, "wait 5s");
+        }
+
+        Assert.Single(facts.OfType<EndedFact>());
+        Assert.Equal(3_000, runner.State.Clock.ElapsedMs);
+    }
+
+    /// <summary>The combat's own turns and round length hold on the map: nobody has to ask for them, and the actions' lengths don't matter.</summary>
+    [Theory]
+    [InlineData("real_time", 3)]
+    [InlineData("stepped", 3)]
+    [InlineData("real_time", 1)]
+    public void TheCombatSaysHowFightsOnTheMapAreTaken(string clock, int seconds)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, clock, foeAct: "brace", seconds: seconds);
+        Do(runner, "wait 1s");
+        Assert.Equal(0, runner.State.Clock.ElapsedMs);
+        runner = Reload(set, runner);
+        Do(runner, "act brace ann");
+        Assert.Equal(0, runner.State.Clock.ElapsedMs);
+        Do(runner, "act brace bo");
+        Assert.Equal(seconds * 1_000, runner.State.Clock.ElapsedMs);
+
+        // Someone who would rather not may say so, and that is kept.
+        Do(runner, "pacing real_time");
+        runner = Reload(set, runner);
+        Do(runner, "wait 1s");
+        Assert.Equal((seconds + 1) * 1_000, runner.State.Clock.ElapsedMs);
+        Do(runner, "pacing toggle");
+        Do(runner, "wait 1s");
+        Assert.Equal((seconds + 1) * 1_000, runner.State.Clock.ElapsedMs);
+    }
+
+    /// <summary>Until a foe notices the party, time runs as the area has it; and it does again once none is after it.</summary>
+    [Fact]
+    public void ARoundBeginsOnceAFoeNoticesTheParty()
+    {
+        using TempModules scratch = new();
+        (_, CampaignRunner runner) = Start(scratch, foeAt: 3, foeAct: "brace", sight: 2);
+        Do(runner, "wait 1s");
+        Assert.Equal(1_000, runner.State.Clock.ElapsedMs);
+        Do(runner, "forward");
+        Do(runner, "wait 1s");
+        Assert.InRange(runner.State.Clock.ElapsedMs, 1_001, 1_999);
+        Assert.Contains(Do(runner, "pacing status").OfType<TacticsPacingFact>(), fact => fact is { Simultaneous: true, Phase: "orders", Round: 1 });
     }
 
     /// <summary>The same orders given in any order, straight through or saved after each, end in the same state to the last roll.</summary>
@@ -142,9 +213,9 @@ public sealed class SimultaneousMapTurnsTests
         Assert.True(Down(runner, Ogre));
         runner = save ? Reload(set, runner) : runner;
         runner.State.Variables["divisor"] = Kernel.Expressions.Value.Of(1);
-        IReadOnlyList<PlayFact> facts = Do(runner, "wait 500ms");
+        IReadOnlyList<PlayFact> facts = Do(runner, "wait 2500ms");
         Assert.Empty(facts.OfType<BodyHitFact>());
-        Assert.Equal(began + 1_000, runner.State.Clock.ElapsedMs);
+        Assert.Equal(began + Round(runner), runner.State.Clock.ElapsedMs);
         Assert.Single(runner.State.Party, who => Down(runner, who.Id));
     }
 
@@ -161,6 +232,22 @@ public sealed class SimultaneousMapTurnsTests
         Assert.Equal((Bo, "Hammer"), (lost.ActorId, lost.Order));
         Assert.Contains("so Brace", lost.Reason, StringComparison.Ordinal);
         Assert.Contains(facts.OfType<ActionPhaseFact>(), phase => phase.Actor == Bo && phase.Action == "sm-camp:brace");
+    }
+
+    /// <summary>A hammer meant for the ogre by name isn't brought down on the troll beside it. One aimed at nobody in particular is.</summary>
+    [Theory]
+    [InlineData(" at ogre", true)]
+    [InlineData("", false)]
+    public void AnOrderAtSomeoneByNameStrikesNoOneElse(string at, bool lost)
+    {
+        using TempModules scratch = new();
+        (_, CampaignRunner runner) = Start(scratch, foeAct: "brace", second: true);
+        Do(runner, "act jab ann at ogre");
+        IReadOnlyList<PlayFact> facts = Do(runner, $"act hammer bo{at}");
+        Assert.True(Down(runner, Ogre));
+        Assert.Equal(!lost, Down(runner, "sm-camp.room.troll"));
+        Assert.Equal(lost ? 1 : 2, facts.OfType<BodyHitFact>().Count());
+        Assert.Equal(lost ? ["its target is gone"] : [], facts.OfType<RoundOrderFact>().Where(order => order.State == "lost").Select(order => order.Reason));
     }
 
     [Theory]
@@ -180,20 +267,20 @@ public sealed class SimultaneousMapTurnsTests
         Assert.Equal(began, runner.State.Clock.ElapsedMs);
         IReadOnlyList<PlayFact> facts = Do(runner, "act brace ann");
         Assert.Empty(facts.OfType<BodyHitFact>());
-        Assert.Equal(began + 1_000, runner.State.Clock.ElapsedMs);
+        Assert.Equal(began + Round(runner), runner.State.Clock.ElapsedMs);
         Assert.Contains(Do(runner, "act brace ann"), fact => fact is RefusedFact);
         Do(runner, "turn left");
         Do(runner, "forward");
         Assert.Equal((0, 0), (runner.State.X, runner.State.Y));
-        Assert.Equal(began + 1_000, runner.State.Clock.ElapsedMs);
+        Assert.Equal(began + Round(runner), runner.State.Clock.ElapsedMs);
         Do(runner, "end-move");
         Do(runner, "wait 1s");
-        Assert.Equal(began + 1_000, runner.State.Clock.ElapsedMs);
+        Assert.Equal(began + Round(runner), runner.State.Clock.ElapsedMs);
         Do(runner, "pass all");
-        Assert.Equal(began + 2_000, runner.State.Clock.ElapsedMs);
+        Assert.Equal(began + (2 * Round(runner)), runner.State.Clock.ElapsedMs);
         Do(runner, "pacing real_time");
         Do(runner, "wait 1s");
-        Assert.True(runner.State.Clock.ElapsedMs > began + 2_000);
+        Assert.True(runner.State.Clock.ElapsedMs > began + (2 * Round(runner)));
     }
 
     /// <summary>A foe that has to turn or come closer first still acts in the round, once it can.</summary>
@@ -235,7 +322,7 @@ public sealed class SimultaneousMapTurnsTests
             Do(runner, "act blow bo");
             runner = Reload(set, runner, spatial);
             IReadOnlyList<PlayFact> facts = Do(runner, "pass");
-            Assert.Equal(began + 1_000, runner.State.Clock.ElapsedMs);
+            Assert.Equal(began + Round(runner), runner.State.Clock.ElapsedMs);
             Assert.Equal(2, facts.OfType<BodyHitFact>().Count());
             Assert.True(Down(runner, Ogre));
             Assert.Single(runner.State.Party, who => Down(runner, who.Id));
@@ -243,6 +330,8 @@ public sealed class SimultaneousMapTurnsTests
     }
 
     private static IReadOnlyList<PlayFact> Do(CampaignRunner runner, string command) => runner.Execute(command, DeterministicRandom.Shared);
+
+    private static long Round(CampaignRunner runner) => (long)Core.Combat.DefeatedRule.RoundMs(runner.Rules)!.Value;
 
     private static bool Down(CampaignRunner runner, string id) =>
         Core.Combat.DefeatedRule.Holds(runner.Rules, runner.State.Characters.AllCharacters.Find(id) ?? throw new InvalidOperationException($"no {id}"));
@@ -264,16 +353,19 @@ public sealed class SimultaneousMapTurnsTests
         string party = "\"ann\", \"bo\"",
         string foeAct = "blow",
         int foeAt = 1,
+        int sight = 9,
+        int seconds = 3,
+        bool second = false,
         ISpatialBackend? spatial = null)
     {
         bool own = ruleset == "sm-rules";
         if (own)
         {
             scratch.Module(ruleset, "ruleset");
-            scratch.Write($"{ruleset}/rules.json", """
+            scratch.Write($"{ruleset}/rules.json", $$"""
                 [
                   { "type": "track", "id": "hp", "name": "Health", "min": "0", "max": "10" },
-                  { "type": "combat", "id": "fight", "name": "Fight", "round_seconds": 3, "track": "hp", "defeated": "self.hp <= 0", "dead": "never", "initiative_mode": "elective", "budget": [{ "id": "action", "per_turn": 1 }] }
+                  { "type": "combat", "id": "fight", "name": "Fight", "round_seconds": {{seconds}}, "track": "hp", "defeated": "self.hp <= 0", "dead": "never", "turns": "simultaneous", "budget": [{ "id": "action", "per_turn": 1 }] }
                 ]
                 """);
         }
@@ -307,7 +399,7 @@ public sealed class SimultaneousMapTurnsTests
               { "type": "timed_action", "id": "brace", "name": "Brace", "windup_ms": "100", "recovery_ms": "0" },
               { "type": "body", "id": "hero_body", "name": "Heroes", "faction": "party", "step_ms": 300, "turn_ms": 100, "actions": ["jab", "blow", "hammer", "flail", "brace"] },
               { "type": "body", "id": "person", "name": "Person", "faction": "brutes", "step_ms": 300, "turn_ms": 100, "actions": ["blow", "flail", "brace"] },
-              { "type": "tactical_behavior", "id": "fight", "name": "Fight", "sight": 9, "view": "around", "start": "fight", "states": { "fight": { "do": "chase", "act": "{{foeAct}}" } } },
+              { "type": "tactical_behavior", "id": "fight", "name": "Fight", "sight": {{sight}}, "view": "around", "start": "fight", "states": { "fight": { "do": "chase", "act": "{{foeAct}}" } } },
               { "type": "character", "id": "ann", "name": "Ann", {{vitals}} },
               { "type": "character", "id": "bo", "name": "Bo", {{vitals}} },
               { "type": "variable", "id": "divisor", "value_type": "number", "initial": "0" },
@@ -322,7 +414,7 @@ public sealed class SimultaneousMapTurnsTests
                 {{(spatial is null
                     ? """ "map": ["+--+--+--+--+", "|           |", "+  +  +  +  +", "|           |", "+--+--+--+--+"],"""
                     : """ "continuous": { "bounds": { "min": [0, 0, -2], "max": [20, 10, 8] }, "eye_height": 1.5, "geometry": { "floor_z": 0.0 } },""")}}
-                "characters": [{ "id": "ogre", "name": "Ogre", "position": { "at": [{{foeAt}}, 1], "facing": "west" }, {{vitals}}, "behavior": { "body": "person", "tactics": "fight" } }],
+                "characters": [{ "id": "ogre", "name": "Ogre", "position": { "at": [{{foeAt}}, 1], "facing": "west" }, {{vitals}}, "behavior": { "body": "person", "tactics": "fight" } }{{(second ? $$""", { "id": "troll", "name": "Troll", "position": { "at": [{{foeAt}}, 1], "facing": "west" }, {{vitals}}, "behavior": { "body": "person", "tactics": "fight" } }""" : "")}}],
                 "entries": { "start": { "at": [0, 1], "facing": "east" } }
               },
               {
