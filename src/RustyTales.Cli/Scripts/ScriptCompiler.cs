@@ -192,9 +192,15 @@ internal static partial class ScriptCompiler
             if (match.Success)
             {
                 string file = Path.GetRelativePath(directory, Path.GetFullPath(match.Groups["file"].Value, outDirectory)).Replace('\\', '/');
+                string message = match.Groups["message"].Value;
+                if (message.StartsWith("Cannot find name 'emit'.", StringComparison.Ordinal))
+                {
+                    message = "emit() is gone: declare the event in scripts.exports.events and send it with emitEvent(); see docs/migrations/signals-to-events.md.";
+                }
+
                 last = new ModuleDiagnostic(
                     $"script.{match.Groups["code"].Value.ToLowerInvariant()}",
-                    $"{file}({match.Groups["line"].Value},{match.Groups["column"].Value}): {match.Groups["message"].Value}",
+                    $"{file}({match.Groups["line"].Value},{match.Groups["column"].Value}): {message}",
                     manifest.Id,
                     Path.Combine(directory, file),
                     $"{match.Groups["line"].Value}:{match.Groups["column"].Value}");

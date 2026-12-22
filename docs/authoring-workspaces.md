@@ -342,6 +342,10 @@ available from the loaded domains.
   `scripts/out/` and never run Node. After editing `.ts`, re-run
   `tales module validate` (or `node tales.mjs tales module validate ...`) before
   reloading; missing compiled JS fails cleanly with `script.not-compiled`.
+- **Between modules:** a module declares the queries, actions and events it offers
+  under `scripts.exports`. Scripts from before that used `emit()` and
+  `on("signal:<name>", ...)`; [migrations/signals-to-events.md](migrations/signals-to-events.md)
+  shows what replaces them.
 
 ---
 

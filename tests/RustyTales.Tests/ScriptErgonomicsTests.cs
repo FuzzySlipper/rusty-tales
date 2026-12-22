@@ -32,8 +32,7 @@ public sealed class ScriptErgonomicsTests
             set.Rules!.Definitions.Select(d => (d.Type.Name, d.QualifiedId)),
             set.Root!);
 
-        Assert.Contains("declare function on(name: `signal:${string}`", dts, StringComparison.Ordinal);
-        Assert.Contains("declare function emit(name: string, payload?:", dts, StringComparison.Ordinal);
+        Assert.DoesNotContain("declare function emit(", dts, StringComparison.Ordinal);
         Assert.Contains("options?: { hidden?: boolean; usage?: string; description?: string; costs_time?: boolean }", dts, StringComparison.Ordinal);
         Assert.Contains("declare function expr_text(a1: string): string;", dts, StringComparison.Ordinal);
         Assert.Contains("readonly slot: string | null;", dts, StringComparison.Ordinal);
@@ -52,46 +51,48 @@ public sealed class ScriptErgonomicsTests
     }
 
     [Fact]
-    public void Cross_module_signals_and_hidden_commands_work_and_guard_recursion()
+    public void A_signal_handler_from_before_events_is_refused_with_what_to_write_instead()
+    {
+        using TempModules scratch = new();
+        WriteScaffold(scratch, "sig-camp", campJs: """on("signal:old_ping", () => { say("heard"); });""");
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "sig-camp"), [scratch.Root], domains: BuiltIn);
+
+        ModuleDiagnostic removed = Assert.Single(set.Diagnostics, problem => problem.Rule == "script.signal-removed");
+        Assert.Contains("emitEvent()", removed.Message, StringComparison.Ordinal);
+        Assert.Contains("docs/migrations/signals-to-events.md", removed.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Hidden_commands_run_and_an_event_that_sends_itself_is_stopped()
     {
         using TempModules scratch = new();
         WriteScaffold(
             scratch,
             "sig-camp",
             campJs: """
-                command("go-deep", (words, state) => {
-                    emit("ergo-rules:set_depth", { depth: 5, tag: "crypt" });
-                });
                 command("secret-reset", (words, state) => {
                     set("n", state.n + 1);
                     say("hidden ran");
                 }, { hidden: true });
-                command("loop-test", (words, state) => {
-                    emit("ping", { n: 0 });
-                });
                 """,
             rulesJs: """
-                on("signal:ergo-rules:set_depth", (payload, state) => {
-                    set("depth", Number(payload.depth));
-                    set("tag", String(payload.tag));
-                    say("rules depth=" + payload.depth + " tag=" + payload.tag);
+                command("loop-test", (words, state) => {
+                    emitEvent("ping", { n: 0 });
                 });
-                on("signal:ping", (payload, state) => {
+                on("ergo-rules:ping", (payload, state) => {
                     set("loops", state.loops + 1);
-                    emit("ping", { n: Number(payload.n) + 1 });
+                    emitEvent("ping", { n: payload.n + 1 });
                 });
-                """);
+                """,
+            rulesExports: """, "exports": { "events": { "ping": { "payload": { "record": { "n": "number" } } } } }""");
 
         ModuleSet set = LoadSet(scratch, "sig-camp");
         ModuleScriptsLoaded campScripts = set.Rules!.Scripts.Modules.Single(m => m.Id == "sig-camp");
         Assert.Contains("secret-reset", campScripts.Commands);
         Assert.Contains("secret-reset", campScripts.HiddenCommands);
-        Assert.DoesNotContain("go-deep", campScripts.HiddenCommands);
 
         CampaignRunner runner = StartCampaign(set, "sig-camp:main");
-        List<PlayFact> facts = runner.Execute("go-deep", DeterministicRandom.Shared);
-        Assert.Contains(facts.OfType<ScriptSaidFact>(), f => f.Module == "ergo-rules" && f.Text == "rules depth=5 tag=crypt");
-
         List<PlayFact> hiddenFacts = runner.Execute("secret-reset", DeterministicRandom.Shared);
         Assert.Contains(hiddenFacts.OfType<ScriptSaidFact>(), f => f.Text == "hidden ran");
 
@@ -823,7 +824,8 @@ public sealed class ScriptErgonomicsTests
         string? rulesJs = null,
         string extraCampDefs = "",
         string extraAreaFields = "",
-        string extraCampaignFields = "")
+        string extraCampaignFields = "",
+        string rulesExports = "")
     {
         scratch.Write("ergo-art/module.json", """
             { "format": 1, "id": "ergo-art", "kind": "assets", "version": "1.0.0", "title": "Ergo Art", "requires": [], "provenance": "Test" }
@@ -838,7 +840,7 @@ public sealed class ScriptErgonomicsTests
 
         string rulesScriptsBlock = rulesJs is null
             ? ""
-            : """, "scripts": { "files": ["scripts/rules.ts"], "state": { "depth": 1, "tag": "none", "loops": 0 } }""";
+            : $$""", "scripts": { "files": ["scripts/rules.ts"], "state": { "depth": 1, "tag": "none", "loops": 0 }{{rulesExports}} }""";
         scratch.Write("ergo-rules/module.json", $$"""
             { "format": 1, "id": "ergo-rules", "kind": "ruleset", "version": "1.0.0", "title": "Ergo Rules", "requires": [], "provenance": "Test"{{rulesScriptsBlock}} }
             """);

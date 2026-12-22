@@ -659,8 +659,7 @@ public sealed class ScriptDataStateAndExportsTests
               "files": ["scripts/camp.ts"],
               "state": {
                 "step": 0,
-                "observed": { "type": "string[]", "default": [] },
-                "legacy_seen": ""
+                "observed": { "type": "string[]", "default": [] }
               }
             }
             """);
@@ -693,11 +692,6 @@ public sealed class ScriptDataStateAndExportsTests
                 set("ledger", [...state.ledger, { delta: -args.amount, tag: args.tag }]);
                 return undefined;
             });
-
-            // Legacy signal still works for backwards compatibility.
-            command("legacy-ping", () => {
-                emit("old_ping", { who: "vault" });
-            });
             """);
 
         scratch.Write(Path.Combine("vault-camp", "scripts", "camp.ts"), """
@@ -711,11 +705,6 @@ public sealed class ScriptDataStateAndExportsTests
             on("vault-rules:spent", (ev, state) => {
                 const live = query("vault-rules:balance");
                 set("observed", [...state.observed, `${ev.tag}:ev=${ev.remaining}:live=${live.gold}:entries=${live.entries}`]);
-            });
-
-            // Legacy signal listener continues working without breaking.
-            on("signal:old_ping", (payload) => {
-                set("legacy_seen", String(payload["who"]));
             });
 
             command("buy-sequence", () => {
@@ -734,7 +723,7 @@ public sealed class ScriptDataStateAndExportsTests
 
             command("vault-status", (_words, state) => {
                 const b = query("vault-rules:balance", { discount: 0.1 });
-                say(`step=${state.step} gold=${b.gold} eff=${b.effective} obs=${state.observed.join("|")} legacy=${state.legacy_seen}`);
+                say(`step=${state.step} gold=${b.gold} eff=${b.effective} obs=${state.observed.join("|")}`);
             });
             """);
 
@@ -755,19 +744,16 @@ public sealed class ScriptDataStateAndExportsTests
         IReadOnlyList<PlayFact> throwFacts = runner.Execute("caller-throws", DeterministicRandom.Shared);
         Assert.Contains(throwFacts, f => f is ScriptFailedFact { Call: "command caller-throws" });
 
-        // 3. Legacy emit / signal: still works!
-        runner.Execute("legacy-ping", DeterministicRandom.Shared);
-
-        // 4. Verify committed state via synchronous query + observed post-commit event!
+        // 3. Verify committed state via synchronous query + observed post-commit event!
         IReadOnlyList<PlayFact> statusFacts = runner.Execute("vault-status", DeterministicRandom.Shared);
-        Assert.Equal("step=2 gold=70 eff=63 obs=sword:ev=70:live=70:entries=1 legacy=vault", Assert.Single(statusFacts.OfType<ScriptSaidFact>()).Text);
+        Assert.Equal("step=2 gold=70 eff=63 obs=sword:ev=70:live=70:entries=1", Assert.Single(statusFacts.OfType<ScriptSaidFact>()).Text);
 
-        // 5. Verify read-only hook (shop.price_multiplier) successfully runs synchronous exported query!
+        // 4. Verify read-only hook (shop.price_multiplier) successfully runs synchronous exported query!
         DomainContext hookCtx = new(runner.State.Domains, set.Rules!, BuiltIn, null, [], set.Rules!.Scripts);
         decimal? mult = hookCtx.Ask(RpgHooks.ShopPriceMultiplier, new ShopPriceMultiplierQuery("camp_shop", "buy", "vault-rules:torch", 10m, "vault-rules:gold"))?.Multiplier;
         Assert.Equal(0.8m, mult);
 
-        // 6. Verify direct-requires visibility blocks transitive access to an extension's exports.
+        // 5. Verify direct-requires visibility blocks transitive access to an extension's exports.
         scratch.Manifest("hidden-ext", """
             {
               "format": 1,

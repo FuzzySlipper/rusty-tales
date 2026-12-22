@@ -28,10 +28,7 @@ namespace RustyTales.Sdk.Scripts;
 /// </summary>
 public sealed class ScriptSet
 {
-    /// <summary>Prefix for deprecated legacy cross-module script signals (<c>on("signal:&lt;name&gt;", ...)</c> / <c>emit("&lt;name&gt;", payload)</c>).</summary>
-    public const string SignalPrefix = "signal:";
-
-    private const int MaxSignalDepth = 8;
+    private const int MaxEventDepth = 8;
 
     private const int MaxCrossModuleDepth = 8;
 
@@ -51,7 +48,7 @@ public sealed class ScriptSet
 
     private readonly Dictionary<(string Module, string View), CachedView> _viewCache = [];
 
-    private int _signalDepth;
+    private int _eventDepth;
 
     private int _queryDepth;
 
@@ -416,16 +413,13 @@ public sealed class ScriptSet
                                 manifest.Source.Location));
                         }
                     }
-                    else if (scriptEvent.StartsWith(SignalPrefix, StringComparison.Ordinal))
+                    else if (targetModule == "signal")
                     {
-                        if (scriptEvent.Length == SignalPrefix.Length)
-                        {
-                            problems.Add(new ModuleDiagnostic("script.unknown-event", "on(\"signal:...\", ...) needs a non-empty signal name after \"signal:\".", manifest.Id, manifest.Source.Location));
-                        }
-                        else
-                        {
-                            module.Signals.Add(scriptEvent);
-                        }
+                        problems.Add(new ModuleDiagnostic(
+                            "script.signal-removed",
+                            $"on(\"{scriptEvent}\", ...) listens for a signal, and signals are gone. Declare the event in the sending module's scripts.exports.events, send it with emitEvent(), and listen with on(\"<module>:<event>\", ...); see docs/migrations/signals-to-events.md.",
+                            manifest.Id,
+                            manifest.Source.Location));
                     }
                     else
                     {
@@ -1156,47 +1150,17 @@ public sealed class ScriptSet
         }
     }
 
-    /// <summary>Dispatches a deprecated legacy cross-module script signal (<c>emit(name, payload)</c>) to every module listening with <c>on("signal:&lt;name&gt;", ...)</c>.</summary>
-    private bool DispatchSignal(DomainContext context, string senderModule, string signalKey, IReadOnlyList<(string Name, ScriptArg Value)> payload)
-    {
-        if (_signalDepth >= MaxSignalDepth)
-        {
-            context.Emit(new ScriptFailedFact(senderModule, $"emit {signalKey}", $"signal dispatch exceeded max recursion depth ({MaxSignalDepth})"));
-            return false;
-        }
-
-        bool mutated = false;
-        _signalDepth++;
-        try
-        {
-            foreach (ModuleScriptsLoaded target in _modules.Where(candidate => candidate.Signals.Contains(signalKey)))
-            {
-                mutated |= Call(context, target, $"on {signalKey}", handlers => handlers.Events[signalKey], (engine, handler, state) =>
-                {
-                    engine.Call(handler, JsValue.Undefined, [Fields(engine, payload), state]);
-                    return true;
-                });
-            }
-        }
-        finally
-        {
-            _signalDepth--;
-        }
-
-        return mutated;
-    }
-
     /// <summary>Dispatches a declared typed exported event (<c>emitEvent(name, payload)</c>) after the emitting handler commits.</summary>
     private bool DispatchExportedEvent(DomainContext context, string senderModule, string eventKey, JsonElement payload)
     {
-        if (_signalDepth >= MaxSignalDepth)
+        if (_eventDepth >= MaxEventDepth)
         {
-            context.Emit(new ScriptFailedFact(senderModule, $"emitEvent {eventKey}", $"event dispatch exceeded max recursion depth ({MaxSignalDepth})"));
+            context.Emit(new ScriptFailedFact(senderModule, $"emitEvent {eventKey}", $"event dispatch exceeded max recursion depth ({MaxEventDepth})"));
             return false;
         }
 
         bool mutated = false;
-        _signalDepth++;
+        _eventDepth++;
         try
         {
             foreach (ModuleScriptsLoaded target in _modules.Where(candidate => candidate.ExportedEvents.Contains(eventKey)))
@@ -1210,7 +1174,7 @@ public sealed class ScriptSet
         }
         finally
         {
-            _signalDepth--;
+            _eventDepth--;
         }
 
         return mutated;
@@ -1685,12 +1649,12 @@ public sealed class ScriptSet
 
     private static void InstallReadOnlyRefusals(Engine engine, string reason)
     {
-        InstallRefusing(engine, ["set", "after", "cancel_timer", "say", "op", "emit", "emitEvent", "action", "roll"], name => $"{name}() can't run here: {reason}, which may only read its state and input");
+        InstallRefusing(engine, ["set", "after", "cancel_timer", "say", "op", "emitEvent", "action", "roll"], name => $"{name}() can't run here: {reason}, which may only read its state and input");
     }
 
     private static void InstallZeroCostRefusals(Engine engine, string reason)
     {
-        InstallRefusing(engine, ["after", "cancel_timer", "op", "emit", "emitEvent", "action", "roll"], name => $"{name}() can't run here: {reason}, which may only read state/slices/queries, set() its own script state, and say()");
+        InstallRefusing(engine, ["after", "cancel_timer", "op", "emitEvent", "action", "roll"], name => $"{name}() can't run here: {reason}, which may only read state/slices/queries, set() its own script state, and say()");
     }
 
     private void InstallCall(
@@ -1759,11 +1723,6 @@ public sealed class ScriptSet
         {
             string tag = Text(args, 0, "cancel_timer's tag");
             if (string.IsNullOrWhiteSpace(tag))
-            if (Kernel.Definitions.Field.ShapeError(registered.Shape.Fields, document.RootElement, tag: "op") is string wrong)
-            {
-                throw new ScriptValueException($"op {name}: {wrong}.");
-            }
-
             {
                 throw new ScriptValueException("cancel_timer(tag) requires a non-empty string tag");
             }
@@ -1800,6 +1759,11 @@ public sealed class ScriptSet
                 : throw new ScriptValueException("op(...) takes an operation object like { op: \"<name>\", ... }");
             ScriptOperation registered = _registry.ScriptOperations.FirstOrDefault(candidate => candidate.Shape.Name == name)
                 ?? throw new ScriptValueException($"op \"{name}\" isn't a registered operation; operations: {Names(_registry.ScriptOperations.Select(candidate => candidate.Shape.Name))}");
+            if (Kernel.Definitions.Field.ShapeError(registered.Shape.Fields, document.RootElement, tag: "op") is string wrong)
+            {
+                throw new ScriptValueException($"op {name}: {wrong}.");
+            }
+
             JsonElement fields = document.RootElement.Clone();
             effects.Add(() =>
             {
@@ -1831,65 +1795,6 @@ public sealed class ScriptSet
                     effectContext.OperatingModule = outerModule;
                 }
             });
-            return JsValue.Undefined;
-        });
-        Function(engine, "emit", 1, args =>
-        {
-            string rawName = Text(args, 0, "emit's signal name").Trim();
-            string signalKey = rawName.StartsWith(SignalPrefix, StringComparison.Ordinal) ? rawName : SignalPrefix + rawName;
-            if (signalKey.Length == SignalPrefix.Length)
-            {
-                throw new ScriptValueException("emit(name, payload?) needs a non-empty signal name");
-            }
-
-            List<(string Name, ScriptArg Value)> payload = [];
-            JsValue rawPayload = Arg(args, 1);
-            if (!rawPayload.IsUndefined() && !rawPayload.IsNull())
-            {
-                if (!rawPayload.IsObject() || rawPayload.IsArray() || rawPayload.IsCallable())
-                {
-                    throw new ScriptValueException($"emit(\"{rawName}\", payload) expects a plain object payload of scalar values");
-                }
-
-                ObjectInstance obj = rawPayload.AsObject();
-                foreach (JsValue key in obj.GetOwnPropertyKeys(Types.String))
-                {
-                    if (!obj.GetOwnProperty(key).Enumerable)
-                    {
-                        continue;
-                    }
-
-                    string propName = key.AsString();
-                    JsValue field = obj.Get(key);
-                    if (field.IsUndefined())
-                    {
-                        continue;
-                    }
-
-                    if (field.IsNull())
-                    {
-                        payload.Add((propName, ScriptArg.Null));
-                    }
-                    else if (field.IsNumber())
-                    {
-                        payload.Add((propName, ScriptArg.Of(ScriptValues.Number(field.AsNumber(), $"emit payload.{propName}"))));
-                    }
-                    else if (field.IsBoolean())
-                    {
-                        payload.Add((propName, ScriptArg.Of(field.AsBoolean())));
-                    }
-                    else if (field.IsString())
-                    {
-                        payload.Add((propName, ScriptArg.Of(field.AsString())));
-                    }
-                    else
-                    {
-                        throw new ScriptValueException($"emit(\"{rawName}\", payload).{propName} must be a number, boolean, string, or null");
-                    }
-                }
-            }
-
-            effects.Add(() => DispatchSignal(effectContext, module.Id, signalKey, payload));
             return JsValue.Undefined;
         });
         Function(engine, "emitEvent", 1, args =>
@@ -2642,7 +2547,7 @@ public sealed class ScriptSet
     /// <summary>At load, the top level may only register handlers: the effect functions and live queries refuse.</summary>
     private static void InstallRefusing(Engine engine, DomainRegistry? registry = null)
     {
-        IEnumerable<string> names = ["set", "after", "cancel_timer", "say", "op", "emit", "emitEvent", "query", "action", "def", "defs", "roll", "read", "slice"];
+        IEnumerable<string> names = ["set", "after", "cancel_timer", "say", "op", "emitEvent", "query", "action", "def", "defs", "roll", "read", "slice"];
         if (registry is not null)
         {
             names = names.Concat(registry.ScriptQueries.Select(query => query.Name));
@@ -3292,9 +3197,6 @@ public sealed class ModuleScriptsLoaded(string id, ScriptProgram program, Module
     public List<ScriptCommandFormInfo> CommandForms { get; } = [];
 
     public HashSet<string> Events { get; } = new(StringComparer.Ordinal);
-
-    /// <summary>Deprecated legacy cross-module custom signal names (<c>"signal:&lt;name&gt;"</c>) its scripts listen to via <c>on(...)</c>.</summary>
-    public HashSet<string> Signals { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Qualified exported typed event names (<c>"&lt;module&gt;:&lt;event&gt;"</c>) its scripts subscribe to via <c>on(...)</c>.</summary>
     public HashSet<string> ExportedEvents { get; } = new(StringComparer.Ordinal);
