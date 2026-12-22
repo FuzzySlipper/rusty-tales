@@ -192,6 +192,14 @@ public sealed record SkillImprovedFact(int Member, string Who, string Skill, dec
         $"{Who}'s {Skill} improves by +{N(Amount)} (now {N(Total)})!";
 }
 
+/// <summary>Someone died outside a turn-based fight, or was brought back.</summary>
+public sealed record SceneDeathFact(int Member, string Who, bool Revived) : PlayFact
+{
+    public override string Kind => Revived ? "revived" : "died";
+
+    public override string Describe() => Revived ? $"{Who} is alive again." : $"{Who} dies.";
+}
+
 /// <summary>A permanent level change (such as level drain) applied outside combat.</summary>
 public sealed record SceneLevelAlteredFact(int Member, string Who, int Delta, int NewLevel) : PlayFact
 {

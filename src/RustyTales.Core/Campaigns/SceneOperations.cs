@@ -80,6 +80,7 @@ public sealed class SceneOperations(CampaignRunner runner)
             Domains.Systemic.SystemicDomain.SyncClockIndex(State, casterCharacter!);
         }
 
+        NoteFalls(dice, facts);
         return damagedNonCombat && runner.PartyStatus.CheckNonCombatPartyDefeat(dice, facts);
     }
 
@@ -94,6 +95,22 @@ public sealed class SceneOperations(CampaignRunner runner)
         ApplySceneOperationList(owner, operationsPath, operations, null, 0, nobody, null, 0, nobody, null, evaluator, dice, facts, null, null, check: null, outer: null, quietBasic: false);
     }
 
+    // Whom the operations running now act on, who may have fallen once they are done.
+    private readonly List<Character> _touched = [];
+
+    /// <summary>Raises who fell or died, once no operations are running that could still be taken back.</summary>
+    private void NoteFalls(DiceRoller dice, List<PlayFact> facts)
+    {
+        if (_unsettled.Count > 0)
+        {
+            return;
+        }
+
+        List<Character> touched = _touched.Distinct().ToList();
+        _touched.Clear();
+        runner.NoteFalls(touched, dice, facts);
+    }
+
     // The characters operations running now act on, each as they were when those began or time last moved.
     private readonly List<Unsettled> _unsettled = [];
 
@@ -102,9 +119,11 @@ public sealed class SceneOperations(CampaignRunner runner)
     /// taken back, except what stood before time moved in them (<see cref="Settle"/>). The party is in it whoever they
     /// act on, since items and money come from any member and go to any member.
     /// </summary>
-    private bool AllOrNothing(IEnumerable<Character> characters, Func<bool> operations)
+    private bool AllOrNothing(IReadOnlyList<Character> characters, Func<bool> operations)
     {
         int outer = _unsettled.Count;
+        int touchedBefore = _touched.Count;
+        _touched.AddRange(characters);
         _unsettled.AddRange(characters.Concat(State.Party).Distinct().Select(character => new Unsettled(character, State.Inventory, runner.Fights.FighterOf(character))));
         try
         {
@@ -125,6 +144,7 @@ public sealed class SceneOperations(CampaignRunner runner)
             }
 
             _unsettled.RemoveRange(outer, _unsettled.Count - outer);
+            _touched.RemoveRange(touchedBefore, _touched.Count - touchedBefore);
             throw;
         }
     }
@@ -211,6 +231,8 @@ public sealed class SceneOperations(CampaignRunner runner)
         {
             Domains.Systemic.SystemicDomain.SyncClockIndex(State, attackerChar);
         }
+
+        NoteFalls(dice, facts);
 
         if (damagedNonCombat)
         {
@@ -431,13 +453,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                             applyCreatureTrackDamage: false);
                     }
 
-                    if (affectedCharacter is not null
-                        && State.PendingCombat is null
-                        && Domains.Tactics.TacticsArea.Find(Rules, State.Area.QualifiedId) is null)
-                    {
-                        damagedNonCombat = true;
-                    }
-
+                    damagedNonCombat |= HurtsOutsideFight(affectedCharacter);
                     break;
                 }
                 case "heal":
@@ -452,6 +468,37 @@ public sealed class SceneOperations(CampaignRunner runner)
                     if (!quietBasic)
                     {
                         facts.Add(new SceneHealFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, track, applied, affectedCreature.Track(track.Id).Current ?? 0)
+                        {
+                            Rolls = dice.Rolls.Skip(before).ToList(),
+                        });
+                    }
+
+                    break;
+                }
+                case "kill":
+                {
+                    (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
+                    if (!affectedCreature.Durable.Dead)
+                    {
+                        affectedCreature.Durable.Dead = true;
+                        facts.Add(new SceneDeathFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, Revived: false));
+                        damagedNonCombat |= HurtsOutsideFight(affectedCharacter);
+                    }
+
+                    break;
+                }
+                case "revive":
+                {
+                    (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
+                    Definition track = operation.TryGetProperty("track", out _)
+                        ? Rules.Reference(owner, $"{path}.track")
+                        : DefeatedRule.CombatTrack(Rules);
+                    decimal amount = operation.TryGetProperty("amount", out _)
+                        ? CampaignRunner.Located(owner, $"{path}.amount", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number)
+                        : 1;
+                    if (CampaignRunner.Located(owner, path, () => TrackOperations.Revive(evaluator, affectedCreature, track, amount)))
+                    {
+                        facts.Add(new SceneDeathFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, Revived: true)
                         {
                             Rolls = dice.Rolls.Skip(before).ToList(),
                         });
@@ -486,12 +533,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                             });
                         }
 
-                        if (affectedCharacter is not null
-                            && State.PendingCombat is null
-                            && Domains.Tactics.TacticsArea.Find(Rules, State.Area.QualifiedId) is null)
-                        {
-                            damagedNonCombat = true;
-                        }
+                        damagedNonCombat |= HurtsOutsideFight(affectedCharacter);
                     }
 
                     break;
@@ -1524,9 +1566,30 @@ public sealed class SceneOperations(CampaignRunner runner)
                 default:
                     throw new InvalidOperationException($"Operation \"{op}\" has no effect outside a turn-based fight; loading {owner.QualifiedId} should have refused it at {path}.");
             }
+
+            NoteDeath(selfCharacter, selfMember, self, evaluator, facts);
+            if (!ReferenceEquals(creature, self))
+            {
+                NoteDeath(character, member, creature, evaluator, facts);
+            }
         }
 
         return damagedNonCombat;
+    }
+
+    /// <summary>Whether harm to <paramref name="character"/> happens where no fight watches for the party's defeat.</summary>
+    private bool HurtsOutsideFight(Character? character) =>
+        character is not null && State.PendingCombat is null && Domains.Tactics.TacticsArea.Find(Rules, State.Area.QualifiedId) is null;
+
+    /// <summary>After an operation: whether it left someone dead by the ruleset's rule. A fighter's own fight says when it dies.</summary>
+    private void NoteDeath(Character? character, int member, Creature creature, Evaluator evaluator, List<PlayFact> facts)
+    {
+        if (character is not null
+            && runner.Fights.FighterOf(character) is null
+            && DefeatedRule.MarkDeath(Rules, creature, DefeatedRule.DefaultCombat(Rules), evaluator))
+        {
+            facts.Add(new SceneDeathFact(member, character.Name, Revived: false));
+        }
     }
 
     internal static bool HasExplicitItemTarget(JsonElement operation) =>

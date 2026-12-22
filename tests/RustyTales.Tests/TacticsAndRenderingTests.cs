@@ -51,7 +51,8 @@ public sealed class TacticsAndRenderingTests
                 "initiative_by": "creature",
                 "initiative_order": "highest-first",
                 "initiative_each": "combat",
-                "defeated": "self.hp <= 0"
+                "defeated": "self.hp <= 0",
+                "dead": "never"
               },
               { "type": "character", "id": "bug", "name": "Bug", "vitals": { "tracks": { "hp": 10 } }, "stats": { "str": 10 }, "combat": { "xp": 10, "actions": [{ "action": "hit" }] } }
             ]
@@ -227,7 +228,8 @@ public sealed class TacticsAndRenderingTests
                 "initiative_by": "creature",
                 "initiative_order": "highest-first",
                 "initiative_each": "combat",
-                "defeated": "self.hp <= 0"
+                "defeated": "self.hp <= 0",
+                "dead": "never"
               },
               { "type": "character", "id": "hound", "name": "Hound", "vitals": { "tracks": { "hp": 10 } }, "stats": { "str": 10 }, "combat": { "xp": 10, "actions": [{ "action": "hit" }] } }
             ]
@@ -405,7 +407,8 @@ public sealed class TacticsAndRenderingTests
                 "initiative_by": "creature",
                 "initiative_order": "highest-first",
                 "initiative_each": "combat",
-                "defeated": "self.hp <= 0"
+                "defeated": "self.hp <= 0",
+                "dead": "never"
               }
             ]
             """);

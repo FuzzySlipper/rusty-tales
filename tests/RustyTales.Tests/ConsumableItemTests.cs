@@ -178,7 +178,7 @@ public sealed class ConsumableItemTests
               "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "round", "round_seconds": 60,
               "budget": [{ "id": "action", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 }],
               "field": { "width": 10, "height": 6, "terrain": { "#": { "name": "Pillar", "passable": false, "blocks_sight": true } } },
-              "track": "classic:hit_points", "defeated": "self.hit_points <= 0" }
+              "track": "classic:hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("tale/fight2.json", """
             { "type": "event", "id": "fight2", "kind": "combat", "encounter": "tale:dummy_encounter", "combat": "tale:cleanse_combat",

@@ -105,6 +105,7 @@ public sealed class SpellItemCostsTests
                 "budget": [ { "id": "action", "per_turn": 1 } ],
                 "track": "hp",
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "strike" } ]
               }
             ]

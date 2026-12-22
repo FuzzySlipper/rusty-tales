@@ -372,7 +372,7 @@ public sealed class WorldStreamingTests
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "hero", "name": "Hero", "levels": [{ "xp": 0, "hp": "10" }] },
               { "type": "character-creation", "id": "c", "name": "Standard", "attributes": ["hp_stat"], "method": "array", "array": [12] },
-              { "type": "combat", "id": "skirmish", "name": "Skirmish", "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }], "track": "hp", "defeated": "self.hp <= 0", "initiative_mode": "elective", "actions": [] }
+              { "type": "combat", "id": "skirmish", "name": "Skirmish", "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }], "track": "hp", "defeated": "self.hp <= 0", "dead": "never", "initiative_mode": "elective", "actions": [] }
             ]
             """,
         });

@@ -58,6 +58,8 @@ public sealed class ScenesDomain : ITalesDomain
         domain.Fact("condition_applied", "A condition an effect put on a member.");
         domain.Fact("condition_ended", "A condition an effect took off a member.");
         domain.Fact("stat_altered", "A stat an effect raised or lowered on a member.");
+        domain.Fact("died", "Someone died outside a turn-based fight.");
+        domain.Fact("revived", "Someone dead was brought back outside a turn-based fight.");
         domain.Fact("level_altered", "Levels an effect gave or drained from a member.");
         domain.Fact("item_identified", "Items an identify operation revealed.");
         domain.Fact("item_uncursed", "Items an uncurse operation freed.");

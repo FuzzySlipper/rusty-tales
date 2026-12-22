@@ -66,7 +66,7 @@ public sealed class TagsAndDamageTypeTests
                 "initiative": "1", "initiative_by": "side", "initiative_order": "highest-first", "initiative_each": "combat",
                 "round_seconds": 6, "round_limit": 1,
                 "budget": [{ "id": "act", "per_turn": 1 }],
-                "track": "hp", "defeated": "self.hp <= 0" },
+                "track": "hp", "defeated": "self.hp <= 0", "dead": "never" },
               { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["might"], "attribute_roll": "10" }
             ]
             """);
@@ -214,7 +214,7 @@ public sealed class TagsAndDamageTypeTests
                 "initiative": "1", "initiative_by": "side", "initiative_order": "highest-first", "initiative_each": "combat",
                 "round_seconds": 6, "round_limit": 1,
                 "budget": [{ "id": "act", "per_turn": 1 }],
-                "track": "hp", "defeated": "self.hp <= 0" },
+                "track": "hp", "defeated": "self.hp <= 0", "dead": "never" },
               { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "attribute_roll": "10",
                 "features": [{ "kind": "alignment" }] }
             ]
@@ -305,7 +305,7 @@ public sealed class TagsAndDamageTypeTests
                 "initiative": "if self.hp == 10 then 20 else 1", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "round_seconds": 6, "round_limit": 1,
                 "budget": [{ "id": "act", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 }],
-                "track": "hp", "defeated": "self.hp <= 0" },
+                "track": "hp", "defeated": "self.hp <= 0", "dead": "never" },
               { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "attribute_roll": "10" }
             ]
             """);

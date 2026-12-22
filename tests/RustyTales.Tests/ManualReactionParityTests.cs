@@ -388,7 +388,7 @@ public sealed class ManualReactionParityTests
                 { "type": "combat", "id": "{{id}}", "name": "{{id}}", "initiative": "self.str", "initiative_by": "creature",
                   "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6,{{field}}
                   "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": {{reactions}} } ],
-                  "track": "hit_points", "defeated": "self.hit_points <= 0",
+                  "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never",
                   "hit_locations": { "default_defense": "2", "locations": [ { "id": "body", "name": "Body", "weight": "1" } ] } }
                 """);
         }

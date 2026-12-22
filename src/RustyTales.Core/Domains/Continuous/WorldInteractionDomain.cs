@@ -42,7 +42,7 @@ public sealed class WorldInteractionDomain : ITalesDomain
         new("disarm_check", new ReferenceKind("check"), false, "Ruleset check rolled by `disarm <id>` to disarm this trap."),
         new("text", new TextKind(), false, "Narration emitted when the trap springs."),
         new("event", new ReferenceKind("event"), false, "Optional event run when the trap springs."),
-        new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "alter_stat", "check", "if"])), false, "Optional inline operations applied when the trap springs."),
+        new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "kill", "revive", "apply_condition", "remove_condition", "alter_stat", "check", "if"])), false, "Optional inline operations applied when the trap springs."),
         new("member", new EnumKind(["leader", "party", "random"]), false, "Which living party member(s) take inline trap operations: \"leader\" (default), \"party\", or \"random\"."),
     ]);
 
@@ -75,7 +75,7 @@ public sealed class WorldInteractionDomain : ITalesDomain
         new("sprite", new ReferenceKind("asset", "picture"), false, "Optional 2D image or sprite-sheet asset rendered as an upright 3D billboard at pos while this interactable is active (automatically hidden once collected/opened)."),
         new("height", new NumberKind(), false, "Optional world height in metres/cells for the 3D billboard sprite (> 0; defaults to the sheet's authored height when present, else 0.75)."),
         new("scale", new NumberKind(), false, "Optional uniform scale multiplier applied to the 3D billboard sprite (> 0; defaults to 1.0)."),
-        new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "alter_stat", "check", "if"])), false, "Optional inline operations run when collected or activated."),
+        new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "kill", "revive", "apply_condition", "remove_condition", "alter_stat", "check", "if"])), false, "Optional inline operations run when collected or activated."),
         new("member", new EnumKind(["leader", "party", "random"]), false, "Which active party member(s) receive inline operations: \"leader\" (default), \"party\", or \"random\"."),
         new("once", new BooleanKind(), false, "If true, can only be used once per campaign."),
         new("label", new TextKind(), false, "Optional short reticle action label (for example \"Drink from Well\" or \"Open Chest\")."),

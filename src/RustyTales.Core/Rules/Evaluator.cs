@@ -676,6 +676,8 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 return Value.Of(creature.Group);
             case "age":
                 return Value.Of(creature.Age);
+            case "dead":
+                return Value.Of(creature.Durable.Dead);
             case "equipped_weight":
                 return Value.Of(creature.EquippedWeight);
             case "pack_weight":

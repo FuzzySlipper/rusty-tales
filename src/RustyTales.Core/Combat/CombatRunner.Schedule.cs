@@ -44,6 +44,30 @@ public sealed partial class CombatRunner
         return ctx;
     }
 
+    /// <summary>Raises character.down and character.died for the fighters who have fallen since the last turn. Returns whether anyone had.</summary>
+    private bool RaiseFalls()
+    {
+        if (_hookContext is null)
+        {
+            return false;
+        }
+
+        bool any = false;
+        foreach (Combatant member in Everyone.Where(member => !member.Escaped).ToList())
+        {
+            List<PlayFact> facts = [];
+            List<CombatQueuedScriptOp> ops = [];
+            if (Campaigns.CampaignRunner.RaiseFall(member.Character, member.Defeated, World.InParty(member.Character), World.NowMs, () => HookContextWithDeferredOps(facts, ops), _rules.Domains))
+            {
+                any = true;
+                PublishHookFacts(facts);
+                DrainHookQueuedCombatScriptOps(ops);
+            }
+        }
+
+        return any;
+    }
+
     /// <summary>
     /// Prepends ops enqueued by a single hook invocation ahead of any outer waiting ops and drains
     /// only those <paramref name="hookOps"/> (never touching outer ops waiting behind an in-progress

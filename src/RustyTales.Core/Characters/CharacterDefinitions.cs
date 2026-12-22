@@ -26,7 +26,7 @@ public static class CharacterDefinitions
         .. In(null, "name", "race", "age", "tags", "traits", "portrait", "look", "maps", "bitsets", "story_flags", "capabilities"),
         .. In(
             "vitals", "tracks", "pools", "conditions", "condition_values", "condition_expiry_days", "condition_expiry_steps", "condition_expiry_ms",
-            "condition_expiry_game_ms", "condition_next_emit_ms", "condition_next_turn_ms"),
+            "condition_expiry_game_ms", "condition_next_emit_ms", "condition_next_turn_ms", "dead"),
         .. In(
             "progression", "creation", "lifepath", "career_terms", "levels", "class_experience", "left_classes", "experience", "stat_bonuses",
             "keyed_modifiers", "skill_allocations", "skill_point_options", "skill_points_committed", "skill_marks", "skill_points", "ranked_skills",

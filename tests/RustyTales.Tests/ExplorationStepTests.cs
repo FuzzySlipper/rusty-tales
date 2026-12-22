@@ -573,7 +573,7 @@ public sealed class ExplorationStepTests
         modules.Write("rules/second_combat.json", """
             [
               {
-                "type": "combat", "id": "skirmish", "name": "Skirmish", "track": "hp", "defeated": "self.hp <= 0",
+                "type": "combat", "id": "skirmish", "name": "Skirmish", "track": "hp", "defeated": "self.hp <= 0", "dead": "never",
                 "initiative": "self.mind", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }]
               },
@@ -672,7 +672,7 @@ public sealed class ExplorationStepTests
                 "vitals": { "tracks": { "hp": "10" } },
                 "stats": { "mind": 5 },
                 "combat": { "xp": 10, "actions": [{ "action": "strike", "damage": "1" }] } },
-              { "type": "combat", "id": "standard", "name": "Standard", "track": "hp", "defeated": "self.hp <= 0",
+              { "type": "combat", "id": "standard", "name": "Standard", "track": "hp", "defeated": "self.hp <= 0", "dead": "never",
                 "initiative": "self.mind", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] }
             ]

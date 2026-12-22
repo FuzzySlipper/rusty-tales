@@ -1470,6 +1470,29 @@ public sealed partial class CombatRunner
                 break;
             }
 
+            case "kill":
+            {
+                if (!who.Creature.Durable.Dead)
+                {
+                    who.Creature.Durable.Dead = true;
+                    Record(new DeathFact(who.DisplayName, Revived: false), subject: actor, targets: [who]);
+                }
+
+                break;
+            }
+
+            case "revive":
+            {
+                Definition track = operation.TryGetProperty("track", out _) ? _rules.Reference(owner, $"{path}.track") : _track;
+                decimal amount = operation.TryGetProperty("amount", out _) ? Number(owner, $"{path}.amount", scope) : 1;
+                if (TrackOperations.Revive(_evaluator, who.Creature, track, amount))
+                {
+                    Record(new DeathFact(who.DisplayName, Revived: true), before, actor, [who]);
+                }
+
+                break;
+            }
+
             case "apply_condition" when IsInstant(_rules.Reference(owner, $"{path}.condition")):
             {
                 // An instant condition is never held: its values last only while its on_apply runs (see Run).
@@ -2161,7 +2184,19 @@ public sealed partial class CombatRunner
             return false;
         }
 
-        bool defeated = Evaluate(_combat, "$.defeated", new Scope(combatant.Creature, null)).Boolean;
+        bool died = DefeatedRule.MarkDeath(_rules, combatant.Creature, _combat, _evaluator);
+        bool changed = Refell(combatant);
+        if (died)
+        {
+            Record(new DeathFact(combatant.DisplayName, Revived: false), subject: combatant);
+        }
+
+        return changed && combatant.Defeated;
+    }
+
+    private bool Refell(Combatant combatant)
+    {
+        bool defeated = combatant.Character.Durable.Dead || Evaluate(_combat, "$.defeated", new Scope(combatant.Creature, null)).Boolean;
         if (defeated == combatant.Defeated)
         {
             return false;
@@ -2175,7 +2210,7 @@ public sealed partial class CombatRunner
 
         UpdateDepths();
         Record(defeated ? new DefeatedFact(combatant.DisplayName) : new ReturnedFact(combatant.DisplayName), subject: combatant);
-        return defeated;
+        return true;
     }
 
     /// <summary>Whether the caster's tracks can pay every cost of the spell.</summary>

@@ -127,6 +127,7 @@ public static partial class DefinitionTypes
             new("track", new ReferenceKind("track"), true, "The track damage and heal act on when they don't name one, and that targeting looks at (fewest left, most missing)."),
             new("behavior", new ReferenceKind("combat-behavior"), false, "The default authored behavior for autonomous combatants that have no creature or controller override."),
             new("defeated", new ExpressionKind(ExprType.Boolean, Roots.Self), true, "When a creature is out of the fight, for example \"self.hit_points <= 0\". Checked after every operation; a creature it no longer holds for (say, after healing) is back in the fight."),
+            new("dead", new ExpressionKind(ExprType.Boolean, Roots.Self, Never: true), true, "When a creature is dead, for example \"self.hit_points <= -10\", or \"never\" in a ruleset where only a kill operation kills. Once it has held, the creature stays down and past healing until a revive operation; character.died is raised with its ID."),
             new("flee", new ListKind(new ObjectKind(
             [
                 new("side", new EnumKind(["party", "enemies"]), true, "The side whose creature checks this rule; side 0 is the party and side 1 is the encounter."),
@@ -177,7 +178,8 @@ public static partial class DefinitionTypes
           "round_seconds": 60,
           "budget": [ { "id": "action", "per_turn": 1 } ],
           "track": "hit_points",
-          "defeated": "self.hit_points <= 0"
+          "defeated": "self.hit_points <= 0",
+          "dead": "never"
         }
         """);
 

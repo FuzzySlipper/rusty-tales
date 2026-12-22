@@ -703,7 +703,7 @@ public sealed class LiveCombatInterruptTests
         modules.Write("rules/elective.json", """
             { "type": "combat", "id": "elective", "name": "Elective", "initiative_mode": "elective", "initiative_score": "target.str",
               "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ],
-              "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "elective", out _)!;
@@ -814,7 +814,7 @@ public sealed class LiveCombatInterruptTests
             { "type": "combat", "id": "duel", "name": "Duel", "initiative": "self.str", "initiative_by": "creature",
               "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6,
               "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ],
-              "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/strike_check.json", """
             { "type": "check", "id": "strike_check", "name": "Strike", "roll": "9", "target": "10", "succeeds": "at-least",
@@ -855,7 +855,7 @@ public sealed class LiveCombatInterruptTests
             { "type": "combat", "id": "movement_duel", "name": "Movement duel", "initiative": "self.str", "initiative_by": "creature",
               "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "field": { "width": 8, "height": 1, "metric": "manhattan" },
               "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ],
-              "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/advance.json", """
             { "type": "action", "id": "advance", "name": "Withdraw", "cost": { "turn": 1 }, "target": "enemy",

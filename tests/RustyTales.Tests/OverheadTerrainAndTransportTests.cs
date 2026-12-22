@@ -100,7 +100,8 @@ public sealed class OverheadTerrainAndTransportTests
                 "round_seconds": 6,
                 "round_limit": 10,
                 "budget": [{ "id": "action", "per_turn": 1 }],
-                "defeated": "self.vigor <= 0"
+                "defeated": "self.vigor <= 0",
+                "dead": "never"
               },
               {
                 "type": "character",

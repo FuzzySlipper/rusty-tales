@@ -447,6 +447,7 @@ public sealed class ItemCopyStateAndServicesTests
                 "initiative_each": "combat",
                 "budget": [ { "id": "act", "per_turn": 1 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "wait" } ]
               },
               {
@@ -808,6 +809,7 @@ public sealed class ItemCopyStateAndServicesTests
                 "round_seconds": 6,
                 "budget": [ { "id": "act", "per_turn": 1 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "wait" } ]
               },
               {
@@ -1261,6 +1263,7 @@ public sealed class ItemCopyStateAndServicesTests
                 "initiative_each": "combat",
                 "budget": [ { "id": "act", "per_turn": 1 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "wait" } ]
               },
               {
@@ -1491,6 +1494,7 @@ public sealed class ItemCopyStateAndServicesTests
                 "round_seconds": 6,
                 "budget": [ { "id": "act", "per_turn": 1 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "wait" } ]
               },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "novice": { "gp": "10" } } }
@@ -1631,7 +1635,7 @@ public sealed class ItemCopyStateAndServicesTests
               {
                 "type": "combat", "id": "standard", "name": "Standard",
                 "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
-                "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0",
+                "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0", "dead": "never",
                 "actions": [ { "action": "wait" } ]
               },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "vancian": { "gp": "10" }, "spontaneous": { "gp": "10" } } }

@@ -16,6 +16,7 @@
   "rolled": "round",
   "track": "hit_points",
   "defeated": "self.hit_points <= 2 or (self.condition.badly_wounded and not self.condition.shock)",
+  "dead": "never",
   "actions": [
     {
       "action": "sword_attack",

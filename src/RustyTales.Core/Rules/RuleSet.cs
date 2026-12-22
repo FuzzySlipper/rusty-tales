@@ -113,6 +113,7 @@ public sealed class RuleSet : IDefinitionLookup
         ["depth"] = ExprType.Number,
         ["group"] = ExprType.Number,
         ["age"] = ExprType.Number,
+        ["dead"] = ExprType.Boolean,
         ["equipped_weight"] = ExprType.Number,
         ["pack_weight"] = ExprType.Number,
         ["carried_weight"] = ExprType.Number,

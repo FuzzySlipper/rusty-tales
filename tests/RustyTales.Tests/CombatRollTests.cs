@@ -208,7 +208,7 @@ public sealed class CombatRollTests
         string root = Rules.WriteSmallRuleset(modules);
         modules.Write("rules/combat.json", """
             { "type": "combat", "id": "duel", "name": "Duel", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
-              "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/bad_check.json", """
             { "type": "check", "id": "bad_check", "name": "Bad check", "roll": "1", "target": "1", "succeeds": "at-least",
@@ -236,7 +236,7 @@ public sealed class CombatRollTests
             """);
         modules.Write("rules/combat.json", """
             { "type": "combat", "id": "duel", "name": "Duel", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
-              "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         string bonusField = bonus is null ? "" : $", \"bonus\": \"{bonus}\"";
         modules.Write("rules/check.json", $$"""
@@ -273,7 +273,7 @@ public sealed class CombatRollTests
             """);
         modules.Write("rules/combat.json", """
             { "type": "combat", "id": "duel", "name": "Duel", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
-              "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/impact.json", """
             { "type": "condition", "id": "impact", "name": "Impact", "instant": true, "values": { "amount": 0, "physical": 0 }, "modifiers": [],
@@ -336,7 +336,7 @@ public sealed class CombatRollTests
         string root = modules.Module("probe", "extension", requires: TempModules.Require("fifth-srd", "*"));
         modules.Write("probe/combat.json", """
             { "type": "combat", "id": "probe", "name": "Probe", "initiative": "self.initiative_bonus", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
-              "round_seconds": 6, "budget": [ { "id": "action", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ], "track": "fifth-srd:hit_points", "defeated": "self.hit_points <= 0" }
+              "round_seconds": 6, "budget": [ { "id": "action", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ], "track": "fifth-srd:hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("probe/rogue.json", """
             { "type": "character", "id": "rogue", "name": "Shield bearer",
@@ -373,7 +373,7 @@ public sealed class CombatRollTests
         string root = modules.Module("probe", "extension", requires: TempModules.Require("three-action", "*"));
         modules.Write("probe/combat.json", """
             { "type": "combat", "id": "probe", "name": "Probe", "initiative": "self.perception", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
-              "round_seconds": 6, "budget": [ { "id": "action", "per_turn": 3 }, { "id": "reaction", "per_turn": 1 } ], "track": "three-action:hit_points", "defeated": "self.hit_points <= 0" }
+              "round_seconds": 6, "budget": [ { "id": "action", "per_turn": 3 }, { "id": "reaction", "per_turn": 1 } ], "track": "three-action:hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("probe/shield_bearer.json", """
             { "type": "character", "id": "shield_bearer", "name": "Shield bearer",

@@ -256,6 +256,14 @@ public sealed record DefeatedFact(string Who) : CombatFact
     public override string Describe() => $"{Who} is out of the fight.";
 }
 
+/// <summary>Someone died in the fight, or was brought back from the dead.</summary>
+public sealed record DeathFact(string Who, bool Revived) : CombatFact
+{
+    public override string Kind => Revived ? "revived" : "died";
+
+    public override string Describe() => Revived ? $"{Who} is alive again." : $"{Who} dies.";
+}
+
 public sealed record ReturnedFact(string Who) : CombatFact
 {
     public override string Kind => "returned";

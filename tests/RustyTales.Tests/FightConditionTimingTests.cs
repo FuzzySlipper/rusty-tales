@@ -214,7 +214,7 @@ public sealed class FightConditionTimingTests
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }], "actions": [{ "action": "strike" }] },
               { "type": "character", "id": "rat", "name": "Rat", "vitals": { "tracks": { "hp": "1" } }, "stats": { "wit": 1 }, "combat": { "actions": [{ "action": "strike" }], "xp": 1 } },
               {
-                "type": "combat", "id": "standard", "name": "Standard", "track": "hp", "defeated": "self.hp <= 0",
+                "type": "combat", "id": "standard", "name": "Standard", "track": "hp", "defeated": "self.hp <= 0", "dead": "never",
                 "initiative": "self.wit", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }]
               },

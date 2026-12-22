@@ -20,7 +20,7 @@ public sealed class PatchAndExtendsTests
         modules.Write("rules/combat.json", """
             { "type": "combat", "id": "standard", "name": "Standard", "initiative": "1d6", "initiative_by": "side",
               "initiative_order": "highest-first", "initiative_each": "round", "round_seconds": 6,
-              "budget": [ { "id": "action", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "budget": [ { "id": "action", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/slash.json", """
             { "type": "action", "id": "slash", "name": "Slash", "cost": { "action": 1 }, "target": "enemy",

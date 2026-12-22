@@ -458,6 +458,7 @@ public sealed class WizardryCombatPrimitivesTests
               "budget": [{ "id": "action", "per_turn": 1 }],
               "track": "hit_points",
               "defeated": "self.hit_points <= 0",
+              "dead": "never",
               "hit_locations": {
                 "default_defense": "2",
                 "locations": [
@@ -552,7 +553,8 @@ public sealed class WizardryCombatPrimitivesTests
               "round_seconds": 6,
               "budget": [{ "id": "action", "per_turn": 1 }],
               "track": "hit_points",
-              "defeated": "self.hit_points <= 0"
+              "defeated": "self.hit_points <= 0",
+              "dead": "never"
             }
             """);
         return dir;
@@ -628,7 +630,8 @@ public sealed class WizardryCombatPrimitivesTests
               "round_seconds": 6,
               "budget": [{ "id": "action", "per_turn": 1 }],
               "track": "hit_points",
-              "defeated": "self.hit_points <= 0"
+              "defeated": "self.hit_points <= 0",
+              "dead": "never"
             }
             """);
         return dir;

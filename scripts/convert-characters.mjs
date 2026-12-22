@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Rewrites a module's `monster` and `npc` definitions as `character` definitions, and everything that names one.
-// See docs/migrations/one-character-definition.md.
+// See docs/migrations/one-character-definition.md. Gives combat definitions their `dead` rule too (docs/migrations/down-and-dead.md).
 //
 //   node scripts/convert-characters.mjs [--write] [--json] <file or folder>...
 //
@@ -11,7 +11,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 
 const VITALS = [
   "tracks", "pools", "conditions", "condition_values", "condition_expiry_days", "condition_expiry_steps", "condition_expiry_ms",
-  "condition_expiry_game_ms", "condition_next_emit_ms", "condition_next_turn_ms",
+  "condition_expiry_game_ms", "condition_next_emit_ms", "condition_next_turn_ms", "dead",
 ];
 const PROGRESSION = [
   "creation", "lifepath", "career_terms", "levels", "class_experience", "left_classes", "experience", "stat_bonuses", "keyed_modifiers",
@@ -47,7 +47,7 @@ const NPC_DATA = new Map([
   ["combat_control", "combat.control"],
 ]);
 /** Fields only a saved character has; a definition's characters get their own. */
-const DROPPED = new Set(["format", "modules", "id", "definition", "perception", "casts_left"]);
+const DROPPED = new Set(["format", "modules", "id", "definition", "perception", "casts_left", "fall_raised"]);
 const ORDER = ["vitals", "stats", "progression", "belongings", "spells", "combat"];
 /** An empty one of these says no more than leaving it out. */
 const EMPTY = new Set(["conditions", "equipment", "pack", "balances", "spells", "actions", "reactions", "tags", "xp"]);
@@ -205,6 +205,13 @@ class Converter {
     if (key === "monsters" && (type === "encounter" || value.kind === "array" && value.items.some(item => item.kind === "object"))) return renamed("members");
     if (key === "monsters_start") return renamed("enemies_start");
     if ((key === "side" || key === "surprise") && value.value === "monsters") return renamed(key, this.q("enemies"));
+    if (key === "defeated" && type === "combat" && !parent.members.some(other => other.key === "dead")) {
+      this.changes++;
+      this.report.look.push(`${this.where(member)}: this combat now says "dead": "never"; if its creatures can die for good, say when`);
+      const line = /[^\S\n]*$/.exec(this.text.slice(0, member.start))[0];
+      const gap = this.text[member.start - line.length - 1] === "\n" ? "\n" + line : " ";
+      return `${this.q(key)}${between}${this.write(value)},${gap}${this.q("dead")}: ${this.q("never")}`;
+    }
     if (key === "kind" && value.value === "npc") return renamed("kind", this.q("character"));
     return this.q(key) + between + this.write(value);
   }
@@ -406,7 +413,7 @@ function* fences(text) {
 
 function convertFile(path) {
   const text = readFileSync(path, "utf8");
-  if (!/monster|npc/.test(text)) return null;
+  if (!/monster|npc|\bdefeated\\?"/.test(text)) return null;
   const report = { file: path, converted: [], look: [], changes: 0 };
   const kind = extname(path);
   const spans = kind === ".json" ? [[0, text.length, false, 0]]
@@ -415,7 +422,7 @@ function convertFile(path) {
   let at = 0;
   for (const [start, end, esc, dollars] of spans) {
     const inside = text.slice(start, end);
-    if (!/monster|npc/.test(inside)) continue;
+    if (!/monster|npc|\bdefeated\\?"/.test(inside)) continue;
     report.lineAt = offset => text.slice(0, start + offset).split("\n").length;
     const converter = new Converter(new Reader(inside, esc, dollars), report);
     out += text.slice(at, start) + converter.run();

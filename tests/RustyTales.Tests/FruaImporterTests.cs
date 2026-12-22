@@ -204,7 +204,7 @@ public sealed class FruaImporterTests
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }], "actions": [{ "action": "strike", "from_item": "weapon" }] },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "3d6", "assignment": "in-order" },
               { "type": "resting", "id": "camp", "unit": "days", "restore": [{ "track": "hp", "amount": "1" }] },
-              { "type": "combat", "id": "standard", "name": "Standard", "track": "hp", "defeated": "self.hp <= 0", "initiative": "1d10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] },
+              { "type": "combat", "id": "standard", "name": "Standard", "track": "hp", "defeated": "self.hp <= 0", "dead": "never", "initiative": "1d10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] },
               { "type": "item", "id": "flail", "name": "Flail", "kind": "weapon", "cost": 8, "currency": "gp", "weight": 10, "parameters": { "damage": "1d6 + 1" } }
             ]
             """);

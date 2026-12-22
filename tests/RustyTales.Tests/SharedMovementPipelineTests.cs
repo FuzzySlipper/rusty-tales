@@ -423,7 +423,7 @@ public sealed class SharedMovementPipelineTests
               { "type": "action", "id": "strike", "name": "Strike", "cost": { "action": 1 }, "target": "enemy", "parameters": ["damage"], "always": [{ "op": "damage", "to": "target", "amount": "use.damage" }] },
               { "type": "class", "id": "walker", "name": "Walker", "levels": [{ "xp": 0, "hp": "12" }], "actions": [{ "action": "strike", "damage": "2" }] },
               { "type": "character", "id": "scout", "name": "Scout", "vitals": { "tracks": { "hp": "6" } }, "stats": { "str": 8 }, "combat": { "xp": 5, "actions": [{ "action": "strike", "damage": "1" }] } },
-              { "type": "combat", "id": "skirmish", "name": "Skirmish", "track": "hp", "defeated": "self.hp <= 0", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] },
+              { "type": "combat", "id": "skirmish", "name": "Skirmish", "track": "hp", "defeated": "self.hp <= 0", "dead": "never", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] },
               {
                 "type": "body",
                 "id": "party_body",
@@ -551,7 +551,7 @@ public sealed class SharedMovementPipelineTests
               { "type": "character", "id": "orc", "name": "Orc", "vitals": { "tracks": { "hp": "8" } }, "stats": { "str": 10 }, "combat": { "xp": 10, "actions": [{ "action": "strike", "damage": "1" }] } },
               { "type": "character", "id": "pirate", "name": "Pirate", "vitals": { "tracks": { "hp": "10" } }, "stats": { "str": 10 }, "combat": { "xp": 12, "actions": [{ "action": "strike", "damage": "1" }] } },
               { "type": "character", "id": "slime", "name": "Slime", "vitals": { "tracks": { "hp": "6" } }, "stats": { "str": 6 }, "combat": { "xp": 8, "actions": [{ "action": "strike", "damage": "1" }] } },
-              { "type": "combat", "id": "skirmish", "name": "Skirmish", "track": "hp", "defeated": "self.hp <= 0", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] }
+              { "type": "combat", "id": "skirmish", "name": "Skirmish", "track": "hp", "defeated": "self.hp <= 0", "dead": "never", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] }
             ]
             """);
         scratch.Manifest("br-camp", """
@@ -1448,7 +1448,7 @@ public sealed class SharedMovementPipelineTests
               { "type": "action", "id": "strike", "name": "Strike", "cost": { "action": 1 }, "target": "enemy", "parameters": ["damage"], "always": [{ "op": "damage", "to": "target", "amount": "use.damage" }] },
               { "type": "class", "id": "runner", "name": "Runner", "levels": [{ "xp": 0, "hp": "20" }], "actions": [{ "action": "strike", "damage": "3" }] },
               { "type": "character", "id": "bog_imp", "name": "Bog Imp", "vitals": { "tracks": { "hp": "6" } }, "stats": { "str": 8 }, "combat": { "xp": 10, "actions": [{ "action": "strike", "damage": "1" }] } },
-              { "type": "combat", "id": "skirmish", "name": "Skirmish", "track": "hp", "defeated": "self.hp <= 0", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] },
+              { "type": "combat", "id": "skirmish", "name": "Skirmish", "track": "hp", "defeated": "self.hp <= 0", "dead": "never", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] },
               { "type": "transport", "id": "skiff", "name": "Skiff", "speed": 3, "terrain": "all", "allow_indoor": true }
             ]
             """);

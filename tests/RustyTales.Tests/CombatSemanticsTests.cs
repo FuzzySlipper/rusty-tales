@@ -530,7 +530,8 @@ public sealed class CombatSemanticsTests
                 "round_seconds": 6,
                 "budget": [ { "id": "action", "per_turn": 4 } ],
                 "track": "hit_points",
-                "defeated": "self.hit_points <= 0"
+                "defeated": "self.hit_points <= 0",
+                "dead": "never"
               }
             ]
             """);

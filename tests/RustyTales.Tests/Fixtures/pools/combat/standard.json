@@ -14,5 +14,6 @@
     }
   ],
   "track": "health",
-  "defeated": "self.health <= 0"
+  "defeated": "self.health <= 0",
+  "dead": "never"
 }

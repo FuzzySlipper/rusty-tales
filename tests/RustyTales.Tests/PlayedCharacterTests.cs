@@ -260,7 +260,7 @@ public sealed class PlayedCharacterTests
                 "spell_slots": [[1], [3]], "equipment": "item.kind != 'armor'", "actions": []
               },
               {
-                "type": "combat", "id": "fight", "name": "Fight", "track": "hp", "defeated": "self.hp <= 0", "initiative": "self.wit",
+                "type": "combat", "id": "fight", "name": "Fight", "track": "hp", "defeated": "self.hp <= 0", "dead": "never", "initiative": "self.wit",
                 "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6,
                 "budget": [{ "id": "action", "per_turn": 1 }]
               },

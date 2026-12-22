@@ -463,7 +463,8 @@ public sealed class CombatTests
         modules.Write("rules/bleed_out.json", """
             { "type": "combat", "id": "bleed_out", "name": "Bleed out", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first",
               "initiative_each": "combat", "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points",
-              "defeated": "self.hit_points <= 0", "downed_conditions": true }
+              "defeated": "self.hit_points <= 0",
+              "dead": "never", "downed_conditions": true }
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "bleed_out", out _)!;
@@ -498,7 +499,8 @@ public sealed class CombatTests
         modules.Write("rules/ambush.json", """
             { "type": "combat", "id": "ambush", "name": "Ambush", "surprise": "1", "initiative": "self.str", "initiative_by": "side",
               "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points",
-              "defeated": "self.hit_points <= 0" }
+              "defeated": "self.hit_points <= 0",
+              "dead": "never" }
             """);
         RuleSet rules = Rules.LoadValid(root);
 
@@ -518,7 +520,7 @@ public sealed class CombatTests
         string root = DuelRuleset(modules);
         modules.Write("rules/grid.json", """
             { "type": "combat", "id": "grid", "name": "Grid", "initiative": "self.str", "initiative_by": "side", "initiative_order": "highest-first", "initiative_each": "combat",
-              "round_seconds": 6, "field": { "width": 6, "height": 3, "metric": "manhattan" }, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "round_seconds": 6, "field": { "width": 6, "height": 3, "metric": "manhattan" }, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         RuleSet rules = Rules.LoadValid(root);
         CombatField field = CombatField.Of(rules.Find(DefinitionTypes.Combat, "grid", out _)!)!;
@@ -538,7 +540,7 @@ public sealed class CombatTests
         string root = DuelRuleset(modules);
         modules.Write("rules/zones.json", """
             { "type": "combat", "id": "zones", "name": "Zones", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
-              "round_seconds": 6, "field": { "width": 3, "height": 1, "mode": "zones" }, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "round_seconds": 6, "field": { "width": 3, "height": 1, "mode": "zones" }, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         RuleSet rules = Rules.LoadValid(root);
         CombatField fixture = CombatField.Of(rules.Find(DefinitionTypes.Combat, "zones", out _)!)!;
@@ -588,7 +590,7 @@ public sealed class CombatTests
         string root = DuelRuleset(modules);
         modules.Write("rules/zones_move.json", """
             { "type": "combat", "id": "zones_move", "name": "Zones move", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
-              "round_seconds": 6, "field": { "width": 2, "height": 1, "mode": "zones" }, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0",
+              "round_seconds": 6, "field": { "width": 2, "height": 1, "mode": "zones" }, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never",
               "actions": [ { "action": "step_hit" } ] }
             """);
         modules.Write("rules/step_hit.json", """
@@ -622,7 +624,7 @@ public sealed class CombatTests
         string root = DuelRuleset(modules);
         modules.Write("rules/popcorn.json", """
             { "type": "combat", "id": "popcorn", "name": "Popcorn", "initiative_mode": "elective", "initiative_score": "target.str",
-              "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "popcorn", out _)!;
@@ -652,7 +654,7 @@ public sealed class CombatTests
         string root = DuelRuleset(modules);
         modules.Write("rules/grid.json", """
             { "type": "combat", "id": "grid", "name": "Grid", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
-              "round_seconds": 6, "field": { "width": 6, "height": 3, "metric": "manhattan" }, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "round_seconds": 6, "field": { "width": 6, "height": 3, "metric": "manhattan" }, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition combat = rules.Find(DefinitionTypes.Combat, "grid", out _)!;
@@ -721,7 +723,7 @@ public sealed class CombatTests
         string root = DuelRuleset(modules);
         modules.Write("rules/fleeing.json", """
             { "type": "combat", "id": "fleeing", "name": "Fleeing", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
-              "round_seconds": 6, "flee": [ { "side": "party", "when": "self.hit_points <= 10" } ], "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "round_seconds": 6, "flee": [ { "side": "party", "when": "self.hit_points <= 10" } ], "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/run.json", """
             { "type": "action", "id": "run", "name": "Run", "cost": { "turn": 1 }, "target": "self", "always": [ { "op": "flee" } ] }
@@ -892,7 +894,7 @@ public sealed class CombatTests
         modules.Write("rules/maze.json", """
             { "type": "combat", "id": "maze", "name": "Maze", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "round",
               "round_seconds": 6, "field": { "width": 5, "height": 3, "metric": "manhattan" },
-              "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/guard.json", """
             { "type": "character", "id": "guard", "name": "Guard",
@@ -918,7 +920,7 @@ public sealed class CombatTests
         modules.Write("rules/bad_key.json", """
             { "type": "combat", "id": "bad_key", "name": "Bad key", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "round",
               "round_seconds": 6, "field": { "width": 5, "height": 3, "terrain": { "##": { "name": "Double" }, "~": { "name": "Mud", "cost": 0 } } },
-              "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/short.json", """
             { "type": "encounter", "id": "short", "name": "Short", "members": [ { "character": "dummy", "count": "1" } ], "terrain": ["....", "....."] }
@@ -951,7 +953,7 @@ public sealed class CombatTests
                 "#": { "name": "Wall", "passable": false, "blocks_sight": true },
                 "=": { "name": "Fence", "passable": false },
                 "~": { "name": "Mud", "cost": 3 } } },
-              "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/walk.json", """
             { "type": "action", "id": "walk", "name": "Walk", "cost": { "turn": 1 }, "target": "enemy", "valid_target": "combat.nearest > 1", "always": [ { "op": "move", "distance": "6" } ] }
@@ -996,7 +998,7 @@ public sealed class CombatTests
         string root = DuelRuleset(modules);
         modules.Write("rules/brawl.json", """
             { "type": "combat", "id": "brawl", "name": "Brawl", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "round",
-              "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/spite.json", """
             { "type": "reaction", "id": "spite", "name": "Spite", "trigger": "damaged", "cost": { "reaction": 1 }, "when": "target.hit_points > 0", "use": { "action": "smite", "damage": "2" } }
@@ -1035,7 +1037,7 @@ public sealed class CombatTests
         string root = DuelRuleset(modules);
         modules.Write("rules/brawl.json", """
             { "type": "combat", "id": "brawl", "name": "Brawl", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "round",
-              "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 2 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 2 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/spite.json", """
             { "type": "reaction", "id": "spite", "name": "Spite", "trigger": "damaged", "cost": { "reaction": 1 }, "counter": true, "use": { "action": "smite", "damage": "2" } }
@@ -1074,7 +1076,7 @@ public sealed class CombatTests
         modules.Write("rules/ambush.json", """
             { "type": "combat", "id": "ambush", "name": "Ambush", "surprise": "if self.str > target.str then 0 else 1", "surprise_lead": "self.str",
               "initiative": "self.str", "initiative_by": "side", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6,
-              "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         RuleSet rules = Rules.LoadValid(root);
         Definition dummy = rules.Find(DefinitionTypes.Character, "dummy", out _)!;
@@ -1103,7 +1105,7 @@ public sealed class CombatTests
         string root = DuelRuleset(modules);
         modules.Write("rules/rout.json", """
             { "type": "combat", "id": "rout", "name": "Rout", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first",
-              "initiative_each": "round", "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0 or self.hit < -5" }
+              "initiative_each": "round", "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0 or self.hit < -5", "dead": "never" }
             """);
         modules.Write("rules/crushed.json", """{ "type": "condition", "id": "crushed", "name": "Crushed", "modifiers": [ { "stat": "hit", "value": "-10" } ] }""");
         modules.Write("rules/crush.json", """
@@ -1344,7 +1346,7 @@ public sealed class CombatTests
         string root = Rules.WriteSmallRuleset(modules);
         modules.Write("rules/combat.json", """
             { "type": "combat", "id": "duel", "name": "Duel", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "round",
-              "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/always_hits.json", """{ "type": "check", "id": "always_hits", "name": "Always hits", "roll": "20", "target": "10", "succeeds": "at-least" }""");
         modules.Write("rules/hexed.json", """

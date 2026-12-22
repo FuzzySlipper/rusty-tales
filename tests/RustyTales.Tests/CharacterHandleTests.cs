@@ -499,7 +499,7 @@ public sealed class CharacterHandleTests
               { "type": "character", "id": "porter", "name": "Mira", "vitals": { "tracks": { "hp": { "current": 7, "max": 8 } } }, "stats": { "wit": 9 } },
               { "type": "character", "id": "wolf", "name": "Grey", "vitals": { "tracks": { "hp": { "current": 5, "max": 5 } } }, "stats": { "wit": 3 } },
               {
-                "type": "combat", "id": "fight", "name": "Fight", "round_seconds": 6, "track": "hp", "defeated": "self.hp <= 0",
+                "type": "combat", "id": "fight", "name": "Fight", "round_seconds": 6, "track": "hp", "defeated": "self.hp <= 0", "dead": "never",
                 "initiative": "self.wit", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "budget": [{ "id": "action", "per_turn": 1 }]
               }

@@ -1,0 +1,49 @@
+using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Campaigns;
+
+public sealed partial class CampaignRunner
+{
+    /// <summary>
+    /// After something changed <paramref name="characters"/>: marks those the ruleset's <c>dead</c> rule now holds
+    /// for, and raises character.down and character.died for each who has just fallen. Someone in a turn-based
+    /// fight is left to it (<see cref="CombatRunner"/>), since it goes by its own combat's rules.
+    /// </summary>
+    internal void NoteFalls(IEnumerable<Character> characters, DiceRoller dice, List<PlayFact> facts)
+    {
+        foreach (Character character in characters.Where(character => Fights.FighterOf(character) is null).ToList())
+        {
+            if (DefeatedRule.MarkDeath(_rules, character.ToLiveCreature(character.Name), DefeatedRule.DefaultCombat(_rules), new Evaluator(_rules, null)))
+            {
+                facts.Add(new SceneDeathFact(_state.Party.IndexOf(character) + 1, character.Name, Revived: false));
+            }
+
+            RaiseFall(character, DefeatedRule.Holds(_rules, character), _state.Party.Contains(character), _state.Clock.PresentMs, () => Context(dice, facts), _rules.Domains);
+        }
+    }
+
+    /// <summary>Raises character.down and character.died for <paramref name="character"/>, each once until it stands again. Returns whether it raised any.</summary>
+    internal static bool RaiseFall(Character character, bool down, bool inParty, long nowMs, Func<DomainContext> context, DomainRegistry domains)
+    {
+        Fall before = character.Durable.FallRaised;
+        Fall now = character.Durable.Dead ? Fall.Dead : down ? Fall.Down : Fall.None;
+        character.Durable.FallRaised = now;
+        CharacterFellRaised raised = new(character.Id, character.Template?.QualifiedId ?? "", inParty, nowMs);
+        if (now != Fall.None && before == Fall.None)
+        {
+            domains.Raise(RpgHooks.CharacterDown, context(), raised);
+        }
+
+        if (now == Fall.Dead && before != Fall.Dead)
+        {
+            domains.Raise(RpgHooks.CharacterDied, context(), raised);
+        }
+
+        return now > before;
+    }
+}

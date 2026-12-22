@@ -915,6 +915,12 @@ public static partial class DefinitionReader
 
         private void ReadExpression(JsonElement value, ExpressionKind kind, string path)
         {
+            if (kind.Never && value.ValueKind == JsonValueKind.String && value.ValueEquals("never"))
+            {
+                _expressions.Add(new ExpressionSite(path, "false", kind, SourceModuleFor(path)));
+                return;
+            }
+
             if (value.ValueKind is JsonValueKind.True or JsonValueKind.False && kind.Expected is null or ExprType.Boolean)
             {
                 _expressions.Add(new ExpressionSite(path, value.GetBoolean() ? "true" : "false", kind, SourceModuleFor(path)));

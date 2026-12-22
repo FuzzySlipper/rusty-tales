@@ -88,6 +88,7 @@ public sealed class StepEventsRecipesAndTriggersTests
                 "round_limit": 20,
                 "budget": [{ "id": "action", "per_turn": 1 }, { "id": "move", "per_turn": 1 }],
                 "defeated": "self.life <= 0",
+                "dead": "never",
                 "actions": [{ "action": "step_move" }, { "action": "strike" }],
                 "field": {
                   "width": 5,

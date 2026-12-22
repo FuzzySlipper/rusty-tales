@@ -699,6 +699,7 @@ internal static class UafDatabaseConverter
             },
             ["track"] = "hit_points",
             ["defeated"] = "self.hit_points <= 0",
+            ["dead"] = "never",
             ["presentation"] = "tactical",
         });
 

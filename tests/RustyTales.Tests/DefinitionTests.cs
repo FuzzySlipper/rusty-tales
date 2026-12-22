@@ -257,7 +257,7 @@ public sealed class DefinitionTests
             """);
         modules.Write("rules/combat.json", """
             { "type": "combat", "id": "standard", "name": "Standard", "initiative": "1d6", "initiative_by": "side", "initiative_order": "highest-first", "initiative_each": "round",
-              "round_seconds": 6, "budget": [ { "id": "action", "per_turn": "1 + self.hit" } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "round_seconds": 6, "budget": [ { "id": "action", "per_turn": "1 + self.hit" } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
 
         ModuleSet set = ModuleLoader.Load(root, []);

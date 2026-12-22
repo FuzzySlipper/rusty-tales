@@ -347,6 +347,14 @@ and from then on is its own. Dice in a definition are rolled when the character
 is made. `extends` and `patch` reach into a block field by field, so changing
 `combat.xp` keeps the inherited actions.
 
+A character is **down** while its combat's `defeated` rule holds, and gets up
+when healing ends that. It is **dead** once the combat's `dead` rule has held or
+a `kill` operation ran, whatever its tracks say after: healing and rest do
+nothing until a `revive` operation. Every combat says when someone is dead, or
+`"never"`. `character.down` and `character.died` are raised once for each fall,
+with the character's ID; a turn-based fight raises them as the turn ends
+([migrations/down-and-dead.md](migrations/down-and-dead.md)).
+
 A derived definition may set `show_on_sheet: true` to include its evaluated
 name and value in the ordinary member sheet. The Game projection computes
 these values from the ruleset and character each time; the flag is data that

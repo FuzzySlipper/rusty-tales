@@ -27,5 +27,6 @@
     }
   ],
   "track": "classic:hit_points",
-  "defeated": "self.hit_points <= 0"
+  "defeated": "self.hit_points <= 0",
+  "dead": "never"
 }

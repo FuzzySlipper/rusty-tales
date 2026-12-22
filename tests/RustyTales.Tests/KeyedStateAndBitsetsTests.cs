@@ -496,6 +496,7 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
                 "initiative_each": "combat",
                 "budget": [{ "id": "act", "per_turn": 1 }],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [{ "action": "wait" }]
               }
             ]

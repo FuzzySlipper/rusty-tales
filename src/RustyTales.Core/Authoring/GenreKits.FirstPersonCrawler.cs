@@ -224,6 +224,7 @@ public static partial class GenreKits
                 "budget": [ { "id": "action", "per_turn": 1 } ],
                 "track": "hp",
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "presentation": "first_person"
               },
               {

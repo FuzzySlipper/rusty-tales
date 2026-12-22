@@ -158,6 +158,7 @@ public sealed class HudActionsItemParityAndSealedRoomTests
                 "round_limit": 12,
                 "budget": [{ "id": "action", "per_turn": 1 }, { "id": "move", "per_turn": 1 }],
                 "defeated": "self.vitality <= 0",
+                "dead": "never",
                 "actions": [{ "action": "advance" }, { "action": "strike" }],
                 "field": {
                   "width": 7,

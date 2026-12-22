@@ -81,7 +81,7 @@ public sealed class InterruptionTests
               { "type": "advancement", "id": "steps", "name": "Steps", "experience": "class", "training": { "cost": "20", "currency": "gold", "days": "2" } },
               { "type": "resting", "id": "sleep", "unit": "hours", "restore": [{ "track": "hp", "amount": "1" }] },
               { "type": "combat", "id": "fight", "name": "Fight", "track": "hp", "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }],
-                "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "defeated": "self.hp <= 0" }
+                "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "defeated": "self.hp <= 0", "dead": "never" }
             ]
             """);
         scratch.Module("tiny-art", "assets");

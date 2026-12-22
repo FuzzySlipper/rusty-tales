@@ -282,6 +282,8 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         }
     }
 
+    bool IFightWorld.InParty(Character fighter) => State.Party.Contains(fighter);
+
     void IFightWorld.Admit(Character arrival)
     {
         State.Characters.AllCharacters.AddNumbered(arrival);

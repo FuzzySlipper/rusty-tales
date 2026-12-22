@@ -646,7 +646,7 @@ public sealed class ClockJumpDeathTests
               { "type": "condition", "id": "hot", "name": "Hot", EVERY, "emit": [{ "stimulus": "heat", "amount": 2, "to": "adjacent" }] },
               { "type": "action", "id": "poke", "name": "Poke", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "damage", "track": "hp", "amount": "1" }] },
               {
-                "type": "combat", "id": "fight", "name": "Fight", "round_seconds": 3, "track": "hp", "defeated": "self.hp <= 0",
+                "type": "combat", "id": "fight", "name": "Fight", "round_seconds": 3, "track": "hp", "defeated": "self.hp <= 0", "dead": "never",
                 "initiative": "1d10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "budget": [{ "id": "action", "per_turn": 1 }]
               },

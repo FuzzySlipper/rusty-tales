@@ -481,6 +481,7 @@ public sealed class ExplorationRestAndRoamingTests
                 "round_seconds": 6,
                 "budget": [ { "id": "act", "per_turn": 1 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "smite" }, { "action": "wait" } ]
               },
               {
@@ -1008,6 +1009,7 @@ public sealed class ExplorationRestAndRoamingTests
                 "round_seconds": 6,
                 "budget": [ { "id": "act", "per_turn": 1 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "wait" } ]
               },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "scout": { "gp": "50" } } }
@@ -1140,6 +1142,7 @@ public sealed class ExplorationRestAndRoamingTests
                 "round_seconds": 6,
                 "budget": [ { "id": "act", "per_turn": 1 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "strike" }, { "action": "wait" } ]
               },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "scout": { "gp": "10" } } }
@@ -1266,7 +1269,7 @@ public sealed class ExplorationRestAndRoamingTests
               {
                 "type": "combat", "id": "standard", "name": "Standard",
                 "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
-                "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0",
+                "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0", "dead": "never",
                 "actions": [ { "action": "smite" }, { "action": "wait" } ]
               },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "scout": { "gp": "10" } } }

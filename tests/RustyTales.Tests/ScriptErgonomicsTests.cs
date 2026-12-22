@@ -902,7 +902,8 @@ public sealed class ScriptErgonomicsTests
                 "initiative_by": "creature",
                 "initiative_order": "highest-first",
                 "initiative_each": "combat",
-                "defeated": "self.hp <= 0"
+                "defeated": "self.hp <= 0",
+                "dead": "never"
               },
               { "type": "character", "id": "pot", "name": "Clay Pot", "vitals": { "tracks": { "hp": 1 } }, "stats": { "str": 1 }, "combat": { "xp": 1, "actions": [{ "action": "strike" }] } },
               { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 200 },

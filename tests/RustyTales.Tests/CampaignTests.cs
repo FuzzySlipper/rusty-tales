@@ -32,7 +32,8 @@ public sealed class CampaignTests
         modules.Write("rules/stalemate.json", """
             { "type": "combat", "id": "stalemate", "name": "Stalemate", "initiative": "1", "initiative_by": "side", "initiative_order": "highest-first",
               "initiative_each": "combat", "round_seconds": 6, "round_limit": 3, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points",
-              "defeated": "self.hit_points <= 0" }
+              "defeated": "self.hit_points <= 0",
+              "dead": "never" }
             """);
         modules.Write("rules/wait.json", """{ "type": "action", "id": "wait", "name": "Wait", "cost": { "turn": 1 }, "target": "self", "always": [ { "op": "heal", "amount": "0" } ] }""");
         modules.Write("rules/statue.json", """{ "type": "character", "id": "statue", "name": "Statue", "vitals": { "tracks": { "hit_points": "5" } }, "combat": { "actions": [ { "action": "wait" } ] } }""");
@@ -86,7 +87,8 @@ public sealed class CampaignTests
         modules.Write("rules/stalemate.json", """
             { "type": "combat", "id": "stalemate", "name": "Stalemate", "initiative": "1", "initiative_by": "side", "initiative_order": "highest-first",
               "initiative_each": "combat", "round_seconds": 6, "round_limit": 3, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points",
-              "defeated": "self.hit_points <= 0" }
+              "defeated": "self.hit_points <= 0",
+              "dead": "never" }
             """);
         modules.Write("rules/wait.json", """{ "type": "action", "id": "wait", "name": "Wait", "cost": { "turn": 1 }, "target": "self", "always": [ { "op": "heal", "amount": "0" } ] }""");
         modules.Write("rules/statue.json", """{ "type": "character", "id": "statue", "name": "Statue", "vitals": { "tracks": { "hit_points": "5" } }, "combat": { "actions": [ { "action": "wait" } ] } }""");
@@ -573,7 +575,8 @@ public sealed class CampaignTests
         modules.Write("rules/stalemate.json", """
             { "type": "combat", "id": "stalemate", "name": "Stalemate", "initiative": "1", "initiative_by": "side", "initiative_order": "highest-first",
               "initiative_each": "combat", "round_seconds": 6, "round_limit": 3, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points",
-              "defeated": "self.hit_points <= 0" }
+              "defeated": "self.hit_points <= 0",
+              "dead": "never" }
             """);
         modules.Write("rules/wait.json", """{ "type": "action", "id": "wait", "name": "Wait", "cost": { "turn": 1 }, "target": "self", "always": [ { "op": "heal", "amount": "0" } ] }""");
         modules.Write("rules/statue.json", """{ "type": "character", "id": "statue", "name": "Statue", "vitals": { "tracks": { "hit_points": "5" } }, "combat": { "actions": [ { "action": "wait" } ] } }""");
@@ -606,7 +609,7 @@ public sealed class CampaignTests
         modules.Module("art", "assets");
         modules.Write("rules/fleeing.json", """
             { "type": "combat", "id": "fleeing", "name": "Fleeing", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
-              "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "round_seconds": 6, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/run.json", """
             { "type": "action", "id": "run", "name": "Run", "cost": { "turn": 1 }, "target": "self", "always": [ { "op": "flee" } ] }

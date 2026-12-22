@@ -170,6 +170,7 @@ public sealed class RealTimeClockTests
                 "budget": [{ "id": "action", "per_turn": 1 }],
                 "track": "hp",
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "presentation": "first_person"
               },
               { "type": "body", "id": "probe_party", "name": "The probe", "size": 4, "faction": "party", "step_ms": 400, "turn_ms": 200, "actions": ["loose"] },

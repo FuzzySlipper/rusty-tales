@@ -401,7 +401,8 @@ public sealed class TacticalPlanTests
                 { "id": "reaction", "per_turn": 1 }
               ],
               "track": "classic:hit_points",
-              "defeated": "self.hit_points <= 0"
+              "defeated": "self.hit_points <= 0",
+              "dead": "never"
             }
             """);
         modules.Write("tactics/screened.json", """
@@ -536,7 +537,8 @@ public sealed class TacticalPlanTests
                 { "id": "reaction", "per_turn": 1 }
               ],
               "track": "classic:hit_points",
-              "defeated": "self.hit_points <= 0"
+              "defeated": "self.hit_points <= 0",
+              "dead": "never"
             }
             """);
         modules.Write("tactics/prep_move.json", """

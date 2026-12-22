@@ -211,6 +211,7 @@ public static partial class GenreKits
                 ],
                 "track": "hit_points",
                 "defeated": "self.hit_points <= 0",
+                "dead": "never",
                 "presentation": "tactical",
                 "field": {
                   "width": 6,

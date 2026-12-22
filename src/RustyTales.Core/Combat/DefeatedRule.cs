@@ -10,6 +10,8 @@ namespace RustyTales.Core.Combat;
 /// else (a ruleset with no combat) its first track is 0 or less. A character has no other
 /// "down" state: on-map and tactical fights read this rule live, as a turn-based fight
 /// re-evaluates it after every change, so a potion or a rest outside a fight stands one up.
+/// The dead are out of it whatever the rule says: once the combat's <c>dead</c> rule has held,
+/// or something killed them, only being revived ends it.
 /// </summary>
 public static class DefeatedRule
 {
@@ -30,8 +32,25 @@ public static class DefeatedRule
     public static bool DownedConditions(RuleSet rules) =>
         DefaultCombat(rules)?.Json.TryGetProperty("downed_conditions", out System.Text.Json.JsonElement downed) == true && downed.GetBoolean();
 
+    /// <summary>Marks <paramref name="creature"/> dead when the combat's <c>dead</c> rule holds for it now. Returns whether that is new.</summary>
+    public static bool MarkDeath(RuleSet rules, Creature creature, Definition? combat, Evaluator evaluator)
+    {
+        if (creature.Durable.Dead || combat is null || combat.Json.GetProperty("dead").ValueEquals("never"))
+        {
+            return false;
+        }
+
+        creature.Durable.Dead = CampaignRunner.Located(combat, "$.dead", () => evaluator.Evaluate(rules.Expression(combat, "$.dead"), creature, null).Boolean);
+        return creature.Durable.Dead;
+    }
+
     public static bool Holds(RuleSet rules, Creature creature, Definition? combat, Evaluator evaluator)
     {
+        if (creature.Durable.Dead)
+        {
+            return true;
+        }
+
         if (combat is not null)
         {
             return CampaignRunner.Located(combat, "$.defeated", () => evaluator.Evaluate(rules.Expression(combat, "$.defeated"), creature, null).Boolean);
@@ -43,5 +62,5 @@ public static class DefeatedRule
 
     /// <summary>Whether <paramref name="member"/> is out of the fight, by the ruleset's first combat; read without dice.</summary>
     public static bool Holds(RuleSet rules, Character member) =>
-        Holds(rules, member.ToLiveCreature(member.Name), DefaultCombat(rules), new Evaluator(rules, null));
+        member.Durable.Dead || Holds(rules, member.ToLiveCreature(member.Name), DefaultCombat(rules), new Evaluator(rules, null));
 }

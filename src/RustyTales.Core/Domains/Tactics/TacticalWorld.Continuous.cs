@@ -824,6 +824,7 @@ internal sealed partial class TacticalWorld
                         _context.Emit(new SceneDamageFact(memberIdx, hitActor.Name, track, dmg.PrimaryApplied, dmg.PrimaryRemaining, damageType));
                         dealt = dmg.PrimaryApplied;
 
+                        _context.Runner.NoteFalls([struck], _context.Dice, _context.FactSink);
                         fell = Combat.DefeatedRule.Holds(_context.Rules, struck);
                     }
                 }

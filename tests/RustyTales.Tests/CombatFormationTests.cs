@@ -36,7 +36,7 @@ public sealed class CombatFormationTests
                 "presentation": "first_person", "board_width": 2,
                 "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "round",
                 "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }],
-                "track": "hp", "defeated": "self.hp <= 0"
+                "track": "hp", "defeated": "self.hp <= 0", "dead": "never"
               },
               {
                 "type": "action", "id": "melee", "name": "Melee",
@@ -559,7 +559,7 @@ public sealed class CombatFormationTests
             [
               {
                 "type": "combat", "id": "tight_grid", "name": "Tight Grid",
-                "track": "hp", "defeated": "self.hp <= 0",
+                "track": "hp", "defeated": "self.hp <= 0", "dead": "never",
                 "initiative": "self.power", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "round_seconds": 6, "round_limit": 10,
                 "budget": [{ "id": "action", "per_turn": 1 }],
@@ -855,7 +855,7 @@ public sealed class CombatFormationTests
               {
                 "type": "combat", "id": "bad_combat", "name": "Bad", "board_width": 0,
                 "initiative": "1", "initiative_by": "side", "initiative_order": "highest-first", "initiative_each": "round",
-                "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }], "track": "rules:hp", "defeated": "self.hp <= 0"
+                "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }], "track": "rules:hp", "defeated": "self.hp <= 0", "dead": "never"
               },
               {
                 "type": "character", "id": "bad_partner", "name": "Bad Partner",

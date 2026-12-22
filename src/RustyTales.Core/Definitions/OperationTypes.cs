@@ -40,6 +40,24 @@ public static class OperationTypes
         ],
         """{ "op": "heal", "amount": "1d8" }""");
 
+    public static DefinitionType Kill { get; } = new(
+        "kill",
+        "Kills a creature outright, whatever its tracks say: it is down and past healing until a revive operation. Raises character.died with its ID.",
+        [
+            To,
+        ],
+        """{ "op": "kill" }""");
+
+    public static DefinitionType Revive { get; } = new(
+        "revive",
+        "Brings a dead creature back, with a track (the combat's unless it names another) raised to at least an amount. It does nothing to one that isn't dead, and doesn't give back what was taken from its body. A creature revived with too little to stand is still down. When the combat's dead rule reads something that lasts, such as a condition, remove that first, or it dies again at once.",
+        [
+            new("amount", new ExpressionKind(ExprType.Number, ActionRoots), false, "What the track is raised to when it is lower, up to its cap; without it, 1."),
+            OnTrack,
+            To,
+        ],
+        """{ "op": "revive", "amount": "self.level" }""");
+
     public static DefinitionType SetTrack { get; } = new(
         "set_track",
         "Sets a track (hit points unless it names another) directly to an expression value, clamped to the track's floor and restore cap.",
@@ -902,6 +920,8 @@ public static class OperationTypes
     [
         (Damage, OperationScope.Creature),
         (Heal, OperationScope.Creature),
+        (Kill, OperationScope.Creature),
+        (Revive, OperationScope.Creature),
         (SetTrack, OperationScope.Creature),
         (ApplyCondition, OperationScope.Creature),
         (RemoveCondition, OperationScope.Creature),

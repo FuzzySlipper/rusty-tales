@@ -19,6 +19,7 @@
   ],
   "track": "endurance",
   "defeated": "(if self.endurance <= 0 then 1 else 0) + (if self.strength <= 0 then 1 else 0) + (if self.dexterity <= 0 then 1 else 0) >= 2",
+  "dead": "never",
   "actions": [
     {
       "action": "melee_attack",

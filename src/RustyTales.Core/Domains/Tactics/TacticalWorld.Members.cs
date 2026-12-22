@@ -475,6 +475,7 @@ internal sealed partial class TacticalWorld
         TrackOperations.Damage(evaluator, creature, track, flooredAmount);
         decimal remaining = creature.Track(track.Id).Current ?? 0m;
         _context.Emit(new SceneDamageFact(Campaign.Party.IndexOf(member) + 1, member.Name, track, flooredAmount, remaining, stimulusId));
+        _context.Runner.NoteFalls([member], _context.Dice, _context.FactSink);
         if (DefeatedRule.Holds(_context.Rules, member))
         {
             Fall(hitActor, null);

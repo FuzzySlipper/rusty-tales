@@ -334,6 +334,7 @@ public sealed class CombatScheduleAndEffectsTests
                   { "id": "move", "per_turn": 1 }
                 ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [
                   { "action": "stride" },
                   { "action": "wait" }
@@ -595,6 +596,7 @@ public sealed class CombatScheduleAndEffectsTests
                   { "id": "react", "per_turn": 2 }
                 ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [
                   { "action": "scorch" },
                   { "action": "script_blast" },
@@ -834,6 +836,7 @@ public sealed class CombatScheduleAndEffectsTests
                   { "id": "react", "per_turn": 1 }
                 ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "wait" } ]
               },
               {
@@ -1054,6 +1057,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "round_seconds": 6,
                 "budget": [ { "id": "act", "per_turn": 1 }, { "id": "react", "per_turn": 1 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "wait" } ]
               },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "10" } } }
@@ -1224,7 +1228,7 @@ public sealed class CombatScheduleAndEffectsTests
               {
                 "type": "combat", "id": "standard", "name": "Standard",
                 "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
-                "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0",
+                "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0", "dead": "never",
                 "actions": [ { "action": "negated_bolt" }, { "action": "wait" } ]
               },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "mage": { "gp": "10" } } }
@@ -1302,6 +1306,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "track": "hp", "round_seconds": 6,
                 "budget": [ { "id": "act", "per_turn": 2 }, { "id": "react", "per_turn": 1 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "poke" }, { "action": "wait" } ]
               },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "10" } } }
@@ -1417,7 +1422,7 @@ public sealed class CombatScheduleAndEffectsTests
               {
                 "type": "combat", "id": "standard", "name": "Standard",
                 "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
-                "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0",
+                "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0", "dead": "never",
                 "actions": [ { "action": "wait" } ]
               },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "mage": { "gp": "10" } } }
@@ -1505,6 +1510,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "track": "hp", "round_seconds": 6,
                 "budget": [ { "id": "act", "per_turn": 1 }, { "id": "react", "per_turn": 1 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "cast_drain_heal" }, { "action": "wait" } ]
               },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "10" } } }
@@ -1653,6 +1659,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "round_seconds": 6,
                 "budget": [ { "id": "act", "per_turn": 1 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "cast_late_clouds" }, { "action": "wait" } ]
               },
               {
@@ -1870,6 +1877,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "round_seconds": 6,
                 "budget": [ { "id": "act", "per_turn": 1 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "wait" } ]
               },
               {
@@ -2061,6 +2069,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "round_seconds": 6,
                 "budget": [ { "id": "act", "per_turn": 5 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [
                   { "action": "group_wave" },
                   { "action": "wait" }
@@ -2252,6 +2261,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "round_seconds": 6,
                 "budget": [ { "id": "act", "per_turn": 1 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "wait" } ]
               }
             ]
@@ -2286,6 +2296,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "round_seconds": 6,
                 "budget": [ { "id": "act", "per_turn": 1 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "wait" } ]
               },
               {
@@ -2474,6 +2485,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "round_seconds": 6,
                 "budget": [ { "id": "act", "per_turn": 1 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [
                   { "action": "melee_strike" },
                   { "action": "parry_stance" },
@@ -2775,6 +2787,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "round_seconds": 6,
                 "budget": [ { "id": "act", "per_turn": 1 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [
                   { "action": "fire_blast" },
                   { "action": "grant_fire_ward" },
@@ -2940,6 +2953,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "track": "hp", "round_seconds": 6,
                 "budget": [ { "id": "act", "per_turn": 1 }, { "id": "react", "per_turn": 2 } ],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [ { "action": "wait" } ]
               },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "mage": { "gp": "10" } } }

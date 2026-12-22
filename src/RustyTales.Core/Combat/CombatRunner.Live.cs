@@ -125,9 +125,19 @@ public sealed partial class CombatRunner
         {
             while (_phase is CombatPhase.Advancing)
             {
-                if (OwedMs is not null && !PlayOwedTime())
+                if (RaiseFalls())
                 {
-                    break;
+                    continue;
+                }
+
+                if (OwedMs is not null)
+                {
+                    if (!PlayOwedTime())
+                    {
+                        break;
+                    }
+
+                    continue;
                 }
 
                 int? winner = Winner();

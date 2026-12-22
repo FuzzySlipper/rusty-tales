@@ -1676,6 +1676,7 @@ public sealed class Puzzles(CampaignRunner runner)
             facts.Add(new TextFact($"{member.Name} takes {applied} {damageType} fall damage ({member.Tracks[track.Id].Current} {track.Name} left)."));
         }
 
+        runner.NoteFalls(State.Party, dice, facts);
         if (State.Party.Count > 0 && State.Party.All(member => DefeatedRule.Holds(Rules, member)))
         {
             runner.PartyStatus.Defeat(dice, facts);

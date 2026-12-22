@@ -249,7 +249,7 @@ public sealed class ConsumerGapsFollowupTests
               { "type": "currency", "id": "gold", "name": "Gold" },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0 }] },
-              { "type": "combat", "id": "standard", "name": "Standard", "track": "hp", "budget": [{ "id": "action", "per_turn": 1 }], "defeated": "self.hp <= 0", "initiative": "1d10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "round", "round_seconds": 6 },
+              { "type": "combat", "id": "standard", "name": "Standard", "track": "hp", "budget": [{ "id": "action", "per_turn": 1 }], "defeated": "self.hp <= 0", "dead": "never", "initiative": "1d10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "round", "round_seconds": 6 },
               { "type": "resting", "id": "camp_hours", "unit": "hours", "restore": [{ "track": "hp", "amount": "5" }] },
               {
                 "type": "character", "id": "dummy", "name": "Training Dummy",

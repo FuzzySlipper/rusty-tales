@@ -94,13 +94,36 @@ internal static class TrackOperations
         return new TrackDamageResult(primaryApplied, primaryRemaining, absorbedList);
     }
 
+    /// <summary>Raises a track, up to its cap; nothing heals the dead (<see cref="Revive"/>).</summary>
     public static decimal Heal(Evaluator evaluator, Creature creature, Definition track, decimal amount)
     {
+        if (creature.Durable.Dead)
+        {
+            return 0;
+        }
+
         TrackValue value = creature.Track(track.Id);
         decimal current = value.Current ?? 0;
         decimal raised = Math.Max(current, Math.Min(evaluator.TrackRestoreCap(creature, track), checked(current + Math.Max(0, amount))));
         value.Current = raised;
         return raised - current;
+    }
+
+    /// <summary>Brings the dead back with at least <paramref name="amount"/> on <paramref name="track"/>, up to its cap. False for someone who isn't dead.</summary>
+    public static bool Revive(Evaluator evaluator, Creature creature, Definition track, decimal amount)
+    {
+        if (!creature.Durable.Dead)
+        {
+            return false;
+        }
+
+        creature.Durable.Dead = false;
+        if ((creature.Track(track.Id).Current ?? 0) < amount)
+        {
+            Set(evaluator, creature, track, amount);
+        }
+
+        return true;
     }
 
     public static decimal Set(Evaluator evaluator, Creature creature, Definition track, decimal targetValue)

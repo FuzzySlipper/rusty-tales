@@ -296,6 +296,7 @@ public sealed class Resting(CampaignRunner runner)
         }
 
         ClearRestConditions(facts);
+        runner.NoteFalls(State.Party, dice, facts);
         RaiseRestCompleted(elapsedHours, null, dice, facts);
         return runner.Chain.Next(evt, "$.next");
     }

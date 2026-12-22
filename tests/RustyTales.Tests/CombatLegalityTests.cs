@@ -191,7 +191,8 @@ public sealed class CombatLegalityTests
               },
               "budget": [ { "id": "action", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ],
               "track": "classic:hit_points",
-              "defeated": "self.hit_points <= 0"
+              "defeated": "self.hit_points <= 0",
+              "dead": "never"
             }
             """);
 
@@ -1053,7 +1054,7 @@ public sealed class CombatLegalityTests
             { "type": "combat", "id": "duel", "name": "Duel", "initiative": "self.str", "initiative_by": "creature",
               "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6{{fieldJson}},
               "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ],
-              "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
     }
 

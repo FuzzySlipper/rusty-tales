@@ -42,7 +42,8 @@ public sealed class LargePartyTests
               "field": { "width": 6, "height": 2 },
               "budget": [ { "id": "turn", "per_turn": 1 } ],
               "track": "hit_points",
-              "defeated": "self.hit_points <= 0"
+              "defeated": "self.hit_points <= 0",
+              "dead": "never"
             }
             """);
 
@@ -88,7 +89,8 @@ public sealed class LargePartyTests
               "field": { "width": 3, "height": 3 },
               "budget": [ { "id": "turn", "per_turn": 1 } ],
               "track": "hit_points",
-              "defeated": "self.hit_points <= 0"
+              "defeated": "self.hit_points <= 0",
+              "dead": "never"
             }
             """);
 
@@ -122,7 +124,8 @@ public sealed class LargePartyTests
               "field": { "width": 2, "height": 1 },
               "budget": [ { "id": "turn", "per_turn": 1 } ],
               "track": "hit_points",
-              "defeated": "self.hit_points <= 0"
+              "defeated": "self.hit_points <= 0",
+              "dead": "never"
             }
             """);
         modules.Write("rules/ambush.json", """
@@ -169,7 +172,8 @@ public sealed class LargePartyTests
               "field": { "width": 2, "height": 1, "mode": "zones" },
               "budget": [ { "id": "turn", "per_turn": 1 } ],
               "track": "hit_points",
-              "defeated": "self.hit_points <= 0"
+              "defeated": "self.hit_points <= 0",
+              "dead": "never"
             }
             """);
 
@@ -205,7 +209,8 @@ public sealed class LargePartyTests
               },
               "budget": [ { "id": "turn", "per_turn": 1 } ],
               "track": "hit_points",
-              "defeated": "self.hit_points <= 0"
+              "defeated": "self.hit_points <= 0",
+              "dead": "never"
             }
             """);
         modules.Write("rules/blocked.json", """

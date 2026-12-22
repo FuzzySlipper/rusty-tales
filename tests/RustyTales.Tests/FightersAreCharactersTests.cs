@@ -479,7 +479,7 @@ public sealed class FightersAreCharactersTests
               { "type": "character", "id": "magpie", "name": "Magpie", "vitals": { "tracks": { "hp": "10" } }, "stats": { "wit": 5 }, "combat": { "xp": 30, "actions": [{ "action": "pinch" }] } },
               { "type": "character", "id": "ogre", "name": "Ogre", "vitals": { "tracks": { "hp": "60" } }, "stats": { "wit": 3 }, "combat": { "actions": [{ "action": "slap" }, { "action": "win" }] } },
               {
-                "type": "combat", "id": "fight", "name": "Fight", "round_seconds": 6, "track": "hp", "defeated": "self.hp <= 0",
+                "type": "combat", "id": "fight", "name": "Fight", "round_seconds": 6, "track": "hp", "defeated": "self.hp <= 0", "dead": "never",
                 "initiative": "self.wit", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "budget": [{ "id": "action", "per_turn": 1 }]
               }

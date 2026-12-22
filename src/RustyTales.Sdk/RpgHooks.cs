@@ -47,6 +47,36 @@ public static class RpgHooks
         ],
         raised => [("area", ScriptArg.Of(raised.Area)), ("outcome", ScriptArg.Of(raised.Outcome)), ("now_ms", ScriptArg.Of(raised.NowMs))]);
 
+    private static readonly IReadOnlyList<ScriptField> FellFields =
+    [
+        new("character", ExprType.Text, "Its character ID, for character(id)."),
+        new("definition", ExprType.Text, "The character definition it was made from (module:id), or empty for one a player made.", "character"),
+        new("in_party", ExprType.Boolean, "Whether it is in the player's party."),
+        new("now_ms", ExprType.Number, "The game time, in milliseconds."),
+    ];
+
+    /// <summary>Raised when a character goes down, whatever happens to the rest of its party.</summary>
+    public static EventPoint<CharacterFellRaised> CharacterDown { get; } = new(
+        "character.down",
+        "A character has gone down (the combat's defeated rule holds for it): anyone, in any kind of fight or outside one, once each time it falls. In a turn-based fight it is raised at the end of the turn it fell in. It may still be healed; character.died says when it can't be.",
+        FellFields,
+        Fell);
+
+    /// <summary>Raised when a character dies.</summary>
+    public static EventPoint<CharacterFellRaised> CharacterDied { get; } = new(
+        "character.died",
+        "A character has died (the combat's dead rule held for it, or a kill operation ran): it stays down until a revive operation. Raised after character.down when it went down and died at once, and in a turn-based fight at the end of the turn it died in.",
+        FellFields,
+        Fell);
+
+    private static IReadOnlyList<(string, ScriptArg)> Fell(CharacterFellRaised raised) =>
+    [
+        ("character", ScriptArg.Of(raised.Character)),
+        ("definition", ScriptArg.Of(raised.Definition)),
+        ("in_party", ScriptArg.Of(raised.InParty)),
+        ("now_ms", ScriptArg.Of(raised.NowMs)),
+    ];
+
     /// <summary>Whether an automatic combatant's behavior rule applies now.</summary>
     public static HookPoint<CombatGuardQuery, CombatGuardAnswer> CombatGuard { get; } = new(
         "combat.guard",
@@ -1585,6 +1615,9 @@ public sealed record PartyDefeatQuery(string Area, long NowMs);
 
 /// <summary>Optional "<c>area/entry</c>" to restore and respawn the party there instead of wiping.</summary>
 public sealed record PartyDefeatAnswer(string? Restore);
+
+/// <summary>The character with ID <paramref name="Character"/> went down or died at <paramref name="NowMs"/>.</summary>
+public sealed record CharacterFellRaised(string Character, string Definition, bool InParty, long NowMs);
 
 /// <summary>The whole party fell in <paramref name="Area"/> (module:id) at <paramref name="NowMs"/>; <paramref name="Outcome"/> is respawned, stranded or ended.</summary>
 public sealed record PartyDefeatedRaised(string Area, string Outcome, long NowMs);

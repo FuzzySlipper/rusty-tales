@@ -62,8 +62,11 @@ public enum Roots
     Spell = 131072,
 }
 
-/// <summary>An expression string. <see cref="Expected"/> null means any type (it is inferred).</summary>
-public sealed record ExpressionKind(ExprType? Expected, Roots Roots) : FieldKind
+/// <summary>
+/// An expression string. <see cref="Expected"/> null means any type (it is inferred). <see cref="Never"/> also
+/// takes the word "never", for a condition a ruleset has to rule out in so many words; it reads as false.
+/// </summary>
+public sealed record ExpressionKind(ExprType? Expected, Roots Roots, bool Never = false) : FieldKind
 {
     public override string? ShapeError(JsonElement value, string path) => Unless(value.ValueKind == JsonValueKind.String, value, path);
 
@@ -163,7 +166,7 @@ public sealed record ExpressionKind(ExprType? Expected, Roots Roots) : FieldKind
         }
 
         string reads = roots.Count == 0 ? "no reads" : "may read " + string.Join(", ", roots);
-        return $"expression ({type}; {reads})";
+        return $"expression ({type}; {reads})" + (Never ? ", or \"never\"" : "");
     }
 }
 

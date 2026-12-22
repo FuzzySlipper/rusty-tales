@@ -35,7 +35,7 @@ public sealed class TempleDomain : ITalesDomain
                 new("label", new TextKind(), true, "The service name."),
                 new("cost", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), true, "Amount charged in the named currency; may read the chosen character as self and campaign variables. Must evaluate to a nonnegative number."),
                 new("currency", new ReferenceKind("currency"), true, "Currency charged for this service."),
-                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["heal", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "check", "if"])), true, "Operations on the chosen character (including check/if branches and alter_stat/alter_level); heal requires a track and to/by, if given, must be self."),
+                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["heal", "revive", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "check", "if"])), true, "Operations on the chosen character (including check/if branches and alter_stat/alter_level); heal requires a track and to/by, if given, must be self."),
             ])), true, "Services in order, numbered from 1."),
             EventTypes.Next, EventTypes.Picture, EventTypes.Sound, EventTypes.Music,
         ],

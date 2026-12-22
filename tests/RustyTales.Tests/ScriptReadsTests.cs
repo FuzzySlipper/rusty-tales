@@ -173,7 +173,7 @@ public sealed class ScriptReadsTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "class", "id": "soldier", "name": "Soldier", "levels": [{ "xp": 0, "hp": "10" }] },
               { "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" },
-              { "type": "combat", "id": "skirmish", "name": "Skirmish", "round_seconds": 6, "track": "hp", "budget": [{ "id": "action", "per_turn": 1 }], "initiative": "1d6", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "defeated": "self.hp <= 0" },
+              { "type": "combat", "id": "skirmish", "name": "Skirmish", "round_seconds": 6, "track": "hp", "budget": [{ "id": "action", "per_turn": 1 }], "initiative": "1d6", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "defeated": "self.hp <= 0", "dead": "never" },
               { "type": "item_state", "id": "loaded", "value_type": "boolean", "initial": "true" },
               { "type": "item", "id": "musket", "name": "Musket", "kind": "weapon", "cost": 10, "currency": "gold", "weight": 3, "tags": ["musket"], "state": { "loaded": "true" } },
               { "type": "character", "id": "goblin", "name": "Goblin", "vitals": { "tracks": { "hp": "6" } }, "combat": { "xp": 10 } },

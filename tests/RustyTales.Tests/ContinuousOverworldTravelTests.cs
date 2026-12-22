@@ -638,7 +638,7 @@ public sealed class ContinuousOverworldTravelTests
               { "type": "class", "id": "traveler", "name": "Traveler", "levels": [{ "xp": 0, "hp": "20" }], "actions": [{ "action": "strike", "damage": "4" }] },
               { "type": "character", "id": "brigand", "name": "Brigand", "vitals": { "tracks": { "hp": "8" } }, "stats": { "str": 10 }, "combat": { "xp": 10, "actions": [{ "action": "strike", "damage": "1" }] } },
               { "type": "character", "id": "serpent", "name": "Serpent", "vitals": { "tracks": { "hp": "10" } }, "stats": { "str": 10 }, "combat": { "xp": 14, "actions": [{ "action": "strike", "damage": "1" }] } },
-              { "type": "combat", "id": "skirmish", "name": "Skirmish", "track": "hp", "defeated": "self.hp <= 0", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] }
+              { "type": "combat", "id": "skirmish", "name": "Skirmish", "track": "hp", "defeated": "self.hp <= 0", "dead": "never", "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] }
             ]
             """);
         scratch.Manifest("ow-camp", """

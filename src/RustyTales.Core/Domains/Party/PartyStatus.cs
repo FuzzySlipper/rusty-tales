@@ -92,6 +92,7 @@ public sealed class PartyStatus(CampaignRunner runner)
         foreach (Character character in State.Party)
         {
             character.ActiveConditions.Clear();
+            character.Durable.Dead = false;
             Creature creature = character.ToCreature();
             foreach (Definition track in Rules.Tracks.Values)
             {
@@ -108,6 +109,7 @@ public sealed class PartyStatus(CampaignRunner runner)
         }
 
         Systemic.SystemicDomain.MarkClockIndexDirty(State);
+        runner.NoteFalls(State.Party, dice, facts);
 
         runner.MovePartyToArea(targetArea, entryName, dice, facts, carry: false);
         RaiseDefeated(fallenArea, "respawned", dice, facts);

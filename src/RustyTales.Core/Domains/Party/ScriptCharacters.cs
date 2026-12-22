@@ -103,6 +103,7 @@ internal sealed class ScriptCharacters : ICharacterDirectory
                 ScriptArg.List(character.Conditions.Select(condition => condition.QualifiedId))),
             Field(new("down", ExprType.Boolean, "Whether it is defeated and can't act."), (campaign, character) =>
                 ScriptArg.Of(Fighter(campaign, character)?.Defeated ?? RpgScriptReads.IsMemberDown(campaign, character))),
+            Field(new("dead", ExprType.Boolean, "Whether it is dead: down, and past healing until a revive operation."), (_, character) => ScriptArg.Of(character.Durable.Dead)),
         ], Always));
         domain.CharacterView(new CharacterView("stats", "CharacterStats", "Race, age, attributes, derived values and ranked skills.",
         [

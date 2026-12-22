@@ -131,7 +131,7 @@ public sealed class WorldInteractionRepairTests
             { "type": "action", "id": "smite", "name": "Smite", "cost": { "act": 1 }, "target": "enemy", "always": [ { "op": "damage", "amount": "50" } ] },
             {
               "type": "combat", "id": "scuffle_rules", "name": "Scuffle", "initiative": "1d20", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "round",
-              "track": "rules:hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 2 } ], "defeated": "self.hp <= 0", "actions": [ { "action": "shuffle" }, { "action": "smite" } ]
+              "track": "rules:hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 2 } ], "defeated": "self.hp <= 0", "dead": "never", "actions": [ { "action": "shuffle" }, { "action": "smite" } ]
             },
             { "type": "event", "id": "scuffle", "kind": "combat", "encounter": "one_imp", "combat": "scuffle_rules" }
             """, OwnPacks);

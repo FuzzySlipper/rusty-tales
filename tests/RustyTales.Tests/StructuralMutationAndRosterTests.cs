@@ -180,6 +180,7 @@ public sealed class StructuralMutationAndRosterTests
             "name": "Standard",
             "track": "hit_points",
             "defeated": "self.hit_points <= 0 or self.condition.dead",
+            "dead": "never",
             "initiative": "10",
             "initiative_by": "creature",
             "initiative_order": "highest-first",

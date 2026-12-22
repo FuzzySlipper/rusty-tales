@@ -117,7 +117,7 @@ public sealed class FailedHookTests
                 "type": "combat", "id": "standard_fight", "name": "Standard",
                 "initiative": "1d20", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "round",
                 "schedule": { "mode": "action_slots", "ticks_per_round": 10 },
-                "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0",
+                "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0", "dead": "never",
                 "actions": [ { "action": "hit" } ]
               }
               {{rulesDefinitions}}

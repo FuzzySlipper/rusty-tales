@@ -791,7 +791,7 @@ public sealed class CombatOperationResumeTests
               "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6,
               "field": { "width": 8, "height": 1, "metric": "manhattan" },
               "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ],
-              "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/advance.json", """
             { "type": "action", "id": "advance", "name": "Withdraw", "cost": { "turn": 1 }, "target": "enemy",
@@ -827,7 +827,7 @@ public sealed class CombatOperationResumeTests
             { "type": "combat", "id": "{{id}}", "name": "Duel", "initiative": "self.str", "initiative_by": "creature",
               "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6,
               "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ],
-              "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
     }
 

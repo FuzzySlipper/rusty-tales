@@ -17,7 +17,7 @@ public sealed class ResourcePoolValue
 /// What a creature carries from one fight into the next and through saves: its
 /// tracks, named resource pools, active conditions (with their bound values,
 /// single-unit expiry, slot, and periodic emission tick) and the casts it has
-/// left. Whether it is down is read live from its tracks (<see cref="DefeatedRule"/>).
+/// left, and whether it is dead. Whether it is down is read live from its tracks (<see cref="DefeatedRule"/>).
 /// Each <see cref="Characters.Character"/> keeps one. The tactics domain acts on it
 /// directly; a fight's own turn state (budgets, the action timeline) is not here.
 /// </summary>
@@ -34,6 +34,12 @@ public sealed class DurableCombatantState
 
     /// <summary>Read-only view of active condition definitions in hold order.</summary>
     public IReadOnlyList<Definition> Conditions => ActiveConditions.Definitions;
+
+    /// <summary>Dead: down whatever its tracks say, and past healing, until something revives it.</summary>
+    public bool Dead { get; set; }
+
+    /// <summary>What <c>character.down</c> and <c>character.died</c> have already been raised for since it last stood.</summary>
+    internal Fall FallRaised { get; set; }
 
     /// <summary>Casts left of the spells it has a number of times a day.</summary>
     public Dictionary<Definition, int> CastsLeft { get; } = [];
@@ -61,6 +67,8 @@ public sealed class DurableCombatantState
             into.Pools[id] = new ResourcePoolValue { Current = pool.Current, Max = pool.Max };
         }
 
+        into.Dead = Dead;
+        into.FallRaised = FallRaised;
         ActiveConditions.CopyInto(into.ActiveConditions);
         Replace(into.CastsLeft, CastsLeft);
     }
@@ -108,10 +116,20 @@ public sealed class DurableCombatantState
     /// Writes <c>"conditions"</c> and, where it has them, <c>condition_values</c>,
     /// <c>condition_expiry_steps</c>,
     /// <c>condition_expiry_days</c>, <c>condition_expiry_ms</c>,
-    /// <c>condition_next_emit_ms</c>, <c>condition_next_turn_ms</c> and <c>casts_left</c>.
+    /// <c>condition_next_emit_ms</c>, <c>condition_next_turn_ms</c>, <c>dead</c>, <c>fall_raised</c> and <c>casts_left</c>.
     /// </summary>
     public void WriteConditions(Utf8JsonWriter writer)
     {
+        if (Dead)
+        {
+            writer.WriteBoolean("dead", true);
+        }
+
+        if (FallRaised != (Dead ? Fall.Dead : Fall.None))
+        {
+            writer.WriteString("fall_raised", FallRaised.ToString().ToLowerInvariant());
+        }
+
         ActiveConditions.WriteFields(writer);
         WriteMap(writer, "casts_left", CastsLeft, (name, value) => writer.WriteNumber(name, value));
     }
@@ -120,7 +138,7 @@ public sealed class DurableCombatantState
     public static IReadOnlyList<string> Fields { get; } =
     [
         "tracks", "pools", "conditions", "condition_values", "condition_expiry_steps",
-        "condition_expiry_days", "condition_expiry_ms", "condition_expiry_game_ms", "condition_next_emit_ms", "condition_next_turn_ms", "casts_left",
+        "condition_expiry_days", "condition_expiry_ms", "condition_expiry_game_ms", "condition_next_emit_ms", "condition_next_turn_ms", "dead", "fall_raised", "casts_left",
     ];
 
     /// <summary>
@@ -138,7 +156,42 @@ public sealed class DurableCombatantState
         state.ReadTracks(json, at, rules, error, gone);
         state.ReadPools(json, at, error);
         state.ReadConditions(json, at, rules, error, gone ?? error);
+        state.ReadFall(json, at, error);
         return state;
+    }
+
+    private void ReadFall(JsonElement json, string at, Action<string, string> error)
+    {
+        if (json.TryGetProperty("dead", out JsonElement dead))
+        {
+            if (dead.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                error($"{at}.dead", "dead must be true or false.");
+                return;
+            }
+
+            Dead = dead.GetBoolean();
+        }
+
+        FallRaised = Dead ? Fall.Dead : Fall.None;
+        if (json.TryGetProperty("fall_raised", out JsonElement raised))
+        {
+            switch (raised.ValueKind == JsonValueKind.String ? raised.GetString() : null)
+            {
+                case "none":
+                    FallRaised = Fall.None;
+                    break;
+                case "down":
+                    FallRaised = Fall.Down;
+                    break;
+                case "dead":
+                    FallRaised = Fall.Dead;
+                    break;
+                default:
+                    error($"{at}.fall_raised", "fall_raised must be \"none\", \"down\" or \"dead\".");
+                    break;
+            }
+        }
     }
 
     private void ReadPools(JsonElement json, string at, Action<string, string> error)

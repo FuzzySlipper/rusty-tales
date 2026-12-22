@@ -330,6 +330,7 @@ public sealed class AdvancementHooksAndCurvesTests
                 "initiative_each": "combat",
                 "budget": [{ "id": "act", "per_turn": 1 }],
                 "defeated": "self.hp <= 0",
+                "dead": "never",
                 "actions": [{ "action": "bonk" }, { "action": "idle" }]
               }
             ]

@@ -106,7 +106,8 @@ public sealed class OutdoorSectorsAndRestBuffsTests
                 "round_seconds": 6,
                 "budget": [{ "id": "action", "per_turn": 1 }],
                 "track": "hp",
-                "defeated": "self.hp <= 0"
+                "defeated": "self.hp <= 0",
+                "dead": "never"
               }
             ]
             """);

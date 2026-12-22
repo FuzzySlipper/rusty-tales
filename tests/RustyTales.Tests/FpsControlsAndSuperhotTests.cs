@@ -384,7 +384,8 @@ public sealed class FpsControlsAndSuperhotTests
                 "initiative_by": "creature",
                 "initiative_order": "highest-first",
                 "initiative_each": "combat",
-                "defeated": "self.hp <= 0"
+                "defeated": "self.hp <= 0",
+                "dead": "never"
               }
             ]
             """);

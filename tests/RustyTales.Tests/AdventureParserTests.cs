@@ -532,7 +532,7 @@ public sealed class AdventureParserTests
                 "initiative": "self.agi", "initiative_order": "highest-first",
                 "initiative_by": "creature", "initiative_each": "combat",
                 "budget": [{ "id": "action", "per_turn": 1 }],
-                "track": "hp", "defeated": "self.hp <= 0"
+                "track": "hp", "defeated": "self.hp <= 0", "dead": "never"
               },
               {
                 "type": "character", "id": "goblin", "name": "Goblin",

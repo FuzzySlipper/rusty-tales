@@ -75,7 +75,8 @@ public sealed class DelverAndRespawnTests
                 "initiative_by": "creature",
                 "initiative_order": "highest-first",
                 "initiative_each": "combat",
-                "defeated": "self.hp <= 0"
+                "defeated": "self.hp <= 0",
+                "dead": "never"
               },
               { "type": "character", "id": "goblin", "name": "Goblin", "vitals": { "tracks": { "hp": 12 } }, "stats": { "str": 10 }, "combat": { "xp": 10, "actions": [{ "action": "strike" }] } }{{suffix}}
             ]

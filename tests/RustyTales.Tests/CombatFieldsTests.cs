@@ -467,6 +467,7 @@ public sealed class CombatFieldsTests
                 "budget": [ { "id": "action", "per_turn": 1 }, { "id": "move", "per_turn": 1 } ],
                 "track": "hit_points",
                 "defeated": "self.hit_points <= 0",
+                "dead": "never",
                 "field": { "width": 7, "height": 5 }
               }
             ]

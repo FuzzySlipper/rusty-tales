@@ -22,6 +22,7 @@
   ],
   "track": "physical_stress",
   "defeated": "self.condition.taken_out",
+  "dead": "never",
   "actions": [
     {
       "action": "fight"

@@ -184,6 +184,7 @@ public sealed class LootAndTrappedChestTests
             "name": "Standard combat",
             "track": "hit_points",
             "defeated": "self.hit_points <= 0",
+            "dead": "never",
             "initiative": "10",
             "initiative_by": "creature",
             "initiative_order": "highest-first",

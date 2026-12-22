@@ -316,6 +316,7 @@ Round 3.
   Ilsa rolls Death saving throw: 1 against 10: double.  [1d20: 1 = 1]
   Ilsa regains 2 death save failures (3).
   Ilsa is Dead.
+  Ilsa dies.
   Goblin Warrior 2 uses Shortbow on Bram.
   Goblin Warrior 2 rolls Attack: 4 + 4 modifiers = 8 against 19: failure.  [1d20: 4 = 4]
   Goblin Warrior 2 uses Move on Bram.
@@ -374,6 +375,7 @@ Round 6.
   Hild rolls Death saving throw: 7 against 10: failure.  [1d20: 7 = 7]
   Hild regains 1 death save failures (3).
   Hild is Dead.
+  Hild dies.
   Goblin Warrior 4 uses Scimitar on Pip.
   Goblin Warrior 4 rolls Attack: 8 + 4 modifiers = 12 against 14: failure.  [1d20: 8 = 8]
   Goblin Warrior 2 uses Scimitar on Pip.

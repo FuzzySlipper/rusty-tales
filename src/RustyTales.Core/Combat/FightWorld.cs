@@ -26,6 +26,9 @@ internal interface IFightWorld
 
     /// <summary>Gives <paramref name="arrival"/>, made during the fight, its ID and a place in the world while the fight lasts.</summary>
     void Admit(Character arrival);
+
+    /// <summary>Whether <paramref name="fighter"/> is in the player's party.</summary>
+    bool InParty(Character fighter);
 }
 
 /// <summary>The world of a fight with no campaign around it, as <c>tales sim</c> runs.</summary>
@@ -50,6 +53,8 @@ internal sealed class LoneFightWorld : IFightWorld
     public void Stow(ItemCopy item, Character taker) => taker.Pack.Add(item);
 
     public void Admit(Character arrival) => arrival.Id = _ids.Numbered(arrival.Template!);
+
+    public bool InParty(Character fighter) => false;
 }
 
 /// <summary>What a turn costs the clock, settled as the turn begins.</summary>

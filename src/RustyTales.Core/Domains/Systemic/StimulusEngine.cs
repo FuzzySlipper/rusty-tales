@@ -711,6 +711,8 @@ public static class StimulusEngine
                         {
                             runner.PartyStatus.CheckNonCombatPartyDefeat(dice, facts);
                         }
+
+                        runner.NoteFalls([ch], dice, facts);
                     }
                 }
             }

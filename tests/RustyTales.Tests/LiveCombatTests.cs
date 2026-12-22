@@ -543,7 +543,7 @@ public sealed class LiveCombatTests
         modules.Write("rules/combat.json", """
             { "type": "combat", "id": "duel", "name": "Duel", "initiative": "self.str", "initiative_by": "creature",
               "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6,
-              "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/strike.json", """
             { "type": "action", "id": "strike", "name": "Strike", "cost": { "turn": 1 }, "target": "enemy",
@@ -599,7 +599,7 @@ public sealed class LiveCombatTests
             { "type": "combat", "id": "duel", "name": "Duel", "initiative": "self.str", "initiative_by": "creature",
               "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6,
               "budget": [ { "id": "turn", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 } ],
-              "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/smite.json", """
             { "type": "action", "id": "smite", "name": "Smite", "cost": { "turn": 1 }, "target": "enemy", "parameters": ["damage"],
@@ -639,7 +639,7 @@ public sealed class LiveCombatTests
             { "type": "combat", "id": "duel", "name": "Duel", "initiative": "self.str", "initiative_by": "creature",
               "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6,
               {{field}}
-              "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/strike.json", """
             { "type": "action", "id": "strike", "name": "Strike", "cost": { "turn": 1 }, "target": "enemy",
@@ -690,7 +690,7 @@ public sealed class LiveCombatTests
             { "type": "combat", "id": "duel", "name": "Duel", "initiative": "self.str", "initiative_by": "creature",
               "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6,
               "field": { "width": 31, "height": 31, "metric": "manhattan" },
-              "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0" }
+              "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never" }
             """);
         modules.Write("rules/advance.json", """
             { "type": "action", "id": "advance", "name": "Advance", "cost": { "turn": 1 }, "target": "enemy",
