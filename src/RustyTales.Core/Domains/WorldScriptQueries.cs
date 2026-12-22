@@ -181,6 +181,39 @@ internal static class WorldScriptQueries
             ScriptField.RecordOf("things", ThingInfo, "What is near, nearest first.", list: true),
             (context, args) => Nearby(CampaignContext.Of(context), args),
             OptionalCount: 1));
+
+        domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
+            Namespace,
+            "witnesses",
+            "Returns the IDs of everyone who can perceive a place now: townsfolk, creatures and the party's members alike, unless they are down. Each one's own awareness_radius (8 cells when its behavior doesn't say) and radius bound how far, in steps on a grid and straight in a continuous area; in_sight: false leaves out line of sight. The place is { x, y }, with area (default the party's) and z when it needs them, so a character's position will do.",
+            "const saw = world.witnesses(character(\"camp.town.smith\").position, { radius: 6 });",
+            [
+                new("place", new ScriptRecordType(
+                [
+                    new("area", OptionalText),
+                    new("x", ScriptPrimitiveType.Number),
+                    new("y", ScriptPrimitiveType.Number),
+                    new("z", OptionalNumber),
+                    new("facing", OptionalText),
+                ])),
+                new("filter", new ScriptRecordType([new("radius", OptionalNumber), new("in_sight", OptionalBoolean)], Nullable: true)),
+            ],
+            new ScriptField("ids", ExprType.Text, "Character IDs, in order.", List: true),
+            (context, args) => WitnessesOf(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+    }
+
+    private static ScriptArg WitnessesOf(CampaignContext campaign, IReadOnlyList<JsonElement> args)
+    {
+        Definition area = AreaOf(campaign, Field(args[0], "area"), "world.witnesses");
+        double x = Field(args[0], "x").GetDouble();
+        double y = Field(args[0], "y").GetDouble();
+        WorldPoint place = Field(args[0], "z") is { ValueKind: JsonValueKind.Number } z
+            ? new WorldPoint(area.QualifiedId, x, y, z.GetDouble())
+            : new WorldPoint(area.QualifiedId, x, y, campaign.Runner.World.Ground(new WorldPoint(area.QualifiedId, x, y)));
+        double radius = Field(args[1], "radius") is { ValueKind: JsonValueKind.Number } most ? most.GetDouble() : double.PositiveInfinity;
+        bool sight = Field(args[1], "in_sight").ValueKind != JsonValueKind.False;
+        return ScriptArg.List(Witnesses.Of(campaign, area, place, radius, sight).Select(who => who.Id));
     }
 
     private static ScriptArg Cell(CampaignContext campaign, IReadOnlyList<JsonElement> args)

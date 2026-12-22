@@ -12,13 +12,17 @@ using RustyTales.Sdk;
 namespace RustyTales.Core.Domains;
 
 /// <summary>A persisted record of a witnessed fault (theft, trespass, door-forcing, pickpocketing, attack/kill).</summary>
+/// <param name="By">The ID of the character who did it, or null for the party.</param>
+/// <param name="Subject">The ID of the character it was done to, or null.</param>
+/// <param name="Witnesses">The IDs of those who saw it when it happened.</param>
 public sealed record FaultRecord(
     string FaultKind,
     string AreaId,
     int X,
     int Y,
     string Owner,
-    string? ActorId,
+    string? By,
+    string? Subject,
     IReadOnlyList<string> Witnesses);
 
 /// <summary>Emitted when an observable fault occurs, carrying the resolving witness list.</summary>
@@ -28,7 +32,8 @@ public sealed record FaultFact(
     int X,
     int Y,
     string Owner,
-    string? ActorId,
+    string? By,
+    string? Subject,
     IReadOnlyList<string> Witnesses) : PlayFact
 {
     public override string Kind => "world.fault";
@@ -76,12 +81,13 @@ public sealed class ActorsDomain : ITalesDomain
     /// <summary>The observe event: resolves perceiving witnesses of an act and branches on observed vs unseen.</summary>
     public static DefinitionType Observe { get; } = new(
         "observe",
-        "Evaluates which aware people standing in the current area witness an act (respecting schedule presence, awareness radius, and optional line of sight), emits a world.fault fact, records witnessed faults and optional witness memory, triggers each witness's on_witness event, and runs on_observed or on_unseen.",
+        "Evaluates which aware people in the current area, the party's members included, witness an act (respecting schedule presence, awareness radius, and optional line of sight), emits a world.fault fact, records witnessed faults and optional witness memory, triggers each witness's on_witness event, and runs on_observed or on_unseen.",
         [
             new("fault", new EnumKind(["theft", "trespass", "door_force", "pickpocket", "attack", "kill", "custom"]), true, "The category of fault being observed."),
             new("owner", new TextKind(), false, "Optional owner string of the affected property or victim (for example \"faction:britain\" or \"character:town.square.smith\")."),
+            new("by", new TextKind(), false, "The ID of the character who did it; without it, the party did. Whoever did it is no witness, nor are its companions when the party or one of it did."),
             new("subject", new TextKind(), false, "The ID of the character it was done to, such as the one pickpocketed or attacked."),
-            new("radius", new IntegerKind(), false, "Maximum witness distance in Manhattan cells (default 8; each one's own awareness_radius caps it)."),
+            new("radius", new IntegerKind(), false, "Maximum witness distance in cells, counted in steps on a grid and straight in a continuous area (default 8; each one's own awareness_radius caps it)."),
             new("los", new BooleanKind(), false, "Whether unobstructed line of sight is required to witness the act (default true)."),
             new("at", new ListKind(new IntegerKind(), 2), false, "Optional [x, y] cell where the act happened; defaults to the party's current cell."),
             new("witness_state", new TextKind(), false, "A name under which each witness, and the owner when given, remembers one more (see set_memory)."),
@@ -407,7 +413,7 @@ public sealed class ActorPlaces
         return Faults.Count(f =>
             string.Equals(f.FaultKind, filter, StringComparison.OrdinalIgnoreCase)
             || string.Equals(f.Owner, filter, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(f.ActorId, filter, StringComparison.OrdinalIgnoreCase));
+            || string.Equals(f.Subject, filter, StringComparison.OrdinalIgnoreCase));
     }
 }
 
@@ -449,9 +455,14 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
                 writer.WriteNumber("x", fault.X);
                 writer.WriteNumber("y", fault.Y);
                 writer.WriteString("owner", fault.Owner);
-                if (fault.ActorId is not null)
+                if (fault.By is not null)
                 {
-                    writer.WriteString("subject", fault.ActorId);
+                    writer.WriteString("by", fault.By);
+                }
+
+                if (fault.Subject is not null)
+                {
+                    writer.WriteString("subject", fault.Subject);
                 }
 
                 writer.WriteStartArray("witnesses");
@@ -637,6 +648,7 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
             int y = item.TryGetProperty("y", out JsonElement yEl) && yEl.TryGetInt32(out int yv) ? yv : 0;
             string owner = item.TryGetProperty("owner", out JsonElement oEl) && oEl.ValueKind == JsonValueKind.String ? oEl.GetString()! : "none";
             string? actor = item.TryGetProperty("subject", out JsonElement acEl) && acEl.ValueKind == JsonValueKind.String ? acEl.GetString() : null;
+            string? by = item.TryGetProperty("by", out JsonElement byEl) && byEl.ValueKind == JsonValueKind.String ? byEl.GetString() : null;
             List<string> witnesses = [];
             if (item.TryGetProperty("witnesses", out JsonElement wEl) && wEl.ValueKind == JsonValueKind.Array)
             {
@@ -649,7 +661,7 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
                 }
             }
 
-            state.Faults.Add(new FaultRecord(kind, area, x, y, owner, actor, witnesses));
+            state.Faults.Add(new FaultRecord(kind, area, x, y, owner, by, actor, witnesses));
         }
     }
 

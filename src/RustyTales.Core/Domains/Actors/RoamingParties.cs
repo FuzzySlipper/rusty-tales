@@ -791,7 +791,7 @@ public sealed partial class AreaActors
             return false;
         }
 
-        runner.Asking.SetActiveSpeaker(partyId, name, rp.Faction, partyId, State.Area, State.ElapsedSteps);
+        runner.Asking.SetActiveSpeaker(partyId, name, character: null, rp.Faction, partyId, State.Area, State.ElapsedSteps);
 
         if (string.Equals(mode, "fight", StringComparison.OrdinalIgnoreCase))
         {
@@ -859,7 +859,7 @@ public sealed partial class AreaActors
 
     internal bool EngageRoamingActor(ActiveActor actor, DiceRoller dice, List<PlayFact> facts)
     {
-        runner.Asking.SetActiveSpeaker(actor.Id, actor.Name, actor.Faction, actor.RoamingPartyId, State.Area, State.ElapsedSteps);
+        runner.Asking.SetActiveSpeaker(actor.Id, actor.Name, actor.Character?.Id, actor.Faction, actor.RoamingPartyId, State.Area, State.ElapsedSteps);
         if (actor.Event is not null)
         {
             runner.Asking.RunInSpeakerInteraction(() => runner.Chain.Run(actor.Event, dice, facts));

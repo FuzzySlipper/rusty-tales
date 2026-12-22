@@ -60,6 +60,9 @@ public sealed class AskWait
     /// <summary>Persistent speaker ID for the active conversation (actor ID or roaming party ID).</summary>
     public string? ActiveSpeakerId { get; set; }
 
+    /// <summary>The ID of the character the party talks to, which an event's own <c>speaker_id</c> doesn't change; null for nobody in particular.</summary>
+    public string? ActiveCharacterId { get; set; }
+
     /// <summary>Display name of the active speaker.</summary>
     public string? ActiveSpeakerName { get; set; }
 
@@ -234,6 +237,7 @@ public sealed class InteractionDomain : ITalesDomain
             new("open", ExprType.Boolean, "True while an ask conversation is open."),
             new("event_id", ExprType.Text, "Qualified ID of the open/active ask event, or \"\"."),
             new("speaker_id", ExprType.Text, "Resolved speaker ID, or \"\"."),
+            new("character", ExprType.Text, "The ID of the character the party is talking to, whatever speaker_id the event gives its memory; null when it talks to nobody in particular.", Nullable: true),
             new("speaker_name", ExprType.Text, "Active speaker display name, or \"\"."),
             new("speaker_faction", ExprType.Text, "Active speaker faction, or \"\"."),
             new("roaming_party_id", ExprType.Text, "Active roaming party ID, or \"\"."),
@@ -917,6 +921,11 @@ public sealed class AskSection : StateSection<AskWait>
         {
             writer.WriteStartObject("active_speaker");
             writer.WriteString("id", state.ActiveSpeakerId);
+            if (state.ActiveCharacterId is not null)
+            {
+                writer.WriteString("character", state.ActiveCharacterId);
+            }
+
             if (state.ActiveSpeakerName is not null)
             {
                 writer.WriteString("name", state.ActiveSpeakerName);
@@ -1059,6 +1068,7 @@ public sealed class AskSection : StateSection<AskWait>
         if (json.TryGetProperty("active_speaker", out JsonElement activeEl) && activeEl.ValueKind == JsonValueKind.Object)
         {
             wait.ActiveSpeakerId = activeEl.TryGetProperty("id", out JsonElement sid) && sid.ValueKind == JsonValueKind.String ? sid.GetString() : null;
+            wait.ActiveCharacterId = activeEl.TryGetProperty("character", out JsonElement who) && who.ValueKind == JsonValueKind.String ? who.GetString() : null;
             wait.ActiveSpeakerName = activeEl.TryGetProperty("name", out JsonElement sname) && sname.ValueKind == JsonValueKind.String ? sname.GetString() : null;
             wait.ActiveSpeakerFaction = activeEl.TryGetProperty("faction", out JsonElement sfac) && sfac.ValueKind == JsonValueKind.String ? sfac.GetString() : null;
             wait.ActiveRoamingPartyId = activeEl.TryGetProperty("roaming_party", out JsonElement srp) && srp.ValueKind == JsonValueKind.String ? srp.GetString() : null;

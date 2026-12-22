@@ -37,7 +37,6 @@ public sealed record ActiveActor(
     bool OnContact = false,
     bool HasSchedule = false,
     int AwarenessRadius = 8,
-    Definition? OnWitness = null,
     string? RoamingPartyId = null,
     string? Faction = null,
     bool IsHostile = false,
@@ -134,8 +133,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             Holds("chase_sight"),
             !down && Holds("on_contact"),
             !down && going.Routine is { Slots.Count: > 0 },
-            down ? 0 : Math.Max(0, Whole("awareness_radius") ?? 8),
-            going.Routine is Routine routine ? runner.Rules.TryReference(routine.Definition, "$.behavior.on_witness") : null,
+            down ? 0 : Math.Max(0, Whole("awareness_radius") ?? Witnesses.DefaultAwareness),
             Faction: character.Faction,
             Passable: down,
             BehaviorState: state.State,
@@ -349,43 +347,46 @@ public sealed partial class AreaActors(CampaignRunner runner)
         return wanted == found.QualifiedId || wanted == found.Id ? (found.Id, x, y) : null;
     }
 
-    /// <summary>
-    /// Returns every currently present, aware actor in <paramref name="area"/> that perceives cell
-    /// (<paramref name="x"/>, <paramref name="y"/>) within <paramref name="radius"/> (bounded by each
-    /// actor's own <see cref="ActiveActor.AwarenessRadius"/>) and, when <paramref name="requireLos"/>
-    /// is true, with unobstructed line of sight via <see cref="ISpatialWorld.InSight"/>.
-    /// </summary>
-    public IReadOnlyList<ActiveActor> WitnessesAt(Definition area, int x, int y, int radius, bool requireLos = true)
+    /// <summary>How far <paramref name="who"/> notices what happens, in cells, 0 for not at all: their schedule's word now, else their own.</summary>
+    internal int AwarenessOf(Characters.Character who)
     {
-        if (radius <= 0)
+        JsonElement radius;
+        bool says = GoingOf(who) is Going going
+            ? going.Field("awareness_radius", out radius, out _)
+            : Own(out radius);
+        return says ? Math.Max(0, radius.GetInt32()) : Witnesses.DefaultAwareness;
+
+        bool Own(out JsonElement value)
         {
-            return [];
+            value = default;
+            return RoutineOf(who) is Routine routine && routine.Behavior.TryGetProperty("awareness_radius", out value);
+        }
+    }
+
+    /// <summary>
+    /// The IDs of those who see something <paramref name="by"/> does at <paramref name="place"/>, or the party for null
+    /// (see <see cref="Witnesses.Seeing"/>), and of roaming parties that do.
+    /// </summary>
+    internal List<string> WitnessesOf(string? by, Definition area, WorldPoint place, int radius, bool requireLos = true)
+    {
+        List<string> ids = [.. Witnesses.Seeing(new CampaignContext(runner, null, []), by, area, place, radius, requireLos).Select(who => who.Id)];
+        foreach (ActiveActor roaming in ActiveRoamingActorsInArea(area))
+        {
+            WorldPoint from = GridWorld.Point(area, roaming.X, roaming.Y);
+            if (runner.World.Distance(from, place) <= Math.Min(radius, roaming.AwarenessRadius) && (!requireLos || from == place || runner.World.InSight(from, place)))
+            {
+                ids.Add(roaming.Id);
+            }
         }
 
-        List<ActiveActor> result = [];
-        foreach (ActiveActor actor in InArea(area))
-        {
-            if (actor.AwarenessRadius <= 0)
-            {
-                continue;
-            }
+        return ids;
+    }
 
-            int effectiveRadius = Math.Min(radius, actor.AwarenessRadius);
-            if (Distance(actor.X, actor.Y, x, y) > effectiveRadius)
-            {
-                continue;
-            }
-
-            if (requireLos && (actor.X != x || actor.Y != y)
-                && !runner.World.InSight(GridWorld.Point(area, actor.X, actor.Y), GridWorld.Point(area, x, y)))
-            {
-                continue;
-            }
-
-            result.Add(actor);
-        }
-
-        return result;
+    /// <summary>Where the party is in the current area.</summary>
+    internal WorldPoint PartyPlace()
+    {
+        Whereabouts party = Whereabouts.OfPartyMember(new CampaignContext(runner, null, []), -1);
+        return new WorldPoint(party.Area, party.X, party.Y, party.Z);
     }
 
     /// <summary>Whether the character with this ID stands in <paramref name="area"/> by itself, aware, and can see the party.</summary>
@@ -412,27 +413,32 @@ public sealed partial class AreaActors(CampaignRunner runner)
         string faultKind = json.GetProperty("fault").GetString()!;
         string owner = json.TryGetProperty("owner", out JsonElement ownerEl) && ownerEl.ValueKind == JsonValueKind.String ? ownerEl.GetString()! : "none";
         string? subject = json.TryGetProperty("subject", out JsonElement actorEl) && actorEl.ValueKind == JsonValueKind.String ? actorEl.GetString() : null;
+        string? by = json.TryGetProperty("by", out JsonElement byEl) ? byEl.GetString() : null;
         int radius = json.TryGetProperty("radius", out JsonElement radEl) ? Math.Max(0, radEl.GetInt32()) : 8;
         bool requireLos = !json.TryGetProperty("los", out JsonElement losEl) || losEl.GetBoolean();
-        (int x, int y) = json.TryGetProperty("at", out JsonElement atEl)
-            ? (atEl[0].GetInt32(), atEl[1].GetInt32())
-            : (State.X, State.Y);
+        (int x, int y) = (State.X, State.Y);
+        WorldPoint place = PartyPlace();
+        if (json.TryGetProperty("at", out JsonElement atEl))
+        {
+            (x, y) = (atEl[0].GetInt32(), atEl[1].GetInt32());
+            place = Witnesses.PointOf(runner, State.Area, x, y);
+        }
+
         string? witnessState = json.TryGetProperty("witness_state", out JsonElement wsEl) && wsEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(wsEl.GetString())
             ? wsEl.GetString()
             : null;
 
-        IReadOnlyList<ActiveActor> witnesses = WitnessesAt(State.Area, x, y, radius, requireLos);
-        List<string> witnessIds = witnesses.Select(w => w.Id).ToList();
-        facts.Add(new FaultFact(faultKind, State.Area.QualifiedId, x, y, owner, subject, witnessIds));
+        List<string> witnesses = WitnessesOf(by, State.Area, place, radius, requireLos);
+        facts.Add(new FaultFact(faultKind, State.Area.QualifiedId, x, y, owner, by, subject, witnesses));
 
         if (witnesses.Count > 0)
         {
-            Places.Faults.Add(new FaultRecord(faultKind, State.Area.QualifiedId, x, y, owner, subject, witnessIds));
+            Places.Faults.Add(new FaultRecord(faultKind, State.Area.QualifiedId, x, y, owner, by, subject, witnesses));
             if (witnessState is not null)
             {
-                foreach (ActiveActor witness in witnesses)
+                foreach (string witness in witnesses)
                 {
-                    IncrementMemory(witness.Id, witnessState);
+                    IncrementMemory(witness, witnessState);
                 }
 
                 if (AreaObjects.IsOwnedByOther(owner))
@@ -441,11 +447,13 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 }
             }
 
-            foreach (ActiveActor witness in witnesses)
+            foreach (string witness in witnesses)
             {
-                if (witness.OnWitness is not null)
+                if (State.Characters.AllCharacters.Find(witness) is Characters.Character who
+                    && RoutineOf(who) is Routine routine
+                    && runner.Rules.TryReference(routine.Definition, "$.behavior.on_witness") is Definition onWitness)
                 {
-                    runner.Chain.Run(witness.OnWitness, dice, facts);
+                    runner.Chain.Run(onWitness, dice, facts);
                 }
             }
 

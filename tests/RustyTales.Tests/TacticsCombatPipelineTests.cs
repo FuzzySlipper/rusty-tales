@@ -62,7 +62,7 @@ public sealed class TacticsCombatPipelineTests
         List<PlayFact> facts = [.. runner.Execute("act shoot", DeterministicRandom.Shared), .. runner.Execute("wait 200ms", DeterministicRandom.Shared)];
 
         Assert.Equal(["Imp", "Second Imp"], facts.OfType<BodyHitFact>().Select(hit => hit.Member));
-        Assert.Equal("gate_imp", Assert.Single(facts.OfType<RustyTales.Core.Domains.FaultFact>(), fault => fault.FaultKind == "attack").ActorId);
+        Assert.Equal("gate_imp", Assert.Single(facts.OfType<RustyTales.Core.Domains.FaultFact>(), fault => fault.FaultKind == "attack").Subject);
         Assert.Single(facts, fact => fact.Describe().Contains("A howl goes up.", StringComparison.Ordinal));
     }
 

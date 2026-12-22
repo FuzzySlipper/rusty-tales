@@ -355,6 +355,8 @@ interface DialogueSession {
     readonly event_id: string;
     /** Resolved speaker ID, or "". */
     readonly speaker_id: string;
+    /** The ID of the character the party is talking to, whatever speaker_id the event gives its memory; null when it talks to nobody in particular. */
+    readonly character: string | null;
     /** Active speaker display name, or "". */
     readonly speaker_name: string;
     /** Active speaker faction, or "". */
@@ -1460,7 +1462,7 @@ type InlineEvent = { kind: "text"; text: string; next?: Ids["event"]; picture?: 
     | { kind: "teleport"; area?: Ids["area"]; generator?: never; instance?: string; params?: Record<string, string>; entry: string; next?: Ids["event"]; }
     | { kind: "end"; text: string; }
     | { kind: "vault"; text: string; currencies?: Array<Ids["currency"]>; next?: Ids["event"]; picture?: never; sound?: never; music?: never; }
-    | { kind: "observe"; fault: "theft" | "trespass" | "door_force" | "pickpocket" | "attack" | "kill" | "custom"; owner?: string; subject?: string; radius?: number; los?: boolean; at?: Array<number>; witness_state?: string; on_observed?: Ids["event"]; on_unseen?: Ids["event"]; next?: Ids["event"]; }
+    | { kind: "observe"; fault: "theft" | "trespass" | "door_force" | "pickpocket" | "attack" | "kill" | "custom"; owner?: string; by?: string; subject?: string; radius?: number; los?: boolean; at?: Array<number>; witness_state?: string; on_observed?: Ids["event"]; on_unseen?: Ids["event"]; next?: Ids["event"]; }
     | { kind: "set_memory"; who: string; key: string; value: string; next?: Ids["event"]; }
     | { kind: "move_roaming_party"; party: string; area: Ids["area"]; at: Array<number>; route_index?: number; next?: Ids["event"]; }
     | { kind: "set_roaming_state"; party: string; state?: "roaming" | "waiting" | "departed" | "defeated" | "joined"; hostile?: boolean; passable?: boolean; faction?: string; next?: Ids["event"]; }
@@ -2097,4 +2099,6 @@ declare namespace world {
     function in_sight(a: readonly number[], b: readonly number[], area?: string | null): boolean;
     /** Lists live spatial targets from registered domain providers (objects, characters, tactical bodies, custom domain targets), doors and lights (where they are now) within radius of a point (using 3D target bounds distance in continuous areas and straight-line distance on grids), sorted by (distance, kind, id). filter: kinds (object, character, body, door, light, item or a custom domain kind; without it, all but item and the party), in_sight (only those in line of sight), area (default the party's). Example: `for (const t of world.nearby([2, 2], 3, { kinds: ["object", "character"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);` */
     function nearby(pos: readonly number[], radius: number, filter?: { readonly kinds?: readonly string[] | null; readonly in_sight?: boolean | null; readonly area?: string | null; } | null): readonly (WorldThing)[];
+    /** Returns the IDs of everyone who can perceive a place now: townsfolk, creatures and the party's members alike, unless they are down. Each one's own awareness_radius (8 cells when its behavior doesn't say) and radius bound how far, in steps on a grid and straight in a continuous area; in_sight: false leaves out line of sight. The place is { x, y }, with area (default the party's) and z when it needs them, so a character's position will do. Example: `const saw = world.witnesses(character("camp.town.smith").position, { radius: 6 });` */
+    function witnesses(place: { readonly area?: string | null; readonly x: number; readonly y: number; readonly z?: number | null; readonly facing?: string | null; }, filter?: { readonly radius?: number | null; readonly in_sight?: boolean | null; } | null): readonly (string)[];
 }

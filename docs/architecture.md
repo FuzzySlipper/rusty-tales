@@ -529,7 +529,8 @@ whose modules have gained someone, and when an area is generated. The domain reg
 memory, saved with the character), its checks (`BehaviorChecks`, rule `character.behavior`), and the `set_memory`
 event, `move_character` and `set_behavior`. `Services` reads a character's `services` with what `set_service` changed
 (`Character.Services`, saved with them; rule `character.services`), and `Goods` (`Domains/Town/`) is the pack or
-object a shop trades from. `AreaActors` (`runner.Actors`) works them over the runner: who is present
+object a shop trades from. `Witnesses` answers who perceives a place, for `world.witnesses`, `witnesses()`, `observe`
+and the faults of a tactics fight. `AreaActors` (`runner.Actors`) works them over the runner: who is present
 and where (`InArea`, `At`, `Adjacent`), `Routine` for the part of the schedule that runs, their step after each party
 step or `tick`, `talk` and `service`. Its `actors` save section (version 3) holds what factions remember, faults and roaming
 parties. Without the domain an area may not have `characters`.

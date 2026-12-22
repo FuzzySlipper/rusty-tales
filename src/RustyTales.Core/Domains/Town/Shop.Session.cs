@@ -103,6 +103,9 @@ internal sealed class ShopSession
 
     public string SpeakerId { get; set; } = "";
 
+    /// <summary>The ID of the character it was opened with, or null; the service it is may be one of theirs.</summary>
+    public string? CharacterId { get; set; }
+
     public string SpeakerName { get; set; } = "";
 
     public string SpeakerFaction { get; set; } = "";
@@ -143,16 +146,16 @@ public sealed partial class Shop
             : null;
 
     /// <summary>The service that <paramref name="shop"/> is of the character it was opened with, if it is one of theirs.</summary>
-    private (Character Who, Service Service)? ServiceOf(string? speakerId, Definition shop) =>
-        speakerId is not null && State.Characters.AllCharacters.Find(speakerId) is Character who && Services.Opening(Rules, who, shop) is Service service
+    private (Character Who, Service Service)? ServiceOf(string? character, Definition shop) =>
+        character is not null && State.Characters.AllCharacters.Find(character) is Character who && Services.Opening(Rules, who, shop) is Service service
             ? (who, service)
             : null;
 
     /// <summary>Where the open shop's goods are kept, or null when it has what its event lists.</summary>
-    private Goods? Stock(ShopSession? session) => Goods.At(runner, ServiceOf(session?.SpeakerId, Opened.Open!)?.Service.Stock);
+    private Goods? Stock(ShopSession? session) => Goods.At(runner, ServiceOf(session?.CharacterId, Opened.Open!)?.Service.Stock);
 
     /// <summary>Where the open shop's money is kept, or null when nobody counts it.</summary>
-    private Goods? Till(ShopSession? session) => Goods.At(runner, ServiceOf(session?.SpeakerId, Opened.Open!)?.Service.Till);
+    private Goods? Till(ShopSession? session) => Goods.At(runner, ServiceOf(session?.CharacterId, Opened.Open!)?.Service.Till);
 
     private void Close()
     {
@@ -164,7 +167,7 @@ public sealed partial class Shop
     internal void OpenShop(Definition shop, DiceRoller? dice, List<PlayFact> facts)
     {
         bool inSpeakerInteraction = runner.Asking.IsInSpeakerInteraction;
-        if (inSpeakerInteraction && ServiceOf(InteractionDomain.Find(State.Domains)?.ActiveSpeakerId, shop) is (Character busy, { On: false } off))
+        if (inSpeakerInteraction && ServiceOf(InteractionDomain.Find(State.Domains)?.ActiveCharacterId, shop) is (Character busy, { On: false } off))
         {
             facts.Add(new RefusedFact($"{busy.Name} doesn't offer {off.Name} now."));
             return;
@@ -175,6 +178,7 @@ public sealed partial class Shop
         if (inSpeakerInteraction && InteractionDomain.Find(State.Domains) is AskWait ask)
         {
             session.SpeakerId = ask.ActiveSpeakerId ?? "";
+            session.CharacterId = ask.ActiveCharacterId;
             session.SpeakerName = ask.ActiveSpeakerName ?? "";
             session.SpeakerFaction = ask.ActiveSpeakerFaction ?? "";
             session.RoamingPartyId = ask.ActiveRoamingPartyId ?? "";

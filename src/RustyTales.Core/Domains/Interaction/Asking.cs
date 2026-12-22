@@ -59,8 +59,9 @@ public sealed partial class Asking(CampaignRunner runner)
     private readonly record struct ResolvedTopic(Definition Owner, string BasePath, JsonElement Json, string PrimaryKeyword);
 
     /// <summary>Records the active speaker context when talking to someone or a roaming party.</summary>
-    internal void SetActiveSpeaker(string id, string name, string? faction, string? roamingPartyId, Definition area, long step)
+    internal void SetActiveSpeaker(string id, string name, string? character, string? faction, string? roamingPartyId, Definition area, long step)
     {
+        Ask.ActiveCharacterId = character;
         Ask.ActiveSpeakerId = id;
         Ask.ActiveSpeakerName = name;
         Ask.ActiveSpeakerFaction = faction;
@@ -385,13 +386,18 @@ public sealed partial class Asking(CampaignRunner runner)
         string? previousSpeaker = ResolveSpeakerId(State.PendingAsk);
         State.PendingAsk = ask;
         State.DiscoveredAskKeywords.Clear();
+        if (!fromSpeakerInteraction)
+        {
+            Ask.ActiveCharacterId = null;
+        }
+
         if (ask.Json.TryGetProperty("speaker_id", out JsonElement sidEl) && sidEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(sidEl.GetString()))
         {
             string sid = sidEl.GetString()!.Trim();
             if (!string.Equals(Ask.ActiveSpeakerId, sid, StringComparison.Ordinal))
             {
                 string spkName = ask.Json.TryGetProperty("speaker", out JsonElement spk) && spk.ValueKind == JsonValueKind.String ? spk.GetString()! : sid;
-                SetActiveSpeaker(sid, spkName, faction: null, roamingPartyId: null, State.Area, State.ElapsedSteps);
+                SetActiveSpeaker(sid, spkName, State.Characters.AllCharacters.Find(sid)?.Id ?? Ask.ActiveCharacterId, faction: null, roamingPartyId: null, State.Area, State.ElapsedSteps);
             }
         }
         else if (!fromSpeakerInteraction && ask.Json.TryGetProperty("speaker", out JsonElement standaloneSpk) && standaloneSpk.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(standaloneSpk.GetString()))
@@ -399,7 +405,7 @@ public sealed partial class Asking(CampaignRunner runner)
             string spkName = standaloneSpk.GetString()!.Trim();
             if (!string.Equals(Ask.ActiveSpeakerId, spkName, StringComparison.Ordinal))
             {
-                SetActiveSpeaker(spkName, spkName, faction: null, roamingPartyId: null, State.Area, State.ElapsedSteps);
+                SetActiveSpeaker(spkName, spkName, character: null, faction: null, roamingPartyId: null, State.Area, State.ElapsedSteps);
             }
         }
 

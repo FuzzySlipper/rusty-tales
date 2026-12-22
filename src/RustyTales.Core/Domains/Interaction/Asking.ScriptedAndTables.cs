@@ -307,6 +307,7 @@ public sealed partial class Asking
             ("open", ScriptArg.Of(ask is not null)),
             ("event_id", ScriptArg.Of(ask?.QualifiedId ?? sess?.EventId ?? "")),
             ("speaker_id", ScriptArg.Of(speakerId ?? "")),
+            ("character", Ask.ActiveCharacterId is string who ? ScriptArg.Of(who) : ScriptArg.Null),
             ("speaker_name", ScriptArg.Of(speakerName)),
             ("speaker_faction", ScriptArg.Of(Ask.ActiveSpeakerFaction ?? "")),
             ("roaming_party_id", ScriptArg.Of(Ask.ActiveRoamingPartyId ?? "")),

@@ -222,7 +222,7 @@ internal sealed partial class TacticalWorld
             {
                 if (placement.ActorId is string linkedActor && by is not null && PlacementOf(by.Body).Party)
                 {
-                    _context.Emit(new FaultFact("attack", Area.QualifiedId, struck.X, struck.Y, $"character:{linkedActor}", linkedActor, []));
+                    _context.Emit(FaultAt("attack", struck, by.Id, linkedActor));
                 }
 
                 ProvokeAround(struck, by);
@@ -509,6 +509,16 @@ internal sealed partial class TacticalWorld
         return true;
     }
 
+    /// <summary>An attack on someone, or their death, with whoever saw it happen.</summary>
+    private FaultFact FaultAt(string fault, TacticalBody body, string? by, string subject)
+    {
+        WorldPoint place = body.HasWorldPose
+            ? new WorldPoint(Area.QualifiedId, body.WorldX!.Value, body.WorldY!.Value, body.WorldZ!.Value)
+            : new WorldPoint(Area.QualifiedId, body.X, body.Y);
+        List<string> witnesses = _context.Runner.Actors.WitnessesOf(by, (Definition)Area, place, Witnesses.DefaultAwareness);
+        return new FaultFact(fault, Area.QualifiedId, body.X, body.Y, $"character:{subject}", by, subject, witnesses);
+    }
+
     /// <summary>
     /// Every member of <paramref name="body"/> is down: it leaves the area for good (its
     /// motion, actions and what it remembered go with it, and it is never placed again), the
@@ -531,7 +541,7 @@ internal sealed partial class TacticalWorld
         _context.Emit(new BodyDefeatedFact(Area.QualifiedId, body.Id, placement.Name, body.X, body.Y, NowMs));
         if (partyInArea && placement.ActorId is string defeatedActor)
         {
-            _context.Emit(new FaultFact("kill", Area.QualifiedId, body.X, body.Y, $"character:{defeatedActor}", defeatedActor, []));
+            _context.Emit(FaultAt("kill", body, null, defeatedActor));
         }
         int ttlMs = placement.CorpseTtlMs ?? Setup.CorpseTtlMs;
         PayFor(body, placement, searchable: ttlMs > 0);

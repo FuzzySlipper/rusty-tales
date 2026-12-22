@@ -67,6 +67,11 @@ public sealed class ShopSection() : OpenEventSection<OpenShop>("shop", "shop")
             writer.WriteString("speaker_id", session.SpeakerId);
         }
 
+        if (session.CharacterId is string character)
+        {
+            writer.WriteString("character", character);
+        }
+
         if (!string.IsNullOrEmpty(session.SpeakerName))
         {
             writer.WriteString("speaker_name", session.SpeakerName);
@@ -188,6 +193,7 @@ public sealed class ShopSection() : OpenEventSection<OpenShop>("shop", "shop")
             Markup = el.TryGetProperty("markup", out JsonElement mkEl) && mkEl.ValueKind == JsonValueKind.Number && mkEl.TryGetDecimal(out decimal mk) ? mk : null,
             SellRate = el.TryGetProperty("sell_rate", out JsonElement srEl) && srEl.ValueKind == JsonValueKind.Number && srEl.TryGetDecimal(out decimal sr) ? sr : null,
             Greeting = el.TryGetProperty("greeting", out JsonElement grEl) && grEl.ValueKind == JsonValueKind.String ? grEl.GetString() : null,
+            CharacterId = el.TryGetProperty("character", out JsonElement who) && who.ValueKind == JsonValueKind.String ? who.GetString() : null,
             SpeakerId = el.TryGetProperty("speaker_id", out JsonElement sidEl) && sidEl.ValueKind == JsonValueKind.String ? sidEl.GetString() ?? "" : "",
             SpeakerName = el.TryGetProperty("speaker_name", out JsonElement snEl) && snEl.ValueKind == JsonValueKind.String ? snEl.GetString() ?? "" : "",
             SpeakerFaction = el.TryGetProperty("speaker_faction", out JsonElement sfEl) && sfEl.ValueKind == JsonValueKind.String ? sfEl.GetString() ?? "" : "",

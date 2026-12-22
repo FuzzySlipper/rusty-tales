@@ -1620,7 +1620,7 @@ public sealed class SceneOperations(CampaignRunner runner)
     /// <summary>Gives money to someone or something at a place, or takes it when <paramref name="amount"/> is less than 0.</summary>
     private void PayAt(string place, Definition currency, decimal amount, List<PlayFact> facts)
     {
-        if (Domains.Goods.PlaceOf(Rules, place, State.Campaign.Module, State.Area, State.Ask.ActiveSpeakerId ?? "", out string? problem) is not string at
+        if (Domains.Goods.PlaceOf(Rules, place, State.Campaign.Module, State.Area, State.Ask.ActiveCharacterId ?? "", out string? problem) is not string at
             || Domains.Goods.At(runner, at) is not Domains.Goods goods)
         {
             facts.Add(new RefusedFact(problem ?? $"Nobody and nothing is at \"{place}\"."));
@@ -1862,7 +1862,7 @@ public sealed class SceneOperations(CampaignRunner runner)
             ActionHeldMs: tactics?.ActiveActionHeldMs ?? 0,
             LocateCharacter: (id, areaFilter) => runner.Actors.LocateForExpression(id, areaFilter, activeArea),
             OwnerOf: target => runner.AreaObjects.OwnerOf(activeArea, target),
-            CountWitnesses: (radius, los) => runner.Actors.WitnessesAt(activeArea, State.X, State.Y, radius, los).Count,
+            CountWitnesses: (radius, los) => runner.Actors.WitnessesOf(null, activeArea, runner.Actors.PartyPlace(), radius, los).Count,
             CharacterInSight: id => runner.Actors.IsInSightOfParty(activeArea, id),
             Memory: runner.Actors.Memory,
             FaultCount: filter => Domains.ActorsDomain.StateOf(State.Domains).CountFaults(filter),

@@ -1193,6 +1193,12 @@ shop does.
   two people can keep one counter. `set_service` turns one character's service on or off or moves its stock or till, and
   nobody else's changes; what a person remembers stays with them. Scripts read `character(id).services.all`,
   `items_in(place)` and `balance_at(place, currency)`, and `give_currency` and `take_currency` take a `place`.
+- **Witnesses.** `world.witnesses(place, { radius })` gives scripts the IDs of everyone who can perceive a place:
+  townsfolk, creatures and the party's own members alike, each by their own awareness and line of sight. An `observe`
+  event records who saw an act when it happens, with who did it (`by`, or the party) and to whom (`subject`); whoever
+  did it, and their companions, are no witnesses. The IDs stay right after a party change or a reload. What a witness
+  believes, repeats or hides is up to the module. `dialogue_session().character` is the ID of the character a
+  conversation is with, whatever memory (`speaker_id`) it uses.
 - **Declarative campaign HUD, actions, and Codex (`hud`, `actions`, `codex`).** Campaigns may
   declare `hud` readouts (`id`?, `label`, `value` expression, `when`?, `slot`:
   `"context" | "top"`) evaluated live against campaign and area variables and
