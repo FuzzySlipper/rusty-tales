@@ -2286,7 +2286,7 @@ public static class InteractionEngine
                 ItemCopy taken = contents[takeIdx];
                 contents.RemoveAt(takeIdx);
                 target.CommitObjectState?.Invoke();
-                int cell = runner.State.Inventory.Add(taken);
+                runner.Packs.Stow(runner.State, taken);
                 // Shifting surviving container entries (indices > takeIdx) invalidates cached EntityPlace indices.
                 index.MarkDirty();
                 facts.Add(new TextFact($"Took {taken.DisplayName} from {target.Name}."));
@@ -2437,7 +2437,7 @@ public static class InteractionEngine
                     int count = opEl.TryGetProperty("count", out JsonElement cntEl) && cntEl.ValueKind == JsonValueKind.Number ? Math.Max(1, cntEl.GetInt32()) : 1;
                     for (int i = 0; i < count; i++)
                     {
-                        runner.State.Inventory.Add(itemDef);
+                        runner.Packs.Stow(runner.State, itemDef);
                     }
                 }
 
@@ -2450,9 +2450,9 @@ public static class InteractionEngine
                     && runner.Rules.Find(DefinitionTypes.Item, iEl.GetString()!, out _, owner.Module) is Definition itemDef)
                 {
                     int count = opEl.TryGetProperty("count", out JsonElement cntEl) && cntEl.ValueKind == JsonValueKind.Number ? Math.Max(1, cntEl.GetInt32()) : 1;
-                    for (int i = 0; i < count; i++)
+                    if (PackRules.Take(runner.State, itemDef, count) is string refused)
                     {
-                        runner.State.Inventory.Remove(itemDef);
+                        facts.Add(new RefusedFact(refused));
                     }
                 }
 

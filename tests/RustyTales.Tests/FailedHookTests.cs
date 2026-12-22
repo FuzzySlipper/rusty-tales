@@ -93,13 +93,16 @@ public sealed class FailedHookTests
 
     private const string EmptyArena = """{ "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } }""";
 
-    internal static CampaignRunner Start(TempModules scratch, string script, string arena = EmptyArena)
+    /// <param name="arena">The area <c>arena</c>, and any other definitions the campaign module needs.</param>
+    /// <param name="campaignFields">More fields for the campaign definition, each after a comma.</param>
+    /// <param name="rulesDefinitions">More definitions for the ruleset, each after a comma.</param>
+    internal static CampaignRunner Start(TempModules scratch, string script, string arena = EmptyArena, string campaignFields = "", string rulesDefinitions = "")
     {
         string art = scratch.Module("art", "assets");
         File.WriteAllBytes(Path.Combine(art, "figure.png"), Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="));
         scratch.Write("art/assets.json", """[{ "type": "asset", "id": "figure", "media": "sheet", "file": "figure.png", "frame_size": [1, 1], "faces": "right", "height": 1 }]""");
         scratch.Module("rules", "ruleset");
-        scratch.Write("rules/rules.json", """
+        scratch.Write("rules/rules.json", $$"""
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "Hit Points", "min": 0, "max": "50", "from_levels": true },
@@ -117,6 +120,7 @@ public sealed class FailedHookTests
                 "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0",
                 "actions": [ { "action": "hit" } ]
               }
+              {{rulesDefinitions}}
             ]
             """);
         string directory = Path.Combine(scratch.Root, "camp");
@@ -133,7 +137,7 @@ public sealed class FailedHookTests
                 "type": "npc", "id": "hero", "control": "automatic",
                 "character": { "name": "Hero", "creation": "rules:standard", "levels": [ { "class": "rules:fighter", "gain": 50 } ], "experience": 150, "attributes": { "str": 10 }, "tracks": { "hp": { "current": 20, "max": 50 } }, "balances": { "gp": 10 }, "equipment": [], "pack": ["rules:tonic"], "conditions": [] }
               },
-              { "type": "campaign", "id": "main", "name": "Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 1 }, "starting_party": ["hero"] }
+              { "type": "campaign", "id": "main", "name": "Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 1 }, "starting_party": ["hero"]{{campaignFields}} }
             ]
             """);
         File.WriteAllText(Path.Combine(directory, "scripts", "camp.ts"), $$"""

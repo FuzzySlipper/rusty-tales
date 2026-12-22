@@ -386,4 +386,38 @@ public sealed record PackRules(
             Stow(state, copy);
         }
     }
+
+    /// <summary>
+    /// Takes <paramref name="count"/> copies of <paramref name="item"/> from wherever the party carries them:
+    /// <paramref name="first"/>'s pack, the shared pack, then each member's. Returns why not when the party has too few.
+    /// </summary>
+    public static string? Take(CampaignState state, Definition item, int count, Character? first = null)
+    {
+        List<Pack> packs = [state.Inventory, .. state.Party.Where(member => member != first).Select(member => member.Pack)];
+        if (first is not null)
+        {
+            packs.Insert(0, first.Pack);
+        }
+
+        int available = packs.Sum(pack => pack.Copies.Count(copy => copy.Item == item));
+        if (available < count)
+        {
+            return $"The party lacks {count}x {item.Name} (has {available}).";
+        }
+
+        int remaining = count;
+        foreach (Pack pack in packs)
+        {
+            for (int cell = pack.CopyCells.Count - 1; cell >= 0 && remaining > 0; cell--)
+            {
+                if (pack.CopyAt(cell)?.Item == item)
+                {
+                    pack.RemoveAt(cell);
+                    remaining--;
+                }
+            }
+        }
+
+        return null;
+    }
 }

@@ -2642,7 +2642,7 @@ public static class StimulusEngine
                 }
 
                 removed.Add(active.Condition.QualifiedId);
-                if (bestEnd.TransformTo is string trId)
+                if (bestEnd.TransformTo is string trId && holder.TransformInto is not null)
                 {
                     transformTo = trId;
                     effects.Add($"transform:{trId}");
@@ -2653,6 +2653,11 @@ public static class StimulusEngine
                     && rules.Find(DefinitionTypes.Condition, becomesRef, out _, active.Condition.Module) is Definition replacement)
                 {
                     applied.Add(replacement.QualifiedId);
+                    if (ActiveCondition.ConditionSlotOf(replacement) is string filledSlot)
+                    {
+                        slotsTransitioned.Add(filledSlot);
+                    }
+
                     effects.Add($"end:{active.Condition.Id}->apply:{replacement.Id}");
                 }
                 else
@@ -2670,7 +2675,10 @@ public static class StimulusEngine
                         && rules.Find(DefinitionTypes.Condition, accRef, out _, mat.Module) is Definition accCond)
                     {
                         string? accSlot = ActiveCondition.ConditionSlotOf(accCond);
-                        if (accSlot is not null && slotsTransitioned.Contains(accSlot))
+                        bool slotTaken = accSlot is not null
+                            && holder.Conditions.FindInSlot(accSlot) is ActiveCondition inSlot
+                            && inSlot.Condition != accCond;
+                        if (slotTaken || (accSlot is not null && slotsTransitioned.Contains(accSlot)))
                         {
                             continue;
                         }
@@ -2928,6 +2936,12 @@ public static class StimulusEngine
                     else if (caught.AccumulateConditionRef is string accRef
                         && rules.Find(DefinitionTypes.Condition, accRef, out _, mat.Module) is Definition accCond)
                     {
+                        if (ActiveCondition.ConditionSlotOf(accCond) is string accSlot
+                            && (slotsTransitioned.Contains(accSlot) || (activeSlots.Contains(accSlot) && !activeConds.Contains(accCond))))
+                        {
+                            continue;
+                        }
+
                         applied.Add(accCond.QualifiedId);
                         effects.Add($"accumulate:{accCond.Id}");
                     }

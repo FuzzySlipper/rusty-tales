@@ -17,6 +17,12 @@ public static class DefeatedRule
     public static Definition? DefaultCombat(RuleSet rules) =>
         rules.Definitions.FirstOrDefault(definition => definition.Type == DefinitionTypes.Combat);
 
+    /// <summary>The track that rule's combat is fought over, else (a ruleset with no combat) the first.</summary>
+    public static Definition CombatTrack(RuleSet rules) =>
+        DefaultCombat(rules) is Definition combat && rules.References.TryGetValue((combat, "$.track"), out Definition? track)
+            ? track
+            : rules.Tracks.Values.First();
+
     public static bool Holds(RuleSet rules, Creature creature, Definition? combat, Evaluator evaluator)
     {
         if (combat is not null)

@@ -48,6 +48,7 @@ public sealed class CombatItemCopy
 
     public bool IsEquipped { get; init; }
 
+    /// <summary>Its place in the equipment or pack it came from, or -1 for one taken during the fight.</summary>
     public int SlotIndex { get; init; }
 
     public bool IsSharedPack { get; init; }

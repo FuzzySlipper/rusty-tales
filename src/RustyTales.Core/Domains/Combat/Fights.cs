@@ -695,6 +695,7 @@ public sealed class Fights(CampaignRunner runner)
         decimal roundMs = pending.Combat.Json.GetProperty("round_seconds").GetDecimal() * 1000m;
         long nowMs = Systemic.StimulusEngine.CurrentGameMs(runner);
         HashSet<string> syncedShared = new(StringComparer.Ordinal);
+        List<(ItemCopy Copy, Character Taker)> taken = [];
         foreach (PendingCombatantSource source in pending.Participants.Where(source => source.Side == 0 && source.PartyIndex is int))
         {
             Character character = State.Party[source.PartyIndex!.Value];
@@ -742,7 +743,7 @@ public sealed class Fights(CampaignRunner runner)
                 }
             }
 
-            foreach (CombatItemCopy copy in member.Items.Where(item => !item.IsEquipped && !item.IsSharedPack))
+            foreach (CombatItemCopy copy in member.Items.Where(item => item.SlotIndex >= 0 && !item.IsEquipped && !item.IsSharedPack))
             {
                 if (copy.Consumed)
                 {
@@ -754,7 +755,8 @@ public sealed class Fights(CampaignRunner runner)
                 }
             }
 
-            foreach (CombatItemCopy copy in member.Items.Where(item => item.IsSharedPack))
+            taken.AddRange(member.Items.Where(item => item.SlotIndex < 0 && !item.Consumed).Select(item => (item.ToItemCopy(), character)));
+            foreach (CombatItemCopy copy in member.Items.Where(item => item.SlotIndex >= 0 && item.IsSharedPack))
             {
                 if (!syncedShared.Add(copy.Key))
                 {
@@ -770,6 +772,12 @@ public sealed class Fights(CampaignRunner runner)
                     State.Inventory.Put(copy.SlotIndex, copy.ToItemCopy());
                 }
             }
+        }
+
+        // What a member took in the fight has no place yet: stow it once the used and taken copies have left theirs.
+        foreach ((ItemCopy copy, Character taker) in taken)
+        {
+            runner.Packs.Stow(State, copy, taker);
         }
     }
 

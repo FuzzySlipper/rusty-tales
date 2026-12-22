@@ -1124,8 +1124,7 @@ public static class WorldInteraction
             }
 
             Character downed = runner.State.Party[compIdx];
-            Definition primaryTrack = runner.Rules.OfType(DefinitionTypes.Track).First();
-            if (downed.Tracks.TryGetValue(primaryTrack.Id, out TrackValue? track))
+            if (downed.Tracks.TryGetValue(DefeatedRule.CombatTrack(runner.Rules).Id, out TrackValue? track))
             {
                 decimal max = track.Max ?? 10m;
                 decimal revived = Math.Max(1m, Math.Ceiling(max * 0.25m));
@@ -1400,7 +1399,7 @@ public static class WorldInteraction
             {
                 Definition currency = runner.Rules.Reference(area, $"{basePath}.currency");
                 decimal amount = CampaignRunner.Located(area, $"{basePath}.amount", () => runner.Evaluate(area, $"{basePath}.amount", dice).Number);
-                amount = runner.Loot.ScaleCurrency("corpse", currency, amount, dice, facts);
+                amount = runner.Loot.ScaleCurrency("treasure", currency, amount, dice, facts);
                 if (amount > 0 && runner.State.Party.Count > 0)
                 {
                     CurrencyLedger.CreditSplit(runner.State.Party, currency.Id, amount);
@@ -1480,6 +1479,14 @@ public static class WorldInteraction
             {
                 string path = $"$.interactables[{idx}]";
                 int currentIdx = idx++;
+
+                // An interactable speaks for the door it names, shown or not: a hidden or locked one mustn't leave the bare door on offer.
+                string? doorId = item.TryGetProperty("door", out JsonElement dEl) ? dEl.GetString() : null;
+                if (!string.IsNullOrWhiteSpace(doorId))
+                {
+                    boundDoors.Add(doorId);
+                }
+
                 if (item.TryGetProperty("when", out _) && !EvalInteractableWhen(runner, area, $"{path}.when"))
                 {
                     continue;
@@ -1532,13 +1539,7 @@ public static class WorldInteraction
                 double radius = item.TryGetProperty("radius", out JsonElement radEl) ? radEl.GetDouble() : 0.5;
                 double reach = item.TryGetProperty("reach", out JsonElement rEl) ? rEl.GetDouble() : reticle.Reach;
                 bool sight = !item.TryGetProperty("sight", out JsonElement sEl) || sEl.GetBoolean();
-                string? doorId = item.TryGetProperty("door", out JsonElement dEl) ? dEl.GetString() : null;
                 string? switchId = item.TryGetProperty("switch", out JsonElement swEl) ? swEl.GetString() : null;
-                if (!string.IsNullOrWhiteSpace(doorId))
-                {
-                    boundDoors.Add(doorId);
-                }
-
                 bool authoredLocked = item.TryGetProperty("locked", out JsonElement lEl) && lEl.GetBoolean();
                 bool locked = authoredLocked && !state.IsUnlocked(area.QualifiedId, id);
                 bool hasTrap = item.TryGetProperty("trap", out _);

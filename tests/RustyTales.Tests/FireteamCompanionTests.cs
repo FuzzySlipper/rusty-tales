@@ -199,8 +199,8 @@ public sealed class FireteamCompanionTests
             """
             [
               { "type": "attribute", "id": "aim", "name": "Aim", "min": 1, "max": 20, "default": 12 },
-              { "type": "track", "id": "hp", "name": "HP", "min": 0, "max": "100", "from_levels": true },
               { "type": "track", "id": "armor", "name": "Armor", "min": 0, "max": "100" },
+              { "type": "track", "id": "hp", "name": "HP", "min": 0, "max": "100", "from_levels": true },
               { "type": "currency", "id": "credits", "name": "Credits" },
               { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["aim"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "trooper", "name": "Trooper", "levels": [{ "xp": 0, "hp": "100" }] },

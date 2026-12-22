@@ -301,7 +301,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
                     Definition track = operation.TryGetProperty("track", out _)
                         ? Rules.Reference(owner, $"{path}.track")
-                        : DefaultCombatTrack();
+                        : DefeatedRule.CombatTrack(Rules);
                     string? damageType = operation.TryGetProperty("damage_type", out JsonElement typeElement) ? typeElement.GetString() : null;
                     decimal rawAmount = CampaignRunner.Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
@@ -358,7 +358,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
                     Definition track = operation.TryGetProperty("track", out _)
                         ? Rules.Reference(owner, $"{path}.track")
-                        : DefaultCombatTrack();
+                        : DefeatedRule.CombatTrack(Rules);
                     decimal amount = CampaignRunner.Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
                     decimal applied = CampaignRunner.Located(owner, path, () => TrackOperations.Heal(evaluator, affectedCreature, track, amount));
@@ -377,7 +377,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
                     Definition track = operation.TryGetProperty("track", out _)
                         ? Rules.Reference(owner, $"{path}.track")
-                        : DefaultCombatTrack();
+                        : DefeatedRule.CombatTrack(Rules);
                     decimal targetValue = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.value"), CurrentScope()).Number);
                     decimal delta = CampaignRunner.Located(owner, path, () => TrackOperations.Set(evaluator, affectedCreature, track, targetValue));
@@ -661,32 +661,10 @@ public sealed class SceneOperations(CampaignRunner runner)
                         ? Math.Max(0, (int)Math.Floor(CampaignRunner.Located(owner, $"{path}.count", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.count"), CurrentScope()).Number)))
                         : 1;
                     Character? recipient = ResolveRecipient(operation).AffectedCharacter;
-                    int available = State.Inventory.Copies.Count(c => c.Item == itemDef)
-                        + State.Party.Sum(m => m.Pack.Copies.Count(c => c.Item == itemDef));
-                    if (available < count)
+                    if (PackRules.Take(State, itemDef, count, recipient) is string refused)
                     {
-                        facts.Add(new RefusedFact($"The party lacks {count}x {itemDef.Name} (has {available})."));
+                        facts.Add(new RefusedFact(refused));
                         break;
-                    }
-
-                    int remaining = count;
-                    if (recipient is not null)
-                    {
-                        remaining = RemoveItemCopies(recipient.Pack, itemDef, remaining);
-                    }
-
-                    remaining = RemoveItemCopies(State.Inventory, itemDef, remaining);
-                    foreach (Character ally in State.Party)
-                    {
-                        if (remaining <= 0)
-                        {
-                            break;
-                        }
-
-                        if (!ReferenceEquals(ally, recipient))
-                        {
-                            remaining = RemoveItemCopies(ally.Pack, itemDef, remaining);
-                        }
                     }
 
                     if (count > 0)
@@ -1634,17 +1612,6 @@ public sealed class SceneOperations(CampaignRunner runner)
             initial);
     }
 
-    private Definition DefaultCombatTrack()
-    {
-        Definition? combat = DefeatedRule.DefaultCombat(Rules);
-        if (combat is not null && Rules.References.TryGetValue((combat, "$.track"), out Definition? combatTrack))
-        {
-            return combatTrack;
-        }
-
-        return Rules.Tracks.Values.First();
-    }
-
     private void IdentifyCharacterItems(Character character, string who, List<PlayFact> facts)
     {
         for (int index = 0; index < character.Equipment.Count; index++)
@@ -1891,25 +1858,6 @@ public sealed class SceneOperations(CampaignRunner runner)
 
             creature.ActiveConditions.CopyInto(character.ActiveConditions);
         }
-    }
-
-    private static int RemoveItemCopies(Pack pack, Definition item, int remaining)
-    {
-        for (int i = pack.CopyCells.Count - 1; i >= 0 && remaining > 0; i--)
-        {
-            if (i >= pack.CopyCells.Count)
-            {
-                continue;
-            }
-
-            if (pack.CopyCells[i] is ItemCopy copy && copy.Item == item)
-            {
-                pack.RemoveAt(i);
-                remaining--;
-            }
-        }
-
-        return remaining;
     }
 
     private static void FilterPackInPlace(Pack pack, Func<ItemCopy, bool> keep)
