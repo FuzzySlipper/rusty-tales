@@ -1130,7 +1130,7 @@ internal static class ConsoleCommands
             && memberNumber >= 1 && memberNumber <= session.Runner.State.Party.Count)
         {
             string characterId = session.Runner.State.Party[memberNumber - 1].Id;
-            if (pending.Participants.FirstOrDefault(source => source.CharacterId == characterId) is PendingCombatantSource participant)
+            if (pending.Participants.FirstOrDefault(source => source.Id == characterId) is PendingCombatantSource participant)
             {
                 return participant.Id;
             }
@@ -1627,7 +1627,7 @@ internal static class ConsoleCommands
 
         return session.Screen switch
         {
-            Screen.Combat => "Combat console: inspect, journal, attack [target name or actor-id e.g. 'attack Skeleton 2' / 'attack side-2-member-1'], act <action> [target], move <x,y>, end [actor], auto [actor], manual [actor], combatmode <auto|manual> [member], decide <option|decline>, continue (when fight ends), save [slot], load [slot], say <msg>, or full `combat ...` commands.",
+            Screen.Combat => "Combat console: inspect, journal, attack [target name or actor-id e.g. 'attack Skeleton 2' / 'attack tale.goblin.4'], act <action> [target], move <x,y>, end [actor], auto [actor], manual [actor], combatmode <auto|manual> [member], decide <option|decline>, continue (when fight ends), save [slot], load [slot], say <msg>, or full `combat ...` commands.",
             _ => "Console: save [slot], load [slot], spells/memorise, stable save/export, quit.",
         };
     }

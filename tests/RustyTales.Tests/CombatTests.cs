@@ -373,8 +373,8 @@ public sealed class CombatTests
             Evaluator evaluator = new(rules, dice);
             return CombatRunner.Run(rules, combat,
             [
-                new CombatSide("Hexers", [Combatant.FromMonster(rules, hexer, "Hexer", evaluator)]),
-                new CombatSide("Dummies", [Combatant.FromMonster(rules, dummy, "Dummy", evaluator)]),
+                new CombatSide("Hexers", [Combatant.FromDefinition(rules, hexer, "Hexer", evaluator)]),
+                new CombatSide("Dummies", [Combatant.FromDefinition(rules, dummy, "Dummy", evaluator)]),
             ], dice, maxRounds: 10);
         });
 
@@ -465,11 +465,11 @@ public sealed class CombatTests
             Evaluator evaluator = new(rules, dice);
             return CombatRunner.Run(rules, combat,
             [
-                new CombatSide("Slashers", [Combatant.FromMonster(rules, rules.Find(DefinitionTypes.Monster, "slasher", out _)!, "Slasher", evaluator)]),
+                new CombatSide("Slashers", [Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Monster, "slasher", out _)!, "Slasher", evaluator)]),
                 new CombatSide("Others",
                 [
-                    Combatant.FromMonster(rules, rules.Find(DefinitionTypes.Monster, "dummy", out _)!, "Dummy", evaluator),
-                    Combatant.FromMonster(rules, rules.Find(DefinitionTypes.Monster, "bystander", out _)!, "Bystander", evaluator),
+                    Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Monster, "dummy", out _)!, "Dummy", evaluator),
+                    Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Monster, "bystander", out _)!, "Bystander", evaluator),
                 ]),
             ], dice, 2);
         });
@@ -557,8 +557,8 @@ public sealed class CombatTests
             Evaluator evaluator = new(fate, dice);
             return CombatRunner.Run(fate, combat,
             [
-                new CombatSide("Party", [Combatant.FromMonster(fate, cultist, "Hero", evaluator)]),
-                new CombatSide("Foes", [Combatant.FromMonster(fate, cultist, "Foe", evaluator)]),
+                new CombatSide("Party", [Combatant.FromDefinition(fate, cultist, "Hero", evaluator)]),
+                new CombatSide("Foes", [Combatant.FromDefinition(fate, cultist, "Foe", evaluator)]),
             ], dice, 1, setup: new CombatSetup([new Cell(0, 0), foeStart]));
         });
 
@@ -598,8 +598,8 @@ public sealed class CombatTests
             Evaluator evaluator = new(rules, dice);
             return CombatRunner.Run(rules, combat,
             [
-                new CombatSide("Party", [Combatant.FromMonster(rules, walker, "Hero", evaluator)]),
-                new CombatSide("Foes", [Combatant.FromMonster(rules, walker, "Foe", evaluator)]),
+                new CombatSide("Party", [Combatant.FromDefinition(rules, walker, "Hero", evaluator)]),
+                new CombatSide("Foes", [Combatant.FromDefinition(rules, walker, "Foe", evaluator)]),
             ], dice, 1, setup: new CombatSetup([new Cell(0, 0), new Cell(1, 0)]));
         });
 
@@ -626,8 +626,8 @@ public sealed class CombatTests
             Evaluator evaluator = new(rules, dice);
             return CombatRunner.Run(rules, combat,
             [
-                new CombatSide("Party", [Combatant.FromMonster(rules, hexer, "First", evaluator), Combatant.FromMonster(rules, dummy, "Second", evaluator)]),
-                new CombatSide("Monsters", [Combatant.FromMonster(rules, hexer, "Third", evaluator), Combatant.FromMonster(rules, dummy, "Fourth", evaluator)]),
+                new CombatSide("Party", [Combatant.FromDefinition(rules, hexer, "First", evaluator), Combatant.FromDefinition(rules, dummy, "Second", evaluator)]),
+                new CombatSide("Monsters", [Combatant.FromDefinition(rules, hexer, "Third", evaluator), Combatant.FromDefinition(rules, dummy, "Fourth", evaluator)]),
             ], dice, 1);
         });
 
@@ -655,8 +655,8 @@ public sealed class CombatTests
             Evaluator evaluator = new(rules, dice);
             return CombatRunner.Run(rules, combat,
             [
-                new CombatSide("Party", [Combatant.FromMonster(rules, dummy, "Hero", evaluator)]),
-                new CombatSide("Monsters", [Combatant.FromMonster(rules, dummy, "Guard", evaluator)]),
+                new CombatSide("Party", [Combatant.FromDefinition(rules, dummy, "Hero", evaluator)]),
+                new CombatSide("Monsters", [Combatant.FromDefinition(rules, dummy, "Guard", evaluator)]),
             ], dice, 1, setup: new CombatSetup([new Cell(2, 1), new Cell(4, 1)], 1));
         });
 
@@ -731,8 +731,8 @@ public sealed class CombatTests
             Evaluator evaluator = new(rules, dice);
             return CombatRunner.Run(rules, combat,
             [
-                new CombatSide("Party", [Combatant.FromMonster(rules, coward, "Coward", evaluator)]),
-                new CombatSide("Monsters", [Combatant.FromMonster(rules, dummy, "Guard", evaluator)]),
+                new CombatSide("Party", [Combatant.FromDefinition(rules, coward, "Coward", evaluator)]),
+                new CombatSide("Monsters", [Combatant.FromDefinition(rules, dummy, "Guard", evaluator)]),
             ], dice, 1);
         });
         Assert.Equal(0, ruleResult.FledSide);
@@ -750,8 +750,8 @@ public sealed class CombatTests
             Evaluator evaluator = new(rules, dice);
             return CombatRunner.Run(rules, combat,
             [
-                new CombatSide("Party", [Combatant.FromMonster(rules, coward, "Coward", evaluator)]),
-                new CombatSide("Monsters", [Combatant.FromMonster(rules, dummy, "Guard", evaluator)]),
+                new CombatSide("Party", [Combatant.FromDefinition(rules, coward, "Coward", evaluator)]),
+                new CombatSide("Monsters", [Combatant.FromDefinition(rules, dummy, "Guard", evaluator)]),
             ], dice, 1);
         });
         Assert.Equal(0, actionResult.FledSide);
@@ -970,7 +970,7 @@ public sealed class CombatTests
             Evaluator evaluator = new(rules, dice);
             return CombatRunner.Run(rules, combat,
             [
-                new CombatSide("Them", [Combatant.FromMonster(rules, fighter, fighter.Name, evaluator)]),
+                new CombatSide("Them", [Combatant.FromDefinition(rules, fighter, fighter.Name, evaluator)]),
                 new CombatSide("Dummies", Encounters.Spawn(rules, encounter, dice)),
             ], dice, rounds, encounter);
         });
@@ -1071,8 +1071,8 @@ public sealed class CombatTests
             Definition combat = rules.Find(DefinitionTypes.Combat, "ambush", out _)!;
             return CombatRunner.Run(rules, combat,
             [
-                new CombatSide("Watch", [Combatant.FromMonster(rules, dummy, "Sleepy", evaluator), Combatant.FromMonster(rules, hexer, "Sharp", evaluator)]),
-                new CombatSide("Lone", [Combatant.FromMonster(rules, dummy, "Dummy", evaluator)]),
+                new CombatSide("Watch", [Combatant.FromDefinition(rules, dummy, "Sleepy", evaluator), Combatant.FromDefinition(rules, hexer, "Sharp", evaluator)]),
+                new CombatSide("Lone", [Combatant.FromDefinition(rules, dummy, "Dummy", evaluator)]),
             ], dice, 1);
         });
 
@@ -1356,8 +1356,8 @@ public sealed class CombatTests
             Evaluator evaluator = new(rules, dice);
             return CombatRunner.Run(rules, combat, Encounters.Distinct(
             [
-                new CombatSide(a.Name + "s", [Combatant.FromMonster(rules, a, a.Name, evaluator)]),
-                new CombatSide(b.Name.Replace("y", "ie", StringComparison.Ordinal) + "s", [Combatant.FromMonster(rules, b, b.Name, evaluator)]),
+                new CombatSide(a.Name + "s", [Combatant.FromDefinition(rules, a, a.Name, evaluator)]),
+                new CombatSide(b.Name.Replace("y", "ie", StringComparison.Ordinal) + "s", [Combatant.FromDefinition(rules, b, b.Name, evaluator)]),
             ]), dice, maxRounds);
         });
         return result.Facts.Select(fact => fact.Describe()).ToList();

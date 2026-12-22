@@ -142,7 +142,7 @@ public sealed class PerceptionTests
             CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(save), "reset-save", set, problems)!;
             Assert.Empty(problems);
             Character absentGuide = restored.Party[1];
-            Assert.NotNull(absentGuide.Npc);
+            Assert.NotNull(absentGuide.Template);
             restored.Party.Remove(absentGuide);
             restored.AbsentNpcs.Add(absentGuide);
 

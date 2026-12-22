@@ -78,6 +78,9 @@ public sealed class CharacterIds
         return character.Id;
     }
 
+    /// <summary>Allocates a numbered identity for one of any number made from <paramref name="definition"/>.</summary>
+    public string Numbered(Definition definition) => Numbered($"{definition.Module}.{definition.Id}");
+
     /// <summary>Allocates a numbered identity using the shared saved counter.</summary>
     public string Numbered(string prefix)
     {

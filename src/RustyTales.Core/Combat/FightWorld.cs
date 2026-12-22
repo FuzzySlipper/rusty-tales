@@ -12,9 +12,6 @@ internal interface IFightWorld
     /// <summary>The moment condition timers count from, in game milliseconds.</summary>
     long NowMs { get; }
 
-    /// <summary>Whether something else ends <paramref name="member"/>'s timed conditions when they are due.</summary>
-    bool KeepsConditionsOf(Combatant member);
-
     /// <summary>Records the fight as it stands, so that a failure later goes back no further than this.</summary>
     void Commit();
 
@@ -26,16 +23,18 @@ internal interface IFightWorld
 
     /// <summary>Puts <paramref name="item"/>, which <paramref name="taker"/> took in the fight, where the taker's things go.</summary>
     void Stow(ItemCopy item, Character taker);
+
+    /// <summary>Gives <paramref name="arrival"/>, made during the fight, its ID and a place in the world while the fight lasts.</summary>
+    void Admit(Character arrival);
 }
 
 /// <summary>The world of a fight with no campaign around it, as <c>tales sim</c> runs.</summary>
 internal sealed class LoneFightWorld : IFightWorld
 {
+    private readonly CharacterIds _ids = new();
     private decimal _nowMs;
 
     public long NowMs => (long)decimal.Floor(_nowMs);
-
-    public bool KeepsConditionsOf(Combatant member) => false;
 
     public void Commit()
     {
@@ -49,6 +48,8 @@ internal sealed class LoneFightWorld : IFightWorld
     }
 
     public void Stow(ItemCopy item, Character taker) => taker.Pack.Add(item);
+
+    public void Admit(Character arrival) => arrival.Id = _ids.Numbered(arrival.Template!);
 }
 
 /// <summary>What a turn costs the clock, settled as the turn begins.</summary>

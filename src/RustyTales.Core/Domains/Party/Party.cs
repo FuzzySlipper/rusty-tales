@@ -17,8 +17,8 @@ public sealed class PartyMembers(CampaignRunner runner)
     internal Definition? Change(Definition evt, List<PlayFact> facts)
     {
         Definition npc = Rules.Reference(evt, "$.npc");
-        Character? present = State.Party.FirstOrDefault(character => character.Npc == npc);
-        StrandedCharacter? stranded = State.Stranded.FirstOrDefault(entry => entry.Character.Npc == npc);
+        Character? present = State.Party.FirstOrDefault(character => character.Template == npc);
+        StrandedCharacter? stranded = State.Stranded.FirstOrDefault(entry => entry.Character.Template == npc);
         bool joining = evt.Json.GetProperty("kind").GetString() == "join";
         (int Min, int Max) size = PartyDomain.SizeOf(State.Campaign);
         string? refused = joining
@@ -36,8 +36,8 @@ public sealed class PartyMembers(CampaignRunner runner)
         Character character;
         if (joining)
         {
-            Character? inRoster = State.Roster.FirstOrDefault(candidate => candidate.Npc == npc);
-            Character? absent = inRoster is null ? State.AbsentNpcs.FirstOrDefault(candidate => candidate.Npc == npc) : null;
+            Character? inRoster = State.Roster.FirstOrDefault(candidate => candidate.Template == npc);
+            Character? absent = inRoster is null ? State.AbsentNpcs.FirstOrDefault(candidate => candidate.Template == npc) : null;
             if (inRoster is not null)
             {
                 character = inRoster;

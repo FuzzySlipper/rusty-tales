@@ -142,8 +142,8 @@ public sealed class CombatLegalityTests
             const string scope = "combat-derived-legality";
             DiceRoller dice = new(new EngineRandom(engine.Random), seed, scope);
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -207,29 +207,10 @@ public sealed class CombatLegalityTests
             const ulong seed = 9341;
             const string scope = "cross-target-close";
             DiceRoller dice = new(new EngineRandom(engine.Random), seed, scope);
-            Creature actorCreature = new("Mover");
-            actorCreature.Track("hit_points").Current = 20;
-            actorCreature.Track("hit_points").Max = 20;
-            actorCreature.Values["movement"] = 120;
-            Combatant actor = new(
-                "Mover",
-                actorCreature,
-                [new UseOption(close, "Close", new Dictionary<string, CompiledExpression>())],
-                "mover")
-            {
-                Side = 0,
-                Controller = CombatControlMode.Manual,
-            };
-            Combatant firstTarget = new("First target", CreatureWithHitPoints("first", 20), [], "target-a")
-            {
-                Side = 1,
-                Controller = CombatControlMode.Manual,
-            };
-            Combatant secondTarget = new("Second target", CreatureWithHitPoints("second", 20), [], "target-b")
-            {
-                Side = 2,
-                Controller = CombatControlMode.Manual,
-            };
+            Combatant actor = TestFighters.Plain(rules, "Mover", "mover", side: 0, hitPoints: 20, maximum: 20, ("movement", 120));
+            Combatant firstTarget = TestFighters.Plain(rules, "First target", "target-a", side: 1, hitPoints: 20, maximum: 20);
+            Combatant secondTarget = TestFighters.Plain(rules, "Second target", "target-b", side: 2, hitPoints: 20, maximum: 20);
+            actor.Controller = firstTarget.Controller = secondTarget.Controller = CombatControlMode.Manual;
             CombatRunner runner = CombatRunner.Create(
                 rules,
                 combat,
@@ -244,6 +225,9 @@ public sealed class CombatLegalityTests
                     new Cell(5, 0),
                     new Cell(0, 5),
                 ]));
+            TestFighters.Only(actor, new UseOption(close, "Close", new Dictionary<string, CompiledExpression>()));
+            TestFighters.Only(firstTarget);
+            TestFighters.Only(secondTarget);
             Assert.True(runner.SetController(actor.Id, CombatControlMode.Manual));
             Assert.True(runner.SetController(firstTarget.Id, CombatControlMode.Manual));
             Assert.True(runner.SetController(secondTarget.Id, CombatControlMode.Manual));
@@ -370,13 +354,12 @@ public sealed class CombatLegalityTests
             Assert.Equal(factsBefore, refusedActor.Observation.Facts.Select(FactLine));
 
             DiceRoller restoredDice = new(new EngineRandom(engine.Random), seed, scope, saved.NextRandomKey);
-            Evaluator restoredEvaluator = new(rules, restoredDice);
             CombatRunner restored = CombatRunner.Restore(
                 rules,
                 combat,
                 [
-                    new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                    new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                    new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                    new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
                 ],
                 restoredDice,
                 saved);
@@ -434,13 +417,12 @@ public sealed class CombatLegalityTests
             CombatContinuationState saved = RoundTrip(runner.Capture());
 
             DiceRoller restoredDice = new(new EngineRandom(engine.Random), seed, scope, saved.NextRandomKey);
-            Evaluator restoredEvaluator = new(rules, restoredDice);
             CombatRunner restored = CombatRunner.Restore(
                 rules,
                 combat,
                 [
-                    new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                    new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                    new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                    new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
                 ],
                 restoredDice,
                 saved);
@@ -614,13 +596,12 @@ public sealed class CombatLegalityTests
 
             CombatContinuationState saved = RoundTrip(runner.Capture());
             DiceRoller restoredDice = new(new EngineRandom(engine.Random), seed, scope, saved.NextRandomKey);
-            Evaluator restoredEvaluator = new(rules, restoredDice);
             CombatRunner restored = CombatRunner.Restore(
                 rules,
                 combat,
                 [
-                    new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                    new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                    new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                    new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
                 ],
                 restoredDice,
                 saved);
@@ -689,13 +670,12 @@ public sealed class CombatLegalityTests
 
             CombatContinuationState saved = RoundTrip(runner.Capture());
             DiceRoller restoredDice = new(new EngineRandom(engine.Random), seed, scope, saved.NextRandomKey);
-            Evaluator restoredEvaluator = new(rules, restoredDice);
             CombatRunner restored = CombatRunner.Restore(
                 rules,
                 combat,
                 [
-                    new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                    new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                    new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                    new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
                 ],
                 restoredDice,
                 saved);
@@ -737,8 +717,8 @@ public sealed class CombatLegalityTests
         DiceRoller dice)
     {
         Evaluator evaluator = new(rules, dice);
-        Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-        Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+        Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+        Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
         CombatRunner runner = CombatRunner.Create(rules, combat,
         [
             new CombatSide("Attackers", [attacker]),
@@ -895,9 +875,9 @@ public sealed class CombatLegalityTests
             const string scope = "combat-legality-false";
             DiceRoller dice = new(new EngineRandom(engine.Random), seed, scope);
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
             attacker.Creature.Track("hit_points").Current = 10;
-            Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+            Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -924,11 +904,10 @@ public sealed class CombatLegalityTests
             if (restore)
             {
                 activeDice = new DiceRoller(new EngineRandom(engine.Random), seed, scope, saved.NextRandomKey);
-                Evaluator restoredEvaluator = new(rules, activeDice);
                 active = CombatRunner.Restore(rules, combat,
                 [
-                    new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                    new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                    new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                    new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
                 ], activeDice, saved);
                 activeOffered = AssertDecision(active.Observe(), CombatDecisionKind.Action);
                 Assert.Equal(saved.PendingDecision!.Id, activeOffered.Id);
@@ -1085,14 +1064,6 @@ public sealed class CombatLegalityTests
 
     private static decimal? TrackValue(CombatObservation observation, string id, string trackId = "hit_points") =>
         observation.Combatants.Single(member => member.Id == id).Tracks[trackId];
-
-    private static Creature CreatureWithHitPoints(string label, decimal points)
-    {
-        Creature creature = new(label);
-        creature.Track("hit_points").Current = points;
-        creature.Track("hit_points").Max = points;
-        return creature;
-    }
 
     private static string FactLine(CombatFact fact) =>
         $"{fact.Kind}|{fact.Describe()}|{string.Join(",", fact.Rolls.Select(roll => roll.ToString()))}";

@@ -15,7 +15,7 @@ namespace RustyTales.Core.Characters;
 /// </summary>
 internal static class ImportReferences
 {
-    private static readonly HashSet<string> OwnFields = new(["format", "modules", "npc", .. CharacterFile.DataFields.Select(field => field.Name)], StringComparer.Ordinal);
+    private static readonly HashSet<string> OwnFields = new(["format", "modules", "definition", .. CharacterFile.DataFields.Select(field => field.Name)], StringComparer.Ordinal);
 
     /// <summary>What a copy of an item holds that names definitions; its other fields are plain values.</summary>
     private static readonly Dictionary<string, FieldKind> ItemFields = new(StringComparer.Ordinal)

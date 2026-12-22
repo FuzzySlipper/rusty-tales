@@ -300,7 +300,7 @@ public sealed partial class CampaignRunner
 
         if (campaign.Json.TryGetProperty("starting_roster", out JsonElement startingRoster))
         {
-            HashSet<Definition> activeNpcs = state.Party.Concat(state.Roster).Where(c => c.Npc is not null).Select(c => c.Npc!).ToHashSet();
+            HashSet<Definition> activeNpcs = state.Party.Concat(state.Roster).Where(c => c.Template is not null).Select(c => c.Template!).ToHashSet();
             for (int index = 0; index < startingRoster.GetArrayLength(); index++)
             {
                 Definition npc = rules.Reference(campaign, $"$.starting_roster[{index}]");

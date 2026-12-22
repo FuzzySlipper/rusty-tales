@@ -307,13 +307,16 @@ public sealed class ManualReactionParityTests
             using ITalesRandomStream stream = random.CreateScoped(1, "manual-reaction-parity");
             DiceRoller dice = new(random, stream);
             Evaluator evaluator = new(rules, dice);
-            IReadOnlyList<CombatSide> Sides() =>
+            // Who fights is kept outside a fight, so a restored one is given the same people.
+            IReadOnlyList<CombatSide> Same(CombatRunner fight) =>
+                [.. fight.Sides.Select(side => new CombatSide(side.Name, side.Members.Select(member => Combatant.FromCharacter(rules, member.Character.Copy())).ToList()))];
+            IReadOnlyList<CombatSide> sides =
             [
                 new CombatSide("First", first.Select((id, index) => Fighter(rules, evaluator, id, index)).ToList()),
                 new CombatSide("Second", second.Select((id, index) => Fighter(rules, evaluator, id, index)).ToList()),
             ];
 
-            CombatRunner runner = CombatRunner.Create(rules, combat, Sides(), dice, encounter, setup);
+            CombatRunner runner = CombatRunner.Create(rules, combat, sides, dice, encounter, setup);
             List<string> ids = runner.Sides.SelectMany(side => side.Members).Select(member => member.Id).ToList();
             foreach (int index in destination is null ? manual : manual.Append(0))
             {
@@ -329,7 +332,7 @@ public sealed class ManualReactionParityTests
                     for (int save = 0; save < 2; save++)
                     {
                         CombatContinuationState saved = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
-                        runner = CombatRunner.Restore(rules, combat, Sides(), dice, saved, encounter, setup);
+                        runner = CombatRunner.Restore(rules, combat, Same(runner), dice, saved, encounter, setup);
                     }
                 }
 
@@ -364,7 +367,7 @@ public sealed class ManualReactionParityTests
     private static Combatant Fighter(RuleSet rules, Evaluator evaluator, string id, int index)
     {
         Definition monster = rules.Find(DefinitionTypes.Monster, id, out _)!;
-        return Combatant.FromMonster(rules, monster, $"{monster.Name} {index + 1}", evaluator);
+        return Combatant.FromDefinition(rules, monster, $"{monster.Name} {index + 1}", evaluator);
     }
 
     private static string Ruleset(TempModules modules, string strike, string attackerExtra = "")

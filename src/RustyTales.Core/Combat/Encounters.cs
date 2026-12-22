@@ -75,7 +75,7 @@ public static class Encounters
         for (int i = 1; i <= count; i++)
         {
             string name = count == 1 ? monster.Name : $"{monster.Name} {i}";
-            Combatant combatant = Evaluate(rules, monster, "$.tracks", () => Combatant.FromMonster(rules, monster, name, evaluator, explicitLevel));
+            Combatant combatant = Evaluate(rules, monster, "$.tracks", () => Combatant.FromDefinition(rules, monster, name, evaluator, explicitLevel));
             combatant.Group = group;
             combatant.ExplicitRow = explicitRow;
             if (explicitRow is int row)

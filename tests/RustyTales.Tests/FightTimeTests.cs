@@ -67,14 +67,14 @@ public sealed class FightTimeTests
         using TempModules scratch = new();
         (ModuleSet set, CampaignRunner runner) = Start(scratch);
         StartFight(runner);
-        Use(runner, "Smite", "side-2-member-1");
+        Use(runner, "Smite", TestFighters.At(runner, 2, 1));
         Assert.Equal(1_000, runner.State.Time.GameMs);
         if (save)
         {
             runner = Reload(set, runner);
         }
 
-        Use(runner, "Smite", "side-2-member-2");
+        Use(runner, "Smite", TestFighters.At(runner, 2, 2));
         EndTurn(runner);
         Assert.Equal(Round, runner.State.Time.GameMs);
     }
@@ -85,7 +85,7 @@ public sealed class FightTimeTests
         using TempModules scratch = new();
         (_, CampaignRunner runner) = Start(scratch);
         StartFight(runner);
-        Use(runner, "Halt", "side-1-member-1");
+        Use(runner, "Halt", TestFighters.At(runner, 1, 1));
         long stopped = runner.State.Time.GameMs;
         EndTurn(runner);
         Assert.Equal(stopped, runner.State.Time.GameMs);
@@ -114,7 +114,7 @@ public sealed class FightTimeTests
             runner = Reload(set, runner);
         }
 
-        Assert.Equal("side-1-member-3", Decision(runner).ActorId);
+        Assert.Equal(TestFighters.At(runner, 1, 3), Decision(runner).ActorId);
         Assert.Equal(857, runner.State.Time.GameMs);
         EndTurn(runner);
         Assert.Equal(Round, runner.State.Time.GameMs);
@@ -132,7 +132,7 @@ public sealed class FightTimeTests
         (ModuleSet set, CampaignRunner runner) = Start(scratch);
         runner.Execute("arm broken 500", DeterministicRandom.Shared);
         StartFight(runner);
-        Assert.Throws<RuleFailure>(() => Use(runner, "Nick", "side-2-member-1"));
+        Assert.Throws<RuleFailure>(() => Use(runner, "Nick", TestFighters.At(runner, 2, 1)));
         Assert.Equal(500, runner.State.Time.GameMs);
         if (save)
         {
@@ -140,16 +140,16 @@ public sealed class FightTimeTests
         }
 
         Assert.True(runner.Fights.WaitsForClock);
-        CampaignCombatCommandResult early = runner.Fights.SubmitCombat(new CombatCommand.EndTurn("side-1-member-2"), DeterministicRandom.Shared);
+        CampaignCombatCommandResult early = runner.Fights.SubmitCombat(new CombatCommand.EndTurn(TestFighters.At(runner, 1, 2)), DeterministicRandom.Shared);
         Assert.False(early.Accepted);
         Assert.Contains("combat continue", early.Reason, StringComparison.Ordinal);
 
         runner.State.Variables["divisor"] = Value.Of(1);
         CampaignCombatCommandResult resumed = runner.Fights.ResumeCombat(DeterministicRandom.Shared);
         Assert.True(resumed.Accepted, resumed.Reason);
-        Assert.Equal("side-1-member-2", Decision(runner).ActorId);
+        Assert.Equal(TestFighters.At(runner, 1, 2), Decision(runner).ActorId);
         Assert.Equal(857, runner.State.Time.GameMs);
-        Assert.Equal(9, resumed.Observation.Combatants.Single(member => member.Id == "side-2-member-1").Tracks["hp"]);
+        Assert.Equal(9, resumed.Observation.Combatants.Single(member => member.Id == TestFighters.At(runner, 2, 1)).Tracks["hp"]);
         Assert.False(runner.Fights.ResumeCombat(DeterministicRandom.Shared).Accepted);
     }
 
@@ -191,7 +191,7 @@ public sealed class FightTimeTests
             if (typed)
             {
                 StartFight(runner);
-                Use(runner, "Smite", "side-2-member-1");
+                Use(runner, "Smite", TestFighters.At(runner, 2, 1));
             }
             else
             {
@@ -228,7 +228,7 @@ public sealed class FightTimeTests
             if (typed)
             {
                 // The poison the group asked for landed before the next turn was given out.
-                Assert.Equal("side-1-member-3", Decision(runner).ActorId);
+                Assert.Equal(TestFighters.At(runner, 1, 3), Decision(runner).ActorId);
             }
             else
             {
@@ -245,10 +245,10 @@ public sealed class FightTimeTests
         using TempModules scratch = new();
         (_, CampaignRunner runner) = Start(scratch);
         StartFight(runner);
-        Assert.Throws<RuleFailure>(() => Use(runner, "Fumble", "side-2-member-1"));
+        Assert.Throws<RuleFailure>(() => Use(runner, "Fumble", TestFighters.At(runner, 2, 1)));
         Assert.Equal(0, runner.State.Time.GameMs);
         Assert.False(runner.Fights.WaitsForClock);
-        Assert.Equal("side-1-member-1", Decision(runner).ActorId);
+        Assert.Equal(TestFighters.At(runner, 1, 1), Decision(runner).ActorId);
         EndTurn(runner);
         Assert.Equal(857, runner.State.Time.GameMs);
     }
@@ -264,7 +264,7 @@ public sealed class FightTimeTests
         runner.Execute("arm broken 1000", DeterministicRandom.Shared);
         runner.Execute("arm poison 1000", DeterministicRandom.Shared);
         StartFight(runner);
-        Assert.Throws<RuleFailure>(() => Use(runner, "Smite", "side-2-member-1"));
+        Assert.Throws<RuleFailure>(() => Use(runner, "Smite", TestFighters.At(runner, 2, 1)));
         Assert.Equal(1_000, runner.State.Time.GameMs);
         Assert.Equal(10, runner.State.Party[1].Tracks["hp"].Current);
         if (save)
@@ -275,7 +275,7 @@ public sealed class FightTimeTests
         runner.State.Variables["divisor"] = Value.Of(1);
         CampaignCombatCommandResult resumed = runner.Fights.ResumeCombat(DeterministicRandom.Shared);
         Assert.True(resumed.Accepted, resumed.Reason);
-        Assert.Equal("side-1-member-3", Decision(runner).ActorId);
+        Assert.Equal(TestFighters.At(runner, 1, 3), Decision(runner).ActorId);
         Assert.Equal(1_000, runner.State.Time.GameMs);
         Assert.Equal([0, 10, 10, 10], resumed.Observation.Combatants.Where(member => member.Side == 1).Select(member => member.Tracks["hp"]!.Value));
         Assert.Equal(0, runner.State.Party[1].Tracks["hp"].Current);
@@ -290,7 +290,7 @@ public sealed class FightTimeTests
         using TempModules scratch = new();
         (ModuleSet set, CampaignRunner runner) = Start(scratch);
         StartFight(runner);
-        Use(runner, "Hex", "side-1-member-3");
+        Use(runner, "Hex", TestFighters.At(runner, 1, 3));
         if (save)
         {
             runner = Reload(set, runner);
@@ -298,7 +298,7 @@ public sealed class FightTimeTests
 
         Assert.NotNull(runner.State.Party[2].ActiveConditions.Find(Condition(set, "hexed")));
         EndTurn(runner);
-        Assert.Equal("side-1-member-3", Decision(runner).ActorId);
+        Assert.Equal(TestFighters.At(runner, 1, 3), Decision(runner).ActorId);
         Assert.Null(runner.State.Party[2].ActiveConditions.Find(Condition(set, "hexed")));
     }
 
@@ -462,7 +462,7 @@ public sealed class FightTimeTests
 
     private static void WinWith(CampaignRunner runner, string action)
     {
-        Use(runner, action, "side-2-member-1", "side-2-member-2", "side-2-member-3", "side-2-member-4");
+        Use(runner, action, TestFighters.At(runner, 2, 1), TestFighters.At(runner, 2, 2), TestFighters.At(runner, 2, 3), TestFighters.At(runner, 2, 4));
         Assert.Null(runner.State.PendingCombat);
     }
 

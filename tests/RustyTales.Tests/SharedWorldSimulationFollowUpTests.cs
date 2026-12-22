@@ -892,7 +892,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             Character c1 = CampaignRunner.StartingParty(rules2, camp2)![0];
             Character c2 = CampaignRunner.StartingParty(rules2, camp2)![0];
             // A second person is player-created rather than a duplicate of the unique resident.
-            c2.Npc = null;
+            c2.Template = null;
             c2.Id = "";
             c2.Name = "Ally";
             CampaignRunner r = new(rules2, CampaignRunner.NewState(rules2, camp2, [c1, c2], seed: 3));

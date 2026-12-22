@@ -319,14 +319,14 @@ public sealed class LiveGameCombatTests
             Assert.Equal(12, party.Count);
             Assert.Equal(members.Count, members.Select(member => member!["id"]!.GetValue<string>()).Distinct(StringComparer.Ordinal).Count());
             Assert.All(members, member => Assert.NotNull(member!["value"]));
-            JsonObject member12 = party.Single(member => member!["id"]!.GetValue<string>() == "side-1-member-12")!.AsObject();
+            JsonObject member12 = party.Single(member => member!["name"]!.GetValue<string>() == "Member 12")!.AsObject();
             Assert.Equal("Member 12", member12["name"]!.GetValue<string>());
             Assert.Equal("manual", member12["controller"]!.GetValue<string>());
 
             JsonObject decision = initial["decision"]!.AsObject();
             string activeActor = decision["actorId"]!.GetValue<string>();
             string overrideActor = activeActor == member12["id"]!.GetValue<string>()
-                ? "side-1-member-11"
+                ? party.Single(member => member!["name"]!.GetValue<string>() == "Member 11")!["id"]!.GetValue<string>()
                 : member12["id"]!.GetValue<string>();
             Run(session, engine, JsonSerializer.Serialize(new
             {

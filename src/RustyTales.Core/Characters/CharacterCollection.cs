@@ -41,9 +41,9 @@ public sealed class CharacterCollection
             return false;
         }
 
-        if (character.Npc is { } npc)
+        if (character.Template is { } template)
         {
-            CharacterSource source = new(npc.QualifiedId);
+            CharacterSource source = new(template.QualifiedId);
             if (!Ids.TryClaim(source, out problem))
             {
                 return false;
@@ -73,6 +73,13 @@ public sealed class CharacterCollection
         character.Id = source.Id;
         _characters.Add(character.Id, character);
         return true;
+    }
+
+    /// <summary>Stores a new character, one of any number made from its definition, under the next number.</summary>
+    internal void AddNumbered(Character character)
+    {
+        character.Id = Ids.Numbered(character.Template!);
+        _characters.Add(character.Id, character);
     }
 
     /// <summary>Removes the character but keeps its issued identity reserved.</summary>

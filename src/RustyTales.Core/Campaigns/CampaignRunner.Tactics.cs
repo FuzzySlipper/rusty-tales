@@ -229,7 +229,7 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        Creature creature = Combatant.FromMonsterState(_rules, monster, member.Name, member.State).Creature;
+        Creature creature = Creature.OfMonster(_rules, monster, member.Name, member.State);
         ApplyCreatureOperations(owner, path, operations, creature, dice, facts);
         Domains.Systemic.SystemicDomain.SyncBodyMemberClockIndex(_state, member);
         Definition? combat = DefeatedRule.DefaultCombat(_rules);
@@ -282,7 +282,7 @@ public sealed partial class CampaignRunner
                 return (false, 0m);
             }
 
-            Creature defenderCreature = Combatant.FromMonsterState(_rules, defenderMonster, defenderBodyMember.Name, defenderBodyMember.State).Creature;
+            Creature defenderCreature = Creature.OfMonster(_rules, defenderMonster, defenderBodyMember.Name, defenderBodyMember.State);
             decimal hpBefore = new Evaluator(_rules, null).TrackCurrent(defenderCreature, primaryTrack);
             Operations.ApplyCombatAction(combatAction, attacker, attackerChar, attackerMember, weapon, defenderCreature, null, 0, dice, facts);
             Domains.Systemic.SystemicDomain.SyncBodyMemberClockIndex(_state, defenderBodyMember);

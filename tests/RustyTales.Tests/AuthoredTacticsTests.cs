@@ -100,12 +100,12 @@ public sealed class AuthoredTacticsTests
             CampaignRunner campaignRunner = new(set.Rules!, state);
             campaignRunner.Begin(new EngineRandom(engine.Random));
             campaignRunner.Execute("choose 1", new EngineRandom(engine.Random));
-            Character ivy = Assert.Single(state.Party, character => character.Npc is not null);
-            Character allyCharacter = Assert.Single(state.Party, character => character.Npc is null);
+            Character ivy = Assert.Single(state.Party, character => character.Template is not null);
+            Character allyCharacter = Assert.Single(state.Party, character => character.Template is null);
 
             Combatant ivyCombatant = Combatant.FromCharacter(set.Rules!, ivy);
             Combatant ally = Combatant.FromCharacter(set.Rules!, allyCharacter);
-            Combatant enemy = Combatant.FromMonster(
+            Combatant enemy = Combatant.FromDefinition(
                 set.Rules!,
                 set.Rules!.Find(DefinitionTypes.Monster, "tactical-bestiaire:dusklark", out _)!,
                 "Dusklark",
@@ -185,8 +185,8 @@ public sealed class AuthoredTacticsTests
             using ITalesRandomStream stream = streamRandom.CreateScoped(9344, "phase-watcher-guards");
             DiceRoller dice = new(streamRandom, stream);
             Evaluator evaluator = new(rules, dice);
-            Combatant watcher = Combatant.FromMonster(rules, watcherDefinition, "Phase watcher", evaluator);
-            Combatant target = Combatant.FromMonster(rules, targetDefinition, "Mossward", evaluator);
+            Combatant watcher = Combatant.FromDefinition(rules, watcherDefinition, "Phase watcher", evaluator);
+            Combatant target = Combatant.FromDefinition(rules, targetDefinition, "Mossward", evaluator);
             Definition track = rules.Reference(combat, "$.track");
             watcher.Creature.Track(track.Id).Max = 20;
             watcher.Creature.Track(track.Id).Current = 20;
@@ -344,7 +344,7 @@ public sealed class AuthoredTacticsTests
 
             Evaluator evaluator = new(rules, dice);
             Combatant guard = Combatant.FromCharacter(rules, guardCharacter);
-            Combatant zoneStriker = Combatant.FromMonster(rules, striker, "Zone striker", evaluator);
+            Combatant zoneStriker = Combatant.FromDefinition(rules, striker, "Zone striker", evaluator);
             Assert.Equal("tactical-zones:brace_on_hit", Assert.Single(guard.Reactions).Reaction.QualifiedId);
 
             CombatSetup setup = new([new Cell(0, 0), new Cell(1, 0)]);
@@ -375,11 +375,10 @@ public sealed class AuthoredTacticsTests
             CombatDecisionOption option = Assert.Single(interrupt.Options!);
 
             CombatContinuationState saved = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
-            Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner restored = CombatRunner.Restore(rules, combat,
             [
                 new CombatSide("Party", [Combatant.FromCharacter(rules, guardCharacter)]),
-                new CombatSide("Striker", [Combatant.FromMonster(rules, striker, "Zone striker", restoredEvaluator)]),
+                new CombatSide("Striker", [Combatant.FromCharacter(rules, zoneStriker.Character.Copy())]),
             ], dice, saved, setup: setup);
 
             CombatCommand.Decide answer = new(interrupt.Id, accept ? option.Id : null);
@@ -409,8 +408,8 @@ public sealed class AuthoredTacticsTests
             using ITalesRandomStream stream = streamRandom.CreateScoped(9344, "authored-grid-combat");
             DiceRoller dice = new(streamRandom, stream);
             Evaluator evaluator = new(rules, dice);
-            Combatant glasswing = Combatant.FromMonster(rules, glasswingDefinition, "Glasswing", evaluator);
-            Combatant dusklark = Combatant.FromMonster(rules, dusklarkDefinition, "Dusklark", evaluator);
+            Combatant glasswing = Combatant.FromDefinition(rules, glasswingDefinition, "Glasswing", evaluator);
+            Combatant dusklark = Combatant.FromDefinition(rules, dusklarkDefinition, "Dusklark", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Skirmisher", [glasswing]),
@@ -484,8 +483,8 @@ public sealed class AuthoredTacticsTests
             using ITalesRandomStream stream = streamRandom.CreateScoped(9344, "authored-grid-automatic");
             DiceRoller dice = new(streamRandom, stream);
             Evaluator evaluator = new(rules, dice);
-            Combatant glasswing = Combatant.FromMonster(rules, glasswingDefinition, "Glasswing", evaluator);
-            Combatant dusklark = Combatant.FromMonster(rules, dusklarkDefinition, "Dusklark", evaluator);
+            Combatant glasswing = Combatant.FromDefinition(rules, glasswingDefinition, "Glasswing", evaluator);
+            Combatant dusklark = Combatant.FromDefinition(rules, dusklarkDefinition, "Dusklark", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Skirmisher", [glasswing]),
@@ -523,8 +522,8 @@ public sealed class AuthoredTacticsTests
             using ITalesRandomStream stream = streamRandom.CreateScoped(9344, "authored-grid-restore");
             DiceRoller dice = new(streamRandom, stream);
             Evaluator evaluator = new(rules, dice);
-            Combatant glasswing = Combatant.FromMonster(rules, glasswingDefinition, "Glasswing", evaluator);
-            Combatant dusklark = Combatant.FromMonster(rules, dusklarkDefinition, "Dusklark", evaluator);
+            Combatant glasswing = Combatant.FromDefinition(rules, glasswingDefinition, "Glasswing", evaluator);
+            Combatant dusklark = Combatant.FromDefinition(rules, dusklarkDefinition, "Dusklark", evaluator);
             IReadOnlyList<CombatSide> sides =
             [
                 new CombatSide("Skirmisher", [glasswing]),
@@ -571,8 +570,8 @@ public sealed class AuthoredTacticsTests
             using ITalesRandomStream stream = streamRandom.CreateScoped(9344, "authored-zones-combat");
             DiceRoller dice = new(streamRandom, stream);
             Evaluator evaluator = new(rules, dice);
-            Combatant first = Combatant.FromMonster(rules, monster, "Zone Alpha", evaluator);
-            Combatant second = Combatant.FromMonster(rules, monster, "Zone Beta", evaluator);
+            Combatant first = Combatant.FromDefinition(rules, monster, "Zone Alpha", evaluator);
+            Combatant second = Combatant.FromDefinition(rules, monster, "Zone Beta", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Alpha", [first]),
@@ -640,8 +639,8 @@ public sealed class AuthoredTacticsTests
             using ITalesRandomStream stream = streamRandom.CreateScoped(9344, "authored-zones-trace-compare");
                 DiceRoller dice = new(streamRandom, stream);
                 Evaluator evaluator = new(rules, dice);
-                Combatant first = Combatant.FromMonster(rules, monster, "Zone Alpha", evaluator);
-                Combatant second = Combatant.FromMonster(rules, monster, "Zone Beta", evaluator);
+                Combatant first = Combatant.FromDefinition(rules, monster, "Zone Alpha", evaluator);
+                Combatant second = Combatant.FromDefinition(rules, monster, "Zone Beta", evaluator);
                 CombatRunner runner = CombatRunner.Create(rules, combat,
                 [
                     new CombatSide("Alpha", [first]),
@@ -706,30 +705,15 @@ public sealed class AuthoredTacticsTests
             ITalesRandom streamRandom = new EngineRandom(engine.Random);
             using ITalesRandomStream stream = streamRandom.CreateScoped(9344, "authored-retreat");
             DiceRoller dice = new(streamRandom, stream);
-            Creature retreatCreature = new("Retreater");
-            retreatCreature.Values["max_hit_points"] = 20;
-            retreatCreature.Track("hit_points").Current = 20;
-            retreatCreature.Track("hit_points").Max = 20;
-            Combatant retreating = new("Retreater", retreatCreature,
-                [new UseOption(close, "Close", new Dictionary<string, CompiledExpression>())], "retreater")
-            {
-                Side = 0,
-                Controller = CombatControlMode.Automatic,
-            };
-            Creature targetCreature = new("Target");
-            targetCreature.Values["max_hit_points"] = 20;
-            targetCreature.Track("hit_points").Current = 20;
-            targetCreature.Track("hit_points").Max = 20;
-            Combatant target = new("Target", targetCreature, [], "target")
-            {
-                Side = 1,
-                Controller = CombatControlMode.Automatic,
-            };
+            Combatant retreating = TestFighters.Plain(rules, "Retreater", "retreater", side: 0, hitPoints: 20, maximum: 20, ("max_hit_points", 20));
+            Combatant target = TestFighters.Plain(rules, "Target", "target", side: 1, hitPoints: 20, maximum: 20, ("max_hit_points", 20));
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Party", [retreating]),
                 new CombatSide("Enemy", [target]),
             ], dice);
+            TestFighters.Only(retreating, new UseOption(close, "Close", new Dictionary<string, CompiledExpression>()));
+            TestFighters.Only(target);
             runner.BehaviorController.Assign(retreating.Id, profile);
             runner.CollectBehaviorTraces = true;
 
@@ -760,8 +744,8 @@ public sealed class AuthoredTacticsTests
             using ITalesRandomStream stream = streamRandom.CreateScoped(9344, "authored-zones-movement");
             DiceRoller dice = new(streamRandom, stream);
             Evaluator evaluator = new(rules, dice);
-            Combatant first = Combatant.FromMonster(rules, monster, "Zone Alpha", evaluator);
-            Combatant second = Combatant.FromMonster(rules, monster, "Zone Beta", evaluator);
+            Combatant first = Combatant.FromDefinition(rules, monster, "Zone Alpha", evaluator);
+            Combatant second = Combatant.FromDefinition(rules, monster, "Zone Beta", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Alpha", [first]),
@@ -795,7 +779,7 @@ public sealed class AuthoredTacticsTests
             runner.Begin(new EngineRandom(engine.Random));
             runner.Execute("choose 1", new EngineRandom(engine.Random));
             Assert.Equal(12, state.Party.Count);
-            Character ivy = Assert.Single(state.Party, character => character.Npc is not null);
+            Character ivy = Assert.Single(state.Party, character => character.Template is not null);
             Combatant companion = Combatant.FromCharacter(set.Rules!, ivy);
             Definition combat = set.Rules!.Find(DefinitionTypes.Combat, "tactical-bestiaire:tactical_grid", out _)!;
             CombatBehaviorController controller = new(set.Rules!, combat, CombatField.Of(combat));
@@ -829,7 +813,7 @@ public sealed class AuthoredTacticsTests
             };
             runner.Begin(new EngineRandom(engine.Random));
             runner.Execute("choose 1", new EngineRandom(engine.Random));
-            Character ivy = Assert.Single(state.Party, character => character.Npc is not null);
+            Character ivy = Assert.Single(state.Party, character => character.Template is not null);
             decimal? fontBefore = ivy.Tracks["font"].Current;
 
             runner.Execute("forward", new EngineRandom(engine.Random));

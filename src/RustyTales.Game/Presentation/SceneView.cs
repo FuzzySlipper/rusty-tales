@@ -3075,7 +3075,7 @@ internal sealed class SceneView : IDisposable
         }
 
         PendingCombatantSource? source = pending.Participants.FirstOrDefault(participant => participant.Id == id);
-        if (source?.CharacterId is string characterId && state.Characters.AllCharacters.Find(characterId) is Character character)
+        if (source?.Id is string characterId && state.Characters.AllCharacters.Find(characterId) is Character character)
         {
             return CharacterFigure.Dress(rules, character) is FigureDress dress
                 ? new CombatLook(rules, set, dress.Sheet, dress.Params, dress.MountedAttachments, dress.Colors)

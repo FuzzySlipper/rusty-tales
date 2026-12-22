@@ -7,14 +7,14 @@
 east
 combat inspect
 # Ada aims at the slinger from the far side: her line crosses Raider 2 first.
-combat action side-1-member-1 side-1-member-1/use/0/board-rules:strike side-2-member-4
-combat action side-1-member-2 side-1-member-2/use/1/board-rules:brace side-1-member-2
+combat action ada.2 ada.2/use/0/board-rules:strike board-rules.slinger.9
+combat action brom.3 brom.3/use/1/board-rules:brace brom.3
 # Cleo aims at the same slinger from straight opposite: Raider 1 stands in the way.
-combat action side-1-member-3 side-1-member-3/use/0/board-rules:strike side-2-member-4
+combat action cleo.4 cleo.4/use/0/board-rules:strike board-rules.slinger.9
 # Ada stands ahead of Dov on any line he could strike along: the blow is refused.
-combat action side-1-member-4 side-1-member-4/use/0/board-rules:strike side-2-member-3
-combat action side-1-member-4 side-1-member-4/use/1/board-rules:brace side-1-member-4
+combat action dov.5 dov.5/use/0/board-rules:strike board-rules.raider.8
+combat action dov.5 dov.5/use/1/board-rules:brace dov.5
 # Next round Ada's line passes the fallen Raider 2 and reaches the slinger. Nobody
 # moved up: the slinger is still on row 2.
-combat action side-1-member-1 side-1-member-1/use/0/board-rules:strike side-2-member-4
+combat action ada.2 ada.2/use/0/board-rules:strike board-rules.slinger.9
 combat inspect

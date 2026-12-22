@@ -24,7 +24,10 @@ public sealed class PendingCombatState
     /// <summary>Captured area position/facing when the fight uses <c>"layout": "from_area"</c>.</summary>
     public CombatAreaOrigin? AreaOrigin { get; init; }
 
-    /// <summary>How each continuation ID is reconstructed without encounter rerolls.</summary>
+    /// <summary>IDs of the characters made for this fight: its enemies, and whoever was summoned. They leave the campaign with it.</summary>
+    public List<string> Created { get; } = [];
+
+    /// <summary>Everyone in the fight, by character ID.</summary>
     public List<PendingCombatantSource> Participants { get; } = [];
 
     /// <summary>The presentation metadata captured before the first combat turn.</summary>
@@ -37,17 +40,12 @@ public sealed class PendingCombatState
     internal IReadOnlyList<Character> Ended { get; set; } = [];
 }
 
-/// <summary>The source identity for one saved combatant.</summary>
-public sealed record PendingCombatantSource(
-    string Id,
-    int Side,
-    string Name,
-    string? MonsterId,
-    string? CharacterId)
+/// <summary>One character in a saved fight: their ID, the side they came on and the name they go by in it.</summary>
+public sealed record PendingCombatantSource(string Id, int Side, string Name)
 {
     /// <summary>Its place in the party, or null when it is no member.</summary>
     public int? PartyIndex(CampaignState state) =>
-        CharacterId is string id && state.Party.FindIndex(member => member.Id == id) is int index and >= 0 ? index : null;
+        state.Party.FindIndex(member => member.Id == Id) is int index and >= 0 ? index : null;
 }
 
 /// <summary>Primitive form of a FightMember retained across a suspended event.</summary>

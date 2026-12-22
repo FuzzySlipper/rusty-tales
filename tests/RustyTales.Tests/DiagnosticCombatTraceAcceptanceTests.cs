@@ -56,8 +56,8 @@ public sealed class DiagnosticCombatTraceAcceptanceTests
     public void BlockedRangedPlanTraceNamesTheBlockedDestinationAndChosenFallback()
     {
         (RuleSet rules, CombatBehaviorProfile profile, Definition combat) = LoadProfile("blocked_ranged_plan");
-        Combatant actor = Actor("Actor", "actor", 10, new Cell(0, 0), Uses(profile));
-        Combatant enemy = Actor("Enemy", "enemy", 10, new Cell(8, 0), []);
+        Combatant actor = Actor(rules, "Actor", "actor", 10, new Cell(0, 0), Uses(profile));
+        Combatant enemy = Actor(rules, "Enemy", "enemy", 10, new Cell(8, 0), []);
         CombatBehaviorController controller = Controller(rules, combat, profile, actor, enemy);
         CombatBehaviorProposal proposal = Required(controller.Propose(
             actor,
@@ -83,9 +83,9 @@ public sealed class DiagnosticCombatTraceAcceptanceTests
     {
         (RuleSet rules, CombatBehaviorProfile profile, Definition combat) = LoadProfile("support_threshold_resource");
 
-        Combatant woundedActor = Actor("Warder", "warder", 10, new Cell(0, 0), Uses(profile));
-        Combatant woundedAlly = Actor("Wounded ally", "ally", 3, new Cell(1, 0), []);
-        Combatant enemy = Actor("Enemy", "enemy", 10, new Cell(2, 0), []);
+        Combatant woundedActor = Actor(rules, "Warder", "warder", 10, new Cell(0, 0), Uses(profile));
+        Combatant woundedAlly = Actor(rules, "Wounded ally", "ally", 3, new Cell(1, 0), []);
+        Combatant enemy = Actor(rules, "Enemy", "enemy", 10, new Cell(2, 0), []);
         CombatBehaviorController controller = Controller(rules, combat, profile, woundedActor, woundedAlly, enemy);
         CombatBehaviorProposal support = Required(controller.Propose(
             woundedActor,
@@ -102,7 +102,7 @@ public sealed class DiagnosticCombatTraceAcceptanceTests
 
         // The actor still owns the healing use, but the current legal choice
         // list omits it: this is the observable exhausted-resource case.
-        Combatant resourceActor = Actor("Warder", "warder-no-heal", 10, new Cell(0, 0), Uses(profile));
+        Combatant resourceActor = Actor(rules, "Warder", "warder-no-heal", 10, new Cell(0, 0), Uses(profile));
         CombatBehaviorController noResourceController = Controller(rules, combat, profile, resourceActor, woundedAlly, enemy);
         CombatBehaviorProposal noResource = Required(noResourceController.Propose(
             resourceActor,
@@ -113,8 +113,8 @@ public sealed class DiagnosticCombatTraceAcceptanceTests
         Assert.Equal("unavailable", unavailable.Status);
         Assert.Contains("current legal choice", unavailable.Reason, StringComparison.Ordinal);
 
-        Combatant healthyAlly = Actor("Healthy ally", "healthy", 9, new Cell(1, 0), []);
-        Combatant thresholdActor = Actor("Warder", "warder-healthy", 10, new Cell(0, 0), Uses(profile));
+        Combatant healthyAlly = Actor(rules, "Healthy ally", "healthy", 9, new Cell(1, 0), []);
+        Combatant thresholdActor = Actor(rules, "Warder", "warder-healthy", 10, new Cell(0, 0), Uses(profile));
         CombatBehaviorController thresholdController = Controller(rules, combat, profile, thresholdActor, healthyAlly, enemy);
         CombatBehaviorProposal threshold = Required(thresholdController.Propose(
             thresholdActor,
@@ -132,8 +132,8 @@ public sealed class DiagnosticCombatTraceAcceptanceTests
     public void TargetLossTraceIdentifiesTheInterruptedStepAndPlanAbandonment()
     {
         (RuleSet rules, CombatBehaviorProfile profile, Definition combat) = LoadProfile("target_loss");
-        Combatant actor = Actor("Actor", "actor", 10, new Cell(0, 0), Uses(profile));
-        Combatant enemy = Actor("Enemy", "enemy", 10, new Cell(1, 0), []);
+        Combatant actor = Actor(rules, "Actor", "actor", 10, new Cell(0, 0), Uses(profile));
+        Combatant enemy = Actor(rules, "Enemy", "enemy", 10, new Cell(1, 0), []);
         CombatBehaviorController controller = Controller(rules, combat, profile, actor, enemy);
         CombatBehaviorProposal opening = Required(controller.Propose(
             actor,
@@ -163,8 +163,8 @@ public sealed class DiagnosticCombatTraceAcceptanceTests
     {
         (RuleSet rules, CombatBehaviorProfile profile, Definition combat) = LoadProfile("fallback");
         Definition melee = rules.Find(DefinitionTypes.Action, "classic:melee_attack", out _)!;
-        Combatant actor = Actor("Actor", "actor", 10, new Cell(0, 0), [new UseOption(melee, "Fallback strike", new Dictionary<string, CompiledExpression>())]);
-        Combatant enemy = Actor("Enemy", "enemy", 10, new Cell(1, 0), []);
+        Combatant actor = Actor(rules, "Actor", "actor", 10, new Cell(0, 0), [new UseOption(melee, "Fallback strike", new Dictionary<string, CompiledExpression>())]);
+        Combatant enemy = Actor(rules, "Enemy", "enemy", 10, new Cell(1, 0), []);
         CombatBehaviorController controller = Controller(rules, combat, profile, actor, enemy);
         CombatBehaviorProposal proposal = Required(controller.Propose(actor, Observation(actor, [])));
 
@@ -258,17 +258,14 @@ public sealed class DiagnosticCombatTraceAcceptanceTests
         return controller;
     }
 
-    private static Combatant Actor(string name, string id, decimal hitPoints, Cell position, IReadOnlyList<UseOption> uses)
+    private static Combatant Actor(RuleSet rules, string name, string id, decimal hitPoints, Cell position, IReadOnlyList<UseOption> uses)
     {
-        Creature creature = new(name);
-        creature.Track("hit_points").Current = hitPoints;
-        creature.Track("hit_points").Max = 10;
-        creature.Position = position;
-        return new Combatant(name, creature, uses, id)
-        {
-            Side = id is "actor" or "warder" or "warder-no-heal" or "warder-healthy" ? 0 : id is "ally" or "healthy" ? 0 : 1,
-            Controller = CombatControlMode.Automatic,
-        };
+        int side = id is "actor" or "warder" or "warder-no-heal" or "warder-healthy" or "ally" or "healthy" ? 0 : 1;
+        Combatant actor = TestFighters.Plain(rules, name, id, side, hitPoints, maximum: 10);
+        actor.Creature.Position = position;
+        actor.Controller = CombatControlMode.Automatic;
+        TestFighters.Only(actor, [.. uses]);
+        return actor;
     }
 
     private static IReadOnlyList<UseOption> Uses(CombatBehaviorProfile profile)

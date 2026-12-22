@@ -35,7 +35,7 @@ public sealed class CombatRollTests
             Evaluator evaluator = new(rules, dice);
             Combatant actor = Combatant.FromCharacter(rules, character);
             return CombatRunner.Run(rules, combat,
-                [new CombatSide("Party", [actor]), new CombatSide("Enemies", [Combatant.FromMonster(rules, dummy, dummy.Name, evaluator)])], dice, maxRounds: 1);
+                [new CombatSide("Party", [actor]), new CombatSide("Enemies", [Combatant.FromDefinition(rules, dummy, dummy.Name, evaluator)])], dice, maxRounds: 1);
         });
 
         Assert.Equal("success", Assert.Single(result.Facts.OfType<CheckFact>()).Result.Tier);
@@ -114,8 +114,8 @@ public sealed class CombatRollTests
         CombatResult result = WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant actor = Combatant.FromMonster(rules, monster, "Surger", evaluator);
-            Combatant target = Combatant.FromMonster(rules, monster, "Target", evaluator);
+            Combatant actor = Combatant.FromDefinition(rules, monster, "Surger", evaluator);
+            Combatant target = Combatant.FromDefinition(rules, monster, "Target", evaluator);
             return CombatRunner.Run(rules, combat,
             [
                 new CombatSide("Surging", [actor]),
@@ -308,7 +308,7 @@ public sealed class CombatRollTests
         return WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant actor = Combatant.FromMonster(rules, one, one.Name, evaluator);
+            Combatant actor = Combatant.FromDefinition(rules, one, one.Name, evaluator);
             if (firstCondition is not null)
             {
                 actor.ActiveConditions.Apply(firstCondition);
@@ -317,7 +317,7 @@ public sealed class CombatRollTests
             return CombatRunner.Run(rules, combat,
             [
                 new CombatSide("First", [actor]),
-                new CombatSide("Second", [Combatant.FromMonster(rules, two, two.Name, evaluator)]),
+                new CombatSide("Second", [Combatant.FromDefinition(rules, two, two.Name, evaluator)]),
             ], dice, maxRounds: 1);
         });
     }
@@ -348,8 +348,8 @@ public sealed class CombatRollTests
         return WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, rules.Find(DefinitionTypes.Monster, "attacker", out _ )!, "Attacker", evaluator);
-            Combatant rogue = Combatant.FromMonster(rules, rules.Find(DefinitionTypes.Monster, "rogue", out _ )!, "Rogue", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Monster, "attacker", out _ )!, "Attacker", evaluator);
+            Combatant rogue = Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Monster, "rogue", out _ )!, "Rogue", evaluator);
             return CombatRunner.Run(rules, rules.Find(DefinitionTypes.Combat, "probe", out _ )!,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -383,8 +383,8 @@ public sealed class CombatRollTests
         return WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, rules.Find(DefinitionTypes.Monster, "attacker", out _ )!, "Attacker", evaluator);
-            Combatant defender = Combatant.FromMonster(rules, rules.Find(DefinitionTypes.Monster, "shield_bearer", out _ )!, "Shield bearer", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Monster, "attacker", out _ )!, "Attacker", evaluator);
+            Combatant defender = Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Monster, "shield_bearer", out _ )!, "Shield bearer", evaluator);
             defender.ActiveConditions.Apply(rules.Find(DefinitionTypes.Condition, "shield_spell", out _ )!);
             return CombatRunner.Run(rules, rules.Find(DefinitionTypes.Combat, "probe", out _ )!,
             [

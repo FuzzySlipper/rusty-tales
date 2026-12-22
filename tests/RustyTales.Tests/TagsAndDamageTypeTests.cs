@@ -136,7 +136,7 @@ public sealed class TagsAndDamageTypeTests
             rules, combat,
             [
                 new CombatSide("Party", [Combatant.FromCharacter(rules, pyromancer)]),
-                new CombatSide("Foes", [Combatant.FromMonster(rules, fireElemental, "Fire Elemental", new Evaluator(rules, dice1))]),
+                new CombatSide("Foes", [Combatant.FromDefinition(rules, fireElemental, "Fire Elemental", new Evaluator(rules, dice1))]),
             ],
             dice1, 1);
         DamageFact fireHit = fireResult.Facts.OfType<DamageFact>().First(f => f.Who == "Fire Elemental");
@@ -149,7 +149,7 @@ public sealed class TagsAndDamageTypeTests
             rules, combat,
             [
                 new CombatSide("Party", [Combatant.FromCharacter(rules, cryomancer)]),
-                new CombatSide("Foes", [Combatant.FromMonster(rules, fireElemental, "Fire Elemental", new Evaluator(rules, dice2))]),
+                new CombatSide("Foes", [Combatant.FromDefinition(rules, fireElemental, "Fire Elemental", new Evaluator(rules, dice2))]),
             ],
             dice2, 1);
         DamageFact coldHit = coldResult.Facts.OfType<DamageFact>().First(f => f.Who == "Fire Elemental");
@@ -162,7 +162,7 @@ public sealed class TagsAndDamageTypeTests
             rules, combat,
             [
                 new CombatSide("Party", [Combatant.FromCharacter(rules, pyromancer)]),
-                new CombatSide("Foes", [Combatant.FromMonster(rules, ironGolem, "Iron Golem", new Evaluator(rules, dice3))]),
+                new CombatSide("Foes", [Combatant.FromDefinition(rules, ironGolem, "Iron Golem", new Evaluator(rules, dice3))]),
             ],
             dice3, 1);
         DamageFact rawHit = untypedResult.Facts.OfType<DamageFact>().First(f => f.Who == "Pyro");
@@ -263,7 +263,7 @@ public sealed class TagsAndDamageTypeTests
             rules, combat,
             [
                 new CombatSide("Party", [Combatant.FromCharacter(rules, goodKnight)]),
-                new CombatSide("Foes", [Combatant.FromMonster(rules, redWyrm, "Red Wyrm", new Evaluator(rules, dice1))]),
+                new CombatSide("Foes", [Combatant.FromDefinition(rules, redWyrm, "Red Wyrm", new Evaluator(rules, dice1))]),
             ],
             dice1, 1);
         Assert.Equal(10m, vsDragon.Facts.OfType<DamageFact>().First(f => f.Who == "Red Wyrm").Amount);
@@ -273,7 +273,7 @@ public sealed class TagsAndDamageTypeTests
             rules, combat,
             [
                 new CombatSide("Party", [Combatant.FromCharacter(rules, goodKnight)]),
-                new CombatSide("Foes", [Combatant.FromMonster(rules, goblin, "Goblin", new Evaluator(rules, dice2))]),
+                new CombatSide("Foes", [Combatant.FromDefinition(rules, goblin, "Goblin", new Evaluator(rules, dice2))]),
             ],
             dice2, 1);
         Assert.Equal(4m, vsGoblin.Facts.OfType<DamageFact>().First(f => f.Who == "Goblin").Amount);
@@ -329,7 +329,7 @@ public sealed class TagsAndDamageTypeTests
 
         DiceRoller dice = new(DeterministicRandom.Shared, 77, "interrupt.test");
         Combatant heroCombatant = Combatant.FromCharacter(rules, hero);
-        Combatant impCombatant = Combatant.FromMonster(rules, imp, "Imp", new Evaluator(rules, dice));
+        Combatant impCombatant = Combatant.FromDefinition(rules, imp, "Imp", new Evaluator(rules, dice));
 
         CombatRunner live = CombatRunner.Create(
             rules, combat,
@@ -352,7 +352,7 @@ public sealed class TagsAndDamageTypeTests
             rules, combat,
             [
                 new CombatSide("Party", [Combatant.FromCharacter(rules, hero)]),
-                new CombatSide("Foes", [Combatant.FromMonster(rules, imp, "Imp", new Evaluator(rules, resumedDice))]),
+                new CombatSide("Foes", [Combatant.FromDefinition(rules, imp, "Imp", new Evaluator(rules, resumedDice))]),
             ],
             resumedDice,
             restoredState);

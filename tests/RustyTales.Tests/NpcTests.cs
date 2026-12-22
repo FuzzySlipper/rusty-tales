@@ -34,7 +34,7 @@ public sealed class NpcTests
             Assert.Equal(1m, guidePerception.Result.Roll);
             Assert.Single(guidePerception.Rolls);
             Character guide = runner.State.Party[1];
-            Assert.Equal("tale:guide", guide.Npc!.QualifiedId);
+            Assert.Equal("tale:guide", guide.Template!.QualifiedId);
             guide.Balances["gold"] = 0;
             guide.Tracks["hit_points"].Current = 1;
             guide.Equipment.Add(set.Rules.Find(DefinitionTypes.Item, "tool", out _)!);
@@ -43,7 +43,7 @@ public sealed class NpcTests
             List<ModuleDiagnostic> problems = [];
             CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "save", set, problems)!;
             Assert.Empty(problems);
-            Assert.Equal("tale:guide", restored.Party[1].Npc!.QualifiedId);
+            Assert.Equal("tale:guide", restored.Party[1].Template!.QualifiedId);
             runner = new(set.Rules, restored);
             runner.Execute("choose 2", new EngineRandom(engine.Random));
             Assert.Single(runner.State.Party);

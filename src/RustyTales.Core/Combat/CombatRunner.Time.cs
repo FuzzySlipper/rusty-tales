@@ -97,34 +97,27 @@ public sealed partial class CombatRunner
         return true;
     }
 
-    /// <summary>When the first timed condition this fight must end itself is due, or null.</summary>
-    internal long? NextConditionEndMs()
-    {
-        long? next = null;
-        foreach (ActiveCondition entry in OwnTimedConditions().Select(held => held.Entry))
-        {
-            next = next is long earlier ? Math.Min(earlier, entry.Expiry.LongValue) : entry.Expiry.LongValue;
-        }
-
-        return next;
-    }
-
-    /// <summary>Ends the timed conditions this fight keeps that are due by <paramref name="nowMs"/>; the fallen lose theirs without a word.</summary>
+    /// <summary>Ends the timed conditions due by <paramref name="nowMs"/>, in a fight with no campaign to end them; the fallen lose theirs without a word.</summary>
     internal void EndDueConditions(long nowMs)
     {
-        foreach ((Combatant member, ActiveCondition entry) in OwnTimedConditions().Where(held => held.Entry.Expiry.LongValue <= nowMs).ToList())
+        foreach ((Combatant member, ActiveCondition entry) in TimedConditions().Where(held => held.Entry.Expiry.LongValue <= nowMs).ToList())
         {
             member.ActiveConditions.Remove(entry.Condition);
-            if (!member.Defeated)
-            {
-                Record(new ConditionFact(member.DisplayName, entry.Condition.Name, false, null, entry.Condition), subject: member);
-            }
+            RecordConditionEnded(member, entry.Condition);
         }
     }
 
-    private IEnumerable<(Combatant Member, ActiveCondition Entry)> OwnTimedConditions() =>
+    /// <summary>Records that <paramref name="condition"/> has run out on <paramref name="member"/>. Nobody remarks on the fallen.</summary>
+    internal void RecordConditionEnded(Combatant member, Definition condition)
+    {
+        if (!member.Defeated)
+        {
+            Record(new ConditionFact(member.DisplayName, condition.Name, false, null, condition), subject: member);
+        }
+    }
+
+    private IEnumerable<(Combatant Member, ActiveCondition Entry)> TimedConditions() =>
         from member in Everyone
-        where !World.KeepsConditionsOf(member)
         from entry in member.ActiveConditions.Entries
         where entry.TurnsLeft is null && entry.Expiry.Kind == ConditionExpiryKind.SystemicGameMs
         select (member, entry);

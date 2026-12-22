@@ -2778,7 +2778,7 @@ internal static partial class SessionProjection
         JsonObject member = new()
         {
             ["name"] = character.Name,
-            ["npc"] = character.Npc?.QualifiedId,
+            ["npc"] = character.Template?.QualifiedId,
             ["race"] = character.Race?.Name,
             ["class"] = character.ClassLevels().Count > 1 ? character.ClassText : character.Class?.Name,
             ["level"] = character.Level,

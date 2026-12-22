@@ -106,7 +106,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 return new CampaignCombatCommandResult(false, $"Unknown combatant '{actorId}'.", _combat.Observe(), []);
             }
 
-            if (_combat.Sides.SelectMany(side => side.Members).FirstOrDefault(member => member.Id == actorId)?.Character is Character character)
+            if (State.Party.FirstOrDefault(member => member.Id == actorId) is Character character)
             {
                 character.CombatControlPreference = mode;
             }
@@ -187,7 +187,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         bool wasRunning = _running;
         if (!wasRunning)
         {
-            RememberParty();
+            RememberFighters();
         }
 
         _facts = facts;
@@ -210,7 +210,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         }
     }
 
-    /// <summary>Puts the fight, and the party in it, back to its last committed continuation, if it wasn't over yet.</summary>
+    /// <summary>Puts the fight, and everyone in it, back to its last committed continuation, if it wasn't over yet.</summary>
     private void Reload(ITalesRandom random)
     {
         _combat = null;
@@ -224,9 +224,6 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
     long IFightWorld.NowMs => Systemic.StimulusEngine.CurrentGameMs(runner);
 
-    /// <summary>The campaign ends a character's conditions wherever they are; a monster is in no other place than this fight.</summary>
-    bool IFightWorld.KeepsConditionsOf(Combatant member) => member.Character is not null;
-
     void IFightWorld.Commit() => SyncPendingCombat(State.PendingCombat!);
 
     bool IFightWorld.Play(CombatRunner fight)
@@ -239,10 +236,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
         foreach (Combatant member in fight.Sides.SelectMany(side => side.Members))
         {
-            if (member.Character is Character character)
-            {
-                Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, character);
-            }
+            Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, member.Character);
         }
 
         Playing = true;
@@ -266,13 +260,23 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         return !State.Ended && !runner.TimeStopped;
     }
 
-    void IFightWorld.Stow(ItemCopy item, Character taker) => runner.Packs.Stow(State, item, taker);
+    void IFightWorld.Stow(ItemCopy item, Character taker)
+    {
+        if (State.Party.Contains(taker))
+        {
+            runner.Packs.Stow(State, item, taker);
+        }
+        else
+        {
+            taker.Pack.Add(item);
+        }
+    }
 
-    /// <summary>When a condition on a creature only the fight has is due to end, on the calendar.</summary>
-    internal ClockDeadline? NextConditionEnd() =>
-        Playing && _combat?.NextConditionEndMs() is long due ? new ClockDeadline(ClockTimeBasis.Calendar, due) : null;
-
-    internal void EndDueConditions() => _combat?.EndDueConditions(State.Time.GameMs);
+    void IFightWorld.Admit(Character arrival)
+    {
+        State.Characters.AllCharacters.AddNumbered(arrival);
+        State.PendingCombat!.Created.Add(arrival.Id);
+    }
 
     /// <summary>After an accepted command: saves the fight's continuation and, once it has ended, completes it and runs its outcome chain.</summary>
     private CampaignCombatCommandResult Committed(bool accepted, string? reason, CombatObservation observation, List<PlayFact> facts)
@@ -303,10 +307,38 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
     private void DropFight()
     {
         _combat?.RevertPartyTemporaryEffectsOnCombatEnd();
+        if (State.PendingCombat is PendingCombatState over)
+        {
+            Remove(over.Created);
+        }
+
         State.PendingCombat = null;
         _committed = null;
         _combat = null;
         _combatDice = null;
+    }
+
+    /// <summary>Who <paramref name="character"/> is in the fight now running, or null.</summary>
+    internal Combatant? FighterOf(Character character) =>
+        _combat?.Sides.SelectMany(side => side.Members).FirstOrDefault(member => ReferenceEquals(member.Character, character));
+
+    /// <summary>Tells the fight, if <paramref name="character"/> is in one, that the clock ended <paramref name="condition"/> on them.</summary>
+    internal void ConditionEnded(Character character, Definition condition)
+    {
+        if (FighterOf(character) is Combatant fighter)
+        {
+            _combat!.RecordConditionEnded(fighter, condition);
+        }
+    }
+
+    /// <summary>Takes characters a fight created out of the campaign. It never removes anyone else.</summary>
+    private void Remove(IEnumerable<string> created)
+    {
+        foreach (Character character in created.Select(State.Characters.AllCharacters.Find).OfType<Character>().ToList())
+        {
+            State.Characters.AllCharacters.Remove(character);
+            Systemic.SystemicDomain.MarkClockIndexDirty(State);
+        }
     }
 
     private CombatObservation NoCombatObservation() => new(
@@ -396,38 +428,22 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
     {
         Pack? sharedPack = runner.Packs.Shared ? State.Inventory : null;
         List<Combatant> party = [];
-        List<Combatant> monsters = [];
+        List<Combatant> enemies = [];
         foreach (PendingCombatantSource source in pending.Participants)
         {
-            Combatant member;
-            if (source.CharacterId is string characterId)
-            {
-                Character character = State.Characters.AllCharacters.Find(characterId)
-                    ?? throw new RuleFailure(new ModuleDiagnostic("save.combat", $"Combatant '{source.Id}' is character '{characterId}', who is not in this campaign.", pending.Encounter.Module, pending.Encounter.File, "$.participants"));
-                member = Combatant.FromCharacter(Rules, character, sharedPack);
-            }
-            else if (source.MonsterId is string monsterId)
-            {
-                Definition monster = Rules.Find(DefinitionTypes.Monster, monsterId, out string? problem)
-                    ?? throw new RuleFailure(new ModuleDiagnostic("save.combat", problem ?? $"Unknown monster '{monsterId}'.", pending.Encounter.Module, pending.Encounter.File, "$.monsters"));
-                member = Combatant.FromMonsterState(Rules, monster, source.Name);
-            }
-            else
-            {
-                throw new RuleFailure(new ModuleDiagnostic("save.combat", $"Combatant '{source.Id}' has no party or monster source.", (pending.Event ?? pending.Encounter).Module, (pending.Event ?? pending.Encounter).File, "$.combatants"));
-            }
-
+            Character character = State.Characters.AllCharacters.Find(source.Id)
+                ?? throw new RuleFailure(new ModuleDiagnostic("save.combat", $"Combatant '{source.Id}' is not a character in this campaign.", pending.Encounter.Module, pending.Encounter.File, "$.participants"));
+            Combatant member = Combatant.FromCharacter(Rules, character, source.Side == 0 ? sharedPack : null);
             if (member.Name != source.Name)
             {
                 member.Rename(source.Name);
             }
 
-            member.Id = source.Id;
             member.Side = source.Side;
-            (source.Side == 0 ? party : monsters).Add(member);
+            (source.Side == 0 ? party : enemies).Add(member);
         }
 
-        return ([new CombatSide("Party", party), new CombatSide(pending.Encounter.Name, monsters)], [.. party, .. monsters]);
+        return ([new CombatSide("Party", party), new CombatSide(pending.Encounter.Name, enemies)], [.. party, .. enemies]);
     }
 
     /// <summary>Who is in a fight and where they start on its track, for presenting it.</summary>
@@ -505,6 +521,9 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             new CombatSide("Party", party),
             new CombatSide(encounter.Name, Encounters.Spawn(Rules, encounter, combatDice)),
         ]);
+        CharacterCollection characters = State.Characters.AllCharacters;
+        long nextNumber = characters.Ids.NextNumber;
+        List<string> created = sides[1].Members.Select(enemy => Admit(enemy)).ToList();
         CombatSetup? setup = Setup(evt);
         CombatAreaOrigin? areaOrigin = AreaCombatProjector.UsesAreaLayout(State.Campaign, combat, encounter)
             ? new CombatAreaOrigin(State.Area.QualifiedId, State.X, State.Y, State.Facing)
@@ -522,7 +541,18 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 State.TileOverridesIn(State.Area))
             : null;
         _combatDice = combatDice;
-        _combat = CombatRunner.Create(Rules, combat, sides, combatDice, encounter, setup, projected);
+        try
+        {
+            _combat = CombatRunner.Create(Rules, combat, sides, combatDice, encounter, setup, projected);
+        }
+        catch
+        {
+            // Nobody has seen these characters or their numbers.
+            Remove(created);
+            characters.Ids.NextNumber = nextNumber;
+            throw;
+        }
+
         _combat.CollectBehaviorTraces = runner.CollectCombatBehaviorTraces;
         _combat.Domains = State.Domains;
         _combat.HookContext = hookFacts => new CampaignContext(runner, _combatDice, hookFacts);
@@ -536,10 +566,11 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             Continuation = _combat.Capture(),
             AreaOrigin = areaOrigin,
         };
+        pending.Created.AddRange(created);
         pending.Participants.AddRange(Sources(_combat.Sides));
         pending.Members.AddRange(Members(combat, _combat.Sides).Select(ToPendingMember));
         State.PendingCombat = pending;
-        RememberParty();
+        RememberFighters();
 
         List<PlayFact> outerFacts = _facts;
         bool wasRunning = _running;
@@ -579,9 +610,18 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         }
     }
 
+    /// <summary>Makes <paramref name="enemy"/>, spawned for a fight that is about to start, one of the campaign's characters.</summary>
+    private string Admit(Combatant enemy)
+    {
+        enemy.Character.Name = enemy.Name;
+        State.Characters.AllCharacters.AddNumbered(enemy.Character);
+        enemy.TakeId();
+        return enemy.Id;
+    }
+
     private void SyncPendingCombat(PendingCombatState pending)
     {
-        RememberParty();
+        RememberFighters();
         pending.Continuation = _combat!.Capture();
         if (pending.Participants.Count != pending.Continuation.Combatants.Count)
         {
@@ -613,7 +653,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             return preference;
         }
 
-        if (character?.Npc?.Json.TryGetProperty("control", out JsonElement control) == true
+        if (character?.Template?.Json.TryGetProperty("control", out JsonElement control) == true
             && control.ValueKind == JsonValueKind.String)
         {
             return control.GetString() switch
@@ -634,12 +674,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         {
             foreach (Combatant member in sides[side].Members)
             {
-                sources.Add(new PendingCombatantSource(
-                    member.Id,
-                    side,
-                    member.Name,
-                    member.Character is null ? member.Creature.Monster?.QualifiedId : null,
-                    member.Character?.Id));
+                sources.Add(new PendingCombatantSource(member.Id, side, member.Name));
             }
         }
 
@@ -681,7 +716,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         List<FightMember> members = pending.Members
             .Select((member, index) => ToFightMember(member, index < pending.Participants.Count ? pending.Participants[index].Id : null))
             .ToList();
-        pending.Ended = result.Sides.SelectMany(side => side.Members).Select(member => member.Character?.Copy()).OfType<Character>().ToList();
+        pending.Ended = result.Sides.SelectMany(side => side.Members).Select(member => member.Character.Copy()).ToList();
         facts.Add(new FightFact(pending.Encounter.Name, result.Track, members, result.Facts, outcome, result.FledSide, _combat.Observe(), pending));
         runner.Actors.OnRoamingCombatCompleted(outcome, dice, facts);
 
@@ -702,10 +737,13 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             }
         }
 
-        decimal earned = result.Sides.Count > 1
-            ? result.Sides[1].Members.Where(member => member.Defeated && !member.Escaped && member.Creature.Monster is not null)
-                .Sum(member => member.Creature.Monster!.Json.GetProperty("xp").GetDecimal())
-            : 0;
+        // An enemy pays as who it is, whatever shape it fell in.
+        List<(Definition Monster, bool Felled)> enemies = result.Sides.Skip(1).Take(1).SelectMany(side => side.Members)
+            .Where(member => member.Character.Template?.Type == DefinitionTypes.Monster)
+            .Select(member => (member.Character.Template!, member.Defeated && !member.Escaped))
+            .ToList();
+        List<Definition> felled = enemies.Where(enemy => enemy.Felled).Select(enemy => enemy.Monster).ToList();
+        decimal earned = felled.Sum(monster => monster.Json.GetProperty("xp").GetDecimal());
         if (earned > 0)
         {
             runner.Advancement.Award(pending.Event ?? pending.Encounter, pending.Event is null ? "$" : "$.encounter", earned, false, result.Sides[0].Members.Select(member => !member.Defeated).ToList(), dice, facts, distributionSource: "combat");
@@ -719,16 +757,9 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 lootTables.Add(Rules.Reference(pending.Encounter, "$.loot_table"));
             }
 
-            if (result.Sides.Count > 1)
+            foreach (Definition monster in felled.Where(monster => monster.Json.TryGetProperty("loot_table", out _)))
             {
-                foreach (Combatant defeated in result.Sides[1].Members.Where(member => member.Defeated && !member.Escaped && member.Creature.Monster is not null))
-                {
-                    Definition monster = defeated.Creature.Monster!;
-                    if (monster.Json.TryGetProperty("loot_table", out _))
-                    {
-                        lootTables.Add(Rules.Reference(monster, "$.loot_table"));
-                    }
-                }
+                lootTables.Add(Rules.Reference(monster, "$.loot_table"));
             }
 
             bool deferLoot = pending.Event?.Json.TryGetProperty("defer_loot", out JsonElement deferEl) == true && deferEl.GetBoolean();
@@ -779,12 +810,8 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, character);
         }
 
-        List<string> allMonsters = result.Sides.Count > 1
-            ? result.Sides[1].Members.Where(m => m.Creature.Monster is not null).Select(m => m.Creature.Monster!.QualifiedId).ToList()
-            : [];
-        List<string> defeatedMonsters = result.Sides.Count > 1
-            ? result.Sides[1].Members.Where(m => m.Defeated && !m.Escaped && m.Creature.Monster is not null).Select(m => m.Creature.Monster!.QualifiedId).ToList()
-            : [];
+        List<string> allMonsters = enemies.Select(enemy => enemy.Monster.QualifiedId).ToList();
+        List<string> defeatedMonsters = felled.Select(monster => monster.QualifiedId).ToList();
         string outcomeText = outcome switch
         {
             FightOutcome.Won => "win",
@@ -886,7 +913,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
     /// <summary>Ends the conditions its fighters bring out of a fight that last only as long as one (<c>"outside_combat": "end"</c>).</summary>
     private void EndFightConditions(CombatSide partySide, List<PlayFact> facts)
     {
-        foreach (Character character in partySide.Members.Select(member => member.Character).OfType<Character>())
+        foreach (Character character in partySide.Members.Select(member => member.Character))
         {
             foreach (Definition condition in character.Conditions.Where(condition => Conditions.ActiveCondition.OutsideCombat(condition) == "end").ToList())
             {
@@ -897,26 +924,31 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
     }
 
     /// <summary>
-    /// What the party had when the fight was last committed. The fight acts on the characters themselves, so
-    /// this is what they go back to when what follows fails before it stands.
+    /// What the party and everyone else in the fight had when it was last committed, and who the campaign had
+    /// created by then. The fight acts on the characters themselves, so this is what they go back to when what
+    /// follows fails before it stands.
     /// </summary>
-    private (List<(Character Live, Character Saved)> Characters, Pack Shared)? _committed;
+    private (List<(Character Live, Character Saved)> Characters, Pack Shared, int Created, long NextNumber)? _committed;
 
-    private void RememberParty()
+    private void RememberFighters()
     {
-        IEnumerable<Character> fighters = _combat!.Sides.SelectMany(side => side.Members).Select(member => member.Character).OfType<Character>();
+        IEnumerable<Character> fighters = _combat!.Sides.SelectMany(side => side.Members).Select(member => member.Character);
         Pack shared = new();
         shared.Replace(State.Inventory);
-        _committed = (State.Party.Union(fighters).Select(character => (character, character.Copy())).ToList(), shared);
+        _committed = (State.Party.Union(fighters).Select(character => (character, character.Copy())).ToList(), shared, State.PendingCombat!.Created.Count, State.Characters.Ids.NextNumber);
     }
 
     private void TakeBackUncommitted()
     {
-        if (_committed is not var (characters, shared))
+        if (_committed is not var (characters, shared, created, nextNumber))
         {
             return;
         }
 
+        List<string> all = State.PendingCombat!.Created;
+        Remove(all.Skip(created));
+        all.RemoveRange(created, all.Count - created);
+        State.Characters.Ids.NextNumber = nextNumber;
         foreach ((Character live, Character saved) in characters)
         {
             saved.CopyInto(live);

@@ -25,8 +25,8 @@ public sealed class LiveCombatTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Same name", evaluator);
-            Combatant target = Combatant.FromMonster(rules, targetDefinition, "Same name", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Same name", evaluator);
+            Combatant target = Combatant.FromDefinition(rules, targetDefinition, "Same name", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -74,8 +74,8 @@ public sealed class LiveCombatTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant target = Combatant.FromMonster(rules, targetDefinition, "Target", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant target = Combatant.FromDefinition(rules, targetDefinition, "Target", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [new CombatSide("Attackers", [attacker]), new CombatSide("Targets", [target])], dice);
             Assert.True(runner.SetController(attacker.Id, CombatControlMode.Manual));
@@ -85,11 +85,10 @@ public sealed class LiveCombatTests
             CombatContinuationState state = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
             int rollsBeforeRestore = dice.Rolls.Count;
 
-            Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner restored = CombatRunner.Restore(rules, combat,
             [
-                new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                new CombatSide("Targets", [Combatant.FromMonster(rules, targetDefinition, "Target", restoredEvaluator)]),
+                new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                new CombatSide("Targets", [Combatant.FromCharacter(rules, target.Character.Copy())]),
             ], dice, state);
 
             CombatObservation restoredWaiting = restored.Observe();
@@ -115,10 +114,10 @@ public sealed class LiveCombatTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Caster", evaluator);
-            Combatant first = Combatant.FromMonster(rules, targetDefinition, "Duplicate", evaluator);
-            Combatant second = Combatant.FromMonster(rules, targetDefinition, "Duplicate", evaluator);
-            Combatant third = Combatant.FromMonster(rules, targetDefinition, "Duplicate", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Caster", evaluator);
+            Combatant first = Combatant.FromDefinition(rules, targetDefinition, "Duplicate", evaluator);
+            Combatant second = Combatant.FromDefinition(rules, targetDefinition, "Duplicate", evaluator);
+            Combatant third = Combatant.FromDefinition(rules, targetDefinition, "Duplicate", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [new CombatSide("Attackers", [attacker]), new CombatSide("Targets", [first, second, third])], dice);
             Assert.True(runner.SetController(attacker.Id, CombatControlMode.Manual));
@@ -160,8 +159,8 @@ public sealed class LiveCombatTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Mover", evaluator);
-            Combatant target = Combatant.FromMonster(rules, targetDefinition, "Target", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Mover", evaluator);
+            Combatant target = Combatant.FromDefinition(rules, targetDefinition, "Target", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [new CombatSide("Movers", [attacker]), new CombatSide("Targets", [target])], dice,
                 setup: new CombatSetup([new Cell(0, 0), new Cell(4, 0)], SurprisedSide: -1));
@@ -195,9 +194,9 @@ public sealed class LiveCombatTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant first = Combatant.FromMonster(rules, targetDefinition, "First", evaluator);
-            Combatant second = Combatant.FromMonster(rules, targetDefinition, "Second", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant first = Combatant.FromDefinition(rules, targetDefinition, "First", evaluator);
+            Combatant second = Combatant.FromDefinition(rules, targetDefinition, "Second", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
                 [new CombatSide("Attackers", [attacker]), new CombatSide("Targets", [first, second])], dice);
             Assert.True(runner.SetController(attacker.Id, CombatControlMode.Manual));
@@ -242,9 +241,9 @@ public sealed class LiveCombatTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant low = Combatant.FromMonster(rules, targetDefinition, "Low", evaluator);
-            Combatant high = Combatant.FromMonster(rules, targetDefinition, "High", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant low = Combatant.FromDefinition(rules, targetDefinition, "Low", evaluator);
+            Combatant high = Combatant.FromDefinition(rules, targetDefinition, "High", evaluator);
             high.Creature.Values["str"] = 18;
             CombatRunner runner = CombatRunner.Create(rules, combat,
                 [new CombatSide("Attackers", [attacker]), new CombatSide("Targets", [low, high])], dice);
@@ -275,8 +274,8 @@ public sealed class LiveCombatTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Caster", evaluator);
-            Combatant target = Combatant.FromMonster(rules, targetDefinition, "Target", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Caster", evaluator);
+            Combatant target = Combatant.FromDefinition(rules, targetDefinition, "Target", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
                 [new CombatSide("Attackers", [attacker]), new CombatSide("Targets", [target])], dice);
             Assert.True(runner.SetController(attacker.Id, CombatControlMode.Manual));
@@ -307,10 +306,10 @@ public sealed class LiveCombatTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant first = Combatant.FromMonster(rules, targetDefinition, "First", evaluator);
-            Combatant second = Combatant.FromMonster(rules, targetDefinition, "Second", evaluator);
-            Combatant third = Combatant.FromMonster(rules, targetDefinition, "Third", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant first = Combatant.FromDefinition(rules, targetDefinition, "First", evaluator);
+            Combatant second = Combatant.FromDefinition(rules, targetDefinition, "Second", evaluator);
+            Combatant third = Combatant.FromDefinition(rules, targetDefinition, "Third", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
                 [new CombatSide("Attackers", [attacker]), new CombatSide("Targets", [first, second, third])], dice);
             Assert.True(runner.SetController(attacker.Id, CombatControlMode.Manual));
@@ -352,9 +351,9 @@ public sealed class LiveCombatTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant low = Combatant.FromMonster(rules, targetDefinition, "Low", evaluator);
-            Combatant high = Combatant.FromMonster(rules, targetDefinition, "High", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant low = Combatant.FromDefinition(rules, targetDefinition, "Low", evaluator);
+            Combatant high = Combatant.FromDefinition(rules, targetDefinition, "High", evaluator);
             high.Creature.Values["str"] = 18;
             CombatRunner runner = CombatRunner.Create(rules, combat,
                 [new CombatSide("Attackers", [attacker]), new CombatSide("Targets", [low, high])], dice);
@@ -387,8 +386,8 @@ public sealed class LiveCombatTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Caster", evaluator);
-            Combatant target = Combatant.FromMonster(rules, targetDefinition, "Target", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Caster", evaluator);
+            Combatant target = Combatant.FromDefinition(rules, targetDefinition, "Target", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
                 [new CombatSide("Attackers", [attacker]), new CombatSide("Targets", [target])], dice);
             Assert.True(runner.SetController(attacker.Id, CombatControlMode.Manual));
@@ -418,13 +417,13 @@ public sealed class LiveCombatTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Caster", evaluator);
-            attacker.Uses.RemoveAll(use => use.Action.Id == "strike");
-            Combatant first = Combatant.FromMonster(rules, targetDefinition, "First", evaluator);
-            Combatant second = Combatant.FromMonster(rules, targetDefinition, "Second", evaluator);
-            Combatant third = Combatant.FromMonster(rules, targetDefinition, "Third", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Caster", evaluator);
+            Combatant first = Combatant.FromDefinition(rules, targetDefinition, "First", evaluator);
+            Combatant second = Combatant.FromDefinition(rules, targetDefinition, "Second", evaluator);
+            Combatant third = Combatant.FromDefinition(rules, targetDefinition, "Third", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
                 [new CombatSide("Attackers", [attacker]), new CombatSide("Targets", [first, second, third])], dice);
+            attacker.Uses.RemoveAll(use => use.Action.Id == "strike");
 
             CombatObservation result = runner.Start(1);
             ActionFact spray = Assert.Single(result.Facts.OfType<ActionFact>(), fact => fact.Action == "Spray");
@@ -444,8 +443,8 @@ public sealed class LiveCombatTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
                 [new CombatSide("Attackers", [attacker]), new CombatSide("Guards", [guard])], dice);
             Assert.True(runner.SetController(attacker.Id, CombatControlMode.Manual));
@@ -461,11 +460,10 @@ public sealed class LiveCombatTests
             CombatContinuationState saved = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
             Assert.Contains("/use/1/", saved.PendingInterrupt!.Action!.Use.UseId, StringComparison.Ordinal);
 
-            Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner restored = CombatRunner.Restore(rules, combat,
             [
-                new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
             ], dice, saved);
 
             CombatCommand decline = new CombatCommand.Decide(reaction.Id);
@@ -490,9 +488,9 @@ public sealed class LiveCombatTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant first = Combatant.FromMonster(rules, targetDefinition, "First", evaluator);
-            Combatant second = Combatant.FromMonster(rules, targetDefinition, "Second", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant first = Combatant.FromDefinition(rules, targetDefinition, "First", evaluator);
+            Combatant second = Combatant.FromDefinition(rules, targetDefinition, "Second", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
                 [new CombatSide("Attackers", [attacker]), new CombatSide("Targets", [first, second])], dice);
             Assert.True(runner.SetController(attacker.Id, CombatControlMode.Manual));
@@ -526,8 +524,8 @@ public sealed class LiveCombatTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Mover", evaluator);
-            Combatant target = Combatant.FromMonster(rules, targetDefinition, "Target", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Mover", evaluator);
+            Combatant target = Combatant.FromDefinition(rules, targetDefinition, "Target", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
                 [new CombatSide("Movers", [attacker]), new CombatSide("Targets", [target])], dice,
                 setup: new CombatSetup([new Cell(15, 15), new Cell(18, 15)], SurprisedSide: -1));

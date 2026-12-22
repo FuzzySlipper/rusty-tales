@@ -412,10 +412,8 @@ public sealed record CombatLightingState(
 
 /// <summary>Serializable snapshot of an active mid-combat transformation on one combatant.</summary>
 public sealed record CombatTransformState(
-    string TransformedMonsterId,
+    string FormId,
     string DisplayName,
-    string? OriginalMonsterId,
-    Dictionary<string, decimal> OriginalValues,
     Dictionary<string, decimal> FormValues,
     Dictionary<string, decimal?> OriginalTrackMaximums,
     string TracksMode,
@@ -529,44 +527,6 @@ public sealed record CombatCommandResult(
     public static CombatCommandResult AcceptedResult(CombatObservation observation) => new(true, null, observation);
 }
 
-/// <summary>A condition a combatant holds: when it ends, its values, when it next emits, and the holder's turns left of one given in rounds.</summary>
-public sealed record CombatConditionState(
-    string ConditionId,
-    Conditions.ConditionExpiry Expiry,
-    IReadOnlyDictionary<string, decimal> Values,
-    long? NextEmitGameMs,
-    decimal? TurnsLeft);
-
-/// <summary>An item a creature without a character took in the fight, with its state where that differs from a new one's.</summary>
-public sealed record CombatItemState(
-    string ItemId,
-    IReadOnlyDictionary<string, System.Text.Json.JsonElement> State);
-
-/// <summary>
-/// The creature behind a fighter that lives only in this fight: a spawned or summoned monster. A character
-/// keeps all of this itself, so the fight saves none of it.
-/// </summary>
-public sealed class CombatCreatureState
-{
-    public Dictionary<string, TrackValue> Tracks { get; set; } = [];
-
-    public Dictionary<string, ResourcePoolValue> Pools { get; set; } = [];
-
-    public Dictionary<string, decimal> Values { get; set; } = [];
-
-    public Dictionary<string, decimal> AdvancementBonuses { get; set; } = [];
-
-    public int? Level { get; set; }
-
-    public int Age { get; set; }
-
-    public List<CombatConditionState> Conditions { get; set; } = [];
-
-    public Dictionary<string, int> CastsLeft { get; set; } = [];
-
-    public List<CombatItemState> Taken { get; set; } = [];
-}
-
 /// <summary>
 /// Serializable state for resuming a combat at a decision or an operation
 /// boundary. It contains IDs and primitive values only; no delegates, closures,
@@ -575,7 +535,7 @@ public sealed class CombatCreatureState
 public sealed class CombatContinuationState
 {
     /// <summary>The only format this version reads. A fight saved in another is refused.</summary>
-    public const int CurrentFormat = 4;
+    public const int CurrentFormat = 5;
 
     public int Format { get; set; } = CurrentFormat;
 
@@ -707,9 +667,6 @@ public sealed class CombatContinuationState
     /// <summary>The operation lists that were running, outermost first.</summary>
     public List<CombatOperationState> OperationStack { get; set; } = [];
 
-    /// <summary>Next deterministic sequence number for mid-combat summoned monster IDs.</summary>
-    public int SummonSequence { get; set; }
-
     /// <summary>Indices of once-only encounter floor triggers already fired in this fight.</summary>
     public List<int> FiredTriggers { get; set; } = [];
 
@@ -788,7 +745,7 @@ public sealed class CombatContinuationState
 }
 
 /// <summary>
-/// Explicit mutable state for one combatant. Definition references are
+/// What a fight keeps of one combatant besides its character. Definition references are
 /// qualified IDs, so a save loader can resolve them against the already checked
 /// module set without replaying prior actions.
 /// </summary>
@@ -797,8 +754,6 @@ public sealed class CombatantState
     public string Id { get; set; } = "";
 
     public string? Name { get; set; }
-
-    public string? MonsterId { get; set; }
 
     public int Side { get; set; }
 
@@ -841,11 +796,8 @@ public sealed class CombatantState
 
     public List<string> AppliedThisTurn { get; set; } = [];
 
-    /// <summary>For a character, by condition: its turns left of each one given in rounds. The condition itself is the character's.</summary>
+    /// <summary>By condition, its turns left of each one given in rounds. The condition itself is the character's.</summary>
     public Dictionary<string, decimal> TurnsLeft { get; set; } = [];
-
-    /// <summary>The creature itself, for a fighter that is no character.</summary>
-    public CombatCreatureState? Creature { get; set; }
 
     public CombatControlMode Controller { get; set; }
 }

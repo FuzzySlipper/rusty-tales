@@ -2,7 +2,7 @@
 round 1:  (rule , rank )
   rule 0: guarded
   rule 1: guarded [combat.guard answered false]
-round 2: side-2-member-1/use/1/tactical-bestiaire:withdraw (rule 0, rank 20)
+round 2: tactical-bestiaire.glasswing.13/use/1/tactical-bestiaire:withdraw (rule 0, rank 20)
   rule 0: selected
   rule 1: guarded [combat.guard answered false]
 round 2:  (rule 0, rank )
@@ -18,10 +18,10 @@ text: The sentries' shared missile action exposed two policies: one kept its dis
 round 1:  (rule , rank )
   rule 0: guarded
   rule 1: guarded [combat.guard answered false]
-round 2: side-2-member-1/use/0/three-action:creature_ranged (rule 1, rank 50)
+round 2: tactical-bestiaire.glasswing.13/use/0/three-action:creature_ranged (rule 1, rank 50)
   rule 0: eligible
   rule 1: selected [combat.rank answered 50]
-round 2: side-2-member-1/use/0/three-action:creature_ranged (rule 1, rank 50)
+round 2: tactical-bestiaire.glasswing.13/use/0/three-action:creature_ranged (rule 1, rank 50)
   rule 0: eligible
   rule 1: selected [combat.rank answered 50]
 moved: The party moves to [1, 1], facing east.

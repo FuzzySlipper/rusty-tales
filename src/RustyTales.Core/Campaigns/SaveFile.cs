@@ -48,12 +48,17 @@ public static class SaveFile
     {
         PendingCombatState? own = state.PendingCombat;
         List<(Character Live, Character Now)> since = [];
+        List<Character> gone = [];
         foreach (Character ended in finished.Ended)
         {
             if (state.Characters.AllCharacters.Find(ended.Id) is Character live)
             {
                 since.Add((live, live.Copy()));
                 ended.CopyInto(live);
+            }
+            else if (state.Characters.AllCharacters.AddLoaded(ended))
+            {
+                gone.Add(ended);
             }
         }
 
@@ -68,6 +73,11 @@ public static class SaveFile
             foreach ((Character live, Character now) in since)
             {
                 now.CopyInto(live);
+            }
+
+            foreach (Character ended in gone)
+            {
+                state.Characters.AllCharacters.Remove(ended);
             }
         }
     }
@@ -288,11 +298,11 @@ public static class SaveFile
                 Error("$.sections.combat.state.pending", "A save can wait at only one interactive event or combat.");
             }
 
-            foreach (PendingCombatantSource participant in pendingCombat.Participants.Where(participant => participant.CharacterId is not null))
+            foreach (PendingCombatantSource participant in pendingCombat.Participants)
             {
-                if (state.Characters.AllCharacters.Find(participant.CharacterId!) is null)
+                if (state.Characters.AllCharacters.Find(participant.Id) is null)
                 {
-                    Error("$.sections.combat.state.pending.participants", $"Combatant '{participant.Id}' names character '{participant.CharacterId}', who is not in the save.");
+                    Error("$.sections.combat.state.pending.participants", $"Combatant '{participant.Id}' is not a character in the save.");
                 }
             }
         }

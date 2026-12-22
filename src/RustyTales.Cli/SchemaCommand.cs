@@ -2082,31 +2082,31 @@ internal static class SchemaCommand
 
     private const string LiveCombatExample = """
         {
-          "command": "combat action side-1-member-1 classic:melee_attack --target side-2-member-1",
+          "command": "combat action ada.2 classic:melee_attack --target tale.goblin.4",
           "combat": {
             "accepted": true,
             "phase": "AwaitingAction",
             "round": 1,
-            "activeActorId": "side-1-member-1",
+            "activeActorId": "ada.2",
             "pendingDecision": {
-              "id": "decision:side-1-member-1:1:0",
+              "id": "decision:ada.2:1:0",
               "kind": "Action",
-              "actorId": "side-1-member-1",
+              "actorId": "ada.2",
               "actions": [
                 {
-                  "id": "side-1-member-1/use/0/classic:melee_attack",
+                  "id": "ada.2/use/0/classic:melee_attack",
                   "actionId": "classic:melee_attack",
                   "name": "Melee attack",
                   "cost": { "action": 1 },
                   "targets": [
-                    { "id": "side-2-member-1", "name": "Target", "side": 1, "defeated": false, "escaped": false, "position": { "x": 2, "y": 1 } }
+                    { "id": "tale.goblin.4", "name": "Target", "side": 1, "defeated": false, "escaped": false, "position": { "x": 2, "y": 1 } }
                   ],
                   "moves": []
                 }
               ]
             },
             "combatants": [
-              { "id": "side-1-member-1", "side": 0, "controller": "Manual", "position": { "x": 1, "y": 1 } }
+              { "id": "ada.2", "side": 0, "controller": "Manual", "position": { "x": 1, "y": 1 } }
             ]
           }
         }

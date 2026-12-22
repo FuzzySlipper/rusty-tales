@@ -165,7 +165,7 @@ internal sealed class ScriptCharacters : ICharacterDirectory
     public IReadOnlyList<CharacterField> Fields { get; } =
     [
         Field(new("name", ExprType.Text, "Its name now. Names can change or repeat, so keep the ID instead."), (_, character) => ScriptArg.Of(character.Name)),
-        Field(new("definition", ExprType.Text, "Qualified ID of the definition it was made from, or null for one a player made.", Nullable: true), (_, character) => TextOrNull(character.Npc?.QualifiedId)),
+        Field(new("definition", ExprType.Text, "Qualified ID of the definition it was made from, or null for one a player made.", Nullable: true), (_, character) => TextOrNull(character.Template?.QualifiedId)),
         Field(new("tags", ExprType.Text, "Its tags.", List: true), (_, character) => ScriptArg.List(character.Tags.Order(StringComparer.Ordinal))),
         Field(new("traits", ExprType.Text, "Its traits, such as traits[\"gender\"].", Map: true), (_, character) => Map(character.Traits, value => ScriptArg.Of(value))),
         Field(new("party", ExprType.Text, "ID of the party it is in, or null.", Nullable: true), (campaign, character) =>

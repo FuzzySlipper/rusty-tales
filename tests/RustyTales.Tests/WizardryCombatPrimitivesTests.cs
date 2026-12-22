@@ -370,15 +370,12 @@ public sealed class WizardryCombatPrimitivesTests
         }
 
         ch.Equipment.AddCopies(creature.Equipment.Copies);
-        Combatant baseC = Combatant.FromCharacter(rules, ch);
-        return new Combatant(baseC.Name, baseC.Creature, baseC.Uses, id) { Side = 0 };
+        return TestFighters.Of(rules, ch, id, side: 0);
     }
 
     private static Combatant MakeMonster(RuleSet rules, Definition monster, string name, DiceRoller dice, string id)
     {
-        Combatant c = Combatant.FromMonster(rules, monster, name, new Evaluator(rules, dice));
-        c.Side = 1;
-        return new Combatant(c.Name, c.Creature, c.Uses, id) { Side = 1 };
+        return TestFighters.Of(rules, monster, name, dice, id, side: 1);
     }
 
     private static string WriteHitLocationRuleset(TempModules scratch)

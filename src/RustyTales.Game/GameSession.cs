@@ -889,7 +889,7 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         party[index].CombatControlPreference = mode;
-        if (Runner.State.PendingCombat?.Participants.FirstOrDefault(participant => participant.CharacterId == party[index].Id) is PendingCombatantSource fighter)
+        if (Runner.State.PendingCombat?.Participants.FirstOrDefault(participant => participant.Id == party[index].Id) is PendingCombatantSource fighter)
         {
             liveActorId = fighter.Id;
             SetCombatController(engine, fighter.Id, mode);

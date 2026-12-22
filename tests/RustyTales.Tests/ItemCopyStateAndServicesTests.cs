@@ -1013,8 +1013,8 @@ public sealed class ItemCopyStateAndServicesTests
             new CombatCommand.UseAction(aliceId, salveChoice.Id, [bobId], null),
             DeterministicRandom.Shared);
         Assert.True(salveRes.Accepted, salveRes.Reason ?? "salve failed");
-        // R12106-1: in a fight the hook names a party member by the ID it has outside one.
-        Assert.NotEqual(bob.Id, bobId);
+        // R12106-1: in a fight the hook names a party member by the ID it has outside one, which is its only one.
+        Assert.Equal(bob.Id, bobId);
         Assert.StartsWith($"combat target {bob.Id} place combat:", state.Variables["last_use"].Text, StringComparison.Ordinal);
         Assert.Equal(30m, salveRes.Observation.Combatants.Single(c => c.Id == bobId).Tracks["hp"]);
 

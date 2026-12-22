@@ -307,7 +307,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
         }
 
         Definition monsterDef = (Definition)mp.Monster;
-        Creature creature = Combatant.FromMonsterState(campaign.Rules, monsterDef, fighter.Name, fighter.State).Creature;
+        Creature creature = Creature.OfMonster(campaign.Rules, monsterDef, fighter.Name, fighter.State);
 
         SpatialVec3 pos = world.WorldPosOf(body);
         double wx = world.IsContinuous ? pos.X : body.X;

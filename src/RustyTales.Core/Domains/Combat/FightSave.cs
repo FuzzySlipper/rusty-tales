@@ -82,6 +82,13 @@ internal sealed class FightSave(StateReadContext context)
         }
         writer.WritePropertyName("continuation");
         JsonSerializer.Serialize(writer, pending.Continuation, CoreJsonContext.Default.CombatContinuationState);
+        writer.WriteStartArray("created");
+        foreach (string created in pending.Created)
+        {
+            writer.WriteStringValue(created);
+        }
+
+        writer.WriteEndArray();
         writer.WriteStartArray("participants");
         foreach (PendingCombatantSource participant in pending.Participants)
         {
@@ -89,8 +96,6 @@ internal sealed class FightSave(StateReadContext context)
             writer.WriteString("id", participant.Id);
             writer.WriteNumber("side", participant.Side);
             writer.WriteString("name", participant.Name);
-            writer.WriteString("monster", participant.MonsterId);
-            writer.WriteString("character", participant.CharacterId);
             writer.WriteEndObject();
         }
 
@@ -254,6 +259,16 @@ internal sealed class FightSave(StateReadContext context)
             Error("$.pending.continuation.RandomScope", "A saved campaign combat needs its nonempty RandomScope.");
         }
 
+        if (!data.TryGetProperty("created", out JsonElement created) || created.ValueKind != JsonValueKind.Array
+            || created.EnumerateArray().Any(id => id.ValueKind != JsonValueKind.String))
+        {
+            Error("$.pending.created", "created must be an array of the character IDs made for this fight.");
+        }
+        else
+        {
+            pending.Created.AddRange(created.EnumerateArray().Select(id => id.GetString()!));
+        }
+
         if (!data.TryGetProperty("participants", out JsonElement participants) || participants.ValueKind != JsonValueKind.Array)
         {
             Error("$.pending.participants", "participants must be an array.");
@@ -299,23 +314,7 @@ internal sealed class FightSave(StateReadContext context)
                     Error($"{at}.id", "Participant IDs must be unique.");
                 }
 
-                string? monster = participant.TryGetProperty("monster", out JsonElement monsterValue) && monsterValue.ValueKind != JsonValueKind.Null
-                    ? ResolveText(monsterValue, $"{at}.monster")
-                    : null;
-                if (monster is not null && _rules.Find(DefinitionTypes.Monster, monster, out string? monsterProblem) is null)
-                {
-                    Error($"{at}.monster", monsterProblem!);
-                }
-
-                string? character = participant.TryGetProperty("character", out JsonElement characterValue) && characterValue.ValueKind != JsonValueKind.Null
-                    ? ResolveText(characterValue, $"{at}.character")
-                    : null;
-                if (character is null == monster is null)
-                {
-                    Error(at, "A combatant source must name either its character or its monster definition.");
-                }
-
-                pending.Participants.Add(new PendingCombatantSource(participantId, sideNumber, name.GetString()!, monster, character));
+                pending.Participants.Add(new PendingCombatantSource(participantId, sideNumber, name.GetString()!));
                 index++;
             }
         }
@@ -423,15 +422,6 @@ internal sealed class FightSave(StateReadContext context)
                     && !string.IsNullOrWhiteSpace(combatant.Id)
                     && sources.TryGetValue(combatant.Id, out PendingCombatantSource? source))
                 {
-                    if (source.CharacterId is null == combatant.Creature is null)
-                    {
-                        Error(
-                            $"$.pending.continuation.Combatants[{index}].Creature",
-                            source.CharacterId is null
-                                ? $"Combatant '{combatant.Id}' is no character, so its Creature must be saved with the fight."
-                                : $"Combatant '{combatant.Id}' is character '{source.CharacterId}', who keeps its own state, so the fight must save no Creature for it.");
-                    }
-
                     if (combatant.OriginalSide is int origSide)
                     {
                         if (origSide != source.Side)
@@ -834,12 +824,7 @@ internal sealed class FightSave(StateReadContext context)
 
             if (combatant.Transform is CombatTransformState transform)
             {
-                ResolveReference(transform.TransformedMonsterId, $"{combatantAt}.Transform.TransformedMonsterId", DefinitionTypes.Monster);
-                if (transform.OriginalMonsterId is string origMonsterId)
-                {
-                    ResolveReference(origMonsterId, $"{combatantAt}.Transform.OriginalMonsterId", DefinitionTypes.Monster);
-                }
-
+                ResolveReference(transform.FormId, $"{combatantAt}.Transform.FormId", DefinitionTypes.Monster);
                 if (transform.RemainingRounds is int tRounds && tRounds < 1)
                 {
                     Error($"{combatantAt}.Transform.RemainingRounds", "Transform RemainingRounds must be at least 1 when set.");
@@ -854,105 +839,6 @@ internal sealed class FightSave(StateReadContext context)
                 {
                     Error($"{combatantAt}.TurnsLeft.{conditionId}", "The turns left of a condition given in rounds must be above 0.");
                 }
-            }
-
-            if (combatant.Creature is CombatCreatureState creature)
-            {
-                ValidateCreature(creature, $"{combatantAt}.Creature");
-            }
-        }
-    }
-
-    private void ValidateCreature(CombatCreatureState creature, string at)
-    {
-        ValidateTrackMap(creature.Tracks, $"{at}.Tracks");
-        ValidateConditionList(creature.Conditions, $"{at}.Conditions");
-        if (creature.CastsLeft is null)
-        {
-            Error($"{at}.CastsLeft", "CastsLeft must be an object keyed by spell IDs.");
-        }
-        else
-        {
-            foreach (string spellId in creature.CastsLeft.Keys)
-            {
-                ResolveReference(spellId, $"{at}.CastsLeft.{spellId}", DefinitionTypes.Spell);
-            }
-        }
-
-        if (creature.Taken is null)
-        {
-            Error($"{at}.Taken", "Taken must be an array of items.");
-        }
-        else
-        {
-            for (int index = 0; index < creature.Taken.Count; index++)
-            {
-                ResolveReference(creature.Taken[index].ItemId, $"{at}.Taken[{index}].ItemId", DefinitionTypes.Item);
-            }
-        }
-    }
-
-    private void ValidateTrackMap<T>(IReadOnlyDictionary<string, T>? values, string at)
-    {
-        if (values is null)
-        {
-            Error(at, "Track values must be an object keyed by track IDs.");
-            return;
-        }
-
-        foreach (string trackId in values.Keys)
-        {
-            if (!_rules.TryTrack(trackId, out _, out _))
-            {
-                Error($"{at}.{trackId}", $"There is no track '{trackId}'.");
-            }
-        }
-    }
-
-    private void ValidateConditionList(IReadOnlyList<CombatConditionState>? conditions, string at)
-    {
-        if (conditions is null)
-        {
-            Error(at, "Conditions must be an array of condition state objects.");
-            return;
-        }
-
-        for (int index = 0; index < conditions.Count; index++)
-        {
-            CombatConditionState? condition = conditions[index];
-            string conditionAt = $"{at}[{index}]";
-            if (condition is null)
-            {
-                Error(conditionAt, "A condition continuation must be an object.");
-                continue;
-            }
-
-            ResolveReference(condition.ConditionId, $"{conditionAt}.ConditionId", DefinitionTypes.Condition);
-            if (condition.Values is null)
-            {
-                Error($"{conditionAt}.Values", "Condition values must be an object.");
-            }
-
-            bool endsSometime = condition.Expiry.Kind switch
-            {
-                ConditionExpiryKind.Permanent => true,
-                ConditionExpiryKind.Days => condition.Expiry.DecimalValue >= 0,
-                ConditionExpiryKind.Steps or ConditionExpiryKind.GameMs or ConditionExpiryKind.SystemicGameMs => condition.Expiry.LongValue >= 0,
-                _ => false,
-            };
-            if (!endsSometime)
-            {
-                Error($"{conditionAt}.Expiry", "A condition's expiry must be a known kind with a step, day or clock time of 0 or more.");
-            }
-
-            if (condition.TurnsLeft <= 0)
-            {
-                Error($"{conditionAt}.TurnsLeft", "The turns left of a condition given in rounds must be above 0.");
-            }
-
-            if (condition.NextEmitGameMs < 0)
-            {
-                Error($"{conditionAt}.NextEmitGameMs", "A condition's next emission must be a clock time of 0 or more.");
             }
         }
     }

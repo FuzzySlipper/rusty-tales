@@ -75,7 +75,10 @@ public sealed record PerceptionState(string Scope, string Mode);
 /// <summary>One ranked skill entry on a character: numeric level (&gt;= 1) and mastery tier rank (1 = Normal, 2 = Expert, 3 = Master, 4 = Grandmaster, ...).</summary>
 public sealed record RankedSkill(int Level, int Tier);
 
-/// <summary>A player character: its choices, scores and progress under a rule set.</summary>
+/// <summary>The class and level a character without levels acts at, as its definition or whoever placed it says. Either may be missing.</summary>
+public sealed record ActingLevel(Definition? Class, int? Level);
+
+/// <summary>Anyone in a campaign: their choices, scores, condition and belongings under a rule set.</summary>
 public sealed class Character
 {
     /// <summary>Optional domain-owned state attached to this character.</summary>
@@ -265,7 +268,11 @@ public sealed class Character
 
     public IReadOnlyList<Definition> Conditions => Durable.Conditions;
 
-    public Definition? Npc { get; set; }
+    /// <summary>The definition it was made from, or null for one a player made.</summary>
+    public Definition? Template { get; set; }
+
+    /// <summary>The class and level whose tables it uses, when it has taken no levels of its own.</summary>
+    public ActingLevel? ActsAs { get; set; }
 
     /// <summary>The current expedition perception result, when one was resolved.</summary>
     public PerceptionState? Perception { get; set; }
@@ -294,7 +301,8 @@ public sealed class Character
         into.Experience = Experience;
         into.Portrait = Portrait;
         into.Look = Look;
-        into.Npc = Npc;
+        into.Template = Template;
+        into.ActsAs = ActsAs;
         into.Perception = Perception;
         into.RetainedSpells = RetainedSpells;
         into.UsesFormerClasses = UsesFormerClasses;
@@ -373,8 +381,9 @@ public sealed class Character
     internal void WriteSheet(Creature creature)
     {
         creature.CharacterId = Id;
+        creature.Monster = Template?.Type == DefinitionTypes.Monster ? Template : null;
         creature.Race = Race;
-        creature.Level = Level;
+        creature.Level = Levels.Count == 0 && creature.Monster is not null ? ActsAs?.Level : Level;
         creature.Age = Age;
         creature.LevelsTaken.Clear();
         creature.ClassLevels.Clear();
@@ -395,7 +404,12 @@ public sealed class Character
             }
         }
 
-        creature.Class = creature.ClassLevels.Keys.FirstOrDefault() ?? Class;
+        if (Levels.Count == 0 && ActsAs is { Class: Definition actingClass, Level: int actingLevel })
+        {
+            creature.ClassLevels[actingClass] = actingLevel;
+        }
+
+        creature.Class = creature.ClassLevels.Keys.FirstOrDefault() ?? Class ?? ActsAs?.Class;
         creature.AdvancingClasses = reached.Keys.Count(characterClass => !LeftClasses.Contains(characterClass));
         creature.FormerLevel = LeftClasses.Select(characterClass => reached.GetValueOrDefault(characterClass)).DefaultIfEmpty(0).Max();
 

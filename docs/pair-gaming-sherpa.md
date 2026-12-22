@@ -381,7 +381,7 @@ $TALES live seat play sherpa save --json
 
 # 5. Combat turn for owned character (only act when activeActor belongs to ownedCharacters)
 $TALES live seat observe sherpa --section fight,ownedCharacters,pendingTurn --json
-# -> screen="combat", pendingTurn.seat="sherpa", fight.activeActor="side-1-member-2"
+# -> screen="combat", pendingTurn.seat="sherpa", fight.activeActor="brom.3"
 $TALES live seat play sherpa "attack Skeleton 1" --json
 # -> ok=true, result.accepted=true, result.combatLogDelta=[...]
 

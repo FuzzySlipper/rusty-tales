@@ -127,7 +127,7 @@ public sealed class TacticsCombatPipelineTests
         Assert.Equal(150, Hurt());
 
         CombatDecision last = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
-        Assert.True(runner.Fights.SubmitCombat(new CombatCommand.UseAction(last.ActorId, last.Actions[0].Id, ["side-2-member-1"]), DeterministicRandom.Shared).Accepted);
+        Assert.True(runner.Fights.SubmitCombat(new CombatCommand.UseAction(last.ActorId, last.Actions[0].Id, [TestFighters.At(runner, 2, 1)]), DeterministicRandom.Shared).Accepted);
         Assert.Null(runner.State.PendingCombat);
         runner.Execute("wait 4s", DeterministicRandom.Shared);
         Assert.True(Hurt() < 150, "The imp should go back to attacking the party.");

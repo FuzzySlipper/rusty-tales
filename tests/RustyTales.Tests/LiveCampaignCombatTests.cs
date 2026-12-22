@@ -353,7 +353,7 @@ public sealed class LiveCampaignCombatTests
     }
 
     [Theory]
-    [InlineData("character", "$.sections.combat.state.pending.participants", "not in the save")]
+    [InlineData("character", "$.sections.combat.state.pending.participants", "is not a character in the save")]
     [InlineData("menu-too", "$.sections.combat.state.pending", "only one interactive event")]
     public void MalformedCampaignSaveRejectsAFightThatDisagreesWithTheRestOfTheSave(string mutation, string expectedPath, string expectedMessage)
     {
@@ -377,10 +377,8 @@ public sealed class LiveCampaignCombatTests
             Assert.Empty(sound);
             if (mutation == "character")
             {
-                JsonObject partySource = save["sections"]!["combat"]!["state"]!["pending"]!["participants"]!.AsArray()
-                    .Select(node => node!.AsObject())
-                    .First(node => node["side"]!.GetValue<int>() == 0);
-                partySource["character"] = "nobody";
+                JsonObject combatState = save["sections"]!["combat"]!["state"]!.AsObject();
+                combatState["pending"] = JsonNode.Parse(combatState["pending"]!.ToJsonString().Replace($"\"{state.Party[0].Id}\"", "\"nobody\"", StringComparison.Ordinal));
             }
             else
             {

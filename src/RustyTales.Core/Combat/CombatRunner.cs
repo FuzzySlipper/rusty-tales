@@ -67,7 +67,6 @@ public sealed partial class CombatRunner
     private readonly List<string> _triggerEventIds = [];
     private Combatant? _turn;
     private bool _combatInitialized;
-    private int _summonSequence;
     private Definition? _activeSpell;
     private int _activeSpellPower = 1;
     private int _activeSpellMaxPower = 1;
@@ -108,7 +107,7 @@ public sealed partial class CombatRunner
             {
                 Combatant member = _sides[side].Members[index];
                 StartCombatTracks(member);
-                member.Join(_rules, _combat);
+                member.RefreshUsesAndReactions(_rules, _combat);
                 member.Side = side;
                 member.Creature.Position = cells?[index];
             }
@@ -229,7 +228,7 @@ public sealed partial class CombatRunner
         {
             foreach (Combatant member in side.Members)
             {
-                member.Join(_rules, _combat);
+                member.RefreshUsesAndReactions(_rules, _combat);
             }
         }
     }
@@ -988,7 +987,7 @@ public sealed partial class CombatRunner
                     hookCtx,
                     new Sdk.SpellCombatCastQuery(
                         actor.DisplayName,
-                        actor.Character?.Id ?? actor.Id,
+                        actor.Id,
                         castSpell.QualifiedId,
                         castPower,
                         castMaxPower,
@@ -1074,8 +1073,8 @@ public sealed partial class CombatRunner
             new Sdk.ItemUseQuery(
                 "combat",
                 actor.DisplayName,
-                actor.Character?.Id ?? actor.Id,
-                target?.Character?.Id ?? target?.Id ?? string.Empty,
+                actor.Id,
+                target?.Id ?? string.Empty,
                 usedItem.QualifiedId,
                 (held?.Key ?? use.ItemKey) is string rawItemKey ? $"combat:{actor.Id}:{rawItemKey}" : string.Empty,
                 itemStateCopy?.Charges ?? -1,
@@ -1125,12 +1124,8 @@ public sealed partial class CombatRunner
             return false;
         }
 
-        if (actor.Character is Character character)
-        {
-            return RustyTales.Core.Domains.SpellAccess.EffectiveCombatSpells(_rules, character, actor.Items).Contains(devSpell);
-        }
-
-        return actor.Uses.Any(existing => existing.Spell == devSpell);
+        return RustyTales.Core.Domains.SpellAccess.EffectiveCombatSpells(_rules, actor.Character, actor.Items).Contains(devSpell)
+            || actor.Uses.Any(existing => existing.Spell == devSpell);
     }
 
     private RustyTales.Core.Domains.SpellPowerBounds ResolveUsePowerBounds(Combatant actor, UseOption use, DiceRoller? dice)
@@ -1227,7 +1222,7 @@ public sealed partial class CombatRunner
         }
     }
 
-    /// <summary>Finds a live combatant by its ID in this fight or by its character ID.</summary>
+    /// <summary>Finds a live combatant by its ID.</summary>
     internal Combatant? CombatantById(string token)
     {
         if (string.IsNullOrWhiteSpace(token))
@@ -1235,9 +1230,7 @@ public sealed partial class CombatRunner
             return null;
         }
 
-        return Everyone.FirstOrDefault(member =>
-            string.Equals(member.Id, token, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(member.Character?.Id, token, StringComparison.OrdinalIgnoreCase));
+        return Everyone.FirstOrDefault(member => string.Equals(member.Id, token, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Applies inline script operations directly against a live combatant copy during combat hooks.</summary>
@@ -1311,13 +1304,8 @@ public sealed partial class CombatRunner
 
     private void RecordSkillPractice(Combatant by, string skill, bool succeeded)
     {
-        if (by.Character is not Character character)
-        {
-            return;
-        }
-
         int before = _dice.Rolls.Count;
-        SkillImprovement? result = CharacterRules.PracticeSkill(_rules, character, skill, succeeded, _dice, []);
+        SkillImprovement? result = CharacterRules.PracticeSkill(_rules, by.Character, skill, succeeded, _dice, []);
         if (result is { Improved: true, Amount: > 0 })
         {
             by.RefreshSheet();
@@ -1689,16 +1677,8 @@ public sealed partial class CombatRunner
                 if (stolen is not null)
                 {
                     RemoveItem(who, stolen);
-                    if (actor.Character is Character thief)
-                    {
-                        World.Stow(stolen.Copy, thief);
-                        ItemsChanged(actor, shared: true);
-                    }
-                    else
-                    {
-                        actor.Taken.Add(stolen.Copy);
-                    }
-
+                    World.Stow(stolen.Copy, actor.Character);
+                    ItemsChanged(actor, shared: true);
                     Record(new ItemTransferredFact(actor.DisplayName, who.DisplayName, stolen.DisplayName), before, actor, [who]);
                 }
 
@@ -1797,8 +1777,9 @@ public sealed partial class CombatRunner
             }
 
             string uniqueName = NextSummonName(monster.Name, usedNames);
-            Combatant newbie = Combatant.FromMonster(_rules, monster, uniqueName, _evaluator);
-            newbie.Id = $"s{actor.Side}:sum:{++_summonSequence}";
+            Character arrival = CharacterMaker.Make(_rules, monster, uniqueName, _evaluator);
+            World.Admit(arrival);
+            Combatant newbie = Combatant.FromCharacter(_rules, arrival);
             newbie.Side = actor.Side;
             newbie.Group = targetGroup;
             newbie.ExplicitRow = explicitRow;
@@ -1820,7 +1801,7 @@ public sealed partial class CombatRunner
             }
 
             StartCombatTracks(newbie);
-            newbie.Join(_rules, _combat);
+            newbie.RefreshUsesAndReactions(_rules, _combat);
             if (_field is not null)
             {
                 newbie.Creature.Position = placed;

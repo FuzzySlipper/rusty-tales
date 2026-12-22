@@ -69,7 +69,7 @@ public static class CharacterImport
     /// <summary>Fields that belong to the campaign a character leaves, and what the log says when one is cleared.</summary>
     private static readonly (string Name, string Log)[] CampaignFields =
     [
-        ("npc", "Cleared the link to the previous campaign's NPC."),
+        ("definition", "Cleared the link to the definition it was made from in the previous campaign."),
         ("perception", "Cleared previous campaign's perception state."),
         ("forfeits_experience", "Cleared the previous adventure's forfeited experience."),
         ("prepared", "Refreshed prepared spells to the full memorised list."),

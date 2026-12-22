@@ -13,7 +13,7 @@ public static class NpcFile
         JsonObject data = JsonNode.Parse(CharacterFile.ToJson(character))!.AsObject();
         data.Remove("format");
         data.Remove("modules");
-        data.Remove("npc");
+        data.Remove("definition");
         JsonObject npc = new() { ["type"] = "npc", ["id"] = id, ["character"] = data };
         return npc.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n";
     }
@@ -34,7 +34,7 @@ public static class NpcFile
             problems.AddRange(characterProblems.Select(problem => problem with { Module = diagModule }));
             if (character is not null)
             {
-                character.Npc = npc;
+                character.Template = npc;
                 if (npc.Json.TryGetProperty("tags", out JsonElement npcTags) && npcTags.ValueKind == JsonValueKind.Array)
                 {
                     foreach (JsonElement tagEl in npcTags.EnumerateArray())

@@ -32,8 +32,8 @@ public sealed class LiveCombatInterruptTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -84,8 +84,8 @@ public sealed class LiveCombatInterruptTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -113,11 +113,10 @@ public sealed class LiveCombatInterruptTests
             CombatDecisionOption option = Assert.Single(postRoll.Options!);
             CombatCommand.Decide answer = new(postRoll.Id, option.Id);
             CombatContinuationState saved = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
-            Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner resumed = CombatRunner.Restore(rules, combat,
             [
-                new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
             ], dice, saved);
             Assert.Equal(postRoll.Check, resumed.Observe().PendingDecision!.Check);
             CombatCommandResult accepted = resumed.Submit(answer);
@@ -151,8 +150,8 @@ public sealed class LiveCombatInterruptTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -168,11 +167,10 @@ public sealed class LiveCombatInterruptTests
             int drawsAtOffer = dice.Rolls.Count;
             CombatContinuationState saved = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
 
-            Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner restored = CombatRunner.Restore(rules, combat,
             [
-                new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
             ], dice, saved);
             CombatDecision restoredDecision = AssertDecision(restored.Observe(), CombatDecisionKind.PostRoll);
             Assert.Equal(drawsAtOffer, dice.Rolls.Count);
@@ -201,8 +199,8 @@ public sealed class LiveCombatInterruptTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -214,11 +212,10 @@ public sealed class LiveCombatInterruptTests
             CombatDecision decision = AssertDecision(waiting, CombatDecisionKind.Interrupt);
             int drawsAtOffer = dice.Rolls.Count;
             CombatContinuationState saved = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
-            Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner restored = CombatRunner.Restore(rules, combat,
             [
-                new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
             ], dice, saved);
 
             CombatCommandResult accepted = restored.Submit(new CombatCommand.Decide(decision.Id, Assert.Single(decision.Options!).Id));
@@ -245,9 +242,9 @@ public sealed class LiveCombatInterruptTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant first = Combatant.FromMonster(rules, guardDefinition, "First guard", evaluator);
-            Combatant second = Combatant.FromMonster(rules, guardDefinition, "Second guard", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant first = Combatant.FromDefinition(rules, guardDefinition, "First guard", evaluator);
+            Combatant second = Combatant.FromDefinition(rules, guardDefinition, "Second guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -266,11 +263,10 @@ public sealed class LiveCombatInterruptTests
             Assert.Equal(2, striking.TargetIds.Count);
             Assert.Equal(1, striking.Started);
 
-            Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner restored = CombatRunner.Restore(rules, combat,
             [
-                new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "First guard", restoredEvaluator), Combatant.FromMonster(rules, guardDefinition, "Second guard", restoredEvaluator)]),
+                new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                new CombatSide("Guards", [Combatant.FromCharacter(rules, first.Character.Copy()), Combatant.FromCharacter(rules, second.Character.Copy())]),
             ], dice, saved);
 
             CombatCommandResult afterFirst = restored.Submit(new CombatCommand.Decide(firstInterrupt.Id));
@@ -308,9 +304,9 @@ public sealed class LiveCombatInterruptTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant first = Combatant.FromMonster(rules, guardDefinition, "First guard", evaluator);
-            Combatant second = Combatant.FromMonster(rules, guardDefinition, "Second guard", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant first = Combatant.FromDefinition(rules, guardDefinition, "First guard", evaluator);
+            Combatant second = Combatant.FromDefinition(rules, guardDefinition, "Second guard", evaluator);
             if (defeatFirst)
             {
                 first.Creature.Track("hit_points").Current = 1;
@@ -372,8 +368,8 @@ public sealed class LiveCombatInterruptTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -387,11 +383,10 @@ public sealed class LiveCombatInterruptTests
             CombatContinuationState saved = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
             Assert.NotEmpty(saved.CommittedTargetRolls);
 
-            Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner restored = CombatRunner.Restore(rules, combat,
             [
-                new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
             ], dice, saved);
             CombatCommandResult finished = restored.Submit(new CombatCommand.UseAction(attacker.Id, targetDecision.ActionId!, [guard.Id]));
             Assert.True(finished.Accepted, finished.Reason);
@@ -433,8 +428,8 @@ public sealed class LiveCombatInterruptTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -453,11 +448,10 @@ public sealed class LiveCombatInterruptTests
             CombatContinuationState saved = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
             Assert.Single(saved.ParentInterrupts);
 
-            Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner restored = CombatRunner.Restore(rules, combat,
             [
-                new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
             ], dice, saved);
             CombatCommandResult finished = restored.Submit(new CombatCommand.Decide(nested.Id));
             Assert.True(finished.Accepted, finished.Reason);
@@ -503,8 +497,8 @@ public sealed class LiveCombatInterruptTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -524,11 +518,10 @@ public sealed class LiveCombatInterruptTests
             CombatContinuationState saved = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
             Assert.Contains(saved.ParentInterrupts, frame => frame.Interrupt.Trigger == "targeted");
 
-            Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner restored = CombatRunner.Restore(rules, combat,
             [
-                new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
             ], dice, saved);
             CombatCommandResult finished = restored.Submit(new CombatCommand.Decide(nested.Id));
             Assert.True(finished.Accepted, finished.Reason);
@@ -581,13 +574,13 @@ public sealed class LiveCombatInterruptTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant first = Combatant.FromMonster(
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant first = Combatant.FromDefinition(
                 rules,
                 defeatFirst ? quietGuardDefinition : guardDefinition,
                 "First guard",
                 evaluator);
-            Combatant second = Combatant.FromMonster(
+            Combatant second = Combatant.FromDefinition(
                 rules,
                 defeatFirst ? guardDefinition : quietGuardDefinition,
                 "Second guard",
@@ -618,18 +611,9 @@ public sealed class LiveCombatInterruptTests
             CombatContinuationState saved = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
             Assert.Contains(saved.ParentInterrupts, frame => frame.Interrupt.Trigger == trigger);
 
-            Evaluator restoredEvaluator = new(rules, dice);
-            Combatant restoredAttacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator);
-            Combatant restoredFirst = Combatant.FromMonster(
-                rules,
-                defeatFirst ? quietGuardDefinition : guardDefinition,
-                "First guard",
-                restoredEvaluator);
-            Combatant restoredSecond = Combatant.FromMonster(
-                rules,
-                defeatFirst ? guardDefinition : quietGuardDefinition,
-                "Second guard",
-                restoredEvaluator);
+            Combatant restoredAttacker = Combatant.FromCharacter(rules, attacker.Character.Copy());
+            Combatant restoredFirst = Combatant.FromCharacter(rules, first.Character.Copy());
+            Combatant restoredSecond = Combatant.FromCharacter(rules, second.Character.Copy());
             CombatRunner restored = CombatRunner.Restore(rules, combat,
             [
                 new CombatSide("Attackers", [restoredAttacker]),
@@ -656,8 +640,8 @@ public sealed class LiveCombatInterruptTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
-            Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -675,11 +659,10 @@ public sealed class LiveCombatInterruptTests
             Assert.NotNull(roundTrip.PendingInterrupt.Action);
 
             int rollsBeforeRestore = dice.Rolls.Count;
-            Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner restored = CombatRunner.Restore(rules, combat,
             [
-                new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
             ], dice, roundTrip);
             Assert.Equal(rollsBeforeRestore, dice.Rolls.Count);
             Assert.Equal(decision.Id, restored.Observe().PendingDecision!.Id);
@@ -710,8 +693,8 @@ public sealed class LiveCombatInterruptTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant first = Combatant.FromMonster(rules, attackerDefinition, "First", evaluator);
-            Combatant second = Combatant.FromMonster(rules, guardDefinition, "Second", evaluator);
+            Combatant first = Combatant.FromDefinition(rules, attackerDefinition, "First", evaluator);
+            Combatant second = Combatant.FromDefinition(rules, guardDefinition, "Second", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Party", [first]),
@@ -729,11 +712,10 @@ public sealed class LiveCombatInterruptTests
             Assert.Equal(rollsBeforeChoice, dice.Rolls.Count);
 
             CombatContinuationState saved = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
-            Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner resumed = CombatRunner.Restore(rules, combat,
             [
-                new CombatSide("Party", [Combatant.FromMonster(rules, attackerDefinition, "First", restoredEvaluator)]),
-                new CombatSide("Foes", [Combatant.FromMonster(rules, guardDefinition, "Second", restoredEvaluator)]),
+                new CombatSide("Party", [Combatant.FromCharacter(rules, first.Character.Copy())]),
+                new CombatSide("Foes", [Combatant.FromCharacter(rules, second.Character.Copy())]),
             ], dice, saved);
             CombatDecision restored = AssertDecision(resumed.Observe(), CombatDecisionKind.Initiative);
             Assert.Equal(initiative.Id, restored.Id);
@@ -763,8 +745,8 @@ public sealed class LiveCombatInterruptTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant mover = Combatant.FromMonster(rules, moverDefinition, "Mover", evaluator);
-            Combatant watcher = Combatant.FromMonster(rules, watcherDefinition, "Watcher", evaluator);
+            Combatant mover = Combatant.FromDefinition(rules, moverDefinition, "Mover", evaluator);
+            Combatant watcher = Combatant.FromDefinition(rules, watcherDefinition, "Watcher", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Movers", [mover]),
@@ -782,11 +764,10 @@ public sealed class LiveCombatInterruptTests
             CombatContinuationState saved = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
             Assert.NotNull(saved.PendingInterrupt!.Movement);
 
-            Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner restored = CombatRunner.Restore(rules, combat,
             [
-                new CombatSide("Movers", [Combatant.FromMonster(rules, moverDefinition, "Mover", restoredEvaluator)]),
-                new CombatSide("Watchers", [Combatant.FromMonster(rules, watcherDefinition, "Watcher", restoredEvaluator)]),
+                new CombatSide("Movers", [Combatant.FromCharacter(rules, mover.Character.Copy())]),
+                new CombatSide("Watchers", [Combatant.FromCharacter(rules, watcher.Character.Copy())]),
             ], dice, saved, setup: new CombatSetup([new Cell(1, 0), new Cell(2, 0)], SurprisedSide: -1));
             CombatCommandResult declined = restored.Submit(new CombatCommand.Decide(interrupt.Id));
             Assert.True(declined.Accepted, declined.Reason);
@@ -912,8 +893,8 @@ public sealed class LiveCombatInterruptTests
         WithDice(dice =>
         {
             Evaluator evaluator = new(rules, dice);
-            Combatant mover = Combatant.FromMonster(rules, moverDefinition, "Mover", evaluator);
-            Combatant watcher = Combatant.FromMonster(rules, watcherDefinition, "Watcher", evaluator);
+            Combatant mover = Combatant.FromDefinition(rules, moverDefinition, "Mover", evaluator);
+            Combatant watcher = Combatant.FromDefinition(rules, watcherDefinition, "Watcher", evaluator);
             CombatSetup setup = new([new Cell(1, 0), new Cell(2, 0)], SurprisedSide: -1);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
@@ -935,11 +916,10 @@ public sealed class LiveCombatInterruptTests
             CombatContinuationState saved = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
             Assert.Contains(saved.ParentInterrupts, frame => frame.Interrupt.Trigger == "leaves_reach");
 
-            Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner restored = CombatRunner.Restore(rules, combat,
             [
-                new CombatSide("Movers", [Combatant.FromMonster(rules, moverDefinition, "Mover", restoredEvaluator)]),
-                new CombatSide("Watchers", [Combatant.FromMonster(rules, watcherDefinition, "Watcher", restoredEvaluator)]),
+                new CombatSide("Movers", [Combatant.FromCharacter(rules, mover.Character.Copy())]),
+                new CombatSide("Watchers", [Combatant.FromCharacter(rules, watcher.Character.Copy())]),
             ], dice, saved, setup: setup);
             CombatCommandResult finished = restored.Submit(new CombatCommand.Decide(nested.Id));
             Assert.True(finished.Accepted, finished.Reason);

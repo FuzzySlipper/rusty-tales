@@ -14,7 +14,7 @@ using RustyTales.Kernel.Random;
 namespace RustyTales.Tests;
 
 /// <summary>
-/// A separate-screen fight acts on the campaign's own characters (#12108): nothing is copied back when it ends,
+/// A separate-screen fight acts on the campaign's own characters, its enemies among them (#12108, #12109): nothing is copied back when it ends,
 /// a save holds each of them once, and only what fails before it stands is undone.
 /// </summary>
 public sealed class FightersAreCharactersTests
@@ -29,18 +29,18 @@ public sealed class FightersAreCharactersTests
         using TempModules scratch = new();
         (ModuleSet set, CampaignRunner runner) = Start(scratch, packs);
         StartFight(runner, "fight");
-        Use(runner, "Drain", "side-1-member-3");
+        Use(runner, "Drain", TestFighters.At(runner, 1, 3));
         Decision(runner);
         string before = SaveFile.ToJson(runner.State, set);
         List<Character> party = [.. runner.State.Party];
 
-        Assert.Throws<RuleFailure>(() => Use(runner, action, "side-1-member-3"));
+        Assert.Throws<RuleFailure>(() => Use(runner, action, TestFighters.At(runner, 1, 3)));
         Assert.Equal(before, SaveFile.ToJson(runner.State, set));
         Assert.Equal(party, runner.State.Party);
 
         // What was committed before it, the drain, still stands, and the fight goes on.
         Assert.Equal((1, 10m), (party[2].Level, party[2].Tracks["hp"].Max));
-        Use(runner, "Arrow", "side-2-member-1");
+        Use(runner, "Arrow", TestFighters.At(runner, 2, 1));
         Assert.Equal(1, Arrows(runner));
     }
 
@@ -50,14 +50,17 @@ public sealed class FightersAreCharactersTests
         using TempModules scratch = new();
         (ModuleSet set, CampaignRunner runner) = Start(scratch);
         StartFight(runner, "fight");
-        Use(runner, "Drain", "side-1-member-3");
-        Use(runner, "Arrow", "side-2-member-1");
+        Use(runner, "Drain", TestFighters.At(runner, 1, 3));
+        Use(runner, "Arrow", TestFighters.At(runner, 2, 1));
         Decision(runner);
 
         JsonNode combat = JsonNode.Parse(SaveFile.ToJson(runner.State, set))!["sections"]!["combat"]!["state"]!["pending"]!;
         JsonArray fighters = combat["continuation"]!["Combatants"]!.AsArray();
-        Assert.Equal([false, false, false, true, true], fighters.Select(fighter => fighter!["Creature"] is not null));
-        Assert.Equal(runner.State.Party.Select(member => member.Id), combat["participants"]!.AsArray().Take(3).Select(source => source!["character"]!.GetValue<string>()));
+        Assert.All(fighters, fighter => Assert.Null(fighter!["Creature"]));
+        string[] ids = [.. combat["participants"]!.AsArray().Select(source => source!["id"]!.GetValue<string>())];
+        Assert.Equal(runner.State.Party.Select(member => member.Id), ids.Take(3));
+        Assert.Equal(ids.Skip(3), combat["created"]!.AsArray().Select(id => id!.GetValue<string>()));
+        Assert.All(ids, id => Assert.NotNull(runner.State.Characters.AllCharacters.Find(id)));
 
         CampaignRunner reloaded = Reload(set, runner);
         Assert.Equal(1, Arrows(reloaded));
@@ -71,7 +74,7 @@ public sealed class FightersAreCharactersTests
         using TempModules scratch = new();
         (_, CampaignRunner runner) = Start(scratch);
         StartFight(runner, "fight");
-        Use(runner, "Slap", "side-1-member-3");
+        Use(runner, "Slap", TestFighters.At(runner, 1, 3));
         List<RustyTales.Kernel.Facts.PlayFact> facts = runner.Execute($"health {runner.State.Party[2].Id}", DeterministicRandom.Shared);
         Assert.DoesNotContain(facts, fact => fact.Kind is "script_refused" or "refused");
         Assert.Equal(Value.Of(16), runner.State.Variables["seen"]);
@@ -88,21 +91,21 @@ public sealed class FightersAreCharactersTests
         using TempModules scratch = new();
         (ModuleSet set, CampaignRunner runner) = Start(scratch, packs);
         StartFight(runner, "fight");
-        Use(runner, "Slap", "side-1-member-3");
+        Use(runner, "Slap", TestFighters.At(runner, 1, 3));
         runner.Execute("arm broken 100", DeterministicRandom.Shared);
-        Assert.Throws<RuleFailure>(() => Use(runner, "Arrow", "side-2-member-1"));
+        Assert.Throws<RuleFailure>(() => Use(runner, "Arrow", TestFighters.At(runner, 2, 1)));
         if (save)
         {
             runner = Reload(set, runner);
         }
 
         Assert.True(runner.Fights.WaitsForClock);
-        Assert.Equal((1, 7m), (Arrows(runner), Health(runner, "side-2-member-1")));
+        Assert.Equal((1, 7m), (Arrows(runner), Health(runner, TestFighters.At(runner, 2, 1))));
 
         runner.State.Variables["divisor"] = Value.Of(1);
         Assert.True(runner.Fights.ResumeCombat(DeterministicRandom.Shared).Accepted);
-        Assert.Equal("side-1-member-3", Decision(runner).ActorId);
-        Assert.Equal((1, 7m), (Arrows(runner), Health(runner, "side-2-member-1")));
+        Assert.Equal(TestFighters.At(runner, 1, 3), Decision(runner).ActorId);
+        Assert.Equal((1, 7m), (Arrows(runner), Health(runner, TestFighters.At(runner, 2, 1))));
     }
 
     /// <summary>A timer empties the archer's quiver while the turn before theirs plays out.</summary>
@@ -113,9 +116,9 @@ public sealed class FightersAreCharactersTests
         (_, CampaignRunner runner) = Start(scratch);
         StartFight(runner, "fight");
         runner.Execute("arm disarm 100", DeterministicRandom.Shared);
-        Use(runner, "Slap", "side-1-member-3");
+        Use(runner, "Slap", TestFighters.At(runner, 1, 3));
         CombatDecision decision = Decision(runner);
-        Assert.Equal("side-1-member-2", decision.ActorId);
+        Assert.Equal(TestFighters.At(runner, 1, 2), decision.ActorId);
         Assert.Equal(0, Arrows(runner));
         Assert.DoesNotContain(decision.Actions, action => action.Name == "Arrow");
     }
@@ -129,9 +132,9 @@ public sealed class FightersAreCharactersTests
         using TempModules scratch = new();
         (ModuleSet set, CampaignRunner runner) = Start(scratch, packs);
         StartFight(runner, "robbery");
-        Use(runner, "Slap", "side-1-member-3");
-        Use(runner, "Slap", "side-1-member-3");
-        Use(runner, "Slap", "side-1-member-3");
+        Use(runner, "Slap", TestFighters.At(runner, 1, 3));
+        Use(runner, "Slap", TestFighters.At(runner, 1, 3));
+        Use(runner, "Slap", TestFighters.At(runner, 1, 3));
         // It reaches for each of the three heroes, and a shared pack is within every one's reach.
         int left = packs == "shared" ? 0 : 1;
         Assert.Equal(left, Arrows(runner));
@@ -141,8 +144,8 @@ public sealed class FightersAreCharactersTests
         }
 
         Decision(runner);
-        CombatCreatureState thief = Assert.Single(runner.State.PendingCombat!.Continuation.Combatants, fighter => fighter.Creature is not null).Creature!;
-        Assert.Equal(2 - left, thief.Taken.Count(item => item.ItemId == "fc-rules:arrow"));
+        Character thief = runner.State.Characters.AllCharacters.Find(TestFighters.At(runner, 2, 1))!;
+        Assert.Equal(2 - left, thief.Pack.Copies.Count(copy => copy.Item.QualifiedId == "fc-rules:arrow"));
         Assert.Equal(left, Arrows(runner));
     }
 
@@ -154,7 +157,7 @@ public sealed class FightersAreCharactersTests
         (_, CampaignRunner runner) = Start(scratch);
         runner.State.Party[2].Name = runner.State.Party[1].Name;
         StartFight(runner, "fight");
-        Use(runner, "Slap", "side-1-member-3");
+        Use(runner, "Slap", TestFighters.At(runner, 1, 3));
         Decision(runner);
         Assert.Equal(["ann", "bo", "bo (2)"], runner.Fights.ObserveCombat(DeterministicRandom.Shared)!.Combatants.Where(member => member.Side == 0).Select(member => member.Name));
         Assert.Equal([20m, 20m, 16m], runner.State.Party.Select(member => member.Tracks["hp"].Current!.Value));
@@ -170,37 +173,128 @@ public sealed class FightersAreCharactersTests
         using TempModules scratch = new();
         (ModuleSet set, CampaignRunner runner) = Start(scratch);
         StartFight(runner, "fight");
-        Use(runner, "Shape", "side-1-member-3");
-        Assert.Equal((60m, 60m), (Health(runner, "side-1-member-3"), runner.State.Party[2].Tracks["hp"].Max));
-        Use(runner, "Drain", "side-1-member-3");
+        Use(runner, "Shape", TestFighters.At(runner, 1, 3));
+        Assert.Equal((60m, 60m), (Health(runner, TestFighters.At(runner, 1, 3)), runner.State.Party[2].Tracks["hp"].Max));
+        Use(runner, "Drain", TestFighters.At(runner, 1, 3));
         if (save)
         {
             runner = Reload(set, runner);
         }
 
         Decision(runner);
-        Assert.Equal(50, Health(runner, "side-1-member-3"));
+        Assert.Equal(50, Health(runner, TestFighters.At(runner, 1, 3)));
         Assert.Equal((1, 12m), (runner.State.Party[2].Level, runner.State.Party[2].Attributes["wit"]));
 
-        Use(runner, "Win", "side-2-member-1", "side-2-member-2");
+        Use(runner, "Win", TestFighters.At(runner, 2, 1), TestFighters.At(runner, 2, 2));
         Assert.Null(runner.State.PendingCombat);
         Character cy = runner.State.Party[2];
         Assert.Equal((1, 12m, 10m, 10m), (cy.Level, cy.Attributes["wit"], cy.Tracks["hp"].Max, cy.Tracks["hp"].Current));
     }
 
+    /// <summary>An enemy, and whoever it or anyone else calls, is a character of the campaign until the fight is over (#12109).</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EnemiesAndSummonsAreCharactersWhileTheFightLasts(bool save)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch);
+        string[] party = [.. runner.State.Party.Select(member => member.Id)];
+        StartFight(runner, "fight");
+        Use(runner, "Call", party[0]);
+        if (save)
+        {
+            runner = Reload(set, runner);
+        }
+
+        Decision(runner);
+        string[] others = [.. runner.State.PendingCombat!.Created];
+        Assert.Equal(["fc-rules.rat.2", "fc-rules.rat.3", "fc-rules.magpie.4"], others);
+        Assert.Equal(party.Concat(others).Order(), runner.State.PendingCombat.Participants.Select(fighter => fighter.Id).Order());
+        Assert.All(others, id => Assert.NotNull(runner.State.Characters.AllCharacters.Find(id)));
+
+        Use(runner, "Arrow", others[0]);
+        runner.Execute($"health {others[0]}", DeterministicRandom.Shared);
+        Assert.Equal(Value.Of(7), runner.State.Variables["seen"]);
+
+        // One of the party called the magpie, so it isn't among the enemies this fells.
+        Use(runner, "Win", others[0], others[1]);
+        Assert.Null(runner.State.PendingCombat);
+        Assert.Equal(party, runner.State.Characters.AllCharacters.All.Select(character => character.Id));
+        Assert.Equal(party, Reload(set, runner).State.Party.Select(member => member.Id));
+
+        // The next fight's enemies are other people.
+        StartFight(runner, "fight");
+        Assert.Equal("fc-rules.rat.5", TestFighters.At(runner, 2, 1));
+    }
+
     [Fact]
-    public void AMonstersDrainInAnotherShapeCountsOnce()
+    public void ASummonsWhoseActionFailsWasNeverThere()
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch);
+        StartFight(runner, "fight");
+        string before = SaveFile.ToJson(runner.State, set);
+        Assert.Throws<RuleFailure>(() => Use(runner, "Botch", runner.State.Party[0].Id));
+        Assert.Equal(before, SaveFile.ToJson(runner.State, set));
+        Use(runner, "Call", runner.State.Party[0].Id);
+        Assert.Contains(runner.State.PendingCombat!.Participants, fighter => fighter.Id == "fc-rules.magpie.4");
+    }
+
+    /// <summary>The campaign's clock ends an enemy's timed condition, and names it as the party knows it.</summary>
+    [Fact]
+    public void AnEnemysTimedConditionEndsUnderTheNameThePartyKnows()
     {
         using TempModules scratch = new();
         (_, CampaignRunner runner) = Start(scratch);
+        StartFight(runner, "stranger");
+        string stranger = TestFighters.At(runner, 2, 1);
+        runner.Execute($"daze {stranger}", DeterministicRandom.Shared);
+        Assert.Single(runner.State.Characters.AllCharacters.Find(stranger)!.ActiveConditions.Entries);
+
+        CombatDecision decision = Decision(runner);
+        CampaignCombatCommandResult result = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(decision.ActorId, decision.Actions.First(choice => choice.Name == "Slap").Id, [runner.State.Party[2].Id]), DeterministicRandom.Shared);
+        Assert.True(result.Accepted, result.Reason);
+        Assert.Empty(runner.State.Characters.AllCharacters.Find(stranger)!.ActiveConditions.Entries);
+        Assert.Contains(result.Observation.Facts, fact => fact.Describe() == "Something is no longer Dazed.");
+        Assert.DoesNotContain(result.Observation.Facts, fact => fact.Describe().Contains("Rat", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AnEnemyFelledInAnotherShapePaysAsItself()
+    {
+        using TempModules scratch = new();
+        (_, CampaignRunner runner) = Start(scratch);
+        StartFight(runner, "robbery");
+        Use(runner, "Hex Shape", TestFighters.At(runner, 2, 1));
+        decimal before = runner.State.Party.Sum(member => member.Experience);
+        Use(runner, "Win", TestFighters.At(runner, 2, 1));
+        Assert.Null(runner.State.PendingCombat);
+        Assert.Equal(30, runner.State.Party.Sum(member => member.Experience) - before);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AMonstersDrainInAnotherShapeCountsOnce(bool save)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch);
         StartFight(runner, "fight");
-        Use(runner, "Hex Shape", "side-2-member-1");
-        Use(runner, "Sap", "side-2-member-1");
+        Use(runner, "Hex Shape", TestFighters.At(runner, 2, 1));
+        Use(runner, "Sap", TestFighters.At(runner, 2, 1));
+        if (save)
+        {
+            runner = Reload(set, runner);
+        }
+
         Decision(runner);
-        CombatantState rat = runner.State.PendingCombat!.Continuation.Combatants.Single(fighter => fighter.Id == "side-2-member-1");
-        Assert.Equal(2, rat.Creature!.Level);
-        Assert.Equal(57, rat.Creature.Tracks["hp"].Max);
-        Assert.Equal(20m / 3, rat.Transform!.OriginalTrackMaximums["hp"]!.Value, 0);
+        Character rat = runner.State.Characters.AllCharacters.Find(TestFighters.At(runner, 2, 1))!;
+        CombatantState fighter = runner.State.PendingCombat!.Continuation.Combatants.Single(fighter => fighter.Id == rat.Id);
+        Assert.Equal(2, rat.ActsAs!.Level);
+        Assert.Equal(57, rat.Tracks["hp"].Max);
+        Assert.Equal(20m / 3, fighter.Transform!.OriginalTrackMaximums["hp"]!.Value, 0);
     }
 
     /// <summary>On the map a list of operations that fails is taken back whole, up to where time moved in it.</summary>
@@ -271,6 +365,7 @@ public sealed class FightersAreCharactersTests
         command("arm", (words) => { after(Number(words[2]), words[1]); });
         timer("broken", () => op({ op: "run_event", event: "fc-camp:broken" }));
         timer("disarm", () => op({ op: "run_event", event: "fc-camp:disarm" }));
+        command("daze", (words) => { op({ op: "apply_systemic_condition", target: "character:" + words[1], condition: "fc-rules:dazed", duration_ms: 200 }); });
         command("health", (words) => { op({ op: "set_variable", variable: "fc-camp:seen", value: character(words[1]).vitals.tracks["hp"].current }); });
         """;
 
@@ -293,7 +388,7 @@ public sealed class FightersAreCharactersTests
               { "type": "currency", "id": "gold", "name": "Gold" },
               {
                 "type": "class", "id": "hero", "name": "Hero", "levels": [{ "xp": 0, "hp": "10" }, { "xp": 100, "hp": "10" }],
-                "actions": [{ "action": "slap" }, { "action": "drain" }, { "action": "wreck" }, { "action": "shape" }, { "action": "hex_shape" }, { "action": "sap" }, { "action": "win" }]
+                "actions": [{ "action": "slap" }, { "action": "drain" }, { "action": "wreck" }, { "action": "shape" }, { "action": "hex_shape" }, { "action": "sap" }, { "action": "win" }, { "action": "call" }, { "action": "botch" }]
               },
               { "type": "character-creation", "id": "start", "name": "Start", "default": true, "attributes": ["wit"], "attribute_roll": "10" },
               { "type": "condition", "id": "dazed", "name": "Dazed", "modifiers": [] },
@@ -314,10 +409,13 @@ public sealed class FightersAreCharactersTests
                 ] },
               { "type": "action", "id": "dud", "name": "Dud", "cost": { "action": 1 }, "target": "ally",
                 "always": [{ "op": "damage", "track": "hp", "amount": "3" }, { "op": "damage", "track": "hp", "amount": "1 / (self.wit - self.wit)" }] },
+              { "type": "action", "id": "call", "name": "Call", "cost": { "action": 1 }, "target": "self", "always": [{ "op": "summon", "monster": "magpie", "count": "1", "chance": "1" }] },
+              { "type": "action", "id": "botch", "name": "Botch", "cost": { "action": 1 }, "target": "self",
+                "always": [{ "op": "summon", "monster": "magpie", "count": "1", "chance": "1" }, { "op": "damage", "track": "hp", "amount": "1 / (self.wit - self.wit)" }] },
               { "type": "action", "id": "squeak", "name": "Squeak", "cost": { "action": 1 }, "target": "self", "always": [] },
               { "type": "action", "id": "pinch", "name": "Pinch", "cost": { "action": 1 }, "target": "all_enemies", "always": [{ "op": "transfer_item", "item": "arrow" }] },
-              { "type": "monster", "id": "rat", "name": "Rat", "xp": 0, "class": "hero", "level": 3, "stats": { "wit": 5 }, "tracks": { "hp": "10" }, "actions": [{ "action": "squeak" }] },
-              { "type": "monster", "id": "magpie", "name": "Magpie", "xp": 0, "stats": { "wit": 5 }, "tracks": { "hp": "10" }, "actions": [{ "action": "pinch" }] },
+              { "type": "monster", "id": "rat", "name": "Rat", "unknown_name": "Something", "xp": 0, "class": "hero", "level": 3, "stats": { "wit": 5 }, "tracks": { "hp": "10" }, "actions": [{ "action": "squeak" }] },
+              { "type": "monster", "id": "magpie", "name": "Magpie", "xp": 30, "stats": { "wit": 5 }, "tracks": { "hp": "10" }, "actions": [{ "action": "pinch" }] },
               { "type": "monster", "id": "ogre", "name": "Ogre", "xp": 0, "stats": { "wit": 3 }, "tracks": { "hp": "60" }, "actions": [{ "action": "slap" }, { "action": "win" }] },
               {
                 "type": "combat", "id": "fight", "name": "Fight", "round_seconds": 6, "track": "hp", "defeated": "self.hp <= 0",
@@ -347,6 +445,8 @@ public sealed class FightersAreCharactersTests
               { "type": "variable", "id": "seen", "value_type": "number", "initial": "0" },
               { "type": "encounter", "id": "rats", "name": "Rats", "monsters": [{ "monster": "fc-rules:rat", "count": 2 }] },
               { "type": "encounter", "id": "thief", "name": "Thief", "monsters": [{ "monster": "fc-rules:magpie", "count": 1 }] },
+              { "type": "encounter", "id": "stranger", "name": "Stranger", "monsters": [{ "monster": "fc-rules:rat", "count": 1, "identified": false }] },
+              { "type": "event", "id": "stranger", "kind": "combat", "encounter": "stranger", "combat": "fc-rules:fight" },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "rats", "combat": "fc-rules:fight" },
               { "type": "event", "id": "robbery", "kind": "combat", "encounter": "thief", "combat": "fc-rules:fight" },
               { "type": "event", "id": "broken", "kind": "effect", "member": 1, "operations": [{ "op": "damage", "track": "fc-rules:hp", "amount": "1 / campaign.var.divisor" }] },

@@ -178,7 +178,7 @@ public sealed class AdventureParserTests
         using ITalesRandomStream stream = random.CreateScoped(41, "combat-skill-practice");
         DiceRoller dice = new(random, stream);
         Combatant heroCombatant = Combatant.FromCharacter(set.Rules, fighter);
-        Combatant foeCombatant = Combatant.FromMonster(set.Rules, goblin, "Goblin", new Evaluator(set.Rules, dice));
+        Combatant foeCombatant = Combatant.FromDefinition(set.Rules, goblin, "Goblin", new Evaluator(set.Rules, dice));
         CombatResult result = CombatRunner.Run(
             set.Rules,
             combatDef,

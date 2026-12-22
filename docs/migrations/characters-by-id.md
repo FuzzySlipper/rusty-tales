@@ -14,6 +14,7 @@ old forms below, then play it. A script that still uses a name is refused, and t
 | --- | --- | --- |
 | An NPC definition | `<module>.<id>` | `tale.guide` |
 | Made by a player, or imported | `<name>.<number>` | `kara.3` |
+| An enemy or a summons in a fight on its own screen | `<module>.<id>.<number>` | `tale.goblin.17` |
 
 Take an ID from what the game gives you, and don't build one for a player's character: `party().members[i].id`,
 `roster_members()[i].id`, or `character_id`, `actor_id` and `caster_id` in hooks and events. To
@@ -21,6 +22,21 @@ write an NPC's ID, use a dot where its definition has a colon: `tale:guide` is `
 
 **Players still type names and numbers.** `equip 2 sword` and `equip Kara sword` work as before. A command that a
 script registers gets the words as typed, so turn a number into an ID yourself: `party().members[Number(words[1]) - 1]?.id`.
+
+## In a fight on its own screen
+
+A fighter's ID is its character's. The IDs that gave a side and a place, `side-1-member-2` and `s0:sum:1`, are gone, so
+change scripts, `combat` commands and tests that wrote them. `combat inspect` and `combat_orders()` list the IDs, and a
+fight's `actor`, `target` and `targets` fields take them.
+
+Enemies and summons are characters of the campaign while the fight lasts. `character(id)` reads one, `character:<id>`
+names one to a systemic operation, and each has a pack, where a thief keeps what it took. They leave the campaign when
+the fight ends, and their IDs aren't used again. One felled in another shape gives its own experience and loot, not the
+shape's.
+
+A keyed map or bitset in the `character` or `auto` scope belongs to whoever acts. An enemy's action used to reach the
+party leader's. It now reaches the enemy's own, and `auto` then tries the area and the campaign. Write
+`"scope": "campaign"`, or `character:<id>`, for one that the party keeps.
 
 ## Script operations and reads
 
@@ -30,7 +46,7 @@ These fields take a character ID only. Those marked * also take what they took b
 | --- | --- |
 | `apply`, `run_operations` | `creature` * (a body's member by its ID) |
 | `start_action`, `interrupt_action` | `actor` * (a body's member by its ID) |
-| `set_combat_order`, `schedule_slot`, `adjust_slot` | `actor` * (a combatant ID) |
+| `set_combat_order`, `schedule_slot`, `adjust_slot` | `actor` (anyone in the fight) |
 | `equip_item`, `unequip_item`, `use_item`, `identify_item`, `recharge_item` | `member`, and `target` * of `use_item` |
 | `cast_spell`, `memorise_spells`, `learn_spell`, `forget_spell`, `inscribe_spell`, `set_pool`, `restore_pools` | `member`, and `target` * of `cast_spell` |
 | `set_ranked_skill`, `raise_skill`, `teach_skill`, `promote_class`, `grant_skill_points`, `change_class`, `advance_levels`, `grant_feature`, `remove_feature`, `reclass_character` | `member` |
@@ -116,7 +132,8 @@ one. A character that names a `creation` still needs both.
 
 ## Saves and packed modules
 
-Old saves don't load: the `party`, `formation`, `tactics` and `hotbar` sections changed. Hotbars and figure changes
+Old saves don't load: the `party`, `formation`, `tactics`, `hotbar` and `combat` sections changed. In a saved character
+`definition` replaces `npc`, and names the monster or NPC definition it was made from. Hotbars and figure changes
 now follow the character, not the position.
 
 A packed module whose script names a creature by its name needs the change above and a new release. That includes

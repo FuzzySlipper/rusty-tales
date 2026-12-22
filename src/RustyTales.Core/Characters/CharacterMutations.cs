@@ -160,6 +160,11 @@ public static class CharacterMutations
     /// </summary>
     public static int ApplyAlterLevel(RuleSet rules, Character character, int delta, out int newLevel)
     {
+        if (character.Levels.Count == 0 && character.ActsAs is { Level: int acting })
+        {
+            return LowerActingLevel(rules, character, delta, acting, out newLevel);
+        }
+
         if (delta >= 0 || character.Levels.Count <= 1)
         {
             newLevel = character.Level;
@@ -199,52 +204,21 @@ public static class CharacterMutations
         character.UsesFormerClasses &= character.HasDormantClasses();
     }
 
-    /// <summary>
-    /// Applies <c>alter_level</c> to a creature with no character of its own, and scales its level
-    /// track maximum in proportion.
-    /// </summary>
-    public static int ApplyAlterLevelToCreature(RuleSet rules, Creature creature, int delta, out int newLevel)
+    /// <summary>Lowers the level a character without levels of its own acts at, and scales its level track maximum in proportion.</summary>
+    private static int LowerActingLevel(RuleSet rules, Character character, int delta, int level, out int newLevel)
     {
-        int currentLevel = creature.Level ?? 1;
-        if (delta >= 0 || currentLevel <= 1)
+        int remove = delta < 0 ? Math.Min(-delta, level - 1) : 0;
+        newLevel = level - Math.Max(0, remove);
+        if (remove <= 0)
         {
-            newLevel = currentLevel;
             return 0;
         }
 
-        int remove = Math.Min(-delta, currentLevel - 1);
-        int targetLevel = currentLevel - remove;
-        decimal lostGain = 0;
-        if (rules.LevelTrack is Definition lt && creature.Tracks.TryGetValue(lt.Id, out TrackValue? existing) && existing.Max is decimal m)
-        {
-            lostGain = decimal.Truncate(m * remove / currentLevel);
-        }
-
-        creature.Level = targetLevel;
-        for (int i = 0; i < remove && creature.LevelsTaken.Count > 1; i++)
-        {
-            (Definition cls, _) = creature.LevelsTaken[^1];
-            creature.LevelsTaken.RemoveAt(creature.LevelsTaken.Count - 1);
-            if (creature.ClassLevels.TryGetValue(cls, out int clsLevel))
-            {
-                if (clsLevel <= 1 && creature.ClassLevels.Count > 1)
-                {
-                    creature.ClassLevels.Remove(cls);
-                }
-                else
-                {
-                    creature.ClassLevels[cls] = Math.Max(1, clsLevel - 1);
-                }
-            }
-        }
-
-        if (creature.LevelsTaken.Count == 0 && creature.Class is Definition onlyClass)
-        {
-            creature.ClassLevels[onlyClass] = targetLevel;
-        }
-
-        LowerLevelTrack(rules, creature.Tracks, lostGain, () => creature);
-        newLevel = targetLevel;
+        decimal lost = rules.LevelTrack is Definition track && character.Tracks.TryGetValue(track.Id, out TrackValue? value) && value.Max is decimal maximum
+            ? decimal.Truncate(maximum * remove / level)
+            : 0;
+        character.ActsAs = character.ActsAs! with { Level = newLevel };
+        LowerLevelTrack(rules, character.Tracks, lost, () => character.ToCreature());
         return -remove;
     }
 

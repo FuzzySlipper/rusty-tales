@@ -185,7 +185,7 @@ not guess display names. A legal action from the tactical-gallery inspection
 was:
 
 ```text
-combat action side-1-member-1 classic:close --target side-2-member-1 --path 1,2;2,3;3,4;4,4;5,5;6,4;7,3;8,2
+combat action ada.2 classic:close --target tale.goblin.4 --path 1,2;2,3;3,4;4,4;5,5;6,4;7,3;8,2
 ```
 
 The path is a semicolon-separated list of `x,y` cells and must be one of the

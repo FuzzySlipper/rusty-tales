@@ -235,7 +235,7 @@ public sealed class CombatBehaviorController
             return monsterProfile;
         }
 
-        if (actor.Character?.Npc is Definition npc
+        if (actor.Character?.Template is Definition npc
             && npc.Json.TryGetProperty("behavior", out _)
             && _rules.References.TryGetValue((npc, "$.behavior"), out Definition? npcBehavior)
             && _rules.CombatBehaviorOf(npcBehavior) is CombatBehaviorProfile npcProfile)

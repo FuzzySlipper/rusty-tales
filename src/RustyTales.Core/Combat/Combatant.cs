@@ -28,17 +28,12 @@ public sealed record UseOption(
     bool DeviceIgnoreKnown = true,
     bool DeviceIgnoreCosts = true);
 
-/// <summary>Runtime backup kept on a <see cref="Combatant"/> while transformed into another monster definition.</summary>
+/// <summary>The form a <see cref="Combatant"/> has assumed, and what it needs to take its own again.</summary>
 internal sealed class CombatTransformRecord
 {
-    public required string TransformedMonsterId { get; init; }
+    public required Definition Form { get; init; }
 
     public required string DisplayName { get; init; }
-
-    public string? OriginalMonsterId { get; init; }
-
-    /// <summary>The stats of its true form. A character's are on its own sheet, so it has none here.</summary>
-    public required Dictionary<string, decimal> OriginalValues { get; init; }
 
     /// <summary>The stats the assumed form replaces, as they are now.</summary>
     public required Dictionary<string, decimal> FormValues { get; init; }
@@ -53,27 +48,32 @@ internal sealed class CombatTransformRecord
 }
 
 /// <summary>A creature in a fight: its side, state for this combat, and the actions it can take.</summary>
-public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseOption> uses, string? id = null)
+public sealed class Combatant
 {
-    public string Name { get; private set; } = name;
+    private Combatant(Character character)
+    {
+        Character = character;
+        Id = character.Id;
+        Name = character.Name;
+        Creature = character.ToLiveCreature(character.Name);
+    }
 
-    /// <summary>
-    /// Stable combat identity. It is intentionally separate from <see cref="Name"/>:
-    /// encounters can contain repeated display names and a save can restore the
-    /// same member after a campaign roster changes.
-    /// </summary>
-    public string Id { get; internal set; } = id ?? string.Empty;
+    public string Name { get; private set; }
 
-    public Creature Creature { get; } = creature;
+    /// <summary>Its character's permanent ID; in a fight outside any campaign, one that says its side and place.</summary>
+    public string Id { get; internal set; }
 
-    /// <summary>The persistent character behind this combatant, when it is a party member.</summary>
-    public Character? Character { get; init; }
+    /// <summary>Its character as expressions read it, acting on the character's own state.</summary>
+    public Creature Creature { get; }
+
+    /// <summary>Who is fighting. What happens to the fighter happens to them.</summary>
+    public Character Character { get; }
 
     /// <summary>Whether this member's next turn is supplied by the live caller or the automatic policy.</summary>
     public CombatControlMode Controller { get; set; } = CombatControlMode.Automatic;
 
     /// <summary>What it can take, in order of preference; the fight adds its combat definition's actions every creature has.</summary>
-    public List<UseOption> Uses { get; } = uses.ToList();
+    public List<UseOption> Uses { get; } = [];
 
     /// <summary>The reactions the creature has, each with the use it reacts with.</summary>
     public List<(Definition Reaction, UseOption Use)> Reactions { get; } = [];
@@ -165,7 +165,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     public HashSet<Definition> Preparing { get; } = [];
 
     /// <summary>The prepared copies its character has left; casting a spell in <see cref="Preparing"/> uses one.</summary>
-    public IReadOnlyList<Definition> Prepared => Character?.Prepared ?? [];
+    public IReadOnlyList<Definition> Prepared => Character.Prepared ?? [];
 
     /// <summary>Casts left of spells it has a number of times a day; those cost nothing else.</summary>
     public Dictionary<Definition, int> CastsLeft => Creature.Durable.CastsLeft;
@@ -173,20 +173,12 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     /// <summary>The pack its character's party shares, when it does.</summary>
     public Pack? SharedPack { get; init; }
 
-    /// <summary>What a creature without a character of its own took in this fight.</summary>
-    internal Pack Taken { get; } = new();
-
     /// <summary>What it wears and carries now, each item in its own place.</summary>
     public IReadOnlyList<CombatItem> Items
     {
         get
         {
-            if (Character is not Character character)
-            {
-                return CombatItem.Carried(Taken).ToList();
-            }
-
-            IEnumerable<CombatItem> own = CombatItem.Worn(character.Equipment).Concat(CombatItem.Carried(character.Pack));
+            IEnumerable<CombatItem> own = CombatItem.Worn(Character.Equipment).Concat(CombatItem.Carried(Character.Pack));
             return (SharedPack is Pack shared ? own.Concat(CombatItem.Carried(shared, shared: true)) : own).ToList();
         }
     }
@@ -237,8 +229,15 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         }
         else if (Preparing.Contains(spell))
         {
-            Character!.Prepared!.Remove(spell);
+            Character.Prepared!.Remove(spell);
         }
+    }
+
+    /// <summary>Goes by its character's ID, after a campaign has given it one.</summary>
+    internal void TakeId()
+    {
+        Id = Character.Id;
+        Creature.CharacterId = Id;
     }
 
     /// <summary>Gives it another name for this fight, where two fighters share one.</summary>
@@ -249,17 +248,17 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     }
 
     /// <summary>
-    /// A character as a combatant: the spells it knows, then its classes'
-    /// actions in the order the classes were taken, then its features' actions, with item parameters
+    /// A character as a combatant: the spells and actions its definition gives it, the spells it knows, then its
+    /// classes' actions in the order the classes were taken, then its features' actions, with item parameters
     /// from its equipment, then combat-usable items. A use already given (the same action, name and item key) is
     /// listed once. It acts on the character itself: its tracks, conditions, prepared spells and items.
     /// </summary>
     /// <param name="sharedPack">The pack the character's party shares, when it does.</param>
     public static Combatant FromCharacter(RuleSet rules, Character character, Pack? sharedPack = null)
     {
-        Combatant combatant = new(character.Name, character.ToLiveCreature(character.Name), []) { Character = character, SharedPack = sharedPack };
+        Combatant combatant = new(character) { SharedPack = sharedPack };
         combatant.RefreshUsesAndReactions(rules, null);
-        if (character.Npc?.Json.TryGetProperty("control", out JsonElement control) == true
+        if (character.Template?.Json.TryGetProperty("control", out JsonElement control) == true
             && control.ValueKind == JsonValueKind.String)
         {
             combatant.Controller = control.GetString() switch
@@ -289,29 +288,16 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     /// </summary>
     internal void RefreshSheet()
     {
-        Character?.WriteSheet(Creature);
+        Character.WriteSheet(Creature);
         if (ActiveTransform is not CombatTransformRecord active)
         {
             return;
         }
 
-        if (Character is null)
-        {
-            SetValues(Creature.Values, active.OriginalValues);
-        }
-
+        Creature.Monster = active.Form;
         foreach ((string stat, decimal value) in active.FormValues)
         {
             Creature.Values[stat] = value;
-        }
-    }
-
-    internal static void SetValues(Dictionary<string, decimal> into, Dictionary<string, decimal> from)
-    {
-        into.Clear();
-        foreach ((string stat, decimal value) in from)
-        {
-            into[stat] = value;
         }
     }
 
@@ -321,119 +307,61 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     /// </summary>
     internal void RefreshUsesAndReactions(RuleSet rules, Definition? combat)
     {
-        if (Character is not Character character)
+        // A form it has assumed fights only as that form does.
+        List<UseOption> rebuilt = Creature.Monster is Definition nature ? NaturalUses(rules, nature, combat) : [];
+        // Acting at a class's level isn't having the class: only one it took gives it anything to do.
+        List<Definition> learned = Character.Levels.Count > 0 ? Creature.ClassLevels.Keys.Concat(Creature.Features.Distinct()).ToList() : Creature.Features.Distinct().ToList();
+        if (ActiveTransform is null)
         {
-            return;
+            // Known spells (sheet + carried spellbook items) come first, so a caster casts while it can pay.
+            IReadOnlyList<CombatItem> items = Items;
+            IEnumerable<UseOption> own = Domains.SpellAccess.EffectiveCombatSpells(rules, Character, items)
+                .SelectMany(spell => ReadSpellCombatUses(rules, spell, Creature.Equipment, combat))
+                .Concat(learned.SelectMany(source => ReadUses(rules, source, "$.actions", Creature.Equipment)))
+                .Concat(items
+                    .Where(item => item.Identified && ItemProperties.HasCombatUse(item.Item))
+                    .SelectMany(item => ReadItemCombatUse(rules, item)));
+            rebuilt.AddRange(own
+                .DistinctBy(use => (use.Action, use.Name, use.ItemKey))
+                .Where(use => !rebuilt.Any(given => given.Action == use.Action && given.Name == use.Name && given.ItemKey == use.ItemKey))
+                .ToList());
         }
 
-        if (ActiveTransform is not null && combat is not null && Creature.Monster is Definition form)
-        {
-            ApplyMonsterUsesAndReactions(rules, combat, form);
-            return;
-        }
-
-        IReadOnlyList<CombatItem> items = Items;
-        IReadOnlyList<Definition> effectiveSpells = Domains.SpellAccess.EffectiveCombatSpells(rules, character, items);
-
-        // Known spells (sheet + carried spellbook items) come first, so a caster casts while it can pay.
-        List<UseOption> rebuilt = effectiveSpells
-            .SelectMany(spell => ReadSpellCombatUses(rules, spell, Creature.Equipment, combat))
-            .ToList();
-        rebuilt.AddRange(Creature.ClassLevels.Keys
-            .Concat(Creature.Features.Distinct())
-            .SelectMany(source => ReadUses(rules, source, "$.actions", Creature.Equipment)));
-        rebuilt.AddRange(items
-            .Where(item => item.Identified && ItemProperties.HasCombatUse(item.Item))
-            .SelectMany(item => ReadItemCombatUse(rules, item)));
-
-        rebuilt = rebuilt.DistinctBy(use => (use.Action, use.Name, use.ItemKey)).ToList();
         if (combat is not null)
         {
             rebuilt.AddRange(ReadUses(rules, combat, "$.actions", Creature.Equipment)
-                .Where(common => !rebuilt.Any(own => own.Action == common.Action && own.Name == common.Name)));
+                .Where(common => !rebuilt.Any(own => own.Action == common.Action && own.Name == common.Name))
+                .ToList());
         }
 
         Uses.Clear();
         Uses.AddRange(rebuilt);
         Reactions.Clear();
-        AddReactions(rules, Creature.ClassLevels.Keys.Concat(Creature.Features.Distinct()));
-    }
-
-    /// <summary>
-    /// Adds what <paramref name="combat"/> gives it: spells cast only in combat, and after its own actions
-    /// those every creature in the fight has.
-    /// </summary>
-    internal void Join(RuleSet rules, Definition combat)
-    {
-        if (Character is not null)
+        if (Creature.Monster is Definition natural)
         {
-            RefreshUsesAndReactions(rules, combat);
-            return;
+            AddReactions(rules, [natural]);
         }
 
-        BindContextCombatSpells(rules, combat);
-        Uses.AddRange(ReadUses(rules, combat, "$.actions", Creature.Equipment)
-            .Where(common => !Uses.Any(own => own.Action == common.Action && own.Name == common.Name)).ToList());
+        if (ActiveTransform is null)
+        {
+            AddReactions(rules, learned);
+        }
     }
 
-    /// <summary>Replaces this combatant's uses and reactions with those of <paramref name="monster"/> plus combat-wide actions.</summary>
-    internal void ApplyMonsterUsesAndReactions(RuleSet rules, Definition combat, Definition monster)
+    /// <summary>What <paramref name="definition"/> itself gives whoever is made from it, or takes its form: its spells, then its actions.</summary>
+    private static List<UseOption> NaturalUses(RuleSet rules, Definition definition, Definition? combat)
     {
-        List<UseOption> rebuilt = [];
-        if (monster.Json.TryGetProperty("spells", out JsonElement spells))
+        List<UseOption> uses = [];
+        if (definition.Json.TryGetProperty("spells", out JsonElement spells))
         {
             for (int index = 0; index < spells.GetArrayLength(); index++)
             {
-                Definition spell = rules.Reference(monster, $"$.spells[{index}].spell");
-                rebuilt.AddRange(ReadSpellCombatUses(rules, spell, [], combat));
+                uses.AddRange(ReadSpellCombatUses(rules, rules.Reference(definition, $"$.spells[{index}].spell"), [], combat));
             }
         }
 
-        rebuilt.AddRange(ReadUses(rules, monster, "$.actions", []));
-        rebuilt.AddRange(ReadUses(rules, combat, "$.actions", [])
-            .Where(common => !rebuilt.Any(own => own.Action == common.Action && own.Name == common.Name)));
-        Uses.Clear();
-        Uses.AddRange(rebuilt);
-        Reactions.Clear();
-        AddReactions(rules, [monster]);
-    }
-
-    /// <summary>
-    /// Binds combat-context-only spells (spells declaring <c>contexts: ["combat"]</c> without an authored
-    /// <c>effect</c>) against the active fight's <paramref name="combat"/> budget rules so hook-only
-    /// combat spells spend the active encounter's action budget rather than an unrelated definition's.
-    /// </summary>
-    private void BindContextCombatSpells(RuleSet rules, Definition combat)
-    {
-        if (Creature.Monster is not Definition monster || !monster.Json.TryGetProperty("spells", out JsonElement spells))
-        {
-            return;
-        }
-
-        List<Definition> candidates = [];
-        for (int index = 0; index < spells.GetArrayLength(); index++)
-        {
-            candidates.Add(rules.Reference(monster, $"$.spells[{index}].spell"));
-        }
-
-        int insertAt = 0;
-        foreach (Definition spell in candidates)
-        {
-            if (spell.Json.TryGetProperty("effect", out _) || !Domains.SpellPower.SupportsContext(spell, "combat"))
-            {
-                continue;
-            }
-
-            if (Uses.Any(existing => existing.Spell == spell))
-            {
-                continue;
-            }
-
-            foreach (UseOption synthesized in ReadSpellCombatUses(rules, spell, Creature.Equipment, combat))
-            {
-                Uses.Insert(insertAt++, synthesized);
-            }
-        }
+        uses.AddRange(ReadUses(rules, definition, "$.actions", []));
+        return uses;
     }
 
     private static IEnumerable<UseOption> ReadSpellCombatUses(RuleSet rules, Definition spell, IReadOnlyList<Definition> equipment, Definition? combat = null)
@@ -562,89 +490,9 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         return [];
     }
 
-    /// <summary>A monster as a combatant: its track maxima rolled, every track at its start, and its spells before its actions.</summary>
-    public static Combatant FromMonster(RuleSet rules, Definition monster, string name, Evaluator evaluator, int? levelOverride = null)
-    {
-        Creature creature = new(name);
-        creature.Become(rules, monster, levelOverride);
-        if (monster.Json.TryGetProperty("tracks", out JsonElement tracks))
-        {
-            foreach (JsonProperty entry in tracks.EnumerateObject())
-            {
-                Definition track = rules.Reference(monster, $"$.tracks.{entry.Name}");
-                creature.Track(track.Id).Max = evaluator.Evaluate(rules.Expression(monster, $"$.tracks.{entry.Name}"), creature, null).Number;
-            }
-        }
-
-        foreach (Definition track in rules.Tracks.Values)
-        {
-            evaluator.StartTrack(creature, track);
-        }
-        List<UseOption> uses = [];
-        Dictionary<Definition, int> casts = [];
-        if (monster.Json.TryGetProperty("spells", out JsonElement spells))
-        {
-            for (int index = 0; index < spells.GetArrayLength(); index++)
-            {
-                Definition spell = rules.Reference(monster, $"$.spells[{index}].spell");
-                uses.AddRange(ReadSpellCombatUses(rules, spell, []));
-                if (spells[index].TryGetProperty("per_day", out JsonElement perDay))
-                {
-                    casts[spell] = perDay.GetInt32();
-                }
-            }
-        }
-
-        uses.AddRange(ReadUses(rules, monster, "$.actions", []));
-        Combatant combatant = new(name, creature, uses);
-        combatant.AddReactions(rules, [monster]);
-        foreach ((Definition spell, int count) in casts)
-        {
-            combatant.CastsLeft[spell] = count;
-        }
-        return combatant;
-    }
-
-    /// <summary>
-    /// Rebuilds a monster's definition-backed actions without starting any
-    /// tracks or evaluating a random expression. A continuation restore calls
-    /// this source builder, then overwrites every mutable combat value from
-    /// its saved <see cref="CombatantState"/>. Given a <paramref name="state"/>,
-    /// the combatant acts on it, as on-map combat does with a hostile pack
-    /// member's own state, and its casts left are the state's.
-    /// </summary>
-    internal static Combatant FromMonsterState(RuleSet rules, Definition monster, string name, DurableCombatantState? state = null)
-    {
-        Creature creature = new(name, state);
-        creature.Become(rules, monster);
-        List<UseOption> uses = [];
-        Dictionary<Definition, int> casts = [];
-        if (monster.Json.TryGetProperty("spells", out JsonElement spells))
-        {
-            for (int index = 0; index < spells.GetArrayLength(); index++)
-            {
-                Definition spell = rules.Reference(monster, $"$.spells[{index}].spell");
-                uses.AddRange(ReadSpellCombatUses(rules, spell, []));
-                if (spells[index].TryGetProperty("per_day", out JsonElement perDay))
-                {
-                    casts[spell] = perDay.GetInt32();
-                }
-            }
-        }
-
-        uses.AddRange(ReadUses(rules, monster, "$.actions", []));
-        Combatant combatant = new(name, creature, uses);
-        combatant.AddReactions(rules, [monster]);
-        if (state is null)
-        {
-            foreach ((Definition spell, int count) in casts)
-            {
-                combatant.CastsLeft[spell] = count;
-            }
-        }
-
-        return combatant;
-    }
+    /// <summary>A new character made from <paramref name="definition"/>, as a combatant.</summary>
+    public static Combatant FromDefinition(RuleSet rules, Definition definition, string name, Evaluator evaluator, int? levelOverride = null) =>
+        FromCharacter(rules, CharacterMaker.Make(rules, definition, name, evaluator, levelOverride));
 
     /// <summary>
     /// Adds the reactions <paramref name="sources"/> list, once each, with the

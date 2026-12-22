@@ -351,7 +351,7 @@ public sealed class ItemPlaceAndShopOfferTests
         List<ModuleDiagnostic> problems = [];
         Character second = CharacterFile.Read(copyPath, set, problems)!;
         Assert.Empty(problems);
-        second.Npc = null;
+        second.Template = null;
         second.Name = first.Name;
         runner.State.Party.Add(second);
         string secondId = second.Id;
@@ -407,7 +407,7 @@ public sealed class ItemPlaceAndShopOfferTests
         Assert.Null(StimulusEngine.Resolve(reloaded, firstCharacter));
         Character replacement = CharacterFile.Read(copyPath, set, problems)!;
         Assert.Empty(problems);
-        replacement.Npc = null;
+        replacement.Template = null;
         replacement.Name = "Captain Ada";
         replacement.Pack.Put(0, secondWand);
         reloaded.State.Roster.Add(replacement);
@@ -451,7 +451,7 @@ public sealed class ItemPlaceAndShopOfferTests
         List<ModuleDiagnostic> problems = [];
         Character second = CharacterFile.Read(copyPath, set, problems)!;
         Assert.Empty(problems);
-        second.Npc = null;
+        second.Template = null;
         second.Name = "Bryn";
         runner.State.Party.Add(second);
 

@@ -301,13 +301,13 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Kernel/Grids/` and `src/RustyTales.Core/Grids/` | Canonical read-only spatial grid topology (`IGridTopology`, `GridCell`, `CellTraits`) and shared pure-.NET pathfinding/LOS/flood-fill (`GridSearch`) in the Kernel, and in Core the Ultima IV-style area-to-combat battlefield projection (`AreaCombatProjector`) shared across edge-wall `AreaMap`s, 2D `ResolvedTilemap`s, and tactical `CombatField`s |
 | `src/RustyTales.Core/Combat/CombatField.cs` | A combat definition's field with an encounter's tilemap, projected area layout, and explicit terrain: grid or shared-zone cells, distance, neighbours, what can be entered and at what cost, line of sight, and where each side starts |
 | `src/RustyTales.Core/Combat/CombatRunner.cs` and its partials | The live combat owner and shared resolver: surprise and forced surprise, placement, rolled or elective initiative, turns, budgets, legal choices, commands, multi-target `portions` and single-target `swings`, weighted `hit_locations` with post-hit penetration checks and `location_outcomes` branches, flee rules, checks and operations, condition durations and defeat; automatic runs drive this same owner. `.Time.cs` shares a round's time out among its turns and plays it on the fight's `IFightWorld` (`FightWorld.cs`). `.Actions.cs` resolves an action stage by stage and lands all combat damage and reactions, `.Movement.cs` takes a move's steps, `.Boundaries.cs` runs what happens as a round or turn starts or a turn ends, and `.Interrupts.cs` offers, saves and answers the choices made outside a turn |
-| `src/RustyTales.Core/Combat/Combatant.cs` and `CombatItem.cs` | A fighter: what only the fight knows about it (side, place, budget, choices, shape) over its character, or over a creature of its own for a monster. `CombatItem` is a handle on an item where its owner wears or carries it |
+| `src/RustyTales.Core/Combat/Combatant.cs` and `CombatItem.cs` | A fighter: what only the fight knows about it (side, place, budget, choices, shape) over its character, who is as real for an enemy or a summons as for the party. `CombatItem` is a handle on an item where its owner wears or carries it |
 | `src/RustyTales.Core/Combat/LiveCombat.cs` and `CombatScript.cs` | Combat command, observation, pending-decision and continuation data, including stable combatant references, plus the shared text combat command parser used by both `tales play` and the running Game console |
 | `src/RustyTales.Core/Definitions/CombatBehavior.cs` | Checked reusable behavior profiles: finite action-use sequences, guards, scores, targets and destination preferences |
 | `src/RustyTales.Core/Combat/DefeatedRule.cs` | Whether a creature is out of the fight: the combat's `defeated` rule, else the first track at 0. A party member's only down state, read live by tactical and turn-based fights |
 | `src/RustyTales.Core/Combat/CombatBehaviorController.cs` | Module-authored policy selection over the combat owner's legal choices; when a plan needs to move first, the runner says which endpoints make the intended action legal |
 | `src/RustyTales.Core/Combat/CombatGeometry.cs` | The `combat.*` distances, nearest-enemy, allies-near and sight values that both the resolver and authored tactics evaluate |
-| `src/RustyTales.Core/Combat/Combatant.cs` | A creature in a fight and the uses it can take (from class, monster and equipment data) |
+| `src/RustyTales.Core/Characters/CharacterMaker.cs` | Makes a new character from a definition: rolls its track maxima, starts its tracks and gives it its casts a day |
 | `src/RustyTales.Core/Combat/DurableCombatantState.cs` | What a creature carries between fights and through saves (tracks, conditions with values and timers, casts left, defeat) and its one codec; the tactics domain acts on it directly |
 | `src/RustyTales.Core/Combat/CombatFact.cs` | What happened in a fight, in order: the transcript |
 | `src/RustyTales.Core/Combat/Encounters.cs` | Rolling an encounter's monsters into combatants and keeping combatant names distinct across sides |
@@ -539,9 +539,8 @@ casts left and defeat, with one codec. A party member keeps one on its
 body's member on its `BodyMember`, saved in the `tactics` section. The
 tactics domain builds `Combatant`s over these states
 (`Combatant.FromCharacter(..., live: true)`,
-`Combatant.FromMonsterState(..., state)`), so a hit changes the saved state
-directly; an encounter `CombatRunner` fight works on copies and hands them
-back when it ends. The party domain's `party.expire` scheduled work (Effects
+`Creature.OfMonster(..., state)`), so a hit changes the saved state
+directly, as an encounter `CombatRunner` fight does. The party domain's `party.expire` scheduled work (Effects
 phase) ends party members' conditions whose clock-millisecond timer
 (`apply_condition`'s `duration_ms`, set in `Campaigns/SceneOperations.cs`)
 the game clock reaches; the tactics domain's `tactics.expire` does the same
@@ -638,7 +637,7 @@ call (`runner.Fights`: `ObserveCombat`, `SubmitCombat`,
 `SetCombatController`, `StepCombatAutomatically`, `ProjectedBattlefieldFor`),
 restores a saved one and finishes it (`CompleteCombat`: outcomes, loot,
 experience, the party's tracks). The domain registers the `combat` event kind
-and its `event.combat` check, and saves the `combat` section (version 1:
+and its `event.combat` check, and saves the `combat` section (
 `sequence`, how many fights the campaign has started, each drawing from its
 own random scope, and `pending`, the waiting fight with its continuation).
 `FightSave` reads that section and refuses a save whose fight would not
@@ -1566,10 +1565,18 @@ casts, drained levels and used, broken or stolen items are theirs at once, so
 nothing is copied back when it ends, and `character(id)` in a script is current.
 A shape (`transform`) lies over the character's own scores and track maxima, which
 the continuation keeps until it ends. The continuation holds a character's ID, never
-its health or items; only a monster or summons, which exists nowhere else, has its
-creature saved with the fight (`CombatCreatureState`). Each time a fight is saved,
-`Fights` also keeps a copy of the party in memory. A step that fails before the next
-save puts it back into the same characters; whatever was saved stands. On the map,
+its health or items.
+
+A fight's enemies and summons are characters too. `CharacterMaker` makes each from
+its definition, and `Fights` gives it a numbered ID (`tale.goblin.17`), adds it to the
+campaign's characters and lists it in the pending fight's `created`. When the fight
+ends, those and no others leave the campaign. One that has a class or level without
+having taken any acts at that level (`Character.ActsAs`): it uses the class's tables,
+and doesn't have the class's actions.
+
+Each time a fight is saved, `Fights` also keeps a copy of everyone in it and the party in
+memory. A step that fails before the next save puts it back into the same characters
+and removes whoever that step made; whatever was saved stands. On the map,
 `SceneOperations` does the same for one list of operations, except for what stood
 before time moved in it. `tales sim` gives every run its own copies.
 

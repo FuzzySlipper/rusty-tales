@@ -73,11 +73,6 @@ public sealed class CombatDomain : ITalesDomain
         domain.StateSection(Section);
         domain.Kind(new DefinitionKind("event", Kind, Run));
         domain.SetCheck("event.combat", Check);
-        domain.ClockWork(new ClockWork(
-            "combat.conditions",
-            ClockPhase.Effects,
-            context => CampaignContext.Of(context).Runner.Fights.NextConditionEnd(),
-            context => CampaignContext.Of(context).Runner.Fights.EndDueConditions()));
         domain.MovementStep(new MovementStep(MovementPhase.Encounters, "combat.wandering", static (context, move) =>
         {
             if (!move.IsParty || !move.HasTravelStep || move.SuppressEncounters)
@@ -185,7 +180,7 @@ public sealed class CombatDomain : ITalesDomain
     {
         public override string Id => "combat";
 
-        public override int Version => 3;
+        public override int Version => 4;
 
         public override CampaignFights Create() => new();
 

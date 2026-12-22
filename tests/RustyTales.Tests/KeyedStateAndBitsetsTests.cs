@@ -405,7 +405,7 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
         Assert.DoesNotContain(removedReloaded.Party, character => character.Id == cloneId);
 
         // R12006-8: Seed `encounters` map on leader (`cloneId` at Party[0]) ONLY; put non-leader (`bram` at Party[2]) at lowest HP
-        // so Alarm Hound targets the non-leader -> `map_add` with `scope: "auto"` MUST resolve against leader (not target `who`)!
+        // so Alarm Hound targets the non-leader -> `map_add` with `scope: "auto"` MUST resolve against the hound itself, never the leader or its target!
         CampaignRunner reloaded = new(rules, reloadedState);
         KeyedState.SetMapValue(rules, reloaded.State, $"character:{cloneId}", "encounters", "alarm", 10m);
         reloaded.State.Party[2].Tracks["hp"].Current = 3m;
@@ -421,15 +421,15 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
 
             CombatActionChoice wait = obs.PendingDecision.Actions.Single(a => a.Name == "Wait");
             reloaded.Fights.SubmitCombat(new CombatCommand.UseAction(obs.ActiveActorId!, wait.Id, [obs.ActiveActorId!], null), DeterministicRandom.Shared);
-            if (KeyedState.GetMapValue(rules, reloaded.State, $"character:{cloneId}", "encounters", "alarm") > 10m)
+            if (KeyedState.HasMapKey(rules, reloaded.State, "campaign", "encounters", "alarm"))
             {
                 break;
             }
         }
 
-        // Leader's `encounters.alarm` was incremented from 10 -> 11 (and campaign-level was NOT created)!
-        Assert.Equal(11m, KeyedState.GetMapValue(rules, reloaded.State, $"character:{cloneId}", "encounters", "alarm"));
-        Assert.False(KeyedState.HasMapKey(rules, reloaded.State, "campaign", "encounters", "alarm"));
+        // The hound is the current character and has no such map, and neither has the area.
+        Assert.Equal(1m, KeyedState.GetMapValue(rules, reloaded.State, "campaign", "encounters", "alarm"));
+        Assert.Equal(10m, KeyedState.GetMapValue(rules, reloaded.State, $"character:{cloneId}", "encounters", "alarm"));
     }
 
     private static void WriteKeyedStateFixture(TempModules scratch)

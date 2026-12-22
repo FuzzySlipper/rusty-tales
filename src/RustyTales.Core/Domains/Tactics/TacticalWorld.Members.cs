@@ -32,8 +32,8 @@ internal sealed partial class TacticalWorld
             foreach (MemberPlacement member in PlacementOf(body).Members.Where(member => !body.Members.ContainsKey(member.Id)))
             {
                 DiceRoller dice = _context.Dice.Keyed(Campaign.Seed, $"tactics.member:{Area.QualifiedId}:{body.Id}:{member.Id}");
-                Combatant built = Combatant.FromMonster(_context.Rules, (Definition)member.Monster, member.Name, new Evaluator(_context.Rules, dice));
-                body.Members[member.Id] = new BodyMember { Name = member.Name, State = built.Creature.Durable };
+                Character built = CharacterMaker.Make(_context.Rules, (Definition)member.Monster, member.Name, new Evaluator(_context.Rules, dice));
+                body.Members[member.Id] = new BodyMember { Name = member.Name, State = built.Durable };
             }
 
             if (PlacementOf(body).Formation is IDefinition formation)
@@ -65,7 +65,7 @@ internal sealed partial class TacticalWorld
         }
 
         MemberPlacement named = PlacementOf(actor.Body).Members.First(entry => entry.Id == actor.Id);
-        return Combatant.FromMonsterState(_context.Rules, (Definition)named.Monster, fighter.Name, fighter.State).Creature;
+        return Creature.OfMonster(_context.Rules, (Definition)named.Monster, fighter.Name, fighter.State);
     }
 
     /// <summary>The creature the actor <paramref name="creature"/> names reads as self, or null when none here has one.</summary>
@@ -476,7 +476,7 @@ internal sealed partial class TacticalWorld
         }
 
         Evaluator evaluator = new(_context.Rules, _context.Dice);
-        Creature creature = Combatant.FromMonsterState(_context.Rules, (Definition)named.Monster, fighter.Name, fighter.State).Creature;
+        Creature creature = Creature.OfMonster(_context.Rules, (Definition)named.Monster, fighter.Name, fighter.State);
         TrackOperations.Damage(evaluator, creature, track, flooredAmount);
         decimal remaining = creature.Track(track.Id).Current ?? 0m;
         _context.Emit(new SceneDamageFact(0, fighter.Name, track, flooredAmount, remaining, stimulusId));

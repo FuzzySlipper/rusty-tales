@@ -187,7 +187,7 @@ public sealed partial class CombatRunner
                 member.Board,
                 _evaluator.AllLocationDefenses(member.Creature, _combat),
                 member.OriginalSide >= 0 ? member.OriginalSide : member.Side,
-                member.ActiveTransform?.TransformedMonsterId)).ToList(),
+                member.ActiveTransform?.Form.QualifiedId)).ToList(),
             _lastBehaviorTrace is null || !CollectBehaviorTraces ? null : _lastBehaviorTrace) with
         {
             BehaviorTraces = CollectBehaviorTraces ? _behaviorTraces.ToArray() : [],

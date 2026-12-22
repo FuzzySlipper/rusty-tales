@@ -362,16 +362,15 @@ public sealed class CombatSemanticsTests
     private static Combatant MakeHero(RuleSet rules, Definition cls, string name, string id, decimal hp)
     {
         Character ch = MakeHeroCharacter(cls, null, name, hp);
-        Combatant c = Combatant.FromCharacter(rules, ch);
+        Combatant c = TestFighters.Of(rules, ch, id, side: 0);
         c.Creature.Track("hit_points").Max = hp;
         c.Creature.Track("hit_points").Current = hp;
-        return new Combatant(c.Name, c.Creature, c.Uses, id) { Side = 0 };
+        return c;
     }
 
     private static Combatant MakeMonster(RuleSet rules, Definition monster, string name, DiceRoller dice, string id)
     {
-        Combatant c = Combatant.FromMonster(rules, monster, name, new Evaluator(rules, dice));
-        return new Combatant(c.Name, c.Creature, c.Uses, id) { Side = 1 };
+        return TestFighters.Of(rules, monster, name, dice, id, side: 1);
     }
 
     private static string WriteSemanticsCampaign(TempModules scratch)

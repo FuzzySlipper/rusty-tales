@@ -221,9 +221,9 @@ public sealed class CombatOperationResumeTests
             const string scope = "operation-tail-post-roll";
             DiceRoller dice = new(new EngineRandom(engine.Random), seed, scope);
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
             attacker.Creature.Track("hit_points").Current = 5;
-            Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+            Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -244,11 +244,10 @@ public sealed class CombatOperationResumeTests
             if (restore)
             {
                 activeDice = new DiceRoller(new EngineRandom(engine.Random), seed, scope, saved.NextRandomKey);
-                Evaluator restoredEvaluator = new(rules, activeDice);
                 active = CombatRunner.Restore(rules, combat,
                 [
-                    new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                    new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                    new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                    new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
                 ], activeDice, saved);
                 CombatDecision restoredOffered = AssertDecision(active.Observe(), CombatDecisionKind.PostRoll);
                 Assert.Equal(offered.Id, restoredOffered.Id);
@@ -275,10 +274,10 @@ public sealed class CombatOperationResumeTests
             const string scope = "condition-post-roll";
             DiceRoller dice = new(new EngineRandom(engine.Random), seed, scope);
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Conditioned", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Conditioned", evaluator);
             attacker.ActiveConditions.Apply(rules.Find(DefinitionTypes.Condition, "focus", out _)!);
             attacker.Creature.Track("hit_points").Current = 5;
-            Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+            Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -296,13 +295,12 @@ public sealed class CombatOperationResumeTests
             if (restore)
             {
                 activeDice = new DiceRoller(new EngineRandom(engine.Random), seed, scope, saved.NextRandomKey);
-                Evaluator restoredEvaluator = new(rules, activeDice);
-                Combatant restoredAttacker = Combatant.FromMonster(rules, attackerDefinition, "Conditioned", restoredEvaluator);
+                Combatant restoredAttacker = Combatant.FromCharacter(rules, attacker.Character.Copy());
                 restoredAttacker.ActiveConditions.Apply(rules.Find(DefinitionTypes.Condition, "focus", out _)!);
                 active = CombatRunner.Restore(rules, combat,
                 [
                     new CombatSide("Attackers", [restoredAttacker]),
-                    new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                    new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
                 ], activeDice, saved);
                 CombatDecision restoredOffered = AssertDecision(active.Observe(), CombatDecisionKind.PostRoll);
                 Assert.Equal(offered.Id, restoredOffered.Id);
@@ -472,7 +470,7 @@ public sealed class CombatOperationResumeTests
             Evaluator evaluator = new(rules, dice);
             character.Tracks["hit_points"].Current = 5;
             Combatant attacker = Combatant.FromCharacter(rules, character);
-            Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+            Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -495,13 +493,12 @@ public sealed class CombatOperationResumeTests
             if (restore)
             {
                 activeDice = new DiceRoller(new EngineRandom(engine.Random), seed, scope, saved.NextRandomKey);
-                Evaluator restoredEvaluator = new(rules, activeDice);
                 activeCharacter = character.Copy();
                 Combatant restoredAttacker = Combatant.FromCharacter(rules, activeCharacter);
                 active = CombatRunner.Restore(rules, combat,
                 [
                     new CombatSide("Attackers", [restoredAttacker]),
-                    new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                    new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
                 ], activeDice, saved);
                 CombatDecision restoredOffered = AssertDecision(active.Observe(), CombatDecisionKind.PostRoll);
                 Assert.Equal(offered.Id, restoredOffered.Id);
@@ -561,9 +558,9 @@ public sealed class CombatOperationResumeTests
             const string scope = "operation-tail-hit";
             DiceRoller dice = new(new EngineRandom(engine.Random), seed, scope);
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
             attacker.Creature.Track("hit_points").Current = 5;
-            Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+            Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -583,11 +580,10 @@ public sealed class CombatOperationResumeTests
             if (restore)
             {
                 DiceRoller restoredDice = new(new EngineRandom(engine.Random), seed, scope, saved.NextRandomKey);
-                Evaluator restoredEvaluator = new(rules, restoredDice);
                 active = CombatRunner.Restore(rules, combat,
                 [
-                    new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                    new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                    new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                    new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
                 ], restoredDice, saved);
             }
 
@@ -613,9 +609,9 @@ public sealed class CombatOperationResumeTests
             const string scope = "operation-tail-nested";
             DiceRoller dice = new(new EngineRandom(engine.Random), seed, scope);
             Evaluator evaluator = new(rules, dice);
-            Combatant attacker = Combatant.FromMonster(rules, attackerDefinition, "Attacker", evaluator);
+            Combatant attacker = Combatant.FromDefinition(rules, attackerDefinition, "Attacker", evaluator);
             attacker.Creature.Track("hit_points").Current = 5;
-            Combatant guard = Combatant.FromMonster(rules, guardDefinition, "Guard", evaluator);
+            Combatant guard = Combatant.FromDefinition(rules, guardDefinition, "Guard", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Attackers", [attacker]),
@@ -635,11 +631,10 @@ public sealed class CombatOperationResumeTests
             if (restore)
             {
                 DiceRoller restoredDice = new(new EngineRandom(engine.Random), seed, scope, saved.NextRandomKey);
-                Evaluator restoredEvaluator = new(rules, restoredDice);
                 active = CombatRunner.Restore(rules, combat,
                 [
-                    new CombatSide("Attackers", [Combatant.FromMonster(rules, attackerDefinition, "Attacker", restoredEvaluator)]),
-                    new CombatSide("Guards", [Combatant.FromMonster(rules, guardDefinition, "Guard", restoredEvaluator)]),
+                    new CombatSide("Attackers", [Combatant.FromCharacter(rules, attacker.Character.Copy())]),
+                    new CombatSide("Guards", [Combatant.FromCharacter(rules, guard.Character.Copy())]),
                 ], restoredDice, saved);
             }
 
@@ -664,9 +659,9 @@ public sealed class CombatOperationResumeTests
             const string scope = "operation-tail-movement";
             DiceRoller dice = new(new EngineRandom(engine.Random), seed, scope);
             Evaluator evaluator = new(rules, dice);
-            Combatant mover = Combatant.FromMonster(rules, moverDefinition, "Mover", evaluator);
+            Combatant mover = Combatant.FromDefinition(rules, moverDefinition, "Mover", evaluator);
             mover.Creature.Track("hit_points").Current = 5;
-            Combatant watcher = Combatant.FromMonster(rules, watcherDefinition, "Watcher", evaluator);
+            Combatant watcher = Combatant.FromDefinition(rules, watcherDefinition, "Watcher", evaluator);
             CombatRunner runner = CombatRunner.Create(rules, combat,
             [
                 new CombatSide("Movers", [mover]),
@@ -687,11 +682,10 @@ public sealed class CombatOperationResumeTests
             if (restore)
             {
                 DiceRoller restoredDice = new(new EngineRandom(engine.Random), seed, scope, saved.NextRandomKey);
-                Evaluator restoredEvaluator = new(rules, restoredDice);
                 active = CombatRunner.Restore(rules, combat,
                 [
-                    new CombatSide("Movers", [Combatant.FromMonster(rules, moverDefinition, "Mover", restoredEvaluator)]),
-                    new CombatSide("Watchers", [Combatant.FromMonster(rules, watcherDefinition, "Watcher", restoredEvaluator)]),
+                    new CombatSide("Movers", [Combatant.FromCharacter(rules, mover.Character.Copy())]),
+                    new CombatSide("Watchers", [Combatant.FromCharacter(rules, watcher.Character.Copy())]),
                 ], restoredDice, saved, setup: setup);
             }
 

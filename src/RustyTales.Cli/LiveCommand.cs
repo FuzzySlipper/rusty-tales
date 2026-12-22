@@ -61,8 +61,8 @@ internal static class LiveCommand
         Act payloads (`tales live act`, tales.command.v1 JSON):
           {"action":"open","campaign":"ultima-vale","seed":"7"}
           {"action":"play","command":"choose 1"}
-          {"action":"combat-action","actor":"side-1-member-1","choice":"...","targets":["side-2-member-1"]}
-          {"action":"combat-end-turn","actor":"side-1-member-1"}
+          {"action":"combat-action","actor":"ada.2","choice":"...","targets":["tale.goblin.4"]}
+          {"action":"combat-end-turn","actor":"ada.2"}
           {"action":"continue"}
 
         External companion seats (`tales live seat`):

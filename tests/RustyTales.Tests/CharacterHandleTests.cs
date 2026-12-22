@@ -344,7 +344,7 @@ public sealed class CharacterHandleTests
         (ModuleSet set, CampaignRunner runner) = Start(camp, scratch);
         runner.RunEvent(set.Rules!.Find(DefinitionTypes.Event, "hc-camp:fight", out _)!, DeterministicRandom.Shared);
         CombatDecision decision = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
-        Assert.Equal("side-1-member-1", decision.ActorId);
+        Assert.Equal(TestFighters.At(runner, 1, 1), decision.ActorId);
         Assert.Equal("""[{"down":false,"hp":10},{"down":false,"hp":10}]""", View(runner));
         string action = decision.Actions.First(entry => entry.Name == "Wound").Id;
         CampaignCombatCommandResult result = runner.Fights.SubmitCombat(new CombatCommand.UseAction(decision.ActorId, action, [decision.ActorId]), DeterministicRandom.Shared);

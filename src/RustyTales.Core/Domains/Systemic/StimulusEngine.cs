@@ -1059,6 +1059,10 @@ public static class StimulusEngine
         {
             facts.Add(new SceneConditionFact(memberIndex + 1, runner.State.Party[memberIndex].Name, condition.Name, false));
         }
+        else if (holder.Character is Character other)
+        {
+            runner.Fights.ConditionEnded(other, condition);
+        }
         else if (holder.Kind == "bodymember"
             && Tactics.TacticsTargetProvider.TryParseMemberPlace(holder.Place.Key, out string areaId, out string bodyId, out string memberId))
         {

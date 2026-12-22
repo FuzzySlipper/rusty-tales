@@ -204,7 +204,7 @@ public sealed class CombatFormationTests
             CampaignTests.Run(scratch, "character", "new", "--module", Path.Combine(boards, "board-rules"), "--class", klass, "--name", name, "--attributes", "power=12", "--seed", seed, "--out", $"{name.ToLowerInvariant()}.json");
         }
 
-        File.WriteAllLines(Path.Combine(scratch.Root, "first.script"), ["east", "combat action side-1-member-1 side-1-member-1/use/1/board-rules:brace side-1-member-1", "combat action side-1-member-2 side-1-member-2/use/1/board-rules:brace side-1-member-2", "combat action side-1-member-3 side-1-member-3/use/0/board-rules:strike side-2-member-1", "combat inspect"]);
+        File.WriteAllLines(Path.Combine(scratch.Root, "first.script"), ["east", "combat action ada.2 ada.2/use/1/board-rules:brace ada.2", "combat action brom.3 brom.3/use/1/board-rules:brace brom.3", "combat action cleo.4 cleo.4/use/0/board-rules:strike board-rules.raider.6", "combat inspect"]);
         File.WriteAllLines(Path.Combine(scratch.Root, "then.script"), ["combat inspect"]);
         string[] play = ["play", "--campaign", Path.Combine(boards, "board-camp"), "--modules", boards, "--combat-control", "manual"];
         (int code, string before) = CampaignTests.Run(scratch, [.. play, "--seed", "1", "--party", "ada.json,brom.json,cleo.json,dov.json", "--script", "first.script", "--save", "fight.json"]);
@@ -213,8 +213,8 @@ public sealed class CombatFormationTests
         Assert.True(code == 0, after);
 
         static string[] Boards(string transcript) => transcript.Split('\n').Where(line => line.Contains("board side", StringComparison.Ordinal)).TakeLast(2).ToArray();
-        Assert.Contains("Raider 1 (side-2-member-1) at 0,0 row 1 depth 0 down", Boards(before)[1], StringComparison.Ordinal);
-        Assert.Contains("Slinger (side-2-member-4) at 0,1 row 2 depth 0", Boards(before)[1], StringComparison.Ordinal);
+        Assert.Contains("Raider 1 (board-rules.raider.6) at 0,0 row 1 depth 0 down", Boards(before)[1], StringComparison.Ordinal);
+        Assert.Contains("Slinger (board-rules.slinger.9) at 0,1 row 2 depth 0", Boards(before)[1], StringComparison.Ordinal);
         Assert.Equal(Boards(before), Boards(after));
     }
 
@@ -234,7 +234,7 @@ public sealed class CombatFormationTests
             CampaignTests.Run(scratch, "character", "new", "--module", Path.Combine(scratch.Root, "board-rules"), "--class", klass, "--name", name, "--attributes", "power=12", "--seed", seed, "--out", $"{name.ToLowerInvariant()}.json");
         }
 
-        File.WriteAllLines(Path.Combine(scratch.Root, "in.script"), ["east", "combat action side-1-member-1 side-1-member-1/use/0/board-rules:strike side-2-member-4 side-2-member-4"]);
+        File.WriteAllLines(Path.Combine(scratch.Root, "in.script"), ["east", "combat action ada.2 ada.2/use/0/board-rules:strike board-rules.slinger.9 board-rules.slinger.9"]);
         (int code, string output) = CampaignTests.Run(scratch, "play", "--campaign", Path.Combine(scratch.Root, "board-camp"), "--modules", scratch.Root, "--party", "ada.json,brom.json,cleo.json,dov.json", "--seed", "1", "--combat-control", "manual", "--script", "in.script");
         Assert.True(code == 0, output);
         int first = output.IndexOf("Strike 1 of 2 goes to Slinger.", StringComparison.Ordinal);

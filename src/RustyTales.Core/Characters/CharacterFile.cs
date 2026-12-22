@@ -155,7 +155,7 @@ public static class CharacterFile
         new("pools", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.ObjectKind([new("current", new RustyTales.Kernel.Definitions.NumberKind(), false, "Current pool value."), new("max", new RustyTales.Kernel.Definitions.NumberKind(), false, "Maximum pool value.")])), false, "Persistent character-scoped named resource pools (for example per-realm spell point pools)."),
     ];
 
-    private static readonly string[] Fields = ["format", "modules", "npc", .. DataFields.Select(field => field.Name)];
+    private static readonly string[] Fields = ["format", "modules", "definition", "acts_as", .. DataFields.Select(field => field.Name)];
 
     public static string ToJson(Character character)
     {
@@ -194,10 +194,27 @@ public static class CharacterFile
 
                 writer.WriteEndObject();
             }
-            if (character.Npc is Definition npc)
+            if (character.Template is Definition template)
             {
-                writer.WriteString("npc", npc.QualifiedId);
+                writer.WriteString("definition", template.QualifiedId);
             }
+
+            if (character.ActsAs is ActingLevel acting)
+            {
+                writer.WriteStartObject("acts_as");
+                if (acting.Class is Definition actingClass)
+                {
+                    writer.WriteString("class", actingClass.QualifiedId);
+                }
+
+                if (acting.Level is int actingLevel)
+                {
+                    writer.WriteNumber("level", actingLevel);
+                }
+
+                writer.WriteEndObject();
+            }
+
             writer.WriteStartArray("modules");
             foreach (ModuleStamp module in character.Modules)
             {
@@ -996,6 +1013,12 @@ public static class CharacterFile
             }
 
             Character character = new() { Id = root.TryGetProperty("id", out _) ? (Text(root, "id") ?? "") : "", Name = name, Modules = modules, Race = race, Creation = creation, Lifepath = lifepath };
+            if (root.TryGetProperty("definition", out _))
+            {
+                character.Template = ReadTemplate(root);
+            }
+
+            ReadActsAs(root, character);
             ReadCapabilities(root, character);
             if (root.TryGetProperty("maps", out JsonElement mapsEl))
             {
@@ -1190,11 +1213,6 @@ public static class CharacterFile
 
             ReadEquipment(root, "equipment", character.Equipment);
             ReadPack(root, "pack", character.Pack);
-            if (root.TryGetProperty("npc", out _))
-            {
-                character.Npc = Reference(root, "npc", DefinitionTypes.Npc);
-            }
-
             character.RetainedSpells = Flag(root, "retained_spells");
             ReadList(root, "spells", DefinitionTypes.Spell, droppable: true, into: character.Spells);
             ReadList(root, "memorised", DefinitionTypes.Spell, droppable: true, into: character.Memorised);
@@ -1232,6 +1250,32 @@ public static class CharacterFile
         {
             CheckLegal(character);
             return _errors == 0;
+        }
+
+        private Definition? ReadTemplate(JsonElement root)
+        {
+            string id = Text(root, "definition") ?? "";
+            return _rules.Find(DefinitionTypes.Npc, id, out _)
+                ?? _rules.Find(DefinitionTypes.Monster, id, out _)
+                ?? Resolve(id, "$.definition", DefinitionTypes.Npc);
+        }
+
+        private void ReadActsAs(JsonElement root, Character character)
+        {
+            if (!root.TryGetProperty("acts_as", out JsonElement acts))
+            {
+                return;
+            }
+
+            if (acts.ValueKind != JsonValueKind.Object)
+            {
+                Error("$.acts_as", "acts_as must be an object { \"class\"?, \"level\"? }.");
+                return;
+            }
+
+            Definition? actingClass = acts.TryGetProperty("class", out _) ? Reference(acts, "class", DefinitionTypes.Class, "$.acts_as") : null;
+            int? level = acts.TryGetProperty("level", out JsonElement given) && given.ValueKind == JsonValueKind.Number && given.TryGetInt32(out int whole) ? whole : null;
+            character.ActsAs = new ActingLevel(actingClass, level);
         }
 
         private void ReadCapabilities(JsonElement root, Character character)
@@ -1830,7 +1874,8 @@ public static class CharacterFile
                 }
             }
 
-            foreach (Definition missing in attributes.Where(attribute => !given.TryGetProperty(attribute.Id, out _)))
+            // What a definition's own stats don't give a creature is the attribute's default, so it needn't have every score.
+            foreach (Definition missing in attributes.Where(attribute => character.Template?.Type != DefinitionTypes.Monster && !given.TryGetProperty(attribute.Id, out _)))
             {
                 Error("$.attributes", $"Missing attribute {missing.Id}.");
             }

@@ -131,7 +131,7 @@ public sealed class FightConditionTimingTests
             StartFight(set, runner);
             CombatDecision decision = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
             CombatActionChoice surge = decision.Actions.Single(action => action.Name == "Surge");
-            CampaignCombatCommandResult cast = runner.Fights.SubmitCombat(new CombatCommand.UseAction(decision.ActorId, surge.Id, ["side-2-member-1"]), DeterministicRandom.Shared);
+            CampaignCombatCommandResult cast = runner.Fights.SubmitCombat(new CombatCommand.UseAction(decision.ActorId, surge.Id, [TestFighters.At(runner, 2, 1)]), DeterministicRandom.Shared);
             Assert.True(cast.Accepted, cast.Reason);
             told = cast.Observation.Facts.Select(fact => fact.Describe()).ToList();
             Win(runner);
@@ -168,7 +168,7 @@ public sealed class FightConditionTimingTests
     {
         CombatDecision decision = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
         CampaignCombatCommandResult result = runner.Fights.SubmitCombat(
-            new CombatCommand.UseAction(decision.ActorId, decision.Actions[0].Id, ["side-2-member-1"]),
+            new CombatCommand.UseAction(decision.ActorId, decision.Actions[0].Id, [TestFighters.At(runner, 2, 1)]),
             DeterministicRandom.Shared);
         Assert.True(result.Accepted, result.Reason);
         Assert.Null(runner.State.PendingCombat);

@@ -237,12 +237,14 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
         (int cellX, int cellY, double wx, double wy, double wz) = memberIndex >= 0
             ? CoreTargetHelpers.PartyMemberWorldLocation(campaign, memberIndex)
             : default;
+        // Whoever the party is fighting goes by what the party knows them as.
+        string name = memberIndex < 0 && runner.Fights.FighterOf(member) is Combat.Combatant fighter ? fighter.DisplayName : member.Name;
         ResolvedEntity resolved = new()
         {
             Place = parsed,
-            Name = member.Name,
+            Name = name,
             Kind = "party",
-            DisplayToken = member.Name,
+            DisplayToken = name,
             LocalId = memberIndex >= 0 ? (memberIndex + 1).ToString() : member.Id,
             Character = member,
             Creature = creature,

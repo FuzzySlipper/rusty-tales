@@ -45,21 +45,15 @@ public sealed class TacticalPlanTests
         Definition attack = rules.Find(DefinitionTypes.Action, "classic:melee_attack", out _)!;
         Definition close = rules.Find(DefinitionTypes.Action, "classic:close", out _)!;
 
-        Creature actorCreature = CreatureWithHitPoints("actor", 10);
-        Combatant actor = new("Actor", actorCreature,
-            [
-                new UseOption(attack, "strike", profile.Rules[0].Steps[0].Parameters),
-                new UseOption(close, "Close", new Dictionary<string, CompiledExpression>()),
-            ],
-            "actor")
-        {
-            Side = 0,
-            Controller = CombatControlMode.Automatic,
-        };
-        Creature targetCreature = CreatureWithHitPoints("target", 10);
-        Combatant target = new("Target", targetCreature, [], "target") { Side = 1 };
-        actorCreature.Position = new Cell(0, 0);
-        targetCreature.Position = new Cell(3, 0);
+        Combatant actor = TestFighters.Plain(rules, "Actor", "actor", side: 0, hitPoints: 10, maximum: 10);
+        TestFighters.Only(
+            actor,
+            new UseOption(attack, "strike", profile.Rules[0].Steps[0].Parameters),
+            new UseOption(close, "Close", new Dictionary<string, CompiledExpression>()));
+        actor.Controller = CombatControlMode.Automatic;
+        Combatant target = TestFighters.Plain(rules, "Target", "target", side: 1, hitPoints: 10, maximum: 10);
+        actor.Creature.Position = new Cell(0, 0);
+        target.Creature.Position = new Cell(3, 0);
 
         Definition combat = rules.Find(DefinitionTypes.Combat, "classic:standard", out _)!;
         CombatBehaviorController controller = new(rules, combat, CombatField.Of(combat));
@@ -86,7 +80,7 @@ public sealed class TacticalPlanTests
 
         controller.Commit(movement);
         Assert.True(controller.States[actor.Id].Committed);
-        actorCreature.Position = new Cell(2, 0);
+        actor.Creature.Position = new Cell(2, 0);
 
         CombatActionChoice attackChoice = ActionChoice(attack, target, []);
         CombatBehaviorProposal? attackProposal = controller.Propose(actor, Observation(actor.Id, attackChoice));
@@ -140,21 +134,15 @@ public sealed class TacticalPlanTests
         Definition action = rules.Find(DefinitionTypes.Action, "classic:melee_attack", out _)!;
         Definition close = rules.Find(DefinitionTypes.Action, "classic:close", out _)!;
 
-        Creature actorCreature = CreatureWithHitPoints("actor", 10);
-        Combatant actor = new("Actor", actorCreature,
-            [
-                new UseOption(close, "close", profile.Rules[0].Steps[0].Parameters),
-                new UseOption(action, "strike", profile.Rules[0].Steps[1].Parameters),
-            ],
-            "actor")
-        {
-            Side = 0,
-            Controller = CombatControlMode.Automatic,
-        };
-        Creature targetCreature = CreatureWithHitPoints("target", 10);
-        Combatant target = new("Target", targetCreature, [], "target") { Side = 1 };
-        actorCreature.Position = new Cell(0, 0);
-        targetCreature.Position = new Cell(3, 0);
+        Combatant actor = TestFighters.Plain(rules, "Actor", "actor", side: 0, hitPoints: 10, maximum: 10);
+        TestFighters.Only(
+            actor,
+            new UseOption(close, "close", profile.Rules[0].Steps[0].Parameters),
+            new UseOption(action, "strike", profile.Rules[0].Steps[1].Parameters));
+        actor.Controller = CombatControlMode.Automatic;
+        Combatant target = TestFighters.Plain(rules, "Target", "target", side: 1, hitPoints: 10, maximum: 10);
+        actor.Creature.Position = new Cell(0, 0);
+        target.Creature.Position = new Cell(3, 0);
 
         Definition combat = rules.Find(DefinitionTypes.Combat, "classic:standard", out _)!;
         CombatBehaviorController controller = new(rules, combat, CombatField.Of(combat));
@@ -172,7 +160,7 @@ public sealed class TacticalPlanTests
         Assert.False(first.MovementOnly);
         Assert.Equal([target.Id], command.TargetIds);
         Assert.Equal([new Cell(1, 0), new Cell(2, 0)], command.Path);
-        Assert.Equal(10m, actorCreature.Track("hit_points").Current);
+        Assert.Equal(10m, actor.Creature.Track("hit_points").Current);
         Assert.Empty(controller.States);
 
         controller.Commit(first);
@@ -239,21 +227,15 @@ public sealed class TacticalPlanTests
         Definition close = rules.Find(DefinitionTypes.Action, "classic:close", out _)!;
         Definition attack = rules.Find(DefinitionTypes.Action, "classic:melee_attack", out _)!;
 
-        Creature actorCreature = CreatureWithHitPoints("actor", 10);
-        actorCreature.Position = new Cell(0, 0);
-        Combatant actor = new("Actor", actorCreature,
-            [
-                new UseOption(close, "close", new Dictionary<string, CompiledExpression>()),
-                new UseOption(attack, "strike", profile.Rules[0].Steps[1].Parameters),
-            ],
-            "actor")
-        {
-            Side = 0,
-            Controller = CombatControlMode.Automatic,
-        };
-        Creature targetCreature = CreatureWithHitPoints("target", 10);
-        targetCreature.Position = new Cell(1, 0);
-        Combatant target = new("Target", targetCreature, [], "target") { Side = 1 };
+        Combatant actor = TestFighters.Plain(rules, "Actor", "actor", side: 0, hitPoints: 10, maximum: 10);
+        actor.Creature.Position = new Cell(0, 0);
+        TestFighters.Only(
+            actor,
+            new UseOption(close, "close", new Dictionary<string, CompiledExpression>()),
+            new UseOption(attack, "strike", profile.Rules[0].Steps[1].Parameters));
+        actor.Controller = CombatControlMode.Automatic;
+        Combatant target = TestFighters.Plain(rules, "Target", "target", side: 1, hitPoints: 10, maximum: 10);
+        target.Creature.Position = new Cell(1, 0);
 
         CombatBehaviorController controller = new(rules, combat, CombatField.Of(combat));
         controller.Assign(actor.Id, profile);
@@ -340,26 +322,20 @@ public sealed class TacticalPlanTests
         Definition close = rules.Find(DefinitionTypes.Action, "classic:close", out _)!;
         CombatField field = CombatField.Of(combat, encounter)!;
 
-        Creature actorCreature = CreatureWithHitPoints("actor", 10);
-        actorCreature.Position = new Cell(0, 1);
-        Combatant actor = new("Actor", actorCreature,
-            [
-                new UseOption(attack, "shoot", profile.Rules[0].Steps[0].Parameters),
-                new UseOption(close, "close", new Dictionary<string, CompiledExpression>()),
-            ],
-            "actor")
-        {
-            Side = 0,
-            Controller = CombatControlMode.Automatic,
-        };
-        Creature targetCreature = CreatureWithHitPoints("target", 10);
-        targetCreature.Position = new Cell(3, 1);
-        Combatant target = new("Target", targetCreature, [], "target") { Side = 1 };
-        Assert.False(field.CanSee(actorCreature.Position!.Value, targetCreature.Position!.Value));
+        Combatant actor = TestFighters.Plain(rules, "Actor", "actor", side: 0, hitPoints: 10, maximum: 10);
+        actor.Creature.Position = new Cell(0, 1);
+        TestFighters.Only(
+            actor,
+            new UseOption(attack, "shoot", profile.Rules[0].Steps[0].Parameters),
+            new UseOption(close, "close", new Dictionary<string, CompiledExpression>()));
+        actor.Controller = CombatControlMode.Automatic;
+        Combatant target = TestFighters.Plain(rules, "Target", "target", side: 1, hitPoints: 10, maximum: 10);
+        target.Creature.Position = new Cell(3, 1);
+        Assert.False(field.CanSee(actor.Creature.Position!.Value, target.Creature.Position!.Value));
 
         // Stands in for the resolver: the shot is legal from any cell that sees the target.
         CombatBehaviorController controller = new(rules, combat, field,
-            (_, _, _, endpoint) => field.CanSee(endpoint, targetCreature.Position!.Value));
+            (_, _, _, endpoint) => field.CanSee(endpoint, target.Creature.Position!.Value));
         controller.Assign(actor.Id, profile);
         controller.Register([actor, target]);
         CombatActionChoice closeChoice = new(
@@ -378,7 +354,7 @@ public sealed class TacticalPlanTests
         Assert.Equal(closeChoice.Id, movement.ActionId);
         Assert.Equal([new Cell(1, 0), new Cell(2, 0)], movement.Path);
         controller.Commit(movementProposal);
-        actorCreature.Position = new Cell(2, 0);
+        actor.Creature.Position = new Cell(2, 0);
 
         CombatActionChoice attackChoice = new(
             $"{actor.Id}/use/0/{attack.QualifiedId}",
@@ -481,10 +457,8 @@ public sealed class TacticalPlanTests
             using ITalesRandomStream stream = streamRandom.CreateScoped(9343, "tactical-ranged-resolver");
             DiceRoller dice = new(streamRandom, stream);
             Evaluator evaluator = new(rules, dice);
-            Combatant actor = Combatant.FromMonster(rules, monster, "Screened shooter", evaluator);
-            actor.Uses.RemoveAll(use => use.Action != close);
-            actor.Uses.Add(new UseOption(missile, "screened shot", profile.Rules[0].Steps[0].Parameters));
-            Combatant target = Combatant.FromMonster(rules, monster, "Pillar target", evaluator);
+            Combatant actor = Combatant.FromDefinition(rules, monster, "Screened shooter", evaluator);
+            Combatant target = Combatant.FromDefinition(rules, monster, "Pillar target", evaluator);
             actor.Controller = CombatControlMode.Automatic;
             target.Controller = CombatControlMode.Manual;
             target.Creature.Track(track.Id).Max = 100;
@@ -500,6 +474,8 @@ public sealed class TacticalPlanTests
                 dice,
                 encounter,
                 new CombatSetup([new Cell(0, 1), new Cell(3, 1)], SurprisedSide: -1));
+            actor.Uses.RemoveAll(use => use.Action != close);
+            actor.Uses.Add(new UseOption(missile, "screened shot", profile.Rules[0].Steps[0].Parameters));
             runner.BehaviorController.Assign(actor.Id, profile);
             runner.CollectBehaviorTraces = true;
 
@@ -664,27 +640,12 @@ public sealed class TacticalPlanTests
             const string scope = "authored-price-fallback";
             DiceRoller dice = new(new EngineRandom(engine.Random), seed, scope);
             Evaluator evaluator = new(rules, dice);
-            Creature actorCreature = CreatureWithHitPoints("actor", 10);
-            actorCreature.Track("mana").Current = 0;
-            actorCreature.Track("mana").Max = 10;
-            Combatant actor = new(
-                "Actor",
-                actorCreature,
-                [
-                    new UseOption(prepAction, "Prepare position", new Dictionary<string, CompiledExpression>()),
-                    new UseOption(unstableAction, "Unstable spell", new Dictionary<string, CompiledExpression>(), unstableSpell),
-                    new UseOption(fallbackAction, "Fallback attack", new Dictionary<string, CompiledExpression>()),
-                ],
-                "actor")
-            {
-                Side = 0,
-                Controller = CombatControlMode.Manual,
-            };
-            Combatant target = new("Target", CreatureWithHitPoints("target", 20), [], "target")
-            {
-                Side = 1,
-                Controller = CombatControlMode.Manual,
-            };
+            Combatant actor = TestFighters.Plain(rules, "Actor", "actor", side: 0, hitPoints: 10, maximum: 10);
+            actor.Creature.Track("mana").Current = 0;
+            actor.Creature.Track("mana").Max = 10;
+            actor.Controller = CombatControlMode.Manual;
+            Combatant target = TestFighters.Plain(rules, "Target", "target", side: 1, hitPoints: 20, maximum: 20);
+            target.Controller = CombatControlMode.Manual;
 
             CombatRunner runner = CombatRunner.Create(
                 rules,
@@ -692,6 +653,12 @@ public sealed class TacticalPlanTests
                 [new CombatSide("Party", [actor]), new CombatSide("Enemy", [target])],
                 dice,
                 setup: new CombatSetup([new Cell(0, 0), new Cell(3, 0)]));
+            TestFighters.Only(target);
+            TestFighters.Only(
+                actor,
+                new UseOption(prepAction, "Prepare position", new Dictionary<string, CompiledExpression>()),
+                new UseOption(unstableAction, "Unstable spell", new Dictionary<string, CompiledExpression>(), unstableSpell),
+                new UseOption(fallbackAction, "Fallback attack", new Dictionary<string, CompiledExpression>()));
             runner.BehaviorController.Assign(actor.Id, profile);
             runner.CollectBehaviorTraces = true;
 
@@ -785,28 +752,14 @@ public sealed class TacticalPlanTests
             const string scope = "partial-spell-cost-moves";
             DiceRoller dice = new(new EngineRandom(engine.Random), seed, scope);
             Evaluator evaluator = new(rules, dice);
-            Creature actorCreature = CreatureWithHitPoints("actor", 10);
-            actorCreature.Track("mana").Current = 0;
-            actorCreature.Track("mana").Max = 10;
-            actorCreature.Track("fragile").Current = 0;
-            actorCreature.Track("fragile").Max = 1;
-            Combatant actor = new(
-                "Actor",
-                actorCreature,
-                [
-                    new UseOption(unstableAction, "Unstable move", new Dictionary<string, CompiledExpression>(), unstableSpell),
-                    new UseOption(fallbackAction, "Fallback move", new Dictionary<string, CompiledExpression>()),
-                ],
-                "actor")
-            {
-                Side = 0,
-                Controller = CombatControlMode.Manual,
-            };
-            Combatant target = new("Target", CreatureWithHitPoints("target", 20), [], "target")
-            {
-                Side = 1,
-                Controller = CombatControlMode.Manual,
-            };
+            Combatant actor = TestFighters.Plain(rules, "Actor", "actor", side: 0, hitPoints: 10, maximum: 10);
+            actor.Creature.Track("mana").Current = 0;
+            actor.Creature.Track("mana").Max = 10;
+            actor.Creature.Track("fragile").Current = 0;
+            actor.Creature.Track("fragile").Max = 1;
+            actor.Controller = CombatControlMode.Manual;
+            Combatant target = TestFighters.Plain(rules, "Target", "target", side: 1, hitPoints: 20, maximum: 20);
+            target.Controller = CombatControlMode.Manual;
 
             CombatRunner runner = CombatRunner.Create(
                 rules,
@@ -814,6 +767,11 @@ public sealed class TacticalPlanTests
                 [new CombatSide("Party", [actor]), new CombatSide("Enemy", [target])],
                 dice,
                 setup: new CombatSetup([new Cell(0, 0), new Cell(5, 0)], SurprisedSide: -1));
+            TestFighters.Only(target);
+            TestFighters.Only(
+                actor,
+                new UseOption(unstableAction, "Unstable move", new Dictionary<string, CompiledExpression>(), unstableSpell),
+                new UseOption(fallbackAction, "Fallback move", new Dictionary<string, CompiledExpression>()));
             CombatObservation observation = runner.Start(1);
             while (observation.PendingDecision?.ActorId != actor.Id)
             {
@@ -918,24 +876,18 @@ public sealed class TacticalPlanTests
         Definition shot = rules.Find(DefinitionTypes.Action, $"tactics:screened_shot_{caseId}", out _)!;
         Definition close = rules.Find(DefinitionTypes.Action, "classic:close", out _)!;
 
-        Creature actorCreature = CreatureWithHitPoints("actor", 10);
-        actorCreature.Position = new Cell(0, 1);
-        Combatant actor = new("Actor", actorCreature,
-            [
-                new UseOption(shot, "shoot", profile.Rules[0].Steps[0].Parameters),
-                new UseOption(close, "close", new Dictionary<string, CompiledExpression>()),
-            ],
-            "actor")
-        {
-            Side = 0,
-            Controller = CombatControlMode.Automatic,
-        };
+        Combatant actor = TestFighters.Plain(rules, "Actor", "actor", side: 0, hitPoints: 10, maximum: 10);
+        actor.Creature.Position = new Cell(0, 1);
+        TestFighters.Only(
+            actor,
+            new UseOption(shot, "shoot", profile.Rules[0].Steps[0].Parameters),
+            new UseOption(close, "close", new Dictionary<string, CompiledExpression>()));
+        actor.Controller = CombatControlMode.Automatic;
         actor.Budget["action"] = budget;
-        Creature targetCreature = CreatureWithHitPoints("target", 10);
-        targetCreature.Position = new Cell(3, 1);
-        Combatant target = new("Target", targetCreature, [], "target") { Side = 1 };
+        Combatant target = TestFighters.Plain(rules, "Target", "target", side: 1, hitPoints: 10, maximum: 10);
+        target.Creature.Position = new Cell(3, 1);
         CombatField field = CombatField.Of(combat, encounter)!;
-        Assert.False(field.CanSee(actorCreature.Position.Value, targetCreature.Position.Value));
+        Assert.False(field.CanSee(actor.Creature.Position.Value, target.Creature.Position.Value));
 
         CombatBehaviorController controller = new(rules, combat, field);
         controller.Assign(actor.Id, profile);
@@ -988,18 +940,12 @@ public sealed class TacticalPlanTests
         CombatBehaviorProfile profile = Assert.Single(rules.CombatBehaviors.Values);
         Definition close = rules.Find(DefinitionTypes.Action, "classic:close", out _)!;
 
-        Creature actorCreature = CreatureWithHitPoints("actor", 10);
-        Combatant actor = new("Actor", actorCreature,
-            [new UseOption(close, "close", new Dictionary<string, CompiledExpression>())],
-            "actor")
-        {
-            Side = 0,
-            Controller = CombatControlMode.Automatic,
-        };
-        Creature targetCreature = CreatureWithHitPoints("target", 10);
-        Combatant target = new("Target", targetCreature, [], "target") { Side = 1 };
-        actorCreature.Position = new Cell(0, 0);
-        targetCreature.Position = new Cell(3, 0);
+        Combatant actor = TestFighters.Plain(rules, "Actor", "actor", side: 0, hitPoints: 10, maximum: 10);
+        TestFighters.Only(actor, new UseOption(close, "close", new Dictionary<string, CompiledExpression>()));
+        actor.Controller = CombatControlMode.Automatic;
+        Combatant target = TestFighters.Plain(rules, "Target", "target", side: 1, hitPoints: 10, maximum: 10);
+        actor.Creature.Position = new Cell(0, 0);
+        target.Creature.Position = new Cell(3, 0);
 
         Definition combat = rules.Find(DefinitionTypes.Combat, "classic:standard", out _)!;
         CombatBehaviorController controller = new(rules, combat, CombatField.Of(combat));
@@ -1049,18 +995,12 @@ public sealed class TacticalPlanTests
         Definition action = rules.Find(DefinitionTypes.Action, "classic:spell_sleep", out _)!;
         Definition spell = rules.Find(DefinitionTypes.Spell, "classic:sleep", out _)!;
 
-        Combatant actor = new(
-            "Caster",
-            CreatureWithHitPoints("caster", 10),
-            [new UseOption(action, "Sleep", profile.Rules[0].Steps[0].Parameters, spell)],
-            "caster")
-        {
-            Side = 0,
-            Controller = CombatControlMode.Automatic,
-        };
+        Combatant actor = TestFighters.Plain(rules, "Caster", "caster", side: 0, hitPoints: 10, maximum: 10);
+        TestFighters.Only(actor, new UseOption(action, "Sleep", profile.Rules[0].Steps[0].Parameters, spell));
+        actor.Controller = CombatControlMode.Automatic;
         actor.CastsLeft[spell] = 1;
-        Combatant firstTarget = new("First", CreatureWithHitPoints("first", 10), [], "first") { Side = 1 };
-        Combatant secondTarget = new("Second", CreatureWithHitPoints("second", 10), [], "second") { Side = 1 };
+        Combatant firstTarget = TestFighters.Plain(rules, "First", "first", side: 1, hitPoints: 10, maximum: 10);
+        Combatant secondTarget = TestFighters.Plain(rules, "Second", "second", side: 1, hitPoints: 10, maximum: 10);
 
         CombatBehaviorController controller = new(rules);
         controller.Assign(actor.Id, profile);
@@ -1119,20 +1059,13 @@ public sealed class TacticalPlanTests
         Definition attack = rules.Find(DefinitionTypes.Action, "classic:melee_attack", out _)!;
         CompiledExpression otherDamage = rules.Compile("1d8", "tactics", Roots.Self | Roots.Target | Roots.Behavior);
 
-        Creature actorCreature = CreatureWithHitPoints("actor", 10);
-        Combatant actor = new(
-            "Actor",
-            actorCreature,
-            [
-                new UseOption(attack, "strike", new Dictionary<string, CompiledExpression> { ["damage"] = otherDamage }, FromItem: "weapon"),
-                new UseOption(attack, "strike", new Dictionary<string, CompiledExpression> { ["damage"] = step.Parameters["damage"] }, FromItem: "wand"),
-            ],
-            "actor")
-        {
-            Side = 0,
-            Controller = CombatControlMode.Automatic,
-        };
-        Combatant target = new("Target", CreatureWithHitPoints("target", 10), [], "target") { Side = 1 };
+        Combatant actor = TestFighters.Plain(rules, "Actor", "actor", side: 0, hitPoints: 10, maximum: 10);
+        TestFighters.Only(
+            actor,
+            new UseOption(attack, "strike", new Dictionary<string, CompiledExpression> { ["damage"] = otherDamage }, FromItem: "weapon"),
+            new UseOption(attack, "strike", new Dictionary<string, CompiledExpression> { ["damage"] = step.Parameters["damage"] }, FromItem: "wand"));
+        actor.Controller = CombatControlMode.Automatic;
+        Combatant target = TestFighters.Plain(rules, "Target", "target", side: 1, hitPoints: 10, maximum: 10);
         CombatTargetChoice targetChoice = new(target.Id, target.Name, target.Side, false, false, target.Creature.Position, 10, 10);
         CombatActionChoice firstChoice = new(
             "actor/use/0/classic:melee_attack",
@@ -1163,15 +1096,9 @@ public sealed class TacticalPlanTests
         Assert.Equal(secondChoice.Id, command.ActionId);
         Assert.Equal([target.Id], command.TargetIds);
 
-        Combatant mismatchedActor = new(
-            "Mismatched",
-            CreatureWithHitPoints("mismatched", 10),
-            [new UseOption(attack, "strike", new Dictionary<string, CompiledExpression> { ["damage"] = otherDamage }, FromItem: "wand")],
-            "mismatched")
-        {
-            Side = 0,
-            Controller = CombatControlMode.Automatic,
-        };
+        Combatant mismatchedActor = TestFighters.Plain(rules, "Mismatched", "mismatched", side: 0, hitPoints: 10, maximum: 10);
+        TestFighters.Only(mismatchedActor, new UseOption(attack, "strike", new Dictionary<string, CompiledExpression> { ["damage"] = otherDamage }, FromItem: "wand"));
+        mismatchedActor.Controller = CombatControlMode.Automatic;
         CombatActionChoice mismatchedChoice = firstChoice with { Id = "mismatched/use/0/classic:melee_attack" };
         CombatObservation mismatchedObservation = new(
             CombatPhase.AwaitingAction,
@@ -1223,20 +1150,12 @@ public sealed class TacticalPlanTests
         RuleSet rules = set.Rules!;
         CombatBehaviorProfile profile = Assert.Single(rules.CombatBehaviors.Values);
         Definition close = rules.Find(DefinitionTypes.Action, "classic:close", out _)!;
-        Creature actorCreature = CreatureWithHitPoints("actor", 10);
-        actorCreature.Position = new Cell(0, 0);
-        Combatant actor = new(
-            "Actor",
-            actorCreature,
-            [new UseOption(close, "close", new Dictionary<string, CompiledExpression>())],
-            "actor")
-        {
-            Side = 0,
-            Controller = CombatControlMode.Automatic,
-        };
-        Creature targetCreature = CreatureWithHitPoints("target", 10);
-        targetCreature.Position = new Cell(2, 0);
-        Combatant target = new("Target", targetCreature, [], "target") { Side = 1 };
+        Combatant actor = TestFighters.Plain(rules, "Actor", "actor", side: 0, hitPoints: 10, maximum: 10);
+        actor.Creature.Position = new Cell(0, 0);
+        TestFighters.Only(actor, new UseOption(close, "close", new Dictionary<string, CompiledExpression>()));
+        actor.Controller = CombatControlMode.Automatic;
+        Combatant target = TestFighters.Plain(rules, "Target", "target", side: 1, hitPoints: 10, maximum: 10);
+        target.Creature.Position = new Cell(2, 0);
         CombatActionChoice choice = ActionChoice(close, target, []);
         CombatObservation observation = Observation(actor.Id, choice);
 
@@ -1279,13 +1198,5 @@ public sealed class TacticalPlanTests
     private static CombatTargetChoice TargetChoice(Combatant target)
     {
         return new CombatTargetChoice(target.Id, target.Name, target.Side, target.Defeated, target.Escaped, target.Creature.Position, 10, 10);
-    }
-
-    private static Creature CreatureWithHitPoints(string label, decimal points)
-    {
-        Creature creature = new(label);
-        creature.Track("hit_points").Current = points;
-        creature.Track("hit_points").Max = points;
-        return creature;
     }
 }

@@ -109,14 +109,14 @@ public sealed class NpcPortraitTests
             PartyFact joined = Assert.Single(runner.Begin(new EngineRandom(engine.Random)).OfType<PartyFact>());
             Assert.True(joined.Joined);
             Character npc = Assert.Single(runner.State.Party.Skip(1));
-            Assert.Equal("tale:guide", npc.Npc!.QualifiedId);
+            Assert.Equal("tale:guide", npc.Template!.QualifiedId);
             Assert.Equal("placeholder-art:fighter_portrait", npc.Portrait!.QualifiedId);
 
             List<ModuleDiagnostic> saveProblems = [];
             CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "save.json", set, saveProblems)
                 ?? throw new InvalidOperationException(string.Join(Environment.NewLine, saveProblems.Select(problem => problem.Message)));
             Assert.Empty(saveProblems);
-            Assert.Equal("tale:guide", restored.Party[1].Npc!.QualifiedId);
+            Assert.Equal("tale:guide", restored.Party[1].Template!.QualifiedId);
             Assert.Equal("placeholder-art:fighter_portrait", restored.Party[1].Portrait!.QualifiedId);
         });
     }
