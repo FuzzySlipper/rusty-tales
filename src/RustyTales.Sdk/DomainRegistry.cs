@@ -245,10 +245,13 @@ public sealed class DomainRegistry
     /// <summary>Scheduled work in phase and domain registration order.</summary>
     public IReadOnlyList<ClockWork> ClockWorkItems { get; }
 
-    /// <summary>Domains that update derived state between discrete deadlines.</summary>
     /// <summary>The simulations C# domains declare; modules declare theirs in <see cref="Scripts.ScriptSet"/>.</summary>
     public IReadOnlyList<Simulations.Simulation> Simulations { get; }
 
+    /// <summary>Those whose groups any script can read and message.</summary>
+    public IEnumerable<Simulations.Simulation> OpenSimulations => Simulations.Where(simulation => simulation.Message is not null);
+
+    /// <summary>Domains that update derived state between discrete deadlines.</summary>
     public IReadOnlyList<ClockPassageObserver> ClockPassageObservers { get; }
 
     /// <summary>Every domain active-time probe, in registration order.</summary>

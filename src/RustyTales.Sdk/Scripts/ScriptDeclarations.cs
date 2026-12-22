@@ -267,7 +267,7 @@ public static class ScriptDeclarations
         text.AppendLine("declare function project<R>(name: string, handler: ((state: State) => R) & ((state: State) => ValidScriptJson<R>)): void;");
         AppendExportFunctions(text, module, context);
         AppendBehaviors(text, registry, module, context);
-        AppendSimulations(text, module, context);
+        AppendSimulations(text, module, context, registry);
         text.AppendLine("/** Sets a state field when the handler returns. */");
         text.AppendLine("declare function set<K extends keyof State>(field: K, value: State[K]): void;");
         text.AppendLine("/** Calls the timer handler `name` once `ms` milliseconds of game time have passed (on the kernel clock, in a real-time area). Optional `tag` replaces any pending timer with the same tag; optional JSON-compatible `payload` is passed as argument 1 to the handler. */");
@@ -715,25 +715,30 @@ public static class ScriptDeclarations
         text.AppendLine("}): void;");
     }
 
-    private static void AppendSimulations(StringBuilder text, ModuleManifest module, ScriptDeclarationContext context)
+    private static void AppendSimulations(StringBuilder text, ModuleManifest module, ScriptDeclarationContext context, DomainRegistry registry)
     {
         text.AppendLine("/** Simulations this module declares in scripts.simulations; implement each with simulation(name, { wake }). */");
         text.AppendLine("interface OwnSimulations {");
         foreach (ScriptSimulation simulation in module.Scripts?.SimulationsOrEmpty ?? [])
         {
-            AppendSimulation(text, simulation.Name, simulation);
+            AppendSimulation(text, simulation.Name, simulation.Description, simulation.State, simulation.Message);
         }
 
         text.AppendLine("}");
         text.AppendLine();
-        text.AppendLine("/** Simulations this module can start, message and read: its own by name, and those of its direct requires as \"<module>:<name>\". */");
+        text.AppendLine("/** Simulations this module can start, message and read: its own by name, and those of its direct requires as \"<module>:<name>\". Tales' own, such as \"actors:roaming\", can only be messaged and read. */");
         text.AppendLine("interface Simulations extends OwnSimulations {");
         foreach (ModuleManifest visible in context.VisibleModules.OrderBy(m => m.Id, StringComparer.Ordinal))
         {
             foreach (ScriptSimulation simulation in visible.Scripts?.SimulationsOrEmpty ?? [])
             {
-                AppendSimulation(text, $"{visible.Id}:{simulation.Name}", simulation);
+                AppendSimulation(text, $"{visible.Id}:{simulation.Name}", simulation.Description, simulation.State, simulation.Message);
             }
+        }
+
+        foreach (Simulations.Simulation simulation in registry.OpenSimulations)
+        {
+            AppendSimulation(text, simulation.Id, simulation.Description, simulation.State, simulation.Message);
         }
 
         text.AppendLine("}");
@@ -776,11 +781,11 @@ public static class ScriptDeclarations
         text.AppendLine("declare function group_status(simulation: SimulationName, group: string): { readonly now: number; readonly settled: number; readonly next: number | null; readonly running: boolean } | null;");
     }
 
-    private static void AppendSimulation(StringBuilder text, string name, ScriptSimulation simulation)
+    private static void AppendSimulation(StringBuilder text, string name, string? description, ScriptRecordType state, ScriptSchemaType? message)
     {
-        AppendDocComment(text, simulation.Description, "    ");
-        text.Append("    ").Append(Quote(name)).Append(": { readonly state: ").Append(simulation.State.ToTypeScript())
-            .Append("; readonly message: ").Append(simulation.Message?.ToTypeScript() ?? "never").AppendLine("; };");
+        AppendDocComment(text, description, "    ");
+        text.Append("    ").Append(Quote(name)).Append(": { readonly state: ").Append(state.ToTypeScript())
+            .Append("; readonly message: ").Append(message?.ToTypeScript() ?? "never").AppendLine("; };");
     }
 
     private static bool IsOptionalRecord(ScriptSchemaType schema) =>

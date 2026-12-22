@@ -36,6 +36,19 @@ public sealed class RestockAndRoamingGroupsTests
         command("sell-out", () => { op({ op: "set_variable", variable: "road:stock", value: 0 }); op({ op: "set_variable", variable: "road:cash", value: 0 }); });
         command("turn-now", (words) => { op({ op: "advance_roaming", ticks: Number(words[1]) }); });
         command("cart-state", (words) => { op({ op: "apply", do: { op: "set_roaming_state", party: "cart", state: words[1] as "roaming" } }); });
+        command("send-word", (words) => {
+          const given = (word: string | undefined) => word === undefined || word === "-" ? null : Number(word);
+          const message = { next_stop: given(words[2]), wait: given(words[3]) };
+          if (words[4]) send({ simulation: "actors:roaming", group: words[1]!, at: Number(words[4]) * 60000, message });
+          else send({ simulation: "actors:roaming", group: words[1]!, message });
+        });
+        command("plan", () => {
+          const party = roaming_parties().find((p) => p.id === "cart")!;
+          say(`${JSON.stringify(group_state("actors:roaming", "cart"))} ${party.route_index} ${party.wait_remaining} ${party.next_stop}`);
+        });
+        command("reroute", (words) => { op({ op: "update_roaming", party: "cart", route_index: Number(words[1]) }); });
+        command("stop-cart", () => { op({ op: "stop_group", simulation: "actors:roaming", group: "cart" }); });
+        command("start-cart", () => { op({ op: "start_group", simulation: "actors:roaming", group: "cart", state: { stop: 0, wait: 1, next_stop: 1 } }); });
         command("break", (words) => { op({ op: "set_variable", variable: "road:broken", value: words[1] === "yes" }); });
         command("clerk", (words) => { op({ op: "start_group", simulation: "clerks", group: "clerk", state: {}, next: Number(words[1]) * 60000 }); });
         simulation("clerks", { wake(group) {
@@ -129,7 +142,13 @@ public sealed class RestockAndRoamingGroupsTests
         public RoamingPartyState Party(string id) => ActorsDomain.StateOf(Runner.State.Domains).RoamingParties[id];
 
         /// <summary>Which stop the cart is at and how many turns it still waits there.</summary>
-        public (int Stop, int Wait) Cart => (Party("cart").RouteIndex, Party("cart").WaitRemaining);
+        public (int Stop, int Wait) Cart => (StopOf("cart"), (int)Plan("cart").GetProperty("wait").GetDecimal());
+
+        public int StopOf(string id) => (int)Plan(id).GetProperty("stop").GetDecimal();
+
+        public IEnumerable<long> WakesOf(string id) => Wakes.Where(wake => wake.Group == id).Select(wake => wake.NowMs);
+
+        private JsonElement Plan(string id) => Groups.Find("actors:roaming", id)!.State;
 
         public decimal Var(string id) => Runner.State.Variables[id].Number;
 
@@ -274,9 +293,15 @@ public sealed class RestockAndRoamingGroupsTests
         play = new(other, Write(other, campaign: "\"roaming_auto_advance\": false,"));
         play.Do("wait 3d", "east");
         Assert.Equal((0, 1), play.Cart);
-        Assert.DoesNotContain(play.Groups.All, group => group.Simulation == "actors:roaming");
+        Assert.Empty(play.WakesOf("cart"));
         play.Do("turn-now 2");
         Assert.Equal((2, 2), play.Cart);
+
+        // A message still changes the plan, and the script still gives the turns.
+        play.Do("send-word cart 1 1", "wait 1h", "reload");
+        Assert.Equal((2, 1), play.Cart);
+        play.Do("turn-now 1");
+        Assert.Equal((1, 1), play.Cart);
 
         using TempModules wrong = new();
         Assert.Contains("roaming_turn_minutes must be more than 0", Assert.ThrowsAny<Exception>(() => Write(wrong, campaign: "\"roaming_turn_minutes\": 0,")).Message);
@@ -329,11 +354,89 @@ public sealed class RestockAndRoamingGroupsTests
         using TempModules scratch = new();
         Play play = new(scratch, Write(scratch));
         play.Do("wait 90m", "cart-state departed", "reload");
-        Assert.Null(play.Groups.Find("actors:roaming", "cart"));
+        Assert.Null(play.Groups.Find("actors:roaming", "cart")!.NextMs);
         play.Do("wait 2d", "wait 15m", "cart-state roaming");
         Assert.Equal((1, 1), play.Cart);
         play.Do("wait 15m");
         Assert.Equal((2, 2), play.Cart);
+    }
+
+    /// <summary>
+    /// The cart is told at 00:30 to go to stop 2 instead of stop 1. It goes there at 01:00, when it would have left
+    /// anyway, and the message is no turn, wherever the save falls and however the time is split.
+    /// </summary>
+    [Theory]
+    [InlineData("wait 30m, send-word cart 2, reload, wait 30m")]
+    [InlineData("wait 30m, send-word cart 2, wait 10m, reload, wait 20m")]
+    [InlineData("send-word cart 2 - 30, reload, wait 1h")]
+    [InlineData("send-word cart 2 - 30, wait 20m, reload, wait 20m, wait 20m")]
+    [InlineData("send-word cart 2 - 60, wait 30m, reload, wait 30m")]
+    public void A_message_changes_where_a_party_goes_next_and_gives_it_no_extra_turn(string commands)
+    {
+        using TempModules scratch = new();
+        Play play = new(scratch, Write(scratch));
+        string[] all = commands.Split(", ");
+        play.Do(all[..^1]);
+        Assert.Equal((0, 1), play.Cart);
+        Assert.Equal("road:hall", play.Party("cart").AreaId);
+        play.Do(all[^1]);
+        Assert.Equal((1 * Hour, (2, 2)), (play.Runner.State.Time.GameMs, play.Cart));
+        Assert.Equal(("road:yard", 1), (play.Party("cart").AreaId, play.Party("cart").X));
+        Assert.Equal((0m, 1m), (play.Var("seen"), play.Var("left")));
+
+        // Its route goes on from there: two turns at stop 2, then the hall.
+        play.Do("wait 1h");
+        Assert.Equal((2, 1), play.Cart);
+        play.Do("reload", "wait 1h");
+        Assert.Equal((0, 1), play.Cart);
+        Assert.Equal(1m, play.Var("seen"));
+    }
+
+    [Fact]
+    public void Messages_operations_and_reads_share_one_plan()
+    {
+        using TempModules scratch = new();
+        Play play = new(scratch, Write(scratch));
+        string Plan() => Assert.Single(play.Do("plan")).Describe();
+        Assert.Equal("""{"stop":0,"wait":1,"next_stop":1} 0 1 1""", Plan());
+        play.Do("send-word cart - 3", "wait 1h");
+        Assert.Equal("""{"stop":0,"wait":2,"next_stop":1} 0 2 1""", Plan());
+        play.Do("reroute 1");
+        Assert.Equal("""{"stop":1,"wait":2,"next_stop":2} 1 2 2""", Plan());
+
+        // Told while off the map, it does as told once it is back.
+        play.Do("cart-state departed", "send-word cart 0 1", "wait 5h", "reload", "cart-state roaming");
+        Assert.Equal("""{"stop":1,"wait":1,"next_stop":0} 1 1 0""", Plan());
+        play.Do("wait 1h");
+        Assert.Equal((0, 1), play.Cart);
+
+        // The save has it once, in the party's group.
+        Assert.Equal(1, play.Save.Split("next_stop").Length - 1);
+        Assert.DoesNotContain("route_index", play.Save, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_message_to_a_stop_the_route_has_not_stops_time_and_the_party_can_be_set_aside()
+    {
+        using TempModules scratch = new();
+        Play play = new(scratch, Write(scratch));
+        List<PlayFact> facts = play.Do("wait 30m", "send-word cart 3", "wait 1h");
+        Assert.Contains("a stop of its route, 0 to 2, not 3", Assert.Single(facts.OfType<GroupFailedFact>()).Cause, StringComparison.Ordinal);
+        Assert.Equal(30 * Minute, play.Runner.State.Time.GameMs);
+        play.Do("reload", "simulation set_aside", "turn-now 1");
+        Assert.Equal((90 * Minute, (0, 1)), (play.Runner.State.Time.GameMs, play.Cart));
+    }
+
+    [Theory]
+    [InlineData("stop-cart")]
+    [InlineData("start-cart")]
+    public void Only_Tales_starts_and_stops_its_own_groups(string command)
+    {
+        using TempModules scratch = new();
+        Play play = new(scratch, Write(scratch));
+        List<PlayFact> facts = play.Runner.Execute(command, DeterministicRandom.Shared);
+        Assert.Contains("actors:roaming is Tales' own", Assert.Single(facts.OfType<ScriptFailedFact>()).Reason, StringComparison.Ordinal);
+        Assert.NotNull(play.Groups.Find("actors:roaming", "cart"));
     }
 
     /// <summary>
@@ -357,7 +460,7 @@ public sealed class RestockAndRoamingGroupsTests
             """));
         List<PlayFact> facts = play.Do(wait.Split(", "));
         Assert.Equal(1 * Hour, play.Runner.State.Time.GameMs);
-        Assert.Equal((0, 0, 1), (play.Party("cart").RouteIndex, play.Party("dray").RouteIndex, play.Party("van").RouteIndex));
+        Assert.Equal((0, 0, 1), (play.StopOf("cart"), play.StopOf("dray"), play.StopOf("van")));
         Assert.Single(facts, fact => fact is RefusedFact { Reason: "Cart finds the party busy." });
         Assert.Equal("road:cart_stall", ShopDomain.StateOf(play.Runner.State.Domains).Open?.QualifiedId);
         Assert.Equal(0m, play.Var("left"));

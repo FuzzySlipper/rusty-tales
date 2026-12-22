@@ -175,7 +175,7 @@ public sealed class ActorsDomain : ITalesDomain
             CampaignContext campaign = CampaignContext.Of(context);
             campaign.Runner.Actors.SnapScheduled(campaign.Campaign.Area);
         }));
-        const string roamingSliceType = "{ id: string; name: string; area: string; x: number; y: number; location: string | null; target_location: string | null; activity: string; health: number; route_index: number; wait_remaining: number; state: string; faction: string | null; hostile: boolean; passable: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number; log: string[] }[]";
+        const string roamingSliceType = "{ id: string; name: string; area: string; x: number; y: number; location: string | null; target_location: string | null; activity: string; health: number; route_index: number; wait_remaining: number; next_stop: number; state: string; faction: string | null; hostile: boolean; passable: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number; log: string[] }[]";
         domain.ProjectionSlice(new ProjectionSlice("roaming_parties", context => CampaignContext.Of(context).Runner.Actors.ProjectRoamingParties(), roamingSliceType));
         domain.EventPoint(RpgHooks.ActorTurn);
         domain.HookPoint(RpgHooks.RoamingTurn);
@@ -581,7 +581,7 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
 
     public override string Id => "actors";
 
-    public override int Version => 1;
+    public override int Version => 2;
 
     public override ActorPlaces Create() => new();
 
@@ -752,8 +752,6 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
                 writer.WriteString("area", rp.AreaId);
                 writer.WriteNumber("x", rp.X);
                 writer.WriteNumber("y", rp.Y);
-                writer.WriteNumber("route_index", rp.RouteIndex);
-                writer.WriteNumber("wait_remaining", rp.WaitRemaining);
                 writer.WriteString("state", rp.Status);
                 writer.WriteBoolean("hostile", rp.Hostile);
                 if (rp.Passable)
@@ -1148,8 +1146,6 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
             string area = obj.TryGetProperty("area", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String ? aEl.GetString()! : "";
             int x = obj.TryGetProperty("x", out JsonElement xEl) && xEl.TryGetInt32(out int xv) ? xv : 0;
             int y = obj.TryGetProperty("y", out JsonElement yEl) && yEl.TryGetInt32(out int yv) ? yv : 0;
-            int routeIndex = obj.TryGetProperty("route_index", out JsonElement riEl) && riEl.TryGetInt32(out int riv) ? riv : 0;
-            int waitRemaining = obj.TryGetProperty("wait_remaining", out JsonElement wEl) && wEl.TryGetInt32(out int wv) ? wv : 1;
             string status = obj.TryGetProperty("state", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String ? sEl.GetString()! : "roaming";
             bool hostile = obj.TryGetProperty("hostile", out JsonElement hEl) && hEl.ValueKind == JsonValueKind.True;
             string? faction = obj.TryGetProperty("faction", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String ? fEl.GetString() : null;
@@ -1205,8 +1201,6 @@ public sealed class ActorsSection : StateSection<ActorPlaces>
                 AreaId = area,
                 X = x,
                 Y = y,
-                RouteIndex = routeIndex,
-                WaitRemaining = waitRemaining,
                 Status = status,
                 Hostile = hostile,
                 Passable = passable,

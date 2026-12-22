@@ -15,7 +15,7 @@ namespace RustyTales.Core.Domains;
 /// </summary>
 public sealed class SimulationsDomain : ITalesDomain
 {
-    private static readonly Field SimulationField = new("simulation", new TypeNameKind("SimulationName", "a simulation: one of this module's by name, or a directly required module's as module:name", JsonValueKind.String), true, "The simulation the group belongs to.");
+    private static readonly Field SimulationField = new("simulation", new TypeNameKind("SimulationName", "a simulation: one of this module's by name, a directly required module's as module:name, or one of Tales' own that take messages, such as actors:roaming", JsonValueKind.String), true, "The simulation the group belongs to.");
 
     private static readonly Field GroupField = new("group", new TextKind(), true, "The group's ID, unique in its simulation.");
 
@@ -78,14 +78,14 @@ public sealed class SimulationsDomain : ITalesDomain
 
     private static void ApplyStart(DomainContext context, JsonElement json)
     {
-        Simulation simulation = SimulationOf(context, json);
+        Simulation simulation = OwnedByModule(context, SimulationOf(context, json));
         string id = json.GetProperty("group").GetString()!;
         SharedOperation.Refused(Groups.Start(context, simulation, id, Fitting(json.GetProperty("state"), simulation.State, "state"), TimeOf(json, "next")));
     }
 
     private static void ApplyStop(DomainContext context, JsonElement json)
     {
-        SharedOperation.Refused(Groups.Stop(context, SimulationOf(context, json).Id, json.GetProperty("group").GetString()!));
+        SharedOperation.Refused(Groups.Stop(context, OwnedByModule(context, SimulationOf(context, json)).Id, json.GetProperty("group").GetString()!));
     }
 
     private static void ApplySend(DomainContext context, JsonElement json)
@@ -103,6 +103,11 @@ public sealed class SimulationsDomain : ITalesDomain
     {
         return context.Scripts!.SimulationFor(context.OperatingModule!, json.GetProperty("simulation").GetString()!);
     }
+
+    private static Simulation OwnedByModule(DomainContext context, Simulation simulation) =>
+        context.Domains!.Simulations.Contains(simulation)
+            ? throw new ScriptValueException($"{simulation.Id} is Tales' own, which starts and stops its groups itself; scripts can only message and read them")
+            : simulation;
 
     private static JsonElement Fitting(JsonElement value, ScriptSchemaType shape, string field)
     {

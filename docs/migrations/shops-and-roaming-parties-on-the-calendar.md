@@ -26,4 +26,15 @@ A route stop's `wait` counts these turns, and `roaming.turn` is asked at each.
 - **When several parties are due at one moment** and the first opens something for the player, the others still take their
   turns. Their events wait until the player is free, and `engage_roaming` is refused until then.
 
-**Old saves.** The `shop` section is version 2.
+**A party's plan can be changed by a message.** Each party is a group of `actors:roaming` under its own ID, whose state is
+`{ stop, wait, next_stop }`. This sends one somewhere else on the turn it would have left anyway, with no extra turn:
+
+```ts
+send({ simulation: "actors:roaming", group: "umpani_patrol", message: { next_stop: 2, wait: null } });
+```
+
+`next_stop` is where it goes unless that stop's `when` fails, and then the first after it whose `when` holds. `wait` is the
+turns until it leaves. `null` leaves one as it is. `roaming.turn` and `roaming_parties()` give `next_stop` too, and
+`update_roaming` with `route_index` sets it to the stop after that one.
+
+**Old saves.** The `shop` and `actors` sections are version 2.

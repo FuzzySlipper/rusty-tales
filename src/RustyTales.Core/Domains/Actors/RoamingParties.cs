@@ -15,7 +15,57 @@ using RustyTales.Sdk.Simulations;
 
 namespace RustyTales.Core.Domains;
 
-/// <summary>Persistent runtime state of one campaign-level roaming NPC party.</summary>
+/// <summary>
+/// Where a roaming party stands on its route and what it means to do next: the record of its group in
+/// <c>actors:roaming</c>, and the only place the plan is kept.
+/// </summary>
+/// <param name="Stop">The route stop it is at, from 0.</param>
+/// <param name="Wait">The turns until it leaves, the one it leaves on included.</param>
+/// <param name="NextStop">The stop it goes to then, or the first after it whose <c>when</c> holds.</param>
+public sealed record RoamingPlan(int Stop, int Wait, int NextStop)
+{
+    internal static ScriptRecordType Shape { get; } = new(
+    [
+        new("stop", ScriptPrimitiveType.Number),
+        new("wait", ScriptPrimitiveType.Number),
+        new("next_stop", ScriptPrimitiveType.Number),
+    ]);
+
+    /// <summary>What a party can be told: a new next stop, a new wait, or both; null leaves one as it is.</summary>
+    internal static ScriptRecordType Message { get; } = new(
+    [
+        new("next_stop", new ScriptPrimitiveType(ScriptPrimitive.Number, Nullable: true)),
+        new("wait", new ScriptPrimitiveType(ScriptPrimitive.Number, Nullable: true)),
+    ]);
+
+    internal static RoamingPlan Of(JsonElement record) =>
+        new((int)record.GetProperty("stop").GetDecimal(), (int)record.GetProperty("wait").GetDecimal(), (int)record.GetProperty("next_stop").GetDecimal());
+
+    internal JsonElement ToRecord() =>
+        JsonSerializer.SerializeToElement(new JsonObject { ["stop"] = Stop, ["wait"] = Wait, ["next_stop"] = NextStop });
+
+    /// <summary>The plan after a message, on a route of <paramref name="stops"/> stops.</summary>
+    /// <exception cref="GroupFailedException">The message names a stop the route hasn't, or no whole number of turns.</exception>
+    internal RoamingPlan Told(JsonElement message, int stops) => this with
+    {
+        NextStop = Whole(message, "next_stop", 0, stops - 1, $"a stop of its route, 0 to {stops - 1}") ?? NextStop,
+        Wait = Whole(message, "wait", 1, int.MaxValue, "a whole number of turns, 1 or more") ?? Wait,
+    };
+
+    private static int? Whole(JsonElement message, string field, int min, int max, string wanted)
+    {
+        if (!message.TryGetProperty(field, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        return value.TryGetInt32(out int number) && number >= min && number <= max
+            ? number
+            : throw new GroupFailedException($"its message's {field} must be {wanted}, not {value}");
+    }
+}
+
+/// <summary>Persistent runtime state of one campaign-level roaming NPC party. Its plan is its group's (<see cref="RoamingPlan"/>).</summary>
 public sealed class RoamingPartyState
 {
     public required string AreaId { get; set; }
@@ -23,10 +73,6 @@ public sealed class RoamingPartyState
     public int X { get; set; }
 
     public int Y { get; set; }
-
-    public int RouteIndex { get; set; }
-
-    public int WaitRemaining { get; set; } = 1;
 
     /// <summary>Lifecycle state: "roaming", "waiting", "departed", "defeated", or "joined".</summary>
     public string Status { get; set; } = "roaming";
@@ -91,7 +137,6 @@ public sealed partial class AreaActors
             JsonElement firstStop = route[0];
             Definition startArea = runner.Rules.Reference(campaign, $"{partyPath}.route[0].area");
             JsonElement startAt = firstStop.GetProperty("at");
-            int wait = firstStop.TryGetProperty("wait", out JsonElement wEl) ? Math.Max(1, wEl.GetInt32()) : 1;
             string status = party.TryGetProperty("state", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String
                 ? sEl.GetString()!
                 : "roaming";
@@ -129,8 +174,6 @@ public sealed partial class AreaActors
                 AreaId = startArea.QualifiedId,
                 X = startAt[0].GetInt32(),
                 Y = startAt[1].GetInt32(),
-                RouteIndex = 0,
-                WaitRemaining = wait,
                 Status = status,
                 Hostile = hostile,
                 Passable = passable,
@@ -142,6 +185,7 @@ public sealed partial class AreaActors
                 CurrencyId = currencyId,
                 CurrencyAmount = currencyAmount,
             };
+            ScheduleRoamingTurns(id);
 
             if (party.TryGetProperty("attitude", out JsonElement attEl) && attEl.TryGetInt32(out int initAtt) && initAtt != 0)
             {
@@ -217,21 +261,30 @@ public sealed partial class AreaActors
         }
     }
 
-    /// <summary>One group for each roaming party on the map, which wakes when the party's next turn is due.</summary>
+    /// <summary>
+    /// One group for each roaming party. It keeps the party's plan, which messages change, and wakes when the
+    /// party's next turn is due; a message by itself is no turn.
+    /// </summary>
     internal static Simulation Roaming { get; } = new(
         "actors:roaming",
-        ScriptRecordType.Empty,
-        null,
+        RoamingPlan.Shape,
+        RoamingPlan.Message,
         static wake =>
         {
             CampaignContext campaign = CampaignContext.Of(wake.Context);
             AreaActors actors = campaign.Runner.Actors;
+            RoamingPlan plan = wake.Messages.Aggregate(RoamingPlan.Of(wake.State), (told, message) => told.Told(message.Body, actors.StopsOf(wake.Id)));
+            if (!(wake.PlannedMs <= wake.NowMs))
+            {
+                return new GroupResult(plan.ToRecord(), wake.PlannedMs);
+            }
+
             if (!(actors.Places.RoamingHeldUntilMs >= wake.NowMs))
             {
                 wake.Then(() => actors.TakeRoamingTurn(wake.Id, campaign.Dice, campaign.FactSink));
             }
 
-            return new GroupResult(wake.State, Groups.NextMark(wake.NowMs, actors.RoamingTurnMs));
+            return new GroupResult(plan.ToRecord(), Groups.NextMark(wake.NowMs, actors.RoamingTurnMs));
         },
         static context =>
         {
@@ -241,7 +294,39 @@ public sealed partial class AreaActors
             {
                 actors.ScheduleRoamingTurns(id);
             }
-        });
+        },
+        "A campaign's roaming parties, each a group under its roaming party ID. Tales starts, stops and wakes them. The state is a party's plan: the route stop it is at, the turns until it leaves, and the stop it goes to then (the first from there whose `when` holds). A message changes next_stop, wait or both, null leaving one as it is, and gives the party no extra turn.");
+
+    private int StopsOf(string id) => FindRoamingPartyDef(id)!.Value.Party.GetProperty("route").GetArrayLength();
+
+    private GroupState? RoamingGroup(string id) => State.Domains.Get(SimulationsSection.Instance).Find(Roaming.Id, id);
+
+    /// <summary>The plan of a roaming party that the campaign defines.</summary>
+    internal RoamingPlan PlanOf(string id) => RoamingPlan.Of(RoamingGroup(id)!.State);
+
+    /// <summary>Changes a party's plan at once, for what a command, a script or its own turn does.</summary>
+    private void SetPlan(string id, RoamingPlan plan)
+    {
+        GroupState group = RoamingGroup(id)!;
+        Groups.Revise(new CampaignContext(runner, null, []), group, plan.ToRecord(), group.NextMs);
+    }
+
+    /// <summary>Changes only what is given: the stop a party is at, which its next one follows, and its wait.</summary>
+    private void SetPlan(string id, int? stop, int? wait)
+    {
+        if (FindRoamingPartyDef(id) is null)
+        {
+            return;
+        }
+
+        RoamingPlan plan = PlanOf(id);
+        if (stop is int at && at >= 0)
+        {
+            plan = plan with { Stop = at, NextStop = (at + 1) % StopsOf(id) };
+        }
+
+        SetPlan(id, wait is int turns && turns >= 0 ? plan with { Wait = turns } : plan);
+    }
 
     /// <summary>The calendar time between one roaming turn and the next: <c>roaming_turn_minutes</c>, else an hour.</summary>
     private long RoamingTurnMs =>
@@ -249,23 +334,35 @@ public sealed partial class AreaActors
             ? Math.Max(1L, (long)Math.Round(minutes.GetDecimal() * runner.Calendar.MsPerMinute))
             : runner.Calendar.MsPerHour;
 
-    /// <summary>Starts or stops a roaming party's turns, after anything that may have put it on the map or taken it off.</summary>
+    /// <summary>
+    /// Gives a roaming party its group if it has none, and starts or stops its turns, after anything that may
+    /// have put it on the map or taken it off. A party that takes no turns keeps its plan.
+    /// </summary>
     private void ScheduleRoamingTurns(string id)
     {
         CampaignContext context = new(runner, null, []);
-        bool takesTurns = Places.RoamingParties[id].IsOnMap
-            && FindRoamingPartyDef(id) is not null
-            && !(State.Campaign.Json.TryGetProperty("roaming_auto_advance", out JsonElement auto) && auto.ValueKind == JsonValueKind.False);
-        if (takesTurns)
-        {
-            // Refused when it has its group already, which is as it should be.
-            Groups.Start(context, Roaming, id, ScriptRecordType.EmptyValue, Groups.NextMark(context.CalendarMs, RoamingTurnMs));
-        }
-        else
+        if (FindRoamingPartyDef(id) is not (JsonElement party, _))
         {
             Groups.Stop(context, Roaming.Id, id);
+            return;
+        }
+
+        bool takesTurns = Places.RoamingParties[id].IsOnMap
+            && !(State.Campaign.Json.TryGetProperty("roaming_auto_advance", out JsonElement auto) && auto.ValueKind == JsonValueKind.False);
+        long firstTurn = Groups.NextMark(context.CalendarMs, RoamingTurnMs);
+        if (RoamingGroup(id) is not GroupState group)
+        {
+            JsonElement route = party.GetProperty("route");
+            RoamingPlan plan = new(0, WaitAt(route[0]), 1 % route.GetArrayLength());
+            Groups.Start(context, Roaming, id, plan.ToRecord(), takesTurns ? firstTurn : null);
+        }
+        else if (takesTurns != group.NextMs is not null)
+        {
+            Groups.Revise(context, group, group.State, takesTurns ? firstTurn : null);
         }
     }
+
+    private static int WaitAt(JsonElement stop) => stop.TryGetProperty("wait", out JsonElement wait) ? Math.Max(1, wait.GetInt32()) : 1;
 
     /// <summary>Gives every roaming party <paramref name="ticks"/> turns now, whatever the time is, until something needs the player.</summary>
     internal void AdvanceRoamingParties(int ticks, DiceRoller dice, List<PlayFact> facts)
@@ -300,7 +397,8 @@ public sealed partial class AreaActors
         if (State.Ended
             || !Places.RoamingParties.TryGetValue(id, out RoamingPartyState? rp)
             || !rp.IsOnMap
-            || FindRoamingPartyDef(id) is not (JsonElement party, int index))
+            || FindRoamingPartyDef(id) is not (JsonElement party, int index)
+            || RoamingGroup(id) is not { SetAside: false })
         {
             return;
         }
@@ -328,6 +426,7 @@ public sealed partial class AreaActors
     /// </summary>
     private bool HookTakesRoamingTurn(string id, string name, RoamingPartyState rp, DiceRoller dice, List<PlayFact> facts)
     {
+        RoamingPlan plan = PlanOf(id);
         bool claimed = runner.Rules.Domains.TryAsk(
             RpgHooks.RoamingTurn,
             new CampaignContext(runner, dice, facts),
@@ -344,8 +443,9 @@ public sealed partial class AreaActors
                 rp.Hostile,
                 rp.Faction ?? string.Empty,
                 rp.Health,
-                rp.RouteIndex,
-                rp.WaitRemaining,
+                plan.Stop,
+                plan.Wait,
+                plan.NextStop,
                 rp.CarriedItems.ToList(),
                 rp.Log.ToList(),
                 new Dictionary<string, Value>(rp.Data, StringComparer.Ordinal),
@@ -362,17 +462,16 @@ public sealed partial class AreaActors
     {
         Definition campaign = State.Campaign;
         JsonElement route = party.GetProperty("route");
-        rp.WaitRemaining--;
-        if (rp.WaitRemaining > 0)
+        RoamingPlan plan = PlanOf(id);
+        if (plan.Wait > 1)
         {
+            SetPlan(id, plan with { Wait = plan.Wait - 1 });
             return;
         }
 
-        int stop = Math.Clamp(rp.RouteIndex, 0, route.GetArrayLength() - 1);
-        int next = FindNextEligibleStop(campaign, partyPath, route, stop);
-        if (next < 0)
+        int stop = Math.Clamp(plan.Stop, 0, route.GetArrayLength() - 1);
+        if (FindEligibleStop(campaign, partyPath, route, plan.NextStop) is not int next)
         {
-            rp.WaitRemaining = 1;
             return;
         }
 
@@ -394,8 +493,7 @@ public sealed partial class AreaActors
         }
 
         (rp.AreaId, rp.X, rp.Y) = (destination.QualifiedId, x, y);
-        rp.RouteIndex = next;
-        rp.WaitRemaining = nextStop.TryGetProperty("wait", out JsonElement wait) ? wait.GetInt32() : 1;
+        SetPlan(id, new RoamingPlan(next, WaitAt(nextStop), (next + 1) % route.GetArrayLength()));
         RunStopEvent($"{partyPath}.route[{next}].arrive", rp, dice, facts);
         if (meetsPlayer
             && !State.Ended
@@ -430,12 +528,13 @@ public sealed partial class AreaActors
     /// <summary>Keeps roaming parties still through a rest that lasts until <paramref name="untilMs"/>.</summary>
     internal void HoldRoamingTurnsUntil(long untilMs) => Places.RoamingHeldUntilMs = untilMs;
 
-    private int FindNextEligibleStop(Definition campaign, string partyPath, JsonElement route, int currentIdx)
+    /// <summary>The first stop from <paramref name="first"/> on, round the route, whose <c>when</c> holds.</summary>
+    private int? FindEligibleStop(Definition campaign, string partyPath, JsonElement route, int first)
     {
         int count = route.GetArrayLength();
-        for (int offset = 1; offset <= count; offset++)
+        for (int offset = 0; offset < count; offset++)
         {
-            int candidate = (currentIdx + offset) % count;
+            int candidate = (first + offset) % count;
             JsonElement stop = route[candidate];
             if (!stop.TryGetProperty("when", out _) || runner.IsTrue(campaign, $"{partyPath}.route[{candidate}].when"))
             {
@@ -443,7 +542,7 @@ public sealed partial class AreaActors
             }
         }
 
-        return -1;
+        return null;
     }
 
     private (int X, int Y)? FindAdjacentFreeCell(Definition area, int x, int y)
@@ -488,10 +587,7 @@ public sealed partial class AreaActors
         rp.AreaId = targetArea.QualifiedId;
         rp.X = x;
         rp.Y = y;
-        if (routeIndex is int ri && ri >= 0)
-        {
-            rp.RouteIndex = ri;
-        }
+        SetPlan(partyId, routeIndex, null);
     }
 
     public void SetRoamingPartyState(string partyId, string? status, bool? hostile, string? faction, List<PlayFact> facts, bool? passable = null)
@@ -622,15 +718,7 @@ public sealed partial class AreaActors
             rp.Health = hlth;
         }
 
-        if (routeIndex is int ri && ri >= 0)
-        {
-            rp.RouteIndex = ri;
-        }
-
-        if (waitRemaining is int wr && wr >= 0)
-        {
-            rp.WaitRemaining = wr;
-        }
+        SetPlan(partyId, routeIndex, waitRemaining);
 
         if (!string.IsNullOrWhiteSpace(addItem))
         {
@@ -916,6 +1004,7 @@ public sealed partial class AreaActors
             }
 
             string partyPath = $"$.roaming_parties[{i}]";
+            RoamingPlan plan = PlanOf(id);
             JsonArray members = [];
             if (party.TryGetProperty("members", out JsonElement mEl))
             {
@@ -936,8 +1025,9 @@ public sealed partial class AreaActors
                 ["target_location"] = rp.TargetLocation,
                 ["activity"] = rp.Activity,
                 ["health"] = rp.Health,
-                ["route_index"] = rp.RouteIndex,
-                ["wait_remaining"] = rp.WaitRemaining,
+                ["route_index"] = plan.Stop,
+                ["wait_remaining"] = plan.Wait,
+                ["next_stop"] = plan.NextStop,
                 ["state"] = rp.Status,
                 ["faction"] = rp.Faction,
                 ["hostile"] = rp.Hostile,

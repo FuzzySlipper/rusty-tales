@@ -58,6 +58,18 @@ public static class Groups
     /// </summary>
     public static long NextMark(long nowMs, long everyMs) => checked(((nowMs / everyMs) + 1) * everyMs);
 
+    /// <summary>
+    /// Changes a group's record and next wake at once, for the C# domain that declares its simulation: what the
+    /// domain's own operations do to a plan between wakes. What is waiting for the group stays.
+    /// </summary>
+    public static void Revise(DomainContext context, GroupState group, JsonElement state, long? nextMs)
+    {
+        group.State = state;
+        group.NextMs = nextMs;
+        group.SettledMs = context.CalendarMs;
+        StateOf(context).Changed();
+    }
+
     /// <summary>Stops a group for good, with what is waiting for it; returns why it can't, or null.</summary>
     public static string? Stop(DomainContext context, string simulation, string id)
     {
@@ -259,7 +271,7 @@ public static class Groups
                 causes.Add("reply");
             }
 
-            trace(new GroupTrace(group.Simulation, group.Id, now, wake.DueMs, pass, string.Join(" and ", causes), wake.Messages, wake.Replies, before, result.State, result.NextMs, wakes, rolls, wake.Answers));
+            trace(new GroupTrace(group.Simulation, group.Id, now, wake.DueMs, pass, string.Join(" and ", causes), wake.Messages, wake.Replies, before, group.State, group.NextMs, wakes, rolls, wake.Answers));
         }
     }
 

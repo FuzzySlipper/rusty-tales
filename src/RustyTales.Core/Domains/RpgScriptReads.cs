@@ -234,6 +234,7 @@ internal static class RpgScriptReads
             new("health", ExprType.Number, "Persisted health/strength metric."),
             new("route_index", ExprType.Number, "Current 0-based route stop index."),
             new("wait_remaining", ExprType.Number, "Ticks remaining before default route advance."),
+            new("next_stop", ExprType.Number, "0-based route stop it goes to then, or the first after it whose when holds. send to actors:roaming changes it."),
             new("items", ExprType.Text, "Carried item qualified IDs.", List: true),
             new("currency", ExprType.Text, "Carried currency qualified ID, or null.", Nullable: true),
             new("currency_amount", ExprType.Number, "Carried currency amount."),
@@ -1229,6 +1230,7 @@ internal static class RpgScriptReads
         List<IReadOnlyList<(string Name, ScriptArg Value)>> records = [];
         foreach ((string id, string name, RoamingPartyState rp) in campaign.Runner.Actors.AllRoamingParties())
         {
+            RoamingPlan plan = campaign.Runner.Actors.PlanOf(id);
             records.Add(
             [
                 ("id", ScriptArg.Of(id)),
@@ -1244,8 +1246,9 @@ internal static class RpgScriptReads
                 ("passable", ScriptArg.Of(rp.Passable)),
                 ("faction", rp.Faction is not null ? ScriptArg.Of(rp.Faction) : ScriptArg.Null),
                 ("health", ScriptArg.Of(rp.Health)),
-                ("route_index", ScriptArg.Of(rp.RouteIndex)),
-                ("wait_remaining", ScriptArg.Of(rp.WaitRemaining)),
+                ("route_index", ScriptArg.Of(plan.Stop)),
+                ("wait_remaining", ScriptArg.Of(plan.Wait)),
+                ("next_stop", ScriptArg.Of(plan.NextStop)),
                 ("items", ScriptArg.List(rp.CarriedItems)),
                 ("currency", rp.CurrencyId is not null ? ScriptArg.Of(rp.CurrencyId) : ScriptArg.Null),
                 ("currency_amount", ScriptArg.Of(rp.CurrencyAmount)),

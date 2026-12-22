@@ -285,10 +285,18 @@ public sealed partial class ScriptSet
         };
     }
 
-    /// <summary>The simulation a module's script calls <paramref name="name"/>: its own by local name, or a visible module's as <c>module:name</c>.</summary>
+    /// <summary>
+    /// The simulation a module's script calls <paramref name="name"/>: its own by local name, a visible module's as
+    /// <c>module:name</c>, or a C# domain's that takes messages as <c>domain:name</c>.
+    /// </summary>
     /// <exception cref="ScriptValueException">It names none the module can see.</exception>
     public Simulation SimulationFor(string moduleId, string name)
     {
+        if (_registry.OpenSimulations.FirstOrDefault(builtIn => builtIn.Id == name) is Simulation found)
+        {
+            return found;
+        }
+
         ModuleScriptsLoaded module = _byId[moduleId];
         string id = name.Contains(':', StringComparison.Ordinal) ? name : $"{moduleId}:{name}";
         string owner = id[..id.IndexOf(':', StringComparison.Ordinal)];
@@ -304,7 +312,8 @@ public sealed partial class ScriptSet
 
         IEnumerable<string> visible = _modules
             .Where(candidate => module.VisibleModules.Contains(candidate.Id))
-            .SelectMany(candidate => candidate.Declared.SimulationsOrEmpty.Select(declared => candidate == module ? declared.Name : $"{candidate.Id}:{declared.Name}"));
+            .SelectMany(candidate => candidate.Declared.SimulationsOrEmpty.Select(declared => candidate == module ? declared.Name : $"{candidate.Id}:{declared.Name}"))
+            .Concat(_registry.OpenSimulations.Select(builtIn => builtIn.Id));
         throw new ScriptValueException($"\"{name}\" names no simulation; simulations: {Names(visible)}");
     }
 

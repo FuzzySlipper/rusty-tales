@@ -1238,12 +1238,16 @@ says why time can't pass, and whatever costs time asks it before anything is pai
 it has had, and `GroupWake.Draw` by a purpose.
 
 Two built-in domains use it. `shop:restock` has a group for each shop with `restock_days`,
-and `actors:roaming` one for each roaming party on the map, which gives the party its turn
+and `actors:roaming` one for each roaming party, which gives a party on the map its turn
 every hour (`roaming_turn_minutes`). Their `Simulation.Open` starts the groups a game
 should have when it is opened, and `Groups.NextMark` keeps them on whole multiples of
-their interval. These groups have no record: a roaming party's stop and the turns it still
-waits stay with the party in the `actors` section, because `advance_roaming`,
-`update_roaming` and the like change them between wakes.
+their interval. A roaming party's plan (`RoamingPlan`: the stop it is at, the turns until
+it leaves and the stop it goes to then) is its group's record and is kept nowhere else.
+A turn, `update_roaming` and `move_roaming_party` change it through `Groups.Revise`, and
+messages change it in a wake that is no turn. Where the party stands and what it carries
+stay in the `actors` section. A domain simulation that takes messages is open to scripts
+(`DomainRegistry.OpenSimulations`): they can `send` to its groups and read them, but only
+the domain starts and stops them.
 
 A wake that throws, or a moment that takes more than 100 passes, sets
 `SimulationsState.Failure`. `CampaignRunner.TimeStopped` then stops `AdvanceTimeline`
