@@ -678,8 +678,11 @@ public sealed class RealTimeClockTests
             $"game:\n{gameSave}\nreplayed:\n{File.ReadAllText(savePath)}");
     }
 
-    [Fact]
-    public void ASubStepTimerAndTheFollowingCommandReplayToTheSameSave()
+    [Theory]
+    [InlineData("")]
+    [InlineData("op({ op: \"advance_time\", minutes: 1 });")] // past the end of the frame it runs in
+    [InlineData("op({ op: \"advance_time\", minutes: 6 / 60000 });")] // within it
+    public void ASubStepTimerAndTheFollowingCommandReplayToTheSameSave(string timerAlso)
     {
         using TempModules scratch = new();
         WriteFixture(scratch.Root, campaignExtra: """ "clock": { "mode": "real_time", "step_ms": 20 } """);
@@ -688,9 +691,9 @@ public sealed class RealTimeClockTests
         JsonObject manifest = JsonNode.Parse(File.ReadAllText(manifestPath))!.AsObject();
         manifest["scripts"] = JsonNode.Parse("""{ "files": ["scripts/substep.ts"], "state": { "fired": 0 } }""");
         File.WriteAllText(manifestPath, manifest.ToJsonString());
-        scratch.Write("phased-camp/scripts/substep.ts", """
+        scratch.Write("phased-camp/scripts/substep.ts", $$"""
             command("arm-substep", () => { after(7, "probe"); });
-            timer("probe", () => { const now = read("campaign.now_ms") as number; set("fired", now); say(`probe:${now}:${roll(100)}`); });
+            timer("probe", () => { const now = read("campaign.now_ms") as number; set("fired", now); say(`probe:${now}:${roll(100)}`); {{timerAlso}} });
             command("report-substep", (_words, state) => { say(`recorded:${state.fired}`); });
             """);
         string packsDir = Path.Combine(scratch.Root, "packs");
@@ -712,12 +715,23 @@ public sealed class RealTimeClockTests
                 logPath = session.Recorder.LogPath;
                 Input(session, engine, """{"action":"play","command":"arm-substep"}""");
                 Assert.True(session.AdvanceClock(engine, 1, 1.0 / 60.0));
-                Assert.Equal(0, session.Runner!.Step);
-                Assert.Equal(16, session.Runner.State.Clock.RemainderMs);
                 Assert.Contains(session.Log, line => line.Contains("probe:7:", StringComparison.Ordinal));
+                if (timerAlso.Length == 0)
+                {
+                    Assert.Equal(0, session.Runner!.Step);
+                    Assert.Equal(16, session.Runner.State.Clock.RemainderMs);
+                }
+                else
+                {
+                    // Frames after the jump are replayed from where it ended.
+                    long landed = session.Runner!.State.Clock.PresentMs;
+                    session.AdvanceClock(engine, 1, 1.0 / 60.0);
+                    Assert.Equal(landed + 17, session.Runner.State.Clock.PresentMs);
+                }
+
                 Input(session, engine, """{"action":"play","command":"report-substep"}""");
                 Assert.Contains(session.Log, line => line.Contains("recorded:7", StringComparison.Ordinal));
-                gameSave = SaveFile.ToJson(session.Runner.State, session.Set!);
+                gameSave = SaveFile.ToJson(session.Runner!.State, session.Set!);
                 session.Quit();
             });
         }

@@ -1,4 +1,6 @@
+using System.Text.Json.Nodes;
 using Rusty.Engine.Testing;
+using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
@@ -89,6 +91,60 @@ public sealed class FpsControlsAndSuperhotTests
             {
                 runner.DisposeSpatial();
             }
+        });
+    }
+
+    /// <summary>A timer due on the step that ends the party's action runs on that step, not whenever time next moves (#12117).</summary>
+    [Fact]
+    public void SuperhotRunsWhatIsDueOnTheStepThatEndsTheActionBeforeItHolds()
+    {
+        using TempModules scratch = new();
+        string campDir = WriteFpsSuperhotFixture(scratch);
+        string manifestPath = Path.Combine(campDir, "module.json");
+        JsonObject manifest = JsonNode.Parse(File.ReadAllText(manifestPath))!.AsObject();
+        manifest["scripts"] = JsonNode.Parse("""{ "files": ["scripts/late.ts"] }""");
+        File.WriteAllText(manifestPath, manifest.ToJsonString());
+        scratch.Write("fps-sh/scripts/late.ts", """
+            command("arm", (words) => { after(Number(words[1]), "late"); });
+            timer("late", () => { say(`late:${read("campaign.now_ms")}`); });
+            """);
+        using (StringWriter validated = new())
+        {
+            Assert.True(TalesCli.Run(["module", "validate", campDir, "--modules", scratch.Root], validated, scratch.Root) == TalesCli.Ok, validated.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            (long Armed, long Ended, List<string> Said) Fire(long timerMs)
+            {
+                CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 55))
+                {
+                    SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+                };
+                try
+                {
+                    runner.Begin(DeterministicRandom.Shared);
+                    long armed = runner.State.Clock.PresentMs;
+                    runner.Execute($"arm {timerMs}", DeterministicRandom.Shared);
+                    runner.Execute("act fire", DeterministicRandom.Shared);
+                    List<PlayFact> facts = runner.Advance(1000, DeterministicRandom.Shared);
+                    Assert.False(runner.IsSuperhotActive());
+                    return (armed, runner.State.Clock.PresentMs, facts.Select(fact => fact.Describe()).Where(line => line.Contains("late:", StringComparison.Ordinal)).ToList());
+                }
+                finally
+                {
+                    runner.DisposeSpatial();
+                }
+            }
+
+            (long armed, long ended, List<string> early) = Fire(60_000);
+            Assert.Empty(early);
+            Assert.Contains($"late:{ended}", Assert.Single(Fire(ended - armed).Said), StringComparison.Ordinal);
         });
     }
 

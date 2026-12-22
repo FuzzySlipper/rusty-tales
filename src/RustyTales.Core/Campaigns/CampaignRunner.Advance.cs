@@ -63,16 +63,11 @@ public sealed partial class CampaignRunner
         CalendarConfig calendar = Calendar;
         targetExactGame = Math.Max(ExactCalendarTime, targetExactGame);
         CampaignContext context = new(this, dice, facts);
-        string? stopped = null;
+        string? stopped = _state.Ended ? "ended" : stopReason?.Invoke();
 
-        while (true)
+        // A hold raised while time moves takes effect once everything due at that moment has run.
+        while (stopped is null)
         {
-            stopped = _state.Ended ? "ended" : stopReason?.Invoke();
-            if (stopped is not null)
-            {
-                break;
-            }
-
             RunDueClockWork(context);
             stopped = _state.Ended ? "ended" : stopReason?.Invoke();
             if (stopped is not null || ExactCalendarTime >= targetExactGame)

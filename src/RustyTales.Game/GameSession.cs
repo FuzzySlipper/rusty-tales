@@ -701,16 +701,18 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         long before = runner.Step;
-        long beforeProgress = runner.State.Clock.PresentMs - runner.State.Clock.JumpMs;
+        long beforeMs = runner.State.Clock.PresentMs;
+        long beforeJump = runner.State.Clock.JumpMs;
         long visualBefore = TacticsDomain.StateOf(runner.State.Domains).VisualVersion;
         try
         {
             LastRefusal = null;
             List<PlayFact> facts = runner.Advance(ms, DeterministicRandom.Shared);
-            long advanced = runner.State.Clock.PresentMs - runner.State.Clock.JumpMs - beforeProgress;
-            if (advanced > 0)
+            // A timer may jump past this frame's end. A replayed wait stops there too, so later frames need their own.
+            Recorder.AddClockTime(Math.Min(ms, runner.State.Clock.PresentMs - beforeMs), before);
+            if (runner.State.Clock.JumpMs != beforeJump)
             {
-                Recorder.AddClockTime(advanced, before);
+                Recorder.Flush(this);
             }
 
             long visualAfter = TacticsDomain.StateOf(runner.State.Domains).VisualVersion;
