@@ -166,6 +166,24 @@ public sealed class CraftingTests
         Assert.Equal(smiths, Who(runner, Smith).Pack.Count);
     }
 
+    /// <summary>The nails left of a stack stay in their cell, and don't slip under the beam laid beside them. Sent to someone, neither product lies over the other.</summary>
+    [Theory]
+    [InlineData("pack")]
+    [InlineData("character:cr-town.helper")]
+    public void NothingLiesUnderWhatIsMade(string to)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, spaces: 8, columns: 4);
+        Pack pack = runner.State.Inventory;
+        pack.Put(2, ItemCopy.Default(set.Rules!.OfType(DefinitionTypes.Item).Single(item => item.Id == "nails")).WithCount(3));
+        Do(runner, $"frame nails {to}");
+        Assert.Equal(("nails", 2), (pack[2]?.Id, pack.CopyAt(2)?.Count));
+        Pack made = to == "pack" ? pack : Who(runner, "cr-town.helper").Pack;
+        (int beam, int post) = to == "pack" ? (0, 3) : (0, 2);
+        Assert.Equal(("beam", "post"), (made[beam]?.Id, made[post]?.Id));
+        Assert.Equal(to == "pack" ? 3 : 2, made.Count);
+    }
+
     /// <summary>The player's craft command is the same operation: it raises the same event and gives the same practice.</summary>
     [Fact]
     public void ThePlayersCraftCommandIsTheSameWork()
@@ -273,7 +291,7 @@ public sealed class CraftingTests
               const plan = can_craft(job);
               say(`${plan.possible} ${plan.reason}`);
             });
-            command("frame", (words) => op({ op: "craft", character: smith, recipe: `cr-rules:${words[1]}_frame`, from: ["pack"], to: "pack" }));
+            command("frame", (words) => op({ op: "craft", character: smith, recipe: `cr-rules:${words[1]}_frame`, from: ["pack"], to: words[2] ?? "pack" }));
             command("scrap", () => op({ op: "apply", creature: "cr-town.hero", do: { op: "take_item", item: "cr-rules:iron" } }));
             command("make", (words) => op({ op: "craft", character: smith, recipe: `cr-rules:${words[1]}` }));
             command("tire", (words) => op({ op: "apply", creature: words[1], do: { op: "damage", track: "cr-rules:hp", amount: "50" } }));

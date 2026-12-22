@@ -9,19 +9,22 @@ namespace RustyTales.Core.Domains;
 
 /// <summary>A place items can be taken from: whose they are, what is there now, and how a copy is taken out and put back.</summary>
 /// <param name="Holder">What holds the items: equal for two names of one place.</param>
+/// <param name="Swap">Takes the first copy out and leaves the second, if any, just where it was. False when it isn't there.</param>
 internal readonly record struct ItemSource(
     object Holder,
     string Kind,
     string Id,
     string Label,
     Func<IEnumerable<ItemCopy>> Copies,
-    Func<ItemCopy, bool> Take,
+    Func<ItemCopy, ItemCopy?, bool> Swap,
     Action<ItemCopy> PutBack,
     string Owner = "none",
     string TheftPolicy = "allow",
     Definition? OnTheft = null,
     Definition? FloorArea = null)
 {
+    public bool Take(ItemCopy copy) => Swap(copy, null);
+
     /// <summary>The first copy of <paramref name="wanted"/> there, or of anything when it is null.</summary>
     public ItemCopy? First(Definition? wanted) => Copies().FirstOrDefault(copy => wanted is null || copy.Item == wanted);
 }
@@ -73,7 +76,7 @@ internal static class ItemPlaces
                 runner.State.Inventory,
                 "pack", "pack", "pack",
                 () => PackCopies(runner),
-                copy => TakePackItem(runner, copy),
+                (copy, rest) => TakePackItem(runner, copy, rest),
                 copy => runner.Packs.Stow(runner.State, copy));
             return true;
         }
@@ -84,7 +87,7 @@ internal static class ItemPlaces
                 "vault",
                 "vault", "vault", "vault",
                 () => runner.State.Domains.Find(VaultDomain.Section)?.Stored.Copies ?? [],
-                copy => TakeVaultItem(runner, copy),
+                (copy, rest) => TakeVaultItem(runner, copy, rest),
                 copy => runner.State.Domains.Find(VaultDomain.Section)?.Stored.Add(copy));
             return true;
         }
@@ -103,7 +106,22 @@ internal static class ItemPlaces
                 container.Contents,
                 "object", objId, container.Label,
                 () => container.Contents,
-                container.Contents.Remove,
+                (copy, rest) =>
+                {
+                    int at = container.Contents.IndexOf(copy);
+                    if (at < 0)
+                    {
+                        return false;
+                    }
+
+                    container.Contents.RemoveAt(at);
+                    if (rest is not null)
+                    {
+                        container.Contents.Insert(at, rest);
+                    }
+
+                    return true;
+                },
                 container.Contents.Add,
                 container.Owner, container.TheftPolicy, container.OnTheft);
             return true;
@@ -122,8 +140,8 @@ internal static class ItemPlaces
                 carrier.Pack,
                 "character", carrier.Id, carrier.Name,
                 () => carrier.Pack.Copies,
-                copy => RemoveCopyFromPack(carrier.Pack, copy),
-                copy => carrier.Pack.Add(copy),
+                (copy, rest) => SwapInPack(carrier.Pack, copy, rest),
+                copy => carrier.Pack.AddRect(copy, runner.Packs.Columns, runner.Packs.Spaces),
                 runner.AreaObjects.GoodsOwner(carrier));
             return true;
         }
@@ -141,8 +159,8 @@ internal static class ItemPlaces
                 stash,
                 "party", id, party.Name,
                 () => stash.Copies,
-                copy => RemoveCopyFromPack(stash, copy),
-                copy => stash.Add(copy),
+                (copy, rest) => SwapInPack(stash, copy, rest),
+                copy => stash.AddRect(copy, runner.Packs.Columns, runner.Packs.Spaces),
                 runner.Parties.IsPlayers(party) || party.Leader is not Character leader ? "party" : runner.AreaObjects.GoodsOwner(leader));
             return true;
         }
@@ -161,7 +179,7 @@ internal static class ItemPlaces
                 (area, fx, fy),
                 "floor", fromSpec, $"floor ({fx},{fy})",
                 () => floor.Where(item => item.Area == area && (item.X, item.Y) == (fx, fy)).SelectMany(item => Enumerable.Repeat(item.Copy, item.Count)).ToList(),
-                copy =>
+                (copy, rest) =>
                 {
                     if (Lying(copy) is not FloorItem item)
                     {
@@ -171,6 +189,11 @@ internal static class ItemPlaces
                     if (--item.Count <= 0)
                     {
                         floor.Remove(item);
+                    }
+
+                    if (rest is not null)
+                    {
+                        floor.Add(new FloorItem { Area = area, X = fx, Y = fy, Copy = rest });
                     }
 
                     return true;
@@ -402,7 +425,7 @@ internal static class ItemPlaces
             dest = new ItemDestination(
                 receiver.Name,
                 (_, _) => true,
-                (item, _) => { receiver.Pack.Add(item); return true; });
+                (item, _) => { receiver.Pack.AddRect(item, runner.Packs.Columns, runner.Packs.Spaces); return true; });
             return true;
         }
 
@@ -410,7 +433,7 @@ internal static class ItemPlaces
         return false;
     }
 
-    private static bool TakeVaultItem(CampaignRunner runner, ItemCopy copy)
+    private static bool TakeVaultItem(CampaignRunner runner, ItemCopy copy, ItemCopy? rest)
     {
         VaultState? vault = runner.State.Domains.Find(VaultDomain.Section);
         if (vault is null)
@@ -422,7 +445,7 @@ internal static class ItemPlaces
         {
             if (ReferenceEquals(vault.Stored.CopyCells[i], copy))
             {
-                vault.Stored.RemoveAt(i);
+                vault.Stored.Put(i, rest);
                 return true;
             }
         }
@@ -433,16 +456,16 @@ internal static class ItemPlaces
     private static IReadOnlyList<ItemCopy> PackCopies(CampaignRunner runner) =>
         runner.Packs.Shared ? runner.State.Inventory.Copies.ToList() : runner.State.Party.SelectMany(member => member.Pack.Copies).ToList();
 
-    private static bool TakePackItem(CampaignRunner runner, ItemCopy copy)
+    private static bool TakePackItem(CampaignRunner runner, ItemCopy copy, ItemCopy? rest)
     {
         if (runner.Packs.Shared)
         {
-            return RemoveCopyFromPack(runner.State.Inventory, copy);
+            return SwapInPack(runner.State.Inventory, copy, rest);
         }
 
         foreach (Character member in runner.State.Party)
         {
-            if (RemoveCopyFromPack(member.Pack, copy))
+            if (SwapInPack(member.Pack, copy, rest))
             {
                 return true;
             }
@@ -451,13 +474,13 @@ internal static class ItemPlaces
         return false;
     }
 
-    private static bool RemoveCopyFromPack(Pack pack, ItemCopy copy)
+    private static bool SwapInPack(Pack pack, ItemCopy copy, ItemCopy? rest)
     {
         for (int cell = 0; cell < pack.CopyCells.Count; cell++)
         {
             if (pack.CopyAt(cell) is ItemCopy existing && ReferenceEquals(existing.Identity, copy.Identity))
             {
-                pack.Put(cell, (ItemCopy?)null);
+                pack.Put(cell, rest);
                 return true;
             }
         }
@@ -466,7 +489,7 @@ internal static class ItemPlaces
         {
             if (pack.CopyAt(cell) is ItemCopy existing && existing.Equals(copy))
             {
-                pack.Put(cell, (ItemCopy?)null);
+                pack.Put(cell, rest);
                 return true;
             }
         }

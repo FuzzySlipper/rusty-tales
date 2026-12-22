@@ -461,13 +461,11 @@ public sealed class Crafting(CampaignRunner runner)
         return chosen;
     }
 
-    /// <summary>Takes <paramref name="supply"/> away. The rest of a stack stays with whoever had it.</summary>
+    /// <summary>Takes <paramref name="supply"/> away. The rest of a stack stays where it was.</summary>
     private static void UseUp(Supply supply)
     {
-        if (supply.Source.Take(supply.Copy) && supply.Copy.Count > supply.Count)
-        {
-            supply.Source.PutBack(supply.Copy.WithCount(supply.Copy.Count - supply.Count));
-        }
+        int left = supply.Copy.Count - supply.Count;
+        supply.Source.Swap(supply.Copy, left > 0 ? supply.Copy.WithCount(left) : null);
     }
 
     /// <summary>The copies of items <paramref name="recipe"/> makes.</summary>
