@@ -92,7 +92,12 @@
       {
         "color": "#ffbb66",
         "intensity": 1.8,
-        "range": 3.0
+        "range": 3.0,
+        "offset": [
+          0,
+          0.3,
+          0
+        ]
       }
     ]
   },
@@ -152,7 +157,12 @@
       {
         "color": "#ff7e28",
         "intensity": 2.1,
-        "range": 3.5
+        "range": 3.5,
+        "offset": [
+          0,
+          0.3,
+          0
+        ]
       }
     ]
   },
@@ -215,7 +225,12 @@
       {
         "color": "#ff7422",
         "intensity": 2.4,
-        "range": 4.2
+        "range": 4.2,
+        "offset": [
+          0,
+          0.3,
+          0
+        ]
       }
     ]
   },
@@ -284,7 +299,12 @@
       {
         "color": "#ff6e1c",
         "intensity": 3.2,
-        "range": 5.0
+        "range": 5.0,
+        "offset": [
+          0,
+          0.3,
+          0
+        ]
       }
     ],
     "decals": [
@@ -357,7 +377,12 @@
       {
         "color": "#ffdf78",
         "intensity": 2.2,
-        "range": 3.6
+        "range": 3.6,
+        "offset": [
+          0,
+          0.3,
+          0
+        ]
       }
     ]
   },
@@ -417,7 +442,12 @@
       {
         "color": "#ffe488",
         "intensity": 3.0,
-        "range": 4.8
+        "range": 4.8,
+        "offset": [
+          0,
+          0.3,
+          0
+        ]
       }
     ],
     "decals": [
@@ -494,7 +524,12 @@
       {
         "color": "#74f2a8",
         "intensity": 2.2,
-        "range": 3.8
+        "range": 3.8,
+        "offset": [
+          0,
+          0.3,
+          0
+        ]
       }
     ]
   },
@@ -563,6 +598,11 @@
         "color": "#66b8ff",
         "intensity": 1.35,
         "range": 2.6,
+        "offset": [
+          0,
+          0.3,
+          0
+        ],
         "flicker_speed": 2.4,
         "flicker_amount": 0.14
       }

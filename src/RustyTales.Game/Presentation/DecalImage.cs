@@ -8,9 +8,8 @@ namespace RustyTales.Presentation;
 /// and the fx preview. Each <see cref="DecalRequest"/> supplies its own <see cref="DecalAtlasRequest"/>
 /// (rusty-engine #11971), so any number of distinct decal images can render simultaneously in one view.
 /// </summary>
-internal sealed class DecalImage(IEngineContext engine)
+internal sealed class DecalImage
 {
-    private readonly IEngineContext _engine = engine;
     private readonly Dictionary<ulong, string> _placed = [];
 
     /// <summary>The first distinct image currently placed in the view, or null when no decal is placed.</summary>
@@ -23,13 +22,7 @@ internal sealed class DecalImage(IEngineContext engine)
     public IReadOnlyCollection<string> NotDrawn => [];
 
     /// <summary>Records <paramref name="decalId"/> as placed on <paramref name="image"/>.</summary>
-    public bool Place(ulong decalId, RenderResource texture, string image)
-    {
-        _ = _engine;
-        _ = texture;
-        _placed[decalId] = image;
-        return true;
-    }
+    public void Place(ulong decalId, string image) => _placed[decalId] = image;
 
     /// <summary>Forgets a decal that was removed.</summary>
     public void Removed(ulong decalId)

@@ -67,3 +67,14 @@ public readonly record struct IdBlock(string Namespace, ulong First, ulong Size)
         }
     }
 }
+
+/// <summary>Hands out a block's IDs from its first on, for content renumbered whenever it is rebuilt.</summary>
+public sealed class IdRun(IdBlock block)
+{
+    private ulong _next;
+
+    public ulong Take() => block[_next++];
+
+    /// <summary>Starts again at the block's first ID.</summary>
+    public void Restart() => _next = 0;
+}

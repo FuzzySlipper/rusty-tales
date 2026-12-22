@@ -29,9 +29,11 @@ public sealed record AttachmentHost(
 public sealed class SocketAttachments : IDisposable
 {
     private readonly AttachmentHost _host;
-    private readonly IdBlock _objectIds;
-    private readonly IdBlock _emitterIds;
-    private readonly IdBlock _lightIds;
+    private readonly IdRun _objectIds;
+    private readonly IdRun _emitterIds;
+    private readonly IdRun _lightIds;
+    private readonly IdRun _decalIds;
+    private readonly FxIds _fxIds;
     private readonly List<Mounted> _mounted = [];
     private readonly List<IDisposable> _retired = [];
     private string _signature = string.Empty;
@@ -41,9 +43,11 @@ public sealed class SocketAttachments : IDisposable
     {
         _host = host;
         // One figure's mounted items and their enchantment fx, renumbered from the start whenever the figure's equipment changes.
-        _objectIds = ids.Objects.Reserve(16);
-        _emitterIds = ids.Emitters.Reserve(16);
-        _lightIds = ids.Lights.Reserve(8);
+        _objectIds = new IdRun(ids.Objects.Reserve(16));
+        _emitterIds = new IdRun(ids.Emitters.Reserve(16));
+        _lightIds = new IdRun(ids.Lights.Reserve(8));
+        _decalIds = new IdRun(ids.Decals.Reserve(8));
+        _fxIds = new FxIds(_objectIds.Take, _emitterIds.Take, _lightIds.Take, _decalIds.Take);
     }
 
     public int Count => _mounted.Count;
@@ -65,20 +69,14 @@ public sealed class SocketAttachments : IDisposable
             return;
         }
 
-        ulong objId = _objectIds.First;
-        ulong emitterId = _emitterIds.First;
-        ulong lightId = _lightIds.First;
+        _objectIds.Restart();
+        _emitterIds.Restart();
+        _lightIds.Restart();
+        _decalIds.Restart();
         foreach (EquippedAttachment item in list)
         {
-            if (BuildMounted(rules, set, item, ref objId, ref emitterId, ref lightId) is Mounted built)
-            {
-                _mounted.Add(built);
-            }
+            _mounted.Add(BuildMounted(rules, set, item));
         }
-
-        _objectIds.CheckUsedTo(objId);
-        _emitterIds.CheckUsedTo(emitterId);
-        _lightIds.CheckUsedTo(lightId);
     }
 
     /// <summary>Last world-space FX anchors updated per socket, for presentation tests (#12001).</summary>
@@ -163,7 +161,7 @@ public sealed class SocketAttachments : IDisposable
             }
 
             _lastFxWorldAnchors[m.Socket] = fxWorldAnchor;
-            m.UpdateFx(_host.Engine, fxWorldAnchor, fxSpriteAnchor, visible, _elapsedSeconds, facts, boundSocket, boundLocal);
+            m.UpdateFx(fxWorldAnchor, fxSpriteAnchor, visible, _elapsedSeconds, facts, boundSocket, boundLocal);
         }
     }
 
@@ -188,10 +186,10 @@ public sealed class SocketAttachments : IDisposable
                 Transform local = OnGrip(socket.Grip, new Transform(m.Offset, EulerDegreesToQuaternion(m.RotationDeg), new Vector3(m.Scale)));
                 Vector3 worldAnchor = FxAnchorOn(socket, poses, whp, local, m.FxOffset);
                 _lastFxWorldAnchors[m.Socket] = worldAnchor;
-                m.UpdateFxAnchorOnly(_host.Engine, worldAnchor, visible, _elapsedSeconds);
+                m.MoveFx(worldAnchor, visible, _elapsedSeconds);
             }
 
-            changed |= m.TickFx(_host.Engine, frames, _elapsedSeconds);
+            changed |= m.TickFx(frames, _elapsedSeconds);
         }
 
         return changed;
@@ -264,13 +262,7 @@ public sealed class SocketAttachments : IDisposable
         vdtm.SetHands(right, left);
     }
 
-    private Mounted? BuildMounted(
-        RuleSet rules,
-        ModuleSet set,
-        EquippedAttachment equipped,
-        ref ulong nextObjectId,
-        ref ulong nextEmitterId,
-        ref ulong nextLightId)
+    private Mounted BuildMounted(RuleSet rules, ModuleSet set, EquippedAttachment equipped)
     {
         Definition att = equipped.Attachment;
         JsonElement json = att.Json;
@@ -281,7 +273,7 @@ public sealed class SocketAttachments : IDisposable
         string handPose = json.TryGetProperty("hand_pose", out JsonElement hp) ? hp.GetString()! : "auto";
         Color tint = EnvironmentalFx.ParseColor(json, "tint", new Color(1f, 1f, 1f, 1f));
 
-        ulong objectId = nextObjectId++;
+        ulong objectId = _objectIds.Take();
         List<IDisposable> graphicsHandles = [];
         Appearance? visual = null;
         SpritePlayback? playback = null;
@@ -388,13 +380,17 @@ public sealed class SocketAttachments : IDisposable
         }
 
         Definition? fxDef = equipped.FxOverride ?? rules.TryReference(att, "$.fx");
-        List<FxEmitter> fxEmitters = [];
-        List<FxLight> fxLights = [];
-        List<FxSprite> fxSprites = [];
-        if (fxDef is not null)
-        {
-            BuildFxOverlay(rules, set, fxDef, fxEmitters, fxLights, fxSprites, graphicsHandles, ref nextObjectId, ref nextEmitterId, ref nextLightId);
-        }
+        FxInstance? fx = fxDef is null
+            ? null
+            : _host.FxTextures.Builder.Build(
+                FxRecipe.Of(rules, fxDef),
+                rules,
+                asset => _host.TextureFor(set, asset),
+                _fxIds,
+                Vector3.Zero,
+                visible: false,
+                FxBuilder.Centred,
+                spriteOrder: 16);
 
         return new Mounted(
             equipped.Socket,
@@ -408,9 +404,7 @@ public sealed class SocketAttachments : IDisposable
             fxOffset,
             handPose,
             graphicsHandles,
-            fxEmitters,
-            fxLights,
-            fxSprites)
+            fx)
         {
             Slots = paintable is { Count: > 0 } ? paintable : [],
         };
@@ -653,182 +647,6 @@ public sealed class SocketAttachments : IDisposable
         return LoadStaticMesh(set, moduleId, glbPath, tint, graphicsHandles, slots: null);
     }
 
-    private void BuildFxOverlay(
-        RuleSet rules,
-        ModuleSet set,
-        Definition fxDef,
-        List<FxEmitter> emitters,
-        List<FxLight> lights,
-        List<FxSprite> sprites,
-        List<IDisposable> graphicsHandles,
-        ref ulong nextObjectId,
-        ref ulong nextEmitterId,
-        ref ulong nextLightId)
-    {
-        JsonElement json = fxDef.Json;
-        if (json.TryGetProperty("particles", out JsonElement particleList))
-        {
-            int pIdx = 0;
-            foreach (JsonElement p in particleList.EnumerateArray())
-            {
-                string pPath = $"$.particles[{pIdx++}]";
-                PresentationParticleVisual vis = p.TryGetProperty("visual", out JsonElement v) && v.GetString() == "cube"
-                    ? PresentationParticleVisual.Cube
-                    : PresentationParticleVisual.Billboard;
-                RenderResourceReference spriteRef = default;
-                ushort frameCount = (ushort)Math.Clamp(EnvironmentalFx.OptionalInt(p, "frame_count", 1), 1, ushort.MaxValue);
-                if (vis == PresentationParticleVisual.Billboard)
-                {
-                    if (p.TryGetProperty("sprite", out _) && rules.TryReference(fxDef, $"{pPath}.sprite") is Definition spriteAsset
-                        && _host.TextureFor(set, spriteAsset) is RenderResource customTex)
-                    {
-                        spriteRef = customTex;
-                    }
-                    else
-                    {
-                        bool nearest = p.TryGetProperty("sampling", out JsonElement sm) && sm.GetString() == "nearest";
-                        spriteRef = nearest ? _host.FxTextures.GetPixelSquareTexture() : _host.FxTextures.GetSoftDotTexture();
-                    }
-                }
-
-                bool burstMode = p.TryGetProperty("mode", out JsonElement modeEl) && modeEl.GetString() == "burst";
-                float rate = EnvironmentalFx.OptionalFloat(p, "rate", burstMode ? 0f : 12f);
-                uint burst = (uint)Math.Max(0, EnvironmentalFx.OptionalInt(p, "burst", burstMode ? 12 : 0));
-                uint maxParticles = (uint)Math.Clamp(EnvironmentalFx.OptionalInt(p, "max_particles", 24), 1, 1024);
-                (float lifeMin, float lifeMax) = p.TryGetProperty("lifetime", out JsonElement life)
-                    ? ((float)life[0].GetDouble(), (float)life[1].GetDouble())
-                    : (0.4f, 0.9f);
-                Vector3 velMin = EnvironmentalFx.OptionalVec3(p, "velocity_min", new Vector3(-0.08f, 0.12f, -0.08f));
-                Vector3 velMax = EnvironmentalFx.OptionalVec3(p, "velocity_max", new Vector3(0.08f, 0.35f, 0.08f));
-                Vector3 accel = EnvironmentalFx.OptionalVec3(p, "acceleration", Vector3.Zero);
-                Vector3 localOffset = EnvironmentalFx.OptionalVec3(p, "offset", Vector3.Zero);
-                float flipbookFps = EnvironmentalFx.OptionalFloat(p, "flipbook_fps", 0f);
-                PresentationParticleSizeMode sizeMode = p.TryGetProperty("size_mode", out JsonElement smEl) && smEl.GetString() == "screen"
-                    ? PresentationParticleSizeMode.Screen
-                    : PresentationParticleSizeMode.World;
-                PresentationParticleBlendMode blend = p.TryGetProperty("blend", out JsonElement bEl) && bEl.GetString() == "additive"
-                    ? PresentationParticleBlendMode.Additive
-                    : PresentationParticleBlendMode.Alpha;
-                float softness = EnvironmentalFx.OptionalFloat(p, "softness", 0f);
-                bool backdrop = EnvironmentalFx.OptionalBool(p, "backdrop", false);
-                PresentationParticleScalarKey[] sizeCurve = EnvironmentalFx.ParseSizeCurve(p);
-                PresentationParticleColorKey[] colorCurve = EnvironmentalFx.ParseColorCurve(p);
-
-                ulong logicalId = nextEmitterId++;
-                string signalId = $"tales.attfx.{fxDef.Id}.{logicalId}";
-                PresentationParticleDescriptor desc = new(
-                    logicalId,
-                    signalId,
-                    new PresentationAnchor(PresentationAnchorKind.World, Vector3.Zero, 0, Vector3.Zero),
-                    vis,
-                    spriteRef,
-                    frameCount,
-                    rate,
-                    burst,
-                    lifeMin,
-                    lifeMax,
-                    velMin,
-                    velMax,
-                    accel,
-                    sizeCurve,
-                    colorCurve,
-                    flipbookFps,
-                    logicalId,
-                    maxParticles,
-                    Visible: false,
-                    HasCollision: false,
-                    new PresentationParticleCollision(),
-                    ReadOnlyMemory<PresentationParticleCollisionVolume>.Empty,
-                    sizeMode,
-                    blend,
-                    softness,
-                    backdrop);
-                PresentationEmitter handle = _host.Engine.Presentation.CreateEmitter(desc);
-                emitters.Add(new FxEmitter(handle, desc, localOffset, sizeCurve, colorCurve));
-            }
-        }
-
-        if (json.TryGetProperty("lights", out JsonElement lightList))
-        {
-            foreach (JsonElement l in lightList.EnumerateArray())
-            {
-                Vector3 rgb = EnvironmentalFx.ParseRgb(l.GetProperty("color").GetString()!);
-                float intensity = EnvironmentalFx.OptionalFloat(l, "intensity", 1.2f);
-                float range = EnvironmentalFx.OptionalFloat(l, "range", 2.5f);
-                Vector3 localOffset = EnvironmentalFx.OptionalVec3(l, "offset", Vector3.Zero);
-                float flickerSpeed = EnvironmentalFx.OptionalFloat(l, "flicker_speed", 0f);
-                float flickerAmount = EnvironmentalFx.OptionalFloat(l, "flicker_amount", 0f);
-                ulong lightId = nextLightId++;
-                Light handle = _host.Engine.Graphics.CreateLight(EnvironmentalFx.PointLightRequest(lightId, false, Vector3.Zero, rgb, intensity, range));
-                lights.Add(new FxLight(handle, lightId, rgb, intensity, range, localOffset, flickerSpeed, flickerAmount));
-            }
-        }
-
-        if (json.TryGetProperty("sprites", out JsonElement spriteList))
-        {
-            int sIdx = 0;
-            foreach (JsonElement s in spriteList.EnumerateArray())
-            {
-                string sPath = $"$.sprites[{sIdx++}]";
-                if (rules.TryReference(fxDef, $"{sPath}.asset") is not Definition asset
-                    || _host.TextureFor(set, asset) is not RenderResource tex
-                    || !rules.ImageSizes.TryGetValue(asset, out (int Width, int Height) imgSize))
-                {
-                    continue;
-                }
-
-                float height = EnvironmentalFx.OptionalFloat(s, "height", 0.35f);
-                Vector3 localOffset = EnvironmentalFx.OptionalVec3(s, "offset", Vector3.Zero);
-                BillboardMode billboard = s.TryGetProperty("billboard", out JsonElement bb) && bb.GetString() == "cylindrical"
-                    ? BillboardMode.Cylindrical
-                    : BillboardMode.Spherical;
-                SpriteBlendMode blend = s.TryGetProperty("blend", out JsonElement bl) && bl.GetString() == "additive"
-                    ? SpriteBlendMode.Additive
-                    : SpriteBlendMode.Alpha;
-                float softness = EnvironmentalFx.OptionalFloat(s, "softness", 0f);
-                Color tint = EnvironmentalFx.ParseColor(s, "tint", new Color(1f, 1f, 1f, 1f));
-                Vector3 emissionRgb = s.TryGetProperty("emission_color", out JsonElement ec) ? EnvironmentalFx.ParseRgb(ec.GetString()!) : Vector3.Zero;
-                float emissionIntensity = EnvironmentalFx.OptionalFloat(s, "emission_intensity", emissionRgb != Vector3.Zero ? 1f : 0f);
-                Vector2 worldSize = new(height * imgSize.Width / Math.Max(1, imgSize.Height), height);
-
-                SpriteAtlas atlas = _host.Engine.Graphics.CreateSpriteAtlas(new SpriteAtlasCreateRequest(
-                    tex,
-                    new SpriteAtlasFrame[] { TextureSampling.Frame(asset, 0, 0, 0, imgSize.Width, imgSize.Height, imgSize, worldSize) }));
-                graphicsHandles.Add(atlas);
-                SpriteMaterialDescriptor mat = new(
-                    SpriteLightingMode.Unlit,
-                    default,
-                    default,
-                    0f,
-                    0f,
-                    SpriteAlphaMode.Blend,
-                    0f,
-                    SpriteShadowPolicy.None,
-                    blend,
-                    softness,
-                    default,
-                    emissionRgb,
-                    emissionIntensity,
-                    default,
-                    0f,
-                    false);
-                Appearance app = _host.Engine.Graphics.CreateSpriteFromAtlas(new SpriteFromAtlasRequest(
-                    atlas,
-                    0,
-                    new Vector2(0.5f, 0.5f),
-                    Vector2.One,
-                    billboard,
-                    SpriteSizeMode.World,
-                    16,
-                    SpriteDepthPolicy.Default,
-                    tint,
-                    mat));
-                graphicsHandles.Add(app);
-                sprites.Add(new FxSprite(nextObjectId++, app, localOffset));
-            }
-        }
-    }
-
     /// <summary>Height-scaled 2D socket anchor offsets for baked sprite figures (facing right by default).</summary>
     internal static Vector3 SpriteSocketAnchor(string socket, float height, bool faceRight)
     {
@@ -897,101 +715,6 @@ public sealed class SocketAttachments : IDisposable
         return string.Join("|", list.Select(e => $"{e.Socket}:{e.Attachment.QualifiedId}:{e.FxOverride?.QualifiedId ?? ""}"));
     }
 
-    private sealed class FxEmitter(
-        PresentationEmitter handle,
-        PresentationParticleDescriptor descriptor,
-        Vector3 localOffset,
-        PresentationParticleScalarKey[] sizeCurve,
-        PresentationParticleColorKey[] colorCurve)
-    {
-        private PresentationParticleDescriptor _descriptor = descriptor;
-        private Vector3 _lastOrigin = new(float.NaN, float.NaN, float.NaN);
-        private bool _lastVisible;
-
-        public void Update(IEngineContext engine, Vector3 anchor, bool visible)
-        {
-            Vector3 origin = anchor + localOffset;
-            if (_lastVisible == visible && Vector3.DistanceSquared(_lastOrigin, origin) < 1e-6f)
-            {
-                return;
-            }
-
-            _lastOrigin = origin;
-            _lastVisible = visible;
-            PresentationParticleDescriptor d = _descriptor;
-            _descriptor = new PresentationParticleDescriptor(
-                d.LogicalId,
-                d.SignalId,
-                new PresentationAnchor(PresentationAnchorKind.World, origin, 0, Vector3.Zero),
-                d.Visual,
-                d.Sprite,
-                d.SpriteFrameCount,
-                d.RatePerSecond,
-                d.BurstCount,
-                d.LifetimeMinSeconds,
-                d.LifetimeMaxSeconds,
-                d.VelocityMin,
-                d.VelocityMax,
-                d.Acceleration,
-                sizeCurve,
-                colorCurve,
-                d.FlipbookFramesPerSecond,
-                d.Seed,
-                d.MaxParticles,
-                visible,
-                d.HasCollision,
-                d.Collision,
-                d.CollisionVolumes,
-                d.SizeMode,
-                d.Blend,
-                d.SoftnessMetres,
-                d.Backdrop);
-            engine.Presentation.UpdateEmitter(handle, _descriptor);
-        }
-
-        public void Dispose() => handle.Dispose();
-    }
-
-    private sealed class FxLight(Light handle, ulong id, Vector3 rgb, float baseIntensity, float range, Vector3 localOffset, float flickerSpeed, float flickerAmount)
-    {
-        private Vector3 _lastPos;
-        private bool _lastVisible;
-
-        public void Update(IEngineContext engine, Vector3 anchor, bool visible, double elapsedSeconds)
-        {
-            _lastPos = anchor + localOffset;
-            _lastVisible = visible;
-            float intensity = ComputeIntensity(elapsedSeconds);
-            engine.Graphics.UpdateLight(new LightUpdateRequest(handle, EnvironmentalFx.PointLightRequest(id, visible, _lastPos, rgb, intensity, range)));
-        }
-
-        public void Tick(IEngineContext engine, double elapsedSeconds)
-        {
-            if (!_lastVisible || flickerSpeed <= 0f || flickerAmount <= 0f)
-            {
-                return;
-            }
-
-            engine.Graphics.UpdateLight(new LightUpdateRequest(handle, EnvironmentalFx.PointLightRequest(id, true, _lastPos, rgb, ComputeIntensity(elapsedSeconds), range)));
-        }
-
-        private float ComputeIntensity(double t)
-        {
-            if (flickerSpeed <= 0f || flickerAmount <= 0f)
-            {
-                return baseIntensity;
-            }
-
-            float wave = (0.65f * MathF.Sin((float)(t * flickerSpeed * MathF.Tau)))
-                + (0.35f * MathF.Sin((float)(t * flickerSpeed * 1.73f * MathF.Tau) + 1.1f));
-            return MathF.Max(0f, baseIntensity * (1f + (wave * flickerAmount)));
-        }
-
-        public void Dispose() => handle.Dispose();
-    }
-
-    private sealed record FxSprite(ulong ObjectId, Appearance Appearance, Vector3 LocalOffset);
-
     private sealed class Mounted(
         string socket,
         ulong objectId,
@@ -1004,9 +727,7 @@ public sealed class SocketAttachments : IDisposable
         Vector3 fxOffset,
         string handPose,
         List<IDisposable> graphicsHandles,
-        List<FxEmitter> fxEmitters,
-        List<FxLight> fxLights,
-        List<FxSprite> fxSprites)
+        FxInstance? fx)
     {
         private string _paintedSignature = "";
         private bool _paintedAny;
@@ -1059,26 +780,17 @@ public sealed class SocketAttachments : IDisposable
 
         public string HandPose { get; } = handPose;
 
-        public void UpdateFx(IEngineContext engine, Vector3 worldAnchor, Vector3 spriteAnchor, bool visible, double elapsedSeconds, SceneFacts facts, FigureSocket? boundSocket, Transform boundLocal)
+        public void UpdateFx(Vector3 worldAnchor, Vector3 spriteAnchor, bool visible, double elapsedSeconds, SceneFacts facts, FigureSocket? boundSocket, Transform boundLocal)
         {
-            foreach (FxEmitter emitter in fxEmitters)
-            {
-                emitter.Update(engine, worldAnchor, visible);
-            }
-
-            foreach (FxLight light in fxLights)
-            {
-                light.Update(engine, worldAnchor, visible, elapsedSeconds);
-            }
-
-            foreach (FxSprite sprite in fxSprites)
+            fx?.Place(worldAnchor, visible, elapsedSeconds);
+            foreach (FxSprite sprite in fx?.Sprites ?? [])
             {
                 if (boundSocket is FigureSocket socket)
                 {
                     // Bind mounted FX sprites directly to the animated skeleton socket so they follow
                     // bone animations every frame even at fixed aim with no scene republish (#12001).
                     // Match FxAnchorOn's joint-space origin without scaling FxOffset by attachment scale.
-                    Vector3 jointLocalPos = boundLocal.Translation + Vector3.Transform(FxOffset + sprite.LocalOffset, boundLocal.Rotation);
+                    Vector3 jointLocalPos = boundLocal.Translation + Vector3.Transform(FxOffset + sprite.Offset, boundLocal.Rotation);
                     facts.Appearances.Add(new AppearanceFact(
                         sprite.ObjectId,
                         true,
@@ -1095,7 +807,7 @@ public sealed class SocketAttachments : IDisposable
                         sprite.ObjectId,
                         false,
                         0,
-                        new Transform(spriteAnchor + sprite.LocalOffset, Quaternion.Identity, Vector3.One),
+                        new Transform(spriteAnchor + sprite.Offset, Quaternion.Identity, Vector3.One),
                         sprite.Appearance,
                         visible,
                         facts.Layer));
@@ -1103,43 +815,14 @@ public sealed class SocketAttachments : IDisposable
             }
         }
 
-        public void UpdateFxAnchorOnly(IEngineContext engine, Vector3 anchor, bool visible, double elapsedSeconds)
-        {
-            foreach (FxEmitter emitter in fxEmitters)
-            {
-                emitter.Update(engine, anchor, visible);
-            }
+        public void MoveFx(Vector3 worldAnchor, bool visible, double elapsedSeconds) => fx?.Place(worldAnchor, visible, elapsedSeconds);
 
-            foreach (FxLight light in fxLights)
-            {
-                light.Update(engine, anchor, visible, elapsedSeconds);
-            }
-        }
-
-        public bool TickFx(IEngineContext engine, PlaybackFrames frames, double elapsedSeconds)
-        {
-            foreach (FxLight light in fxLights)
-            {
-                light.Tick(engine, elapsedSeconds);
-            }
-
-            _ = frames;
-            return false;
-        }
+        public bool TickFx(PlaybackFrames frames, double elapsedSeconds) => fx?.Tick(frames, elapsedSeconds) ?? false;
 
         public void Retire(List<IDisposable> retired)
         {
-            foreach (FxEmitter emitter in fxEmitters)
-            {
-                emitter.Dispose();
-            }
-
-            foreach (FxLight light in fxLights)
-            {
-                light.Dispose();
-            }
-
             retired.AddRange(graphicsHandles);
+            fx?.Retire(retired);
         }
     }
 }

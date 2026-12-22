@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Rusty.Engine;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
 using RustyTales.Presentation.Scene;
 
 namespace RustyTales.Presentation;
@@ -17,7 +18,6 @@ namespace RustyTales.Presentation;
 /// </summary>
 public sealed class FxPreviewStage : IDisposable
 {
-    private readonly SceneIds _ids;
     private readonly ulong _stageFloorObject;
     private readonly ulong _stageWallObject;
     private readonly ulong _stageLeftWallObject;
@@ -26,21 +26,18 @@ public sealed class FxPreviewStage : IDisposable
     private readonly ulong _stageCasterDummyObject;
     private readonly ulong _stageTargetDummyObject;
     private readonly IdBlock _gridIds;
-    private readonly IdBlock _previewLightIds;
+    private readonly IdRun _previewObjectIds;
+    private readonly IdRun _previewLightIds;
     private readonly ulong _stageHemisphereLightId;
     private readonly ulong _stageRimLightId;
-    private readonly IdBlock _previewDecalIds;
+    private readonly IdRun _previewDecalIds;
+    private readonly FxIds _previewIds;
 
     private static readonly HashSet<string> ValidStages =
         ["dungeon_cell", "first_person", "side_view", "tactical"];
 
     private readonly IEngineContext _engine;
     private readonly EnvironmentalFx _fx;
-    private readonly List<PreviewEmitter> _emitters = [];
-    private readonly List<PreviewLight> _lights = [];
-    private readonly List<ulong> _activeDecals = [];
-    private readonly List<(RenderResource Texture, string Image, DecalRequest Request)> _waitingDecals = [];
-    private readonly List<IDisposable> _ownedResources = [];
     private readonly List<IDisposable> _retiredResources = [];
 
     // Lazy stage room resources (created once on first preview, disposed on shutdown).
@@ -65,8 +62,11 @@ public sealed class FxPreviewStage : IDisposable
     private Light? _stageHemisphere;
     private Light? _stageRimLight;
 
-    private string? _fxJson;
-    private string? _fxId;
+    private FxRecipe? _recipe;
+    private RuleSet? _rules;
+    private Func<Definition, RenderResource?> _textureFor = _ => null;
+    private FxInstance? _shown;
+    private List<FxDecal> _decals = [];
     private string? _fxName;
     private string _stageMode = "dungeon_cell";
     private float _timeScale = 1.0f;
@@ -82,7 +82,6 @@ public sealed class FxPreviewStage : IDisposable
     public FxPreviewStage(IEngineContext engine, SceneIds ids, EnvironmentalFx fx)
     {
         _engine = engine;
-        _ids = ids;
         _stageFloorObject = ids.Objects.Take();
         _stageWallObject = ids.Objects.Take();
         _stageLeftWallObject = ids.Objects.Take();
@@ -93,20 +92,25 @@ public sealed class FxPreviewStage : IDisposable
         _gridIds = ids.Objects.Reserve(10);
         _stageHemisphereLightId = ids.Lights.Take();
         _stageRimLightId = ids.Lights.Take();
-        _previewLightIds = ids.Lights.Reserve(32);
-        _previewDecalIds = ids.Decals.Reserve(256);
+        _previewObjectIds = new IdRun(ids.Objects.Reserve(64));
+        _previewLightIds = new IdRun(ids.Lights.Reserve(32));
+        _previewDecalIds = new IdRun(ids.Decals.Reserve(256));
+        // Each reload's emitters get new IDs, so the Engine never mistakes one for the emitter it replaces.
+        _previewIds = new FxIds(_previewObjectIds.Take, ids.Emitters.Take, _previewLightIds.Take, _previewDecalIds.Take);
         _fx = fx;
     }
 
     public bool IsActive { get; private set; }
-    public string? FxId => _fxId;
+    public string? FxId => _recipe?.Id;
     public string StageMode => _stageMode;
     public float TimeScale => _timeScale;
     public float BloomIntensity => _bloomIntensity;
     public float BloomThreshold => _bloomThreshold;
     public int TriggerCount => _triggerCount;
-    public int ActiveEmitterCount => _emitters.Count;
-    public int ActiveLightCount => _lights.Count;
+    public int ActiveEmitterCount => _shown?.Emitters.Count ?? 0;
+    public int ActiveLightCount => _shown?.Lights.Count ?? 0;
+    public int ActiveSpriteCount => _shown?.Sprites.Count ?? 0;
+    public int ActiveDecalCount => _decals.Count;
 
     /// <summary>Loads or hot-reloads an editable FX JSON recipe onto the live Engine preview stage.</summary>
     public void SetPreview(
@@ -124,6 +128,12 @@ public sealed class FxPreviewStage : IDisposable
         }
 
         JsonElement root = doc.RootElement;
+        string id = root.TryGetProperty("id", out JsonElement idEl) ? idEl.GetString()! : "preview_fx";
+        RuleSet? rules = activeSet?.Rules;
+        FxRecipe recipe = FxRecipe.Parse(
+            id,
+            root,
+            (path, text) => rules is not null && rules.Find(DefinitionTypes.Asset, text, out _) is Definition asset ? rules.PictureStill(asset) : null);
         if (!string.IsNullOrWhiteSpace(stageMode))
         {
             _stageMode = NormalizeStage(stageMode);
@@ -139,42 +149,43 @@ public sealed class FxPreviewStage : IDisposable
             _bloomThreshold = Math.Clamp(bt, 0.05f, 4f);
         }
 
-        _fxJson = fxJson;
-        _fxId = root.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String
-            ? idEl.GetString() ?? "preview_fx"
-            : "preview_fx";
-        _fxName = root.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String
-            ? nameEl.GetString() ?? _fxId
-            : _fxId;
-        _duration = EnvironmentalFx.OptionalFloat(root, "duration", 0.6f);
-        if (_duration <= 0.05f)
-        {
-            _duration = 0.6f;
-        }
+        _recipe = recipe;
+        _rules = rules;
+        _textureFor = activeSet is not null && textureFor is not null ? asset => textureFor(activeSet, asset) : _ => null;
+        _fxName = root.TryGetProperty("name", out JsonElement nameEl) ? nameEl.GetString() : id;
+        _duration = recipe.DurationSeconds is > 0.05f ? recipe.DurationSeconds.Value : 0.6f;
+        _hasBurstLayer = recipe.Particles.Any(layer => layer.Burst);
+        _isProjectileLike = id.Contains("trail", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("bolt", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("projectile", StringComparison.OrdinalIgnoreCase);
 
         IsActive = true;
         EnsureStageResources();
-        RebuildPreviewObjects(root, activeSet, textureFor);
-        ApplyStageEnvironment();
         _cycleElapsed = 0;
+        Rebuild(recipe);
+        ApplyStageEnvironment();
         _triggerCount++;
     }
 
     public void SetStage(string stageMode)
     {
         _stageMode = NormalizeStage(stageMode);
-        if (IsActive && _fxJson is not null)
+        if (IsActive && _recipe is FxRecipe recipe)
         {
-            UpdateAnchorsForStage();
+            // Another stage puts the fx elsewhere, its floor decals and its sprites' footing included.
+            Rebuild(recipe);
         }
     }
 
     public void SetTimeScale(float scale)
     {
         _timeScale = Math.Clamp(scale, 0f, 4f);
-        if (IsActive && _fxJson is not null)
+        if (_shown is FxInstance shown && _recipe is FxRecipe recipe)
         {
-            ApplyTimeScaleToEmitters();
+            for (int index = 0; index < shown.Emitters.Count; index++)
+            {
+                shown.Emitters[index].Play(AtSpeed(recipe.Particles[index], _timeScale));
+            }
         }
     }
 
@@ -189,17 +200,16 @@ public sealed class FxPreviewStage : IDisposable
     }
 
     /// <summary>Replays burst emitters and resets projectile flight + flash envelopes immediately.</summary>
-    public void Trigger(ModuleSet? activeSet = null, Func<ModuleSet, Definition, RenderResource?>? textureFor = null)
+    public void Trigger()
     {
-        if (!IsActive || _fxJson is null)
+        if (!IsActive || _recipe is null)
         {
             return;
         }
 
         _cycleElapsed = 0;
         _triggerCount++;
-        using JsonDocument doc = JsonDocument.Parse(_fxJson);
-        RebuildPreviewObjects(doc.RootElement, activeSet, textureFor);
+        Rebuild(_recipe);
         ApplyStageEnvironment();
     }
 
@@ -226,10 +236,11 @@ public sealed class FxPreviewStage : IDisposable
         }
 
         IsActive = false;
-        _fxJson = null;
-        _fxId = null;
+        _recipe = null;
+        _rules = null;
+        _textureFor = _ => null;
         _fxName = null;
-        ClearPreviewObjects();
+        ClearShown();
         if (_stageHemisphere is not null)
         {
             _engine.Graphics.UpdateLight(new LightUpdateRequest(_stageHemisphere, StageHemisphereRequest(enabled: false)));
@@ -255,7 +266,6 @@ public sealed class FxPreviewStage : IDisposable
         EnsureStageResources();
         ApplyStageCamera(camera);
         ApplyStageEnvironment();
-        PlaceWaitingDecals();
 
         // Floor slab
         facts.Add(new AppearanceFact(
@@ -364,10 +374,11 @@ public sealed class FxPreviewStage : IDisposable
                 RenderLayer.Scene));
         }
 
-        UpdateAnchorsForStage();
+        PlaceShown();
+        _shown?.EmitSprites(facts);
     }
 
-    /// <summary>Advances lights, burst auto-replay, and projectile preview motion.</summary>
+    /// <summary>Advances lights, sprites, burst auto-replay and projectile motion; true when the scene must be shown again.</summary>
     public bool Tick(PlaybackFrames frames, double deltaSeconds)
     {
         if (!IsActive)
@@ -375,14 +386,13 @@ public sealed class FxPreviewStage : IDisposable
             return false;
         }
 
-        PlaceWaitingDecals();
         if (_timeScale <= 0.001f)
         {
             return false;
         }
 
-        AdvanceInternal(deltaSeconds * _timeScale);
-        return false;
+        bool changed = AdvanceInternal(deltaSeconds * _timeScale);
+        return (_shown?.Tick(frames, _elapsedSeconds) ?? false) || changed;
     }
 
     public void ReleaseRetired()
@@ -400,15 +410,17 @@ public sealed class FxPreviewStage : IDisposable
         return new JsonObject
         {
             ["active"] = IsActive,
-            ["fxId"] = _fxId,
+            ["fxId"] = FxId,
             ["fxName"] = _fxName,
             ["stage"] = _stageMode,
             ["timeScale"] = Math.Round(_timeScale, 3),
             ["bloomIntensity"] = Math.Round(_bloomIntensity, 3),
             ["bloomThreshold"] = Math.Round(_bloomThreshold, 3),
             ["triggerCount"] = _triggerCount,
-            ["emitters"] = _emitters.Count,
-            ["lights"] = _lights.Count,
+            ["emitters"] = ActiveEmitterCount,
+            ["sprites"] = ActiveSpriteCount,
+            ["lights"] = ActiveLightCount,
+            ["decals"] = ActiveDecalCount,
             ["isBurst"] = _hasBurstLayer,
         };
     }
@@ -439,70 +451,42 @@ public sealed class FxPreviewStage : IDisposable
         _gridMat?.Dispose();
     }
 
-    private void AdvanceInternal(double dt)
+    /// <summary>Moves the preview on; true when its sprites were replaced or moved.</summary>
+    private bool AdvanceInternal(double dt)
     {
         _elapsedSeconds += dt;
         _cycleElapsed += dt;
 
         // Auto-replay burst FX smoothly on the preview stage so artists can watch repeated bursts hands-free.
         double replayInterval = Math.Max(_duration + 0.95, 1.65);
-        if (_hasBurstLayer && _cycleElapsed >= replayInterval && _fxJson is not null)
+        bool replayed = _hasBurstLayer && _cycleElapsed >= replayInterval && _recipe is not null;
+        if (replayed)
         {
             _cycleElapsed = 0;
             _triggerCount++;
-            using JsonDocument doc = JsonDocument.Parse(_fxJson);
-            RebuildPreviewObjects(doc.RootElement, null, null);
+            Rebuild(_recipe!);
         }
 
-        Vector3 anchor = CurrentFxAnchor();
-
-        // Update animated projectile/trail emitter anchor when previewing trails in side_view or tactical.
-        if (_isProjectileLike && (_stageMode is "side_view" or "tactical"))
-        {
-            foreach (PreviewEmitter slot in _emitters)
-            {
-                Vector3 pos = anchor + slot.LocalOffset;
-                PresentationParticleDescriptor d = BuildScaledDescriptor(slot, pos);
-                slot.Descriptor = d;
-                _engine.Presentation.UpdateEmitter(slot.Emitter, d);
-            }
-        }
-
-        // Update flickering or burst-envelope dynamic point lights.
-        foreach (PreviewLight light in _lights)
-        {
-            Vector3 pos = anchor + light.LocalOffset;
-            float intensity = ComputeLightIntensity(light);
-            _engine.Graphics.UpdateLight(new LightUpdateRequest(
-                light.Handle,
-                EnvironmentalFx.PointLightRequest(light.LightId, enabled: true, pos, light.Color, intensity, light.Range)));
-        }
+        PlaceShown();
+        return ActiveSpriteCount > 0 && (replayed || Flies);
     }
 
-    private float ComputeLightIntensity(PreviewLight light)
+    /// <summary>Whether the fx flies from the caster to the target on this stage.</summary>
+    private bool Flies => _isProjectileLike && (_stageMode is "side_view" or "tactical");
+
+    private void PlaceShown() =>
+        _shown?.Place(CurrentFxAnchor(), visible: true, _elapsedSeconds, _hasBurstLayer ? FlashStrength() : 1f);
+
+    /// <summary>A burst's lights flash on impact and ease off over its duration.</summary>
+    private float FlashStrength()
     {
-        float baseIntensity = light.BaseIntensity;
-        if (_hasBurstLayer)
-        {
-            // Crisp impact flash that eases off over duration.
-            float t = (float)Math.Clamp(_cycleElapsed / Math.Max(_duration, 0.2f), 0.0, 1.0);
-            float envelope = MathF.Pow(1f - t, 1.4f);
-            baseIntensity *= 0.2f + (0.8f * envelope);
-        }
-
-        if (light.FlickerSpeed > 0f && light.FlickerAmount > 0f)
-        {
-            double phase = (_elapsedSeconds * light.FlickerSpeed * Math.PI * 2.0) + light.Phase;
-            float wave = (float)((0.65 * Math.Sin(phase)) + (0.35 * Math.Sin((phase * 1.73) + 1.1)));
-            baseIntensity = Math.Max(0f, baseIntensity * (1f + (wave * light.FlickerAmount)));
-        }
-
-        return baseIntensity;
+        float t = (float)Math.Clamp(_cycleElapsed / Math.Max(_duration, 0.2f), 0.0, 1.0);
+        return 0.2f + (0.8f * MathF.Pow(1f - t, 1.4f));
     }
 
     private Vector3 CurrentFxAnchor()
     {
-        if (_isProjectileLike && (_stageMode is "side_view" or "tactical"))
+        if (Flies)
         {
             // Fly smoothly from caster (-0.95) to target (+0.95) over 0.85s with a subtle ballistic arc.
             float cycle = (float)((_cycleElapsed % 1.15) / 0.85);
@@ -512,266 +496,52 @@ public sealed class FxPreviewStage : IDisposable
             return new Vector3(x, 0.52f + arc, 0f);
         }
 
+        // A burst hits the target dummy on the side facing the camera.
         return _stageMode switch
         {
             "first_person" => new Vector3(0f, 0.42f, -0.35f),
-            "side_view" => _hasBurstLayer ? new Vector3(1.02f, 0.45f, 0.08f) : new Vector3(0f, 0.35f, 0f),
-            "tactical" => _hasBurstLayer ? new Vector3(1.02f, 0.42f, 0f) : new Vector3(0f, 0.22f, 0f),
+            "side_view" => _hasBurstLayer ? new Vector3(1.02f, 0.45f, 0.55f) : new Vector3(0f, 0.35f, 0f),
+            "tactical" => _hasBurstLayer ? new Vector3(1.02f, 0.42f, 0.55f) : new Vector3(0f, 0.22f, 0f),
             _ => new Vector3(0f, 0.22f, 0f), // dungeon_cell above pedestal
         };
     }
 
-    private void RebuildPreviewObjects(
-        JsonElement root,
-        ModuleSet? activeSet,
-        Func<ModuleSet, Definition, RenderResource?>? textureFor)
+    private void Rebuild(FxRecipe recipe)
     {
-        ClearPreviewObjects();
-        _hasBurstLayer = false;
-        _isProjectileLike = _fxId is not null
-            && (_fxId.Contains("trail", StringComparison.OrdinalIgnoreCase)
-                || _fxId.Contains("bolt", StringComparison.OrdinalIgnoreCase)
-                || _fxId.Contains("projectile", StringComparison.OrdinalIgnoreCase));
+        ClearShown();
+        _previewObjectIds.Restart();
+        _previewLightIds.Restart();
+        _previewDecalIds.Restart();
 
-        Vector3 baseAnchor = CurrentFxAnchor();
-
-        if (root.TryGetProperty("particles", out JsonElement pList) && pList.ValueKind == JsonValueKind.Array)
-        {
-            foreach (JsonElement p in pList.EnumerateArray())
-            {
-                PresentationParticleVisual visual = p.TryGetProperty("visual", out JsonElement v) && v.GetString() == "cube"
-                    ? PresentationParticleVisual.Cube
-                    : PresentationParticleVisual.Billboard;
-
-                bool nearest = p.TryGetProperty("sampling", out JsonElement sm) && sm.GetString() == "nearest";
-                RenderResourceReference spriteRef = default;
-                if (visual == PresentationParticleVisual.Billboard)
-                {
-                    spriteRef = nearest ? _fx.GetPixelSquareTexture() : _fx.GetSoftDotTexture();
-                }
-                ushort frameCount = (ushort)Math.Clamp(EnvironmentalFx.OptionalInt(p, "frame_count", 1), 1, ushort.MaxValue);
-
-                bool burstMode = p.TryGetProperty("mode", out JsonElement modeEl) && modeEl.GetString() == "burst";
-                if (burstMode)
-                {
-                    _hasBurstLayer = true;
-                }
-
-                float rate = EnvironmentalFx.OptionalFloat(p, "rate", burstMode ? 0f : 10f);
-                uint burst = (uint)Math.Max(0, EnvironmentalFx.OptionalInt(p, "burst", burstMode ? 12 : 0));
-                uint maxParticles = (uint)Math.Clamp(EnvironmentalFx.OptionalInt(p, "max_particles", 32), 1, 1024);
-                (float lifeMin, float lifeMax) = p.TryGetProperty("lifetime", out JsonElement life) && life.GetArrayLength() == 2
-                    ? ((float)life[0].GetDouble(), (float)life[1].GetDouble())
-                    : (0.6f, 1.2f);
-                Vector3 velMin = EnvironmentalFx.OptionalVec3(p, "velocity_min", new Vector3(-0.15f, 0.25f, -0.15f));
-                Vector3 velMax = EnvironmentalFx.OptionalVec3(p, "velocity_max", new Vector3(0.15f, 0.65f, 0.15f));
-                Vector3 accel = EnvironmentalFx.OptionalVec3(p, "acceleration", Vector3.Zero);
-                Vector3 localOffset = EnvironmentalFx.OptionalVec3(p, "offset", Vector3.Zero);
-                float flipbookFps = EnvironmentalFx.OptionalFloat(p, "flipbook_fps", 0f);
-                PresentationParticleSizeMode sizeMode = p.TryGetProperty("size_mode", out JsonElement smEl) && smEl.GetString() == "screen"
-                    ? PresentationParticleSizeMode.Screen
-                    : PresentationParticleSizeMode.World;
-                PresentationParticleBlendMode blend = p.TryGetProperty("blend", out JsonElement bEl) && bEl.GetString() == "additive"
-                    ? PresentationParticleBlendMode.Additive
-                    : PresentationParticleBlendMode.Alpha;
-                float softness = EnvironmentalFx.OptionalFloat(p, "softness", 0f);
-                bool backdrop = EnvironmentalFx.OptionalBool(p, "backdrop", false);
-
-                PresentationParticleScalarKey[] sizeCurve = EnvironmentalFx.ParseSizeCurve(p);
-                PresentationParticleColorKey[] colorCurve = EnvironmentalFx.ParseColorCurve(p);
-
-                // Each reload's emitters get new IDs, so the Engine never mistakes one for the emitter it replaces.
-                ulong logicalId = _ids.Emitters.Take();
-                string signalId = $"tales.fx.preview.{_fxId}.{logicalId}";
-
-                PreviewEmitter slot = new(
-                    logicalId,
-                    signalId,
-                    visual,
-                    spriteRef,
-                    frameCount,
-                    rate,
-                    burst,
-                    lifeMin,
-                    lifeMax,
-                    velMin,
-                    velMax,
-                    accel,
-                    localOffset,
-                    sizeCurve,
-                    colorCurve,
-                    flipbookFps,
-                    maxParticles,
-                    sizeMode,
-                    blend,
-                    softness,
-                    backdrop);
-
-                PresentationParticleDescriptor desc = BuildScaledDescriptor(slot, baseAnchor + localOffset);
-                slot.Descriptor = desc;
-                slot.Emitter = _engine.Presentation.CreateEmitter(desc);
-                _emitters.Add(slot);
-            }
-        }
-
-        if (root.TryGetProperty("lights", out JsonElement lList) && lList.ValueKind == JsonValueKind.Array)
-        {
-            ulong nextLightId = _previewLightIds.First;
-            foreach (JsonElement l in lList.EnumerateArray())
-            {
-                string colorHex = l.TryGetProperty("color", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.String
-                    ? cEl.GetString() ?? "#ffaa44"
-                    : "#ffaa44";
-                Vector3 color = EnvironmentalFx.ParseRgb(colorHex);
-                float intensity = EnvironmentalFx.OptionalFloat(l, "intensity", 1.5f);
-                float range = EnvironmentalFx.OptionalFloat(l, "range", 4.0f);
-                Vector3 localOffset = EnvironmentalFx.OptionalVec3(l, "offset", new Vector3(0f, 0.5f, 0f));
-                float flickerSpeed = EnvironmentalFx.OptionalFloat(l, "flicker_speed", 0f);
-                float flickerAmount = EnvironmentalFx.OptionalFloat(l, "flicker_amount", 0f);
-
-                ulong lightId = nextLightId++;
-                _previewLightIds.CheckUsedTo(nextLightId);
-                Light handle = _engine.Graphics.CreateLight(
-                    EnvironmentalFx.PointLightRequest(lightId, enabled: true, baseAnchor + localOffset, color, intensity, range));
-                _lights.Add(new PreviewLight(handle, lightId, color, intensity, range, localOffset, flickerSpeed, flickerAmount, (float)((lightId - _previewLightIds.First + 1) * 1.17)));
-            }
-        }
-
-        // Optional floor decals if an active ModuleSet can resolve the decal asset texture.
-        if (activeSet?.Rules is { } rules && textureFor is not null && root.TryGetProperty("decals", out JsonElement dList) && dList.ValueKind == JsonValueKind.Array)
-        {
-            ulong nextDecalId = _previewDecalIds.First;
-            foreach (JsonElement d in dList.EnumerateArray())
-            {
-                if (!d.TryGetProperty("asset", out JsonElement assetEl) || assetEl.ValueKind != JsonValueKind.String)
-                {
-                    continue;
-                }
-
-                string assetId = assetEl.GetString()!;
-                Definition? assetDef = rules.Find(DefinitionTypes.Asset, assetId, out _);
-                if (assetDef is null || textureFor(activeSet, assetDef) is not RenderResource tex)
-                {
-                    continue;
-                }
-
-                Vector3 size = EnvironmentalFx.OptionalVec3(d, "size", new Vector3(0.9f, 0.5f, 0.9f));
-                Vector3 localOffset = EnvironmentalFx.OptionalVec3(d, "offset", Vector3.Zero);
-                Color color = EnvironmentalFx.ParseColor(d, "color", new Color(1f, 1f, 1f, 1f));
-                Vector3 emission = d.TryGetProperty("emission", out JsonElement emEl) && emEl.ValueKind == JsonValueKind.String
-                    ? EnvironmentalFx.ParseRgb(emEl.GetString()!) * EnvironmentalFx.OptionalFloat(d, "emission_intensity", 1f)
-                    : Vector3.Zero;
-                float yawRad = EnvironmentalFx.OptionalFloat(d, "rotation", 0f) * MathF.PI / 180f;
-                ulong decalId = nextDecalId++;
-                _previewDecalIds.CheckUsedTo(nextDecalId);
-                // Placed when the stage shows, once the scene it replaces has let go of the decal image.
-                _waitingDecals.Add((tex, assetDef.QualifiedId, new DecalRequest(
-                    decalId,
-                    new Vector3(baseAnchor.X, 0.02f, baseAnchor.Z) + localOffset,
-                    Quaternion.CreateFromAxisAngle(Vector3.UnitY, yawRad),
-                    size,
-                    new Vector4(0f, 0f, 1f, 1f),
-                    color,
-                    0.85f,
-                    0f,
-                    emission,
-                    AngleFalloff: true,
-                    OnVegetation: false,
-                    OnAnimatedMeshes: false,
-                    LifeSeconds: 0f,
-                    FadeSeconds: 0f,
-                    Atlas: new DecalAtlasRequest(tex, default, default))));
-            }
-        }
-    }
-
-    /// <summary>Places the preview's decals that wait on the view's decal image.</summary>
-    private void PlaceWaitingDecals()
-    {
-        for (int index = 0; index < _waitingDecals.Count; index++)
-        {
-            (RenderResource texture, string image, DecalRequest request) = _waitingDecals[index];
-            if (_fx.Decals.Place(request.Id, texture, image))
-            {
-                _engine.CameraView.SetDecal(request);
-                _activeDecals.Add(request.Id);
-                _waitingDecals.RemoveAt(index--);
-            }
-        }
-    }
-
-    private PresentationParticleDescriptor BuildScaledDescriptor(PreviewEmitter slot, Vector3 worldPos)
-    {
-        float scale = _timeScale;
-        bool paused = scale <= 0.001f;
-        float effScale = paused ? 0.05f : scale;
-        float rate = paused ? 0f : slot.BaseRate * effScale;
-        uint burst = paused ? 0u : slot.BaseBurst;
-        float lifeMin = Math.Clamp(slot.BaseLifeMin / effScale, 0.05f, 20f);
-        float lifeMax = Math.Clamp(slot.BaseLifeMax / effScale, lifeMin, 25f);
-        Vector3 velMin = slot.BaseVelMin * effScale;
-        Vector3 velMax = slot.BaseVelMax * effScale;
-        Vector3 accel = slot.BaseAccel * (effScale * effScale);
-        float flipbookFps = slot.BaseFlipbookFps * effScale;
-
-        return new PresentationParticleDescriptor(
-            slot.LogicalId,
-            slot.SignalId,
-            new PresentationAnchor(PresentationAnchorKind.World, worldPos, 0, Vector3.Zero),
-            slot.Visual,
-            slot.SpriteRef,
-            slot.FrameCount,
-            rate,
-            burst,
-            lifeMin,
-            lifeMax,
-            velMin,
-            velMax,
-            accel,
-            slot.SizeCurve,
-            slot.ColorCurve,
-            flipbookFps,
-            slot.LogicalId,
-            slot.MaxParticles,
-            Visible: true,
-            HasCollision: false,
-            new PresentationParticleCollision(),
-            ReadOnlyMemory<PresentationParticleCollisionVolume>.Empty,
-            slot.SizeMode,
-            slot.Blend,
-            slot.Softness,
-            slot.Backdrop);
-    }
-
-    private void ApplyTimeScaleToEmitters()
-    {
+        // The dungeon cell shows an area's or prefab's fx, which stands on the floor; the other stages show a combatant's.
+        Vector2 pivot = _stageMode == "dungeon_cell" ? FxBuilder.Standing : FxBuilder.Centred;
         Vector3 anchor = CurrentFxAnchor();
-        foreach (PreviewEmitter slot in _emitters)
+        FxRecipe played = recipe with { Particles = [.. recipe.Particles.Select(layer => AtSpeed(layer, _timeScale))] };
+        _shown = _fx.Builder.Build(played, _rules, _textureFor, _previewIds, anchor, visible: true, pivot, spriteOrder: 10);
+        _decals = _shown.TakeDecals();
+        foreach (FxDecal decal in _decals)
         {
-            PresentationParticleDescriptor desc = BuildScaledDescriptor(slot, anchor + slot.LocalOffset);
-            slot.Descriptor = desc;
-            _engine.Presentation.UpdateEmitter(slot.Emitter, desc);
+            decal.Place(new Vector3(anchor.X, 0.02f, anchor.Z) + decal.Offset);
         }
     }
 
-    private void UpdateAnchorsForStage()
+    /// <summary>The layer in slow motion, or holding still at 0.</summary>
+    private static FxParticleLayer AtSpeed(FxParticleLayer layer, float speed)
     {
-        Vector3 anchor = CurrentFxAnchor();
-        foreach (PreviewEmitter slot in _emitters)
+        bool paused = speed <= 0.001f;
+        float scale = paused ? 0.05f : speed;
+        float lifetimeMin = Math.Clamp(layer.LifetimeMin / scale, 0.05f, 20f);
+        return layer with
         {
-            PresentationParticleDescriptor desc = BuildScaledDescriptor(slot, anchor + slot.LocalOffset);
-            slot.Descriptor = desc;
-            _engine.Presentation.UpdateEmitter(slot.Emitter, desc);
-        }
-
-        foreach (PreviewLight light in _lights)
-        {
-            Vector3 pos = anchor + light.LocalOffset;
-            float intensity = ComputeLightIntensity(light);
-            _engine.Graphics.UpdateLight(new LightUpdateRequest(
-                light.Handle,
-                EnvironmentalFx.PointLightRequest(light.LightId, enabled: true, pos, light.Color, intensity, light.Range)));
-        }
+            Rate = paused ? 0f : layer.Rate * scale,
+            BurstCount = paused ? 0u : layer.BurstCount,
+            LifetimeMin = lifetimeMin,
+            LifetimeMax = Math.Clamp(layer.LifetimeMax / scale, lifetimeMin, 25f),
+            VelocityMin = layer.VelocityMin * scale,
+            VelocityMax = layer.VelocityMax * scale,
+            Acceleration = layer.Acceleration * (scale * scale),
+            FlipbookFps = layer.FlipbookFps * scale,
+        };
     }
 
     private void ApplyStageCamera(Camera camera)
@@ -810,33 +580,16 @@ public sealed class FxPreviewStage : IDisposable
         }
     }
 
-    private void ClearPreviewObjects()
+    private void ClearShown()
     {
-        foreach (PreviewEmitter slot in _emitters)
+        _shown?.Retire(_retiredResources);
+        _shown = null;
+        foreach (FxDecal decal in _decals)
         {
-            slot.Emitter?.Dispose();
+            decal.Remove();
         }
 
-        _emitters.Clear();
-
-        foreach (PreviewLight light in _lights)
-        {
-            light.Handle.Dispose();
-        }
-
-        _lights.Clear();
-
-        foreach (ulong decalId in _activeDecals)
-        {
-            _engine.CameraView.RemoveDecal(new DecalRemoval(decalId));
-            _fx.Decals.Removed(decalId);
-        }
-
-        _activeDecals.Clear();
-        _waitingDecals.Clear();
-
-        _retiredResources.AddRange(_ownedResources);
-        _ownedResources.Clear();
+        _decals.Clear();
     }
 
     private void EnsureStageResources()
@@ -909,63 +662,4 @@ public sealed class FxPreviewStage : IDisposable
         string normalized = stage.Trim().ToLowerInvariant().Replace('-', '_');
         return ValidStages.Contains(normalized) ? normalized : "dungeon_cell";
     }
-
-    private sealed class PreviewEmitter(
-        ulong logicalId,
-        string signalId,
-        PresentationParticleVisual visual,
-        RenderResourceReference spriteRef,
-        ushort frameCount,
-        float baseRate,
-        uint baseBurst,
-        float baseLifeMin,
-        float baseLifeMax,
-        Vector3 baseVelMin,
-        Vector3 baseVelMax,
-        Vector3 baseAccel,
-        Vector3 localOffset,
-        PresentationParticleScalarKey[] sizeCurve,
-        PresentationParticleColorKey[] colorCurve,
-        float baseFlipbookFps,
-        uint maxParticles,
-        PresentationParticleSizeMode sizeMode,
-        PresentationParticleBlendMode blend,
-        float softness,
-        bool backdrop)
-    {
-        public ulong LogicalId { get; } = logicalId;
-        public string SignalId { get; } = signalId;
-        public PresentationParticleVisual Visual { get; } = visual;
-        public RenderResourceReference SpriteRef { get; } = spriteRef;
-        public ushort FrameCount { get; } = frameCount;
-        public float BaseRate { get; } = baseRate;
-        public uint BaseBurst { get; } = baseBurst;
-        public float BaseLifeMin { get; } = baseLifeMin;
-        public float BaseLifeMax { get; } = baseLifeMax;
-        public Vector3 BaseVelMin { get; } = baseVelMin;
-        public Vector3 BaseVelMax { get; } = baseVelMax;
-        public Vector3 BaseAccel { get; } = baseAccel;
-        public Vector3 LocalOffset { get; } = localOffset;
-        public PresentationParticleScalarKey[] SizeCurve { get; } = sizeCurve;
-        public PresentationParticleColorKey[] ColorCurve { get; } = colorCurve;
-        public float BaseFlipbookFps { get; } = baseFlipbookFps;
-        public uint MaxParticles { get; } = maxParticles;
-        public PresentationParticleSizeMode SizeMode { get; } = sizeMode;
-        public PresentationParticleBlendMode Blend { get; } = blend;
-        public float Softness { get; } = softness;
-        public bool Backdrop { get; } = backdrop;
-        public PresentationEmitter Emitter { get; set; } = null!;
-        public PresentationParticleDescriptor Descriptor { get; set; }
-    }
-
-    private sealed record PreviewLight(
-        Light Handle,
-        ulong LightId,
-        Vector3 Color,
-        float BaseIntensity,
-        float Range,
-        Vector3 LocalOffset,
-        float FlickerSpeed,
-        float FlickerAmount,
-        float Phase);
 }

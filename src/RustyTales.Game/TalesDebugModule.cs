@@ -1841,7 +1841,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, "FX Preview Stage is not active.");
         }
 
-        _view.FxPreview.Trigger(_session.Set, _view.PreviewTextureFor);
+        _view.FxPreview.Trigger();
         _publish();
         return DebugCommandResult.Success(_view.FxPreview.Readout().ToJsonString());
     }

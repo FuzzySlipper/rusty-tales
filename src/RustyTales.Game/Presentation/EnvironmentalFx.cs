@@ -24,16 +24,13 @@ public sealed class EnvironmentalFx : IDisposable
     /// <summary>The floor's height under a cell of the area showing, for areas whose floors rise and fall.</summary>
     private Func<int, int, float>? _floor;
     private readonly IEngineContext _engine;
-    private readonly IdBlock _emitterIds;
-    private readonly IdBlock _spriteIds;
-    private readonly IdBlock _lightIds;
-    private readonly IdBlock _decalIds;
-    private readonly List<FxInstance> _instances = [];
-    private readonly List<ulong> _activeDecals = [];
-    private readonly List<IDisposable> _ownedResources = [];
+    private readonly IdRun _emitterIds;
+    private readonly IdRun _spriteIds;
+    private readonly IdRun _lightIds;
+    private readonly IdRun _decalIds;
+    private readonly FxIds _ids;
+    private readonly List<PlacedFx> _instances = [];
     private readonly List<IDisposable> _retiredResources = [];
-    private RenderResource? _softDotTexture;
-    private RenderResource? _pixelSquareTexture;
     private string? _areaKey;
     private string? _atmosphereKey;
     private bool _atmosphereApplied;
@@ -51,17 +48,21 @@ public sealed class EnvironmentalFx : IDisposable
     private double _easeElapsed;
 
     /// <summary>The camera's one decal image, which every decal the scene places goes through.</summary>
-    internal DecalImage Decals { get; }
+    internal DecalImage Decals { get; } = new();
+
+    /// <summary>Builds every fx the scene shows, the ones other renderers place included.</summary>
+    internal FxBuilder Builder { get; }
 
     public EnvironmentalFx(IEngineContext engine, SceneIds ids)
     {
         _engine = engine;
-        Decals = new DecalImage(engine);
+        Builder = new FxBuilder(engine, Decals);
         // An area's fx number their emitters, sprites, lights and decals from the start of these blocks each time it is built.
-        _emitterIds = ids.Emitters.Reserve(10_000);
-        _spriteIds = ids.Objects.Reserve(10_000);
-        _lightIds = ids.Lights.Reserve(700);
-        _decalIds = ids.Decals.Reserve(10_000);
+        _emitterIds = new IdRun(ids.Emitters.Reserve(10_000));
+        _spriteIds = new IdRun(ids.Objects.Reserve(10_000));
+        _lightIds = new IdRun(ids.Lights.Reserve(700));
+        _decalIds = new IdRun(ids.Decals.Reserve(10_000));
+        _ids = new FxIds(_spriteIds.Take, _emitterIds.Take, _lightIds.Take, _decalIds.Take);
     }
 
     /// <summary>
@@ -109,9 +110,8 @@ public sealed class EnvironmentalFx : IDisposable
         }
 
         Vector3 partyAnchor = new(runner.State.X + 0.5f, _floor?.Invoke(runner.State.X, runner.State.Y) ?? 0f, runner.State.Y + 0.5f);
-        ulong spriteObjectId = _spriteIds.First;
 
-        foreach (FxInstance instance in _instances)
+        foreach (PlacedFx instance in _instances)
         {
             bool visible = instance.Kind switch
             {
@@ -126,10 +126,9 @@ public sealed class EnvironmentalFx : IDisposable
                 ? partyAnchor + instance.Offset
                 : instance.BasePosition + instance.Offset;
 
-            instance.UpdateState(_engine, anchor, visible, _elapsedSeconds, ref spriteObjectId, facts);
+            instance.Fx.Place(anchor, visible, _elapsedSeconds);
+            instance.Fx.EmitSprites(facts);
         }
-
-        _spriteIds.CheckUsedTo(spriteObjectId);
     }
 
     /// <summary>Advances flickering lights and animated FX sprite playbacks; returns true when a sprite frame changed.</summary>
@@ -137,10 +136,9 @@ public sealed class EnvironmentalFx : IDisposable
     {
         _elapsedSeconds += deltaSeconds;
         bool changed = StepEase(deltaSeconds);
-        foreach (FxInstance instance in _instances)
+        foreach (PlacedFx instance in _instances)
         {
-            changed |= instance.Tick(_engine, frames, _elapsedSeconds);
-            instance.PlaceWaitingDecals(_engine);
+            changed |= instance.Fx.Tick(frames, _elapsedSeconds);
         }
 
         return changed;
@@ -185,10 +183,7 @@ public sealed class EnvironmentalFx : IDisposable
     {
         Clear();
         ReleaseRetired();
-        _softDotTexture?.Dispose();
-        _softDotTexture = null;
-        _pixelSquareTexture?.Dispose();
-        _pixelSquareTexture = null;
+        Builder.Dispose();
     }
 
     private void ApplyAtmosphere(ResolvedAreaAtmosphere resolved, string areaKey, bool suppressFog, double transition)
@@ -422,9 +417,10 @@ public sealed class EnvironmentalFx : IDisposable
         Func<ModuleSet, Definition, RenderResource?> textureFor,
         List<(string Key, ScriptDecal Decal)> stamps)
     {
-        ulong nextEmitterId = _emitterIds.First;
-        ulong nextLightId = _lightIds.First;
-        ulong nextDecalId = _decalIds.First;
+        _emitterIds.Restart();
+        _spriteIds.Restart();
+        _lightIds.Restart();
+        _decalIds.Restart();
 
         if (resolved.FxOwner is Definition fxOwner && resolved.Fx is JsonElement areaFxList)
         {
@@ -443,10 +439,7 @@ public sealed class EnvironmentalFx : IDisposable
                     cellY: 0,
                     basePos: Vector3.Zero,
                     offset: Vector3.Zero,
-                    textureFor,
-                    ref nextEmitterId,
-                    ref nextLightId,
-                    ref nextDecalId));
+                    textureFor));
                 fxIdx++;
             }
         }
@@ -474,10 +467,7 @@ public sealed class EnvironmentalFx : IDisposable
                         cy,
                         cellPos,
                         Vector3.Zero,
-                        textureFor,
-                        ref nextEmitterId,
-                        ref nextLightId,
-                        ref nextDecalId));
+                        textureFor));
                 }
 
                 if (cell.TryGetProperty("fx", out JsonElement fxList))
@@ -498,10 +488,7 @@ public sealed class EnvironmentalFx : IDisposable
                             cy,
                             cellPos,
                             offset,
-                            textureFor,
-                            ref nextEmitterId,
-                            ref nextLightId,
-                            ref nextDecalId));
+                            textureFor));
                         fxIdx++;
                     }
                 }
@@ -530,18 +517,11 @@ public sealed class EnvironmentalFx : IDisposable
                 cellPos,
                 Vector3.Zero,
                 textureFor,
-                ref nextEmitterId,
-                ref nextLightId,
-                ref nextDecalId,
                 decalYaw: (float)stamp.Rotation));
         }
-
-        _emitterIds.CheckUsedTo(nextEmitterId);
-        _lightIds.CheckUsedTo(nextLightId);
-        _decalIds.CheckUsedTo(nextDecalId);
     }
 
-    private FxInstance BuildInstance(
+    private PlacedFx BuildInstance(
         RuleSet rules,
         ModuleSet set,
         Definition fxDef,
@@ -553,339 +533,34 @@ public sealed class EnvironmentalFx : IDisposable
         Vector3 basePos,
         Vector3 offset,
         Func<ModuleSet, Definition, RenderResource?> textureFor,
-        ref ulong nextEmitterId,
-        ref ulong nextLightId,
-        ref ulong nextDecalId,
         float? decalYaw = null)
     {
-        // A set_decal stamp (decalYaw given) draws only the fx's decals, turned by decalYaw degrees.
-        bool decalsOnly = decalYaw is not null;
-        List<EmitterSlot> emitters = [];
-        List<SpriteSlot> sprites = [];
-        List<LightSlot> lights = [];
-        List<DecalSlot> decals = [];
-
-        JsonElement json = fxDef.Json;
-
-        if (!decalsOnly && json.TryGetProperty("particles", out JsonElement particleList))
+        FxRecipe recipe = FxRecipe.Of(rules, fxDef);
+        if (decalYaw is float yaw)
         {
-            int pIdx = 0;
-            foreach (JsonElement p in particleList.EnumerateArray())
+            // A set_decal stamp draws only the fx's decals, turned by its own angle.
+            recipe = recipe with
             {
-                string pPath = $"$.particles[{pIdx}]";
-                PresentationParticleVisual visual = p.TryGetProperty("visual", out JsonElement v) && v.GetString() == "cube"
-                    ? PresentationParticleVisual.Cube
-                    : PresentationParticleVisual.Billboard;
-
-                RenderResourceReference spriteRef = default;
-                ushort frameCount = (ushort)Math.Clamp(OptionalInt(p, "frame_count", 1), 1, ushort.MaxValue);
-                if (visual == PresentationParticleVisual.Billboard)
-                {
-                    if (p.TryGetProperty("sprite", out _) && rules.Reference(fxDef, $"{pPath}.sprite") is Definition spriteAsset
-                        && textureFor(set, spriteAsset) is RenderResource customTex)
-                    {
-                        spriteRef = customTex;
-                        if (!p.TryGetProperty("frame_count", out _) && Media.MediaOf(spriteAsset) == "sheet"
-                            && spriteAsset.Json.TryGetProperty("frame_count", out JsonElement fc))
-                        {
-                            frameCount = (ushort)Math.Clamp(fc.GetInt32(), 1, ushort.MaxValue);
-                        }
-                    }
-                    else
-                    {
-                        bool nearest = p.TryGetProperty("sampling", out JsonElement sm) && sm.GetString() == "nearest";
-                        spriteRef = nearest ? GetPixelSquareTexture() : GetSoftDotTexture();
-                    }
-                }
-
-                bool burstMode = p.TryGetProperty("mode", out JsonElement modeEl) && modeEl.GetString() == "burst";
-                float rate = OptionalFloat(p, "rate", burstMode ? 0f : 10f);
-                uint burst = (uint)Math.Max(0, OptionalInt(p, "burst", burstMode ? 12 : 0));
-                uint maxParticles = (uint)Math.Clamp(OptionalInt(p, "max_particles", 32), 1, 1024);
-                (float lifeMin, float lifeMax) = p.TryGetProperty("lifetime", out JsonElement life)
-                    ? ((float)life[0].GetDouble(), (float)life[1].GetDouble())
-                    : (0.6f, 1.2f);
-                Vector3 velMin = OptionalVec3(p, "velocity_min", new Vector3(-0.15f, 0.25f, -0.15f));
-                Vector3 velMax = OptionalVec3(p, "velocity_max", new Vector3(0.15f, 0.65f, 0.15f));
-                Vector3 accel = OptionalVec3(p, "acceleration", Vector3.Zero);
-                Vector3 localOffset = OptionalVec3(p, "offset", Vector3.Zero);
-                float flipbookFps = OptionalFloat(p, "flipbook_fps", 0f);
-                PresentationParticleSizeMode sizeMode = p.TryGetProperty("size_mode", out JsonElement smEl) && smEl.GetString() == "screen"
-                    ? PresentationParticleSizeMode.Screen
-                    : PresentationParticleSizeMode.World;
-                PresentationParticleBlendMode blend = p.TryGetProperty("blend", out JsonElement bEl) && bEl.GetString() == "additive"
-                    ? PresentationParticleBlendMode.Additive
-                    : PresentationParticleBlendMode.Alpha;
-                float softness = OptionalFloat(p, "softness", 0f);
-                bool backdrop = OptionalBool(p, "backdrop", false);
-
-                PresentationParticleScalarKey[] sizeCurve = ParseSizeCurve(p);
-                PresentationParticleColorKey[] colorCurve = ParseColorCurve(p);
-
-                ulong logicalId = nextEmitterId++;
-                string signalId = $"tales.fx.{fxDef.Id}.{logicalId}";
-                PresentationParticleDescriptor desc = new(
-                    logicalId,
-                    signalId,
-                    new PresentationAnchor(PresentationAnchorKind.World, basePos + offset + localOffset, 0, Vector3.Zero),
-                    visual,
-                    spriteRef,
-                    frameCount,
-                    rate,
-                    burst,
-                    lifeMin,
-                    lifeMax,
-                    velMin,
-                    velMax,
-                    accel,
-                    sizeCurve,
-                    colorCurve,
-                    flipbookFps,
-                    logicalId,
-                    maxParticles,
-                    Visible: false,
-                    HasCollision: false,
-                    new PresentationParticleCollision(),
-                    ReadOnlyMemory<PresentationParticleCollisionVolume>.Empty,
-                    sizeMode,
-                    blend,
-                    softness,
-                    backdrop);
-                PresentationEmitter emitter = _engine.Presentation.CreateEmitter(desc);
-                emitters.Add(new EmitterSlot(emitter, desc, localOffset, sizeCurve, colorCurve));
-                pIdx++;
-            }
+                Particles = [],
+                Sprites = [],
+                Lights = [],
+                Decals = [.. recipe.Decals.Select(decal => decal with { Rotation = decal.Rotation + yaw })],
+            };
         }
 
-        if (!decalsOnly && json.TryGetProperty("sprites", out JsonElement spriteList))
-        {
-            int sIdx = 0;
-            foreach (JsonElement s in spriteList.EnumerateArray())
-            {
-                Definition asset = rules.Reference(fxDef, $"$.sprites[{sIdx}].asset");
-                if (rules.PictureStill(asset) is Definition still
-                    && textureFor(set, still) is RenderResource tex
-                    && rules.ImageSizes.TryGetValue(still, out (int Width, int Height) imageSize))
-                {
-                    SpriteSlot? slot = CreateSpriteSlot(still, tex, imageSize, s);
-                    if (slot is not null)
-                    {
-                        sprites.Add(slot);
-                    }
-                }
-
-                sIdx++;
-            }
-        }
-
-        if (!decalsOnly && json.TryGetProperty("lights", out JsonElement lightList))
-        {
-            int lIdx = 0;
-            foreach (JsonElement l in lightList.EnumerateArray())
-            {
-                Vector3 color = ParseRgb(l.GetProperty("color").GetString()!);
-                float intensity = OptionalFloat(l, "intensity", 1.5f);
-                float range = OptionalFloat(l, "range", 4.0f);
-                Vector3 localOffset = OptionalVec3(l, "offset", new Vector3(0f, 0.7f, 0f));
-                float flickerSpeed = OptionalFloat(l, "flicker_speed", 0f);
-                float flickerAmount = OptionalFloat(l, "flicker_amount", 0f);
-                bool shadows = l.TryGetProperty("shadows", out JsonElement shadowsEl) && shadowsEl.GetBoolean();
-                ulong lightId = nextLightId++;
-                LightRequest req = PointLightRequest(lightId, enabled: false, basePos + offset + localOffset, color, intensity, range, shadows);
-                Light light = _engine.Graphics.CreateLight(req);
-                lights.Add(new LightSlot(light, lightId, color, intensity, range, localOffset, flickerSpeed, flickerAmount, phase: (float)(lightId * 1.37), shadows));
-                lIdx++;
-            }
-        }
-
-        if (json.TryGetProperty("decals", out JsonElement decalList))
-        {
-            int dIdx = 0;
-            foreach (JsonElement d in decalList.EnumerateArray())
-            {
-                Definition asset = rules.Reference(fxDef, $"$.decals[{dIdx}].asset");
-                if (textureFor(set, asset) is RenderResource tex)
-                {
-                    Vector3 size = OptionalVec3(d, "size", new Vector3(0.9f, 0.5f, 0.9f));
-                    Vector3 localOffset = OptionalVec3(d, "offset", Vector3.Zero);
-                    Color color = ParseColor(d, "color", new Color(1f, 1f, 1f, 1f));
-                    Vector3 emission = d.TryGetProperty("emission", out JsonElement emEl)
-                        ? ParseRgb(emEl.GetString()!) * OptionalFloat(d, "emission_intensity", 1f)
-                        : Vector3.Zero;
-                    float yawRad = (OptionalFloat(d, "rotation", 0f) + (decalYaw ?? 0f)) * MathF.PI / 180f;
-                    decals.Add(new DecalSlot(nextDecalId++, tex, asset.QualifiedId, size, localOffset, color, emission, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yawRad)));
-                }
-
-                dIdx++;
-            }
-        }
-
-        return new FxInstance(kind, cellIndex, fxIndex, cellX, cellY, basePos, offset, emitters, sprites, lights, decals, _activeDecals, Decals);
-    }
-
-    private SpriteSlot? CreateSpriteSlot(Definition asset, RenderResource tex, (int Width, int Height) imageSize, JsonElement layer)
-    {
-        JsonElement assetJson = asset.Json;
-        int frameWidth = imageSize.Width;
-        int frameHeight = imageSize.Height;
-        int count = 1;
-        if (Media.MediaOf(asset) == "sheet")
-        {
-            frameWidth = assetJson.GetProperty("frame_size")[0].GetInt32();
-            frameHeight = assetJson.GetProperty("frame_size")[1].GetInt32();
-            int cells = (imageSize.Width / frameWidth) * (imageSize.Height / frameHeight);
-            count = assetJson.TryGetProperty("frame_count", out JsonElement declared) ? declared.GetInt32() : cells;
-        }
-
-        float height = OptionalFloat(layer, "height", 0.75f);
-        Vector2 worldSize = new(height * frameWidth / frameHeight, height);
-        int columns = Math.Max(1, imageSize.Width / frameWidth);
-        SpriteAtlasFrame[] frames = new SpriteAtlasFrame[count];
-        for (int index = 0; index < count; index++)
-        {
-            int x = index % columns * frameWidth;
-            int y = index / columns * frameHeight;
-            frames[index] = TextureSampling.Frame(asset, (uint)index, x, y, frameWidth, frameHeight, imageSize, worldSize);
-        }
-
-        SpriteAtlas atlas = _engine.Graphics.CreateSpriteAtlas(new SpriteAtlasCreateRequest(tex, frames));
-        _ownedResources.Add(atlas);
-
-        SpriteBlendMode blend = layer.TryGetProperty("blend", out JsonElement bEl) && bEl.GetString() == "additive"
-            ? SpriteBlendMode.Additive
-            : SpriteBlendMode.Alpha;
-        float softness = OptionalFloat(layer, "softness", 0f);
-        Color tint = ParseColor(layer, "tint", new Color(1f, 1f, 1f, 1f));
-        Vector3 emissionColor = layer.TryGetProperty("emission_color", out JsonElement ec) ? ParseRgb(ec.GetString()!) : Vector3.Zero;
-        float emissionIntensity = OptionalFloat(layer, "emission_intensity", 0f);
-        float windBend = OptionalFloat(layer, "wind_bend", 0f);
-        bool windWholeTexels = OptionalBool(layer, "wind_whole_texels", false);
-        BillboardMode billboard = layer.TryGetProperty("billboard", out JsonElement bb) && bb.GetString() == "spherical"
-            ? BillboardMode.Spherical
-            : BillboardMode.Cylindrical;
-
-        SpriteMaterialDescriptor mat = new(
-            SpriteLightingMode.Unlit,
-            default,
-            default,
-            0f,
-            0f,
-            SpriteAlphaMode.Blend,
-            0f,
-            SpriteShadowPolicy.None,
-            blend,
-            softness,
-            default,
-            emissionColor,
-            emissionIntensity,
-            default,
-            windBend,
-            windWholeTexels);
-
-        Appearance appearance = _engine.Graphics.CreateSpriteFromAtlas(new SpriteFromAtlasRequest(
-            atlas, 0, new Vector2(0.5f, 0f), Vector2.One, billboard, SpriteSizeMode.World, 10, SpriteDepthPolicy.Default, tint, mat));
-        _ownedResources.Add(appearance);
-
-        SpritePlayback? playback = null;
-        if (assetJson.TryGetProperty("animations", out JsonElement anims))
-        {
-            JsonElement? chosen = null;
-            if (layer.TryGetProperty("animation", out JsonElement wanted) && anims.TryGetProperty(wanted.GetString()!, out JsonElement match))
-            {
-                chosen = match;
-            }
-            else if (anims.EnumerateObject().FirstOrDefault() is { Value.ValueKind: JsonValueKind.Object } first)
-            {
-                chosen = first.Value;
-            }
-
-            if (chosen is JsonElement anim)
-            {
-                double seconds = 1.0 / anim.GetProperty("fps").GetDouble();
-                SpritePlaybackFrame[] played = anim.GetProperty("frames").EnumerateArray()
-                    .Select(f => new SpritePlaybackFrame((uint)f.GetInt32(), seconds))
-                    .ToArray();
-                bool loop = !anim.TryGetProperty("loop", out JsonElement rep) || rep.GetBoolean();
-                playback = _engine.Graphics.CreateSpritePlayback(new SpritePlaybackCreateRequest(
-                    appearance, atlas, played, ReadOnlyMemory<SpritePlaybackMarker>.Empty,
-                    loop ? SpritePlaybackLoopMode.Loop : SpritePlaybackLoopMode.OneShot, 1));
-                _engine.Graphics.ControlSpritePlayback(new SpritePlaybackControlRequest(playback, SpritePlaybackControl.Start));
-                _ownedResources.Add(playback);
-            }
-        }
-
-        Vector3 localOffset = OptionalVec3(layer, "offset", Vector3.Zero);
-        return new SpriteSlot(appearance, playback, localOffset);
+        FxInstance fx = Builder.Build(recipe, rules, asset => textureFor(set, asset), _ids, basePos + offset, visible: false, FxBuilder.Standing, spriteOrder: 10);
+        return new PlacedFx(kind, cellIndex, fxIndex, cellX, cellY, basePos, offset, fx);
     }
 
     private void ClearInstances()
     {
-        foreach (FxInstance instance in _instances)
+        // The sprites' handles wait for a snapshot without them.
+        foreach (PlacedFx instance in _instances)
         {
-            instance.Dispose(_engine);
+            instance.Fx.Retire(_retiredResources);
         }
 
         _instances.Clear();
-        foreach (ulong decalId in _activeDecals)
-        {
-            _engine.CameraView.RemoveDecal(new DecalRemoval(decalId));
-            Decals.Removed(decalId);
-        }
-
-        _activeDecals.Clear();
-        // Queue owned sprite playbacks/appearances/atlases for reverse-order release after the next snapshot publishes.
-        _retiredResources.AddRange(_ownedResources);
-        _ownedResources.Clear();
-    }
-
-    internal RenderResource GetSoftDotTexture()
-    {
-        if (_softDotTexture is not null)
-        {
-            return _softDotTexture;
-        }
-
-        byte[] png = BuildRadialGlowPng(16);
-        using ContentReference content = _engine.Content.AdmitReference(new ContentAdmissionRequest("fx-soft-dot.png", png, Array.Empty<ContentSourceFile>()));
-        _softDotTexture = _engine.Graphics.OpenResourceFromContent(new RenderResourceContentRequest(content, TextureFilter.Linear, TextureWrap.Clamp)).Handle;
-        return _softDotTexture;
-    }
-
-    internal RenderResource GetPixelSquareTexture()
-    {
-        if (_pixelSquareTexture is not null)
-        {
-            return _pixelSquareTexture;
-        }
-
-        byte[] png = BuildSolidSquarePng(4);
-        using ContentReference content = _engine.Content.AdmitReference(new ContentAdmissionRequest("fx-pixel-dot.png", png, Array.Empty<ContentSourceFile>()));
-        _pixelSquareTexture = _engine.Graphics.OpenResourceFromContent(new RenderResourceContentRequest(content, TextureFilter.Nearest, TextureWrap.Clamp)).Handle;
-        return _pixelSquareTexture;
-    }
-
-    internal static PresentationParticleScalarKey[] ParseSizeCurve(JsonElement p)
-    {
-        if (p.TryGetProperty("size_curve", out JsonElement curve) && curve.GetArrayLength() > 0)
-        {
-            return curve.EnumerateArray()
-                .Select(k => new PresentationParticleScalarKey((float)k.GetProperty("age").GetDouble(), (float)k.GetProperty("value").GetDouble()))
-                .ToArray();
-        }
-
-        return [new PresentationParticleScalarKey(0f, 0.08f), new PresentationParticleScalarKey(1f, 0.01f)];
-    }
-
-    internal static PresentationParticleColorKey[] ParseColorCurve(JsonElement p)
-    {
-        if (p.TryGetProperty("color_curve", out JsonElement curve) && curve.GetArrayLength() > 0)
-        {
-            return curve.EnumerateArray()
-                .Select(k => new PresentationParticleColorKey((float)k.GetProperty("age").GetDouble(), ParseHexColor(k.GetProperty("color").GetString()!)))
-                .ToArray();
-        }
-
-        return [new PresentationParticleColorKey(0f, new Color(1f, 1f, 1f, 0.9f)), new PresentationParticleColorKey(1f, new Color(1f, 1f, 1f, 0f))];
     }
 
     // A shadowed light's flicker changes only its intensity, which re-renders no shadow layer.
@@ -948,38 +623,6 @@ public sealed class EnvironmentalFx : IDisposable
     }
 
     private static float ToLinear(float srgb) => srgb <= 0.04045f ? srgb / 12.92f : MathF.Pow((srgb + 0.055f) / 1.055f, 2.4f);
-
-    private static byte[] BuildRadialGlowPng(int size)
-    {
-        byte[] pixels = new byte[size * size * 4];
-        float center = (size - 1) * 0.5f;
-        float radius = size * 0.5f;
-        for (int y = 0; y < size; y++)
-        {
-            for (int x = 0; x < size; x++)
-            {
-                float dx = (x - center) / radius;
-                float dy = (y - center) / radius;
-                float dist = MathF.Sqrt((dx * dx) + (dy * dy));
-                float alpha = Math.Clamp(1f - dist, 0f, 1f);
-                alpha *= alpha;
-                int idx = ((y * size) + x) * 4;
-                pixels[idx] = 255;
-                pixels[idx + 1] = 255;
-                pixels[idx + 2] = 255;
-                pixels[idx + 3] = (byte)Math.Clamp((int)MathF.Round(alpha * 255f), 0, 255);
-            }
-        }
-
-        return EncodeRgbaPng(size, size, pixels);
-    }
-
-    private static byte[] BuildSolidSquarePng(int size)
-    {
-        byte[] pixels = new byte[size * size * 4];
-        Array.Fill(pixels, (byte)255);
-        return EncodeRgbaPng(size, size, pixels);
-    }
 
     internal static byte[] EncodeRgbaPng(int width, int height, byte[] rgba)
     {
@@ -1066,237 +709,14 @@ public sealed class EnvironmentalFx : IDisposable
         ScriptDecal,
     }
 
-    private sealed class EmitterSlot(
-        PresentationEmitter emitter,
-        PresentationParticleDescriptor descriptor,
-        Vector3 localOffset,
-        PresentationParticleScalarKey[] sizeCurve,
-        PresentationParticleColorKey[] colorCurve)
-    {
-        public PresentationEmitter Emitter { get; } = emitter;
-        public PresentationParticleDescriptor Descriptor { get; set; } = descriptor;
-        public Vector3 LocalOffset { get; } = localOffset;
-        public PresentationParticleScalarKey[] SizeCurve { get; } = sizeCurve;
-        public PresentationParticleColorKey[] ColorCurve { get; } = colorCurve;
-        public bool LastVisible { get; set; }
-        public Vector3 LastAnchor { get; set; } = new(float.NaN, float.NaN, float.NaN);
-    }
-
-    private sealed record SpriteSlot(Appearance Appearance, SpritePlayback? Playback, Vector3 LocalOffset);
-
-    private sealed class LightSlot(
-        Light light,
-        ulong lightId,
-        Vector3 color,
-        float baseIntensity,
-        float range,
-        Vector3 localOffset,
-        float flickerSpeed,
-        float flickerAmount,
-        float phase,
-        bool shadows)
-    {
-        public bool Shadows { get; } = shadows;
-        public Light Light { get; } = light;
-        public ulong LightId { get; } = lightId;
-        public Vector3 Color { get; } = color;
-        public float BaseIntensity { get; } = baseIntensity;
-        public float Range { get; } = range;
-        public Vector3 LocalOffset { get; } = localOffset;
-        public float FlickerSpeed { get; } = flickerSpeed;
-        public float FlickerAmount { get; } = flickerAmount;
-        public float Phase { get; } = phase;
-        public bool Visible { get; set; }
-        public Vector3 WorldPosition { get; set; }
-    }
-
-    private sealed class DecalSlot(ulong decalId, RenderResource texture, string image, Vector3 size, Vector3 localOffset, Color color, Vector3 emission, Quaternion rotation)
-    {
-        public ulong DecalId { get; } = decalId;
-        public RenderResource Texture { get; } = texture;
-        public string Image { get; } = image;
-        public Vector3 Size { get; } = size;
-        public Vector3 LocalOffset { get; } = localOffset;
-        public Color Color { get; } = color;
-        public Vector3 Emission { get; } = emission;
-        public Quaternion Rotation { get; } = rotation;
-        public bool Placed { get; set; }
-
-        /// <summary>Whether the decal should show, and where, as of the last update.</summary>
-        public bool Wanted { get; set; }
-
-        public Vector3 Center { get; set; }
-    }
-
-    private sealed class FxInstance(
-        InstanceKind kind,
-        int cellIndex,
-        int fxIndex,
-        int cellX,
-        int cellY,
-        Vector3 basePosition,
-        Vector3 offset,
-        List<EmitterSlot> emitters,
-        List<SpriteSlot> sprites,
-        List<LightSlot> lights,
-        List<DecalSlot> decals,
-        List<ulong> activeDecals,
-        DecalImage decalImage)
-    {
-        public InstanceKind Kind { get; } = kind;
-        public int CellIndex { get; } = cellIndex;
-        public int FxIndex { get; } = fxIndex;
-        public int CellX { get; } = cellX;
-        public int CellY { get; } = cellY;
-        public Vector3 BasePosition { get; } = basePosition;
-        public Vector3 Offset { get; } = offset;
-
-        public void UpdateState(IEngineContext engine, Vector3 anchor, bool visible, double elapsed, ref ulong spriteObjectId, List<AppearanceFact> facts)
-        {
-            foreach (EmitterSlot slot in emitters)
-            {
-                Vector3 pos = anchor + slot.LocalOffset;
-                if (slot.LastVisible != visible || slot.LastAnchor != pos)
-                {
-                    slot.LastVisible = visible;
-                    slot.LastAnchor = pos;
-                    PresentationParticleDescriptor d = slot.Descriptor;
-                    slot.Descriptor = new PresentationParticleDescriptor(
-                        d.LogicalId, d.SignalId,
-                        new PresentationAnchor(PresentationAnchorKind.World, pos, 0, Vector3.Zero),
-                        d.Visual, d.Sprite, d.SpriteFrameCount,
-                        d.RatePerSecond, d.BurstCount,
-                        d.LifetimeMinSeconds, d.LifetimeMaxSeconds,
-                        d.VelocityMin, d.VelocityMax, d.Acceleration,
-                        slot.SizeCurve, slot.ColorCurve,
-                        d.FlipbookFramesPerSecond, d.Seed, d.MaxParticles,
-                        visible, d.HasCollision, d.Collision, d.CollisionVolumes,
-                        d.SizeMode, d.Blend, d.SoftnessMetres, d.Backdrop);
-                    engine.Presentation.UpdateEmitter(slot.Emitter, slot.Descriptor);
-                }
-            }
-
-            foreach (SpriteSlot slot in sprites)
-            {
-                Transform placement = new(anchor + slot.LocalOffset, Quaternion.Identity, Vector3.One);
-                facts.Add(new AppearanceFact(spriteObjectId++, false, 0, placement, slot.Appearance, visible, RenderLayer.Scene));
-            }
-
-            foreach (LightSlot slot in lights)
-            {
-                Vector3 pos = anchor + slot.LocalOffset;
-                bool changed = slot.Visible != visible || slot.WorldPosition != pos;
-                slot.Visible = visible;
-                slot.WorldPosition = pos;
-                if (changed)
-                {
-                    float intensity = CurrentIntensity(slot, elapsed);
-                    engine.Graphics.UpdateLight(new LightUpdateRequest(slot.Light, PointLightRequest(slot.LightId, visible, pos, slot.Color, intensity, slot.Range, slot.Shadows)));
-                }
-            }
-
-            foreach (DecalSlot slot in decals)
-            {
-                slot.Wanted = visible;
-                slot.Center = anchor + slot.LocalOffset;
-                if (!visible && slot.Placed)
-                {
-                    engine.CameraView.RemoveDecal(new DecalRemoval(slot.DecalId));
-                    decalImage.Removed(slot.DecalId);
-                    slot.Placed = false;
-                    activeDecals.Remove(slot.DecalId);
-                }
-            }
-
-            PlaceWaitingDecals(engine);
-        }
-
-        /// <summary>Places the decals that should show and aren't yet: at once, or once the view's decal image is free for theirs.</summary>
-        public void PlaceWaitingDecals(IEngineContext engine)
-        {
-            foreach (DecalSlot slot in decals)
-            {
-                if (slot.Wanted && !slot.Placed && decalImage.Place(slot.DecalId, slot.Texture, slot.Image))
-                {
-                    engine.CameraView.SetDecal(new DecalRequest(
-                        slot.DecalId,
-                        slot.Center,
-                        slot.Rotation,
-                        slot.Size,
-                        new Vector4(0f, 0f, 1f, 1f),
-                        slot.Color,
-                        0.85f,
-                        0f,
-                        slot.Emission,
-                        AngleFalloff: true,
-                        OnVegetation: false,
-                        OnAnimatedMeshes: false,
-                        LifeSeconds: 0f,
-                        FadeSeconds: 0f,
-                        Atlas: new DecalAtlasRequest(slot.Texture, default, default)));
-                    slot.Placed = true;
-                    activeDecals.Add(slot.DecalId);
-                }
-            }
-        }
-
-        public bool Tick(IEngineContext engine, PlaybackFrames frames, double elapsed)
-        {
-            bool changed = false;
-            foreach (SpriteSlot slot in sprites)
-            {
-                if (slot.Playback is SpritePlayback pb)
-                {
-                    changed |= frames.Advance(pb);
-                }
-            }
-
-            foreach (LightSlot slot in lights)
-            {
-                if (slot.Visible && slot.FlickerSpeed > 0f && slot.FlickerAmount > 0f)
-                {
-                    float intensity = CurrentIntensity(slot, elapsed);
-                    engine.Graphics.UpdateLight(new LightUpdateRequest(slot.Light, PointLightRequest(slot.LightId, true, slot.WorldPosition, slot.Color, intensity, slot.Range, slot.Shadows)));
-                }
-            }
-
-            return changed;
-        }
-
-        public void Dispose(IEngineContext engine)
-        {
-            foreach (EmitterSlot slot in emitters)
-            {
-                slot.Emitter.Dispose();
-            }
-
-            foreach (LightSlot slot in lights)
-            {
-                slot.Light.Dispose();
-            }
-
-            foreach (DecalSlot slot in decals)
-            {
-                if (slot.Placed)
-                {
-                    engine.CameraView.RemoveDecal(new DecalRemoval(slot.DecalId));
-                    decalImage.Removed(slot.DecalId);
-                    slot.Placed = false;
-                }
-            }
-        }
-
-        private static float CurrentIntensity(LightSlot slot, double elapsed)
-        {
-            if (slot.FlickerSpeed <= 0f || slot.FlickerAmount <= 0f)
-            {
-                return slot.BaseIntensity;
-            }
-
-            // Combine two incommensurate waves so torch flicker feels organic without RNG churn.
-            double t = (elapsed * slot.FlickerSpeed * Math.PI * 2.0) + slot.Phase;
-            float wave = (float)((0.65 * Math.Sin(t)) + (0.35 * Math.Sin((t * 1.73) + 1.1)));
-            return Math.Max(0f, slot.BaseIntensity * (1f + (wave * slot.FlickerAmount)));
-        }
-    }
+    /// <summary>An fx of the area showing, where it stands and what decides whether it shows.</summary>
+    private sealed record PlacedFx(
+        InstanceKind Kind,
+        int CellIndex,
+        int FxIndex,
+        int CellX,
+        int CellY,
+        Vector3 BasePosition,
+        Vector3 Offset,
+        FxInstance Fx);
 }

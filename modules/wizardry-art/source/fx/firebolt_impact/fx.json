@@ -63,7 +63,12 @@
     {
       "color": "#ff6e1c",
       "intensity": 3.2,
-      "range": 5.0
+      "range": 5.0,
+      "offset": [
+        0,
+        0.3,
+        0
+      ]
     }
   ],
   "decals": [

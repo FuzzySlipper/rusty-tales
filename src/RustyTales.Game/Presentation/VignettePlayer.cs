@@ -381,7 +381,7 @@ public sealed class VignettePlayer : IDisposable
                 tex = textureFor(set, spriteAsset);
             }
 
-            tex ??= _fxHost.GetSoftDotTexture();
+            tex ??= _fxHost.Builder.SoftDot();
             SpriteAtlas atlas = _engine.Graphics.CreateSpriteAtlas(new SpriteAtlasCreateRequest(
                 tex,
                 new[] { new SpriteAtlasFrame(0, Vector2.Zero, Vector2.One, true, new Vector2(16f, 16f)) }));

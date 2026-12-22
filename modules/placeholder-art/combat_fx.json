@@ -20,7 +20,7 @@
       }
     ],
     "lights": [
-      { "color": "#ffbb55", "intensity": 1.6, "range": 2.8 }
+      { "color": "#ffbb55", "intensity": 1.6, "range": 2.8, "offset": [0, 0.3, 0] }
     ]
   },
   {
@@ -43,7 +43,7 @@
       }
     ],
     "lights": [
-      { "color": "#66b8ff", "intensity": 1.8, "range": 3.2 }
+      { "color": "#66b8ff", "intensity": 1.8, "range": 3.2, "offset": [0, 0.3, 0] }
     ]
   },
   {
@@ -65,7 +65,7 @@
       }
     ],
     "lights": [
-      { "color": "#55b8ff", "intensity": 2.0, "range": 3.5 }
+      { "color": "#55b8ff", "intensity": 2.0, "range": 3.5, "offset": [0, 0.3, 0] }
     ]
   },
   {
@@ -88,7 +88,7 @@
       }
     ],
     "lights": [
-      { "color": "#66c2ff", "intensity": 2.5, "range": 4.2 }
+      { "color": "#66c2ff", "intensity": 2.5, "range": 4.2, "offset": [0, 0.3, 0] }
     ]
   },
   {
@@ -111,7 +111,7 @@
       }
     ],
     "lights": [
-      { "color": "#66ee99", "intensity": 2.0, "range": 3.4 }
+      { "color": "#66ee99", "intensity": 2.0, "range": 3.4, "offset": [0, 0.3, 0] }
     ]
   },
   {
@@ -133,7 +133,7 @@
       }
     ],
     "lights": [
-      { "color": "#ffdf70", "intensity": 1.2, "range": 2.4 }
+      { "color": "#ffdf70", "intensity": 1.2, "range": 2.4, "offset": [0, 0.3, 0] }
     ]
   },
   {

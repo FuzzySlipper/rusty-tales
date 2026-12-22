@@ -468,6 +468,15 @@ internal sealed class SceneView : IDisposable
         };
     }
 
+    private void ShowFxPreview()
+    {
+        List<AppearanceFact> facts = [];
+        _fxPreview.Show(_camera, facts);
+        PublishScene(facts, []);
+        _frames.Published();
+        _fxPreview.ReleaseRetired();
+    }
+
     /// <summary>Shows the session: the area around the party while playing, the fight on the combat screen, nothing otherwise.</summary>
     public void Show(GameSession session)
     {
@@ -508,12 +517,9 @@ internal sealed class SceneView : IDisposable
             _tactical.Clear();
             ForgetCamera();
 
-            _fxPreview.Show(_camera, facts);
-            PublishScene(facts, jointAttachments);
-            _frames.Published();
+            ShowFxPreview();
             _combat.ReleaseRetired();
             _fx.ReleaseRetired();
-            _fxPreview.ReleaseRetired();
             _vignette.ReleaseRetired();
             _prefabs.ReleaseRetired();
             _paperdoll.ReleaseRetired();
@@ -937,7 +943,11 @@ internal sealed class SceneView : IDisposable
     {
         if (_fxPreview.IsActive)
         {
-            _fxPreview.Tick(_frames, _presentSeconds);
+            if (_fxPreview.Tick(_frames, _presentSeconds))
+            {
+                ShowFxPreview();
+            }
+
             return;
         }
 
