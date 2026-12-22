@@ -1091,8 +1091,10 @@ Bodies have members (`TacticsMembers.cs`, `TacticalWorld.Members.cs`).
 - A member that falls has its action cut short (`down`). When every member
   is down the body is defeated: it leaves the area, its ID goes into the
   section's `defeated` list so it is never placed again, the party is paid
-  its members' `combat.xp` and `combat.loot_table` (`CampaignRunner.PayTacticalSpoils`),
-  and its placement's `on_defeat` event runs. When the party's last member falls the campaign's
+  its members' `combat.xp` and `combat.loot_table` with what they had in their
+  packs and purses (`TacticalWorld.PayFor`), and its placement's `on_defeat`
+  event runs. A saved mark on the character (`spoils_paid`) keeps it from
+  paying again until it has stood up. When the party's last member falls the campaign's
   wipe policy runs (`PartyStatus.Defeat`), else the game
   ends, and the moment's actions and shots stop there (`TacticalWorld.Over`).
 - A behavior's act is started by the first standing, idle member, so a
@@ -1132,10 +1134,18 @@ over `ISpatialSession`:
   `tactics.factions` declares data-driven hostility/ally matrices, and
   attacking a body provokes nearby faction allies within `provocation_radius`
   / `aggro_radius` (`body_provoked`).
-- **Searchable corpses & multi-day area respawn:** When `corpse_ttl_ms > 0`,
-  defeated bodies drop searchable world-space `TacticalCorpse` stashes
-  (`corpse_dropped`, `loot <corpse>` -> `corpse_looted`) that expire on the
-  game clock (`corpse_expired`). `tactics.spawns` deterministically places
+- **Searchable corpses & multi-day area respawn** (`TacticalWorld.Fallen.cs`):
+  When `corpse_ttl_ms > 0`, a defeated body moves from the area's bodies to the
+  section's `fallen` list and lies where it fell, with its members
+  (`corpse_dropped`, `loot <character|body>` -> `corpse_looted`), until the game
+  clock ends the search (`corpse_expired`; `unlooted` says whether what is left
+  vanishes or drops). A corpse is the character: its target is
+  `character:<id>` of kind `corpse`, its loot table is rolled into its own pack
+  and purse, and looting takes the real copies from its `pack:` and `worn:`
+  places. When a member is no longer down (`NoteFalls` -> `TacticalWorld.Rise`),
+  the body gets up there with everyone in it (`body_rose`). A spawned body's
+  members leave the campaign when the search ends.
+  `tactics.spawns` deterministically places
   seeded encounter groups and `respawn_days` clears defeated entries and
   repopulates the area across campaign days (`area_respawned`). All continuous
   state persists inside the `tactics` save section (omitted on grid-only

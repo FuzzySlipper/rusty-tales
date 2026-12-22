@@ -104,10 +104,10 @@ public sealed class ClockJumpDeathTests
         Assert.Equal(15_000, Assert.Single(facts.OfType<MemberDownFact>()).AtMs);
         Assert.Equal(15_000, Assert.Single(facts.OfType<BodyDefeatedFact>()).AtMs);
         TacticsState tactics = runner.State.Domains.Get(TacticsDomain.Section);
-        Assert.Equal(65_000, Assert.Single(tactics.Corpses).ExpiresAtMs);
+        Assert.Equal(65_000, Assert.Single(tactics.Fallen).ExpiresAtMs);
 
         runner.Execute("wait 6s", DeterministicRandom.Shared);
-        Assert.Empty(tactics.Corpses);
+        Assert.Empty(tactics.Fallen);
     }
 
     /// <summary>With a calendar at half speed, 30 game seconds take 60 seconds of clock time, so the fifth pulse is due at 30 seconds.</summary>
@@ -134,7 +134,7 @@ public sealed class ClockJumpDeathTests
 
         Assert.Equal(30_000, Assert.Single(facts.OfType<MemberDownFact>()).AtMs);
         Assert.Equal(30_000, Assert.Single(facts.OfType<BodyDefeatedFact>()).AtMs);
-        Assert.Equal(80_000, Assert.Single(runner.State.Domains.Get(TacticsDomain.Section).Corpses).ExpiresAtMs);
+        Assert.Equal(80_000, Assert.Single(runner.State.Domains.Get(TacticsDomain.Section).Fallen).ExpiresAtMs);
     }
 
     /// <summary>A pulse due inside a step is timed there, but what happens after it, at the end of the step, is not.</summary>
@@ -157,7 +157,7 @@ public sealed class ClockJumpDeathTests
 
         Assert.Equal(3_500, Assert.Single(facts.OfType<MemberDownFact>()).AtMs);
         Assert.Equal(3_500, Assert.Single(facts.OfType<BodyDefeatedFact>()).AtMs);
-        Assert.Equal(53_500, Assert.Single(runner.State.Domains.Get(TacticsDomain.Section).Corpses).ExpiresAtMs);
+        Assert.Equal(53_500, Assert.Single(runner.State.Domains.Get(TacticsDomain.Section).Fallen).ExpiresAtMs);
     }
 
     [Theory]
@@ -602,7 +602,7 @@ public sealed class ClockJumpDeathTests
         Pass(5);
         Assert.Equal(14, runner.State.Party[0].Tracks["hp"].Current);
         Assert.False(runner.State.Party[0].ActiveConditions.Contains(burn));
-        Assert.Equal(9_000, Assert.Single(tactics.Corpses).ExpiresAtMs - 50_000);
+        Assert.Equal(9_000, Assert.Single(tactics.Fallen).ExpiresAtMs - 50_000);
     }
 
     private static (ModuleSet Set, CampaignRunner Runner) Start(TempModules scratch, string calendar = "", string every = "\"every_seconds\": 3", bool probe = false, bool turn = false, bool scheduleProbe = false, DomainRegistry? domains = null, string tacticsFields = "")

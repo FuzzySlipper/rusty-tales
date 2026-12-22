@@ -2,6 +2,7 @@ using System.Text;
 using Rusty.Engine.Testing;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
@@ -197,15 +198,17 @@ public sealed class Continuous3DTacticsTests
                 }
 
                 Assert.False(bodies.ContainsKey("goblin"), "Expected goblin to be defeated.");
-                TacticalCorpse goblinCorpse = Assert.Single(tactics.Corpses, c => c.SourceBodyId == "goblin");
-                Assert.True(goblinCorpse.Currency.GetValueOrDefault("gold") > 0 || goblinCorpse.Items.Count > 0);
+                FallenBody goblinCorpse = Assert.Single(tactics.Fallen, c => c.Body.Id == "goblin");
+                Character slain = Lying.In(state, "goblin");
+                Assert.True(FallenBody.Carries(slain));
 
                 // Walk up to the corpse and loot it!
                 decimal goldBefore = state.Party.Sum(m => m.Balances.GetValueOrDefault("gold"));
-                runner.Execute($"goto {goblinCorpse.X:F2} {goblinCorpse.Y:F2}", DeterministicRandom.Shared);
-                IReadOnlyList<PlayFact> lootFacts = runner.Execute($"loot {goblinCorpse.Id}", DeterministicRandom.Shared);
-                Assert.Contains(lootFacts, f => f is CorpseLootedFact { CorpseId: var cid } && cid == goblinCorpse.Id);
-                Assert.DoesNotContain(tactics.Corpses, c => c.Id == goblinCorpse.Id);
+                runner.Execute($"goto {goblinCorpse.Position.X:F2} {goblinCorpse.Position.Y:F2}", DeterministicRandom.Shared);
+                IReadOnlyList<PlayFact> lootFacts = runner.Execute($"loot {slain.Id}", DeterministicRandom.Shared);
+                Assert.Contains(lootFacts, f => f is CorpseLootedFact { CorpseId: var cid } && cid == slain.Id);
+                Assert.False(FallenBody.Carries(slain));
+                Assert.Contains(goblinCorpse, tactics.Fallen);
                 Assert.True(state.Party.Sum(m => m.Balances.GetValueOrDefault("gold")) > goldBefore);
 
                 // Defeat guard_a and let its corpse expire via clock deadline (corpse_ttl_ms = 5000ms).
@@ -221,10 +224,11 @@ public sealed class Continuous3DTacticsTests
                 }
 
                 Assert.False(bodies.ContainsKey("guard_a"));
-                TacticalCorpse guardCorpse = Assert.Single(tactics.Corpses, c => c.SourceBodyId == "guard_a");
+                FallenBody guardCorpse = Assert.Single(tactics.Fallen, c => c.Body.Id == "guard_a");
+                string guard = Lying.In(state, "guard_a").Id;
                 IReadOnlyList<PlayFact> expireFacts = runner.Execute("wait 6s", DeterministicRandom.Shared);
-                Assert.Contains(expireFacts, f => f is CorpseExpiredFact { CorpseId: var cid } && cid == guardCorpse.Id);
-                Assert.DoesNotContain(tactics.Corpses, c => c.Id == guardCorpse.Id);
+                Assert.Contains(expireFacts, f => f is CorpseExpiredFact { CorpseId: var cid } && cid == guard);
+                Assert.DoesNotContain(guardCorpse, tactics.Fallen);
             }
             finally
             {

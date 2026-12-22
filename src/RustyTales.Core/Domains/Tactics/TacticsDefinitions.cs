@@ -140,6 +140,7 @@ public static class TacticsTypes
             new("factions", new MapKind(new TextKind(), FactionMatrixEntryKind), false, "Optional data-driven faction hostility & ally matrix (faction -> { hostile_to, allies })."),
             new("provocation_radius", new NumberKind(), false, "Optional default world-unit radius for proximity faction provocation when a body is attacked (default 0)."),
             new("corpse_ttl_ms", new IntegerKind(), false, "Optional default searchable corpse lifetime in ms when character bodies are defeated (0 = immediate spoils)."),
+            new("unlooted", new EnumKind(["vanish", "drop"]), false, "What becomes of what a defeated body still carries when corpse_ttl_ms is up: vanish (default), or drop: its gear and pack land on the ground (coins are gone)."),
             new("ragdoll_on_death", new BooleanKind(), false, "Optional area default: when true, defeated rigged_glb or parahuman bodies automatically transition into physics ragdolls."),
             new("respawn_days", new NumberKind(), false, "Optional fictional campaign days after area entry before defeated bodies and seeded spawners respawn."),
             new("turn_movement_ms", new IntegerKind(), false, "Optional party movement-budget duration in ms at the end of each turn-based round (default 2000)."),
@@ -357,7 +358,8 @@ public sealed class TacticsArea
         int turnMovementMs,
         IReadOnlyList<EncounterSpawner> spawners,
         TacticsCompanionsConfig? companions,
-        bool ragdollOnDeath = false)
+        bool ragdollOnDeath,
+        bool dropUnlooted)
     {
         _definitions = definitions;
         Definition = definition;
@@ -376,7 +378,11 @@ public sealed class TacticsArea
         Spawners = spawners;
         Companions = companions;
         RagdollOnDeath = ragdollOnDeath;
+        DropUnlooted = dropUnlooted;
     }
+
+    /// <summary>Whether what an expired body still carries lands on the ground.</summary>
+    public bool DropUnlooted { get; }
 
     public bool RagdollOnDeath { get; }
 
@@ -794,6 +800,7 @@ public sealed class TacticsArea
 
         double provocationRadius = tactics.Json.TryGetProperty("provocation_radius", out JsonElement prEl) ? Math.Max(0, prEl.GetDouble()) : 0;
         int corpseTtlMs = tactics.Json.TryGetProperty("corpse_ttl_ms", out JsonElement ctEl) ? Math.Max(0, ctEl.GetInt32()) : 0;
+        bool dropUnlooted = tactics.Json.TryGetProperty("unlooted", out JsonElement unEl) && unEl.GetString() == "drop";
         decimal respawnDays = tactics.Json.TryGetProperty("respawn_days", out JsonElement rdEl) ? Math.Max(0m, rdEl.GetDecimal()) : 0m;
         int turnMovementMs = tactics.Json.TryGetProperty("turn_movement_ms", out JsonElement tmEl) ? Math.Max(100, tmEl.GetInt32()) : 2000;
 
@@ -834,7 +841,7 @@ public sealed class TacticsArea
                 ? ReadCompanions(definitions, area, "$.continuous.companions", contEl)
                 : null);
 
-        return new TacticsArea(definitions, tactics, area, placements, factions, provocationRadius, corpseTtlMs, respawnDays, turnMovementMs, spawners, companions, areaRagdollOnDeath);
+        return new TacticsArea(definitions, tactics, area, placements, factions, provocationRadius, corpseTtlMs, respawnDays, turnMovementMs, spawners, companions, areaRagdollOnDeath, dropUnlooted);
     }
 
     private static TacticsCompanionsConfig? ReadCompanions(IDefinitionLookup definitions, IDefinition owner, string path, JsonElement? parentOverride = null)

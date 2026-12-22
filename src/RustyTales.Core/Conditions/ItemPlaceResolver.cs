@@ -117,6 +117,10 @@ internal static class ItemPlaceResolver
         }
     }
 
+    /// <summary>Everything <paramref name="member"/> carries: what it wears, then its own pack.</summary>
+    public static IEnumerable<EnumeratedItemCopy> EnumerateCarried(RuleSet rules, Character member) =>
+        EnumerateEquipment(rules, member).Concat(EnumeratePack(member.Pack, member.Id, member.Name));
+
     public static IEnumerable<EnumeratedItemCopy> EnumerateVault(CampaignRunner runner)
     {
         VaultState? vault = runner.State.Domains.Find(VaultDomain.Section);
@@ -176,7 +180,6 @@ internal static class ItemPlaceResolver
         EntityPlaceKind.ActorItem => EntityPlace.ActorItem(parent.AreaId!, parent.TargetId!, parent.Index, childPath),
         EntityPlaceKind.FloorItem => EntityPlace.FloorItem(parent.AreaId!, parent.X, parent.Y, parent.Index, childPath),
         EntityPlaceKind.DroppedPickup => EntityPlace.DroppedPickup(parent.AreaId!, parent.TargetId!, childPath),
-        EntityPlaceKind.CorpseItem => EntityPlace.CorpseItem(parent.AreaId!, parent.TargetId!, parent.Index, childPath),
         _ => parent,
     };
 
@@ -274,9 +277,15 @@ internal static class ItemPlaceResolver
             : null;
     }
 
+    /// <summary>Whether <paramref name="place"/> is something worn or carried by a character who lies in a defeated body.</summary>
+    internal static bool IsOnTheFallen(CampaignRunner runner, EntityPlace place) =>
+        place is { Kind: EntityPlaceKind.PackItem or EntityPlaceKind.WornItem, CharacterId: string id }
+        && Domains.Tactics.TacticsDomain.Find(runner.State.Domains)?.Lying(runner.State).Any(lying => lying.Who.Id == id) == true;
+
     public static ResolvedItemPlace? TryResolve(CampaignRunner runner, EntityPlace place)
     {
         CampaignState state = runner.State;
+        bool fallen = IsOnTheFallen(runner, place);
         switch (place.Kind)
         {
             case EntityPlaceKind.PackItem:
@@ -331,9 +340,9 @@ internal static class ItemPlaceResolver
                         DirtySystemicClock(runner);
                     },
                     holderLabel: label,
-                    sourceKind: "pack",
-                    sourceId: memberName ?? "pack",
-                    sourceOwner: "party",
+                    sourceKind: fallen ? "corpse" : "pack",
+                    sourceId: fallen ? place.CharacterId! : memberName ?? "pack",
+                    sourceOwner: fallen ? "none" : "party",
                     theftPolicy: "allow",
                     onTheft: null,
                     displayCell: place.ContainerPath.Count == 0 ? cell + 1 : null,
@@ -394,9 +403,9 @@ internal static class ItemPlaceResolver
                         }
                     },
                     holderLabel: $"{member.Name}'s {displaySlot}",
-                    sourceKind: "worn",
-                    sourceId: $"{member.Name}:{displaySlot}",
-                    sourceOwner: "party",
+                    sourceKind: fallen ? "corpse" : "worn",
+                    sourceId: fallen ? member.Id : $"{member.Name}:{displaySlot}",
+                    sourceOwner: fallen ? "none" : "party",
                     theftPolicy: "allow",
                     onTheft: null,
                     displayCell: null,
@@ -770,63 +779,6 @@ internal static class ItemPlaceResolver
                     theftPolicy: "allow",
                     onTheft: null,
                     displayCell: null,
-                    displayMember: null,
-                    displaySlot: null);
-            }
-
-            case EntityPlaceKind.CorpseItem:
-            {
-                if (string.IsNullOrEmpty(place.AreaId) || string.IsNullOrEmpty(place.TargetId)
-                    || Domains.Tactics.TacticsDomain.Find(state.Domains) is not Domains.Tactics.TacticsState tactics)
-                {
-                    return null;
-                }
-
-                Domains.Tactics.TacticalCorpse? corpse = tactics.Corpses.FirstOrDefault(c =>
-                    string.Equals(c.Area, place.AreaId, StringComparison.Ordinal)
-                    && string.Equals(c.Id, place.TargetId, StringComparison.Ordinal));
-                if (corpse is null || place.Index < 0 || place.Index >= corpse.Items.Count)
-                {
-                    return null;
-                }
-
-                return WrapNested(
-                    runner,
-                    place,
-                    corpse.Items[place.Index],
-                    readRoot: () => place.Index >= 0 && place.Index < corpse.Items.Count ? corpse.Items[place.Index] : null,
-                    takeRootWithUndo: () =>
-                    {
-                        if (place.Index < 0 || place.Index >= corpse.Items.Count)
-                        {
-                            return static () => { };
-                        }
-
-                        int idx = place.Index;
-                        ItemCopy removed = corpse.Items[idx];
-                        corpse.Items.RemoveAt(idx);
-                        DirtySystemicClock(runner);
-                        return () =>
-                        {
-                            corpse.Items.Insert(Math.Min(idx, corpse.Items.Count), removed);
-                            DirtySystemicClock(runner);
-                        };
-                    },
-                    replaceRoot: updated =>
-                    {
-                        if (place.Index >= 0 && place.Index < corpse.Items.Count)
-                        {
-                            corpse.Items[place.Index] = updated;
-                            DirtySystemicClock(runner);
-                        }
-                    },
-                    holderLabel: $"{corpse.Name}'s corpse",
-                    sourceKind: "corpse",
-                    sourceId: corpse.Id,
-                    sourceOwner: "none",
-                    theftPolicy: "allow",
-                    onTheft: null,
-                    displayCell: place.ContainerPath.Count == 0 ? place.Index + 1 : null,
                     displayMember: null,
                     displaySlot: null);
             }

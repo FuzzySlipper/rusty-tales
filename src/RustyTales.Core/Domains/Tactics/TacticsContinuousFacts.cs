@@ -11,7 +11,15 @@ public sealed record BodyProvokedFact(string AreaId, string BodyId, string Name,
     public override string Describe() => $"{Name} ({Faction}) is provoked against {TargetBodyId}!";
 }
 
-/// <summary>Emitted when a defeated character body leaves a searchable corpse in the world.</summary>
+/// <summary>Emitted when a defeated body gets up where it lay, one of its members no longer being down.</summary>
+public sealed record BodyRoseFact(string AreaId, string BodyId, string Name, int X, int Y, long AtMs) : PlayFact
+{
+    public override string Kind => "body_rose";
+
+    public override string Describe() => $"{Name} gets up at [{X}, {Y}].";
+}
+
+/// <summary>Emitted for each member of a defeated body left lying in the world to be searched. <c>CorpseId</c> is the character's ID.</summary>
 public sealed record CorpseDroppedFact(string AreaId, string CorpseId, string Name, double X, double Y, double Z, long ExpiresAtMs) : PlayFact
 {
     public override string Kind => "corpse_dropped";
@@ -20,7 +28,7 @@ public sealed record CorpseDroppedFact(string AreaId, string CorpseId, string Na
         string.Create(CultureInfo.InvariantCulture, $"{Name}'s corpse falls at [{X:F1}, {Y:F1}, {Z:F1}] (id: {CorpseId}).");
 }
 
-/// <summary>Emitted when the party loots a searchable corpse.</summary>
+/// <summary>Emitted when the party takes what a fallen character (<c>CorpseId</c>) carried.</summary>
 public sealed record CorpseLootedFact(string AreaId, string CorpseId, string Name, int ItemCount, decimal TotalCurrency) : PlayFact
 {
     public override string Kind => "corpse_looted";
@@ -29,7 +37,7 @@ public sealed record CorpseLootedFact(string AreaId, string CorpseId, string Nam
         $"Searched {Name}'s corpse ({CorpseId}).";
 }
 
-/// <summary>Emitted when an unlooted corpse expires on the game clock.</summary>
+/// <summary>Emitted when a fallen character (<c>CorpseId</c>) can no longer be searched.</summary>
 public sealed record CorpseExpiredFact(string AreaId, string CorpseId, string Name, long AtMs) : PlayFact
 {
     public override string Kind => "corpse_expired";

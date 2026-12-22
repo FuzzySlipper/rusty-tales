@@ -440,7 +440,7 @@ internal sealed partial class TacticalWorld
             }
         }
 
-        ExpireCorpses(endMs);
+        ExpireFallen(endMs);
         _state.NowMs = endMs;
     }
 

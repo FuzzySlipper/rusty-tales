@@ -766,9 +766,9 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         }
 
         // An enemy pays as who it is, whatever shape it fell in.
-        List<(Definition Template, bool Felled)> enemies = result.Sides.Skip(1).Take(1).SelectMany(side => side.Members)
+        List<(Character Who, Definition Template, bool Felled)> enemies = result.Sides.Skip(1).Take(1).SelectMany(side => side.Members)
             .Where(member => member.Character.Template?.Type == DefinitionTypes.Character)
-            .Select(member => (member.Character.Template!, member.Defeated && !member.Escaped))
+            .Select(member => (member.Character, member.Character.Template!, member.Defeated && !member.Escaped))
             .ToList();
         List<Definition> felled = enemies.Where(enemy => enemy.Felled).Select(enemy => enemy.Template).ToList();
         decimal earned = felled.Sum(CharacterDefinitions.ExperienceFor);
@@ -791,11 +791,10 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             if (deferLoot)
             {
                 State.PendingLootTables.AddRange(lootTables);
+                lootTables.Clear();
             }
-            else if (lootTables.Count > 0)
-            {
-                runner.Loot.RollLootTables(lootTables, dice, facts);
-            }
+
+            runner.Loot.RollLootTables(lootTables, dice, facts, enemies.Where(enemy => enemy.Felled).Select(enemy => enemy.Who).ToList());
         }
 
         pending.Finalized = true;

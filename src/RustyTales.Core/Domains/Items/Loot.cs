@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Rules;
 using RustyTales.Core.Campaigns;
 using System.Text.Json;
@@ -23,9 +24,9 @@ public sealed class Loot(CampaignRunner runner)
     /// currency and stowing dropped items (respecting <c>unidentified</c>) into
     /// the party's packs, and records the resulting <see cref="TreasureFact"/>s.
     /// </summary>
-    internal void RollLootTables(IReadOnlyList<Definition> tables, DiceRoller dice, List<PlayFact> facts)
+    internal void RollLootTables(IReadOnlyList<Definition> tables, DiceRoller dice, List<PlayFact> facts, IReadOnlyList<Character>? felled = null)
     {
-        if (tables.Count == 0 || State.Party.Count == 0)
+        if ((tables.Count == 0 && felled?.Any(FallenBody.Carries) != true) || State.Party.Count == 0)
         {
             return;
         }
@@ -36,6 +37,22 @@ public sealed class Loot(CampaignRunner runner)
         foreach (Definition table in tables)
         {
             RollLootTableInto(table, dice, currencies, copies, depth: 0);
+        }
+
+        // Where no body is left to search, what the felled had in their packs and purses comes with the loot.
+        foreach (Character member in felled ?? [])
+        {
+            copies.AddRange(member.Pack.Copies);
+            member.Pack.Clear();
+            foreach ((string coin, decimal amount) in member.Balances.Where(balance => balance.Value > 0))
+            {
+                if (Rules.Currencies.GetValueOrDefault(coin) is Definition currency)
+                {
+                    currencies[currency] = currencies.GetValueOrDefault(currency) + amount;
+                }
+            }
+
+            member.Balances.Clear();
         }
 
         List<KeyValuePair<Definition, decimal>> nonZeroCurrencies = [];
@@ -79,27 +96,22 @@ public sealed class Loot(CampaignRunner runner)
         }
     }
 
-    /// <summary>Rolls loot tables into a standalone stash (for searchable corpses) without awarding to the party yet.</summary>
-    internal (Dictionary<string, decimal> Currencies, List<string> Items) RollLootToStash(IReadOnlyList<Definition> tables, DiceRoller dice)
+    /// <summary>Rolls <paramref name="character"/>'s loot table into its own pack and purse, to be found on its body.</summary>
+    internal void RollOnto(Character character, DiceRoller dice)
     {
+        if (character.Template is not Definition made || CharacterDefinitions.LootTables(Rules, [made]).FirstOrDefault() is not Definition table)
+        {
+            return;
+        }
+
         Dictionary<Definition, decimal> currencies = [];
         List<ItemCopy> copies = [];
-        foreach (Definition table in tables)
+        RollLootTableInto(table, dice, currencies, copies, depth: 0);
+        character.Pack.AddCopies(copies);
+        foreach ((Definition coin, decimal amount) in currencies.Where(rolled => rolled.Value > 0))
         {
-            RollLootTableInto(table, dice, currencies, copies, depth: 0);
+            character.Balances[coin.Id] = character.Balances.GetValueOrDefault(coin.Id) + amount;
         }
-
-        Dictionary<string, decimal> coinIds = new(StringComparer.Ordinal);
-        foreach ((Definition coin, decimal amount) in currencies)
-        {
-            if (amount > 0)
-            {
-                coinIds[coin.Id] = coinIds.GetValueOrDefault(coin.Id) + amount;
-            }
-        }
-
-        List<string> itemIds = copies.Select(copy => copy.Item.QualifiedId).ToList();
-        return (coinIds, itemIds);
     }
 
     private void RollLootTableInto(

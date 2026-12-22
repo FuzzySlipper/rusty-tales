@@ -38,3 +38,27 @@ condition first: if the `dead` rule still holds, the character dies again at onc
 - `character.down` and `character.died` are raised with the character's ID, once for each fall, for anyone, in a fight
   or outside one. A turn-based fight raises them at the end of the turn. `party.defeated` still says the whole party fell.
 - `self.dead` in expressions and `character(id).vitals.dead` in scripts.
+
+## A corpse is the character
+
+On the map, `corpse_ttl_ms` now leaves the defeated characters themselves to be searched. The separate corpse, with its
+own ID and items, is gone.
+
+| Before | Now |
+| --- | --- |
+| Place `corpse:<area>@<corpse>` | `character:<id>`, still of kind `corpse` in `world.nearby` and interaction rules |
+| Place `corpseitem:<area>@<corpse>:<n>` | The character's own `pack:<id>:<cell>` and `worn:<id>:<slot>:<position>` |
+| `slice("tactics").corpses[].id` is `corpse_1` | It is the character's ID; `body` is the body's |
+| `loot corpse_1` | `loot <character ID>`, or the body's ID for everyone in it |
+| The corpse was gone once emptied | The body lies there until its time is up, and can be revived |
+
+- **Everything the character carried can be taken,** its gear included, not only its `loot_table`. Take natural weapons
+  and anything the party shouldn't get out of `belongings`.
+- Each member of a body is a corpse of its own, so a group of three gives three `corpse_dropped` facts.
+- `"unlooted": "drop"` in the area's `tactics` puts what no one took on the ground when the time is up. Without it, it
+  vanishes.
+- Someone healed or revived gets up where the body fell, and beating them again pays again. `run_operations` takes a
+  fallen character's ID, so a script can `revive` one.
+- Where no body is left to search (a turn-based fight, or no `corpse_ttl_ms`), the party also gets what the defeated had
+  in their packs and purses. What they wore is not taken.
+- An area that respawns gives the characters written in it what they started with again.

@@ -1010,14 +1010,14 @@ public static class WorldInteraction
             return;
         }
 
-        // 1. Tactical corpses delegate straight to TacticalWorld.LootCorpse!
+        // 1. Tactical corpses delegate straight to TacticalWorld.Loot.
         if (target.IsCorpse)
         {
             TacticsState tactics = TacticsDomain.StateOf(runner.State.Domains);
             CampaignContext ctx = new(runner, dice, facts);
             if (TacticalWorld.Open(ctx, tactics.Now(runner.State.Clock)) is TacticalWorld tw)
             {
-                string? refused = tw.LootCorpse(target.Id);
+                string? refused = tw.Loot(target.Id);
                 if (refused is not null)
                 {
                     facts.Add(new RefusedFact(refused));
@@ -1448,7 +1448,7 @@ public static class WorldInteraction
     /// <summary>Place prefixes <see cref="CollectCandidates"/> turns into candidates itself, or leaves out on purpose.</summary>
     private static readonly HashSet<string> KnownPrefixes = new(
         [
-            "interactable", "door", "place_door", "place_switch", "corpse", "corpseitem", "body", "tactics",
+            "interactable", "door", "place_door", "place_switch", "body", "tactics",
             "actor", "object", "pickup", "floor", "character", "tile",
         ],
         StringComparer.OrdinalIgnoreCase);
@@ -1472,7 +1472,7 @@ public static class WorldInteraction
         AddDoors(runner, area, reticle, byPrefix["door"], result);
         if (runner.State.Domains.Find(TacticsDomain.Section) is TacticsState tactics)
         {
-            foreach (WorldTarget corpse in byPrefix["corpse"])
+            foreach (WorldTarget corpse in byPrefix["character"].Where(target => target.Kind == TacticsTargetProvider.CorpseKind && target.OwnerPayload is Systemic.ResolvedEntity { Character: Character fallen } && FallenBody.Carries(fallen)))
             {
                 result.Add(new Candidate(corpse.LocalId!, corpse.Name, "corpse", reticle.Reach, $"Loot {corpse.Name}", corpse, Once: true, IsCorpse: true));
             }

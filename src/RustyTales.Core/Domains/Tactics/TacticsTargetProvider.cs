@@ -14,17 +14,19 @@ namespace RustyTales.Core.Domains.Tactics;
 /// Exposes non-party tactical bodies (<c>body:&lt;area&gt;@&lt;bodyId&gt;</c>) and their members still
 /// standing (<c>character:&lt;id&gt;</c>, which <see cref="CharacterTargetProvider"/> resolves) strictly from
 /// persisted <see cref="TacticsState.Areas"/> state for the requested area.
-/// The party's own bodies are left to that provider, so nobody is found twice.
+/// The party's own bodies are left to that provider, so nobody is found twice. Someone lying in a defeated body is
+/// also <c>character:&lt;id&gt;</c>, of kind <see cref="CorpseKind"/>.
 /// </summary>
 internal sealed class TacticsTargetProvider : IWorldTargetProvider
 {
     public string Id => "tactics.bodies";
 
-    public IReadOnlyList<string> Prefixes => ["body", "corpse", "corpseitem"];
+    public IReadOnlyList<string> Prefixes => ["body"];
 
     public static string BodyPlace(string areaId, string bodyId) => $"body:{areaId}@{bodyId}";
 
-    public static string CorpsePlace(string areaId, string corpseId) => $"corpse:{areaId}@{corpseId}";
+    /// <summary>The kind of target a character lying in a defeated body is.</summary>
+    public const string CorpseKind = "corpse";
 
     public WorldTarget? Resolve(DomainContext context, string place)
     {
@@ -42,35 +44,6 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
             }
 
             return ResolveBody(campaign, tactics, areaId, bodyId);
-        }
-
-        if (place.StartsWith("corpse:", StringComparison.Ordinal))
-        {
-            if (!TryParseAreaAndId(place["corpse:".Length..], out string areaId, out string corpseId))
-            {
-                return null;
-            }
-
-            TacticalCorpse? corpse = tactics.Corpses.FirstOrDefault(c =>
-                string.Equals(c.Area, areaId, StringComparison.Ordinal)
-                && string.Equals(c.Id, corpseId, StringComparison.Ordinal));
-            return corpse is null ? null : BuildCorpseTarget(campaign, corpse);
-        }
-
-        if (place.StartsWith("corpseitem:", StringComparison.Ordinal))
-        {
-            if (!EntityPlace.TryParse(place, out EntityPlace? parsed)
-                || parsed?.Kind != EntityPlaceKind.CorpseItem
-                || parsed.AreaId is null
-                || parsed.TargetId is null)
-            {
-                return null;
-            }
-
-            TacticalCorpse? corpse = tactics.Corpses.FirstOrDefault(c =>
-                string.Equals(c.Area, parsed.AreaId, StringComparison.Ordinal)
-                && string.Equals(c.Id, parsed.TargetId, StringComparison.Ordinal));
-            return corpse is null ? null : BuildCorpseItemTarget(campaign, tactics, corpse, parsed);
         }
 
         return null;
@@ -119,91 +92,22 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
             }
         }
 
-        foreach (TacticalCorpse corpse in tactics.Corpses)
+        foreach ((FallenBody fallen, Character who) in tactics.Lying(campaign.Campaign))
         {
-            if (string.Equals(corpse.Area, areaId, StringComparison.Ordinal))
+            if (string.Equals(fallen.Area, areaId, StringComparison.Ordinal))
             {
-                yield return BuildCorpseTarget(campaign, corpse);
+                yield return FallenTarget(fallen, who);
             }
         }
     }
-
-    public IEnumerable<string> EnumerateChildren(DomainContext context, string place)
-    {
-        CampaignContext campaign = CampaignContext.Of(context);
-        if (TacticsDomain.Find(campaign.State) is not TacticsState tactics)
-        {
-            yield break;
-        }
-
-        if (place.StartsWith("corpse:", StringComparison.Ordinal)
-            && TryParseAreaAndId(place["corpse:".Length..], out string areaId, out string corpseId))
-        {
-            TacticalCorpse? corpse = tactics.Corpses.FirstOrDefault(c =>
-                string.Equals(c.Area, areaId, StringComparison.Ordinal)
-                && string.Equals(c.Id, corpseId, StringComparison.Ordinal));
-            if (corpse is not null)
-            {
-                for (int i = 0; i < corpse.Items.Count; i++)
-                {
-                    yield return EntityPlace.CorpseItem(corpse.Area, corpse.Id, i).Key;
-                }
-            }
-
-            yield break;
-        }
-
-        if (place.StartsWith("corpseitem:", StringComparison.Ordinal)
-            && Resolve(context, place)?.OwnerPayload is ResolvedEntity { ItemCopy: ItemCopy copy, Place: EntityPlace ep }
-            && copy.Contents.Count > 0)
-        {
-            foreach (string child in CoreTargetHelpers.EnumerateNestedItemPlaces(ep, copy))
-            {
-                yield return child;
-            }
-        }
-    }
-
-    public string? ParentOf(DomainContext context, string place) =>
-        place.StartsWith("corpseitem:", StringComparison.Ordinal)
-        && EntityPlace.TryParse(place, out EntityPlace? ep)
-        && ep is not null
-            ? StimulusEngine.ParentContainerPlace(ep)?.Key
-            : null;
-
-    public string? HolderOf(DomainContext context, string place) =>
-        place.StartsWith("corpseitem:", StringComparison.Ordinal)
-        && EntityPlace.TryParse(place, out EntityPlace? ep)
-        && ep?.Kind == EntityPlaceKind.CorpseItem
-        && ep.AreaId is not null
-        && ep.TargetId is not null
-            ? CorpsePlace(ep.AreaId, ep.TargetId)
-            : null;
 
     public IEnumerable<string> EnumerateAllPlaces(DomainContext context)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        if (TacticsDomain.Find(campaign.State) is TacticsState tactics)
-        {
-            foreach (TacticalCorpse corpse in tactics.Corpses)
-            {
-                for (int idx = 0; idx < corpse.Items.Count; idx++)
-                {
-                    int capturedIdx = idx;
-                    foreach (string key in CoreTargetHelpers.EnumerateItemTreeConditionPlaces(
-                        corpse.Items[idx],
-                        path => EntityPlace.CorpseItem(corpse.Area, corpse.Id, capturedIdx, path)))
-                    {
-                        yield return key;
-                    }
-                }
-            }
-        }
-
-        // Also include memberless tactical body props and corpses carrying persisted conditions under ActorConditions.
+        // Include memberless tactical body props carrying persisted conditions under ActorConditions.
         foreach ((string key, ConditionSet conds) in campaign.Campaign.Features.ActorConditions)
         {
-            if (conds.Count > 0 && (key.StartsWith("body:", StringComparison.Ordinal) || key.StartsWith("corpse:", StringComparison.Ordinal)))
+            if (conds.Count > 0 && key.StartsWith("body:", StringComparison.Ordinal))
             {
                 yield return key;
             }
@@ -213,8 +117,17 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
     /// <summary>The target a character on a body other than the party's is, or null for anyone else.</summary>
     internal static WorldTarget? MemberTarget(CampaignContext campaign, Character character)
     {
-        if (TacticsDomain.Find(campaign.State) is not TacticsState tactics
-            || tactics.WhereIs(character.Id) is not (string areaId, TacticalBody body, _)
+        if (TacticsDomain.Find(campaign.State) is not TacticsState tactics)
+        {
+            return null;
+        }
+
+        if (tactics.FallenWith(character.Id) is FallenBody fallen)
+        {
+            return FallenTarget(fallen, character);
+        }
+
+        if (tactics.WhereIs(character.Id) is not (string areaId, TacticalBody body, _)
             || TacticalWorld.OpenReadOnlyForArea(campaign, areaId, tactics.Now(campaign.Campaign.Clock)) is not TacticalWorld world
             || world.Setup.ResolvePlacement(body.Id, tactics, campaign.Campaign.Party) is not BodyPlacement placement
             || world.ActorsOf(body).FirstOrDefault(actor => actor.Member == character) is not TacticalWorld.Actor actor)
@@ -369,139 +282,31 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
         };
     }
 
-    private static WorldTarget BuildCorpseTarget(CampaignContext campaign, TacticalCorpse corpse)
+    private static WorldTarget FallenTarget(FallenBody fallen, Character who)
     {
-        string placeKey = CorpsePlace(corpse.Area, corpse.Id);
-        ConditionSet conds = campaign.Campaign.Features.ActorConditions.TryGetValue(placeKey, out ConditionSet? existing)
-            ? existing
-            : new ConditionSet();
-        int cellX = (int)Math.Floor(corpse.X);
-        int cellY = (int)Math.Floor(corpse.Y);
-        List<string> aliases = [];
-        if (!string.Equals(corpse.SourceBodyId, corpse.Id, StringComparison.OrdinalIgnoreCase))
-        {
-            aliases.Add(corpse.SourceBodyId);
-        }
-
+        SpatialVec3 at = fallen.Position;
+        Creature creature = who.ToLiveCreature(who.Name);
         ResolvedEntity resolved = new()
         {
-            Place = EntityPlace.Custom(placeKey, areaId: corpse.Area, targetId: corpse.Id, x: cellX, y: cellY),
-            Name = corpse.Name,
-            Kind = "corpse",
-            DisplayToken = corpse.Id,
-            DefinitionId = placeKey,
-            LocalId = corpse.Id,
-            Tags = new HashSet<string>(["corpse"], StringComparer.OrdinalIgnoreCase),
-            Conditions = conds,
-            AreaId = corpse.Area,
-            X = cellX,
-            Y = cellY,
-            WorldX = corpse.X,
-            WorldY = corpse.Y,
-            WorldZ = corpse.Z,
-            CommitConditions = updated =>
-            {
-                if (updated.Count > 0)
-                {
-                    campaign.Campaign.Features.ActorConditions[placeKey] = updated;
-                }
-                else
-                {
-                    campaign.Campaign.Features.ActorConditions.Remove(placeKey);
-                }
-            },
+            Place = EntityPlace.PartyMember(who.Id),
+            Name = fallen.NameOf(who),
+            Kind = CorpseKind,
+            DisplayToken = who.Id,
+            DefinitionId = who.Template?.QualifiedId,
+            LocalId = who.Id,
+            Definition = who.Template,
+            Character = who,
+            Creature = creature,
+            Tags = new HashSet<string>([.. StimulusEngine.CollectCreatureTags(creature), CorpseKind], StringComparer.OrdinalIgnoreCase),
+            Conditions = who.ActiveConditions,
+            AreaId = fallen.Area,
+            X = (int)Math.Floor(at.X),
+            Y = (int)Math.Floor(at.Y),
+            WorldX = at.X,
+            WorldY = at.Y,
+            WorldZ = at.Z,
         };
-
-        return CoreTargetHelpers.WrapResolved(resolved, aliases: aliases, extents: (0.6, 0.6, 0.5));
-    }
-
-    private static WorldTarget? BuildCorpseItemTarget(CampaignContext campaign, TacticsState tactics, TacticalCorpse corpse, EntityPlace parsed)
-    {
-        if (parsed.Index < 0 || parsed.Index >= corpse.Items.Count)
-        {
-            return null;
-        }
-
-        ItemCopy? leaf = StimulusEngine.FollowContainerPath(corpse.Items[parsed.Index], parsed.ContainerPath);
-        if (leaf is null)
-        {
-            return null;
-        }
-
-        RuleSet rules = campaign.Rules;
-        int cellX = (int)Math.Floor(corpse.X);
-        int cellY = (int)Math.Floor(corpse.Y);
-
-        TacticalCorpse? FindLive() => tactics.Corpses.FirstOrDefault(c =>
-            string.Equals(c.Area, corpse.Area, StringComparison.Ordinal)
-            && string.Equals(c.Id, corpse.Id, StringComparison.Ordinal));
-
-        ResolvedEntity resolved = new()
-        {
-            Place = parsed,
-            Name = leaf.DisplayName,
-            Kind = "item",
-            DisplayToken = leaf.DisplayName,
-            DefinitionId = leaf.Item.QualifiedId,
-            LocalId = leaf.Item.Id,
-            Definition = leaf.Item,
-            ItemCopy = leaf,
-            Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
-            Conditions = leaf.CopyConditionSet(),
-            AreaId = corpse.Area,
-            X = cellX,
-            Y = cellY,
-            WorldX = corpse.X,
-            WorldY = corpse.Y,
-            WorldZ = corpse.Z,
-            CommitConditions = updated =>
-            {
-                if (FindLive() is TacticalCorpse live && parsed.Index >= 0 && parsed.Index < live.Items.Count)
-                {
-                    live.Items[parsed.Index] = StimulusEngine.ReplaceAtContainerPath(live.Items[parsed.Index], parsed.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
-                }
-            },
-            UpdateItemCopy = updater =>
-            {
-                if (FindLive() is not TacticalCorpse live || parsed.Index < 0 || parsed.Index >= live.Items.Count)
-                {
-                    return false;
-                }
-
-                live.Items[parsed.Index] = StimulusEngine.ReplaceAtContainerPath(live.Items[parsed.Index], parsed.ContainerPath, updater);
-                return true;
-            },
-            TransformInto = targetId =>
-            {
-                if (FindLive() is not TacticalCorpse live
-                    || parsed.Index < 0
-                    || parsed.Index >= live.Items.Count
-                    || rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem)
-                {
-                    return false;
-                }
-
-                live.Items[parsed.Index] = StimulusEngine.ReplaceAtContainerPath(live.Items[parsed.Index], parsed.ContainerPath, _ => ItemCopy.Default(nextItem));
-                return true;
-            },
-        };
-
-        return CoreTargetHelpers.WrapResolved(resolved);
-    }
-
-    private static bool TryParseAreaAndId(string rest, out string areaId, out string targetId)
-    {
-        areaId = "";
-        targetId = "";
-        int at = rest.IndexOf('@', StringComparison.Ordinal);
-        if (at <= 0 || at >= rest.Length - 1)
-        {
-            return false;
-        }
-
-        areaId = rest[..at];
-        targetId = rest[(at + 1)..];
-        return true;
+        return CoreTargetHelpers.WrapResolved(resolved, aliases: [fallen.Body.Id], extents: (0.6, 0.6, 0.5));
     }
 
     private static bool TryParseBodyPlace(string place, out string areaId, out string bodyId)

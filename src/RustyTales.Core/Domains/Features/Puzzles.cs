@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
@@ -76,7 +77,7 @@ public sealed class Puzzles(CampaignRunner runner)
         return true;
     }
 
-    private static void AddFloorItemToState(
+    internal static void AddFloorItemToState(
         CampaignState state,
         Definition area,
         int x,
@@ -406,9 +407,9 @@ public sealed class Puzzles(CampaignRunner runner)
     {
         if (!string.IsNullOrWhiteSpace(itemToken)
             && Conditions.EntityPlace.TryParse(itemToken, out Conditions.EntityPlace? exactPlace)
-            && exactPlace is { Kind: Conditions.EntityPlaceKind.FloorItem or Conditions.EntityPlaceKind.DroppedPickup or Conditions.EntityPlaceKind.CorpseItem })
+            && (exactPlace is { Kind: Conditions.EntityPlaceKind.FloorItem or Conditions.EntityPlaceKind.DroppedPickup } || Conditions.ItemPlaceResolver.IsOnTheFallen(runner, exactPlace!)))
         {
-            TakeByExactPlace(member, exactPlace, dice, facts);
+            TakeByExactPlace(member, exactPlace!, dice, facts);
             return;
         }
 
@@ -497,7 +498,8 @@ public sealed class Puzzles(CampaignRunner runner)
 
     private void TakeByExactPlace(int? member, Conditions.EntityPlace place, DiceRoller dice, List<PlayFact> facts)
     {
-        if (!string.Equals(place.AreaId, State.Area.QualifiedId, StringComparison.Ordinal))
+        FallenBody? body = place.CharacterId is string carrier ? TacticsDomain.Find(State.Domains)?.FallenWith(carrier) : null;
+        if (!string.Equals(body?.Area ?? place.AreaId, State.Area.QualifiedId, StringComparison.Ordinal))
         {
             facts.Add(new RefusedFact($"'{place.Key}' is not in this area."));
             return;
@@ -583,47 +585,12 @@ public sealed class Puzzles(CampaignRunner runner)
                 }
             }
         }
-        else if (place.Kind == Conditions.EntityPlaceKind.CorpseItem
-            && Tactics.TacticsDomain.Find(State.Domains) is Tactics.TacticsState tactics)
+        else if (body is not null
+            && TacticalWorld.Open(new CampaignContext(runner, dice, facts), TacticsDomain.StateOf(State.Domains).Now(State.Clock)) is TacticalWorld world
+            && world.OutOfReach(body, State.Characters.AllCharacters.Find(place.CharacterId!)!) is string far)
         {
-            Tactics.TacticalCorpse? corpse = tactics.Corpses.FirstOrDefault(c =>
-                string.Equals(c.Area, place.AreaId, StringComparison.Ordinal)
-                && string.Equals(c.Id, place.TargetId, StringComparison.Ordinal));
-            long nowMs = tactics.Now(State.Clock);
-            if (corpse is null || nowMs >= corpse.ExpiresAtMs)
-            {
-                facts.Add(new RefusedFact($"No item copy was found at place '{place.Key}'."));
-                return;
-            }
-
-            if (continuous && contEye is SpatialVec3 eye)
-            {
-                string corpseKey = $"corpse:{place.AreaId}@{place.TargetId}";
-                WorldTarget? wt = Rules.Domains.ResolveTarget(resolveCtx, corpseKey);
-                if (wt is not null)
-                {
-                    if (ContinuousSpatialTargeting.DistanceToTarget(eye, wt) > 3.5)
-                    {
-                        facts.Add(new RefusedFact($"{corpse.Name}'s corpse is too far away to search."));
-                        return;
-                    }
-
-                    if (!ContinuousSpatialTargeting.HasSight(runner, State.Area, eye, wt))
-                    {
-                        facts.Add(new RefusedFact($"{corpse.Name}'s corpse is blocked from view."));
-                        return;
-                    }
-                }
-            }
-            else
-            {
-                double dist = Math.Sqrt(Math.Pow(corpse.X - (State.X + 0.5), 2) + Math.Pow(corpse.Y - (State.Y + 0.5), 2));
-                if (dist > 1.75)
-                {
-                    facts.Add(new RefusedFact($"{corpse.Name}'s corpse is too far away to search."));
-                    return;
-                }
-            }
+            facts.Add(new RefusedFact(far));
+            return;
         }
 
         ItemCopy picked = resolved.Copy;
@@ -634,17 +601,6 @@ public sealed class Puzzles(CampaignRunner runner)
         }
 
         resolved.Take();
-        if (place.Kind == Conditions.EntityPlaceKind.CorpseItem
-            && place.ContainerPath.Count == 0
-            && Tactics.TacticsDomain.Find(State.Domains) is Tactics.TacticsState tState
-            && tState.Corpses.FirstOrDefault(c => string.Equals(c.Area, place.AreaId, StringComparison.Ordinal) && string.Equals(c.Id, place.TargetId, StringComparison.Ordinal)) is Tactics.TacticalCorpse emptyCorpse
-            && emptyCorpse.Items.Count == 0
-            && emptyCorpse.Currency.Count == 0)
-        {
-            tState.Corpses.Remove(emptyCorpse);
-            State.Features.ActorConditions.Remove(Tactics.TacticsTargetProvider.CorpsePlace(emptyCorpse.Area, emptyCorpse.Id));
-        }
-
         string who = member is int m && m >= 1 && m <= State.Party.Count
             ? State.Party[m - 1].Name
             : (State.Party.Count > 0 ? State.Party[0].Name : "The party");

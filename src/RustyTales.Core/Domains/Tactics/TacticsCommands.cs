@@ -583,14 +583,14 @@ internal static partial class TacticsCommands
         }
     }
 
-    /// <summary><c>loot [corpse_id]</c>: searches and loots a nearby defeated-body corpse.</summary>
+    /// <summary><c>loot [character|body]</c>: searches a defeated body nearby.</summary>
     private sealed class LootCorpseCommand : Command<string?>
     {
         public override string Verb => "loot";
 
-        public override IReadOnlyList<string> Syntax => ["loot [corpse]"];
+        public override IReadOnlyList<string> Syntax => ["loot [character|body]"];
 
-        public override string Description => "Searches and loots a nearby defeated character corpse in a tactical area.";
+        public override string Description => "Searches a defeated body near the party and takes what its members carried: the one a character ID, character: place or body ID names, else the nearest with anything on it.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
         {
@@ -601,7 +601,7 @@ internal static partial class TacticsCommands
         public override void Run(DomainContext context, string? payload)
         {
             TacticalWorld world = World(context)!;
-            if (world.LootCorpse(payload) is string why)
+            if (world.Loot(payload) is string why)
             {
                 context.Emit(new RefusedFact(why));
             }

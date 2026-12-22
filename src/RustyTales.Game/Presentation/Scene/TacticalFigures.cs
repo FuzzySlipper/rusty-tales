@@ -180,7 +180,15 @@ public sealed class TacticalFigures : IDisposable
         {
             if (bodies.TryGetValue(id, out TacticalBody? liveBody))
             {
-                if (ring.Enabled)
+                if (drawn.Dead && !TacticsArea.TryParseCompanionBodyId(id, out _))
+                {
+                    // It got up, or came back with the area: it is drawn afresh below. A companion stands up in place.
+                    RetireDrawn(drawn);
+                    _bodies.Remove(id);
+                    _pending.RemoveAll(p => p.Body == drawn);
+                    CancelBodyLunges(id);
+                }
+                else if (ring.Enabled)
                 {
                     (float bx, float by) = BodyPosition(liveBody);
                     if (ring.ExceedsEvict(bx, by, focusX, focusY))

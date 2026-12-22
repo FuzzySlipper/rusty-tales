@@ -24,7 +24,7 @@ namespace RustyTales.Tests;
 /// Verification for #11998 (Carry stateful item copies through world drops, tactical corpses, and recovery):
 /// - Dropping a specific worn/equipped copy by exact place in a continuous 3D area preserves item_state,
 ///   charges, owner, active conditions, and timers while leaving an identical sibling copy untouched.
-/// - DroppedPickup and TacticalCorpse persist full ItemCopy (including nested contents and conditions)
+/// - DroppedPickup and a fallen character's pack persist full ItemCopy (including nested contents and conditions)
 ///   across save/load, keep ticking through StimulusEngine.RebuildIndex, support legacy string-ID saves,
 ///   and refuse cleanly on a full pack without losing or resetting the original copy.
 /// - Non-combat vault transfer preserves the same copy fidelity and clock continuity across save/reload.
@@ -243,7 +243,7 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
             ItemCopy satchelAfterExpiry = resumedPickup.State.Party[0].Pack.Copies.Single(c => c.Item.Id == "satchel");
             Assert.Empty(satchelAfterExpiry.Contents[0]!.Conditions);
 
-            // 3. TacticalCorpse carrying stateful satchel + nested burning torch + second item across save/reload + full-pack refusal!
+            // 3. A fallen character carrying stateful satchel + nested burning torch + second item across save/reload + full-pack refusal!
             CampaignRunner corpseRun = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 13))
             {
                 SpatialBackend = new EngineSpatialBackend(engine.Spatial),
@@ -255,25 +255,11 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
             ItemCopy corpseNestedTorch = ItemCopy.Default(torchDef).With("fuel", Value.Of(37m)).WithCharges(4).WithConditions(corpseLit);
             ItemCopy corpseSatchel = ItemCopy.Default(satchelDef).WithOwner("chief").WithContents([corpseNestedTorch]);
 
-            TacticalCorpse corpse = new()
-            {
-                Id = "corpse_1",
-                Area = "sd-camp:hall",
-                SourceBodyId = "goblin_chief",
-                Name = "Goblin Chief",
-                X = 2.6,
-                Y = 3.0,
-                Z = 0.0,
-                ExpiresAtMs = 120_000,
-            };
-            corpse.Items.Add(corpseSatchel);
-            corpse.Items.Add(ItemCopy.Default(scrollDef));
-            TacticsDomain.StateOf(corpseRun.State.Domains).Corpses.Add(corpse);
-            corpseRun.State.Domains.Find(SystemicDomain.Section)?.ClockIndex.MarkDirty();
+            Character chief = Lying.Put(corpseRun.State, "sd-camp:hall", "goblin_chief", "Goblin Chief", (2.6, 3.0, 0.0), 120_000, ("sd-rules:party_body", "sd-camp:hero"), corpseSatchel, ItemCopy.Default(scrollDef));
 
             string savedCorpseJson = SaveFile.ToJson(corpseRun.State, set);
             // R11998-4: Separate post-reload branch proving the nested burning condition expires IN PLACE
-            // while still inside the TacticalCorpse (proving TacticsTargetProvider.EnumerateAllPlaces
+            // while still in the fallen chief's pack (proving the pack provider's EnumerateAllPlaces
             // feeds StimulusEngine.RebuildIndex without needing pack recovery first).
             List<ModuleDiagnostic> corpseExpiryProblems = [];
             CampaignState? corpseInPlaceState = SaveFile.Read(Encoding.UTF8.GetBytes(savedCorpseJson), "corpse-inplace.json", set, corpseExpiryProblems);
@@ -284,20 +270,20 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
                 SpatialBackend = new EngineSpatialBackend(engine.Spatial),
             };
             corpseInPlace.Execute("wait 22s", DeterministicRandom.Shared);
-            Assert.Empty(TacticsDomain.StateOf(corpseInPlace.State.Domains).Corpses[0].Items[0].Contents[0]!.Conditions);
+            Assert.Empty(Lying.In(corpseInPlace.State, "goblin_chief").Pack.CopyAt(0)!.Contents[0]!.Conditions);
 
-            // R11998-2: Multi-slot 2x1 item occupying A1+B1 in a 2-column, 2-space pack refuses corpse loot & exact corpseitem take
+            // R11998-2: Multi-slot 2x1 item occupying A1+B1 in a 2-column, 2-space pack refuses corpse loot & an exact take
             // without overlapping B1 or deleting the corpse items!
             {
                 Definition polearmDef = rules.Find(DefinitionTypes.Item, "sd-rules:polearm", out _)!;
                 Pack cPack = corpseInPlace.State.Party[0].Pack;
                 cPack.Clear();
                 cPack.Put(0, ItemCopy.Default(polearmDef));
-                Assert.Contains(corpseInPlace.Execute("loot corpse:sd-camp:hall@corpse_1", DeterministicRandom.Shared), f => f is RefusedFact);
-                Assert.Contains(corpseInPlace.Execute("take corpseitem:sd-camp:hall@corpse_1:0", DeterministicRandom.Shared), f => f is RefusedFact);
+                Assert.Contains(corpseInPlace.Execute($"loot character:{chief.Id}", DeterministicRandom.Shared), f => f is RefusedFact);
+                Assert.Contains(corpseInPlace.Execute($"take pack:{chief.Id}:0", DeterministicRandom.Shared), f => f is RefusedFact);
                 Assert.Single(cPack.Copies);
                 Assert.Null(cPack.CopyAt(1));
-                Assert.Equal(2, TacticsDomain.StateOf(corpseInPlace.State.Domains).Corpses[0].Items.Count);
+                Assert.Equal(2, Lying.In(corpseInPlace.State, "goblin_chief").Pack.Count);
             }
 
             List<ModuleDiagnostic> corpseProblems = [];
@@ -311,26 +297,25 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
             };
 
             string corpseProbe = string.Join("\n", resumedCorpse.Execute("probe-corpses", DeterministicRandom.Shared).Select(f => f.Describe()));
-            Assert.Contains("corpse:sd-camp:hall@corpse_1", corpseProbe, StringComparison.Ordinal);
-            Assert.Contains("corpseitem:sd-camp:hall@corpse_1:0", corpseProbe, StringComparison.Ordinal);
+            Assert.Contains($"character:{chief.Id}", corpseProbe, StringComparison.Ordinal);
+            Assert.Contains($"pack:{chief.Id}:0", corpseProbe, StringComparison.Ordinal);
             Assert.Contains("corpse_nested=sd-rules:lit", corpseProbe, StringComparison.Ordinal);
 
             // Fill pack (slot 0 = torch, slot 1 = scroll) -> looting corpse MUST refuse and keep all items intact!
             resumedCorpse.State.Party[0].Pack.Add(ItemCopy.Default(scrollDef));
-            IReadOnlyList<PlayFact> fullLoot = resumedCorpse.Execute("loot corpse:sd-camp:hall@corpse_1", DeterministicRandom.Shared);
+            IReadOnlyList<PlayFact> fullLoot = resumedCorpse.Execute($"loot character:{chief.Id}", DeterministicRandom.Shared);
             Assert.Contains(fullLoot, f => f is RefusedFact);
-            TacticalCorpse stillThere = Assert.Single(TacticsDomain.StateOf(resumedCorpse.State.Domains).Corpses);
-            Assert.Equal(2, stillThere.Items.Count);
+            Character stillThere = Lying.In(resumedCorpse.State, "goblin_chief");
+            Assert.Equal(2, stillThere.Pack.Count);
 
-            // Advance 10s -> still burning inside corpse; free 1 slot and take just corpseitem:0 -> leaves scroll in corpse!
+            // Advance 10s -> still burning inside corpse; free 1 slot and take just the satchel -> leaves scroll in corpse!
             resumedCorpse.Execute("wait 10s", DeterministicRandom.Shared);
-            Assert.Contains(stillThere.Items[0].Contents[0]!.Conditions, c => c.Condition.QualifiedId == "sd-rules:lit");
+            Assert.Contains(stillThere.Pack.CopyAt(0)!.Contents[0]!.Conditions, c => c.Condition.QualifiedId == "sd-rules:lit");
 
             resumedCorpse.State.Party[0].Pack.RemoveAt(1);
-            IReadOnlyList<PlayFact> takeCorpseItem = resumedCorpse.Execute("take corpseitem:sd-camp:hall@corpse_1:0", DeterministicRandom.Shared);
+            IReadOnlyList<PlayFact> takeCorpseItem = resumedCorpse.Execute($"take pack:{chief.Id}:0", DeterministicRandom.Shared);
             Assert.DoesNotContain(takeCorpseItem, f => f is RefusedFact);
-            Assert.Single(TacticsDomain.StateOf(resumedCorpse.State.Domains).Corpses);
-            Assert.Single(TacticsDomain.StateOf(resumedCorpse.State.Domains).Corpses[0].Items);
+            Assert.Single(stillThere.Pack.Copies);
 
             ItemCopy fromCorpseSatchel = resumedCorpse.State.Party[0].Pack.Copies.Single(c => c.Item.Id == "satchel");
             Assert.Equal("chief", fromCorpseSatchel.Owner);
@@ -342,7 +327,7 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
             resumedCorpse.Execute("wait 12s", DeterministicRandom.Shared);
             Assert.Empty(resumedCorpse.State.Party[0].Pack.Copies.Single(c => c.Item.Id == "satchel").Contents[0]!.Conditions);
 
-            // 4. Legacy string-ID save compatibility for BOTH dropped_pickups[].item AND corpses[].items[]:
+            // 4. Legacy string-ID save compatibility for dropped_pickups[].item:
             JsonNode legacyRoot = JsonNode.Parse(savedCorpseJson)!;
             JsonObject sections = legacyRoot["sections"]!.AsObject();
             sections["world_interaction"] = new JsonObject
@@ -366,16 +351,11 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
                     },
                 },
             };
-            JsonArray legacyCorpseItems = sections["tactics"]!["state"]!["corpses"]![0]!["items"]!.AsArray();
-            legacyCorpseItems.Clear();
-            legacyCorpseItems.Add("sd-rules:dry_scroll");
-
             List<ModuleDiagnostic> legacyProblems = [];
             CampaignState? legacyLoaded = SaveFile.Read(Encoding.UTF8.GetBytes(legacyRoot.ToJsonString()), "legacy.json", set, legacyProblems);
             Assert.NotNull(legacyLoaded);
             Assert.Empty(legacyProblems);
             Assert.Equal("sd-rules:dry_scroll", Assert.Single(WorldInteractionDomain.StateOf(legacyLoaded!.Domains).DroppedPickups).ItemId);
-            Assert.Equal("sd-rules:dry_scroll", Assert.Single(TacticsDomain.StateOf(legacyLoaded.Domains).Corpses[0].Items).Item.QualifiedId);
         });
     }
 
@@ -452,7 +432,7 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
     {
         // R11998-1: With a scaled calendar (time_scale: 60), after 2s of simulation time, calendar time is
         // 120,000 ms while simulation time is 2,000 ms. A fresh corpse expiring at simulation 32,000 ms
-        // must remain recoverable via `take corpseitem:...` before 32,000 ms and refuse after 32,000 ms.
+        // must remain recoverable via `take pack:...` before 32,000 ms and refuse after 32,000 ms.
         using TempModules scratch = new();
         WriteFixture(scratch, timeScale: 60);
         Validate(scratch.Root, Path.Combine(scratch.Root, "sd-rules"), Path.Combine(scratch.Root, "sd-camp"));
@@ -472,35 +452,22 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
             runner.Execute("wait 2s", DeterministicRandom.Shared);
 
             // Confirm calendar GameMs is scaled far ahead (120,000 ms) while tactics simulation time is 2,000 ms!
-            TacticsState tactics = TacticsDomain.StateOf(runner.State.Domains);
             long simNow = runner.State.Clock.ElapsedMs;
             Assert.Equal(2_000L, simNow);
             Assert.True(StimulusEngine.CurrentGameMs(runner) >= 120_000L);
 
             Definition scrollDef = rules.Find(DefinitionTypes.Item, "sd-rules:dry_scroll", out _)!;
-            TacticalCorpse fresh = new()
-            {
-                Id = "scaled_corpse",
-                Area = "sd-camp:hall",
-                SourceBodyId = "goblin_scout",
-                Name = "Goblin Scout",
-                X = 2.5,
-                Y = 3.0,
-                Z = 0.0,
-                ExpiresAtMs = simNow + 30_000L, // 32,000 ms simulation time (< 120,000 ms calendar time!)
-            };
-            fresh.Items.Add(ItemCopy.Default(scrollDef).WithOwner("scout"));
-            fresh.Items.Add(ItemCopy.Default(scrollDef).WithOwner("scout_2"));
-            tactics.Corpses.Add(fresh);
+            // 32,000 ms simulation time (< 120,000 ms calendar time!)
+            Character fresh = Lying.Put(runner.State, "sd-camp:hall", "goblin_scout", "Goblin Scout", (2.5, 3.0, 0.0), simNow + 30_000L, ("sd-rules:party_body", "sd-camp:hero"), ItemCopy.Default(scrollDef).WithOwner("scout"), ItemCopy.Default(scrollDef).WithOwner("scout_2"));
 
             // Before 32,000 ms sim time: exact take MUST succeed (not falsely expired by calendar time)!
-            IReadOnlyList<PlayFact> okTake = runner.Execute("take corpseitem:sd-camp:hall@scaled_corpse:0", DeterministicRandom.Shared);
+            IReadOnlyList<PlayFact> okTake = runner.Execute($"take pack:{fresh.Id}:0", DeterministicRandom.Shared);
             Assert.DoesNotContain(okTake, f => f is RefusedFact);
             Assert.Contains(runner.State.Party[0].Pack.Copies, c => c.Owner == "scout");
 
             // Advance 35s sim time (simNow = 37,000 ms > 32,000 ms): remaining corpse item MUST be expired/refused!
             runner.Execute("wait 35s", DeterministicRandom.Shared);
-            IReadOnlyList<PlayFact> expiredTake = runner.Execute("take corpseitem:sd-camp:hall@scaled_corpse:0", DeterministicRandom.Shared);
+            IReadOnlyList<PlayFact> expiredTake = runner.Execute($"take pack:{fresh.Id}:1", DeterministicRandom.Shared);
             Assert.Contains(expiredTake, f => f is RefusedFact);
         });
     }
@@ -563,28 +530,12 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
 
             // Same partial-row behavior for corpse loot: remove A2, loot a 2-item corpse -> 1st lands in A2, 2nd stays in corpse!
             heroPack.RemoveAt(2);
-            TacticsState tactics = TacticsDomain.StateOf(runner.State.Domains);
-            TacticalCorpse corpse = new()
-            {
-                Id = "partial_corpse",
-                Area = "sd-camp:hall",
-                SourceBodyId = "raider",
-                Name = "Raider",
-                X = 3.0,
-                Y = 3.0,
-                Z = 0.0,
-                ExpiresAtMs = runner.State.Clock.ElapsedMs + 60_000L,
-            };
-            corpse.Items.Add(ItemCopy.Default(scrollDef).WithOwner("corpse_a2"));
-            corpse.Items.Add(ItemCopy.Default(scrollDef).WithOwner("corpse_left"));
-            tactics.Corpses.Add(corpse);
+            Character raider = Lying.Put(runner.State, "sd-camp:hall", "raider", "Raider", (3.0, 3.0, 0.0), runner.State.Clock.ElapsedMs + 60_000L, ("sd-rules:party_body", "sd-camp:hero"), ItemCopy.Default(scrollDef).WithOwner("corpse_a2"), ItemCopy.Default(scrollDef).WithOwner("corpse_left"));
 
-            IReadOnlyList<PlayFact> lootFacts = runner.Execute("loot corpse:sd-camp:hall@partial_corpse", DeterministicRandom.Shared);
+            IReadOnlyList<PlayFact> lootFacts = runner.Execute($"loot character:{raider.Id}", DeterministicRandom.Shared);
             Assert.Equal("corpse_a2", heroPack.CopyAt(2)?.Owner);
             Assert.Null(heroPack.CopyAt(3));
-            Assert.Single(tactics.Corpses);
-            Assert.Single(tactics.Corpses[0].Items);
-            Assert.Equal("corpse_left", tactics.Corpses[0].Items[0].Owner);
+            Assert.Equal("corpse_left", Assert.Single(raider.Pack.Copies).Owner);
         });
     }
 
@@ -778,7 +729,7 @@ public sealed class StatefulDropsAndCorpseRecoveryTests
                   }
                 }
               }
-              const nested = systemic_conditions("corpseitem:sd-camp:hall@corpse_1:0/0").map(c => c.id).join(",");
+              const nested = systemic_conditions(`${t!.corpses![0]!.items![0]!.place}/0`).map(c => c.id).join(",");
               say("corpse_nested=" + nested);
             }, { costs_time: false });
             """);

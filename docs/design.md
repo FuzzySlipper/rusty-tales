@@ -355,6 +355,12 @@ nothing until a `revive` operation. Every combat says when someone is dead, or
 with the character's ID; a turn-based fight raises them as the turn ends
 ([migrations/down-and-dead.md](migrations/down-and-dead.md)).
 
+A corpse is the character. What it carried, and what its `loot_table` gives, is
+in its own pack, gear and purse, so looting moves the real item and someone
+revived has only what was left. Where no body is left to search, a won fight
+gives the party what the defeated had in their packs and purses with the loot,
+so a thief's loot comes back; what they wore goes with them.
+
 A derived definition may set `show_on_sheet: true` to include its evaluated
 name and value in the ordinary member sheet. The Game projection computes
 these values from the ruleset and character each time; the flag is data that

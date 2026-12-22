@@ -47,7 +47,7 @@ const NPC_DATA = new Map([
   ["combat_control", "combat.control"],
 ]);
 /** Fields only a saved character has; a definition's characters get their own. */
-const DROPPED = new Set(["format", "modules", "id", "definition", "perception", "casts_left", "fall_raised"]);
+const DROPPED = new Set(["format", "modules", "id", "definition", "perception", "casts_left", "fall_raised", "spoils_paid"]);
 const ORDER = ["vitals", "stats", "progression", "belongings", "spells", "combat"];
 /** An empty one of these says no more than leaving it out. */
 const EMPTY = new Set(["conditions", "equipment", "pack", "balances", "spells", "actions", "reactions", "tags", "xp"]);

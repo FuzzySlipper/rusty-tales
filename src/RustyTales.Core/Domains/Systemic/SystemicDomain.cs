@@ -119,7 +119,7 @@ public sealed class SystemicDomain : ITalesDomain
         [
             new("selected_place", ExprType.Text, "Resolved canonical opaque EntityPlace handle, or null if not found.", Nullable: true),
             new("selected_area", ExprType.Text, "Area ID where the selected target resides, or null.", Nullable: true),
-            new("target_kind", ExprType.Text, "Resolved target kind (object, body, item, actor, beacon, pickup, corpseitem, ...), or null.", Nullable: true),
+            new("target_kind", ExprType.Text, "Resolved target kind (object, body, item, actor, beacon, pickup, corpse, ...), or null.", Nullable: true),
             new("winner", ExprType.Text, "Winning interaction rule ID, or null if excluded/unmatched.", Nullable: true),
             new("exclusion_reason", ExprType.Text, "Machine-readable exclusion code when excluded (not_found, reach, obstruction, facing, when_guard, sealed, blocked, hook_denied, no_matching_rule), or null.", Nullable: true),
             new("exclusion_detail", ExprType.Text, "Human-readable explanation of why the target or rule was excluded, or null.", Nullable: true),

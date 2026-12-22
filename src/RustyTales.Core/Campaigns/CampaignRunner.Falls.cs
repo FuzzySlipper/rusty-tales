@@ -11,7 +11,7 @@ public sealed partial class CampaignRunner
 {
     /// <summary>
     /// After something changed <paramref name="characters"/>: marks those the ruleset's <c>dead</c> rule now holds
-    /// for, and raises character.down and character.died for each who has just fallen. Someone in a turn-based
+    /// for, lets a body whose member is no longer down get up, and raises character.down and character.died for each who has just fallen. Someone in a turn-based
     /// fight is left to it (<see cref="CombatRunner"/>), since it goes by its own combat's rules.
     /// </summary>
     internal void NoteFalls(IEnumerable<Character> characters, DiceRoller dice, List<PlayFact> facts)
@@ -23,7 +23,13 @@ public sealed partial class CampaignRunner
                 facts.Add(new SceneDeathFact(_state.Party.IndexOf(character) + 1, character.Name, Revived: false));
             }
 
-            RaiseFall(character, DefeatedRule.Holds(_rules, character), _state.Party.Contains(character), _state.Clock.PresentMs, () => Context(dice, facts), _rules.Domains);
+            bool down = DefeatedRule.Holds(_rules, character);
+            if (!down)
+            {
+                Domains.Tactics.TacticalWorld.Rise(Context(dice, facts), character);
+            }
+
+            RaiseFall(character, down, _state.Party.Contains(character), _state.Clock.PresentMs, () => Context(dice, facts), _rules.Domains);
         }
     }
 

@@ -2072,7 +2072,11 @@ internal sealed partial class TacticalWorld
             respawn.LastVisitedDay = Campaign.ElapsedDays;
             _state.Defeated.Remove(areaId);
             _state.ProvokedFactions.Remove(areaId);
-            _state.Corpses.RemoveAll(c => c.Area == areaId);
+            foreach (FallenBody fallen in _state.Fallen.Where(fallen => fallen.Area == areaId).ToList())
+            {
+                Disband(fallen.Body);
+                _state.Fallen.Remove(fallen);
+            }
 
             // Remove stale non-party bodies so authored and newly-rolled spawned bodies repopulate fresh.
             foreach (string id in _bodies.Keys.Where(id => Setup.Party?.Id != id).ToList())
@@ -2137,160 +2141,5 @@ internal sealed partial class TacticalWorld
             spawned.SetWorldPose(rec.X, rec.Y, rec.Z, rec.Yaw);
             _bodies[bodyId] = spawned;
         }
-    }
-
-    /// <summary>Drops a searchable corpse with rolled loot when <c>corpse_ttl_ms &gt; 0</c>.</summary>
-    internal bool TryDropCorpse(TacticalBody body, BodyPlacement placement)
-    {
-        int ttlMs = placement.CorpseTtlMs ?? Setup.CorpseTtlMs;
-        if (ttlMs <= 0)
-        {
-            return false;
-        }
-
-        List<Definition> templates = placement.Members.Select(m => (Definition)m.Template).ToList();
-        if (IsPartyArea)
-        {
-            _context.Runner.PayTacticalXp(templates, _context.Dice, _context.FactSink);
-        }
-
-        (Dictionary<string, decimal> coins, List<string> items) = _context.Runner.RollTacticalCorpseLoot(templates, _context.Dice);
-
-        SpatialVec3 pos = WorldPosOf(body);
-        TacticalCorpse corpse = new()
-        {
-            Id = $"corpse_{_state.NextCorpse++}",
-            Area = Area.QualifiedId,
-            SourceBodyId = body.Id,
-            Name = placement.Name,
-            X = pos.X,
-            Y = pos.Y,
-            Z = pos.Z,
-            ExpiresAtMs = NowMs + ttlMs,
-        };
-        foreach ((string coin, decimal amt) in coins)
-        {
-            corpse.Currency[coin] = amt;
-        }
-
-        foreach (string itemId in items)
-        {
-            if (_context.Rules.Find(DefinitionTypes.Item, itemId, out _) is Definition itemDef)
-            {
-                corpse.Items.Add(ItemCopy.Default(itemDef));
-            }
-        }
-
-        _state.Corpses.Add(corpse);
-        Campaign.Domains.Find(Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
-        _context.Emit(new CorpseDroppedFact(Area.QualifiedId, corpse.Id, corpse.Name, corpse.X, corpse.Y, corpse.Z, corpse.ExpiresAtMs));
-        return true;
-    }
-
-    /// <summary>Removes expired corpses on the game clock.</summary>
-    internal void ExpireCorpses(long nowMs)
-    {
-        bool removedAny = false;
-        for (int i = _state.Corpses.Count - 1; i >= 0; i--)
-        {
-            TacticalCorpse corpse = _state.Corpses[i];
-            if (corpse.Area == Area.QualifiedId && nowMs >= corpse.ExpiresAtMs)
-            {
-                _state.Corpses.RemoveAt(i);
-                Campaign.Features.ActorConditions.Remove(TacticsTargetProvider.CorpsePlace(corpse.Area, corpse.Id));
-                removedAny = true;
-                _context.Emit(new CorpseExpiredFact(Area.QualifiedId, corpse.Id, corpse.Name, nowMs));
-            }
-        }
-
-        if (removedAny)
-        {
-            Campaign.Domains.Find(Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
-        }
-    }
-
-    /// <summary>Searches and loots a nearby defeated-body corpse (by ID, source body ID, canonical <c>corpse:</c> place, or nearest in reach).</summary>
-    public string? LootCorpse(string? corpseId)
-    {
-        ExpireCorpses(NowMs);
-        List<TacticalCorpse> inArea = _state.Corpses.Where(c => c.Area == Area.QualifiedId).ToList();
-        if (inArea.Count == 0)
-        {
-            return "there are no searchable corpses here.";
-        }
-
-        SpatialVec3 partyPos = Setup.Party is BodyPlacement pp && Body(pp.Id) is TacticalBody pb
-            ? WorldPosOf(pb)
-            : new SpatialVec3(Campaign.X + 0.5, Campaign.Y + 0.5, 0.0);
-
-        double DistToParty(TacticalCorpse c)
-        {
-            double dx = c.X - partyPos.X;
-            double dy = c.Y - partyPos.Y;
-            double dz = c.Z - partyPos.Z;
-            return Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
-        }
-
-        string? lookupId = corpseId;
-        if (lookupId is not null && lookupId.StartsWith("corpse:", StringComparison.Ordinal))
-        {
-            int at = lookupId.IndexOf('@', StringComparison.Ordinal);
-            if (at > "corpse:".Length && at < lookupId.Length - 1)
-            {
-                string placeArea = lookupId["corpse:".Length..at];
-                if (!string.Equals(placeArea, Area.QualifiedId, StringComparison.Ordinal))
-                {
-                    return $"there is no corpse '{corpseId}' here.";
-                }
-
-                lookupId = lookupId[(at + 1)..];
-            }
-        }
-
-        TacticalCorpse? chosen = lookupId is not null
-            ? inArea.FirstOrDefault(c => c.Id.Equals(lookupId, StringComparison.OrdinalIgnoreCase) || c.SourceBodyId.Equals(lookupId, StringComparison.OrdinalIgnoreCase))
-            : inArea.OrderBy(DistToParty).ThenBy(c => c.Id, StringComparer.Ordinal).FirstOrDefault();
-
-        if (chosen is null)
-        {
-            return $"there is no corpse '{corpseId}' here.";
-        }
-
-        double maxReach = IsContinuous ? 3.5 : 1.75;
-        if (DistToParty(chosen) > maxReach)
-        {
-            return $"{chosen.Name}'s corpse is too far away to search.";
-        }
-
-        if (IsContinuous
-            && _context.Rules.Domains.ResolveTarget(_context, $"corpse:{Area.QualifiedId}@{chosen.Id}") is WorldTarget corpseTarget)
-        {
-            ContinuousAreaConfig contCfg = ContinuousAreaConfig.Read(Area);
-            SpatialVec3 eye = new(partyPos.X, partyPos.Y, partyPos.Z + contCfg.EyeHeight);
-            if (!ContinuousSpatialTargeting.HasSight(_context.Runner, Area, eye, corpseTarget))
-            {
-                return $"{chosen.Name}'s corpse is blocked from view.";
-            }
-        }
-
-        decimal totalCurrency = chosen.Currency.Values.Sum();
-        (int lootedItems, string? refusal) = _context.Runner.DeliverCorpseLoot(chosen.Currency, chosen.Items, _context.FactSink);
-        chosen.Currency.Clear();
-        Campaign.Domains.Find(Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
-
-        if (chosen.Items.Count > 0)
-        {
-            if (lootedItems > 0 || totalCurrency > 0m)
-            {
-                _context.Emit(new CorpseLootedFact(Area.QualifiedId, chosen.Id, chosen.Name, lootedItems, totalCurrency));
-            }
-
-            return refusal ?? $"could not take remaining items from {chosen.Name}'s corpse (pack full).";
-        }
-
-        _state.Corpses.Remove(chosen);
-        Campaign.Features.ActorConditions.Remove(TacticsTargetProvider.CorpsePlace(chosen.Area, chosen.Id));
-        _context.Emit(new CorpseLootedFact(Area.QualifiedId, chosen.Id, chosen.Name, lootedItems, totalCurrency));
-        return null;
     }
 }

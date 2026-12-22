@@ -439,22 +439,10 @@ public sealed class SharedWorldCompositionProofTests
             ItemCopy nestedScroll = innerBag.Contents!.Single(c => c is not null && c.Item.Id == "dry_scroll")!;
             Assert.Contains(nestedScroll.Conditions, c => c.Condition.Id == "burning");
 
-            // 4) R12000-13 & R12000-5: Provider-owned parent without container JSON (`corpse:` with loot) + `systemic.transmit` hook veto:
+            // 4) R12000-13 & R12000-5: Provider-owned parent without container JSON (a fallen character with loot) + `systemic.transmit` hook veto:
             Definition scrollDef = rules.Find(DefinitionTypes.Item, "edge-rules:dry_scroll", out _)!;
-            TacticsState tState = TacticsDomain.StateOf(runner.State.Domains);
-            tState.Corpses.Add(new TacticalCorpse
-            {
-                Id = "corpse_1",
-                Area = "edge-camp:hall",
-                SourceBodyId = "fallen_scout",
-                Name = "Fallen Scout",
-                X = 2.0,
-                Y = 3.0,
-                Z = 0.0,
-                ExpiresAtMs = 999999,
-                Items = { ItemCopy.Default(scrollDef) },
-            });
-            string corpsePlace = "corpse:edge-camp:hall@corpse_1";
+            Character scout = Lying.Put(runner.State, "edge-camp:hall", "fallen_scout", "Fallen Scout", (2.0, 3.0, 0.0), 999999, ("none", "none"), ItemCopy.Default(scrollDef));
+            string corpsePlace = $"character:{scout.Id}";
 
             // Hook vetoes fire crossing corpse contents -> explain reports `hook_denied` + empty outcomes, matching execution!
             runner.Execute("enable-corpse-veto", DeterministicRandom.Shared);
@@ -465,7 +453,7 @@ public sealed class SharedWorldCompositionProofTests
             Assert.Empty(corpseVetoExplain.MaterialOutcomes!);
 
             runner.Execute($"scorch flint_tinder on {corpsePlace}", DeterministicRandom.Shared);
-            Assert.DoesNotContain(tState.Corpses.Single(c => c.Id == "corpse_1").Items[0].Conditions, c => c.Condition.Id == "burning");
+            Assert.DoesNotContain(scout.Pack.CopyAt(0)!.Conditions, c => c.Condition.Id == "burning");
 
             // Hook allows fire crossing corpse contents -> explain reports `transmitted` + child burning, matching execution!
             runner.Execute("disable-corpse-veto", DeterministicRandom.Shared);
@@ -476,7 +464,7 @@ public sealed class SharedWorldCompositionProofTests
             Assert.Contains(corpseAllowExplain.MaterialOutcomes!, o => o.AppliedConditions.Contains("edge-rules:burning"));
 
             runner.Execute($"scorch flint_tinder on {corpsePlace}", DeterministicRandom.Shared);
-            Assert.Contains(tState.Corpses.Single(c => c.Id == "corpse_1").Items[0].Conditions, c => c.Condition.Id == "burning");
+            Assert.Contains(scout.Pack.CopyAt(0)!.Conditions, c => c.Condition.Id == "burning");
 
             // 5) Now enter `cold_vault` normally -> verify R12000-12 authored starting `lit` condition initialized cleanly
             //    AND verify R12000-14 non-transformable tile (`meltable` + `flammable`) skips immediate `transform_to` and reports `apply:burning`!
@@ -797,7 +785,7 @@ public sealed class SharedWorldCompositionProofTests
         //   4. Nested loot: stow stateful pitch_torch inside leather_satchel, drop & recover across save/reload.
         //   5. Offscreen lethal burning kill + local corpse drop: advance time in `lower_vault` until dry_crate's
         //      real emissions kill goblin_scout OFFSCREEN in `abyss_anteroom` -> goblin_scout is defeated in
-        //      abyss_anteroom and drops a local `TacticalCorpse` in `underworlds-sim:abyss_anteroom` while party
+        //      abyss_anteroom and drops a local corpse in `underworlds-sim:abyss_anteroom` while party
         //      remains in `underworlds-sim:lower_vault`!
         //   6. Cross-floor isolation: deliver tile fire at `(6, 4)` in `underworlds-sim:lower_vault` -> hits
         //      `vault_goblin` in `lower_vault` (positive recipient) while `mire_ooze` at `(6, 4)` in
@@ -933,7 +921,7 @@ public sealed class SharedWorldCompositionProofTests
         Assert.True(tactics.Defeated.TryGetValue("underworlds-sim:abyss_anteroom", out SortedSet<string>? defeated)
             && defeated.Contains("goblin_scout"),
             "Expected goblin_scout to be defeated offscreen by dry_crate's real burning emissions.");
-        Assert.Contains(tactics.Corpses, c => c.Area == "underworlds-sim:abyss_anteroom" && c.SourceBodyId == "goblin_scout");
+        Assert.Contains(tactics.Fallen, c => c.Area == "underworlds-sim:abyss_anteroom" && c.Body.Id == "goblin_scout");
 
         // Case 5 (Cross-floor isolation with REAL second floor):
         // Emit fire to `cell` at [6, 4] in `underworlds-sim:lower_vault` via `ResolveEmissionTargets` ->

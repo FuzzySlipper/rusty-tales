@@ -372,7 +372,7 @@ public sealed class TacticsDomain : ITalesDomain
         domain.ClockWork(new ClockWork("tactics.corpse", ClockPhase.Effects, NextCorpseExpiry, context =>
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            TacticalWorld.Open(campaign, context.NowMs)?.ExpireCorpses(context.NowMs);
+            TacticalWorld.Open(campaign, context.NowMs)?.ExpireFallen(context.NowMs);
         }));
         domain.ClockWork(new ClockWork("tactics.respawn", ClockPhase.Effects, NextRespawn, context =>
         {
@@ -438,9 +438,9 @@ public sealed class TacticsDomain : ITalesDomain
         }
 
         long? earliest = null;
-        foreach (TacticalCorpse corpse in tactics.Corpses.Where(corpse => corpse.Area == campaign.Campaign.Area.QualifiedId))
+        foreach (FallenBody fallen in tactics.Fallen.Where(fallen => fallen.Area == campaign.Campaign.Area.QualifiedId))
         {
-            earliest = earliest is null ? corpse.ExpiresAtMs : Math.Min(earliest.Value, corpse.ExpiresAtMs);
+            earliest = earliest is null ? fallen.ExpiresAtMs : Math.Min(earliest.Value, fallen.ExpiresAtMs);
         }
 
         return earliest is long due ? new ClockDeadline(ClockTimeBasis.Simulation, due) : null;
@@ -1097,37 +1097,33 @@ public sealed class TacticsDomain : ITalesDomain
             result["pacing"] = TacticsPacing.ProjectPacing(pacingWorld, tacticsState, tacticsState.Now(context.Campaign.Clock));
         }
 
-        List<TacticalCorpse> areaCorpses = tacticsState.Corpses.Where(c => c.Area == areaId).ToList();
-        if (areaCorpses.Count > 0)
+        List<(FallenBody Body, Character Who)> lying = tacticsState.Lying(context.Campaign).Where(entry => entry.Body.Area == areaId).ToList();
+        if (lying.Count > 0)
         {
-            result["corpses"] = new JsonArray(areaCorpses.Select(c =>
+            result["corpses"] = new JsonArray(lying.Select(entry =>
             {
+                SpatialVec3 at = entry.Body.Position;
                 JsonObject obj = new()
                 {
-                    ["id"] = c.Id,
-                    ["place"] = TacticsTargetProvider.CorpsePlace(c.Area, c.Id),
-                    ["name"] = c.Name,
-                    ["x"] = c.X,
-                    ["y"] = c.Y,
-                    ["z"] = c.Z,
-                    ["expires_at_ms"] = c.ExpiresAtMs,
+                    ["id"] = entry.Who.Id,
+                    ["place"] = Conditions.EntityPlace.PartyMember(entry.Who.Id).Key,
+                    ["body"] = entry.Body.Body.Id,
+                    ["name"] = entry.Body.NameOf(entry.Who),
+                    ["x"] = at.X,
+                    ["y"] = at.Y,
+                    ["z"] = at.Z,
+                    ["expires_at_ms"] = entry.Body.ExpiresAtMs,
                 };
-                if (c.Items.Count > 0)
+                List<Conditions.EnumeratedItemCopy> carried = Conditions.ItemPlaceResolver.EnumerateCarried(context.Rules, entry.Who).ToList();
+                if (carried.Count > 0)
                 {
-                    JsonArray itemsArr = [];
-                    for (int i = 0; i < c.Items.Count; i++)
+                    obj["items"] = new JsonArray(carried.Select(item => (JsonNode)new JsonObject
                     {
-                        ItemCopy copy = c.Items[i];
-                        itemsArr.Add(new JsonObject
-                        {
-                            ["place"] = Conditions.EntityPlace.CorpseItem(c.Area, c.Id, i).Key,
-                            ["id"] = copy.Item.QualifiedId,
-                            ["local_id"] = copy.Item.Id,
-                            ["name"] = copy.DisplayName,
-                        });
-                    }
-
-                    obj["items"] = itemsArr;
+                        ["place"] = item.Place.Key,
+                        ["id"] = item.Copy.Item.QualifiedId,
+                        ["local_id"] = item.Copy.Item.Id,
+                        ["name"] = item.Copy.DisplayName,
+                    }).ToArray());
                 }
 
                 return (JsonNode)obj;

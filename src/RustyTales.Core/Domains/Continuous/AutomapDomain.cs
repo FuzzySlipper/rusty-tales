@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains.Tactics;
@@ -557,11 +558,11 @@ public sealed class AutomapDomain : ITalesDomain
             if ((all || rule.Scope is "treasure" or "corpses")
                 && runner.State.Domains.Find(TacticsDomain.Section) is TacticsState tacticsForCorpses)
             {
-                foreach (TacticalCorpse corpse in tacticsForCorpses.Corpses)
+                foreach ((FallenBody fallen, Character who) in tacticsForCorpses.Lying(runner.State))
                 {
-                    if (string.Equals(corpse.Area, area.QualifiedId, StringComparison.Ordinal))
+                    if (string.Equals(fallen.Area, area.QualifiedId, StringComparison.Ordinal))
                     {
-                        AddDetected(corpse.Id, corpse.Name, "corpse", rule.Scope == "corpses" ? "corpses" : "treasure", corpse.X, corpse.Y, rule.Radius);
+                        AddDetected(who.Id, fallen.NameOf(who), "corpse", rule.Scope == "corpses" ? "corpses" : "treasure", fallen.Position.X, fallen.Position.Y, rule.Radius);
                     }
                 }
             }

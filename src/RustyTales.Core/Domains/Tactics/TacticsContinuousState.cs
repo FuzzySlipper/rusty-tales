@@ -50,28 +50,31 @@ public sealed class TacticsPacingState
     }
 }
 
-/// <summary>One searchable defeated-body corpse resting in the world until looted or expired.</summary>
-public sealed class TacticalCorpse
+/// <summary>
+/// A defeated body lying in <paramref name="area"/> where it fell, with its members and what they carry, until it can no
+/// longer be searched (<paramref name="expiresAtMs"/>) or one of them gets up. It isn't among the area's bodies meanwhile.
+/// </summary>
+public sealed class FallenBody(string area, TacticalBody body, string name, long expiresAtMs)
 {
-    public required string Id { get; init; }
+    public string Area { get; } = area;
 
-    public required string Area { get; init; }
+    public TacticalBody Body { get; } = body;
 
-    public required string SourceBodyId { get; init; }
+    /// <summary>What the body was called.</summary>
+    public string Name { get; } = name;
 
-    public required string Name { get; init; }
+    public long ExpiresAtMs { get; } = expiresAtMs;
 
-    public double X { get; init; }
+    public SpatialVec3 Position => Body.HasWorldPose
+        ? new SpatialVec3(Body.WorldX!.Value, Body.WorldY!.Value, Body.WorldZ!.Value)
+        : new SpatialVec3(Body.X + 0.5, Body.Y + 0.5, 0.0);
 
-    public double Y { get; init; }
+    /// <summary>What <paramref name="member"/> is called lying there: the body's name when no one else was in it.</summary>
+    public string NameOf(Character member) => Body.Members.Count == 1 ? Name : member.Name;
 
-    public double Z { get; init; }
-
-    public long ExpiresAtMs { get; init; }
-
-    public SortedDictionary<string, decimal> Currency { get; } = new(StringComparer.Ordinal);
-
-    public List<ItemCopy> Items { get; } = [];
+    /// <summary>Whether <paramref name="member"/> has anything on them to take.</summary>
+    public static bool Carries(Character member) =>
+        member.Pack.Count > 0 || member.Equipment.Count > 0 || member.Balances.Values.Any(amount => amount > 0);
 }
 
 /// <summary>One deterministically spawned body record persisted for save/load &amp; respawn tracking.</summary>
@@ -115,10 +118,19 @@ public sealed partial class TacticsState
     /// <summary>Live real-time / turn-based pacing state (persisted when turn-based is active).</summary>
     public TacticsPacingState Pacing { get; } = new();
 
-    /// <summary>Searchable corpses resting in tactical areas until looted or expired.</summary>
-    public List<TacticalCorpse> Corpses { get; } = [];
+    /// <summary>The defeated bodies that can still be searched, in every area.</summary>
+    public List<FallenBody> Fallen { get; } = [];
 
-    public long NextCorpse { get; set; } = 1;
+    /// <summary>The defeated body <paramref name="character"/> lies in, or null.</summary>
+    public FallenBody? FallenWith(string character) => Fallen.FirstOrDefault(fallen => fallen.Body.Members.ContainsValue(character));
+
+    /// <summary>Everyone lying in a defeated body who hasn't joined the party since.</summary>
+    internal IEnumerable<(FallenBody Body, Character Who)> Lying(CampaignState campaign) =>
+        Fallen.SelectMany(fallen => fallen.Body.Members.Values
+            .Select(campaign.Characters.AllCharacters.Find)
+            .OfType<Character>()
+            .Where(member => !campaign.Party.Contains(member))
+            .Select(member => (fallen, member)));
 
     /// <summary>Per-area deterministic spawning &amp; multi-day respawn state.</summary>
     public SortedDictionary<string, AreaRespawnState> Respawn { get; } = new(StringComparer.Ordinal);
@@ -217,53 +229,22 @@ public sealed partial class TacticsSection
             writer.WriteEndObject();
         }
 
-        if (state.Corpses.Count > 0)
+        if (state.Fallen.Count > 0)
         {
-            writer.WriteStartArray("corpses");
-            foreach (TacticalCorpse c in state.Corpses)
+            writer.WriteStartArray("fallen");
+            foreach (FallenBody fallen in state.Fallen)
             {
                 writer.WriteStartObject();
-                writer.WriteString("id", c.Id);
-                writer.WriteString("area", c.Area);
-                writer.WriteString("source_body", c.SourceBodyId);
-                writer.WriteString("name", c.Name);
-                writer.WriteStartArray("pos");
-                writer.WriteNumberValue(c.X);
-                writer.WriteNumberValue(c.Y);
-                writer.WriteNumberValue(c.Z);
-                writer.WriteEndArray();
-                writer.WriteNumber("expires_at_ms", c.ExpiresAtMs);
-                if (c.Currency.Count > 0)
-                {
-                    writer.WriteStartObject("currency");
-                    foreach ((string coin, decimal amt) in c.Currency)
-                    {
-                        writer.WriteNumber(coin, amt);
-                    }
-
-                    writer.WriteEndObject();
-                }
-
-                if (c.Items.Count > 0)
-                {
-                    writer.WriteStartArray("items");
-                    foreach (ItemCopy item in c.Items)
-                    {
-                        CharacterFile.WriteItemCopy(writer, item);
-                    }
-
-                    writer.WriteEndArray();
-                }
-
+                writer.WriteString("area", fallen.Area);
+                writer.WriteString("id", fallen.Body.Id);
+                writer.WriteString("name", fallen.Name);
+                writer.WriteNumber("expires_at_ms", fallen.ExpiresAtMs);
+                writer.WritePropertyName("body");
+                WriteBody(writer, fallen.Body);
                 writer.WriteEndObject();
             }
 
             writer.WriteEndArray();
-        }
-
-        if (state.NextCorpse != 1)
-        {
-            writer.WriteNumber("next_corpse", state.NextCorpse);
         }
 
         if (state.Respawn.Count > 0)
@@ -435,57 +416,6 @@ public sealed partial class TacticsSection
             ReadStringSet(pEl, "skipped", p.SkippedThisRound);
             ReadStringSet(pEl, "waiting", p.WaitingThisRound);
             ReadStringSet(pEl, "waited", p.WaitedThisRound);
-        }
-
-        if (json.TryGetProperty("next_corpse", out JsonElement ncEl) && ncEl.TryGetInt64(out long nc) && nc >= 1)
-        {
-            state.NextCorpse = nc;
-        }
-
-        if (json.TryGetProperty("corpses", out JsonElement corpsesEl) && corpsesEl.ValueKind == JsonValueKind.Array)
-        {
-            RuleSet rules = CampaignContext.RulesOf(context.Definitions);
-            int cIdx = 0;
-            foreach (JsonElement cEl in corpsesEl.EnumerateArray())
-            {
-                string cPath = $"$.corpses[{cIdx}]";
-                cIdx++;
-                JsonElement posEl = cEl.GetProperty("pos");
-                TacticalCorpse corpse = new()
-                {
-                    Id = cEl.GetProperty("id").GetString()!,
-                    Area = cEl.GetProperty("area").GetString()!,
-                    SourceBodyId = cEl.GetProperty("source_body").GetString()!,
-                    Name = cEl.GetProperty("name").GetString()!,
-                    X = posEl[0].GetDouble(),
-                    Y = posEl[1].GetDouble(),
-                    Z = posEl[2].GetDouble(),
-                    ExpiresAtMs = cEl.GetProperty("expires_at_ms").GetInt64(),
-                };
-                if (cEl.TryGetProperty("currency", out JsonElement curEl) && curEl.ValueKind == JsonValueKind.Object)
-                {
-                    foreach (JsonProperty cp in curEl.EnumerateObject())
-                    {
-                        corpse.Currency[cp.Name] = cp.Value.GetDecimal();
-                    }
-                }
-
-                if (cEl.TryGetProperty("items", out JsonElement itemsEl) && itemsEl.ValueKind == JsonValueKind.Array)
-                {
-                    int iIdx = 0;
-                    foreach (JsonElement item in itemsEl.EnumerateArray())
-                    {
-                        if (CharacterFile.ReadItemCopy(item, $"{cPath}.items[{iIdx}]", rules, context.Dropped, context.Dropped) is ItemCopy copy)
-                        {
-                            corpse.Items.Add(copy);
-                        }
-
-                        iIdx++;
-                    }
-                }
-
-                state.Corpses.Add(corpse);
-            }
         }
 
         if (json.TryGetProperty("provoked_factions", out JsonElement pfEl) && pfEl.ValueKind == JsonValueKind.Object)

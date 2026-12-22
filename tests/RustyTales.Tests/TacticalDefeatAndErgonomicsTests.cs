@@ -355,6 +355,13 @@ public sealed class TacticalDefeatAndErgonomicsTests
             view.Show(session);
             Assert.Null(view.Tactical.FigureOf("barrel1"));
             Assert.NotNull(view.Tactical.FigureOf("imp1")); // corpse: true still stays!
+
+            // One that gets up again is drawn standing, not left on its death pose.
+            impBody.Actors.Clear();
+            tactics.Defeated[runner.State.Area.QualifiedId].Remove("imp1");
+            tactics.Areas[runner.State.Area.QualifiedId]["imp1"] = impBody;
+            view.Show(session);
+            Assert.Equal("idle", Assert.IsType<BillboardFigure>(view.Tactical.FigureOf("imp1")).ActiveAnimation);
         });
     }
 

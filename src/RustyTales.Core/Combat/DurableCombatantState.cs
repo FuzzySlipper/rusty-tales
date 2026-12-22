@@ -41,6 +41,9 @@ public sealed class DurableCombatantState
     /// <summary>What <c>character.down</c> and <c>character.died</c> have already been raised for since it last stood.</summary>
     internal Fall FallRaised { get; set; }
 
+    /// <summary>Whether beating this character has been paid for since it last stood: its xp given and its loot rolled.</summary>
+    internal bool SpoilsPaid { get; set; }
+
     /// <summary>Casts left of the spells it has a number of times a day.</summary>
     public Dictionary<Definition, int> CastsLeft { get; } = [];
 
@@ -69,6 +72,7 @@ public sealed class DurableCombatantState
 
         into.Dead = Dead;
         into.FallRaised = FallRaised;
+        into.SpoilsPaid = SpoilsPaid;
         ActiveConditions.CopyInto(into.ActiveConditions);
         Replace(into.CastsLeft, CastsLeft);
     }
@@ -125,6 +129,11 @@ public sealed class DurableCombatantState
             writer.WriteBoolean("dead", true);
         }
 
+        if (SpoilsPaid)
+        {
+            writer.WriteBoolean("spoils_paid", true);
+        }
+
         if (FallRaised != (Dead ? Fall.Dead : Fall.None))
         {
             writer.WriteString("fall_raised", FallRaised.ToString().ToLowerInvariant());
@@ -173,6 +182,7 @@ public sealed class DurableCombatantState
             Dead = dead.GetBoolean();
         }
 
+        SpoilsPaid = json.TryGetProperty("spoils_paid", out JsonElement paid) && paid.ValueKind == JsonValueKind.True;
         FallRaised = Dead ? Fall.Dead : Fall.None;
         if (json.TryGetProperty("fall_raised", out JsonElement raised))
         {

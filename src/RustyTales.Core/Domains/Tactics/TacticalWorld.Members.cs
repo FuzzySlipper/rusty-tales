@@ -94,6 +94,14 @@ internal sealed partial class TacticalWorld
 
                 Character start = Rolled(placement.Id, member);
                 start.Durable.CopyInto(known.Durable);
+                known.Equipment.Replace(start.Equipment.Copies);
+                known.Pack.Replace(start.Pack);
+                known.Balances.Clear();
+                foreach ((string coin, decimal amount) in start.Balances)
+                {
+                    known.Balances[coin] = amount;
+                }
+
                 known.ActsAs = start.ActsAs;
             }
         }
@@ -132,10 +140,17 @@ internal sealed partial class TacticalWorld
     /// <summary>
     /// Runs <paramref name="operations"/>' operations at <paramref name="path"/> on the member <paramref name="creature"/>
     /// names by ID, for a native domain or a script (<see cref="DomainContext.RunOperations"/>).
-    /// One they leave down falls, as a hit's would. Returns why they can't run, or null when they ran.
+    /// One they leave down falls, as a hit's would. Someone lying defeated here can be named too, to revive them or
+    /// change what they carry. Returns why they can't run, or null when they ran.
     /// </summary>
     public string? Operate(string creature, Definition operations, string path = "$.operations")
     {
+        if (_state.Lying(Campaign).FirstOrDefault(lying => lying.Who.Id == creature && lying.Body.Area == Area.QualifiedId).Who is Character fallen)
+        {
+            _context.RunOperations(operations, path, fallen, null);
+            return null;
+        }
+
         if (ActorById(creature) is not Actor actor)
         {
             return NoActor(creature);
@@ -492,7 +507,8 @@ internal sealed partial class TacticalWorld
     /// Every member of <paramref name="body"/> is down: it leaves the area for good (its
     /// motion, actions and what it remembered go with it, and it is never placed again), the
     /// party is paid its members' xp and loot, then its placement's on_defeat event runs,
-    /// tactics.body_defeated is raised, and last a spawned body's members leave the campaign.
+    /// tactics.body_defeated is raised, and last a spawned body's members leave the campaign,
+    /// unless it can be searched: then it lies there with them (<see cref="Lay"/>).
     /// </summary>
     private void Defeat(TacticalBody body)
     {
@@ -511,48 +527,13 @@ internal sealed partial class TacticalWorld
         {
             _context.Emit(new FaultFact("kill", Area.QualifiedId, body.X, body.Y, $"actor:{defeatedActor}", defeatedActor, []));
         }
-        if (!TryDropCorpse(body, placement))
+        int ttlMs = placement.CorpseTtlMs ?? Setup.CorpseTtlMs;
+        PayFor(body, placement, searchable: ttlMs > 0);
+        if (ttlMs > 0)
         {
-            List<Definition> templates = placement.Members.Select(member => (Definition)member.Template).ToList();
-            if (IsContinuous && placement.DropPickups && WorldInteractionDomain.Find(Campaign.Domains) is WorldInteractionState wiState)
-            {
-                if (partyInArea)
-                {
-                    _context.Runner.PayTacticalXp(templates, _context.Dice, _context.FactSink);
-                }
-
-                (Dictionary<string, decimal> coins, List<string> items) = _context.Runner.RollTacticalCorpseLoot(templates, _context.Dice);
-                if (partyInArea && coins.Count > 0)
-                {
-                    _context.Runner.DeliverCorpseLoot(coins, [], _context.FactSink);
-                }
-
-                SpatialVec3 dropPos = WorldPosOf(body);
-                int dropIdx = 0;
-                foreach (string itemId in items)
-                {
-                    if (_context.Rules.Find(DefinitionTypes.Item, itemId, out _) is not Definition itemDef)
-                    {
-                        continue;
-                    }
-
-                    ItemCopy rolledCopy = ItemCopy.Default(itemDef);
-                    wiState.DroppedPickups.Add(new DroppedPickup(
-                        $"drop_{body.Id}_{NowMs}_{dropIdx++}",
-                        Area.QualifiedId,
-                        dropPos.X,
-                        dropPos.Y,
-                        dropPos.Z,
-                        rolledCopy));
-                }
-
-                Campaign.Domains.Find(Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
-            }
-            else if (partyInArea)
-            {
-                _context.PaySpoils(templates);
-            }
+            Lay(body, placement, ttlMs);
         }
+
         if (partyInArea && placement.OnDefeat is IDefinition onDefeat)
         {
             SpatialVec3? prevPos = _state.LastDefeatedPos;
@@ -583,7 +564,10 @@ internal sealed partial class TacticalWorld
             defeatedPos.Z,
             body.X,
             body.Y));
-        Disband(body);
+        if (ttlMs <= 0)
+        {
+            Disband(body);
+        }
     }
 
     /// <summary>The <c>members</c> command: each body's members, their tracks and whether they are down.</summary>

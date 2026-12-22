@@ -140,7 +140,7 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
         TacticsState tactics = TacticsDomain.StateOf(runner.State.Domains);
         Assert.False(tactics.Areas["uw-camp:floor_a"].ContainsKey("scout_a"));
         Assert.Contains("scout_a", tactics.Defeated["uw-camp:floor_a"]);
-        Assert.Contains(tactics.Corpses, c => c.Area == "uw-camp:floor_a" && c.SourceBodyId == "scout_a");
+        Assert.Contains(tactics.Fallen, c => c.Area == "uw-camp:floor_a" && c.Body.Id == "scout_a");
 
         // Floor B scout untouched; party on floor_b did NOT get remote XP or floor_a's on_defeat flag!
         Assert.Equal(4m, runner.State.Member(tactics.Areas["uw-camp:floor_b"]["scout_b"], "scout_b").Tracks["hp"].Current);

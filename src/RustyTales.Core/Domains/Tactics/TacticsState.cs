@@ -290,7 +290,7 @@ public sealed partial class TacticsState
 /// <c>{ "areas": { "&lt;area&gt;": { "&lt;body&gt;": { "at": [x, y], "facing", "slots": [...],
 /// "route_next"?, "wait"?, "members"?: { "&lt;member&gt;": character ID }, "places"?: { "&lt;character&gt;": position }, "actors"?: { "&lt;actor&gt;": { "action"?: { "id", "phase", "phase_start_ms",
 /// "durations_ms": [4], "item_slot"?, "follow_up"?, "target"? }, "cooldowns"?: { "&lt;action&gt;": ms }, "ready_ms"? } }, "motion"?: { "kind", "to": [x, y], "facing", "slots", "start_ms", "end_ms" } } } },
-/// "next_wait"?, "defeated"?: { "&lt;area&gt;": [ body IDs ] }, "projectiles"?: [ see <see cref="Projectile"/> ], "next_projectile"? }</c>.
+/// "next_wait"?, "fallen"?: [ { "area", "id", "name", "expires_at_ms", "body": as an area's } ], "defeated"?: { "&lt;area&gt;": [ body IDs ] }, "projectiles"?: [ see <see cref="Projectile"/> ], "next_projectile"? }</c>.
 /// </summary>
 public sealed partial class TacticsSection : StateSection<TacticsState>
 {
@@ -298,7 +298,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
 
     public override string Id => "tactics";
 
-    public override int Version => 5;
+    public override int Version => 6;
 
     public override TacticsState Create() => new();
 
@@ -310,37 +310,8 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
             writer.WriteStartObject(area);
             foreach (TacticalBody body in bodies.Values)
             {
-                writer.WriteStartObject(body.Id);
-                WriteCell(writer, "at", body.X, body.Y);
-                writer.WriteString("facing", Facings.Name(body.Facing));
-                WriteSlots(writer, body.Slots);
-                if (body.RouteNext != 0)
-                {
-                    writer.WriteNumber("route_next", body.RouteNext);
-                }
-
-                if (body.WaitOrder is long wait)
-                {
-                    writer.WriteNumber("wait", wait);
-                }
-
-                WriteActors(writer, body);
-                WriteMind(writer, body);
-                WriteMembers(writer, body);
-                WriteBodyContinuous(writer, body);
-                if (body.Motion is BodyMotion motion)
-                {
-                    writer.WriteStartObject("motion");
-                    writer.WriteString("kind", motion.Kind);
-                    WriteCell(writer, "to", motion.X, motion.Y);
-                    writer.WriteString("facing", Facings.Name(motion.Facing));
-                    WriteSlots(writer, motion.Slots);
-                    writer.WriteNumber("start_ms", motion.StartMs);
-                    writer.WriteNumber("end_ms", motion.EndMs);
-                    writer.WriteEndObject();
-                }
-
-                writer.WriteEndObject();
+                writer.WritePropertyName(body.Id);
+                WriteBody(writer, body);
             }
 
             writer.WriteEndObject();
@@ -355,6 +326,41 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
         WriteDefeated(writer, state);
         WriteProjectiles(writer, state);
         WriteContinuousExtensions(writer, state);
+    }
+
+    private static void WriteBody(Utf8JsonWriter writer, TacticalBody body)
+    {
+        writer.WriteStartObject();
+        WriteCell(writer, "at", body.X, body.Y);
+        writer.WriteString("facing", Facings.Name(body.Facing));
+        WriteSlots(writer, body.Slots);
+        if (body.RouteNext != 0)
+        {
+            writer.WriteNumber("route_next", body.RouteNext);
+        }
+
+        if (body.WaitOrder is long wait)
+        {
+            writer.WriteNumber("wait", wait);
+        }
+
+        WriteActors(writer, body);
+        WriteMind(writer, body);
+        WriteMembers(writer, body);
+        WriteBodyContinuous(writer, body);
+        if (body.Motion is BodyMotion motion)
+        {
+            writer.WriteStartObject("motion");
+            writer.WriteString("kind", motion.Kind);
+            WriteCell(writer, "to", motion.X, motion.Y);
+            writer.WriteString("facing", Facings.Name(motion.Facing));
+            WriteSlots(writer, motion.Slots);
+            writer.WriteNumber("start_ms", motion.StartMs);
+            writer.WriteNumber("end_ms", motion.EndMs);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
     }
 
     public override TacticsState Read(JsonElement json, StateReadContext context)
@@ -402,11 +408,8 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
                     continue;
                 }
 
-                if (ReadBody(entry.Name, entry.Value, path, context) is TacticalBody body)
+                if (ReadPlacedBody(entry.Name, entry.Value, placement, path, context) is TacticalBody body)
                 {
-                    KeepMind(body, placement, path, context);
-                    ReadMembers(body, entry.Value, placement, path, context);
-                    ReadBodyContinuous(body, entry.Value);
                     bodies[body.Id] = body;
                 }
             }
@@ -414,9 +417,49 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
             state.Areas[area.Name] = bodies;
         }
 
+        ReadFallen(json, state, context);
         ReadDefeated(json, state, context);
         ReadProjectiles(json, state, context);
         return state;
+    }
+
+    private static void ReadFallen(JsonElement json, TacticsState state, StateReadContext context)
+    {
+        if (!json.TryGetProperty("fallen", out JsonElement list))
+        {
+            return;
+        }
+
+        int index = 0;
+        foreach (JsonElement entry in list.EnumerateArray())
+        {
+            string path = $"$.fallen[{index++}]";
+            string area = entry.GetProperty("area").GetString()!;
+            string id = entry.GetProperty("id").GetString()!;
+            if (TacticsArea.Find(context.Definitions, area)?.ResolvePlacement(id, state) is not BodyPlacement placement)
+            {
+                context.Dropped(path, $"The tactics for '{area}' no longer place a body '{id}'; the fallen one is left out.");
+                continue;
+            }
+
+            if (ReadPlacedBody(id, entry.GetProperty("body"), placement, $"{path}.body", context) is TacticalBody body)
+            {
+                state.Fallen.Add(new FallenBody(area, body, entry.GetProperty("name").GetString()!, entry.GetProperty("expires_at_ms").GetInt64()));
+            }
+        }
+    }
+
+    private static TacticalBody? ReadPlacedBody(string id, JsonElement json, BodyPlacement placement, string path, StateReadContext context)
+    {
+        if (ReadBody(id, json, path, context) is not TacticalBody body)
+        {
+            return null;
+        }
+
+        KeepMind(body, placement, path, context);
+        ReadMembers(body, json, placement, path, context);
+        ReadBodyContinuous(body, json);
+        return body;
     }
 
     private static TacticalBody? ReadBody(string id, JsonElement json, string path, StateReadContext context)

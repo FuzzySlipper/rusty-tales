@@ -131,22 +131,11 @@ public sealed partial class CampaignRunner
         return NewlyDown(member, wasDown, inParty);
     }
 
-    /// <summary>
-    /// The spoils of a defeated tactical body, one character per member it had: each character's
-    /// <c>xp</c>, shared among the party members still standing as a won fight's is, then each
-    /// one's <c>loot_table</c>, rolled once per member.
-    /// </summary>
-    internal void PayTacticalSpoils(IReadOnlyList<Definition> templates, DiceRoller dice, List<PlayFact> facts)
-    {
-        PayTacticalXp(templates, dice, facts);
-        List<Definition> tables = CharacterDefinitions.LootTables(_rules, templates).ToList();
-        Loot.RollLootTables(tables, dice, facts);
-    }
-
-    internal void PayTacticalXp(IReadOnlyList<Definition> templates, DiceRoller dice, List<PlayFact> facts)
+    /// <summary>Pays <paramref name="felled"/>'s <c>xp</c>, shared among the party members still standing as a won fight's is.</summary>
+    internal void PayTacticalXp(IReadOnlyList<Character> felled, DiceRoller dice, List<PlayFact> facts)
     {
         List<bool> standing = _state.Party.Select(member => !DefeatedRule.Holds(_rules, member)).ToList();
-        foreach (IGrouping<Definition, Definition> kind in templates.GroupBy(template => template))
+        foreach (IGrouping<Definition, Definition> kind in felled.Select(member => member.Template).OfType<Definition>().GroupBy(template => template))
         {
             if (CharacterDefinitions.ExperienceFor(kind.Key) * kind.Count() is decimal total && total > 0)
             {
@@ -155,60 +144,100 @@ public sealed partial class CampaignRunner
         }
     }
 
-    internal (Dictionary<string, decimal> Currencies, List<string> Items) RollTacticalCorpseLoot(IReadOnlyList<Definition> templates, DiceRoller dice)
+    /// <summary>Gives the party each of <paramref name="felled"/>'s <c>loot_table</c>, rolled once a member, and what was in their packs and purses.</summary>
+    internal void PayTacticalLoot(IReadOnlyList<Character> felled, DiceRoller dice, List<PlayFact> facts) =>
+        Loot.RollLootTables(CharacterDefinitions.LootTables(_rules, felled.Select(member => member.Template).OfType<Definition>()).ToList(), dice, facts, felled);
+
+    /// <summary>Shares the coins <paramref name="felled"/> carried among the party.</summary>
+    internal void TakePurses(IReadOnlyList<Character> felled, List<PlayFact> facts)
     {
-        List<Definition> tables = CharacterDefinitions.LootTables(_rules, templates).ToList();
-        return Loot.RollLootToStash(tables, dice);
+        Dictionary<string, decimal> coins = new(StringComparer.Ordinal);
+        foreach (Character member in felled)
+        {
+            foreach ((string coin, decimal amount) in member.Balances.Where(balance => balance.Value > 0))
+            {
+                coins[coin] = coins.GetValueOrDefault(coin) + amount;
+            }
+
+            member.Balances.Clear();
+        }
+
+        Receive(coins, [], facts);
     }
 
-    internal (int LootedItems, string? Refusal) DeliverCorpseLoot(
-        IReadOnlyDictionary<string, decimal> currencies,
-        List<ItemCopy> items,
-        List<PlayFact> facts)
+    /// <summary>
+    /// The party takes everything <paramref name="from"/> carries: its purse, what it wears, and its pack. What no pack
+    /// has room for stays, and the reason is returned with how many items and coins were taken.
+    /// </summary>
+    internal (int Items, decimal Coins, string? Refusal) TakeBelongings(Character from, List<PlayFact> facts)
     {
         if (_state.Party.Count == 0)
         {
-            return (0, null);
+            return (0, 0m, null);
         }
 
-        List<string> itemNames = [];
-        List<ItemCopy> remaining = [];
+        List<string> taken = [];
         string? refusal = null;
-        foreach (ItemCopy copy in items)
+        bool Take(ItemCopy copy)
         {
-            if (WorldInteraction.TryStowIntoPartyPack(this, copy, out string? why))
+            if (!WorldInteraction.TryStowIntoPartyPack(this, copy, out string? why))
             {
-                itemNames.Add(copy.DisplayName);
+                refusal ??= why ?? $"could not take everything from {from.Name} (pack full).";
+                return false;
+            }
+
+            taken.Add(copy.DisplayName);
+            return true;
+        }
+
+        for (int cell = 0; cell < from.Pack.CopyCells.Count; cell++)
+        {
+            if (from.Pack.CopyAt(cell) is ItemCopy copy && Take(copy))
+            {
+                from.Pack.RemoveAt(cell);
+            }
+        }
+
+        for (int worn = 0; worn < from.Equipment.Count;)
+        {
+            if (Take(from.Equipment.CopyAt(worn)))
+            {
+                from.Equipment.RemoveAt(worn);
             }
             else
             {
-                remaining.Add(copy);
-                refusal ??= why;
+                worn++;
             }
         }
 
-        items.Clear();
-        items.AddRange(remaining);
+        Dictionary<string, decimal> coins = from.Balances.Where(balance => balance.Value > 0).ToDictionary(StringComparer.Ordinal);
+        from.Balances.Clear();
+        Receive(coins, taken, facts);
+        return (taken.Count, coins.Values.Sum(), refusal);
+    }
 
-        bool emittedItems = false;
-        foreach ((string coinId, decimal rawAmount) in currencies)
+    /// <summary>Credits <paramref name="coins"/> to the party, as the loot hooks and modifiers scale them, and tells of them with the items taken.</summary>
+    private void Receive(IReadOnlyDictionary<string, decimal> coins, List<string> items, List<PlayFact> facts)
+    {
+        bool told = false;
+        foreach ((string coin, decimal carried) in coins)
         {
-            Definition? coinDef = _rules.Currencies.GetValueOrDefault(coinId);
-            decimal amount = coinDef is not null
-                ? Loot.ScaleCurrency("tactics", coinDef, rawAmount, null, facts)
-                : rawAmount;
-            if (amount <= 0) continue;
-            CurrencyLedger.CreditSplit(_state.Party, coinId, amount);
-            facts.Add(new TreasureFact(coinDef, amount, emittedItems ? [] : itemNames));
-            emittedItems = true;
+            Definition? currency = _rules.Currencies.GetValueOrDefault(coin);
+            decimal amount = currency is null ? carried : Loot.ScaleCurrency("tactics", currency, carried, null, facts);
+            if (amount <= 0)
+            {
+                continue;
+            }
+
+            CurrencyLedger.CreditSplit(_state.Party, coin, amount);
+            facts.Add(new TreasureFact(currency, amount, told ? [] : items));
+            told = true;
         }
 
-        if (!emittedItems && itemNames.Count > 0)
+        if (!told && items.Count > 0)
         {
-            facts.Add(new TreasureFact(null, 0, itemNames));
+            facts.Add(new TreasureFact(null, 0, items));
         }
-
-        return (itemNames.Count, refusal);
     }
 
     /// <summary>
