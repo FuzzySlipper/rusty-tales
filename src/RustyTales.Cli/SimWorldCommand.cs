@@ -349,6 +349,11 @@ internal static class SimWorldCommand
             output.Line($"    reply to {reply.Request}: {(reply.Ok ? "done" : $"refused: {reply.Reason}")}");
         }
 
+        foreach (GroupNews news in wake.News)
+        {
+            output.Line($"    news: {news.Kind}{(news.Area is string area ? $" {area}" : "")}{(news.Characters.Count + news.Parties.Count > 0 ? $": {string.Join(", ", news.Characters.Concat(news.Parties))}" : "")}");
+        }
+
         foreach ((string path, string before, string after) in Differences(wake.Before, wake.After))
         {
             output.Line($"    {path}: {before} -> {after}");
@@ -373,6 +378,7 @@ internal static class SimWorldCommand
         cause = wake.Cause,
         messages = wake.Messages.Select(message => new { at = message.AtMs, sent = message.SentMs, message = message.Body }),
         replies = wake.Replies.Select(ReplyJson),
+        news = wake.News.Select(news => new { kind = news.Kind, at = news.AtMs, area = news.Area, characters = news.Characters, parties = news.Parties }),
         changes = Differences(wake.Before, wake.After).Select(change => new { path = change.Path, before = change.Before, after = change.After }),
         requests = wake.Requests.Select(ReplyJson),
         next_ms = wake.NextMs,

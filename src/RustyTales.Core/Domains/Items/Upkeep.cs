@@ -233,23 +233,8 @@ public sealed class Upkeep(CampaignRunner runner)
         }
     }
 
-    internal ClockDeadline? NextDayDeadline()
-    {
-        long? earliest = null;
-        foreach (Character character in State.Characters.AllCharacters.All)
-        {
-            foreach (Conditions.ActiveCondition condition in character.ActiveConditions.Entries)
-            {
-                if (condition.Expiry.Kind == Conditions.ConditionExpiryKind.Days)
-                {
-                    long at = runner.Calendar.DaysToGameMs(condition.Expiry.DecimalValue);
-                    earliest = earliest is null ? at : Math.Min(earliest.Value, at);
-                }
-            }
-        }
-
-        return earliest is long due ? new ClockDeadline(ClockTimeBasis.Calendar, due) : null;
-    }
+    internal ClockDeadline? NextDayDeadline() =>
+        PartyDomain.NextTimers(new CampaignContext(runner, null, [])).CalendarMs is long due ? new ClockDeadline(ClockTimeBasis.Calendar, due) : null;
 
     private void ExpireCharacterConditions(Character character, int? member, List<PlayFact> facts)
     {

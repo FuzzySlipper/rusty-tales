@@ -1046,6 +1046,15 @@ moment it was asked. What a group stands for, and every rule about it, is the
 module's. A wake is kept whole or not at all. One that fails stops time for
 everything, because a world that carried on without it could not be replayed:
 the host retries it, or sets the group aside as a recorded command.
+
+A group can also **direct** people the player isn't with (`claim`,
+`transfer_claim`, `hand_over`). A claim is the right to say where someone goes,
+and nothing more: Tales still owns the one set of wounds and belongings. One
+group directs someone at a time, a party that travels together is directed as
+one, and whoever is directed is never in the area being played. When the player
+enters an area, the groups tied to it answer who is there before anything else
+happens in it. A group hears of a death at the moment it happens, so it can
+think again about what that person was to deliver.
 `tales schema scripts` has the whole contract with an example.
 
 Scripts read the world through read-only `world.*` queries over the owners

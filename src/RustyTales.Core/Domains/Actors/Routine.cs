@@ -139,6 +139,12 @@ public sealed partial class AreaActors
             return new Going(character, null, CharacterBehavior.NoSlot, stored, stored);
         }
 
+        // A schedule doesn't move whoever a group directs.
+        if (routine.Varies && runner.Claims.DirectorOf(character) is not null)
+        {
+            return BehaviorCapability.Of(character).Slot == CharacterBehavior.Away ? null : new Going(character, routine, CharacterBehavior.NoSlot, stored, stored);
+        }
+
         // Whoever is down lies where they fell, whatever their day would have had them do.
         if (routine.Varies && character.HasVitals && Combat.DefeatedRule.Holds(runner.Rules, character))
         {
@@ -178,6 +184,12 @@ public sealed partial class AreaActors
     /// </summary>
     internal void KeepPlace(Character character)
     {
+        // Whoever a group directs is where it last put them.
+        if (runner.Claims.DirectorOf(character) is not null)
+        {
+            return;
+        }
+
         if (After(character) is string after && State.Characters.AllCharacters.Find(after) is Character leader && character.Party is not { Together: true } && !State.Party.Contains(character))
         {
             if (GoingAfter(character, leader) is Going behind)
@@ -376,6 +388,16 @@ public sealed partial class AreaActors
         state.Held = true;
         state.Station = (at.X, at.Y);
         state.Waypoint = 0;
+    }
+
+    /// <summary>Has <paramref name="character"/>, whom a group no longer directs, stay where it left them until their schedule moves on, unless that had them on no map all along. They no longer follow someone who is elsewhere.</summary>
+    internal void StayPut(Character character)
+    {
+        PartFrom(character, character.Position);
+        if (BehaviorCapability.Of(character).Slot != CharacterBehavior.Away)
+        {
+            Hold(character);
+        }
     }
 
     /// <summary>Sends <paramref name="character"/> back to where it lives and what it does there. Someone with no home stays off the map.</summary>

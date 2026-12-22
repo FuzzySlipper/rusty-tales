@@ -775,6 +775,15 @@ public static class ScriptDeclarations
         text.AppendLine("interface GroupMessage<M> { readonly at: number; readonly sent: number; readonly message: M; }");
         text.AppendLine("/** What became of a request an earlier wake made. */");
         text.AppendLine("interface GroupReply { readonly request: string; readonly ok: boolean; readonly reason: string | null; }");
+        text.AppendLine("/**");
+        text.AppendLine(" * What a group hears because it is tied to an area (start_group's `areas`) or directs people (the claim operation).");
+        text.AppendLine(" * - player_arrived: the player enters `area` now. Whoever this wake's requests hand_over there is there; anyone the group still directs isn't. It names those it directs in the area.");
+        text.AppendLine(" * - player_left: the player has left `area`, or set out from it. It names those still there, alive, whom nobody directs.");
+        text.AppendLine(" * - died, down, removed: someone it directs died, is down, or is gone from the game. A death or removal has ended the claim, on a party once nobody in it lives; then it names the party too.");
+        text.AppendLine(" * - given, taken: it directs them now, or no longer, though it didn't ask.");
+        text.AppendLine(" */");
+        text.Append("interface GroupNews { readonly kind: ").Append(string.Join(" | ", Simulations.GroupNews.Kinds.Select(Quote)))
+            .AppendLine("; readonly at: number; readonly area: string | null; readonly characters: readonly string[]; readonly parties: readonly string[]; }");
         text.AppendLine("/** What a request asks for: an operation, or an exported action of a visible module. */");
         text.AppendLine("type GroupRequest = Operation | { readonly action: string; readonly args?: ScriptJsonValue };");
         text.AppendLine("/** A group being woken. Times are calendar milliseconds, as read(\"campaign.game_ms\") gives. */");
@@ -788,6 +797,8 @@ public static class ScriptDeclarations
         text.AppendLine("    readonly state: S;");
         text.AppendLine("    readonly messages: readonly GroupMessage<M>[];");
         text.AppendLine("    readonly replies: readonly GroupReply[];");
+        text.AppendLine("    /** What has become of the people it directs and whether the player came or went, in the order it happened. */");
+        text.AppendLine("    readonly news: readonly GroupNews[];");
         text.AppendLine("    /** Rolls the group's own dice, which no other group's wakes disturb. */");
         text.AppendLine("    roll(sides: number): number;");
         text.AppendLine("    /** A whole number from min to max that depends only on the seed, the group and `purpose`, however often and in whatever order it is asked for. */");
@@ -805,6 +816,8 @@ public static class ScriptDeclarations
         text.AppendLine("declare function group_value<K extends SimulationName, F extends keyof Simulations[K][\"state\"] & string>(simulation: K, group: string, field: F): Simulations[K][\"state\"][F] | null;");
         text.AppendLine("/** The time now, when the group last woke, when it is planned to next, and whether it is running (not set aside); null when there is no such group. */");
         text.AppendLine("declare function group_status(simulation: SimulationName, group: string): { readonly now: number; readonly settled: number; readonly next: number | null; readonly running: boolean } | null;");
+        text.AppendLine("/** Whom a group directs, characters by themselves and parties as one; null when there is no such group. */");
+        text.AppendLine("declare function group_people(simulation: SimulationName, group: string): { readonly characters: readonly string[]; readonly parties: readonly string[] } | null;");
     }
 
     private static void AppendSimulation(StringBuilder text, string name, string? description, ScriptRecordType state, ScriptSchemaType? message)

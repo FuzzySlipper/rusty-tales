@@ -281,7 +281,7 @@ internal sealed class TemporaryCharacters(CampaignRunner runner)
             foreach (Character character in All)
             {
                 if (Of(character)!.BoundTo is string to && with.Contains(to) && !with.Contains(character.Id) && !State.Party.Contains(character)
-                    && character.HasVitals && !Combat.DefeatedRule.Holds(runner.Rules, character)
+                    && character.HasVitals && !Combat.DefeatedRule.Holds(runner.Rules, character) && runner.Claims.DirectorOf(character) is null
                     && Characters.Find(to) is Character other && Whereabouts.Of(context, character)?.Area == Whereabouts.Of(context, other)?.Area)
                 {
                     with.Add(character.Id);

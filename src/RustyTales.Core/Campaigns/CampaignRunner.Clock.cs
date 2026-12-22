@@ -269,6 +269,7 @@ public sealed partial class CampaignRunner
     internal void JumpTimeAway(long deltaGameMs, string reason, DiceRoller dice, List<PlayFact> facts)
     {
         _travelling++;
+        Claims.PlayerSetsOut(facts);
         try
         {
             JumpTime(deltaGameMs, reason, dice, facts);

@@ -604,6 +604,12 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             return null;
         }
 
+        if (found.FirstOrDefault(who => runner.Claims.DirectorOf(who) is not null) is Character away)
+        {
+            problem = $"{away.Name} isn't here: a group directs them.";
+            return null;
+        }
+
         problem = found.Count == 0 ? "nobody there can fight." : null;
         return found.Count == 0 ? null : found;
     }

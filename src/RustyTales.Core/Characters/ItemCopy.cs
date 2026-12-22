@@ -141,16 +141,7 @@ public sealed record ItemCopy
     }
 
     /// <summary>Builds a mutable <see cref="ConditionSet"/> snapshot of this copy's active conditions.</summary>
-    public ConditionSet CopyConditionSet()
-    {
-        ConditionSet set = new();
-        foreach (ActiveCondition entry in Conditions)
-        {
-            set.Apply(entry.Condition, entry.Expiry, entry.Values, entry.NextEmitGameMs, replaceValues: true, replaceExpiry: true);
-        }
-
-        return set;
-    }
+    public ConditionSet CopyConditionSet() => ConditionSet.Of(Conditions);
 
     /// <summary>Returns a copy with <see cref="Conditions"/> replaced from <paramref name="conditions"/>, preserving identity, state, contents, owner, and inscribed spells.</summary>
     public ItemCopy WithConditions(ConditionSet conditions) =>

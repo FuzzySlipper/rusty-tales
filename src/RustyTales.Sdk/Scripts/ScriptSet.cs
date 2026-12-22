@@ -2646,7 +2646,7 @@ public sealed partial class ScriptSet
     /// <summary>At load, the top level may only register handlers: the effect functions and live queries refuse.</summary>
     private static void InstallRefusing(Engine engine, DomainRegistry? registry = null)
     {
-        IEnumerable<string> names = ["set", "after", "cancel_timer", "say", "op", "emitEvent", "query", "action", "def", "defs", "roll", "read", "slice", "send", "group_state", "group_value", "group_status"];
+        IEnumerable<string> names = ["set", "after", "cancel_timer", "say", "op", "emitEvent", "query", "action", "def", "defs", "roll", "read", "slice", "send", "group_state", "group_value", "group_status", "group_people"];
         if (registry is not null)
         {
             names = names.Concat(registry.ScriptQueries.Select(query => query.Name)).Concat(registry.Characters is null ? [] : CharacterHandles.Names)

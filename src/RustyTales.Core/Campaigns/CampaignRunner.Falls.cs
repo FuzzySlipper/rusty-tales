@@ -34,6 +34,12 @@ public sealed partial class CampaignRunner
                 Actors.KeepPlace(character);
             }
 
+            Fall fall = character.Durable.Dead ? Fall.Dead : down ? Fall.Down : Fall.None;
+            if (fall > character.Durable.FallRaised)
+            {
+                Claims.Fell(character, died: fall == Fall.Dead, facts);
+            }
+
             RaiseFall(character, down, _state.Party.Contains(character), _state.Clock.PresentMs, () => Context(dice, facts), _rules.Domains);
             Parties.LeaveIfDead(character, dice, facts);
         }

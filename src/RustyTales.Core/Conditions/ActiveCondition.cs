@@ -44,12 +44,28 @@ public readonly record struct ConditionExpiry(ConditionExpiryKind Kind, decimal 
     public bool IsPermanent => Kind == ConditionExpiryKind.Permanent;
 }
 
+/// <summary>What each clock a condition can count on reads at one moment.</summary>
+public readonly record struct ConditionClocks(long CalendarMs, long SimulationMs, long Steps, CalendarConfig Calendar)
+{
+    /// <summary>The reading an expiry of <paramref name="kind"/> goes by: days are counted in calendar milliseconds.</summary>
+    internal long Of(ConditionExpiryKind kind) => kind switch
+    {
+        ConditionExpiryKind.GameMs => SimulationMs,
+        ConditionExpiryKind.Steps => Steps,
+        _ => CalendarMs,
+    };
+}
+
 /// <summary>
 /// One active condition instance held by a creature, world object, item copy, or tile.
 /// Carries its bound numeric values, single-unit expiry, and optional periodic emission tick time.
 /// </summary>
 public sealed class ActiveCondition : IEquatable<ActiveCondition>
 {
+    private ConditionExpiry _expiry;
+    private long? _nextEmitGameMs;
+    private long? _nextTurnMs;
+
     public ActiveCondition(
         Definition condition,
         ConditionExpiry expiry = default,
@@ -73,10 +89,28 @@ public sealed class ActiveCondition : IEquatable<ActiveCondition>
     public Dictionary<string, decimal> Values { get; }
 
     /// <summary>The single expiry rule for this instance.</summary>
-    public ConditionExpiry Expiry { get; set; }
+    public ConditionExpiry Expiry
+    {
+        get => _expiry;
+        set
+        {
+            _expiry = value;
+            ExpiryHeldAt = null;
+            Set?.TimersChanged();
+        }
+    }
 
     /// <summary>Next campaign <c>GameMs</c> when this condition's periodic emission fires, or null when it does not emit.</summary>
-    public long? NextEmitGameMs { get; set; }
+    public long? NextEmitGameMs
+    {
+        get => _nextEmitGameMs;
+        set
+        {
+            _nextEmitGameMs = value;
+            EmitHeldAt = null;
+            Set?.TimersChanged();
+        }
+    }
 
     /// <summary>
     /// In a turn-based fight, how many of the holder's own turns are left of a condition given in rounds. While
@@ -89,7 +123,78 @@ public sealed class ActiveCondition : IEquatable<ActiveCondition>
     /// Outside a turn-based fight, the calendar time at which a condition with <c>"outside_combat": "continue"</c>
     /// next runs its turn effects; null while the holder is in a fight, whose turns run them.
     /// </summary>
-    public long? NextTurnMs { get; set; }
+    public long? NextTurnMs
+    {
+        get => _nextTurnMs;
+        set
+        {
+            _nextTurnMs = value;
+            TurnHeldAt = null;
+            Set?.TimersChanged();
+        }
+    }
+
+    /// <summary>
+    /// When <see cref="Expiry"/> stopped counting, on the clock it counts on, because a group directs the holder with
+    /// their timers held; null while it counts. Whoever gives it a new time starts it again.
+    /// </summary>
+    internal long? ExpiryHeldAt { get; set; }
+
+    /// <summary>When <see cref="NextEmitGameMs"/> stopped counting, as <see cref="ExpiryHeldAt"/>.</summary>
+    internal long? EmitHeldAt { get; set; }
+
+    /// <summary>When <see cref="NextTurnMs"/> stopped counting, as <see cref="ExpiryHeldAt"/>.</summary>
+    internal long? TurnHeldAt { get; set; }
+
+    /// <summary>The set this is in, which hears when a timer changes.</summary>
+    internal ConditionSet? Set { get; set; }
+
+    /// <summary>
+    /// Stops every timer that still counts, or for <paramref name="held"/> false lets the stopped ones go on with the
+    /// time they had left. Returns whether that changed anything.
+    /// </summary>
+    internal bool Hold(bool held, ConditionClocks now)
+    {
+        (long?, long?, long?) before = (ExpiryHeldAt, EmitHeldAt, TurnHeldAt);
+        if (held)
+        {
+            ExpiryHeldAt ??= Expiry.IsPermanent ? null : now.Of(Expiry.Kind);
+            EmitHeldAt ??= NextEmitGameMs is null ? null : now.CalendarMs;
+            TurnHeldAt ??= NextTurnMs is null ? null : now.CalendarMs;
+            return before != (ExpiryHeldAt, EmitHeldAt, TurnHeldAt);
+        }
+
+        if (ExpiryHeldAt is not null)
+        {
+            Expiry = ExpiryIfReleased(now);
+        }
+
+        if (EmitHeldAt is long emit)
+        {
+            NextEmitGameMs = checked(NextEmitGameMs!.Value + now.CalendarMs - emit);
+        }
+
+        if (TurnHeldAt is long turn)
+        {
+            NextTurnMs = checked(NextTurnMs!.Value + now.CalendarMs - turn);
+        }
+
+        return before != (null, null, null);
+    }
+
+    /// <summary>When it ends if its timer goes on from <paramref name="now"/>: <see cref="Expiry"/> itself unless that is held.</summary>
+    internal ConditionExpiry ExpiryIfReleased(ConditionClocks now)
+    {
+        if (ExpiryHeldAt is not long since)
+        {
+            return Expiry;
+        }
+
+        long waited = checked(now.Of(Expiry.Kind) - since);
+        return Expiry.Kind == ConditionExpiryKind.Days
+            ? ConditionExpiry.Days(now.Calendar.GameMsToDays(checked(now.Calendar.DaysToGameMs(Expiry.DecimalValue) + waited)))
+            : Expiry with { LongValue = checked(Expiry.LongValue + waited) };
+    }
 
     /// <summary>Whether <paramref name="condition"/>'s turn effects go on outside a turn-based fight.</summary>
     public static bool ContinuesOutsideFights(Definition condition) => OutsideCombat(condition) == "continue";
@@ -98,7 +203,14 @@ public sealed class ActiveCondition : IEquatable<ActiveCondition>
     public static string? OutsideCombat(Definition condition) =>
         condition.Json.TryGetProperty("outside_combat", out JsonElement outside) ? outside.GetString() : null;
 
-    public ActiveCondition Copy() => new(Condition, Expiry, Values, NextEmitGameMs) { TurnsLeft = TurnsLeft, NextTurnMs = NextTurnMs };
+    public ActiveCondition Copy() => new(Condition, Expiry, Values, NextEmitGameMs) 
+    {
+        TurnsLeft = TurnsLeft,
+        NextTurnMs = NextTurnMs,
+        ExpiryHeldAt = ExpiryHeldAt,
+        EmitHeldAt = EmitHeldAt,
+        TurnHeldAt = TurnHeldAt,
+    };
 
     public bool Equals(ActiveCondition? other)
     {
@@ -113,6 +225,7 @@ public sealed class ActiveCondition : IEquatable<ActiveCondition>
             || NextEmitGameMs != other.NextEmitGameMs
             || TurnsLeft != other.TurnsLeft
             || NextTurnMs != other.NextTurnMs
+            || (ExpiryHeldAt, EmitHeldAt, TurnHeldAt) != (other.ExpiryHeldAt, other.EmitHeldAt, other.TurnHeldAt)
             || Values.Count != other.Values.Count)
         {
             return false;
@@ -139,6 +252,7 @@ public sealed class ActiveCondition : IEquatable<ActiveCondition>
         hash.Add(NextEmitGameMs);
         hash.Add(TurnsLeft);
         hash.Add(NextTurnMs);
+        hash.Add((ExpiryHeldAt, EmitHeldAt, TurnHeldAt));
         foreach ((string key, decimal value) in Values.OrderBy(e => e.Key, StringComparer.Ordinal))
         {
             hash.Add(key, StringComparer.Ordinal);
@@ -163,6 +277,45 @@ public sealed class ActiveCondition : IEquatable<ActiveCondition>
 public sealed class ConditionSet
 {
     private readonly List<ActiveCondition> _entries = [];
+
+    /// <summary>Told whenever a condition begins or ends or a timer is set, for whatever is worked out from them.</summary>
+    internal Action? Changed { get; set; }
+
+    internal void TimersChanged() => Changed?.Invoke();
+
+    /// <summary>Whether any timer in the set is held.</summary>
+    internal bool AnyHeld => _entries.Exists(entry => (entry.ExpiryHeldAt ?? entry.EmitHeldAt ?? entry.TurnHeldAt) is not null);
+
+    /// <summary>Holds every timer in the set, or lets the held ones go on (<see cref="ActiveCondition.Hold"/>). Returns whether that changed anything.</summary>
+    internal bool Hold(bool held, ConditionClocks now)
+    {
+        bool changed = false;
+        foreach (ActiveCondition entry in _entries)
+        {
+            changed |= entry.Hold(held, now);
+        }
+
+        if (changed)
+        {
+            TimersChanged();
+        }
+
+        return changed;
+    }
+
+    private void Store(ActiveCondition entry)
+    {
+        entry.Set = this;
+        _entries.Add(entry);
+        TimersChanged();
+    }
+
+    private void RemoveAt(int index)
+    {
+        _entries[index].Set = null;
+        _entries.RemoveAt(index);
+        TimersChanged();
+    }
 
     public IReadOnlyList<ActiveCondition> Entries => _entries;
 
@@ -224,7 +377,7 @@ public sealed class ConditionSet
                     && string.Equals(_entries[i].Slot, slot, StringComparison.Ordinal))
                 {
                     evicted.Add(_entries[i]);
-                    _entries.RemoveAt(i);
+                    RemoveAt(i);
                 }
             }
         }
@@ -232,8 +385,7 @@ public sealed class ConditionSet
         ActiveCondition? existing = Find(condition);
         if (existing is null)
         {
-            existing = new ActiveCondition(condition, expiry ?? ConditionExpiry.Permanent, values, nextEmitGameMs);
-            _entries.Add(existing);
+            Store(new ActiveCondition(condition, expiry ?? ConditionExpiry.Permanent, values, nextEmitGameMs));
             return evicted;
         }
 
@@ -287,7 +439,7 @@ public sealed class ConditionSet
         {
             if (_entries[i].Condition == condition)
             {
-                _entries.RemoveAt(i);
+                RemoveAt(i);
                 return true;
             }
         }
@@ -295,15 +447,33 @@ public sealed class ConditionSet
         return false;
     }
 
-    public void Clear() => _entries.Clear();
+    public void Clear()
+    {
+        while (_entries.Count > 0)
+        {
+            RemoveAt(_entries.Count - 1);
+        }
+    }
 
     public void CopyInto(ConditionSet into)
     {
-        into._entries.Clear();
-        for (int i = 0; i < _entries.Count; i++)
+        into.Clear();
+        foreach (ActiveCondition entry in _entries)
         {
-            into._entries.Add(_entries[i].Copy());
+            into.Store(entry.Copy());
         }
+    }
+
+    /// <summary>A set of copies of <paramref name="entries"/>.</summary>
+    internal static ConditionSet Of(IEnumerable<ActiveCondition> entries)
+    {
+        ConditionSet set = new();
+        foreach (ActiveCondition entry in entries)
+        {
+            set.Store(entry.Copy());
+        }
+
+        return set;
     }
 
     public ConditionSet Copy()
@@ -370,7 +540,7 @@ public sealed class ConditionSet
         long? earliest = null;
         foreach (ActiveCondition entry in _entries)
         {
-            if (entry.Expiry.Kind == ConditionExpiryKind.GameMs && (predicate is null || predicate(entry)))
+            if (entry.Expiry.Kind == ConditionExpiryKind.GameMs && entry.ExpiryHeldAt is null && (predicate is null || predicate(entry)))
             {
                 earliest = earliest is null ? entry.Expiry.LongValue : Math.Min(earliest.Value, entry.Expiry.LongValue);
             }
@@ -387,11 +557,12 @@ public sealed class ConditionSet
         {
             ActiveCondition entry = _entries[i];
             if (entry.Expiry.Kind == ConditionExpiryKind.GameMs
+                && entry.ExpiryHeldAt is null
                 && entry.Expiry.LongValue <= nowMs
                 && (predicate is null || predicate(entry)))
             {
                 ended.Add(entry.Condition);
-                _entries.RemoveAt(i);
+                RemoveAt(i);
             }
         }
 
@@ -405,10 +576,10 @@ public sealed class ConditionSet
         List<Definition> ended = [];
         for (int i = _entries.Count - 1; i >= 0; i--)
         {
-            if (_entries[i].Expiry.Kind == ConditionExpiryKind.Steps && _entries[i].Expiry.LongValue <= elapsedSteps)
+            if (_entries[i].Expiry.Kind == ConditionExpiryKind.Steps && _entries[i].ExpiryHeldAt is null && _entries[i].Expiry.LongValue <= elapsedSteps)
             {
                 ended.Add(_entries[i].Condition);
-                _entries.RemoveAt(i);
+                RemoveAt(i);
             }
         }
 
@@ -424,10 +595,10 @@ public sealed class ConditionSet
         List<Definition> ended = [];
         for (int i = _entries.Count - 1; i >= 0; i--)
         {
-            if (_entries[i].Expiry.Kind == ConditionExpiryKind.Days && calendar.DaysToGameMs(_entries[i].Expiry.DecimalValue) <= nowMs)
+            if (_entries[i].Expiry.Kind == ConditionExpiryKind.Days && _entries[i].ExpiryHeldAt is null && calendar.DaysToGameMs(_entries[i].Expiry.DecimalValue) <= nowMs)
             {
                 ended.Add(_entries[i].Condition);
-                _entries.RemoveAt(i);
+                RemoveAt(i);
             }
         }
 
@@ -479,6 +650,9 @@ public sealed class ConditionSet
 
         WriteTimes(writer, "condition_next_emit_ms", entry => entry.NextEmitGameMs);
         WriteTimes(writer, "condition_next_turn_ms", entry => entry.NextTurnMs);
+        WriteTimes(writer, "condition_expiry_held_at", entry => entry.ExpiryHeldAt);
+        WriteTimes(writer, "condition_emit_held_at", entry => entry.EmitHeldAt);
+        WriteTimes(writer, "condition_turn_held_at", entry => entry.TurnHeldAt);
     }
 
     private void WriteTimes(Utf8JsonWriter writer, string name, Func<ActiveCondition, long?> time)
@@ -627,6 +801,22 @@ public sealed class ConditionSet
 
             entry.NextTurnMs = ms;
         });
+
+        ReadHeldAt("condition_expiry_held_at", entry => !entry.Expiry.IsPermanent, (entry, at) => entry.ExpiryHeldAt = at);
+        ReadHeldAt("condition_emit_held_at", entry => entry.NextEmitGameMs is not null, (entry, at) => entry.EmitHeldAt = at);
+        ReadHeldAt("condition_turn_held_at", entry => entry.NextTurnMs is not null, (entry, at) => entry.TurnHeldAt = at);
+
+        void ReadHeldAt(string name, Func<ActiveCondition, bool> counts, Action<ActiveCondition, long> set) =>
+            ReadHeld(json, at, name, rules, error, missing, (entry, value, path) =>
+            {
+                if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out long since) || since < 0 || !counts(entry))
+                {
+                    error(path, $"{name} values must be nonnegative whole numbers, when a timer the condition has stopped counting: on its own clock for its end, else the game time.");
+                    return;
+                }
+
+                set(entry, since);
+            });
     }
 
     /// <summary>The JSON fields <see cref="WriteFields"/> writes.</summary>
@@ -634,7 +824,7 @@ public sealed class ConditionSet
     [
         "conditions", "condition_values", "condition_expiry_steps",
         "condition_expiry_days", "condition_expiry_ms", "condition_expiry_game_ms", "condition_next_emit_ms",
-        "condition_next_turn_ms",
+        "condition_next_turn_ms", "condition_expiry_held_at", "condition_emit_held_at", "condition_turn_held_at",
     ];
 
     private static void SetUniqueExpiry(ActiveCondition entry, ConditionExpiry expiry, string path, Action<string, string> error)

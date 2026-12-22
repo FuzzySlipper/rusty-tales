@@ -25,6 +25,17 @@ public sealed class CharacterCollection
     /// <summary>Goes up whenever anyone is placed somewhere or taken off the map, alone or with a party.</summary>
     internal long Moves { get; private set; }
 
+    /// <summary>Goes up whenever a condition on anyone begins or ends, one of its timers is set, or someone is added or removed.</summary>
+    internal long TimerChanges { get; private set; }
+
+    /// <summary>When the next of everyone's own condition timers runs out, worked out for one value of <see cref="TimerChanges"/>.</summary>
+    internal (long Of, long? SimulationMs, long? CalendarMs)? NextTimers { get; set; }
+
+    /// <summary>Told of a character about to be removed.</summary>
+    internal Action<Character>? Removing { get; set; }
+
+    internal void TimersChanged() => TimerChanges++;
+
     /// <summary>Characters in deterministic ID order, including those outside the party.</summary>
     public IEnumerable<Character> All => _characters.Values;
 
@@ -177,14 +188,19 @@ public sealed class CharacterCollection
     /// <summary>Removes the character but keeps its issued identity reserved.</summary>
     public bool Remove(Character character)
     {
+        Removing?.Invoke(character);
         character.Party?.Members.Remove(character);
         Place(character, null);
+        character.ActiveConditions.Changed = null;
+        TimersChanged();
         Arrivals++;
         return _characters.Remove(character.Id) && _byId.Remove(character.Id);
     }
 
     private bool Store(Character character)
     {
+        character.ActiveConditions.Changed = TimersChanged;
+        TimersChanged();
         Arrivals++;
         return _characters.TryAdd(character.Id, character) && _byId.TryAdd(character.Id, character);
     }

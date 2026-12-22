@@ -186,15 +186,23 @@ public static class StimulusEngine
     /// <summary>Rebuilds the derived cross-area due-time index from every registered <see cref="IWorldTargetProvider"/>.</summary>
     public static void RebuildIndex(CampaignRunner runner, ConditionClockIndex index)
     {
-        index.MarkDirty();
         index.TurnMs = Combat.DefeatedRule.RoundMs(runner.Rules) is decimal roundMs ? Math.Max(1, (long)roundMs) : null;
         CampaignContext ctx = new(runner, new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.index"), []);
+        List<ResolvedEntity> holders = [];
         foreach (string placeKey in runner.Rules.Domains.EnumerateAllTargetPlaces(ctx))
         {
             if (Resolve(runner, placeKey) is ResolvedEntity holder && holder.Conditions.Count > 0)
             {
-                Reindex(runner, index, holder);
+                SettleTimers(runner, index, holder);
+                holders.Add(holder);
             }
+        }
+
+        // Settling an item's timers writes the item back, which empties the index; so it is filled after that.
+        index.MarkDirty();
+        foreach (ResolvedEntity holder in holders)
+        {
+            index.Update(holder.Place.Key, holder.Conditions);
         }
 
         index.MarkBuilt();
@@ -203,12 +211,22 @@ public static class StimulusEngine
     /// <summary>Works out again when <paramref name="holder"/>'s conditions next have something to do.</summary>
     private static void Reindex(CampaignRunner runner, ConditionClockIndex index, ResolvedEntity holder)
     {
+        SettleTimers(runner, index, holder);
+        index.Update(holder.Place.Key, holder.Conditions);
+    }
+
+    /// <summary>Starts the turns of conditions just begun, and holds or releases <paramref name="holder"/>'s timers as whoever directs them has it.</summary>
+    private static void SettleTimers(CampaignRunner runner, ConditionClockIndex index, ResolvedEntity holder)
+    {
         if (ConditionClockIndex.IsCreaturePlace(holder.Place.Key))
         {
             index.ScheduleTurns(holder.Conditions, CurrentGameMs(runner), holder.Character is Characters.Character character && runner.State.IsFighting(character));
         }
 
-        index.Update(holder.Place.Key, holder.Conditions);
+        if (runner.Claims.HoldTimers(holder.Conditions, Claims.Holds(runner.State, holder.Place)))
+        {
+            holder.CommitConditions?.Invoke(holder.Conditions);
+        }
     }
 
     /// <summary>
@@ -218,7 +236,7 @@ public static class StimulusEngine
     /// </summary>
     private static void RunTurnEffects(CampaignRunner runner, ResolvedEntity holder, long nowMs, ConditionClockIndex index, DiceRoller dice, List<PlayFact> facts)
     {
-        foreach (ActiveCondition due in holder.Conditions.Entries.Where(entry => entry.NextTurnMs <= nowMs).ToList())
+        foreach (ActiveCondition due in holder.Conditions.Entries.Where(entry => entry.TurnHeldAt is null && entry.NextTurnMs <= nowMs).ToList())
         {
             Definition condition = due.Condition;
             due.NextTurnMs = checked(due.NextTurnMs!.Value + index.TurnMs!.Value);
@@ -639,7 +657,7 @@ public static class StimulusEngine
                             ? new Dictionary<string, decimal>(entry.Values, StringComparer.Ordinal)
                             : new Dictionary<string, decimal>(StringComparer.Ordinal);
                         updatedVals[caught.AccumulateValueKey] = nextVal;
-                        holder.Conditions.Apply(accCond, entry?.Expiry, updatedVals, entry?.NextEmitGameMs);
+                        holder.Conditions.Apply(accCond, values: updatedVals);
                         facts.Add(new ConditionTransitionFact(targetPlace.Key, holder.Name, null, accCond.QualifiedId, null, $"accumulate:{stimulus.Id}", nextVal, targetThreshold));
                     }
 
@@ -892,13 +910,13 @@ public static class StimulusEngine
                     continue;
                 }
 
-                bool expired = entry.Expiry.Kind switch
+                bool expired = entry.ExpiryHeldAt is null && entry.Expiry.Kind switch
                 {
                     ConditionExpiryKind.GameMs => entry.Expiry.LongValue <= dueSim,
                     ConditionExpiryKind.SystemicGameMs => entry.TurnsLeft is null && entry.Expiry.LongValue <= dueGame,
                     _ => false,
                 };
-                bool emitDue = entry.NextEmitGameMs is long nextEmit && nextEmit <= dueGame;
+                bool emitDue = entry.EmitHeldAt is null && entry.NextEmitGameMs is long nextEmit && nextEmit <= dueGame;
                 bool emissionBeforeExpiry = entry.NextEmitGameMs is long emitAt && (entry.Expiry.Kind == ConditionExpiryKind.GameMs
                     ? emitAt <= runner.CalendarInstantAtSimulation(entry.Expiry.LongValue)
                     : emitAt <= entry.Expiry.LongValue);

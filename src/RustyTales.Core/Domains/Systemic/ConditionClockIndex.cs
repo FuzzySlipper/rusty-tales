@@ -153,13 +153,17 @@ public sealed class ConditionClockIndex
                 continue;
             }
 
-            if (entry.NextTurnMs is long nextTurn)
+            if (entry.NextTurnMs is long nextTurn && entry.TurnHeldAt is null)
             {
                 calendar = calendar is null ? nextTurn : Math.Min(calendar.Value, nextTurn);
             }
 
             // A fight counts the holder's turns while there are any; the timer waits.
-            if (entry.Expiry.Kind == ConditionExpiryKind.SystemicGameMs && entry.TurnsLeft is null)
+            if (entry.ExpiryHeldAt is not null)
+            {
+                // It waits for whoever directs the holder.
+            }
+            else if (entry.Expiry.Kind == ConditionExpiryKind.SystemicGameMs && entry.TurnsLeft is null)
             {
                 calendar = calendar is null ? entry.Expiry.LongValue : Math.Min(calendar.Value, entry.Expiry.LongValue);
             }
@@ -168,7 +172,7 @@ public sealed class ConditionClockIndex
                 simulation = simulation is null ? entry.Expiry.LongValue : Math.Min(simulation.Value, entry.Expiry.LongValue);
             }
 
-            if (entry.NextEmitGameMs is long nextEmit)
+            if (entry.NextEmitGameMs is long nextEmit && entry.EmitHeldAt is null)
             {
                 calendar = calendar is null ? nextEmit : Math.Min(calendar.Value, nextEmit);
             }

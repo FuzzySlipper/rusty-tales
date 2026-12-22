@@ -51,16 +51,32 @@ public sealed partial class AreaActors
             : null;
     }
 
-    /// <summary>Whom <paramref name="character"/> goes after now, or null: someone in a party goes where it does, and whoever is down lies where they fell.</summary>
+    /// <summary>Whom <paramref name="character"/> goes after now, or null: someone in a party goes where it does, whoever a group directs goes where that says, and whoever is down lies where they fell.</summary>
     private Character? Leader(Character character) =>
         character.Party is not { Together: true }
         && character.Waits == Waiting.No
         && After(character) is string after
         && State.Characters.AllCharacters.Find(after) is Character leader
         && !State.Party.Contains(character)
+        && runner.Claims.DirectorOf(character) is null
         && !(character.HasVitals && Combat.DefeatedRule.Holds(runner.Rules, character))
             ? leader
             : null;
+
+    /// <summary>Whether <paramref name="character"/> goes where the player's party does, after one of them or after someone who does.</summary>
+    internal bool GoesWithPlayer(Character character)
+    {
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        for (Character? leader = Leader(character); leader is not null && seen.Add(leader.Id); leader = Leader(leader))
+        {
+            if (State.Party.Contains(leader))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Where <paramref name="character"/> is as it goes after <paramref name="leader"/>, or null when they are on no map.</summary>
     private Going? GoingAfter(Character character, Character leader)

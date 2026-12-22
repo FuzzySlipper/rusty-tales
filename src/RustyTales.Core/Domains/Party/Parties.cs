@@ -7,6 +7,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Simulations;
 
 namespace RustyTales.Core.Domains;
 
@@ -80,6 +81,12 @@ internal sealed class Parties(CampaignRunner runner)
             return "the party is at its campaign maximum.";
         }
 
+        if (runner.Claims.JoinRefusal(party, character) is string directed)
+        {
+            return directed;
+        }
+
+        (GroupState, GroupClaim)? claim = runner.Claims.Of(character);
         if (WhyNotFree([character]) is string kept)
         {
             return kept;
@@ -104,6 +111,7 @@ internal sealed class Parties(CampaignRunner runner)
             Whereabouts.Set(runner, character, own);
         }
 
+        runner.Claims.Joined(party, character, claim, facts);
         if (IsPlayers(party))
         {
             runner.Packs.Settle(State);
@@ -236,8 +244,10 @@ internal sealed class Parties(CampaignRunner runner)
         }
 
         CharacterPosition? here = PositionOf(party, character);
+        (GroupState, GroupClaim)? claim = runner.Claims.Of(character);
         Tactics.TacticsDomain.Find(State.Domains)?.TakeOut(character.Id);
         party.Members.Remove(character);
+        runner.Claims.Left(party, character, claim, facts);
         SystemicDomain.MarkClockIndexDirty(State);
         facts.Add(Changed(false, party, character));
         if (IsPlayers(party))
@@ -275,6 +285,7 @@ internal sealed class Parties(CampaignRunner runner)
             last.Balances[currency] = checked(last.Balances.GetValueOrDefault(currency) + amount);
         }
 
+        runner.Claims.Ended(party);
         Characters.Remove(party);
         runner.Actors.ScheduleRoute(party);
     }
@@ -311,15 +322,21 @@ internal sealed class Parties(CampaignRunner runner)
 
     /// <summary>
     /// Has <paramref name="party"/> travel as one, or each member by themselves. Those who gather do so where their leader
-    /// is, and those who part stand where the party was.
+    /// is, and those who part stand where the party was. Returns why not, or null.
     /// </summary>
-    public void SetTogether(CharacterParty party, bool together)
+    public string? SetTogether(CharacterParty party, bool together)
     {
         if (party.Together == together)
         {
-            return;
+            return null;
         }
 
+        if (together && runner.Claims.GatherRefusal(party.Name, party.Members) is string refusal)
+        {
+            return refusal;
+        }
+
+        (GroupState, GroupClaim)? claim = party.Members.FirstOrDefault(member => !member.Durable.Dead) is Character living ? runner.Claims.Of(living) : null;
         CharacterPosition? here = together ? ActingLeader(party)?.Position : party.Position;
         if (together)
         {
@@ -335,6 +352,8 @@ internal sealed class Parties(CampaignRunner runner)
 
         party.Together = together;
         Place(party, here);
+        runner.Claims.Regrouped(party, claim);
+        return null;
     }
 }
 

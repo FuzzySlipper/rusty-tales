@@ -40,13 +40,47 @@ public sealed record GroupMessage(long AtMs, long SentMs, JsonElement Body);
 /// <summary>What became of a request a group made: the game did it, or why not.</summary>
 public sealed record GroupReply(string Request, bool Ok, string? Reason);
 
+/// <summary>
+/// Something a group is told because it is tied to an area or directs someone (<see cref="Groups.Claim"/>), and not
+/// because anyone sent it a message.
+/// </summary>
+/// <param name="Kind">One of the kinds named here.</param>
+/// <param name="Area">The area, for the player's coming and going; else null.</param>
+/// <param name="Characters">The characters it is about, each by themselves.</param>
+/// <param name="Parties">The parties it is about, each as one.</param>
+public sealed record GroupNews(string Kind, long AtMs, string? Area, IReadOnlyList<string> Characters, IReadOnlyList<string> Parties)
+{
+    /// <summary>The player is entering the area, and sees whoever the wake hands over there.</summary>
+    public const string PlayerArrived = "player_arrived";
+
+    /// <summary>The player has left the area, and these are still there with nobody directing them.</summary>
+    public const string PlayerLeft = "player_left";
+
+    /// <summary>Someone the group directed died, and it directs them no more.</summary>
+    public const string Died = "died";
+
+    /// <summary>Someone the group directs is down.</summary>
+    public const string Down = "down";
+
+    /// <summary>Someone the group directed is no longer in the game.</summary>
+    public const string Removed = "removed";
+
+    /// <summary>The group directs someone now without having asked.</summary>
+    public const string Given = "given";
+
+    /// <summary>The group directs someone no more, without having asked.</summary>
+    public const string Taken = "taken";
+
+    public static IReadOnlyList<string> Kinds { get; } = [PlayerArrived, PlayerLeft, Died, Down, Removed, Given, Taken];
+}
+
 /// <summary>One wake of one group: what it knows, and what it asks for.</summary>
 public sealed class GroupWake
 {
     private readonly List<Action> _effects = [];
     private readonly HashSet<string> _requests = new(StringComparer.Ordinal);
 
-    internal GroupWake(DomainContext context, GroupState group, long nowMs, long dueMs, IReadOnlyList<GroupMessage> messages, IReadOnlyList<GroupReply> replies)
+    internal GroupWake(DomainContext context, GroupState group, long nowMs, long dueMs, IReadOnlyList<GroupMessage> messages, IReadOnlyList<GroupReply> replies, IReadOnlyList<GroupNews> news)
     {
         Context = context;
         Group = group;
@@ -54,6 +88,7 @@ public sealed class GroupWake
         DueMs = dueMs;
         Messages = messages;
         Replies = replies;
+        News = news;
     }
 
     /// <summary>The game, with this wake's own dice.</summary>
@@ -79,6 +114,9 @@ public sealed class GroupWake
 
     /// <summary>The answers to earlier requests, one for each.</summary>
     public IReadOnlyList<GroupReply> Replies { get; }
+
+    /// <summary>What has become of the people it directs, and whether the player came or went, in the order it happened.</summary>
+    public IReadOnlyList<GroupNews> News { get; }
 
     internal IReadOnlyList<Action> Effects => _effects;
 
@@ -128,7 +166,8 @@ public sealed class GroupWake
         {
             SimulationsState all = Context.State.Get(SimulationsSection.Instance);
             string? refusal;
-            all.Requesting = true;
+            GroupState? before = all.Requester;
+            all.Requester = Group;
             try
             {
                 refusal = apply(Context);
@@ -140,7 +179,7 @@ public sealed class GroupWake
             }
             finally
             {
-                all.Requesting = false;
+                all.Requester = before;
             }
 
             Groups.Answer(this, new GroupReply(name, refusal is null, refusal));
@@ -152,7 +191,7 @@ public sealed class GroupWake
 }
 
 /// <summary>What one kept wake did, for <c>tales sim world --trace</c>.</summary>
-/// <param name="Cause">Why it woke: <c>planned</c>, <c>message</c>, <c>reply</c>, <c>brought back</c>, or several of them.</param>
+/// <param name="Cause">Why it woke: <c>planned</c>, <c>message</c>, <c>reply</c>, <c>news</c>, <c>brought back</c>, or several of them.</param>
 /// <param name="Pass">Which pass of this moment it ran in, from 0.</param>
 /// <param name="Wakes">How many times the group has been woken, this one included; its dice are keyed by it.</param>
 public sealed record GroupTrace(
@@ -164,6 +203,7 @@ public sealed record GroupTrace(
     string Cause,
     IReadOnlyList<GroupMessage> Messages,
     IReadOnlyList<GroupReply> Replies,
+    IReadOnlyList<GroupNews> News,
     JsonElement Before,
     JsonElement After,
     long? NextMs,

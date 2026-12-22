@@ -40,25 +40,7 @@ public sealed partial class CampaignRunner
 
         if (field.TryGetProperty("return_to_start", out JsonElement returnToStart) && returnToStart.GetBoolean())
         {
-            Definition previousArea = _state.Area;
-            Definition startArea = _rules.Reference(_state.Campaign, "$.start.area");
-            string startEntry = _state.Campaign.Json.GetProperty("start").GetProperty("entry").GetString()!;
-            ClearPresentation();
-            GridExploration.PlaceAt(_state, startArea, startArea.Json.GetProperty("entries").GetProperty(startEntry));
-            Actors.SnapScheduled(_state.Area);
-            if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "spinner"))
-            {
-                _state.Facing = (Facing)(dice.Roll(1, 4) - 1);
-            }
-
-            facts.Add(new ArrivedFact(startArea.Name, _state.X, _state.Y, _state.Facing));
-            SyncTactics(dice, facts);
-            if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "antimagic"))
-            {
-                Upkeep.DispelAntiMagicConditions(facts);
-            }
-
-            RaiseAreaEntered(previousArea.QualifiedId, startEntry, dice, facts);
+            MovePartyToArea(_rules.Reference(_state.Campaign, "$.start.area"), _state.Campaign.Json.GetProperty("start").GetProperty("entry").GetString()!, dice, facts);
         }
     }
 }

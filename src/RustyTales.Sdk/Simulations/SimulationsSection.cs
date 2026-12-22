@@ -3,14 +3,21 @@ using RustyTales.Kernel.Scripts;
 
 namespace RustyTales.Sdk.Simulations;
 
-/// <summary>Something waiting for a group: a message, or the reply to one of its requests.</summary>
+/// <summary>Something waiting for a group: a message, the reply to one of its requests, or news.</summary>
 /// <param name="AtMs">When it is due.</param>
 /// <param name="Pass">The first pass of that moment that may deliver it, for one sent and due at the same moment.</param>
-public sealed record GroupMail(long AtMs, int Pass, long SentMs, JsonElement? Body, GroupReply? Reply);
+public sealed record GroupMail(long AtMs, int Pass, long SentMs, JsonElement? Body, GroupReply? Reply, GroupNews? News = null);
+
+/// <summary>A group's right to direct someone.</summary>
+/// <param name="Party">Whether this is a party that travels as one, instead of a character.</param>
+/// <param name="Hold">Whether the timers of their conditions, and of those on what they carry, wait while it lasts.</param>
+public sealed record GroupClaim(bool Party, bool Hold);
 
 /// <summary>One group of a simulation.</summary>
 public sealed class GroupState(string simulation, string id, JsonElement state, long startedMs)
 {
+    private readonly SortedDictionary<string, GroupClaim> _directs = new(StringComparer.Ordinal);
+
     public string Simulation { get; } = simulation;
 
     public string Id { get; } = id;
@@ -30,6 +37,24 @@ public sealed class GroupState(string simulation, string id, JsonElement state, 
 
     public List<GroupMail> Inbox { get; } = [];
 
+    /// <summary>Qualified IDs of the areas it is tied to: it is told when the player comes to one or leaves it.</summary>
+    public IReadOnlyList<string> Areas { get; init; } = [];
+
+    /// <summary>Who it directs, by character or party ID. A domain that knows who they are changes it with <see cref="Groups.Claim"/>.</summary>
+    public IReadOnlyDictionary<string, GroupClaim> Directs => _directs;
+
+    internal void Direct(string id, GroupClaim? claim)
+    {
+        if (claim is null)
+        {
+            _directs.Remove(id);
+        }
+        else
+        {
+            _directs[id] = claim;
+        }
+    }
+
     /// <summary>Whether the host set it aside after a failed wake: it isn't woken, and what is sent to it waits.</summary>
     public bool SetAside { get; internal set; }
 
@@ -46,6 +71,7 @@ public sealed record GroupFailure(string Simulation, string Group, long AtMs, lo
 /// <summary>Every group, by simulation and then ID, and where the scheduler stands in the present moment.</summary>
 public sealed class SimulationsState
 {
+    private readonly Dictionary<string, GroupState> _directors = new(StringComparer.Ordinal);
     private long? _nextDue;
     private bool _nextDueKnown;
 
@@ -66,11 +92,34 @@ public sealed class SimulationsState
     /// <summary>The passes a retry forgave after a moment that never settled.</summary>
     internal int PassesForgiven { get; set; }
 
+    /// <summary>The group whose request is being carried out, or null.</summary>
+    public GroupState? Requester { get; internal set; }
+
     /// <summary>
     /// Whether a group's request is being carried out. The clock can't move then: the group would hear the
     /// answer only after whatever that time brought.
     /// </summary>
-    public bool Requesting { get; internal set; }
+    public bool Requesting => Requester is not null;
+
+    /// <summary>The area the player set out from, while they are on a journey and in no area; else null.</summary>
+    public string? SetOutFrom { get; set; }
+
+    /// <summary>The group that directs the character or party with this ID, or null.</summary>
+    public GroupState? DirectorOf(string id) => _directors.GetValueOrDefault(id);
+
+    internal void Direct(GroupState group, string id, GroupClaim claim)
+    {
+        group.Direct(id, claim);
+        _directors[id] = group;
+    }
+
+    internal void Release(string id)
+    {
+        if (_directors.Remove(id, out GroupState? group))
+        {
+            group.Direct(id, null);
+        }
+    }
 
     /// <summary>Told of each kept wake; not saved.</summary>
     public Action<GroupTrace>? Trace { get; set; }
@@ -93,11 +142,21 @@ public sealed class SimulationsState
         }
 
         groups.Add(group.Id, group);
+        foreach (string directed in group.Directs.Keys)
+        {
+            _directors[directed] = group;
+        }
+
         Changed();
     }
 
     internal void Remove(GroupState group)
     {
+        foreach (string directed in group.Directs.Keys)
+        {
+            _directors.Remove(directed);
+        }
+
         SortedDictionary<string, GroupState> groups = Simulations[group.Simulation];
         groups.Remove(group.Id);
         if (groups.Count == 0)
@@ -155,7 +214,7 @@ public sealed class SimulationsSection : StateSection<SimulationsState>
 
     public override string Id => "simulations";
 
-    public override int Version => 1;
+    public override int Version => 2;
 
     public override SimulationsState Create() => new();
 
@@ -177,6 +236,11 @@ public sealed class SimulationsSection : StateSection<SimulationsState>
             }
 
             writer.WriteEndObject();
+        }
+
+        if (state.SetOutFrom is string left)
+        {
+            writer.WriteString("set_out_from", left);
         }
 
         if (state.Failure is GroupFailure failure)
@@ -237,6 +301,25 @@ public sealed class SimulationsSection : StateSection<SimulationsState>
             writer.WriteNumber("owed_due", due);
         }
 
+        if (group.Areas.Count > 0)
+        {
+            WriteTexts(writer, "areas", group.Areas);
+        }
+
+        if (group.Directs.Count > 0)
+        {
+            writer.WriteStartObject("directs");
+            foreach ((string id, GroupClaim claim) in group.Directs)
+            {
+                writer.WriteStartObject(id);
+                writer.WriteString("as", claim.Party ? "party" : "character");
+                writer.WriteString("timers", claim.Hold ? "hold" : "run");
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndObject();
+        }
+
         if (group.Inbox.Count > 0)
         {
             writer.WriteStartArray("inbox");
@@ -265,6 +348,20 @@ public sealed class SimulationsSection : StateSection<SimulationsState>
                     writer.WriteEndObject();
                 }
 
+                if (mail.News is GroupNews news)
+                {
+                    writer.WriteStartObject("news");
+                    writer.WriteString("kind", news.Kind);
+                    if (news.Area is not null)
+                    {
+                        writer.WriteString("area", news.Area);
+                    }
+
+                    WriteTexts(writer, "characters", news.Characters);
+                    WriteTexts(writer, "parties", news.Parties);
+                    writer.WriteEndObject();
+                }
+
                 writer.WriteEndObject();
             }
 
@@ -276,11 +373,23 @@ public sealed class SimulationsSection : StateSection<SimulationsState>
         writer.WriteEndObject();
     }
 
+    private static void WriteTexts(Utf8JsonWriter writer, string field, IReadOnlyList<string> values)
+    {
+        writer.WriteStartArray(field);
+        foreach (string value in values)
+        {
+            writer.WriteStringValue(value);
+        }
+
+        writer.WriteEndArray();
+    }
+
     public override SimulationsState Read(JsonElement json, StateReadContext context)
     {
         SimulationsState state = new();
         Reader reader = new(context);
-        reader.Fields(json, "$", "moment", "failure", "groups");
+        reader.Fields(json, "$", "moment", "set_out_from", "failure", "groups");
+        state.SetOutFrom = json.TryGetProperty("set_out_from", out _) ? reader.Text(json, "$", "set_out_from") : null;
         if (json.TryGetProperty("moment", out JsonElement moment) && reader.Object(moment, "$.moment"))
         {
             reader.Fields(moment, "$.moment", "at", "pass", "open", "forgiven");
@@ -338,7 +447,7 @@ public sealed class SimulationsSection : StateSection<SimulationsState>
             return null;
         }
 
-        reader.Fields(json, at, "started", "settled", "wakes", "next", "set_aside", "owed_due", "inbox", "state");
+        reader.Fields(json, at, "started", "settled", "wakes", "next", "set_aside", "owed_due", "areas", "directs", "inbox", "state");
         if (!json.TryGetProperty("state", out JsonElement stateJson))
         {
             context.Error(at, $"Group \"{entry.Name}\" of {simulation.Id} has no state.");
@@ -357,7 +466,23 @@ public sealed class SimulationsSection : StateSection<SimulationsState>
             NextMs = reader.OptionalTime(json, at, "next"),
             SetAside = reader.Flag(json, at, "set_aside"),
             OwedDueMs = reader.OptionalTime(json, at, "owed_due"),
+            Areas = reader.Texts(json, at, "areas"),
         };
+        if (json.TryGetProperty("directs", out JsonElement directs) && reader.Object(directs, $"{at}.directs"))
+        {
+            foreach (JsonProperty directed in directs.EnumerateObject())
+            {
+                string directedAt = $"{at}.directs.{directed.Name}";
+                if (reader.Object(directed.Value, directedAt))
+                {
+                    reader.Fields(directed.Value, directedAt, "as", "timers");
+                    group.Direct(directed.Name, new GroupClaim(
+                        reader.Choice(directed.Value, directedAt, "as", ["character", "party"]) == "party",
+                        reader.Choice(directed.Value, directedAt, "timers", ["run", "hold"]) == "hold"));
+                }
+            }
+        }
+
         if (!json.TryGetProperty("inbox", out JsonElement inbox))
         {
             return group;
@@ -378,9 +503,10 @@ public sealed class SimulationsSection : StateSection<SimulationsState>
                 continue;
             }
 
-            reader.Fields(mail, mailAt, "at", "pass", "sent", "message", "reply");
+            reader.Fields(mail, mailAt, "at", "pass", "sent", "message", "reply", "news");
             JsonElement? body = null;
             GroupReply? reply = null;
+            GroupNews? news = null;
             if (mail.TryGetProperty("reply", out JsonElement replyJson) && reader.Object(replyJson, $"{mailAt}.reply"))
             {
                 reader.Fields(replyJson, $"{mailAt}.reply", "request", "ok", "reason");
@@ -389,9 +515,19 @@ public sealed class SimulationsSection : StateSection<SimulationsState>
                     reader.Flag(replyJson, $"{mailAt}.reply", "ok"),
                     replyJson.TryGetProperty("reason", out _) ? reader.Text(replyJson, $"{mailAt}.reply", "reason") : null);
             }
+            else if (mail.TryGetProperty("news", out JsonElement newsJson) && reader.Object(newsJson, $"{mailAt}.news"))
+            {
+                reader.Fields(newsJson, $"{mailAt}.news", "kind", "area", "characters", "parties");
+                news = new GroupNews(
+                    reader.Choice(newsJson, $"{mailAt}.news", "kind", GroupNews.Kinds),
+                    reader.Time(mail, mailAt, "at"),
+                    newsJson.TryGetProperty("area", out _) ? reader.Text(newsJson, $"{mailAt}.news", "area") : null,
+                    reader.Texts(newsJson, $"{mailAt}.news", "characters"),
+                    reader.Texts(newsJson, $"{mailAt}.news", "parties"));
+            }
             else if (!mail.TryGetProperty("message", out JsonElement message) || simulation.Message is null)
             {
-                context.Error(mailAt, $"Waiting mail needs a reply, or a message that {simulation.Id} takes.");
+                context.Error(mailAt, $"Waiting mail needs a reply, news, or a message that {simulation.Id} takes.");
                 continue;
             }
             else
@@ -404,7 +540,8 @@ public sealed class SimulationsSection : StateSection<SimulationsState>
                 (int)Math.Min(int.MaxValue, reader.Time(mail, mailAt, "pass")),
                 reader.Time(mail, mailAt, "sent"),
                 body,
-                reply));
+                reply,
+                news));
         }
 
         return group;
@@ -477,6 +614,33 @@ public sealed class SimulationsSection : StateSection<SimulationsState>
             }
 
             return value.GetBoolean();
+        }
+
+        public IReadOnlyList<string> Texts(JsonElement json, string at, string field)
+        {
+            if (!json.TryGetProperty(field, out JsonElement values))
+            {
+                return [];
+            }
+
+            if (values.ValueKind == JsonValueKind.Array && values.EnumerateArray().All(value => value.ValueKind == JsonValueKind.String))
+            {
+                return [.. values.EnumerateArray().Select(value => value.GetString()!)];
+            }
+
+            context.Error($"{at}.{field}", $"{field} must be a list of texts.");
+            return [];
+        }
+
+        public string Choice(JsonElement json, string at, string field, IReadOnlyList<string> choices)
+        {
+            string value = Text(json, at, field);
+            if (value.Length > 0 && !choices.Contains(value))
+            {
+                context.Error($"{at}.{field}", $"{field} must be one of {string.Join(", ", choices)}.");
+            }
+
+            return value;
         }
 
         public string Text(JsonElement json, string at, string field)

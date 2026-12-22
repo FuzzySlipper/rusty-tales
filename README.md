@@ -331,7 +331,8 @@ A module can also declare reusable behaviors (`scripts.behaviors`) that a
 campaign attaches to board objects with per-placement config; `tales module
 inspect <module> behaviors` lists them with an attachment example. A world
 away from the player runs as `scripts.simulations`: groups that Tales wakes when
-they are due (`tales module inspect <module> simulations`). Scripts
+they are due (`tales module inspect <module> simulations`), and which can direct
+people until the player meets them. Scripts
 read the map through `world.cell`, `world.path`, `world.raycast`,
 `world.in_sight` and `world.nearby`, and `set_modifier`/`clear_modifier`
 keep keyed runtime modifiers on stats, checks, prices, XP and loot.

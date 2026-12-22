@@ -64,6 +64,8 @@ public sealed class Journeys(CampaignRunner runner)
 
         if (!IsOpen(journey))
         {
+            // It is back where it set out.
+            runner.Claims.PlayerArrives(state.Area.QualifiedId, dice, facts);
             facts.Add(new TextFact($"{journey.Route?.Label ?? journey.To.Name} can't be entered any more."));
             if (journey.Closed is Definition closed)
             {

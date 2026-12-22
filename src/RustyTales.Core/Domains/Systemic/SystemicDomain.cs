@@ -270,12 +270,13 @@ public sealed class SystemicDomain : ITalesDomain
         List<IReadOnlyList<(string Name, ScriptArg Value)>> rows = [];
         foreach (ActiveCondition ac in target.Conditions.Entries)
         {
+            ConditionExpiry expiry = ac.ExpiryIfReleased(campaign.Runner.Claims.Clocks);
             rows.Add(
             [
                 ("id", ScriptArg.Of(ac.Condition.QualifiedId)),
                 ("slot", ac.Slot is string s ? ScriptArg.Of(s) : ScriptArg.Null),
-                ("expiry_kind", ScriptArg.Of(ac.Expiry.Kind is ConditionExpiryKind.GameMs or ConditionExpiryKind.SystemicGameMs ? "game_ms" : ac.Expiry.Kind.ToString().ToLowerInvariant())),
-                ("expiry_ms", ScriptArg.Of(ac.Expiry.Kind is ConditionExpiryKind.GameMs or ConditionExpiryKind.SystemicGameMs ? ac.Expiry.LongValue : 0L)),
+                ("expiry_kind", ScriptArg.Of(expiry.Kind is ConditionExpiryKind.GameMs or ConditionExpiryKind.SystemicGameMs ? "game_ms" : expiry.Kind.ToString().ToLowerInvariant())),
+                ("expiry_ms", ScriptArg.Of(expiry.Kind is ConditionExpiryKind.GameMs or ConditionExpiryKind.SystemicGameMs ? expiry.LongValue : 0L)),
             ]);
         }
 
@@ -386,7 +387,12 @@ public sealed class SystemicDomain : ITalesDomain
             return;
         }
 
-        if (ReferenceEquals(state.Characters.AllCharacters.Find(character.Id), character))
+        if (Claims.Holds(state, character))
+        {
+            // Timers just set are held from now, which rebuilding the index does.
+            runtime.ClockIndex.MarkDirty();
+        }
+        else if (ReferenceEquals(state.Characters.AllCharacters.Find(character.Id), character))
         {
             runtime.ClockIndex.ScheduleTurns(character.ActiveConditions, state.Time.GameMs, state.IsFighting(character));
             runtime.ClockIndex.Update(EntityPlace.Character(character.Id).Key, character.ActiveConditions);

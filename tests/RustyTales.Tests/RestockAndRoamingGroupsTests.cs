@@ -520,6 +520,25 @@ public sealed class RestockAndRoamingGroupsTests
         Assert.Equal($"{people[0]}:3 {people[2]}:1 1 12 yard 1", Told());
     }
 
+    /// <summary>A party a group directs keeps off its route, and takes it up again when it is handed over (#12121).</summary>
+    [Fact]
+    public void A_party_on_a_route_waits_while_a_group_directs_it()
+    {
+        using TempModules scratch = new();
+        Play play = new(scratch, Write(scratch, script: Script + """
+
+            command("take-cart", () => { op({ op: "claim", party: "road.cart", simulation: "clerks", group: "clerk" }); });
+            command("give-cart", () => { op({ op: "hand_over", party: "road.cart" }); });
+            """));
+        play.Do("clerk 100000", "wait 1h", "take-cart");
+        CharacterPosition at = play.Where("road.cart");
+        play.Do("wait 5h", "reload", "wait 5h", "turn-now 2");
+        Assert.Equal((at.Area.QualifiedId, at.X), (play.Where("road.cart").Area.QualifiedId, play.Where("road.cart").X));
+        Assert.Single(play.WakesOf("road.cart"));
+        play.Do("give-cart", "wait 1h");
+        Assert.Equal((2, 2), play.Cart);
+    }
+
     /// <summary>On a journey the player's party is on no map, so nobody comes or goes in front of it (#12120).</summary>
     [Fact]
     public void A_party_on_a_journey_sees_no_one_come_or_go()

@@ -30,7 +30,8 @@ public static class Groups
 
     /// <summary>Starts a group; returns why it can't, or null. <paramref name="state"/> must fit the simulation's state.</summary>
     /// <param name="nextMs">When to wake it first, later than now; null to sleep until a message comes.</param>
-    public static string? Start(DomainContext context, Simulation simulation, string id, JsonElement state, long? nextMs)
+    /// <param name="areas">Qualified IDs of the areas it is tied to (<see cref="GroupState.Areas"/>).</param>
+    public static string? Start(DomainContext context, Simulation simulation, string id, JsonElement state, long? nextMs, IReadOnlyList<string>? areas = null)
     {
         SimulationsState all = StateOf(context);
         if (string.IsNullOrWhiteSpace(id))
@@ -48,7 +49,7 @@ public static class Groups
             return $"a group's first wake must be later than now ({context.CalendarMs}), not {next}.";
         }
 
-        all.Add(new GroupState(simulation.Id, id, state, context.CalendarMs) { NextMs = nextMs });
+        all.Add(new GroupState(simulation.Id, id, state, context.CalendarMs) { NextMs = nextMs, Areas = areas ?? [] });
         return null;
     }
 
@@ -108,12 +109,50 @@ public static class Groups
         return null;
     }
 
+    /// <summary>
+    /// Gives <paramref name="group"/> the right to direct someone, in place of whoever had it. Only the domain that
+    /// knows who <paramref name="id"/> is calls this; it decides whether the group may.
+    /// </summary>
+    public static void Claim(DomainContext context, GroupState group, string id, GroupClaim claim)
+    {
+        Release(context, id);
+        StateOf(context).Direct(group, id, claim);
+    }
+
+    /// <summary>Ends whatever claim there is on the character or party with this ID.</summary>
+    public static void Release(DomainContext context, string id) => StateOf(context).Release(id);
+
+    /// <summary>Has <paramref name="group"/> hear of something at this moment, as a message sent now would reach it.</summary>
+    public static void Tell(DomainContext context, GroupState group, GroupNews news) =>
+        Deliver(StateOf(context), group, news.AtMs, context.CalendarMs, null, null, news);
+
+    /// <summary>
+    /// Wakes <paramref name="group"/> at once with <paramref name="news"/>, before anything else happens, and carries out
+    /// what it asks for. Returns false when it can't be woken now, because time has stopped or it was set aside; the
+    /// news then waits for it. A wake that fails is recorded like any other.
+    /// </summary>
+    public static bool Visit(DomainContext context, GroupState group, GroupNews news)
+    {
+        SimulationsState all = StateOf(context);
+        long now = context.CalendarMs;
+        Enter(all, now);
+        group.Inbox.Add(new GroupMail(now, all.Pass, now, null, null, news));
+        all.Changed();
+        if (group.SetAside || all.Failure is not null)
+        {
+            return false;
+        }
+
+        Wake(context, all, group, now);
+        return all.Failure is null;
+    }
+
     private static string NoGroup(string simulation, string id) => $"{simulation} has no group \"{id}\".";
 
-    private static void Deliver(SimulationsState all, GroupState group, long atMs, long nowMs, JsonElement? body, GroupReply? reply)
+    private static void Deliver(SimulationsState all, GroupState group, long atMs, long nowMs, JsonElement? body, GroupReply? reply, GroupNews? news = null)
     {
         int pass = atMs > nowMs || all.MomentMs != nowMs ? 0 : all.PassOpen ? all.Pass + 1 : all.Pass;
-        group.Inbox.Add(new GroupMail(atMs, pass, nowMs, body, reply));
+        group.Inbox.Add(new GroupMail(atMs, pass, nowMs, body, reply, news));
         all.Changed();
     }
 
@@ -158,14 +197,7 @@ public static class Groups
     {
         SimulationsState all = StateOf(context);
         long now = context.CalendarMs;
-        if (all.MomentMs != now)
-        {
-            all.MomentMs = now;
-            all.Pass = 0;
-            all.PassOpen = false;
-            all.PassesForgiven = 0;
-        }
-
+        Enter(all, now);
         CloseFinishedPass(all);
         if (FirstDue(all) is not GroupState group)
         {
@@ -180,6 +212,18 @@ public static class Groups
 
         all.PassOpen = true;
         Wake(context, all, group, now);
+    }
+
+    /// <summary>Counts passes from the start again when time has moved on.</summary>
+    private static void Enter(SimulationsState all, long now)
+    {
+        if (all.MomentMs != now)
+        {
+            all.MomentMs = now;
+            all.Pass = 0;
+            all.PassOpen = false;
+            all.PassesForgiven = 0;
+        }
     }
 
     private static void CloseFinishedPass(SimulationsState all)
@@ -202,7 +246,8 @@ public static class Groups
             now,
             group.OwedDueMs ?? now,
             mail.Where(entry => entry.Body is not null).Select(entry => new GroupMessage(entry.AtMs, entry.SentMs, entry.Body!.Value)).ToList(),
-            mail.Where(entry => entry.Reply is not null).Select(entry => entry.Reply!).ToList());
+            mail.Where(entry => entry.Reply is not null).Select(entry => entry.Reply!).ToList(),
+            mail.Where(entry => entry.News is not null).Select(entry => entry.News!).ToList());
         GroupResult result;
         try
         {
@@ -271,7 +316,12 @@ public static class Groups
                 causes.Add("reply");
             }
 
-            trace(new GroupTrace(group.Simulation, group.Id, now, wake.DueMs, pass, string.Join(" and ", causes), wake.Messages, wake.Replies, before, group.State, group.NextMs, wakes, rolls, wake.Answers));
+            if (wake.News.Count > 0)
+            {
+                causes.Add("news");
+            }
+
+            trace(new GroupTrace(group.Simulation, group.Id, now, wake.DueMs, pass, string.Join(" and ", causes), wake.Messages, wake.Replies, wake.News, before, group.State, group.NextMs, wakes, rolls, wake.Answers));
         }
     }
 

@@ -37,6 +37,13 @@ public static class CharacterFile
         new("success", new RustyTales.Kernel.Definitions.BooleanKind(), true, "Whether the check succeeded."),
     ];
 
+    /// <summary>The saved field for when a timer of <see cref="Conditions.ActiveCondition"/> began to wait.</summary>
+    private static Kernel.Definitions.Field HeldAt(string name, string timer) => new(
+        name,
+        new Kernel.Definitions.MapKind(new Kernel.Definitions.ReferenceKind("condition"), new Kernel.Definitions.IntegerKind()),
+        false,
+        $"When the timer for the {timer} of held conditions began to wait, on the clock it counts on, because a group directs the character and holds their timers.");
+
     public static IReadOnlyList<Kernel.Definitions.Field> DataFields { get; } =
     [
         new("name", new RustyTales.Kernel.Definitions.TextKind(), true, "Character name."),
@@ -129,6 +136,9 @@ public static class CharacterFile
         new("condition_expiry_game_ms", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.IntegerKind()), false, "Absolute unified game time, in whole milliseconds, when held systemic game-clock conditions end; every key must also be in conditions."),
         new("condition_next_emit_ms", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.IntegerKind()), false, "Absolute campaign clock time, in whole milliseconds, when held emitting conditions next emit; every key must also be in conditions."),
         new("condition_next_turn_ms", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.IntegerKind()), false, "Game time, in whole milliseconds, when the turn effects of held conditions with outside_combat continue next run; every key must also be in conditions."),
+        HeldAt("condition_expiry_held_at", "ending"),
+        HeldAt("condition_emit_held_at", "next emission"),
+        HeldAt("condition_turn_held_at", "next turn effects"),
         new("dead", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Whether they are dead: down whatever their tracks say, and past healing, until a revive operation."),
         new("spoils_paid", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Whether the xp and loot for beating them have been given since they last stood."),
         new("fall_raised", new RustyTales.Kernel.Definitions.EnumKind(["none", "down", "dead"]), false, "What character.down and character.died have been raised for since they last stood; omitted when that is \"dead\" for the dead and \"none\" for anyone else."),

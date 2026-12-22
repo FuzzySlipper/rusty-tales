@@ -144,6 +144,7 @@ public sealed partial class AreaActors
         }
 
         bool takesTurns = party.Together
+            && runner.Claims.DirectorOf(party) is null
             && (party.Position is not null || party.Location is not null)
             && runner.Parties.Stands(party)
             && !(State.Campaign.Json.TryGetProperty("roaming_auto_advance", out JsonElement auto) && auto.ValueKind == JsonValueKind.False);
@@ -188,6 +189,7 @@ public sealed partial class AreaActors
         if (State.Ended
             || runner.Parties.Find(id) is not CharacterParty { Together: true } party
             || !runner.Parties.Stands(party)
+            || runner.Claims.DirectorOf(party) is not null
             || RouteOf(party) is not JsonElement route
             || RoamingGroup(id) is not { SetAside: false })
         {

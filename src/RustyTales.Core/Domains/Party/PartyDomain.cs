@@ -756,18 +756,47 @@ public sealed class PartyDomain : ITalesDomain
     /// <summary>When the next party member's non-systemic timed condition runs out.</summary>
     private static ClockDeadline? NextExpiry(DomainContext context)
     {
-        CampaignContext campaign = CampaignContext.Of(context);
-        Func<Conditions.ActiveCondition, bool>? filter = OwnTimers(context);
-        long? earliest = null;
-        foreach (Character character in campaign.Campaign.Characters.AllCharacters.All)
+        return NextTimers(CampaignContext.Of(context)).SimulationMs is long due ? new ClockDeadline(ClockTimeBasis.Simulation, due) : null;
+    }
+
+    /// <summary>
+    /// When the next of everyone's own timers runs out: those on the simulation clock, and those in calendar days.
+    /// Everyone is looked at only after some condition or timer changed, so people who wait cost a clock step nothing.
+    /// </summary>
+    internal static (long? SimulationMs, long? CalendarMs) NextTimers(CampaignContext context)
+    {
+        CharacterCollection characters = context.Campaign.Characters.AllCharacters;
+        if (characters.NextTimers is { } known && known.Of == characters.TimerChanges)
         {
-            if (character.ActiveConditions.NextExpiryMs(filter) is long at)
+            return (known.SimulationMs, known.CalendarMs);
+        }
+
+        Func<Conditions.ActiveCondition, bool>? filter = OwnTimers(context);
+        CalendarConfig calendar = context.Runner.Calendar;
+        long? simulation = null;
+        long? days = null;
+        foreach (Character character in characters.All)
+        {
+            if (character.ActiveConditions.Count == 0)
             {
-                earliest = earliest is null ? at : Math.Min(earliest.Value, at);
+                continue;
+            }
+
+            context.Runner.Claims.HoldTimers(character.ActiveConditions, Claims.Holds(context.Campaign, character));
+            simulation = Earlier(simulation, character.ActiveConditions.NextExpiryMs(filter));
+            foreach (Conditions.ActiveCondition condition in character.ActiveConditions.Entries)
+            {
+                if (condition.Expiry.Kind == Conditions.ConditionExpiryKind.Days && condition.ExpiryHeldAt is null)
+                {
+                    days = Earlier(days, calendar.DaysToGameMs(condition.Expiry.DecimalValue));
+                }
             }
         }
 
-        return earliest is long due ? new ClockDeadline(ClockTimeBasis.Simulation, due) : null;
+        characters.NextTimers = (characters.TimerChanges, simulation, days);
+        return (simulation, days);
+
+        static long? Earlier(long? one, long? other) => one is null ? other : other is null ? one : Math.Min(one.Value, other.Value);
     }
 
     /// <summary>

@@ -197,6 +197,12 @@ public sealed partial class ScriptSet
             ("request", JsString.Create(reply.Request)),
             ("ok", reply.Ok ? JsBoolean.True : JsBoolean.False),
             ("reason", reply.Reason is string reason ? JsString.Create(reason) : JsValue.Null)))));
+        group.Set("news", FrozenList(engine, wake.News.Select(news => FrozenRecord(engine,
+            ("kind", JsString.Create(news.Kind)),
+            ("at", JsNumber.Create(news.AtMs)),
+            ("area", news.Area is string area ? JsString.Create(area) : JsValue.Null),
+            ("characters", Texts(engine, news.Characters)),
+            ("parties", Texts(engine, news.Parties))))));
         group.Set("roll", engine.GetValue("roll"));
         Method(engine, group, "draw", 3, args => JsNumber.Create(wake.Draw(
             Text(args, 0, "draw's purpose"),
@@ -234,6 +240,8 @@ public sealed partial class ScriptSet
         Freeze(engine, list);
         return list;
     }
+
+    private static JsValue Texts(Engine engine, IEnumerable<string> texts) => FrozenList(engine, texts.Select(text => (JsValue)JsString.Create(text)));
 
     private static JsValue FrozenRecord(Engine engine, params (string Name, JsValue Value)[] fields)
     {
@@ -363,6 +371,12 @@ public sealed partial class ScriptSet
                     ("settled", JsNumber.Create(group.SettledMs)),
                     ("next", group.NextMs is long next ? JsNumber.Create(next) : JsValue.Null),
                     ("running", group.SetAside ? JsBoolean.False : JsBoolean.True))
+                : JsValue.Null);
+        Function(engine, "group_people", 2, args =>
+            Group(args, "group_people") is GroupState group
+                ? FrozenRecord(engine,
+                    ("characters", Texts(engine, group.Directs.Where(claim => !claim.Value.Party).Select(claim => claim.Key))),
+                    ("parties", Texts(engine, group.Directs.Where(claim => claim.Value.Party).Select(claim => claim.Key))))
                 : JsValue.Null);
 
         GroupState? Group(JsValue[] args, string call)

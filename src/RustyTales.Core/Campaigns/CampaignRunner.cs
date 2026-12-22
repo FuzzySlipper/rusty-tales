@@ -176,6 +176,7 @@ public sealed partial class CampaignRunner
             state.Clock = new KernelClock(stepMs);
         }
 
+        Claims.Settle();
         Domains.Systemic.SystemicDomain.RebuildIndex(this);
         foreach (Simulation simulation in _rules.Domains.Simulations)
         {
@@ -999,6 +1000,7 @@ public sealed partial class CampaignRunner
         HotbarDomain.SeedStartingHotbar(this);
         Lighting.RecordExploredCells();
         List<PlayFact> facts = [new ArrivedFact(_state.Area.Name, _state.X, _state.Y, _state.Facing)];
+        Claims.PlayerArrives("", dice, facts);
         SyncTactics(dice, facts);
         string startEntry = _state.Campaign.Json.TryGetProperty("start", out JsonElement startEl)
             && startEl.TryGetProperty("entry", out JsonElement startEntryEl)

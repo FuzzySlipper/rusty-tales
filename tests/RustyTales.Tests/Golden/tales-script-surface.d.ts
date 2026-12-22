@@ -952,6 +952,16 @@ interface CharacterPosition {
     readonly facing: string | null;
 }
 
+/** The group of a simulation that says where someone goes (the claim operation). */
+interface GroupDirector {
+    /** The simulation, as <module>:<name>. */
+    readonly simulation: string;
+    /** The group's ID. */
+    readonly group: string;
+    /** "run", or "hold" while the timers of their conditions wait. */
+    readonly timers: string;
+}
+
 /** Something a character does for others. */
 interface CharacterService {
     /** Its ID in the character's services: "talk", or one of its offers. */
@@ -1150,6 +1160,8 @@ interface CharacterHandle {
     readonly party: string | null;
     /** Where it is, on its own or with the party or tactics body it is in. Null when it is on no map. */
     readonly position: CharacterPosition | null;
+    /** The group that directs it, itself or with the party it travels with, or null. */
+    readonly director: GroupDirector | null;
     /** What it does for others. */
     readonly services: CharacterServices;
     /** Health, other tracks and pools, and conditions. In a fight these are the fight's current values. */
@@ -1190,6 +1202,8 @@ interface PartyHandle {
     readonly together: boolean;
     /** Where it is while it travels together, or null when it is on no map or its members travel apart. */
     readonly position: CharacterPosition | null;
+    /** The group that directs it as one, or null. In a party whose members travel apart, each has their own. */
+    readonly director: GroupDirector | null;
     /** What happens to its dead: "carried" or "left". */
     readonly fallen: string;
     /** Qualified ID of its formation, or null. */
@@ -1593,9 +1607,12 @@ type Operation = { op: "vault_deposit_coin"; amount: number; currency?: Ids["cur
     | { op: "set_place_switch"; switch: string; visible?: boolean; solid?: boolean; material?: string; area?: Ids["area"]; }
     | { op: "set_place_light"; light: string; action?: string; area?: Ids["area"]; }
     | { op: "travel"; area: Ids["area"]; entry: string; days?: number; currency?: string; cost?: number; text?: string; interrupted_at?: { area: Ids["area"]; entry: string; }; arrive_when?: string; closed_event?: Ids["event"]; }
-    | { op: "start_group"; simulation: SimulationName; group: string; state: GroupState; next?: number; }
+    | { op: "start_group"; simulation: SimulationName; group: string; state: GroupState; next?: number; areas?: Array<Ids["area"]>; }
     | { op: "stop_group"; simulation: SimulationName; group: string; }
     | { op: "send"; simulation: SimulationName; group: string; at?: number; message: GroupMessageBody; }
+    | { op: "claim"; character?: string; party?: string; simulation?: SimulationName; group?: string; position?: { area?: Ids["area"]; at?: Array<number>; entry?: string; pos?: Array<number>; facing?: "north" | "east" | "south" | "west"; } | null; timers?: "run" | "hold"; split?: boolean; cargo?: Array<string>; }
+    | { op: "transfer_claim"; character?: string; party?: string; simulation?: SimulationName; group?: string; timers?: "run" | "hold"; split?: boolean; cargo?: Array<string>; }
+    | { op: "hand_over"; character?: string; party?: string; simulation?: SimulationName; group?: string; position?: { area?: Ids["area"]; at?: Array<number>; entry?: string; pos?: Array<number>; facing?: "north" | "east" | "south" | "west"; } | null; split?: boolean; cargo?: Array<string>; }
     | { op: "set_variable"; variable: Ids["variable"]; value: number | boolean | string; }
     | { op: "run_operations"; operations: Ids["operations"]; creature: string; }
     | { op: "run_event"; event: Ids["event"]; }
@@ -1666,7 +1683,7 @@ type HotbarSlice = { active_member: number; slot_count: number; has_bindings: bo
 type PlaceMeshSlice = { area: string; name: string; parts_count: number; triggers_count: number; active_lights_count: number; doors: { id: string; open: boolean; progress: number }[]; switches: { id: string; visible: boolean; solid: boolean; material: string | null }[]; lights: { id: string; on: boolean }[]; triggers: { id: string; kind: string; once: boolean }[] } | null;
 type ContinuousSlice = { area: string; x: number; y: number; z: number; yaw: number; pitch: number; grounded: boolean; flying: boolean; surface: string | null; movement_mode: string } | null;
 type WorldCameraSlice = { preset: string; projection: string; yaw: number; pitch: number; ortho_size: number | null; zoom: number; distance: number; clamp_bounds: boolean; input_mapping: string; follow: string; safe_area_bottom: number | null; active_room: { x: number; y: number; width: number; height: number } | null; pan: [number, number]; target: [number, number, number] | null; selected_cell: [number, number] | null };
-type SimulationsSlice = { readonly groups: readonly { readonly simulation: string; readonly group: string; readonly next: number | null; readonly settled: number; readonly waiting: number; readonly running: boolean }[]; readonly failure: { readonly simulation: string; readonly group: string; readonly at: number; readonly date: string; readonly cause: string } | null } | null;
+type SimulationsSlice = { readonly groups: readonly { readonly simulation: string; readonly group: string; readonly next: number | null; readonly settled: number; readonly waiting: number; readonly running: boolean; readonly directs: readonly string[] }[]; readonly failure: { readonly simulation: string; readonly group: string; readonly at: number; readonly date: string; readonly cause: string } | null } | null;
 type PackSlice = { shared: boolean; spaces: number; items: { place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; count: number; level: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }[]; by_member: Record<string, { place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; count: number; level: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }[]> };
 type BalancesSlice = { totals: Record<string, number>; by_member: Record<string, Record<string, number>> };
 
@@ -1943,6 +1960,14 @@ type GroupMessageBody = Simulations[SimulationName]["message"];
 interface GroupMessage<M> { readonly at: number; readonly sent: number; readonly message: M; }
 /** What became of a request an earlier wake made. */
 interface GroupReply { readonly request: string; readonly ok: boolean; readonly reason: string | null; }
+/**
+ * What a group hears because it is tied to an area (start_group's `areas`) or directs people (the claim operation).
+ * - player_arrived: the player enters `area` now. Whoever this wake's requests hand_over there is there; anyone the group still directs isn't. It names those it directs in the area.
+ * - player_left: the player has left `area`, or set out from it. It names those still there, alive, whom nobody directs.
+ * - died, down, removed: someone it directs died, is down, or is gone from the game. A death or removal has ended the claim, on a party once nobody in it lives; then it names the party too.
+ * - given, taken: it directs them now, or no longer, though it didn't ask.
+ */
+interface GroupNews { readonly kind: "player_arrived" | "player_left" | "died" | "down" | "removed" | "given" | "taken"; readonly at: number; readonly area: string | null; readonly characters: readonly string[]; readonly parties: readonly string[]; }
 /** What a request asks for: an operation, or an exported action of a visible module. */
 type GroupRequest = Operation | { readonly action: string; readonly args?: ScriptJsonValue };
 /** A group being woken. Times are calendar milliseconds, as read("campaign.game_ms") gives. */
@@ -1956,6 +1981,8 @@ interface Group<S, M> {
     readonly state: S;
     readonly messages: readonly GroupMessage<M>[];
     readonly replies: readonly GroupReply[];
+    /** What has become of the people it directs and whether the player came or went, in the order it happened. */
+    readonly news: readonly GroupNews[];
     /** Rolls the group's own dice, which no other group's wakes disturb. */
     roll(sides: number): number;
     /** A whole number from min to max that depends only on the seed, the group and `purpose`, however often and in whatever order it is asked for. */
@@ -1973,6 +2000,8 @@ declare function group_state<K extends SimulationName>(simulation: K, group: str
 declare function group_value<K extends SimulationName, F extends keyof Simulations[K]["state"] & string>(simulation: K, group: string, field: F): Simulations[K]["state"][F] | null;
 /** The time now, when the group last woke, when it is planned to next, and whether it is running (not set aside); null when there is no such group. */
 declare function group_status(simulation: SimulationName, group: string): { readonly now: number; readonly settled: number; readonly next: number | null; readonly running: boolean } | null;
+/** Whom a group directs, characters by themselves and parties as one; null when there is no such group. */
+declare function group_people(simulation: SimulationName, group: string): { readonly characters: readonly string[]; readonly parties: readonly string[] } | null;
 /** Sets a state field when the handler returns. */
 declare function set<K extends keyof State>(field: K, value: State[K]): void;
 /** Calls the timer handler `name` once `ms` milliseconds of game time have passed (on the kernel clock, in a real-time area). Optional `tag` replaces any pending timer with the same tag; optional JSON-compatible `payload` is passed as argument 1 to the handler. */

@@ -146,6 +146,11 @@ internal static class Placing
             return problem;
         }
 
+        if (campaign.Runner.Claims.MoveRefusal(character is not null ? [character] : party!.Members, to) is string directed)
+        {
+            return directed;
+        }
+
         if (character is not null)
         {
             campaign.Runner.Actors.PartFrom(character, to);

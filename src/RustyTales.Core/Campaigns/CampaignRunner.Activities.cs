@@ -444,6 +444,11 @@ public sealed partial class CampaignRunner
             return default;
         }
 
+        if (activity is Journey)
+        {
+            Claims.PlayerSetsOut(facts);
+        }
+
         OwedJump jump = new(
             _state.Clock.PresentMs,
             _state.Time.GameMs,

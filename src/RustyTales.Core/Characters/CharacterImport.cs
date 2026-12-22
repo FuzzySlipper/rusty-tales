@@ -780,6 +780,8 @@ public static class CharacterImport
     {
         foreach (ActiveCondition held in character.ActiveConditions.Entries.ToList())
         {
+            // Nobody directs them here, so what was held only goes by its times, which are dealt with below.
+            held.ExpiryHeldAt = held.EmitHeldAt = held.TurnHeldAt = null;
             if (held.NextTurnMs is not null)
             {
                 held.NextTurnMs = null;

@@ -106,6 +106,13 @@ public sealed partial class CampaignRunner
         }
 
         facts.Add(new ArrivedFact(area.Name, _state.X, _state.Y, _state.Facing));
+        Claims.PlayerArrives(previousArea.QualifiedId, dice, facts);
+        if (_state.Area != area)
+        {
+            // Whoever is here sent the party on, and it has arrived there.
+            return;
+        }
+
         SyncTactics(dice, facts);
         Lighting.RecordExploredCells();
         if (Grid.CellFlag(area, _state.X, _state.Y, "antimagic"))

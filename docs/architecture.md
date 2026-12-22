@@ -485,7 +485,7 @@ The contract families, in `src/RustyTales.Sdk/`:
 | State sections | `IStateSection` / `StateSection<T>` (ID, version, create, write, read), `DomainState`, `StateSections` | `SaveFile` writes `"sections": { id: { "version", "state" } }` in registration order and refuses a missing, unknown or other-version section; `StateSections.Write`/`Read` serialize one alone |
 | Commands and facts | `ICommand` / `Command<T>` (verb, syntax, parse with the context, refusal, run), `CommandGate` (a place that holds the player until `leave`), `Fact` registration, `PlayFact.Details` (the key and object the CLI's fact JSON adds) | `CampaignRunner.Execute` tries registered commands before its own; `tales play --json` |
 | Projections | `ProjectionSlice` (a key and a function of the context) | `SessionProjection` adds every slice under its key |
-| Simulations | `Simulation`, `GroupWake`, `GroupResult`, `Groups`, `SimulationsSection` | `SimulationsDomain` registers the save section, the clock work that wakes groups and the `start_group`, `stop_group` and `send` operations; `ScriptSet` turns a module's `simulation(name, { wake })` into a `Simulation` (see [The game clock](#the-game-clock)) |
+| Simulations | `Simulation`, `GroupWake`, `GroupResult`, `Groups`, `SimulationsSection` | `SimulationsDomain` registers the save section, the clock work that wakes groups and the `start_group`, `stop_group`, `send`, `claim`, `transfer_claim` and `hand_over` operations; `ScriptSet` turns a module's `simulation(name, { wake })` into a `Simulation` (see [The game clock](#the-game-clock)) |
 | Clock | `ClockPhase`, `ClockTick`, `ClockStep`, `ClockWork`, `ClockDeadline`, `ClockPassageObserver`, `ClockJumpHandler`, `ClockActivityCheck`, `ClockHoldCheck`, and `ICommand.CostsTime` | `DomainRegistry` orders steps and scheduled work by phase, then registration; `CampaignRunner` owns advancement and clock holds, including real-time, RTwP pause, Superhot gating and domain activity/hold probes (see [The game clock](#the-game-clock)) |
 | Script surface | `ScriptOperation`, `ScriptRoot`, `ScriptFunction`, `ScriptQuery`, `ScriptNamespaceQuery` (a read-only query in a namespace, `world.cell(...)`, with schema-typed arguments such as points and option records, and a usage example), `ScriptField` (how a script sees a hook or event point's fields) | `ScriptSet` (scripts call them), `ScriptDeclarations` (the generated `tales.d.ts`), `tales schema scripts` and `tales schema domains`; the expression checker doesn't read roots and functions yet |
 | Generator steps | `IGeneratorStep` / `GeneratorStep`, `GenLayer` | `GeneratorRunner`, module loading (a layer's `step` and its fields), `tales schema gen-steps` |
@@ -1309,6 +1309,20 @@ messages change it in a wake that is no turn. Where the party stands and what it
 are the party's own, in the `party` section. A domain simulation that takes messages is open to scripts
 (`DomainRegistry.OpenSimulations`): they can `send` to its groups and read them, but only
 the domain starts and stops them.
+
+A group can direct characters and parties. The claims are saved with it (`GroupState.Directs`), one for
+each unit: a character, or a party that travels together. `Claims` (`Domains/Party/Claims.cs`) decides who may be
+claimed and carries out `claim`, `transfer_claim` and `hand_over`. Everything else asks it: `Placing` and
+`Parties` before they move or join anyone, `Routine`, `Routes` and `Following` before a schedule, a route or whom they follow does, and `Fights` before
+someone fights. `Whereabouts` still gives everyone's one position. `ArriveFrom` calls `PlayerArrives`
+before tactics bodies, lighting and `area.entered`, and that wakes each group concerned at once (`Groups.Visit`). While the player
+is on a journey `SimulationsState.SetOutFrom` holds where from, and no area is being played. `NoteFalls`
+and `CharacterCollection.Removing` report a fall, death or removal before scripts hear of it.
+
+Conditions held by a claim keep when they stopped (`ActiveCondition.ExpiryHeldAt`, `EmitHeldAt` and `TurnHeldAt`), and
+move on by the time that has passed when they are let go. Whether a timer is held follows from who has it now. A change of
+claim or holder marks the due-time index dirty, and rebuilding it settles that before time moves. A claim costs a clock step nothing:
+with 200 people claimed or standing still, a step takes as long and allocates as much as with none.
 
 A wake that throws, or a moment that takes more than 100 passes, sets
 `SimulationsState.Failure`. `CampaignRunner.TimeStopped` then stops `AdvanceTimeline`

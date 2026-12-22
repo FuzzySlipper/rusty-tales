@@ -120,6 +120,7 @@ public sealed class PartyStatus(CampaignRunner runner)
 
         bool StillFallen()
         {
+            runner.Claims.PlayerArrives(State.Area.QualifiedId, dice, facts);
             foreach (Character character in dead)
             {
                 character.Durable.Dead = true;

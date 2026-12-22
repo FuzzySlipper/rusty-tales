@@ -13,6 +13,7 @@ using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
+using RustyTales.Sdk.Simulations;
 
 namespace RustyTales.Core.Domains;
 
@@ -78,6 +79,20 @@ internal sealed class ScriptCharacters : ICharacterDirectory
             new("y", ExprType.Number, "Cell Y coordinate."),
             new("facing", ExprType.Text, "Facing, or null when it has none.", Nullable: true),
         ]);
+
+    internal static readonly ScriptRecord Director = new(
+        "GroupDirector",
+        "The group of a simulation that says where someone goes (the claim operation).",
+        [
+            new("simulation", ExprType.Text, "The simulation, as <module>:<name>."),
+            new("group", ExprType.Text, "The group's ID."),
+            new("timers", ExprType.Text, "\"run\", or \"hold\" while the timers of their conditions wait."),
+        ]);
+
+    internal static ScriptArg DirectorRecord(GroupState group, GroupClaim claim) => ScriptArg.Record(
+        ("simulation", ScriptArg.Of(group.Simulation)),
+        ("group", ScriptArg.Of(group.Id)),
+        ("timers", ScriptArg.Of(claim.Hold ? "hold" : "run")));
 
     public static DefinitionType CreateCharacter { get; } = new(
         "create_character",
@@ -174,6 +189,8 @@ internal sealed class ScriptCharacters : ICharacterDirectory
         Field(new("party", ExprType.Text, "ID of the party it is in, or null.", Nullable: true), (campaign, character) =>
             TextOrNull(character.Party?.Id)),
         Field(ScriptField.RecordOf("position", Position, "Where it is, on its own or with the party or tactics body it is in. Null when it is on no map.", nullable: true), PositionOf),
+        Field(ScriptField.RecordOf("director", Director, "The group that directs it, itself or with the party it travels with, or null.", nullable: true), (campaign, character) =>
+            campaign.Runner.Claims.Of(character) is (GroupState group, GroupClaim claim) ? DirectorRecord(group, claim) : ScriptArg.Null),
     ];
 
     public bool Exists(DomainContext context, string id) => All(context).Find(id) is not null;

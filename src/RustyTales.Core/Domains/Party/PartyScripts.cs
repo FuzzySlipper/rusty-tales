@@ -9,6 +9,7 @@ using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
+using RustyTales.Sdk.Simulations;
 
 namespace RustyTales.Core.Domains;
 
@@ -76,6 +77,8 @@ internal static class PartyScripts
         Field(new("together", ExprType.Boolean, "Whether it travels as one, with one position for all its members."), (_, party) => ScriptArg.Of(party.Together)),
         Field(ScriptField.RecordOf("position", ScriptCharacters.Position, "Where it is while it travels together, or null when it is on no map or its members travel apart.", nullable: true), (campaign, party) =>
             ScriptCharacters.PositionRecord(campaign.Runner.Parties.At(party))),
+        Field(ScriptField.RecordOf("director", ScriptCharacters.Director, "The group that directs it as one, or null. In a party whose members travel apart, each has their own.", nullable: true), (campaign, party) =>
+            campaign.Runner.Claims.DirectorOf(party) is GroupState group ? ScriptCharacters.DirectorRecord(group, group.Directs[party.Id]) : ScriptArg.Null),
         Field(new("fallen", ExprType.Text, "What happens to its dead: \"carried\" or \"left\"."), (_, party) => ScriptArg.Of(PartyFields.Fallen(party))),
         Field(new("formation", ExprType.Text, "Qualified ID of its formation, or null.", Nullable: true), (_, party) => TextOrNull(party.Formation?.QualifiedId)),
         Field(new("location", ExprType.Text, "Where it is in the module's own idea of the world, or null.", Nullable: true), (_, party) => TextOrNull(party.Location)),
@@ -134,6 +137,16 @@ internal static class PartyScripts
             throw new ScriptRefusedException($"create_party: '{leader}' isn't one of its members.");
         }
 
+        Claims claims = campaign.Runner.Claims;
+        Refuse("create_party", json.OptionalBoolean("together") is false ? null : claims.GatherRefusal("the party", members));
+        Refuse("create_party", placed ? claims.MoveRefusal(members, position) : null);
+        if (definition is not null
+            && (definition.Json.TryGetProperty("members", out _) || definition.Json.TryGetProperty("position", out _))
+            && members.FirstOrDefault(member => claims.DirectorOf(member) is not null) is Character directed)
+        {
+            Refuse("create_party", $"{directed.Name} is directed by a group, and {definition.QualifiedId} has members or a position of its own, which that group doesn't direct.");
+        }
+
         CharacterSource source = SourceOf(module, definition, json.GetProperty("key").GetString()!);
         if (PartyFields.Make(campaign.Rules, campaign.Campaign, source, definition, json.OptionalText("name") ?? definition?.Name ?? "Party", out string problem) is not CharacterParty party)
         {
@@ -144,7 +157,7 @@ internal static class PartyScripts
         Parties parties = campaign.Runner.Parties;
         if (json.OptionalBoolean("together") is false)
         {
-            parties.SetTogether(party, false);
+            Refuse("create_party", parties.SetTogether(party, false));
         }
 
         foreach (Character member in members)
@@ -172,6 +185,7 @@ internal static class PartyScripts
     private static void Change(CampaignContext campaign, string operation, CharacterParty party, JsonElement json)
     {
         Parties parties = campaign.Runner.Parties;
+        Refuse(operation, json.OptionalBoolean("together") is true && !party.Together ? campaign.Runner.Claims.GatherRefusal(party.Name, party.Members) : null);
         if (json.TryGetProperty("order", out JsonElement order))
         {
             List<string> ids = [.. order.EnumerateArray().Select(id => id.GetString()!)];
@@ -195,7 +209,7 @@ internal static class PartyScripts
                 throw new ScriptRefusedException($"{operation}: the player's party travels together.");
             }
 
-            parties.SetTogether(party, together);
+            Refuse(operation, parties.SetTogether(party, together));
         }
 
         party.Name = json.OptionalText("name") ?? party.Name;
