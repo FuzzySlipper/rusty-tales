@@ -211,11 +211,15 @@ internal sealed class CharacterHandles
             }
         }
 
-        // The data index names who has it, so nobody else is looked at.
-        IEnumerable<string> ids = data is null
-            ? _directory.Ids(_context)
-            : ModuleState.WithCharacterData(data).Where(id => _directory.Exists(_context, id));
-        return ids.Where(id => (area is null || _directory.AreaOf(_context, id) == area) && with.All(view => view.Has(_context, id)));
+        // An area and the data index each name who they have, so nobody else is looked at.
+        IEnumerable<string>? here = area is null ? null : _directory.IdsIn(_context, area);
+        if (data is not null)
+        {
+            HashSet<string>? local = here?.ToHashSet(StringComparer.Ordinal);
+            here = ModuleState.WithCharacterData(data).Where(id => local?.Contains(id) ?? _directory.Exists(_context, id));
+        }
+
+        return (here ?? _directory.Ids(_context)).Where(id => with.All(view => view.Has(_context, id)));
     }
 
     private CharacterView ViewNamed(JsValue name, string call)

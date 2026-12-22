@@ -1968,6 +1968,7 @@ internal sealed partial class TacticalWorld
             }
 
             RenewMembers();
+            _state.RefillSpawned(areaId, respawn.Spawned.Keys);
             respawn.Spawned.Clear();
             needRoll = true;
         }
@@ -2010,7 +2011,7 @@ internal sealed partial class TacticalWorld
             }
 
             BodyPlacement? placement = Setup.ResolvePlacement(bodyId, _state);
-            if (placement is null)
+            if (placement is null || Abandoned(placement))
             {
                 continue;
             }

@@ -588,7 +588,7 @@ internal sealed partial class TacticalWorld
         bool continuous = IsContinuous;
         foreach (BodyPlacement placement in Setup.Placements)
         {
-            if (_bodies.ContainsKey(placement.Id) || Defeated(placement.Id))
+            if (_bodies.ContainsKey(placement.Id) || Defeated(placement.Id) || Abandoned(placement))
             {
                 continue;
             }
@@ -636,7 +636,7 @@ internal sealed partial class TacticalWorld
         {
             foreach ((string dynId, DynamicBodyRecord rec) in dynBodies)
             {
-                if (_bodies.ContainsKey(dynId) || Defeated(dynId) || Setup.ResolvePlacement(dynId, _state) is null)
+                if (_bodies.ContainsKey(dynId) || Defeated(dynId) || Setup.ResolvePlacement(dynId, _state) is not BodyPlacement placement || Abandoned(placement))
                 {
                     continue;
                 }

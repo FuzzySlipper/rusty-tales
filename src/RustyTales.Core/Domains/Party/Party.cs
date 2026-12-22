@@ -18,12 +18,12 @@ public sealed class PartyMembers(CampaignRunner runner)
     {
         Definition definition = Rules.Reference(evt, "$.character");
         Character? present = State.Party.FirstOrDefault(character => character.Template == definition);
-        StrandedCharacter? stranded = State.Stranded.FirstOrDefault(entry => entry.Character.Template == definition);
+        Character? stranded = State.Stranded.FirstOrDefault(character => character.Template == definition);
         bool joining = evt.Json.GetProperty("kind").GetString() == "join";
         (int Min, int Max) size = PartyDomain.SizeOf(State.Campaign);
         string? refused = joining
             ? present is not null ? $"{present.Name} is already in the party."
-                : stranded is not null ? $"{stranded.Character.Name} is stranded in {stranded.Area.Name} and must be rescued before rejoining."
+                : stranded is not null ? $"{stranded.Name} is stranded in {stranded.Position?.Area.Name ?? "parts unknown"} and must be rescued before rejoining."
                 : State.Party.Count >= size.Max ? "The party is at its campaign maximum; dismiss a member before recruiting." : null
             : present is null ? $"{Rules.Prototypes[definition].Name} is not in the party."
                 : State.Party.Count <= size.Min ? "Dismissal would take the party below its campaign minimum." : null;
@@ -47,6 +47,11 @@ public sealed class PartyMembers(CampaignRunner runner)
             {
                 character = absent;
                 State.Dismissed.Remove(character);
+            }
+            else if (State.Characters.AllCharacters.Find(new CharacterSource(definition.QualifiedId).Id) is Character resident)
+            {
+                character = resident;
+                Whereabouts.Set(State, character, null);
             }
             else
             {

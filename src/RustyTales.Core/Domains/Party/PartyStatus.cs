@@ -143,13 +143,14 @@ public sealed class PartyStatus(CampaignRunner runner)
         Definition strandedArea = State.Area;
         (int sx, int sy) = (State.X, State.Y);
         List<string> fallen = [];
-        foreach (Character character in State.Party)
+        List<Character> left = [.. State.Party];
+        State.Party.Clear();
+        foreach (Character character in left)
         {
-            State.Stranded.Add(new StrandedCharacter(character, strandedArea, sx, sy));
+            State.Stranded.Add(character);
+            Whereabouts.Set(State, character, new CharacterPosition(strandedArea, sx, sy));
             fallen.Add(character.Name);
         }
-
-        State.Party.Clear();
         Systemic.SystemicDomain.MarkClockIndexDirty(State);
         facts.Add(new StrandedFact(strandedArea.Name, sx, sy, fallen));
         RaiseDefeated(strandedArea, "stranded", dice, facts);

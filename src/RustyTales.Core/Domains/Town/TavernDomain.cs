@@ -123,11 +123,11 @@ public sealed class TavernDomain : ITalesDomain
             }
 
             CampaignContext campaign = CampaignContext.Of(context);
-            IReadOnlyList<StrandedCharacter> strandedHere = campaign.Runner.Tavern.StrandedHere();
+            IReadOnlyList<Character> strandedHere = campaign.Runner.Tavern.StrandedHere();
             if (strandedHere.Count > 0)
             {
                 CampaignState state = campaign.Campaign;
-                campaign.FactSink.Add(new StrandedFact(state.Area.Name, state.X, state.Y, strandedHere.Select(entry => entry.Character.Name).ToList()));
+                campaign.FactSink.Add(new StrandedFact(state.Area.Name, state.X, state.Y, strandedHere.Select(character => character.Name).ToList()));
             }
 
             return MovementOutcome.Continue;
@@ -152,10 +152,10 @@ public sealed class TavernDomain : ITalesDomain
 
     private static JsonNode ProjectStrandedHere(CampaignContext campaign)
     {
-        return new JsonArray(campaign.Runner.Tavern.StrandedHere().Select((entry, idx) => (JsonNode)new JsonObject
+        return new JsonArray(campaign.Runner.Tavern.StrandedHere().Select((character, idx) => (JsonNode)new JsonObject
         {
             ["number"] = idx + 1,
-            ["name"] = entry.Character.Name,
+            ["name"] = character.Name,
         }).ToArray());
     }
 

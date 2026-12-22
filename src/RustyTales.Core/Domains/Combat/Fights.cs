@@ -892,13 +892,14 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 int sx = State.X;
                 int sy = State.Y;
                 List<string> fallen = [];
-                foreach (Character character in State.Party)
+                List<Character> left = [.. State.Party];
+                State.Party.Clear();
+                foreach (Character character in left)
                 {
-                    State.Stranded.Add(new StrandedCharacter(character, strandedArea, sx, sy));
+                    State.Stranded.Add(character);
+                    Whereabouts.Set(State, character, new CharacterPosition(strandedArea, sx, sy));
                     fallen.Add(character.Name);
                 }
-
-                State.Party.Clear();
                 facts.Add(new StrandedFact(strandedArea.Name, sx, sy, fallen));
                 runner.PartyStatus.RaiseDefeated(strandedArea, "stranded", dice, facts);
                 if (wipe.TryGetProperty("text", out JsonElement wipeText) && wipeText.GetString() is string narration && !string.IsNullOrWhiteSpace(narration))

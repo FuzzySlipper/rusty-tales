@@ -292,7 +292,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Characters/Attitudes.cs` | A character's own attitudes to other characters, the party and factions, which of them applies to someone, and setting one |
 | `src/RustyTales.Core/Characters/CharacterMaker.cs` | Making a character from its definition and working out what the definition leaves to expressions and dice. Every character of a campaign gets its ID first and is rolled on dice scoped by campaign seed and that ID, so its roll doesn't depend on what else was made or rolled; `tales sim` rolls its own with the fight's dice |
 | `src/RustyTales.Core/Characters/CharacterIds.cs` | Campaign-local character ID allocation: one saved counter for numbered characters, and what each named ID was given to (`CharacterSource`: a definition, a place inside one, or a script's key), including removed residents, so a clash can name both |
-| `src/RustyTales.Core/Characters/CharacterCollection.cs` and `CharacterSelector.cs` | The campaign's ID-keyed character collection and ordered membership lists, stranded locations referring to those characters, and shared ID/number/unambiguous-name resolution for player commands |
+| `src/RustyTales.Core/Characters/CharacterCollection.cs` and `CharacterSelector.cs` | The campaign's ID-keyed character collection and ordered membership lists, who stands in each area by themselves, and shared ID/number/unambiguous-name resolution for player commands |
 | `src/RustyTales.Core/Characters/CharacterRules.cs` and `LifepathRules.cs` | Creating characters (attributes, race, class checks, level-1 hit points, declared currency balances, staged profession/personal skill choices, starting equipment and data-driven term careers), giving them a portrait asset, applying milestones and skill improvements, and gaining levels in one class or several, from character-creation, lifepath, advancement, race and class data; lifepath throws use the caller's Engine-backed dice and apply table choices to the existing attributes, stat bonuses, balances and equipment |
 | `src/RustyTales.Core/Characters/CharacterFile.cs` | The character JSON file, including staged skill-choice progress, lifepath age, choices, rolls and results, saved condition timers (through `DurableCombatantState`) and refusing one made under a different module set |
 | `src/RustyTales.Core/Characters/CharacterImport.cs`, `CharacterRoster.cs` and `CharacterStableStore.cs` | Best-effort fail-open ruleset-bound character importer (honouring campaign `import` level policy and logging every item, spell, stat, feature and portrait adjustment), portable JSON codec for the player's persistent character stable, and `IStateStore`-backed stable persistence |
@@ -689,7 +689,10 @@ actor-name matching.
 Scripts read characters through `CharacterHandles` (Sdk): lazy getters over the
 party domain's `ScriptCharacters`, which implements `ICharacterDirectory`,
 registers the `vitals`, `stats`, `progression`, `belongings` and `spells` views,
-the `create_character` operation and the `character` behavior owner. Tactics
+the `create_character` operation and the `character` behavior owner. `Whereabouts`
+is the one answer to where a character is, whether in the party, in a body or
+alone, and the one way to move it; `Placing` reads positions from data, registers
+`set_position` and makes the residents. Tactics
 registers `combat`. Attached module data and character behaviors are in the
 `scripts` section (`ModuleScriptState.CharacterValues`, `ScriptState.Attached`),
 and `ScriptState.RemoveCharacter` clears them when a character is removed.
@@ -790,8 +793,8 @@ The party and its characters are `PartyDomain` in `Domains/Party/`.
 `view <member>` commands; `Advancement` runs the `experience`, `milestone` and
 `improve` event kinds, a fight's experience award, and the `level`,
 `milestone`, `improve` and `former` member commands. The domain saves the
-`party` section (version 5: the party ID, one `characters` collection, ID lists for `members`,
-`dismissed` and `roster`, stranded locations and selected character by ID,
+`party` section (version 8: the party ID, one `characters` collection, ID lists for `members`,
+`dismissed`, `roster` and `stranded`, positions and selected character by ID,
 the next character number and what each named ID was given to), whose characters `CharacterFile` reads
 and writes; `SaveFile` checks the party's size and the waiting fight against
 it once the sections load. The formation keeps its own state in its own

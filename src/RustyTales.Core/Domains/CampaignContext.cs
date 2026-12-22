@@ -96,17 +96,32 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
 
     internal string? RunOperations(Definition owner, string creature)
     {
-        if (World() is TacticalWorld world)
+        Character? member = Campaign.Characters.AllCharacters.Find(creature);
+        if (member is null || Campaign.Party.Contains(member))
         {
-            return world.Operate(creature, owner);
+            if (World() is TacticalWorld here)
+            {
+                return here.Operate(creature, owner);
+            }
+        }
+        else if (State.Find(TacticsDomain.Section) is TacticsState tactics
+            && (tactics.WhereIs(creature)?.Area ?? tactics.FallenWith(creature)?.Area) is string area
+            && TacticalWorld.OpenForArea(this, area, tactics.Now(Campaign.Clock)) is TacticalWorld there)
+        {
+            return there.Operate(creature, owner);
         }
 
-        if (Member(creature) is not Character member)
+        if (member is null)
         {
-            return ScriptMembers.Unknown(Campaign.Party, creature, "party member");
+            return $"no character has the ID '{creature}'.";
         }
 
         bool down = runner.TacticalOperations(owner, "$.operations", member, null, Dice, FactList);
+        if (!Campaign.Party.Contains(member))
+        {
+            return null;
+        }
+
         bool vitalDown = down
             && State.Find(Tactics.TacticsFormations.Section) is not null
             && Tactics.PartyFormation.PositionOf(runner, member)?.Vital == true;
@@ -143,9 +158,7 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
         Creature? self = null;
         if (creature is not null)
         {
-            self = World() is TacticalWorld world
-                ? world.SelfOf(creature)
-                : Member(creature)?.ToCreature();
+            self = World()?.SelfOf(creature) ?? Campaign.Characters.AllCharacters.Find(creature)?.ToCreature();
             if (self is null)
             {
                 throw new ExpressionException($"there is no creature called '{creature}' here for self", 0);
@@ -168,8 +181,6 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
 
     /// <summary>The tactical world of the area the party is in, at this moment of the step, or null outside one or when the tactics domain isn't registered.</summary>
     private TacticalWorld? World() => State.Find(TacticsDomain.Section) is TacticsState tactics ? TacticalWorld.Open(this, tactics.Now(Campaign.Clock)) : null;
-
-    private Character? Member(string id) => ScriptMembers.Find(Campaign.Party, id);
 
     /// <summary>Sends a wiped party to the nearest tavern, as every command that can empty the party does.</summary>
     public void EnsureEmptyPartyWipeFallback() => runner.PartyStatus.EnsureEmptyPartyWipeFallback(runner.State.Area, Dice, FactList);

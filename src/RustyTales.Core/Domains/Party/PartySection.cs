@@ -5,6 +5,7 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
@@ -12,11 +13,11 @@ namespace RustyTales.Core.Domains;
 /// <summary>Writes each character once and stores party memberships by character ID.</summary>
 public sealed class PartySection : StateSection<CampaignParty>
 {
-    private static readonly string[] Fields = ["party_id", "characters", "members", "dismissed", "roster", "stranded", "selected", "next_character_number", "used_character_ids"];
+    private static readonly string[] Fields = ["party_id", "characters", "members", "dismissed", "roster", "stranded", "positions", "selected", "next_character_number", "used_character_ids"];
 
     public override string Id => "party";
 
-    public override int Version => 7;
+    public override int Version => 8;
 
     public override CampaignParty Create() => new();
 
@@ -54,22 +55,49 @@ public sealed class PartySection : StateSection<CampaignParty>
         WriteIds(writer, "members", state.Members);
         WriteIds(writer, "dismissed", state.Dismissed);
         WriteIds(writer, "roster", state.Roster);
-        writer.WriteStartArray("stranded");
-        foreach (StrandedCharacter entry in state.Stranded)
-        {
-            writer.WriteStartObject();
-            writer.WriteString("character", entry.Character.Id);
-            writer.WriteString("area", entry.Area.QualifiedId);
-            writer.WriteNumber("x", entry.X);
-            writer.WriteNumber("y", entry.Y);
-            writer.WriteEndObject();
-        }
-
-        writer.WriteEndArray();
+        WriteIds(writer, "stranded", state.Stranded);
+        WritePositions(writer, state);
         if (state.SelectedId is string selected)
         {
             writer.WriteString("selected", selected);
         }
+    }
+
+    /// <summary>Where everyone who stands somewhere by themselves is: <c>{ "&lt;character&gt;": { "area", "at": [x, y], "pos"?: [x, y, z], "facing"? } }</c>.</summary>
+    private static void WritePositions(Utf8JsonWriter writer, CampaignParty state)
+    {
+        writer.WriteStartObject("positions");
+        foreach (Character character in state.AllCharacters.All)
+        {
+            if (character.Position is not CharacterPosition position)
+            {
+                continue;
+            }
+
+            writer.WriteStartObject(character.Id);
+            writer.WriteString("area", position.Area.QualifiedId);
+            writer.WriteStartArray("at");
+            writer.WriteNumberValue(position.X);
+            writer.WriteNumberValue(position.Y);
+            writer.WriteEndArray();
+            if (position.Point is SpatialVec3 point)
+            {
+                writer.WriteStartArray("pos");
+                writer.WriteNumberValue(point.X);
+                writer.WriteNumberValue(point.Y);
+                writer.WriteNumberValue(point.Z);
+                writer.WriteEndArray();
+            }
+
+            if (position.Facing is Facing facing)
+            {
+                writer.WriteString("facing", Facings.Name(facing));
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
     }
 
     private static void WriteIds(Utf8JsonWriter writer, string field, CharacterList characters)
@@ -138,7 +166,8 @@ public sealed class PartySection : StateSection<CampaignParty>
         ReadMembers(json, "members", party.Members, party, memberships, context);
         ReadMembers(json, "dismissed", party.Dismissed, party, memberships, context);
         ReadMembers(json, "roster", party.Roster, party, memberships, context);
-        ReadStranded(json, party, rules, memberships, context);
+        ReadMembers(json, "stranded", party.Stranded, party, memberships, context);
+        ReadPositions(json, party, rules, context);
 
         if (json.TryGetProperty("selected", out JsonElement selected))
         {
@@ -256,61 +285,47 @@ public sealed class PartySection : StateSection<CampaignParty>
         }
     }
 
-    private static void ReadStranded(JsonElement json, CampaignParty party, RuleSet rules, HashSet<string> memberships, StateReadContext context)
+    private static void ReadPositions(JsonElement json, CampaignParty party, RuleSet rules, StateReadContext context)
     {
-        if (!json.TryGetProperty("stranded", out JsonElement list) || list.ValueKind != JsonValueKind.Array)
+        if (!json.TryGetProperty("positions", out JsonElement positions) || positions.ValueKind != JsonValueKind.Object)
         {
-            context.Error("$.stranded", "Expected an array of stranded character locations.");
+            context.Error("$.positions", "Expected an object of where characters stand, by character ID.");
             return;
         }
 
-        int index = 0;
-        foreach (JsonElement item in list.EnumerateArray())
+        foreach (JsonProperty entry in positions.EnumerateObject())
         {
-            string at = $"$.stranded[{index++}]";
-            if (item.ValueKind != JsonValueKind.Object)
+            string at = $"$.positions.{entry.Name}";
+            if (party.AllCharacters.Find(entry.Name) is not Character character)
             {
-                context.Error(at, "Expected an object with character, area, x and y.");
+                context.Error(at, $"'{entry.Name}' is not a character in the save.");
                 continue;
             }
 
-            Character? character = item.TryGetProperty("character", out JsonElement reference)
-                ? ReadReference(reference, $"{at}.character", party, memberships, context)
-                : null;
-            if (character is null && !item.TryGetProperty("character", out _))
+            if (party.Members.Contains(character))
             {
-                context.Error($"{at}.character", "Expected a character ID.");
+                context.Error(at, $"{character.Name} is in the party, which says where they are.");
+                continue;
             }
 
-            Definition? area = null;
-            if (!item.TryGetProperty("area", out JsonElement areaId) || areaId.ValueKind != JsonValueKind.String)
+            if (Placing.Shape(entry.Value, at) is string misshapen)
             {
-                context.Error($"{at}.area", "Expected an area ID.");
+                context.Error(at, misshapen);
+                continue;
             }
-            else if (rules.Find(DefinitionTypes.Area, areaId.GetString()!, out string? problem) is Definition found)
+
+            string areaId = entry.Value.GetProperty("area").GetString()!;
+            if (rules.Find(DefinitionTypes.Area, areaId, out string? unknown) is not Definition area)
             {
-                area = found;
+                context.Dropped($"{at}.area", $"{unknown} {character.Name} is on no map now.");
+            }
+            else if (Placing.Read(rules, entry.Value, area, out string? problem) is CharacterPosition position)
+            {
+                party.AllCharacters.Place(character, position);
             }
             else
             {
-                context.Dropped($"{at}.area", $"{problem} The character is no longer stranded there.");
-            }
-
-            int x = item.TryGetProperty("x", out JsonElement xEl) && xEl.ValueKind == JsonValueKind.Number && xEl.TryGetInt32(out int xv) && xv >= 0 ? xv : -1;
-            int y = item.TryGetProperty("y", out JsonElement yEl) && yEl.ValueKind == JsonValueKind.Number && yEl.TryGetInt32(out int yv) && yv >= 0 ? yv : -1;
-            if (x < 0)
-            {
-                context.Error($"{at}.x", "x must be a nonnegative whole number.");
-            }
-
-            if (y < 0)
-            {
-                context.Error($"{at}.y", "y must be a nonnegative whole number.");
-            }
-
-            if (character is not null && area is not null && x >= 0 && y >= 0)
-            {
-                party.Stranded.Add(new StrandedCharacter(character, area, x, y));
+                context.Dropped(at, $"{problem} {character.Name} is on no map now.");
             }
         }
     }

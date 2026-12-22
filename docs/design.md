@@ -348,6 +348,22 @@ and from then on is its own. Dice in a definition are rolled when the character
 is made. `extends` and `patch` reach into a block field by field, so changing
 `combat.xp` keeps the inherited actions.
 
+**Where a character is.** Everyone in a campaign is in one place or none. A
+member of the player's party is where the party is, a member of a tactics body
+is where that body stands or lies, and anyone else has a position of their own:
+an area, a cell (an exact point in a continuous area) and a facing. One lookup
+answers for all of them, so targeting, fire and other stimuli, a script's
+`character(id).position` and `characters({ area })` agree. Someone on no map
+can't be reached by what happens on one.
+
+A definition with a `position` block (`area`, and `at`, `entry` or `pos`) is
+someone who lives there: the campaign starts with that one character, whose ID
+is `<module>.<id>`, and an older save meets those its modules have added since.
+`set_position`, an event kind and a script operation, places anyone outside the
+player's party or takes them off the map with null, and changes nothing else
+about them. Whoever leaves a tactics body has left it for good: nobody is made
+to fill that place, and an authored body everyone has left isn't placed again.
+
 A character is **down** while its combat's `defeated` rule holds, and gets up
 when healing ends that. It is **dead** once the combat's `dead` rule has held or
 a `kill` operation ran, whatever its tracks say after: healing and rest do
@@ -1370,7 +1386,7 @@ definition whose `kind` picks its fields (`tales schema events`).
   sessions skip party creation and `tales play` needs no `--party` files), an optional
   `starting_roster` of reserve characters waiting at the town tavern, and an optional `wipe` policy
   (`area`, `entry`, optional `event` and `text`) for non-fatal party wipes: defeated characters
-  remain persisted as `stranded` entries at their dungeon cell while control returns to the town
+  stay `stranded` at the dungeon cell where they fell while control returns to the town
   hub so a rescue party assembled at a `tavern` event (`add`, `remove`, `swap`, `pool`, `divvy`)
   can locate them (via `spell.field.locate_stranded`) and bring them back (`recover [n]`).
 - **Structural mutations & branching services.** Permanent character mutations use `alter_stat`
@@ -1608,8 +1624,9 @@ stores nothing for it. `tales schema character-capabilities` lists what is
 registered.
 
 The `party` section writes each campaign character once in `characters`.
-Its party, reserve and dismissed lists contain character IDs; stranded entries
-pair an ID with a location, and the selected member is also an ID. The saved
+Its party, reserve, dismissed and stranded lists contain character IDs, and the
+selected member is also an ID. `positions` says where each character who is
+somewhere by itself stands. The saved
 counter and the record of what each named ID was given to keep a removed
 character's ID from being given to someone else. Character-scoped maps and bitsets address this
 collection by ID, including characters outside the active party.

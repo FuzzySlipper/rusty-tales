@@ -393,8 +393,8 @@ internal static class RpgScriptReads
         Creature? self = null;
         if (memberId is not null)
         {
-            Character member = ScriptMembers.Find(campaign.Campaign.Party, memberId)
-                ?? throw new Kernel.Scripts.ScriptValueException($"expr(\"{text}\", \"{memberId}\"): {ScriptMembers.Unknown(campaign.Campaign.Party, memberId, "active party member")}");
+            Character member = campaign.Campaign.Characters.AllCharacters.Find(memberId)
+                ?? throw new Kernel.Scripts.ScriptValueException($"expr(\"{text}\", \"{memberId}\"): no character has the ID '{memberId}'.");
             self = member.ToCreature();
         }
         else if (campaign.Campaign.Party.Count > 0)

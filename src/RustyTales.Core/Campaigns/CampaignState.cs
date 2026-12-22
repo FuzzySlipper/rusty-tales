@@ -11,9 +11,6 @@ namespace RustyTales.Core.Campaigns;
 /// <summary>A module-authored presentation alternative for a current text event.</summary>
 public sealed record ViewPresentation(string Mode, string Text, Definition? Picture);
 
-/// <summary>A character left stranded or fallen at a dungeon cell after a non-fatal party wipe, awaiting recovery by a rescue party.</summary>
-public sealed record StrandedCharacter(Character Character, Definition Area, int X, int Y);
-
 /// <summary>An item stack resting on a dungeon floor cell or continuous 3D world point (persisted across saves).</summary>
 public sealed class FloorItem
 {
@@ -106,8 +103,8 @@ public sealed class CampaignState
     /// <summary>Reserve adventurers waiting at the campaign's town tavern, available to add or swap into the active party.</summary>
     public CharacterList Roster => Characters.Roster;
 
-    /// <summary>Characters left stranded/fallen at dungeon coordinates after a non-fatal party wipe.</summary>
-    public StrandedCharacters Stranded => Characters.Stranded;
+    /// <summary>The characters a non-fatal party wipe left where they fell, awaiting recovery; each one's own position says where.</summary>
+    public CharacterList Stranded => Characters.Stranded;
 
     /// <summary>The party's shared pack; empty when the campaign gives each member their own (<see cref="Character.Pack"/>).</summary>
     public Pack Inventory => RustyTales.Core.Domains.PackDomain.Find(Domains)?.Pack ?? _noSharedPack;

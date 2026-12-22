@@ -123,6 +123,12 @@ public sealed class Character
     /// <summary>The faction it belongs to wherever it is, or null: then it has the faction of the body it is in.</summary>
     public string? Faction { get; set; }
 
+    /// <summary>
+    /// Where it stands by itself, or null when it is on no map or travels with others. The campaign keeps it, not the
+    /// character's own file, and copies start without one. Set by <see cref="CharacterCollection.Place"/>.
+    /// </summary>
+    public CharacterPosition? Position { get; internal set; }
+
     /// <summary>The attitudes it has of its own, by whom they are toward (see <see cref="Characters.Attitudes"/>).</summary>
     public SortedList<string, PersonalAttitude> Attitudes { get; } = new(StringComparer.Ordinal);
 

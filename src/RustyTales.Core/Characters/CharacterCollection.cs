@@ -9,12 +9,39 @@ public sealed class CharacterCollection
     private readonly SortedDictionary<string, Character> _characters = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Character> _byId = new(StringComparer.Ordinal);
 
+    /// <summary>Who stands in each area by themselves, by qualified area ID: worked out from their positions, never saved.</summary>
+    private readonly Dictionary<string, SortedSet<string>> _byArea = new(StringComparer.Ordinal);
+
     public CharacterIds Ids { get; } = new();
 
     /// <summary>Characters in deterministic ID order, including those outside the party.</summary>
     public IEnumerable<Character> All => _characters.Values;
 
     public Character? Find(string id) => _byId.GetValueOrDefault(id);
+
+    /// <summary>The characters who stand in <paramref name="area"/> by themselves, in ID order.</summary>
+    internal IReadOnlyList<Character> PlacedIn(string area) => _byArea.TryGetValue(area, out SortedSet<string>? ids) ? [.. ids.Select(id => _byId[id])] : [];
+
+    /// <summary>Stands a stored character somewhere by itself, or nowhere for null.</summary>
+    public void Place(Character character, CharacterPosition? position)
+    {
+        if (character.Position is CharacterPosition left && _byArea.TryGetValue(left.Area.QualifiedId, out SortedSet<string>? before))
+        {
+            before.Remove(character.Id);
+        }
+
+        character.Position = position;
+        if (position is not null)
+        {
+            if (!_byArea.TryGetValue(position.Area.QualifiedId, out SortedSet<string>? here))
+            {
+                here = new SortedSet<string>(StringComparer.Ordinal);
+                _byArea[position.Area.QualifiedId] = here;
+            }
+
+            here.Add(character.Id);
+        }
+    }
 
     internal bool AddLoaded(Character character) => !string.IsNullOrWhiteSpace(character.Id) && Store(character);
 
@@ -99,13 +126,18 @@ public sealed class CharacterCollection
     }
 
     /// <summary>Removes the character but keeps its issued identity reserved.</summary>
-    public bool Remove(Character character) => _characters.Remove(character.Id) && _byId.Remove(character.Id);
+    public bool Remove(Character character)
+    {
+        Place(character, null);
+        return _characters.Remove(character.Id) && _byId.Remove(character.Id);
+    }
 
     private bool Store(Character character) => _characters.TryAdd(character.Id, character) && _byId.TryAdd(character.Id, character);
 }
 
 /// <summary>An ordered list of character IDs, presented to runtime callers as their current characters.</summary>
-public sealed class CharacterList(CharacterCollection characters) : IList<Character>, IReadOnlyList<Character>
+/// <param name="travelling">Whether they go about together, so that whoever is added no longer stands anywhere by themselves.</param>
+public sealed class CharacterList(CharacterCollection characters, bool travelling = false) : IList<Character>, IReadOnlyList<Character>
 {
     private readonly List<string> _ids = [];
 
@@ -120,15 +152,24 @@ public sealed class CharacterList(CharacterCollection characters) : IList<Charac
         get => characters.Find(_ids[index])!;
         set
         {
-            characters.Add(value);
+            Take(value);
             _ids[index] = value.Id;
         }
     }
 
     public void Add(Character character)
     {
-        characters.Add(character);
+        Take(character);
         _ids.Add(character.Id);
+    }
+
+    private void Take(Character character)
+    {
+        characters.Add(character);
+        if (travelling)
+        {
+            characters.Place(character, null);
+        }
     }
 
     public void AddRange(IEnumerable<Character> members)
@@ -168,7 +209,7 @@ public sealed class CharacterList(CharacterCollection characters) : IList<Charac
 
     public void Insert(int index, Character character)
     {
-        characters.Add(character);
+        Take(character);
         _ids.Insert(index, character.Id);
     }
 
@@ -192,41 +233,6 @@ public sealed class CharacterList(CharacterCollection characters) : IList<Charac
     public void RemoveAt(int index) => _ids.RemoveAt(index);
 
     public IEnumerator<Character> GetEnumerator() => _ids.Select(id => characters.Find(id)!).GetEnumerator();
-
-    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-}
-
-/// <summary>Locations of stranded characters, stored by character ID.</summary>
-public sealed class StrandedCharacters(CharacterCollection characters) : IReadOnlyList<StrandedCharacter>
-{
-    private readonly List<(string Id, Definitions.Definition Area, int X, int Y)> _entries = [];
-
-    public int Count => _entries.Count;
-
-    public StrandedCharacter this[int index]
-    {
-        get
-        {
-            var entry = _entries[index];
-            return new StrandedCharacter(characters.Find(entry.Id)!, entry.Area, entry.X, entry.Y);
-        }
-    }
-
-    public void Add(StrandedCharacter entry)
-    {
-        characters.Add(entry.Character);
-        _entries.Add((entry.Character.Id, entry.Area, entry.X, entry.Y));
-    }
-
-    public bool Remove(StrandedCharacter entry) => _entries.Remove((entry.Character.Id, entry.Area, entry.X, entry.Y));
-
-    public IEnumerator<StrandedCharacter> GetEnumerator()
-    {
-        for (int index = 0; index < Count; index++)
-        {
-            yield return this[index];
-        }
-    }
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }

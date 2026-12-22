@@ -37,8 +37,8 @@ public interface ICharacterDirectory
     /// <summary>The qualified area ID <paramref name="area"/> names.</summary>
     string AreaNamed(DomainContext context, string area);
 
-    /// <summary>The qualified ID of the area the character is in, or null when it is on no map.</summary>
-    string? AreaOf(DomainContext context, string id);
+    /// <summary>The IDs of the characters in the area with the qualified ID <paramref name="area"/>, in ID order, however they travel.</summary>
+    IEnumerable<string> IdsIn(DomainContext context, string area);
 
     /// <summary>The party with that ID, or the player's party for null.</summary>
     PartyMembership Party(DomainContext context, string? id);

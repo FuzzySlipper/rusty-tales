@@ -28,7 +28,7 @@ public sealed class Tavern(CampaignRunner runner)
         List<string> party = State.Party.Select(FormatRosterEntry).ToList();
         List<string> roster = State.Roster.Select(FormatRosterEntry).ToList();
         List<string> stranded = State.Stranded
-            .Select(entry => $"{entry.Character.Name} ({entry.Area.Name} [{entry.X}, {entry.Y}])")
+            .Select(character => character.Position is CharacterPosition at ? $"{character.Name} ({at.Area.Name} [{at.X}, {at.Y}])" : character.Name)
             .ToList();
         return new TavernFact(tavern.Json.GetProperty("text").GetString()!, party, roster, stranded);
     }
@@ -237,16 +237,16 @@ public sealed class Tavern(CampaignRunner runner)
     }
 
     /// <summary>Stranded characters currently at the party's area and cell.</summary>
-    public IReadOnlyList<StrandedCharacter> StrandedHere()
+    public IReadOnlyList<Character> StrandedHere()
     {
         return State.Stranded
-            .Where(entry => entry.Area == State.Area && entry.X == State.X && entry.Y == State.Y)
+            .Where(character => character.Position is CharacterPosition at && at.Area == State.Area && at.X == State.X && at.Y == State.Y)
             .ToList();
     }
 
     internal void Recover(int? selectedIndex, List<PlayFact> facts)
     {
-        List<StrandedCharacter> here = StrandedHere().ToList();
+        List<Character> here = StrandedHere().ToList();
         if (here.Count == 0)
         {
             facts.Add(new RefusedFact("there are no stranded adventurers at this location to recover."));
@@ -261,7 +261,7 @@ public sealed class Tavern(CampaignRunner runner)
             return;
         }
 
-        List<StrandedCharacter> targets;
+        List<Character> targets;
         if (selectedIndex is int chosen)
         {
             if (chosen < 1 || chosen > here.Count)
@@ -277,11 +277,11 @@ public sealed class Tavern(CampaignRunner runner)
             targets = here.Take(room).ToList();
         }
 
-        foreach (StrandedCharacter entry in targets)
+        foreach (Character character in targets)
         {
-            State.Stranded.Remove(entry);
-            State.Party.Add(entry.Character);
-            facts.Add(new RecoveredFact(entry.Character.Name, State.Area.Name, State.X, State.Y));
+            State.Stranded.Remove(character);
+            State.Party.Add(character);
+            facts.Add(new RecoveredFact(character.Name, State.Area.Name, State.X, State.Y));
         }
 
         runner.Packs.Settle(State);

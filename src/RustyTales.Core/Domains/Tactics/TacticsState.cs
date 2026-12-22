@@ -252,6 +252,63 @@ public sealed partial class TacticsState
         return null;
     }
 
+    /// <summary>
+    /// The member places people have left for good, by area qualified ID, each as "&lt;body&gt;:&lt;member&gt;": whoever left
+    /// has a life of their own now, so nobody is made or brought back to fill one.
+    /// </summary>
+    public SortedDictionary<string, SortedSet<string>> Vacated { get; } = new(StringComparer.Ordinal);
+
+    internal static string PlaceIn(string body, string member) => $"{body}:{member}";
+
+    internal bool IsVacated(string area, string body, string member) =>
+        Vacated.TryGetValue(area, out SortedSet<string>? places) && places.Contains(PlaceIn(body, member));
+
+    /// <summary>The spawned <paramref name="bodies"/> of an area are gone; those spawned next under the same IDs are other people, so every place in them is free.</summary>
+    internal void RefillSpawned(string area, IReadOnlyCollection<string> bodies)
+    {
+        if (Vacated.TryGetValue(area, out SortedSet<string>? places))
+        {
+            places.RemoveWhere(place => bodies.Contains(place[..place.LastIndexOf(':')]));
+        }
+    }
+
+    /// <summary>
+    /// Takes the character <paramref name="id"/> out of the body they are a member of, standing or fallen, if any. A
+    /// body its last member leaves is gone. Whoever calls this says where they are next.
+    /// </summary>
+    internal void TakeOut(string id)
+    {
+        if (FallenWith(id) is FallenBody fallen)
+        {
+            if (Leave(fallen.Area, fallen.Body, id))
+            {
+                Fallen.Remove(fallen);
+            }
+        }
+        else if (WhereIs(id) is (string area, TacticalBody body, _) && Leave(area, body, id))
+        {
+            Areas[area].Remove(body.Id);
+            VisualVersion++;
+        }
+    }
+
+    /// <summary>Whether <paramref name="body"/> has nobody left once the character has gone.</summary>
+    private bool Leave(string area, TacticalBody body, string id)
+    {
+        string member = body.Members.First(entry => entry.Value == id).Key;
+        body.Members.Remove(member);
+        body.Places.Remove(id);
+        body.Actors.Remove(id);
+        if (!Vacated.TryGetValue(area, out SortedSet<string>? places))
+        {
+            places = new SortedSet<string>(StringComparer.Ordinal);
+            Vacated[area] = places;
+        }
+
+        places.Add(PlaceIn(body.Id, member));
+        return body.Members.Count == 0;
+    }
+
     /// <summary>The next waiting body's place in the queue.</summary>
     public long NextWait { get; set; }
 
@@ -290,7 +347,7 @@ public sealed partial class TacticsState
 /// <c>{ "areas": { "&lt;area&gt;": { "&lt;body&gt;": { "at": [x, y], "facing", "slots": [...],
 /// "route_next"?, "wait"?, "members"?: { "&lt;member&gt;": character ID }, "places"?: { "&lt;character&gt;": position }, "actors"?: { "&lt;actor&gt;": { "action"?: { "id", "phase", "phase_start_ms",
 /// "durations_ms": [4], "item_slot"?, "follow_up"?, "target"? }, "cooldowns"?: { "&lt;action&gt;": ms }, "ready_ms"? } }, "motion"?: { "kind", "to": [x, y], "facing", "slots", "start_ms", "end_ms" } } } },
-/// "next_wait"?, "fallen"?: [ { "area", "id", "name", "expires_at_ms", "body": as an area's } ], "defeated"?: { "&lt;area&gt;": [ body IDs ] }, "projectiles"?: [ see <see cref="Projectile"/> ], "next_projectile"? }</c>.
+/// "next_wait"?, "fallen"?: [ { "area", "id", "name", "expires_at_ms", "body": as an area's } ], "defeated"?: { "&lt;area&gt;": [ body IDs ] }, "vacated"?: { "&lt;area&gt;": [ "body:member" ] }, "projectiles"?: [ see <see cref="Projectile"/> ], "next_projectile"? }</c>.
 /// </summary>
 public sealed partial class TacticsSection : StateSection<TacticsState>
 {
@@ -298,7 +355,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
 
     public override string Id => "tactics";
 
-    public override int Version => 7;
+    public override int Version => 8;
 
     public override TacticsState Create() => new();
 
@@ -323,7 +380,8 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
             writer.WriteNumber("next_wait", state.NextWait);
         }
 
-        WriteDefeated(writer, state);
+        WriteByArea(writer, "defeated", state.Defeated);
+        WriteByArea(writer, "vacated", state.Vacated);
         WriteProjectiles(writer, state);
         WriteContinuousExtensions(writer, state);
     }
@@ -418,7 +476,8 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
         }
 
         ReadFallen(json, state, context);
-        ReadDefeated(json, state, context);
+        ReadByArea(json, "defeated", "defeated bodies", "body IDs", state.Defeated, context);
+        ReadByArea(json, "vacated", "vacated places", "\"body:member\" places", state.Vacated, context);
         ReadProjectiles(json, state, context);
         return state;
     }

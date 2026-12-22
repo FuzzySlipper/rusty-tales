@@ -312,6 +312,7 @@ public sealed partial class CampaignRunner
             }
         }
 
+        Placing.Settle(rules, state);
         PackRules.Of(campaign, state.Domains).Settle(state);
 
         Evaluator evaluator = new(rules, null);

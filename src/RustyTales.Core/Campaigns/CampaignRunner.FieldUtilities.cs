@@ -20,19 +20,20 @@ public sealed partial class CampaignRunner
 
         if (field.TryGetProperty("locate_stranded", out JsonElement locateStranded) && locateStranded.GetBoolean())
         {
-            if (_state.Stranded.Count == 0)
+            List<Character> stranded = _state.Stranded.Where(character => character.Position is not null).ToList();
+            if (stranded.Count == 0)
             {
                 facts.Add(new TextFact("No stranded adventurers are detected in the dungeon."));
             }
             else
             {
-                foreach (var group in _state.Stranded.GroupBy(entry => (entry.Area, entry.X, entry.Y)))
+                foreach (var group in stranded.GroupBy(character => (character.Position!.Area, character.Position.X, character.Position.Y)))
                 {
                     facts.Add(new StrandedFact(
                         group.Key.Area.Name,
                         group.Key.X,
                         group.Key.Y,
-                        group.Select(entry => entry.Character.Name).ToList()));
+                        group.Select(character => character.Name).ToList()));
                 }
             }
         }

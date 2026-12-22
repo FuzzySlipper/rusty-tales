@@ -169,30 +169,14 @@ internal static class CoreTargetHelpers
         return (runner.State.X, runner.State.Y, 0.0);
     }
 
+    /// <summary>Where <paramref name="carrier"/>'s things are: where they are, or with the party for no one (the shared pack).</summary>
+    public static Whereabouts? CarriedAt(CampaignContext context, Character? carrier) =>
+        carrier is null ? Whereabouts.OfPartyMember(context, -1) : Whereabouts.Of(context, carrier);
+
     /// <summary>
     /// Returns the live grid cell and world coordinates of party member <paramref name="memberIndex"/>,
     /// reading their physical companion body when tactics companions are active in the current area.
     /// </summary>
-    /// <summary>Where <paramref name="carrier"/>'s things are: with the party (the shared pack, for no one), or where their defeated body lies; null for anyone else's.</summary>
-    public static (string Area, int CellX, int CellY, double WorldX, double WorldY, double WorldZ)? CarriedAt(CampaignContext context, Character? carrier)
-    {
-        CampaignState state = context.Campaign;
-        int member = carrier is null ? -1 : state.Party.IndexOf(carrier);
-        if (carrier is null || member >= 0)
-        {
-            (int cellX, int cellY, double x, double y, double z) = PartyMemberWorldLocation(context, member);
-            return (state.Area.QualifiedId, cellX, cellY, x, y, z);
-        }
-
-        if (Tactics.TacticsDomain.Find(context.State)?.FallenWith(carrier.Id) is not Tactics.FallenBody fallen)
-        {
-            return null;
-        }
-
-        SpatialVec3 at = fallen.Position;
-        return (fallen.Area, (int)Math.Floor(at.X), (int)Math.Floor(at.Y), at.X, at.Y, at.Z);
-    }
-
     public static (int CellX, int CellY, double WorldX, double WorldY, double WorldZ) PartyMemberWorldLocation(CampaignContext campaign, int memberIndex)
     {
         CampaignRunner runner = campaign.Runner;
@@ -233,7 +217,7 @@ internal static class CoreTargetHelpers
 
 /// <summary>
 /// Registered by <see cref="PartyDomain"/> for canonical <c>character:&lt;id&gt;</c> targets: anyone in the campaign,
-/// where they are (a party member where the party is, a body's member where the body is or fell, else nowhere).
+/// wherever <see cref="Whereabouts"/> says they are.
 /// </summary>
 internal sealed class CharacterTargetProvider : IWorldTargetProvider
 {
@@ -265,13 +249,10 @@ internal sealed class CharacterTargetProvider : IWorldTargetProvider
             return onMap;
         }
 
-        // On a journey the party is on no map: its own conditions go on, and what burns where it set out can't reach it.
-        bool here = memberIndex >= 0 && !runner.PartyAway;
+        // Nothing that burns on a map reaches someone on none, such as the party on a journey; their own conditions go on.
+        Whereabouts? at = Whereabouts.Of(campaign, member);
         Creature creature = member.ToLiveCreature(member.Name);
         HashSet<string> tags = StimulusEngine.CollectCreatureTags(creature);
-        (int cellX, int cellY, double wx, double wy, double wz) = memberIndex >= 0
-            ? CoreTargetHelpers.PartyMemberWorldLocation(campaign, memberIndex)
-            : default;
         // Whoever the party is fighting goes by what the party knows them as.
         string name = memberIndex < 0 && runner.Fights.FighterOf(member) is Combat.Combatant fighter ? fighter.DisplayName : member.Name;
         ResolvedEntity resolved = new()
@@ -285,25 +266,25 @@ internal sealed class CharacterTargetProvider : IWorldTargetProvider
             Creature = creature,
             Tags = tags,
             Conditions = member.ActiveConditions,
-            AreaId = here ? state.Area.QualifiedId : null,
-            X = here ? cellX : null,
-            Y = here ? cellY : null,
-            WorldX = here ? wx : null,
-            WorldY = here ? wy : null,
-            WorldZ = here ? wz : null,
+            AreaId = at?.Area,
+            X = at?.CellX,
+            Y = at?.CellY,
+            WorldX = at?.X,
+            WorldY = at?.Y,
+            WorldZ = at?.Z,
             ApplyTrackDamage = memberIndex >= 0 && state.PendingCombat is null
                 && Tactics.TacticsArea.Find(runner.Rules, state.Area.QualifiedId) is Tactics.TacticsArea { Party: not null }
                 ? TrackDamageIn(state.Area.QualifiedId, member)
                 : null,
         };
-        (double HalfX, double HalfY, double Height)? partyExtents = null;
-        if (memberIndex >= 0 && ContinuousAreaConfig.IsContinuous(state.Area))
+        (double HalfX, double HalfY, double Height)? extents = null;
+        if (at is not null && (memberIndex >= 0 ? state.Area : member.Position?.Area) is Definition area && ContinuousAreaConfig.IsContinuous(area))
         {
-            ContinuousAreaConfig cfg = runner.Continuous.ConfigOf(state.Area);
-            partyExtents = (cfg.BodyRadius, cfg.BodyRadius, cfg.BodyHeight);
+            ContinuousAreaConfig cfg = runner.Continuous.ConfigOf(area);
+            extents = (cfg.BodyRadius, cfg.BodyRadius, cfg.BodyHeight);
         }
 
-        return CoreTargetHelpers.WrapResolved(resolved, extents: partyExtents);
+        return CoreTargetHelpers.WrapResolved(resolved, extents: extents);
     }
 
     /// <summary>Damages <paramref name="member"/> where it stands in the tactical area <paramref name="areaId"/>, as a hit there would.</summary>
@@ -319,19 +300,12 @@ internal sealed class CharacterTargetProvider : IWorldTargetProvider
     {
         CampaignContext campaign = CampaignContext.Of(context);
         CampaignState state = campaign.Campaign;
-        if (!string.Equals(state.Area.QualifiedId, areaId, StringComparison.Ordinal))
-        {
-            yield break;
-        }
 
-        for (int i = 0; i < state.Party.Count; i++)
+        // Those in a tactics body are its provider's.
+        IEnumerable<Character> party = string.Equals(state.Area.QualifiedId, areaId, StringComparison.Ordinal) ? state.Party : [];
+        foreach (Character character in party.Concat(Whereabouts.StandingIn(state, areaId)).ToList())
         {
-            if (Combat.DefeatedRule.Holds(campaign.Rules, state.Party[i]))
-            {
-                continue;
-            }
-
-            if (Resolve(context, EntityPlace.PartyMember(state.Party[i].Id).Key) is WorldTarget target)
+            if (!Combat.DefeatedRule.Holds(campaign.Rules, character) && Resolve(context, EntityPlace.PartyMember(character.Id).Key) is WorldTarget target)
             {
                 yield return target;
             }
@@ -397,7 +371,7 @@ internal sealed class WornItemTargetProvider : IWorldTargetProvider
             return null;
         }
 
-        (string Area, int CellX, int CellY, double WorldX, double WorldY, double WorldZ)? at = CoreTargetHelpers.CarriedAt(CampaignContext.Of(context), member);
+        Whereabouts? at = CoreTargetHelpers.CarriedAt(CampaignContext.Of(context), member);
         ResolvedEntity resolved = new()
         {
             Place = parsed,
@@ -413,9 +387,9 @@ internal sealed class WornItemTargetProvider : IWorldTargetProvider
             AreaId = at?.Area,
             X = at?.CellX,
             Y = at?.CellY,
-            WorldX = at?.WorldX,
-            WorldY = at?.WorldY,
-            WorldZ = at?.WorldZ,
+            WorldX = at?.X,
+            WorldY = at?.Y,
+            WorldZ = at?.Z,
             CommitConditions = updated =>
             {
                 int curIdx = StimulusEngine.FindWornEquipIndex(rules, member, parsed.Slot!, parsed.SlotPosition);
@@ -533,7 +507,7 @@ internal sealed class PackItemTargetProvider : IWorldTargetProvider
             return null;
         }
 
-        (string Area, int CellX, int CellY, double WorldX, double WorldY, double WorldZ)? at = CoreTargetHelpers.CarriedAt(CampaignContext.Of(context), member);
+        Whereabouts? at = CoreTargetHelpers.CarriedAt(CampaignContext.Of(context), member);
         ResolvedEntity resolved = new()
         {
             Place = parsed,
@@ -549,9 +523,9 @@ internal sealed class PackItemTargetProvider : IWorldTargetProvider
             AreaId = at?.Area,
             X = at?.CellX,
             Y = at?.CellY,
-            WorldX = at?.WorldX,
-            WorldY = at?.WorldY,
-            WorldZ = at?.WorldZ,
+            WorldX = at?.X,
+            WorldY = at?.Y,
+            WorldZ = at?.Z,
             CommitConditions = updated =>
             {
                 if (pack.CopyAt(parsed.Index) is ItemCopy currentRoot)

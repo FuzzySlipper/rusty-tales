@@ -832,11 +832,10 @@ public sealed class StructuralMutationAndRosterTests
         // Must NOT end the campaign! Pip is stranded at maze [1, 0], party cleared, control returned to town square & Tavern opened!
         Assert.False(state.Ended);
         Assert.Empty(state.Party);
-        StrandedCharacter stranded = Assert.Single(state.Stranded);
-        Assert.Equal("Pip", stranded.Character.Name);
-        Assert.Equal("tale:maze", stranded.Area.QualifiedId);
-        Assert.Equal(1, stranded.X);
-        Assert.Equal(0, stranded.Y);
+        Character stranded = Assert.Single(state.Stranded);
+        Assert.Equal("Pip", stranded.Name);
+        Assert.Equal("tale:maze", stranded.Position!.Area.QualifiedId);
+        Assert.Equal((1, 0), (stranded.Position.X, stranded.Position.Y));
         Assert.Equal("tale:town", state.Area.QualifiedId);
         Assert.Equal("tale:tavern", TavernDomain.StateOf(state.Domains).Open?.QualifiedId);
         Assert.Contains(wipeFacts, f => f is StrandedFact { Area: "Dungeon Level 1", X: 1, Y: 0 });
@@ -845,7 +844,7 @@ public sealed class StructuralMutationAndRosterTests
         // Save and reload right after the wipe!
         CampaignState reloaded = ReadSave(SaveFile.ToJson(state, set), set);
         Assert.Empty(reloaded.Party);
-        Assert.Single(reloaded.Stranded);
+        Assert.Equal(1, Assert.Single(reloaded.Stranded).Position!.X);
 
         // Assemble rescue party (Bryn the Priest, who knows Kandi) at the Tavern and leave!
         CampaignRunner rescueRunner = new(rules, reloaded);
@@ -1436,7 +1435,8 @@ public sealed class StructuralMutationAndRosterTests
         // Now strand Mira in the maze and try to run join_scholar -> must refuse and keep her stranded!
         Character mira = state.Party[1];
         state.Party.RemoveAt(1);
-        state.Stranded.Add(new StrandedCharacter(mira, rules.Find(DefinitionTypes.Area, "tale:maze", out _)!, 1, 0));
+        state.Stranded.Add(mira);
+        state.Characters.AllCharacters.Place(mira, new CharacterPosition(rules.Find(DefinitionTypes.Area, "tale:maze", out _)!, 1, 0));
 
         IReadOnlyList<PlayFact> strandedJoinFacts = runner.RunEvent(joinScholarEv, DeterministicRandom.Shared);
         Assert.Contains(strandedJoinFacts, f => f is RefusedFact r && r.Reason.Contains("stranded", StringComparison.OrdinalIgnoreCase));

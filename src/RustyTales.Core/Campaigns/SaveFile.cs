@@ -279,6 +279,7 @@ public static class SaveFile
                 return null;
             }
 
+            Placing.Settle(_rules, state);
             PackRules.Of(state.Campaign, state.Domains).Settle(state);
 
             Domains.Tactics.TacticsDomain.BindItems(state);

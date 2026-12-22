@@ -81,10 +81,11 @@ internal sealed class ScriptCharacters : ICharacterDirectory
 
     public static DefinitionType CreateCharacter { get; } = new(
         "create_character",
-        "Creates a character from a character definition. Its ID is the one character_id(definition, key) gives, so it is known in advance; a key can be used once per definition. It starts in no party and on no map, with this module's data already attached. An ID that was ever used is refused.",
+        "Creates a character from a character definition. Its ID is the one character_id(definition, key) gives, so it is known in advance; a key can be used once per definition. It starts in no party, where position or else its definition says (on no map without either), with this module's data already attached. An ID that was ever used is refused.",
         [
             new("definition", new ReferenceKind("character"), true, "The definition to create it from."),
             new("key", new TextKind(), true, "What tells it from others made from the same definition: lowercase letters, digits, underscores and hyphens, starting with a letter."),
+            new("position", new OrNullKind(Placing.Kind), false, "Where it starts, as set_position takes it, instead of where its definition says."),
             new("data", new CharacterDataKind(), false, "This module's data to attach, by name, as set_character_data takes it. Every value is checked before anyone is created."),
             new("behaviors", BehaviorAttachmentKinds.List, false, "Module behaviors attached to it, whose owners include \"character\": [{ \"id\": \"<module>:<behavior>\", \"config\": { ... } }]. Their start handlers run at once."),
         ],
@@ -171,7 +172,7 @@ internal sealed class ScriptCharacters : ICharacterDirectory
         Field(new("traits", ExprType.Text, "Its traits, such as traits[\"gender\"].", Map: true), (_, character) => Map(character.Traits, value => ScriptArg.Of(value))),
         Field(new("party", ExprType.Text, "ID of the party it is in, or null.", Nullable: true), (campaign, character) =>
             campaign.Campaign.Party.Contains(character) ? ScriptArg.Of(campaign.Campaign.Characters.Id) : ScriptArg.Null),
-        Field(ScriptField.RecordOf("position", Position, "Where it is: a party member is where the party is. Null when it is on no map.", nullable: true), PositionOf),
+        Field(ScriptField.RecordOf("position", Position, "Where it is, on its own or with the party or tactics body it is in. Null when it is on no map.", nullable: true), PositionOf),
     ];
 
     public bool Exists(DomainContext context, string id) => All(context).Find(id) is not null;
@@ -182,14 +183,7 @@ internal sealed class ScriptCharacters : ICharacterDirectory
         CampaignContext.Of(context).Rules.Find(DefinitionTypes.Area, area, out string? problem)?.QualifiedId
             ?? throw new ScriptValueException($"characters({{ area: \"{area}\" }}): {problem}");
 
-    public string? AreaOf(DomainContext context, string id)
-    {
-        CampaignContext campaign = CampaignContext.Of(context);
-        Character character = Of(campaign, id);
-        return campaign.Campaign.Party.Contains(character)
-            ? campaign.Campaign.Area.QualifiedId
-            : Stranded(campaign, character)?.Area.QualifiedId;
-    }
+    public IEnumerable<string> IdsIn(DomainContext context, string area) => Whereabouts.IdsIn(CampaignContext.Of(context), area);
 
     public PartyMembership Party(DomainContext context, string? id)
     {
@@ -264,25 +258,14 @@ internal sealed class ScriptCharacters : ICharacterDirectory
         return ScriptArg.Record([.. values]);
     }
 
-    private static StrandedCharacter? Stranded(CampaignContext campaign, Character character) =>
-        campaign.Campaign.Stranded.FirstOrDefault(entry => ReferenceEquals(entry.Character, character));
-
-    private static ScriptArg PositionOf(CampaignContext campaign, Character character)
-    {
-        CampaignState state = campaign.Campaign;
-        if (state.Party.Contains(character))
-        {
-            return At(state.Area, state.X, state.Y, Facings.Name(state.Facing));
-        }
-
-        return Stranded(campaign, character) is StrandedCharacter left ? At(left.Area, left.X, left.Y, null) : ScriptArg.Null;
-    }
-
-    private static ScriptArg At(Definition area, int x, int y, string? facing) => ScriptArg.Record(
-        ("area", ScriptArg.Of(area.QualifiedId)),
-        ("x", ScriptArg.Of(x)),
-        ("y", ScriptArg.Of(y)),
-        ("facing", TextOrNull(facing)));
+    private static ScriptArg PositionOf(CampaignContext campaign, Character character) =>
+        Whereabouts.Of(campaign, character) is Whereabouts at
+            ? ScriptArg.Record(
+                ("area", ScriptArg.Of(at.Area)),
+                ("x", ScriptArg.Of(at.CellX)),
+                ("y", ScriptArg.Of(at.CellY)),
+                ("facing", at.Facing is Facing facing ? ScriptArg.Of(Facings.Name(facing)) : ScriptArg.Null))
+            : ScriptArg.Null;
 
     private static Definition DefinitionNamed(CampaignContext campaign, string id, string call) =>
         campaign.Rules.Find(DefinitionTypes.Character, id, out string? problem) ?? throw new ScriptValueException($"{call}: {problem}");
@@ -340,6 +323,13 @@ internal sealed class ScriptCharacters : ICharacterDirectory
             throw new ScriptValueException($"create_character: {string.Join(" ", problems)}");
         }
 
+        CharacterPosition? position = Placing.Written(campaign.Rules, definition);
+        if (json.TryGetProperty("position", out JsonElement place))
+        {
+            position = place.ValueKind == JsonValueKind.Null ? null
+                : Placing.Resolve(campaign, place, area => Placing.AreaNamed(campaign, "create_character", area), out string? nowhere) ?? throw new ScriptRefusedException($"create_character: {nowhere}");
+        }
+
         Character character = campaign.Rules.Prototypes[definition].Copy();
         CharacterSource source = new(definition.QualifiedId, KeyedBy: module, Key: json.GetProperty("key").GetString());
         if (!campaign.Campaign.Characters.AllCharacters.AddNamed(character, source, out string problem))
@@ -348,6 +338,7 @@ internal sealed class ScriptCharacters : ICharacterDirectory
         }
 
         CharacterMaker.Finish(campaign.Rules, character, campaign.Campaign.Seed);
+        campaign.Campaign.Characters.AllCharacters.Place(character, position);
         ScriptState state = context.State.Get(ScriptsSection.Instance);
         foreach ((string name, JsonElement value) in data)
         {

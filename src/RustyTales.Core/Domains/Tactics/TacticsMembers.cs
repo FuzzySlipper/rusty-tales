@@ -358,20 +358,20 @@ public sealed partial class TacticsSection
         }
     }
 
-    private static void WriteDefeated(Utf8JsonWriter writer, TacticsState state)
+    private static void WriteByArea(Utf8JsonWriter writer, string field, SortedDictionary<string, SortedSet<string>> byArea)
     {
-        if (state.Defeated.Count == 0)
+        if (byArea.Count == 0)
         {
             return;
         }
 
-        writer.WriteStartObject("defeated");
-        foreach ((string area, SortedSet<string> bodies) in state.Defeated)
+        writer.WriteStartObject(field);
+        foreach ((string area, SortedSet<string> entries) in byArea)
         {
             writer.WriteStartArray(area);
-            foreach (string body in bodies)
+            foreach (string entry in entries)
             {
-                writer.WriteStringValue(body);
+                writer.WriteStringValue(entry);
             }
 
             writer.WriteEndArray();
@@ -380,34 +380,34 @@ public sealed partial class TacticsSection
         writer.WriteEndObject();
     }
 
-    private static void ReadDefeated(JsonElement json, TacticsState state, StateReadContext context)
+    private static void ReadByArea(JsonElement json, string field, string what, string listed, SortedDictionary<string, SortedSet<string>> into, StateReadContext context)
     {
-        if (!json.TryGetProperty("defeated", out JsonElement defeated))
+        if (!json.TryGetProperty(field, out JsonElement byArea))
         {
             return;
         }
 
-        if (defeated.ValueKind != JsonValueKind.Object)
+        if (byArea.ValueKind != JsonValueKind.Object)
         {
-            context.Error("$.defeated", "defeated is an object of each area's defeated body IDs.");
+            context.Error($"$.{field}", $"{field} is an object of each area's {what}.");
             return;
         }
 
-        foreach (JsonProperty area in defeated.EnumerateObject())
+        foreach (JsonProperty area in byArea.EnumerateObject())
         {
-            if (area.Value.ValueKind != JsonValueKind.Array || area.Value.EnumerateArray().Any(body => body.ValueKind != JsonValueKind.String))
+            if (area.Value.ValueKind != JsonValueKind.Array || area.Value.EnumerateArray().Any(entry => entry.ValueKind != JsonValueKind.String))
             {
-                context.Error($"$.defeated.{area.Name}", "An area's defeated bodies are a list of body IDs.");
+                context.Error($"$.{field}.{area.Name}", $"An area's {what} are a list of {listed}.");
                 continue;
             }
 
             if (TacticsArea.Find(context.Definitions, area.Name) is null)
             {
-                context.Dropped($"$.defeated.{area.Name}", $"The loaded modules declare no tactics for area '{area.Name}'; its defeated bodies are left out.");
+                context.Dropped($"$.{field}.{area.Name}", $"The loaded modules declare no tactics for area '{area.Name}'; its {what} are left out.");
                 continue;
             }
 
-            state.Defeated[area.Name] = new SortedSet<string>(area.Value.EnumerateArray().Select(body => body.GetString()!), StringComparer.Ordinal);
+            into[area.Name] = new SortedSet<string>(area.Value.EnumerateArray().Select(entry => entry.GetString()!), StringComparer.Ordinal);
         }
     }
 }

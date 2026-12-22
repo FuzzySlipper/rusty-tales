@@ -45,7 +45,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
     /// <summary><c>{ "op": "run_operations", "operations": "crypt:scald", "creature": "ada.1" }</c>.</summary>
     public static DefinitionType RunOperationsOp { get; } = new(
         "run_operations",
-        "Runs an operations definition on a creature: a party member by character ID, or a member of a body in the tactical area by ID (rats.1).",
+        "Runs an operations definition on a character, wherever it is, by character ID.",
         [
             new("operations", new ReferenceKind("operations"), true, "The operations definition (module:id)."),
             new("creature", new TextKind(), true, "The character ID they run on."),
@@ -93,7 +93,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
     /// <summary><c>{ "op": "apply", "creature": "ada.1", "do": { "op": "give_currency", "currency": "rules:gold", "amount": "250" } }</c>.</summary>
     public static DefinitionType ApplyOp { get; } = new(
         "apply",
-        "Runs one inline OperationTypes entry (\"do\") or a list (\"operations\") directly against a party member (defaults to the first one) or tactical creature, without pre-authoring an operations definition.",
+        "Runs one inline OperationTypes entry (\"do\") or a list (\"operations\") directly against a character (defaults to the first party member), without pre-authoring an operations definition.",
         [
             new("creature", new TextKind(), false, "Optional character ID (defaults to the first party member)."),
             new("do", new TypeNameKind("InlineOp", "one inline campaign-safe operation"), false, "A single inline operation object."),

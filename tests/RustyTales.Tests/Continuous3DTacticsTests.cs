@@ -337,11 +337,19 @@ public sealed class Continuous3DTacticsTests
                 ts.Areas[areaId].Remove(firstWolf);
                 ts.Defeated[areaId] = [firstWolf];
 
+                // Another is led off alive: it is itself somewhere else now, and only the respawn puts a new wolf in its place.
+                string led = "rules.wolf.3";
+                string ledBody = ts.WhereIs(led)!.Value.Body.Id;
+                IReadOnlyList<PlayFact> moved = r.RunEvent(rules.Find(DefinitionTypes.Event, "sp:lead_off", out _)!, DeterministicRandom.Shared);
+                Assert.Equal((led, 20, 21), (moved.OfType<CharacterPlacedFact>().Single().Character, st.Characters.AllCharacters.Find(led)!.Position!.X, st.Characters.AllCharacters.Find(led)!.Position!.Y));
+                Assert.False(ts.Areas[areaId].ContainsKey(ledBody));
+
                 // Day +1 (< respawn_days 3): stays defeated, generation remains 0.
                 st.ElapsedDays = 1m;
                 r.SyncTactics(DeterministicRandom.Shared);
                 Assert.False(ts.Areas[areaId].ContainsKey(firstWolf));
                 Assert.Equal(0, ts.Respawn[areaId].Generation);
+                Assert.False(ts.Areas[areaId].ContainsKey(ledBody));
 
                 // Day +4 (>= respawn_days 3): area respawns, generation increments to 1, defeated clears, wolves repopulate!
                 st.ElapsedDays = 4m;
@@ -352,7 +360,9 @@ public sealed class Continuous3DTacticsTests
 
                 // The new wolves are new characters; the ones whose bodies the respawn cleared are gone.
                 Assert.Empty(Wolves().Intersect(before));
-                Assert.All(before.Where(id => id != gone), id => Assert.Null(st.Characters.AllCharacters.Find(id)));
+                Assert.Single(ts.Areas[areaId][ledBody].Members);
+                Assert.Equal(new SpatialVec3(20.5, 21.5, 0), st.Characters.AllCharacters.Find(led)!.Position!.Point);
+                Assert.All(before.Where(id => id != gone && id != led), id => Assert.Null(st.Characters.AllCharacters.Find(id)));
 
                 string[] Wolves() => ts.Areas[areaId].Values.Where(b => b.SpawnerId == "wolves").SelectMany(b => b.Members.Values).ToArray();
             }
@@ -574,6 +584,9 @@ public sealed class Continuous3DTacticsTests
                 }
               ]
             }
+            """);
+        scratch.Write("sp/events.json", """
+            { "type": "event", "id": "lead_off", "kind": "set_position", "character": "rules.wolf.3", "position": { "area": "wilds", "pos": [20.5, 21.5, 0] } }
             """);
         scratch.Write("sp/campaign.json", """
             { "type": "campaign", "id": "sp", "name": "Respawn Test", "clock": { "mode": "real_time", "step_ms": 50 }, "start": { "area": "wilds", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }

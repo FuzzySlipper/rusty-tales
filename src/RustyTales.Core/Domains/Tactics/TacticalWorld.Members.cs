@@ -30,7 +30,7 @@ internal sealed partial class TacticalWorld
         foreach (TacticalBody body in _bodies.Values)
         {
             BodyPlacement placement = PlacementOf(body);
-            foreach (MemberPlacement member in placement.Members.Where(member => MemberOf(body, member) is null))
+            foreach (MemberPlacement member in placement.Members.Where(member => MemberOf(body, member) is null && !Vacated(placement, member)))
             {
                 body.Members[member.Id] = Enlist(body, member).Id;
             }
@@ -38,7 +38,7 @@ internal sealed partial class TacticalWorld
             if (placement.Formation is IDefinition formation)
             {
                 List<string> free = FormationShape.Read(_context.Definitions, formation).Fill.Where(position => !body.Places.ContainsValue(position)).ToList();
-                foreach (string member in placement.Members.Select(member => body.Members[member.Id]).Where(member => !body.Places.ContainsKey(member)).Take(free.Count).ToList())
+                foreach (string member in placement.Members.Select(member => MemberOf(body, member)?.Id).OfType<string>().Where(member => !body.Places.ContainsKey(member)).Take(free.Count).ToList())
                 {
                     body.Places[member] = free[0];
                     free.RemoveAt(0);
@@ -46,6 +46,11 @@ internal sealed partial class TacticalWorld
             }
         }
     }
+
+    private bool Vacated(BodyPlacement placement, MemberPlacement member) => _state.IsVacated(Area.QualifiedId, placement.Id, member.Id);
+
+    /// <summary>Whether everyone <paramref name="placement"/> is for has gone their own way, so there is nobody to place.</summary>
+    private bool Abandoned(BodyPlacement placement) => placement.Members.Count > 0 && placement.Members.All(member => Vacated(placement, member));
 
     /// <summary>The character who is <paramref name="body"/>'s member <paramref name="member"/>, or null before there is one.</summary>
     private Character? MemberOf(TacticalBody body, MemberPlacement member) =>
@@ -84,7 +89,7 @@ internal sealed partial class TacticalWorld
     {
         foreach (BodyPlacement placement in Setup.Placements)
         {
-            foreach (MemberPlacement member in placement.Members)
+            foreach (MemberPlacement member in placement.Members.Where(member => !Vacated(placement, member)))
             {
                 if (Characters.Find(TacticsMembers.SourceOf(Setup.Area, placement.Id, member.Id).Id) is not Character known || Campaign.Party.Contains(known))
                 {

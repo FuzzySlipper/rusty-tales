@@ -1098,10 +1098,10 @@ public sealed class GridExploration(CampaignRunner runner)
             sides.Add("X-ray vision active (seeing through walls).");
         }
 
-        IReadOnlyList<StrandedCharacter> stranded = runner.Tavern.StrandedHere();
+        IReadOnlyList<Character> stranded = runner.Tavern.StrandedHere();
         if (stranded.Count > 0)
         {
-            sides.Add($"Stranded here: {string.Join(", ", stranded.Select(entry => entry.Character.Name))} (use recover)");
+            sides.Add($"Stranded here: {string.Join(", ", stranded.Select(character => character.Name))} (use recover)");
         }
 
         AreaLighting lighting = runner.Lighting.EvaluateLighting();

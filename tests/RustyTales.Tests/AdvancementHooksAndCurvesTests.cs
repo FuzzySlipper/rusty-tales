@@ -1338,7 +1338,7 @@ public sealed class AdvancementHooksAndCurvesTests
 
         // R12021-2: An ID that names no party member produces a normal script_failed diagnostic, not IndexOutOfRangeException:
         IReadOnlyList<PlayFact> badExpr = runner.Execute("bad-expr-index", DeterministicRandom.Shared);
-        Assert.Contains(badExpr, f => f.Kind == "script_failed" && f.Describe().Contains("no active party member has the ID", StringComparison.Ordinal));
+        Assert.Contains(badExpr, f => f.Kind == "script_failed" && f.Describe().Contains("no character has the ID", StringComparison.Ordinal));
 
         // R12021-3: Missing required --feature refuses BEFORE running pre-level hook (before_runs stays 0, HP stays 5):
         IReadOnlyList<PlayFact> refusedLevel = runner.Execute("level 1", DeterministicRandom.Shared);

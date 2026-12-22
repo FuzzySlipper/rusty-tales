@@ -23,10 +23,10 @@ public sealed class CampaignParty
     public CampaignParty()
     {
         Id = Ids.Numbered("party");
-        Members = new CharacterList(AllCharacters);
+        Members = new CharacterList(AllCharacters, travelling: true);
         Dismissed = new CharacterList(AllCharacters);
         Roster = new CharacterList(AllCharacters);
-        Stranded = new StrandedCharacters(AllCharacters);
+        Stranded = new CharacterList(AllCharacters);
     }
 
     /// <summary>All campaign characters, including those outside any membership list.</summary>
@@ -46,8 +46,8 @@ public sealed class CampaignParty
     /// <summary>Reserve adventurers waiting at the campaign's town tavern, available to add or swap into the active party.</summary>
     public CharacterList Roster { get; }
 
-    /// <summary>Characters left stranded/fallen at dungeon coordinates after a non-fatal party wipe.</summary>
-    public StrandedCharacters Stranded { get; }
+    /// <summary>The characters a non-fatal party wipe left where they fell; each one's own position says where.</summary>
+    public CharacterList Stranded { get; }
 
     /// <summary>The character a scene or payment last chose, if any.</summary>
     public string? SelectedId { get; set; }
@@ -183,6 +183,7 @@ public sealed class PartyDomain : ITalesDomain
     {
         domain.StateSection(Section);
         ScriptCharacters.Register(domain);
+        Placing.Register(domain);
         domain.TargetProvider(new Systemic.CharacterTargetProvider());
         domain.Kind(new DefinitionKind("event", Join, RunChange));
         domain.Kind(new DefinitionKind("event", Dismiss, RunChange));
@@ -530,10 +531,8 @@ public sealed class PartyDomain : ITalesDomain
 
                 state.Roster.Remove(target);
                 state.Characters.Dismissed.Remove(target);
-                if (state.Stranded.FirstOrDefault(entry => entry.Character.Id == target.Id) is StrandedCharacter left)
-                {
-                    state.Stranded.Remove(left);
-                }
+                state.Stranded.Remove(target);
+                Whereabouts.Set(state, target, null);
 
                 if (state.Characters.SelectedId == target.Id)
                 {
