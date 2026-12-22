@@ -242,7 +242,7 @@ includes `--party <session>.party/member-1.json,...` in its generated
    `--no-preserve-rng`) so wandering NPCs and encounters roll on the exact same
    command indices under `--fail-on-refusal`.
 3. **Real-time / RTWP clock fidelity:** `SessionRecorder.AddClockSteps` records
-   autonomous Game clock ticks as exact `wait <N>ms` lines (including trailing
+   autonomous Game clock ticks as exact `wait <N>ms live` lines (time that ran by itself, including trailing
    sub-step `RemainderMs`), so even real-time sessions reproduce identical clock
    ticks and JSON-deep-equal saves when replayed through `tales play`.
 4. **Known caveats to watch for:**

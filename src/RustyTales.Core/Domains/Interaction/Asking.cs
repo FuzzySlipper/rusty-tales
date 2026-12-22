@@ -580,7 +580,8 @@ public sealed partial class Asking(CampaignRunner runner)
         {
             State.PendingAsk = null;
             RunInSpeakerInteraction(() => runner.Chain.Run(nextEvent, dice, facts));
-            if (!State.Ended && !runner.IsAwaitingInput() && State.Area == areaBefore)
+            bool reopens = runner.ReopenAfterActivity(ask);
+            if (reopens || (!State.Ended && !runner.IsAwaitingInput() && State.Area == areaBefore))
             {
                 for (int i = factStart; i < facts.Count; i++)
                 {
@@ -590,7 +591,7 @@ public sealed partial class Asking(CampaignRunner runner)
                     }
                 }
 
-                State.PendingAsk = ask;
+                State.PendingAsk = reopens ? null : ask;
             }
             else if (State.PendingAsk is null)
             {
@@ -708,6 +709,29 @@ public sealed partial class Asking(CampaignRunner runner)
         if (ask.Json.TryGetProperty("bye_next", out _))
         {
             RunInSpeakerInteraction(() => runner.Chain.Run(Rules.Reference(ask, "$.bye_next"), dice, facts));
+        }
+    }
+
+    /// <summary>Opens a conversation or prompt again after an activity begun from it, unless the party is elsewhere or busy.</summary>
+    internal void Reopen(Definition talk, Definition area)
+    {
+        Ask.Reopens = false;
+        if (State.Ended || runner.IsAwaitingInput() || State.Area != area)
+        {
+            State.DiscoveredAskKeywords.Clear();
+            Ask.SpeakerBoundWait = false;
+            if (State.PendingAsk is null)
+            {
+                Ask.Session = null;
+            }
+        }
+        else if (talk.Json.GetProperty("kind").GetString() == "ask")
+        {
+            State.PendingAsk = talk;
+        }
+        else
+        {
+            State.PendingPrompt = talk;
         }
     }
 

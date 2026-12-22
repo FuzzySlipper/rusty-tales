@@ -31,10 +31,18 @@ What changed without you asking for it:
 - **On a journey the party is on no map.** Roaming parties can't meet it, and a hazard where it set out can't hurt it. Its own conditions go on.
 - **If something on the way moves the party to another area,** it stays there and doesn't also arrive.
 - **A `travel` event's `next` and a rest's `next`** run when the journey or rest ends, also if a failed wake held it up.
+- **A script's `travel` with `days`, and a rest that a script begins, start once the handler is done.** Operations after one in the
+  same handler run before its time passes, not after. Events after it (`run_event`, `event`) wait for its end. To
+  do something on arrival, use an event, a `travel` event's `next`, or `on("area.entered")`.
+- **The exploration turn of a command that begins a journey or rest** is counted before the time passes, and `exploration.pass` comes after.
+- **Events after a journey or rest that was begun from a conversation** no longer have the speaker. The conversation
+  itself opens again with everything it knew.
+- **In a Superhot or stepped area, a request for the player waits until the action has finished.**
+- **A Superhot area is still Superhot after a save is loaded.** Before, its time ran freely until the party left and came back.
 - **Rest rolls its own dice** for each period, so a seeded game can meet other wandering monsters than before.
 - **`rest.completed`** has `reason`, and its `hours` count part of a period. **`clock.jumped`** has `left_game_ms`.
 
 **Hosts.** `CampaignRunner.WorkPerTurn` spreads a lot of scheduled work over several calls. A host that sets it calls
 `ContinuePassing` while `StillPassing` is true.
 
-**Old saves.** The `clock` section is version 4.
+**Old saves.** The `clock` section is version 5.

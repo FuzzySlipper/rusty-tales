@@ -636,7 +636,7 @@ public sealed class RealTimeClockTests
             paused = line == "pause" || (paused && line != "resume");
             if (line.StartsWith("wait ", StringComparison.Ordinal) && !paused)
             {
-                int ms = CampaignRunner.ParseDuration(line[5..])!.Value;
+                int ms = CampaignRunner.ParseDuration(line.Split(' ')[1])!.Value;
                 replayMs += ms;
             }
             else
@@ -856,7 +856,7 @@ public sealed class RealTimeClockTests
         string script = File.ReadAllText(scriptPath);
         // Only the typed wait passes time of its own; the commands' runs are theirs.
         Assert.Equal(
-            ["act loose Dax", "east", "wait 700ms", "act loose Dax", "west"],
+            ["act loose Dax", "east", "wait 700ms live", "act loose Dax", "west"],
             script.ReplaceLineEndings("\n").Split('\n').Where(line => line.Length > 0 && !line.StartsWith('#')).ToArray());
 
         string savePath = Path.Combine(scratch.Root, "replayed.json");

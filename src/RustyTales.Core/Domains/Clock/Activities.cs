@@ -96,13 +96,13 @@ internal sealed record Journey(
         ActivityReader.WriteText(writer, "text", Text);
         ActivityReader.WriteText(writer, "route", Route?.Id);
         ActivityReader.WriteText(writer, "label", Route?.Label);
-        ActivityReader.WriteText(writer, "next", Next?.QualifiedId);
+        ActivityReader.WriteDefinition(writer, "next", Next);
         ActivityReader.WriteText(writer, "stop_area", Stop?.Area.QualifiedId);
         ActivityReader.WriteText(writer, "stop_entry", Stop?.Entry);
         ActivityReader.WriteText(writer, "guard_type", ArriveWhen?.Owner?.Type.Name);
-        ActivityReader.WriteText(writer, "guard_owner", ArriveWhen?.Owner?.QualifiedId);
+        ActivityReader.WriteDefinition(writer, "guard_owner", ArriveWhen?.Owner);
         ActivityReader.WriteText(writer, "arrive_when", ArriveWhen?.Text);
-        ActivityReader.WriteText(writer, "closed_event", Closed?.QualifiedId);
+        ActivityReader.WriteDefinition(writer, "closed_event", Closed);
     }
 
     public static Journey ReadOwn(ActivityReader reader)
@@ -187,7 +187,7 @@ internal sealed record RestPeriod(Definition Event, int Period, long StartedMs) 
 
     protected override void WriteOwn(Utf8JsonWriter writer)
     {
-        writer.WriteString("event", Event.QualifiedId);
+        ActivityReader.WriteDefinition(writer, "event", Event);
         writer.WriteNumber("period", Period);
         writer.WriteNumber("started_ms", StartedMs);
     }
@@ -203,15 +203,15 @@ internal sealed record RestPeriod(Definition Event, int Period, long StartedMs) 
 internal sealed record SuspendedActivity(Activity Activity, decimal LeftGameMs, Definition Area);
 
 /// <summary>A request for the player (the <c>interrupt</c> operation) that has not been answered yet.</summary>
-internal sealed class Interruption(string reason, Definition? evt, long atMs)
+internal sealed class Interruption(string reason, Definition? evt, long number)
 {
     public string Reason => reason;
 
     /// <summary>What happens once whatever it stopped has wrapped up.</summary>
     public Definition? Event => evt;
 
-    /// <summary>The calendar moment it was asked for.</summary>
-    public long AtMs => atMs;
+    /// <summary>Which of the game's requests it is, from 1.</summary>
+    public long Number => number;
 
     /// <summary>Whether the passage it stopped has already told the player its reason.</summary>
     public bool Told { get; set; }
@@ -231,6 +231,22 @@ internal sealed class ActivityReader(JsonElement json, string at, StateReadConte
             writer.WriteString(name, value);
         }
     }
+
+    /// <summary>A definition by its ID, or whole when a script wrote it and no module has it.</summary>
+    public static void WriteDefinition(Utf8JsonWriter writer, string name, Definition? definition)
+    {
+        if (definition?.Module == Inline)
+        {
+            writer.WritePropertyName(name);
+            definition.Json.WriteTo(writer);
+        }
+        else
+        {
+            WriteText(writer, name, definition?.QualifiedId);
+        }
+    }
+
+    private const string Inline = "__inline";
 
     public bool Has(string name) => json.ValueKind == JsonValueKind.Object && json.TryGetProperty(name, out _);
 
@@ -282,6 +298,13 @@ internal sealed class ActivityReader(JsonElement json, string at, StateReadConte
 
     public Definition? Definition(DefinitionType type, string name, string? kind = null)
     {
+        if (Has(name) && json.GetProperty(name) is { ValueKind: JsonValueKind.Object } whole)
+        {
+            Definition inline = Rules.CompileInlineDefinition(type.Name, whole.GetRawText(), out string? wrong);
+            Problem ??= wrong;
+            return wrong is null ? inline : null;
+        }
+
         string id = Text(name);
         if (Problem is not null)
         {

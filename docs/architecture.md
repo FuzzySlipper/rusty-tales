@@ -1262,8 +1262,8 @@ playing out goes on by itself then, before whatever the turn was part of. `tales
 
 **Time that can stop partway.** What the party spends time on, with a result at the end, is an `Activity`
 (`Domains/Clock/Activities.cs`): a `Journey` (every fare route and `travel`, concluded by `Journeys` in
-`Domains/Travel/`), a `Lesson` (`Trainer`) or a `RestPeriod` (`Resting`). `CampaignRunner.Undertake` passes its time as a
-jump and then concludes it. The jump carries the activity when it is owed, so the result comes once, however the
+`Domains/Travel/`), a `Lesson` (`Trainer`) or a `RestPeriod` (`Resting`). It passes its time as a
+jump and is then concluded. The jump carries the activity when it is owed, so the result comes once, however the
 time was stopped. Costs are paid before, and `CampaignRunner.PartyAway` says the party is on no map meanwhile.
 Three things stop time, and `CampaignRunner.Activities.cs` holds the last two:
 
@@ -1275,15 +1275,21 @@ Three things stop time, and `CampaignRunner.Activities.cs` holds the last two:
 
 A request stops only time that allows it, once everything due at that moment has run. That is `wait`, a host's
 frames, rest, and a journey or lesson that opted in, unless something was already waiting for the player when it began. Anything else
-(`JumpTime` for `advance_time`, exploration turns, a stepped area's pacing, fights) passes to its end first.
-`AnswerInterruptions` then tells the reason and runs its event, after the activity has wrapped up.
+(`JumpTime` for `advance_time`, exploration turns, the time an action takes in a stepped or Superhot area, fights) passes to its
+end first, also when it is owed (`OwedSteps`). `AnswerInterruptions` then tells the reason and runs its event, after the activity has wrapped up.
 
 `WorkPerTurn` counts pieces of `ClockWork`, never real time, and is null except in the Game, which passes 64 per
-update. A pause can fall between two groups due at one moment, and is saved like any owed time. Only advances with
-nothing but saved work after them pause: `wait`, frames, `board`, `train` and `continue`. Those three commands start
-their activity after their handler (`UndertakeCommand`), and the rest of the command (queued events,
-`exploration.pass`) is `FinishCommand`, owed as `Passing.Command` if time stopped. A rest, or a journey begun by an
-event, a trigger or a script, has the rest of that event waiting in memory, so it runs whole in one update.
+update. A pause can fall between two groups due at one moment, and is saved like any owed time.
+
+An activity can pause wherever it was begun, because nothing is left half done in memory meanwhile.
+`CampaignRunner.Undertake` only queues it. The event, trigger, script, command or scheduled work under way finishes first,
+and `RunBegun` then passes the time of what it began, in order. Until then a journey holds the clock and
+events, as an open menu does (`SettingOut`). Events that come after an activity (`EventChain`, `AfterActivity`) and a
+conversation or prompt that opens again after it (`ReopenAfterActivity`) queue behind it as `OwedTime` and are saved with
+it. A command's queued events and exploration turn come before the activity, its `exploration.pass` and the time the
+action takes after it (`CommandRest`, owed as `Passing.Command`). Two things don't pause. The time that one action
+takes is short. An action table goes on after its event with a place that no save holds, so what the event begins runs
+whole (`RunWhole`). A failed wake still leaves the rest owed.
 
 The calendar's `time_scale` relates the two clock bases: calendar time is
 always simulation time multiplied by it. The clock saves the fraction of a
@@ -1312,7 +1318,8 @@ or a menu, sheet or inventory over a real-time area, holds the Engine's
 gameplay time too (`IGameplayTimeService.Hold`, then `RunRealtime`). The
 `SessionRecorder` records the simulation milliseconds the Game ran, including
 partial steps, before the next command. `tales replay export` therefore reaches
-the same instant before a command or timer. A typed fixed-step wait is recorded
+the same instant before a command or timer. Its line is `wait <N>ms live`, which passes time as frames do: nobody asked for it, so a request
+that stops it doesn't tell how far it came. A typed fixed-step wait is recorded
 as that elapsed time; a discrete calendar jump keeps its command. `pause` and `resume` are
 recorded, so a wait typed while paused replays as one.
 Each record carries the step it applied at (`step`).

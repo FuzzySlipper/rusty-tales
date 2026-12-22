@@ -167,6 +167,7 @@ public sealed partial class CampaignRunner
         _rules = rules.ModuleRules.With(Generation.GeneratedAreas.DefinitionsOf(state.Generated));
         _state = state;
         _clockArea = state.Area;
+        SuperhotMode = EvaluateClock(state.Area).IsSuperhot;
         int stepMs = StepMsOf(state.Campaign);
         if (state.Clock.StepMs != stepMs)
         {
@@ -450,29 +451,19 @@ public sealed partial class CampaignRunner
         }
 
         _state.Commands++;
-        bool commandCostTime = false;
-        List<PlayFact> facts;
-        _begun = null;
-        _takesActivity = true;
-        try
+        bool costsTime = false;
+        CommandRest? rest = null;
+        List<PlayFact> facts = [];
+        List<OwedTime> begun = Collect(() => facts = WithDice(random, dice => Execute(command, dice, out costsTime, out rest)));
+        rest ??= new CommandRest(command, explored: false, costsTime) { Refused = facts.Any(fact => fact is RefusedFact), Passed = true };
+        if (begun.Count > 0)
         {
-            facts = WithDice(random, dice => Execute(command, dice, out commandCostTime));
+            RunBegun(begun, random, facts);
+            FinishCommand(rest, random, facts);
         }
-        finally
+        else
         {
-            _takesActivity = false;
-        }
-
-        if (_begun is { } begun)
-        {
-            _begun = null;
-            RunBegun(command, begun, random, facts);
-        }
-        else if (!facts.Any(fact => fact is RefusedFact))
-        {
-            AnswerInterruptions(random, facts);
-            RunUntilPartyFree(random, facts);
-            AdvanceSuperhotDiscreteAction(commandCostTime, random, facts);
+            PassActionTime(rest, random, facts);
         }
 
         return facts;
@@ -1075,12 +1066,14 @@ public sealed partial class CampaignRunner
         return words.ToArray();
     }
 
-    private List<PlayFact> Execute(string command, DiceRoller dice) => Execute(command, dice, out _);
+    private List<PlayFact> Execute(string command, DiceRoller dice) => Execute(command, dice, out _, out _);
 
     /// <summary>One command. Unknown or impossible commands give a refused fact and change nothing.</summary>
-    private List<PlayFact> Execute(string command, DiceRoller dice, out bool costsTime)
+    /// <param name="rest">How far it came with what follows its handler; null when it ended with a look or a refusal before that.</param>
+    private List<PlayFact> Execute(string command, DiceRoller dice, out bool costsTime, out CommandRest? rest)
     {
         costsTime = false;
+        rest = null;
         List<PlayFact> facts = [];
         string[] words = SplitWords(command);
         string verb = words.Length == 0 ? "" : words[0].ToLowerInvariant();
@@ -1325,52 +1318,13 @@ public sealed partial class CampaignRunner
             costsTime = domainCostsTime;
         }
 
-        if (looksOnly || (_nestedCommandDepth == 0 && _begun is not null))
+        if (looksOnly)
         {
             return facts;
         }
 
-        if (!_state.Ended && !IsAwaitingInput() && _state.PendingEvents.Count > 0)
-        {
-            Chain.RunQueued(dice, facts);
-            PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-        }
-
-        bool consumedTurn = false;
-        if (_nestedCommandDepth == 0
-            && startedInExploration
-            && costsTime
-            && !facts.Any(fact => fact is RefusedFact)
-            && !_state.Ended)
-        {
-            // Account for the spent exploration action even when movement triggered combat (R12005-9).
-            AdvanceExplorationTurn(verb, null, 1, dice, facts, allowDuringPendingCombat: true);
-            consumedTurn = true;
-        }
-
-        // Regular command dispatch has finished (and either settled turn upkeep or refused);
-        // any fight started inside exploration.pass must never flush a second/unowed upkeep (R12005-14).
-        if (outerExplorationCommand)
-        {
-            _pendingExplorationTurnUpkeep = false;
-        }
-
-        bool inExplorationNow = !_state.Ended && _state.PendingCombat is null && !IsAwaitingInput();
-        if (_nestedCommandDepth == 0
-            && !_inPassHook
-            && !_state.Ended
-            && (startedInExploration || inExplorationNow))
-        {
-            RaiseExplorationPass(command.Trim(), verb, consumedTurn, facts.Any(fact => fact is RefusedFact), dice, facts);
-        }
-
-        if (_state.PendingCombat is not null)
-        {
-            // Persist any live combatant mutations applied by turn.after / exploration.pass before returning (R12005-11).
-            Fights.SyncPendingCombatIfActive();
-        }
-
-        Lighting.RecordExploredCells();
+        rest = new CommandRest(command, startedInExploration, costsTime) { Passed = _nestedCommandDepth > 0 };
+        RunRest(rest, dice, facts);
         return facts;
         }
         finally
@@ -2273,7 +2227,10 @@ public sealed partial class CampaignRunner
     /// Returns <see langword="true"/> while the campaign is waiting on a modal menu, shop, temple, training, tavern, vault, conversation, or combat prompt.
     /// Commands and events wait for it; a fight counts from its first moment to its last.
     /// </summary>
-    public bool IsAwaitingInput() => _state.PendingCombat is not null || IsAsking();
+    public bool IsAwaitingInput() => NeedsPlayer() || SettingOut;
+
+    /// <summary>As <see cref="IsAwaitingInput"/>, but not when the party is only about to set out.</summary>
+    internal bool NeedsPlayer() => _state.PendingCombat is not null || IsAsking();
 
     /// <summary>Whether the world stands still for the player: as <see cref="IsAwaitingInput"/>, except that a fight's turns play out on the clock.</summary>
     internal bool IsWorldHeld() => (_state.PendingCombat is not null && !Fights.Playing) || IsAsking();

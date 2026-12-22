@@ -259,7 +259,7 @@ internal sealed class SessionRecorder
             Source: "clock",
             Action: "wait",
             Payload: new JsonObject { ["action"] = "wait", ["ms"] = ms },
-            ScriptLines: [$"wait {ms.ToString(CultureInfo.InvariantCulture)}ms"],
+            ScriptLines: [$"wait {ms.ToString(CultureInfo.InvariantCulture)}ms live"],
             Accepted: true,
             Refusal: null,
             Area: state?.Area.Id,

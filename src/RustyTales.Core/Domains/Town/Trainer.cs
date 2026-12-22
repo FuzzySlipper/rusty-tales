@@ -133,7 +133,7 @@ public sealed class Trainer(CampaignRunner runner)
             Opened.Open = null;
         }
 
-        runner.UndertakeCommand(lesson, runner.Calendar.DaysToGameMs(days), dice, facts);
+        runner.Undertake(lesson, runner.Calendar.DaysToGameMs(days), dice, facts);
     }
 
     /// <summary>

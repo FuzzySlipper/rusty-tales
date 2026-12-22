@@ -75,6 +75,9 @@ public sealed class AskWait
     /// <summary>Active scripted/typed conversation session state, or null when no conversation session is active.</summary>
     public DialogueSession? Session { get; set; }
 
+    /// <summary>Whether the conversation opens again once an activity begun from it has ended; what is known of it is kept until then.</summary>
+    internal bool Reopens { get; set; }
+
     /// <summary>Campaign-wide known topics unlocked across conversations.</summary>
     public HashSet<string> KnownTopics { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -879,7 +882,7 @@ public sealed class InteractionDomain : ITalesDomain
 /// </summary>
 public sealed class AskSection : StateSection<AskWait>
 {
-    private static readonly string[] Fields = ["event", "keywords", "active_speaker", "known_topics", "speakers", "session", "speaker_bound_wait"];
+    private static readonly string[] Fields = ["event", "keywords", "active_speaker", "known_topics", "speakers", "session", "speaker_bound_wait", "reopens"];
 
     public override string Id => "ask";
 
@@ -892,16 +895,22 @@ public sealed class AskSection : StateSection<AskWait>
         if (state.Event is Definition ask)
         {
             writer.WriteString("event", ask.QualifiedId);
-            if (state.Keywords.Count > 0)
-            {
-                writer.WriteStartArray("keywords");
-                foreach (string keyword in state.Keywords)
-                {
-                    writer.WriteStringValue(keyword);
-                }
+        }
 
-                writer.WriteEndArray();
+        if (state.Reopens)
+        {
+            writer.WriteBoolean("reopens", true);
+        }
+
+        if ((state.Event is not null || state.Reopens) && state.Keywords.Count > 0)
+        {
+            writer.WriteStartArray("keywords");
+            foreach (string keyword in state.Keywords)
+            {
+                writer.WriteStringValue(keyword);
             }
+
+            writer.WriteEndArray();
         }
 
         if (state.ActiveSpeakerId is not null)
@@ -931,7 +940,7 @@ public sealed class AskSection : StateSection<AskWait>
             writer.WriteBoolean("speaker_bound_wait", true);
         }
 
-        if (state.Session is DialogueSession session && (state.Event is not null || state.SpeakerBoundWait))
+        if (state.Session is DialogueSession session && (state.Event is not null || state.Reopens || state.SpeakerBoundWait))
         {
             writer.WriteStartObject("session");
             if (session.EventId is not null)
@@ -1115,6 +1124,7 @@ public sealed class AskSection : StateSection<AskWait>
             wait.SpeakerBoundWait = true;
         }
 
+        wait.Reopens = json.TryGetProperty("reopens", out JsonElement reopens) && reopens.ValueKind == JsonValueKind.True;
         DialogueSession? parsedSession = null;
         if (json.TryGetProperty("session", out JsonElement sessionEl) && sessionEl.ValueKind == JsonValueKind.Object)
         {
@@ -1148,12 +1158,16 @@ public sealed class AskSection : StateSection<AskWait>
 
         if (!json.TryGetProperty("event", out JsonElement id))
         {
-            if (json.TryGetProperty("keywords", out _))
+            if (wait.Reopens)
+            {
+                ReadKeywords(json, wait, context);
+            }
+            else if (json.TryGetProperty("keywords", out _))
             {
                 context.Error("$.keywords", "keywords belong to an open conversation; give its event.");
             }
 
-            if (wait.SpeakerBoundWait && parsedSession is not null)
+            if ((wait.SpeakerBoundWait || wait.Reopens) && parsedSession is not null)
             {
                 wait.Session = parsedSession;
             }
@@ -1182,15 +1196,21 @@ public sealed class AskSection : StateSection<AskWait>
 
         wait.Event = ask;
         wait.Session = parsedSession;
+        ReadKeywords(json, wait, context);
+        return wait;
+    }
+
+    private static void ReadKeywords(JsonElement json, AskWait wait, StateReadContext context)
+    {
         if (!json.TryGetProperty("keywords", out JsonElement keywords))
         {
-            return wait;
+            return;
         }
 
         if (keywords.ValueKind != JsonValueKind.Array)
         {
             context.Error("$.keywords", "keywords must be an array of keyword strings.");
-            return wait;
+            return;
         }
 
         int index = 0;
@@ -1207,8 +1227,6 @@ public sealed class AskSection : StateSection<AskWait>
 
             index++;
         }
-
-        return wait;
     }
 
     private static void WriteScalarMap(Utf8JsonWriter writer, string propertyName, Dictionary<string, Value> map)

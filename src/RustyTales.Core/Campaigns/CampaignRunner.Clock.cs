@@ -460,19 +460,19 @@ public sealed partial class CampaignRunner
         FinishPassing(random, facts);
         BeginWork();
         long ran = 0;
-        Answering(random, facts, () => ran = AdvanceBy(deltaMs, random, facts, paced: true));
+        Answering(random, facts, () => ran = AdvanceBy(deltaMs, new OwedSteps(Interruptible: true), random, facts, paced: true));
         ranMs = ran;
         return facts;
     }
 
-    private long AdvanceBy(int deltaMs, ITalesRandom random, List<PlayFact> facts, bool paced)
+    private long AdvanceBy(int deltaMs, OwedSteps steps, ITalesRandom random, List<PlayFact> facts, bool paced)
     {
         if (Paused || TimeStopped || ClockBlocked() || deltaMs <= 0)
         {
             return 0;
         }
 
-        ClockAdvanceResult result = PassSteps(deltaMs * TimelineScale, random, facts, paced);
+        ClockAdvanceResult result = PassSteps(deltaMs * TimelineScale, steps, random, facts, paced);
         return result.StopReason is FailedWake or WorkPause or Interrupted ? deltaMs : deltaMs - result.RemainingMs;
     }
 
@@ -501,12 +501,6 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        if (TimeStopped)
-        {
-            Owe(clock.SuperhotActionMs * TimelineScale, Passing.Steps);
-            return;
-        }
-
         // If a continuous hold or domain activity window (e.g. tactics PartyBusyUntil or a leap) is already
         // driving active time, let live frame ticks advance through that window without double-ticking.
         if (HasHeldClockInput() || AnyDomainClockActivity() || AnyDomainClockHold())
@@ -518,8 +512,7 @@ public sealed partial class CampaignRunner
         _inExplicitWait = true;
         try
         {
-            AdvanceBy(clock.SuperhotActionMs, random, facts, paced: false);
-            AnswerInterruptions(random, facts);
+            AdvanceBy(clock.SuperhotActionMs, new OwedSteps(Interruptible: false), random, facts, paced: false);
         }
         finally
         {
@@ -556,13 +549,7 @@ public sealed partial class CampaignRunner
             && Domains.Tactics.TacticsDomain.PartyBusyUntil(new CampaignContext(this, null, [])) is long until)
         {
             long steps = Math.Max(1, (until - _state.Clock.PresentMs + _state.Clock.StepMs - 1) / _state.Clock.StepMs);
-            AdvanceBy(_state.Clock.MillisecondsUntil(steps), random, facts, paced: false);
-            AnswerInterruptions(random, facts);
-        }
-
-        if (Halted)
-        {
-            Owe(0, Passing.UntilFree);
+            AdvanceBy(_state.Clock.MillisecondsUntil(steps), new OwedSteps(Interruptible: false), random, facts, paced: false);
         }
     }
 
@@ -574,7 +561,7 @@ public sealed partial class CampaignRunner
         ClockTick tick = new(index, _state.Clock.StepMs, Fights.Playing ? NothingHeld : _held, _state.Clock.PresentMs);
         foreach (ClockStep step in _rules.Domains.ClockSteps)
         {
-            if (_state.Ended || IsWorldHeld())
+            if (_state.Ended || IsWorldHeld() || SettingOut)
             {
                 break;
             }
@@ -605,7 +592,13 @@ public sealed partial class CampaignRunner
             case "wait":
                 if (words.Length == 2 && ParseDuration(words[1]) is int waitMs)
                 {
-                    return Wait(waitMs, random);
+                    return Wait(waitMs, told: true, random);
+                }
+
+                if (words.Length == 3 && words[2].Equals("live", StringComparison.OrdinalIgnoreCase) && ParseDuration(words[1]) is int liveMs)
+                {
+                    // Time that ran by itself in a recorded session: nobody asked for it, so nothing tells how far it came.
+                    return Wait(liveMs, told: false, random);
                 }
 
                 if (words.Length == 2 && ParseJumpDuration(words[1], Calendar) is long jumpGameMs)
@@ -702,7 +695,7 @@ public sealed partial class CampaignRunner
         return words.Length > 0 && words[0].Equals("wait", StringComparison.OrdinalIgnoreCase);
     }
 
-    private List<PlayFact> Wait(int ms, ITalesRandom random)
+    private List<PlayFact> Wait(int ms, bool told, ITalesRandom random)
     {
         if (!EvaluateClock(_state.Area).RunsClock)
         {
@@ -719,14 +712,7 @@ public sealed partial class CampaignRunner
         try
         {
             List<PlayFact> facts = [];
-            decimal from = ExactCalendarTime;
-            decimal asked = ms * TimelineScale;
-            AdvanceBy(ms, random, facts, paced: true);
-            if (!Halted && !_state.Ended && _state.Time.Interruptions.Count > 0 && ExactCalendarTime - from < asked)
-            {
-                facts.Add(Stopped(null, ExactCalendarTime - from, asked - (ExactCalendarTime - from)));
-            }
-
+            AdvanceBy(ms, new OwedSteps(Interruptible: true, told ? ms * TimelineScale : null), random, facts, paced: true);
             return facts;
         }
         finally

@@ -31,7 +31,7 @@ public sealed class EventChain(CampaignRunner runner)
     /// <summary>Runs the queued events, in order, while nothing waits and the adventure goes on.</summary>
     internal void RunQueued(DiceRoller dice, List<PlayFact> facts)
     {
-        while (!State.Ended && !runner.IsAwaitingInput() && State.PendingEvents.Count > 0)
+        while (!State.Ended && !runner.NeedsPlayer() && State.PendingEvents.Count > 0)
         {
             Definition next = State.PendingEvents[0];
             State.PendingEvents.RemoveAt(0);
@@ -66,6 +66,11 @@ public sealed class EventChain(CampaignRunner runner)
                         State.PendingEvents.Add(current);
                     }
 
+                    return;
+                }
+
+                if (runner.AfterActivity(current))
+                {
                     return;
                 }
 

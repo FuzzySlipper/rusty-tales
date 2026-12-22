@@ -882,6 +882,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
     private static bool RelocatedFrom(CampaignRunner runner, Definition area, ContinuousPoseState pose, double x, double y, double z)
     {
         return runner.State.Area != area
+            || runner.SettingOut
             || !pose.Active
             || pose.Area != area
             || Math.Abs(pose.X - x) > 1e-4
@@ -968,7 +969,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             && runner.Rules.References.TryGetValue((area, activeSurface.OnStayEventPath), out Definition? stayEvent))
         {
             long elapsed = pose.SurfaceStayElapsedMs.GetValueOrDefault(activeSurface.Id) + stepMs;
-            while (elapsed >= activeSurface.StayIntervalMs && runner.State.Area == area && !runner.State.Ended)
+            while (elapsed >= activeSurface.StayIntervalMs && runner.State.Area == area && !runner.State.Ended && !runner.SettingOut)
             {
                 elapsed -= activeSurface.StayIntervalMs;
                 runner.Chain.Run(stayEvent, dice, facts);
@@ -977,12 +978,12 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             pose.SurfaceStayElapsedMs[activeSurface.Id] = elapsed;
         }
 
-        if (runner.State.Area == area && !runner.State.Ended)
+        if (runner.State.Area == area && !runner.State.Ended && !runner.SettingOut)
         {
             PlaceMeshDomain.EvaluateTriggers(runner, area, pose.Pose, dice, facts, stepMs);
         }
 
-        if (runner.State.Area == area && !runner.State.Ended)
+        if (runner.State.Area == area && !runner.State.Ended && !runner.SettingOut)
         {
             WorldInteraction.ScanAutoPickups(runner, dice, facts);
         }

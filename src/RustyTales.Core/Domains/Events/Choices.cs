@@ -152,9 +152,10 @@ public sealed class Choices(CampaignRunner runner)
             facts.Add(new TextFact("That is not the right answer."));
         }
 
-        if (retry && !State.Ended && !runner.IsAwaitingInput())
+        bool reopens = retry && runner.ReopenAfterActivity(prompt);
+        if (reopens || (retry && !State.Ended && !runner.IsAwaitingInput()))
         {
-            State.PendingPrompt = prompt;
+            State.PendingPrompt = reopens ? null : prompt;
             if (speakerBound && InteractionDomain.Find(State.Domains) is AskWait retryWait)
             {
                 retryWait.SpeakerBoundWait = true;

@@ -350,7 +350,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
 
     public static DefinitionType TravelOp { get; } = new(
         "travel",
-        "Performs a costed area transition (advancing days and optionally charging currency) from a script. The operations after it run once it ends, or at once if a failed wake stops it on the way.",
+        "Performs a costed area transition (advancing days and optionally charging currency) from a script. With days, the party sets out once the handler that ran it is done, so operations after it still run before the departure. Events that they begin wait for the arrival.",
         [
             new("area", new ReferenceKind("area"), true, "Destination area (module:id)."),
             new("entry", new TextKind(), true, "Entry name in destination area."),
@@ -1021,7 +1021,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
 
     private static bool TriggerRelocated(CampaignRunner runner, Definition area, WorldPoint startPoint, int startCellX, int startCellY)
     {
-        if (runner.State.Area != area)
+        if (runner.State.Area != area || runner.SettingOut)
         {
             return true;
         }

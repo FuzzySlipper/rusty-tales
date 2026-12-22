@@ -78,7 +78,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         }
 
         List<PlayFact> facts = [];
-        return InCombat(random, facts, () =>
+        return RunCommand(random, facts, () =>
         {
             if (StoppedShort)
             {
@@ -99,7 +99,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         }
 
         List<PlayFact> facts = [];
-        return InCombat(random, facts, () =>
+        return RunCommand(random, facts, () =>
         {
             if (!_combat!.SetController(actorId, mode))
             {
@@ -124,7 +124,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         }
 
         List<PlayFact> facts = [];
-        return InCombat(random, facts, () =>
+        return RunCommand(random, facts, () =>
         {
             if (StoppedShort)
             {
@@ -151,7 +151,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         return ResumeCombat(random, facts);
     }
 
-    internal CampaignCombatCommandResult ResumeCombat(ITalesRandom random, List<PlayFact> facts) => InCombat(random, facts, () =>
+    internal CampaignCombatCommandResult ResumeCombat(ITalesRandom random, List<PlayFact> facts) => RunCommand(random, facts, () =>
     {
         if (!StoppedShort)
         {
@@ -175,6 +175,14 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         : null;
 
     private CampaignCombatCommandResult NoCombat() => new(false, "No combat is waiting for a command.", NoCombatObservation(), []);
+
+    /// <summary>One command of the fight, then what the party begins once the fight is over and what asked for the player in it.</summary>
+    private CampaignCombatCommandResult RunCommand(ITalesRandom random, List<PlayFact> facts, Func<CampaignCombatCommandResult> step)
+    {
+        CampaignCombatCommandResult? result = null;
+        runner.AnsweringFight(random, facts, () => result = InCombat(random, facts, step));
+        return result!.Accepted ? result with { Observation = _combat?.Observe() ?? result.Observation } : result;
+    }
 
     /// <summary>
     /// Runs one step against the live fight, loading it from the save first
@@ -300,7 +308,6 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 }
 
                 runner.Chain.RunQueued(dice, facts);
-                runner.AnswerAfterFight(dice.Random, facts);
             }
         }
 

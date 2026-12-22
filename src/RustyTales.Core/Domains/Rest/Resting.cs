@@ -34,7 +34,7 @@ public sealed class Resting(CampaignRunner runner)
         facts.Add(new TextFact(json.GetProperty("text").GetString()!));
         if (json.TryGetProperty("resting", out _))
         {
-            Sleep(new RestPeriod(evt, 0, State.Time.GameMs), dice, facts);
+            runner.Undertake(new RestPeriod(evt, 0, State.Time.GameMs), TimingOf(evt).PeriodMs, dice, facts);
             return null;
         }
 
@@ -122,38 +122,25 @@ public sealed class Resting(CampaignRunner runner)
 
     private Timing TimingOf(Definition evt) => new(Rules, evt, Rules.Reference(evt, "$.resting"), runner.Calendar);
 
-    /// <summary>Passes the rest's periods from <paramref name="rest"/> on, each with its own checks and recovery, and runs what follows.</summary>
-    private void Sleep(RestPeriod rest, DiceRoller dice, List<PlayFact> facts)
+    /// <summary>A period as it begins: the first is when the rest does.</summary>
+    internal RestPeriod Begin(RestPeriod rest)
     {
         Timing timing = TimingOf(rest.Event);
-        while (true)
+        if (!timing.AdvanceRoaming)
         {
-            RestPeriod period = rest;
-            CampaignRunner.JumpEnd end = CampaignRunner.Located(period.Event, "$.periods", () =>
-            {
-                if (!timing.AdvanceRoaming)
-                {
-                    runner.Actors.HoldRoamingTurnsUntil(State.Time.GameMs + timing.PeriodMs);
-                }
-
-                return runner.Undergo(period, timing.PeriodMs, dice, facts);
-            });
-
-            if (end.Owed || AfterPeriod(period, timing, end.LeftGameMs, dice, facts))
-            {
-                return;
-            }
-
-            rest = rest with { Period = rest.Period + 1 };
+            runner.Actors.HoldRoamingTurnsUntil(State.Time.GameMs + timing.PeriodMs);
         }
+
+        return rest.Period == 0 ? rest with { StartedMs = State.Time.GameMs } : rest;
     }
 
-    /// <summary>Goes on with a rest whose time was stopped in <paramref name="rest"/>, now that the period has passed.</summary>
-    internal void Resume(RestPeriod rest, decimal leftGameMs, DiceRoller dice, List<PlayFact> facts)
+    /// <summary>What a period gives once its time has passed or was cut short, and then the next one if the rest goes on.</summary>
+    internal void AfterPeriod(RestPeriod rest, decimal leftGameMs, DiceRoller dice, List<PlayFact> facts)
     {
-        if (!AfterPeriod(rest, TimingOf(rest.Event), leftGameMs, dice, facts))
+        Timing timing = TimingOf(rest.Event);
+        if (!EndsWith(rest, timing, leftGameMs, dice, facts))
         {
-            Sleep(rest with { Period = rest.Period + 1 }, dice, facts);
+            runner.Undertake(rest with { Period = rest.Period + 1 }, timing.PeriodMs, dice, facts);
         }
     }
 
@@ -161,7 +148,7 @@ public sealed class Resting(CampaignRunner runner)
     /// What one period gives, and what may break the rest off. Returns whether the rest is over, having run
     /// whatever follows it. A period that was cut short gives nothing.
     /// </summary>
-    private bool AfterPeriod(RestPeriod rest, Timing timing, decimal leftGameMs, DiceRoller dice, List<PlayFact> facts)
+    private bool EndsWith(RestPeriod rest, Timing timing, decimal leftGameMs, DiceRoller dice, List<PlayFact> facts)
     {
         Definition evt = rest.Event;
         JsonElement json = evt.Json;

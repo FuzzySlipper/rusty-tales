@@ -61,21 +61,19 @@ public sealed partial class CampaignRunner
     /// Keeps what is left of an advance that a failed wake or a pause for too much work stopped. One with
     /// nothing left is kept too, since what waits for its end (a jump's report, a fight that began on the way) still has to come.
     /// </summary>
-    private ClockAdvanceResult Owing(ClockAdvanceResult result, Passing way, OwedJump? jump = null)
+    private ClockAdvanceResult Owing(ClockAdvanceResult result, Passing way, OwedJump? jump = null, OwedSteps? steps = null)
     {
         if (result.StopReason is FailedWake or WorkPause)
         {
-            Owe(result.RemainingGameMs, way, jump);
+            Owe(new OwedTime(result.RemainingGameMs, way, jump, Steps: steps));
         }
 
         return result;
     }
 
-    private void Owe(decimal gameMs, Passing way, OwedJump? jump = null)
-    {
-        OwedWithin within = Fights.Playing ? OwedWithin.Fight : ClockIsMoving ? OwedWithin.Advance : OwedWithin.Nothing;
-        _state.Time.Owed.Add(new OwedTime(gameMs, way, jump, within));
-    }
+    private void Owe(OwedTime time) => _state.Time.Owed.Add(time with { Within = WithinNow });
+
+    private OwedWithin WithinNow => Fights.Playing ? OwedWithin.Fight : ClockIsMoving ? OwedWithin.Advance : OwedWithin.Nothing;
 
     /// <summary>
     /// Once the host has dealt with a failed wake, or goes on after a pause: runs what is still due at this
@@ -90,18 +88,19 @@ public sealed partial class CampaignRunner
         bool paused = Paused;
         bool explicitWait = _inExplicitWait;
         bool mayInterrupt = _mayInterrupt;
+        bool mayPause = _mayPause;
         Paused = false;
         _inExplicitWait = true;
-        _mayInterrupt = owed.Any(time => time is { Within: OwedWithin.Nothing, Way: Passing.Steps } or { Within: OwedWithin.Nothing, Jump.Interruptible: true });
+        _mayInterrupt = owed.Any(time => time is { Within: OwedWithin.Nothing, Steps.Interruptible: true } or { Within: OwedWithin.Nothing, Jump.Interruptible: true });
+        _mayPause = WorkPerTurn is not null;
         int away = owed.Count(IsJourney);
         _travelling += away;
         try
         {
-            if (owed is [{ Within: OwedWithin.Nothing, Way: Passing.Steps or Passing.Jump }, ..])
-            {
-                _finishMoment = true;
-            }
-            else if (owed is not [{ Within: OwedWithin.Fight } or { Way: Passing.Fight }, ..])
+            // Time stopped partway through a moment. The advance that goes on first finishes it, and so does
+            // each that another was made in, once that one is done.
+            bool partway = owed.Count > 0 && Moves(owed[0]);
+            if (!partway && owed is not [{ Within: OwedWithin.Fight } or { Way: Passing.Fight }, ..])
             {
                 WithinAnAdvance(() => RunDueClockWork(new CampaignContext(this, dice, facts)));
             }
@@ -115,7 +114,7 @@ public sealed partial class CampaignRunner
                     _travelling--;
                 }
 
-                if (_pausedForWork)
+                if (Halted)
                 {
                     _state.Time.Owed.Add(time);
                 }
@@ -128,13 +127,18 @@ public sealed partial class CampaignRunner
                     _owedInFight = inFight;
                     ResumeWaitingFight(random, facts);
                 }
-                else if (time.Within == OwedWithin.Advance)
-                {
-                    WithinAnAdvance(() => Pass(time, dice, facts));
-                }
                 else
                 {
-                    Pass(time, dice, facts);
+                    _finishMoment = partway && Moves(time);
+                    partway = time.Within == OwedWithin.Advance;
+                    if (partway)
+                    {
+                        WithinAnAdvance(() => Pass(time, dice, facts));
+                    }
+                    else
+                    {
+                        Pass(time, dice, facts);
+                    }
                 }
             }
 
@@ -148,7 +152,10 @@ public sealed partial class CampaignRunner
             Paused |= paused;
             _inExplicitWait = explicitWait;
             _mayInterrupt = mayInterrupt;
+            _mayPause = mayPause;
         }
+
+        static bool Moves(OwedTime time) => time.Way is Passing.Steps or Passing.Turns or Passing.Calendar or Passing.Jump;
     }
 
     private void Pass(OwedTime time, DiceRoller dice, List<PlayFact> facts)
@@ -156,7 +163,7 @@ public sealed partial class CampaignRunner
         switch (time.Way)
         {
             case Passing.Steps:
-                PassSteps(time.GameMs, dice.Random, facts, paced: true);
+                PassSteps(time.GameMs, time.Steps!, dice.Random, facts, paced: true);
                 break;
             case Passing.Turns:
                 PassTurns(time.GameMs, dice.Random, facts);
@@ -164,19 +171,11 @@ public sealed partial class CampaignRunner
             case Passing.Calendar:
                 AdvanceCalendarTime(time.GameMs, dice, facts);
                 break;
-            case Passing.Jump:
-                JumpEnd end = Jump(time.GameMs, time.Jump!, dice, facts, _unplayed, paced: true);
-                if (!end.Owed && time.Jump!.Activity is Activity activity)
-                {
-                    Conclude(activity, end.LeftGameMs, ActivityDice(activity, dice), facts);
-                }
-
-                break;
-            case Passing.UntilFree:
-                RunUntilPartyFree(dice.Random, facts);
-                break;
             case Passing.Command:
                 FinishCommand(time.Command!, dice.Random, facts);
+                break;
+            default:
+                RunBegun([time], dice.Random, facts);
                 break;
         }
     }
@@ -224,33 +223,52 @@ public sealed partial class CampaignRunner
         {
             if (StillPassing)
             {
-                PassOwedTime(random, facts);
+                InScope(random, facts, () => PassOwedTime(random, facts));
             }
 
-            if (gameMs <= 0 || Halted)
+            if (gameMs > 0 && !Halted)
             {
-                return;
+                InScope(random, facts, PassAsked);
             }
-
-            if (inSteps)
-            {
-                PassSteps(gameMs, random, facts, paced: true);
-                return;
-            }
-
-            OwedJump jump = new(_state.Clock.PresentMs, _state.Time.GameMs, gameMs, "wait", EmitFact: false);
-            Jump(gameMs, jump, new DiceRoller(random, _state.Seed, "tales.clock.advance"), facts, _unplayed, paced: true);
         }
         finally
         {
             _unplayed = null;
             _answersLater--;
         }
+
+        void PassAsked()
+        {
+            if (inSteps)
+            {
+                PassSteps(gameMs, new OwedSteps(Interruptible: true), random, facts, paced: true);
+                return;
+            }
+
+            OwedJump jump = new(_state.Clock.PresentMs, _state.Time.GameMs, gameMs, "wait", EmitFact: false);
+            Jump(gameMs, jump, new DiceRoller(random, _state.Seed, "tales.clock.advance"), facts, _unplayed, paced: true);
+        }
     }
 
-    /// <summary>Passes calendar time in clock steps, until something holds the clock or asks for the player.</summary>
-    private ClockAdvanceResult PassSteps(decimal gameMs, ITalesRandom random, List<PlayFact> facts, bool paced) =>
-        Owing(AdvanceSteps(gameMs, random, facts, _unplayed ?? (() => ClockBlocked() ? "held" : null), interruptible: _unplayed is null, paced), Passing.Steps);
+    /// <summary>
+    /// Passes calendar time in clock steps, until something holds the clock or, where that may stop it, asks
+    /// for the player. A <c>wait</c> then tells how far it came.
+    /// </summary>
+    private ClockAdvanceResult PassSteps(decimal gameMs, OwedSteps steps, ITalesRandom random, List<PlayFact> facts, bool paced)
+    {
+        Func<string?> stop = _unplayed ?? (() => ClockBlocked() ? "held" : null);
+        ClockAdvanceResult result = Owing(AdvanceSteps(gameMs, random, facts, stop, steps.Interruptible && _unplayed is null, paced), Passing.Steps, steps: steps);
+        if (steps.WaitGameMs is decimal asked
+            && result.StopReason is not (FailedWake or WorkPause)
+            && result.RemainingGameMs > 0
+            && _state.Time.Interruptions.Count > 0
+            && !_state.Ended)
+        {
+            facts.Add(Stopped(null, asked - result.RemainingGameMs, result.RemainingGameMs));
+        }
+
+        return result;
+    }
 
     /// <summary>Passes calendar time in clock steps between the turns of turn-based pacing, which itself holds the clock.</summary>
     private void PassTurns(decimal gameMs, ITalesRandom random, List<PlayFact> facts)
@@ -342,7 +360,7 @@ public sealed partial class CampaignRunner
         bool mayInterrupt = _mayInterrupt;
         bool mayPause = _mayPause;
         _mayInterrupt = interruptible && (mayInterrupt || !ClockIsMoving);
-        _mayPause = paced && !ClockIsMoving && WorkPerTurn is not null;
+        _mayPause = paced && WorkPerTurn is not null && (mayPause || !ClockIsMoving);
         _timelineDepth++;
         ClockAdvanceResult result;
         try
@@ -379,7 +397,7 @@ public sealed partial class CampaignRunner
         ClockDeadline left = LeftAt(requested.Basis);
         decimal leftExact = ExactCalendarTime;
         CampaignContext context = new(this, dice, facts);
-        string? Ended() => _state.Ended ? "ended" : TimeStopped ? FailedWake : null;
+        string? Ended() => _state.Ended ? "ended" : TimeStopped ? FailedWake : _pausedForWork ? WorkPause : null;
         string? Stopped() => Ended() ?? (_mayInterrupt && _state.Time.Interruptions.Count > 0 ? Interrupted : stopReason?.Invoke());
         string? stopped = _finishMoment ? Ended() : Stopped();
         _finishMoment = false;
@@ -402,7 +420,7 @@ public sealed partial class CampaignRunner
             }
 
             // A pause can fall partway through a moment, which goes on before anything else can stop it.
-            stopped = _pausedForWork ? WorkPause : Stopped();
+            stopped = Stopped();
             if (stopped is not null || ExactCalendarTime >= targetExactGame)
             {
                 break;
@@ -456,11 +474,14 @@ public sealed partial class CampaignRunner
 
             if (step is long index)
             {
-                RunDueClockWork(context, ClockPhase.Movement);
-                if (!_state.Ended && stopReason?.Invoke() is null)
+                InScope(stepRandom!, facts, () =>
                 {
-                    RunClockStep(index, stepRandom!, facts);
-                }
+                    RunDueClockWork(context, ClockPhase.Movement);
+                    if (!_state.Ended && stopReason?.Invoke() is null)
+                    {
+                        RunClockStep(index, stepRandom!, facts);
+                    }
+                });
             }
 
             void Consider(ClockDeadline due)
@@ -487,14 +508,14 @@ public sealed partial class CampaignRunner
 
     private void RunDueClockWork(CampaignContext context, ClockPhase? throughPhase = null)
     {
-        bool pausable = _mayPause && _timelineDepth == 1 && throughPhase is null;
+        bool pausable = _mayPause && throughPhase is null;
         int runs = 0;
         if (pausable)
         {
             (runs, _runsBeforePause) = (_runsBeforePause, 0);
         }
 
-        while (!_state.Ended && !TimeStopped)
+        while (!_state.Ended && !Halted)
         {
             ClockWork? dueWork = null;
             ClockDeadline due = default;
@@ -543,7 +564,15 @@ public sealed partial class CampaignRunner
             }
 
             DomainContext scheduled = context.ForScheduledWork(FormattableString.Invariant($"tales.clock_work.{dueWork.Name}.{due.Basis}.{due.AtMs}"));
-            dueWork.Run(scheduled);
+            if (throughPhase is null)
+            {
+                InScope(context.Dice!.Random, context.FactSink, () => dueWork.Run(scheduled));
+            }
+            else
+            {
+                // What it begins waits for the clock step it is part of.
+                dueWork.Run(scheduled);
+            }
         }
     }
 }

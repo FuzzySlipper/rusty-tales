@@ -80,9 +80,9 @@ internal static class ActivityCommands
     private static JsonNode? Project(DomainContext context)
     {
         CampaignTime time = CampaignContext.Of(context).Campaign.Time;
-        if (time.Owed.FirstOrDefault(owed => owed.Jump?.Activity is not null) is OwedTime { Jump.Activity: Activity underWay } left)
+        if (time.Owed.FirstOrDefault(owed => (owed.Jump?.Activity ?? owed.Next) is not null) is OwedTime left)
         {
-            return Of(underWay, left.GameMs, suspended: false, CampaignContext.Of(context).Campaign.Area);
+            return Of((left.Jump?.Activity ?? left.Next)!, left.GameMs, suspended: false, CampaignContext.Of(context).Campaign.Area);
         }
 
         return time.Suspended is SuspendedActivity stopped ? Of(stopped.Activity, stopped.LeftGameMs, suspended: true, stopped.Area) : null;

@@ -442,8 +442,7 @@ public sealed class BoardObjects(CampaignRunner runner)
             if ((State.X != beforeX || State.Y != beforeY || State.Area != beforeArea)
                 && !facts.Any(fact => fact is RefusedFact)
                 && !State.Ended
-                && State.PendingCombat is null
-                && !runner.IsAwaitingInput())
+                && !runner.NeedsPlayer())
             {
                 runner.AdvanceExplorationTurn(dirName, "move", 1, dice, facts);
             }

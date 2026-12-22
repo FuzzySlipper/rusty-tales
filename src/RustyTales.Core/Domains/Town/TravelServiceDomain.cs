@@ -341,7 +341,7 @@ public sealed class TravelServiceDomain : ITalesDomain
                 context.Emit(new TextFact(chosen.Narration));
             }
 
-            campaign.Runner.UndertakeCommand(journey, campaign.Runner.Calendar.DaysToGameMs(chosen.Days), campaign.Dice, campaign.FactSink);
+            campaign.Runner.Undertake(journey, campaign.Runner.Calendar.DaysToGameMs(chosen.Days), campaign.Dice, campaign.FactSink);
         }
     }
 }

@@ -12,14 +12,33 @@ using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Domains;
 
-/// <summary>Time still to pass, left by an advance that a failed wake or a pause for too much work stopped.</summary>
-/// <param name="GameMs">How much, in exact calendar milliseconds.</param>
-/// <param name="Way">How it was passing.</param>
+/// <summary>
+/// What time still has to do, left by an advance that a failed wake or a pause for too much work stopped. In a
+/// call it is also what begins once the event, command or scheduled work under way is done
+/// (<see cref="CampaignRunner.Undertake"/>).
+/// </summary>
+/// <param name="GameMs">How much time, in exact calendar milliseconds.</param>
+/// <param name="Way">How it passes.</param>
 /// <param name="Jump">For <see cref="Passing.Jump"/>, the whole jump, which reports itself once when it arrives.</param>
 /// <param name="Within">What it was passing inside of, which goes on after it.</param>
-/// <param name="Command">For <see cref="Passing.Command"/>, the command.</param>
-internal sealed record OwedTime(decimal GameMs, Passing Way, OwedJump? Jump = null, OwedWithin Within = OwedWithin.Nothing, string? Command = null)
+/// <param name="Command">For <see cref="Passing.Command"/>, the rest of the command.</param>
+/// <param name="Steps">For <see cref="Passing.Steps"/>, what they are for.</param>
+/// <param name="Next">For <see cref="Passing.Activity"/>, the activity that begins.</param>
+/// <param name="Event">For <see cref="Passing.Event"/>, the event; for <see cref="Passing.Reopen"/>, the conversation or prompt.</param>
+/// <param name="Area">For <see cref="Passing.Reopen"/>, where the party must still be.</param>
+internal sealed record OwedTime(
+    decimal GameMs,
+    Passing Way,
+    OwedJump? Jump = null,
+    OwedWithin Within = OwedWithin.Nothing,
+    CommandRest? Command = null,
+    OwedSteps? Steps = null,
+    Activity? Next = null,
+    Definition? Event = null,
+    Definition? Area = null)
 {
+    private const string Shape = "Owed time is { \"game_ms\": n, \"way\": \"steps\", \"turns\", \"calendar\", \"jump\", \"fight\", \"command\", \"activity\", \"event\" or \"reopen\", \"within\"?: \"advance\" or \"fight\" }, with a command's text and flags, an activity's activity, an event's event, a wait's wait_game_ms, and a jump's from_ms, from_game_ms, total_game_ms, reason, report, interruptible and activity.";
+
     public void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartObject();
@@ -49,20 +68,37 @@ internal sealed record OwedTime(decimal GameMs, Passing Way, OwedJump? Jump = nu
             }
         }
 
-        ActivityReader.WriteText(writer, "command", Command);
+        if (Steps is { Interruptible: true })
+        {
+            writer.WriteBoolean("interruptible", true);
+        }
 
+        if (Steps?.WaitGameMs is decimal wait)
+        {
+            writer.WriteNumber("wait_game_ms", wait / 1.0000000000000000000000000000m);
+        }
+
+        if (Next is not null)
+        {
+            writer.WritePropertyName("activity");
+            Next.Write(writer);
+        }
+
+        ActivityReader.WriteDefinition(writer, "event", Event);
+        ActivityReader.WriteText(writer, "area", Area?.QualifiedId);
+        Command?.Write(writer);
         writer.WriteEndObject();
     }
 
     public static OwedTime? Read(JsonElement json, string at, StateReadContext context)
     {
-        string[] fields = ["game_ms", "way", "within", "from_ms", "from_game_ms", "total_game_ms", "reason", "report", "interruptible", "activity", "command"];
+        string[] fields = ["game_ms", "way", "within", "from_ms", "from_game_ms", "total_game_ms", "reason", "report", "interruptible", "activity", "event", "area", "wait_game_ms", .. CommandRest.Fields];
         if (json.ValueKind != JsonValueKind.Object
             || json.EnumerateObject().Any(property => !fields.Contains(property.Name))
             || !json.TryGetProperty("game_ms", out JsonElement gameMs) || gameMs.ValueKind != JsonValueKind.Number || !gameMs.TryGetDecimal(out decimal owed) || owed < 0
             || !json.TryGetProperty("way", out JsonElement wayText) || wayText.ValueKind != JsonValueKind.String || !Enum.TryParse(wayText.GetString(), ignoreCase: true, out Passing way) || !Enum.IsDefined(way))
         {
-            context.Error(at, "Owed time is { \"game_ms\": n, \"way\": \"steps\", \"turns\", \"calendar\", \"untilfree\", \"fight\", \"command\" or \"jump\", \"within\"?: \"advance\" or \"fight\" }, with a command's command, and a jump's from_ms, from_game_ms, total_game_ms, reason, report, interruptible and activity.");
+            context.Error(at, Shape);
             return null;
         }
 
@@ -76,13 +112,46 @@ internal sealed record OwedTime(decimal GameMs, Passing Way, OwedJump? Jump = nu
 
         if (way == Passing.Command)
         {
-            if (json.TryGetProperty("command", out JsonElement command) && command.ValueKind == JsonValueKind.String)
+            if (CommandRest.Read(json) is CommandRest command)
             {
-                return new OwedTime(owed, way, Command: command.GetString());
+                return new OwedTime(owed, way, Command: command);
             }
 
             context.Error(at, "An owed command needs command, as text.");
             return null;
+        }
+
+        bool interruptible = json.TryGetProperty("interruptible", out JsonElement stops) && stops.ValueKind == JsonValueKind.True;
+        if (way == Passing.Activity)
+        {
+            if (json.TryGetProperty("activity", out JsonElement next))
+            {
+                // One that the modules no longer have is left out, with a warning.
+                return Activity.Read(next, $"{at}.activity", context) is Activity begins ? new OwedTime(owed, way, Within: within, Next: begins) : null;
+            }
+
+            context.Error(at, "An owed activity needs activity.");
+            return null;
+        }
+
+        if (way is Passing.Event or Passing.Reopen)
+        {
+            ActivityReader reader = new(json, at, context);
+            Definition? evt = reader.Definition(DefinitionTypes.Event, "event");
+            Definition? area = way == Passing.Reopen ? reader.Definition(DefinitionTypes.Area, "area") : null;
+            if (reader.Problem is string problem)
+            {
+                context.Dropped(at, problem);
+                return null;
+            }
+
+            return new OwedTime(owed, way, Within: within, Event: evt, Area: area);
+        }
+
+        if (way == Passing.Steps)
+        {
+            decimal? wait = json.TryGetProperty("wait_game_ms", out JsonElement waitGame) && waitGame.ValueKind == JsonValueKind.Number && waitGame.TryGetDecimal(out decimal asked) ? asked : null;
+            return new OwedTime(owed, way, Within: within, Steps: new OwedSteps(interruptible, wait));
         }
 
         if (way != Passing.Jump)
@@ -97,7 +166,6 @@ internal sealed record OwedTime(decimal GameMs, Passing Way, OwedJump? Jump = nu
             && json.TryGetProperty("report", out JsonElement report) && report.ValueKind is JsonValueKind.True or JsonValueKind.False)
         {
             Activity? activity = json.TryGetProperty("activity", out JsonElement saved) ? Activity.Read(saved, $"{at}.activity", context) : null;
-            bool interruptible = json.TryGetProperty("interruptible", out JsonElement stops) && stops.ValueKind == JsonValueKind.True;
             return new OwedTime(owed, way, new OwedJump(fromMs, fromGameMs, totalMs, reason.GetString()!, report.GetBoolean(), interruptible, activity), within);
         }
 
@@ -114,14 +182,68 @@ internal enum Passing
     Calendar,
     Jump,
 
-    /// <summary>In clock steps, as long as the party's own act takes in a stepped area.</summary>
-    UntilFree,
-
     /// <summary>No time of its own: what is left of a command once the activity it began has ended.</summary>
     Command,
 
+    /// <summary>As an activity that has not begun.</summary>
+    Activity,
+
+    /// <summary>No time of its own: an event that comes after an activity.</summary>
+    Event,
+
+    /// <summary>No time of its own: a conversation or prompt that is open again after an activity begun from it.</summary>
+    Reopen,
+
     /// <summary>As a fight's turn plays out. The fight keeps how much is left (<see cref="Combat.CombatRunner.OwedMs"/>).</summary>
     Fight,
+}
+
+/// <summary>What an advance in clock steps is for.</summary>
+/// <param name="Interruptible">Whether it stops where something asks for the player: a host's frames and <c>wait</c> do, an action's own time doesn't.</param>
+/// <param name="WaitGameMs">For <c>wait</c>, how much calendar time it asked for, to report where it stopped.</param>
+internal sealed record OwedSteps(bool Interruptible, decimal? WaitGameMs = null);
+
+/// <summary>
+/// What follows a command once its handler, and any activity it began, is done: queued events, the
+/// exploration pass, and the time a stepped or Superhot area gives it.
+/// </summary>
+internal sealed class CommandRest(string text, bool explored, bool costsTime)
+{
+    internal static readonly string[] Fields = ["command", "explored", "costs_time", "refused", "turned", "passed"];
+
+    public string Text => text;
+
+    /// <summary>Whether the party was free to explore when the command came.</summary>
+    public bool Explored => explored;
+
+    public bool CostsTime => costsTime;
+
+    /// <summary>Whether the command itself refused something.</summary>
+    public bool Refused { get; set; }
+
+    /// <summary>Whether it took its exploration turn.</summary>
+    public bool Turned { get; set; }
+
+    /// <summary>Whether <c>exploration.pass</c> has been raised for it.</summary>
+    public bool Passed { get; set; }
+
+    public void Write(Utf8JsonWriter writer)
+    {
+        writer.WriteString("command", Text);
+        writer.WriteBoolean("explored", Explored);
+        writer.WriteBoolean("costs_time", CostsTime);
+        writer.WriteBoolean("refused", Refused);
+        writer.WriteBoolean("turned", Turned);
+        writer.WriteBoolean("passed", Passed);
+    }
+
+    public static CommandRest? Read(JsonElement json)
+    {
+        bool Flag(string name) => json.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.True;
+        return json.TryGetProperty("command", out JsonElement command) && command.ValueKind == JsonValueKind.String
+            ? new CommandRest(command.GetString()!, Flag("explored"), Flag("costs_time")) { Refused = Flag("refused"), Turned = Flag("turned"), Passed = Flag("passed") }
+            : null;
+    }
 }
 
 /// <summary>What a stopped advance was made inside of.</summary>
@@ -180,6 +302,9 @@ public sealed class CampaignTime
 
     /// <summary>What has asked for the player and isn't answered yet, first come first.</summary>
     internal List<Interruption> Interruptions { get; } = [];
+
+    /// <summary>How many times something has asked for the player; each request rolls the dice of its number.</summary>
+    internal long InterruptionsAsked { get; set; }
 
     /// <summary>The journey or lesson that an interruption cut short, or null.</summary>
     internal SuspendedActivity? Suspended { get; set; }
@@ -582,11 +707,11 @@ public sealed class ClockDomain : ITalesDomain
     /// <summary>The clock section stores elapsed time, the fixed-step remainder, timeline origin, fractional calendar time and history.</summary>
     private sealed class ClockSection : StateSection<CampaignTime>
     {
-        private static readonly string[] Fields = ["days", "steps", "turns", "passes", "elapsed_ms", "remainder_ms", "jump_ms", "game_ms", "game_fraction_ms", "last_periodic_tick", "owed", "interruptions", "suspended", "history"];
+        private static readonly string[] Fields = ["days", "steps", "turns", "passes", "elapsed_ms", "remainder_ms", "jump_ms", "game_ms", "game_fraction_ms", "last_periodic_tick", "owed", "interruptions", "interruptions_asked", "suspended", "history"];
 
         public override string Id => "clock";
 
-        public override int Version => 4;
+        public override int Version => 5;
 
         public override CampaignTime Create() => new();
 
@@ -651,12 +776,22 @@ public sealed class ClockDomain : ITalesDomain
                 {
                     writer.WriteStartObject();
                     writer.WriteString("reason", interruption.Reason);
-                    writer.WriteNumber("at_ms", interruption.AtMs);
-                    ActivityReader.WriteText(writer, "event", interruption.Event?.QualifiedId);
+                    writer.WriteNumber("number", interruption.Number);
+                    if (interruption.Told)
+                    {
+                        writer.WriteBoolean("told", true);
+                    }
+
+                    ActivityReader.WriteDefinition(writer, "event", interruption.Event);
                     writer.WriteEndObject();
                 }
 
                 writer.WriteEndArray();
+            }
+
+            if (state.InterruptionsAsked > 0)
+            {
+                writer.WriteNumber("interruptions_asked", state.InterruptionsAsked);
             }
 
             if (state.Suspended is SuspendedActivity suspended)
@@ -695,7 +830,7 @@ public sealed class ClockDomain : ITalesDomain
         {
             if (json.ValueKind != JsonValueKind.Array)
             {
-                context.Error("$.interruptions", "interruptions must be an array of { \"reason\", \"at_ms\", \"event\"? }.");
+                context.Error("$.interruptions", "interruptions must be an array of { \"reason\", \"number\", \"event\"?, \"told\"? }.");
                 return;
             }
 
@@ -706,7 +841,7 @@ public sealed class ClockDomain : ITalesDomain
                 Interruption interruption = new(
                     reader.Text("reason"),
                     reader.Has("event") ? reader.Definition(DefinitionTypes.Event, "event") : null,
-                    (long)reader.Number("at_ms"));
+                    (long)reader.Number("number")) { Told = reader.Has("told") && reader.Flag("told") };
                 if (reader.Problem is string problem)
                 {
                     context.Dropped($"$.interruptions[{index}]", problem);
@@ -841,6 +976,18 @@ public sealed class ClockDomain : ITalesDomain
             if (json.TryGetProperty("interruptions", out JsonElement interruptionsEl))
             {
                 ReadInterruptions(interruptionsEl, time, context);
+            }
+
+            if (json.TryGetProperty("interruptions_asked", out JsonElement askedEl))
+            {
+                if (askedEl.ValueKind == JsonValueKind.Number && askedEl.TryGetInt64(out long askedCount) && askedCount >= 0)
+                {
+                    time.InterruptionsAsked = askedCount;
+                }
+                else
+                {
+                    context.Error("$.interruptions_asked", "interruptions_asked must be a whole number from 0.");
+                }
             }
 
             if (json.TryGetProperty("suspended", out JsonElement suspendedEl))

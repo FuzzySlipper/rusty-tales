@@ -45,7 +45,7 @@ public sealed partial class CampaignRunner
     /// <summary>How much work had run at the moment a pause fell in, so that work without end is still found (<see cref="ClockWorkRunsPerInstant"/>).</summary>
     private int _runsBeforePause;
 
-    /// <summary>Whether this advance may pause for too much work: nothing but the saved rest of it follows.</summary>
+    /// <summary>Whether this advance may pause for too much work: nothing but what is saved follows it, or the one it was made in.</summary>
     private bool _mayPause;
 
     /// <summary>Whether this advance may stop for the player, and so may one made inside it.</summary>
@@ -111,7 +111,7 @@ public sealed partial class CampaignRunner
     /// has passed. <paramref name="evt"/> runs after whatever was stopped has wrapped up.
     /// </summary>
     public void Interrupt(string reason, Definition? evt = null) =>
-        _state.Time.Interruptions.Add(new Interruption(reason, evt, _state.Time.GameMs));
+        _state.Time.Interruptions.Add(new Interruption(reason, evt, ++_state.Time.InterruptionsAsked));
 
     /// <summary>The reason something asks for the player now, or null: what a rest is broken off for.</summary>
     internal string? WantsPlayer => _state.Time.Interruptions.Count > 0 ? _state.Time.Interruptions[0].Reason : null;
@@ -126,7 +126,7 @@ public sealed partial class CampaignRunner
         }
 
         int answered = 0;
-        while (waiting.Count > 0 && !_state.Ended && !TimeStopped)
+        while (waiting.Count > 0 && !_state.Ended && !Halted)
         {
             Interruption next = waiting[0];
             waiting.RemoveAt(0);
@@ -156,7 +156,7 @@ public sealed partial class CampaignRunner
             }
             else
             {
-                Chain.Run(evt, new DiceRoller(random, _state.Seed, FormattableString.Invariant($"tales.interrupt.{next.AtMs}.{answered}")), facts);
+                InScope(random, facts, () => Chain.Run(evt, new DiceRoller(random, _state.Seed, FormattableString.Invariant($"tales.interrupt.{next.Number}")), facts));
             }
         }
 
@@ -179,7 +179,7 @@ public sealed partial class CampaignRunner
         _answersLater++;
         try
         {
-            call();
+            InScope(random, facts, call);
         }
         finally
         {
@@ -189,13 +189,17 @@ public sealed partial class CampaignRunner
         AnswerInterruptions(random, facts);
     }
 
-    /// <summary>A fight that ended by its own command answers what asked for the player in it; inside another call, that call does.</summary>
-    internal void AnswerAfterFight(ITalesRandom random, List<PlayFact> facts)
+    /// <summary>Runs a fight's command, which is a call from outside unless another one is under way.</summary>
+    internal void AnsweringFight(ITalesRandom random, List<PlayFact> facts, Action call)
     {
-        if (_answersLater == 0)
+        if (_answersLater > 0)
         {
-            AnswerInterruptions(random, facts);
+            call();
+            return;
         }
+
+        BeginWork();
+        Answering(random, facts, call);
     }
 
     /// <summary>What has asked for the player, as one sentence, when that is why time stopped; otherwise that something is already waiting.</summary>
@@ -230,39 +234,147 @@ public sealed partial class CampaignRunner
         return parts.Count == 0 ? "less than a minute" : string.Join(" ", parts);
     }
 
-    private (Activity Activity, decimal GameMs)? _begun;
-    private bool _takesActivity;
+    /// <summary>What begins once the body under way is done, in order; null when nothing does.</summary>
+    private List<OwedTime>? _begun;
 
-    /// <summary>
-    /// Starts an activity for a command that does nothing else. It runs after the command's handler, and what
-    /// is left of the command after it, so a pause or a failed wake on the way changes no order.
-    /// </summary>
-    internal void UndertakeCommand(Activity activity, decimal gameMs, DiceRoller dice, List<PlayFact> facts)
+    private int _scopes;
+
+    /// <summary>Whether something begins once the body under way is done.</summary>
+    internal bool HasBegun => _begun is not null;
+
+    /// <summary>Whether a journey does, so the party is about to leave where it stands.</summary>
+    internal bool SettingOut => _begun is not null && _begun.Any(time => time.Next is Journey);
+
+    /// <summary>Runs <paramref name="body"/> and gives what it began, which has not started yet.</summary>
+    private List<OwedTime> Collect(Action body)
     {
-        if (_takesActivity && _nestedCommandDepth == 0 && !ClockIsMoving)
+        List<OwedTime>? outer = _begun;
+        _begun = null;
+        _scopes++;
+        try
         {
-            _begun = (activity, gameMs);
-            return;
+            body();
+            return _begun ?? [];
         }
-
-        Undertake(activity, gameMs, dice, facts);
-    }
-
-    /// <summary>
-    /// Passes an activity's time and then has its result. When a failed wake or a pause for too much work
-    /// stops the time, the activity is saved with what is left, and has its result once that has passed.
-    /// </summary>
-    internal void Undertake(Activity activity, decimal gameMs, DiceRoller dice, List<PlayFact> facts, bool paced = false)
-    {
-        JumpEnd end = Undergo(activity, gameMs, dice, facts, paced);
-        if (!end.Owed)
+        finally
         {
-            Conclude(activity, end.LeftGameMs, ActivityDice(activity, dice), facts);
+            _scopes--;
+            _begun = outer;
         }
     }
 
-    /// <summary>Passes an activity's time only; the caller, or the owed time once it has passed, sees to its result.</summary>
-    internal JumpEnd Undergo(Activity activity, decimal gameMs, DiceRoller dice, List<PlayFact> facts, bool paced = false)
+    /// <summary>Runs <paramref name="body"/> and then what it began.</summary>
+    private void InScope(ITalesRandom random, List<PlayFact> facts, Action body) => RunBegun(Collect(body), random, facts);
+
+    /// <summary>
+    /// Runs <paramref name="body"/> and what it began without a pause, for a caller that goes on with
+    /// something no save holds. A failed wake still leaves the rest owed.
+    /// </summary>
+    internal void RunWhole(ITalesRandom random, List<PlayFact> facts, Action body) => RunBegun(Collect(body), random, facts, paced: false);
+
+    /// <summary>
+    /// Runs what a body began, each with everything it begins itself before the next. Where time stops, the
+    /// rest is owed in the same order.
+    /// </summary>
+    private void RunBegun(List<OwedTime> begun, ITalesRandom random, List<PlayFact> facts, bool paced = true)
+    {
+        while (begun.Count > 0 && !_state.Ended)
+        {
+            if (Halted)
+            {
+                _state.Time.Owed.AddRange(begun.Select(time => time with { Within = WithinNow }));
+                return;
+            }
+
+            OwedTime next = begun[0];
+            begun.RemoveAt(0);
+            begun.InsertRange(0, Collect(() => Start(next, new DiceRoller(random, _state.Seed, "tales.clock.advance"), facts, paced)));
+            Domains.Tactics.PartyFormation.Settle(_rules, _state);
+            Lighting.RecordExploredCells();
+            AutomapDomain.SweepExplored(this);
+        }
+    }
+
+    private void Start(OwedTime time, DiceRoller dice, List<PlayFact> facts, bool paced)
+    {
+        switch (time.Way)
+        {
+            case Passing.Activity:
+                Activity activity = time.Next switch
+                {
+                    Journey journey => journey with { From = _state.Area },
+                    RestPeriod rest => Resting.Begin(rest),
+                    _ => time.Next!,
+                };
+                End(Undergo(activity, time.GameMs, dice, facts, paced), activity);
+                break;
+            case Passing.Jump:
+                Func<string?>? stop = time.Jump!.Activity is null && !ClockIsMoving ? _unplayed : null;
+                End(Jump(time.GameMs, time.Jump, dice, facts, stop, paced), time.Jump.Activity);
+                break;
+            case Passing.Event:
+                Chain.Run(time.Event!, dice.Keyed(_state.Seed, FormattableString.Invariant($"tales.event.{time.Event!.QualifiedId}.{_state.Time.GameMs}")), facts);
+                break;
+            case Passing.Reopen:
+                Asking.Reopen(time.Event!, time.Area!);
+                break;
+        }
+
+        void End(JumpEnd end, Activity? ended)
+        {
+            if (!end.Owed && ended is not null)
+            {
+                Conclude(ended, end.LeftGameMs, ActivityDice(ended, dice), facts);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Begins an activity: its time passes, and then it has its result. That happens once the event, trigger,
+    /// script, command or scheduled work that began it is done, so nothing is left in the middle while its time
+    /// passes and it can stop anywhere. One that takes no time ends at once.
+    /// </summary>
+    internal void Undertake(Activity activity, decimal gameMs, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (gameMs <= 0 && !HasBegun && activity is not RestPeriod)
+        {
+            Conclude(activity, 0, ActivityDice(activity, dice), facts);
+        }
+        else if (_scopes == 0)
+        {
+            RunWhole(dice.Random, facts, () => Undertake(activity, gameMs, dice, facts));
+        }
+        else
+        {
+            (_begun ??= []).Add(new OwedTime(Math.Max(0, gameMs), Passing.Activity, Next: activity));
+        }
+    }
+
+    /// <summary>Puts an event off until after the activity that has begun; false when none has, so it runs now.</summary>
+    internal bool AfterActivity(Definition evt)
+    {
+        _begun?.Add(new OwedTime(0, Passing.Event, Event: evt));
+        return HasBegun;
+    }
+
+    /// <summary>
+    /// Opens a conversation or prompt again after the activity that was begun from it, if the party is still in
+    /// the area and free then; false when none has begun or something else has opened.
+    /// </summary>
+    internal bool ReopenAfterActivity(Definition talk)
+    {
+        if (!HasBegun || NeedsPlayer() || _state.Ended)
+        {
+            return false;
+        }
+
+        _begun!.Add(new OwedTime(0, Passing.Reopen, Event: talk, Area: _state.Area));
+        InteractionDomain.StateOf(_state.Domains).Reopens = talk.Json.GetProperty("kind").GetString() == "ask";
+        return true;
+    }
+
+    /// <summary>Passes an activity's time only.</summary>
+    private JumpEnd Undergo(Activity activity, decimal gameMs, DiceRoller dice, List<PlayFact> facts, bool paced)
     {
         if (gameMs <= 0)
         {
@@ -306,7 +418,7 @@ public sealed partial class CampaignRunner
                 Trainer.Conclude(lesson, leftGameMs, dice, facts);
                 break;
             case RestPeriod rest:
-                Resting.Resume(rest, leftGameMs, dice, facts);
+                Resting.AfterPeriod(rest, leftGameMs, dice, facts);
                 break;
         }
     }
@@ -336,9 +448,8 @@ public sealed partial class CampaignRunner
     {
         SuspendedActivity suspended = _state.Time.Suspended!;
         _state.Time.Suspended = null;
-        Activity activity = suspended.Activity is Journey journey ? journey with { From = _state.Area } : suspended.Activity;
-        facts.Add(new TextFact($"{activity.Name} goes on, with {DurationText(suspended.LeftGameMs)} left."));
-        UndertakeCommand(activity, suspended.LeftGameMs, dice, facts);
+        facts.Add(new TextFact($"{suspended.Activity.Name} goes on, with {DurationText(suspended.LeftGameMs)} left."));
+        Undertake(suspended.Activity, suspended.LeftGameMs, dice, facts);
     }
 
     internal void AbandonActivity(List<PlayFact> facts)
@@ -349,52 +460,81 @@ public sealed partial class CampaignRunner
 
     internal static string Lower(string sentence) => sentence.StartsWith("The ", StringComparison.Ordinal) ? "the " + sentence[4..] : sentence;
 
-    /// <summary>The activity a command began, and then the rest of that command.</summary>
-    private void RunBegun(string command, (Activity Activity, decimal GameMs) begun, ITalesRandom random, List<PlayFact> facts)
-    {
-        Undertake(begun.Activity, begun.GameMs, new DiceRoller(random, _state.Seed, "tales.clock.advance"), facts, paced: true);
-        FinishCommand(command, random, facts);
-    }
-
     /// <summary>
-    /// What a command that began an activity does after it, as every other does after its handler: queued
-    /// events, the exploration pass, and the time a stepped or Superhot area gives it. It waits if time stopped.
+    /// What a command does after its handler: queued events, its exploration turn and the exploration pass. An
+    /// activity that has begun comes before the pass, which then waits for <see cref="FinishCommand"/>.
     /// </summary>
-    private void FinishCommand(string command, ITalesRandom random, List<PlayFact> facts)
+    private void RunRest(CommandRest rest, DiceRoller dice, List<PlayFact> facts)
     {
-        if (Halted)
-        {
-            _state.Time.Owed.Add(new OwedTime(0, Passing.Command, Command: command));
-            return;
-        }
-
-        if (_state.Ended)
-        {
-            return;
-        }
-
-        string verb = SplitWords(command)[0].ToLowerInvariant();
-        DiceRoller dice = new(random, _state.Seed, $"tales.play.{_state.Commands}.after");
-        if (!IsAwaitingInput() && _state.PendingEvents.Count > 0)
+        string verb = SplitWords(rest.Text) is [string first, ..] ? first.ToLowerInvariant() : "";
+        if (!_state.Ended && !NeedsPlayer() && _state.PendingEvents.Count > 0)
         {
             Chain.RunQueued(dice, facts);
             PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
         }
 
-        if (!_state.Ended && !IsAwaitingInput())
+        rest.Refused |= facts.Any(fact => fact is RefusedFact);
+        if (!rest.Turned && !rest.Passed && rest.Explored && rest.CostsTime && !rest.Refused && !_state.Ended)
         {
-            RaiseExplorationPass(command.Trim(), verb, consumedTurn: false, refused: false, dice, facts);
+            // Account for the spent exploration action even when movement triggered combat (R12005-9).
+            rest.Turned = true;
+            AdvanceExplorationTurn(verb, null, 1, dice, facts, allowDuringPendingCombat: true);
         }
 
+        if (!rest.Passed && !HasBegun)
+        {
+            // The command has finished (and either settled turn upkeep or refused);
+            // any fight started inside exploration.pass must never flush a second/unowed upkeep (R12005-14).
+            _pendingExplorationTurnUpkeep = false;
+            rest.Passed = true;
+            rest.Refused |= facts.Any(fact => fact is RefusedFact);
+            if (!_state.Ended && (rest.Explored || !IsAwaitingInput()))
+            {
+                RaiseExplorationPass(rest.Text.Trim(), verb, rest.Turned, rest.Refused, dice, facts);
+            }
+        }
+
+        rest.Refused |= facts.Any(fact => fact is RefusedFact);
         if (_state.PendingCombat is not null)
         {
+            // Persist any live combatant mutations applied by turn.after / exploration.pass before returning (R12005-11).
             Fights.SyncPendingCombatIfActive();
         }
 
         Lighting.RecordExploredCells();
-        Domains.Tactics.PartyFormation.Settle(_rules, _state);
-        AnswerInterruptions(random, facts);
+    }
+
+    /// <summary>The rest of a command that began an activity, now that it has ended. It waits if time stopped.</summary>
+    private void FinishCommand(CommandRest rest, ITalesRandom random, List<PlayFact> facts)
+    {
+        while (!Halted && !_state.Ended && (!rest.Passed || (_state.PendingEvents.Count > 0 && !NeedsPlayer())))
+        {
+            // What the activity refused is not the command's, whether or not time stopped in between.
+            List<PlayFact> said = [];
+            DiceRoller dice = new(random, _state.Seed, FormattableString.Invariant($"tales.play.{_state.Commands}.after.{_state.Time.GameMs}"));
+            List<OwedTime> begun = Collect(() => RunRest(rest, dice, said));
+            facts.AddRange(said);
+            RunBegun(begun, random, facts);
+        }
+
+        PassActionTime(rest, random, facts);
+    }
+
+    /// <summary>The time a stepped or Superhot area gives a command that wasn't refused. What asks for the player on the way waits for the end of it.</summary>
+    private void PassActionTime(CommandRest rest, ITalesRandom random, List<PlayFact> facts)
+    {
+        if (_state.Ended || (rest.Refused && !Halted))
+        {
+            return;
+        }
+
         RunUntilPartyFree(random, facts);
-        AdvanceSuperhotDiscreteAction(true, random, facts);
+        if (Halted)
+        {
+            Owe(new OwedTime(0, Passing.Command, Command: rest));
+            return;
+        }
+
+        AdvanceSuperhotDiscreteAction(rest.CostsTime, random, facts);
     }
 }

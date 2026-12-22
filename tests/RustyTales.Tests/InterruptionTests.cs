@@ -14,6 +14,8 @@ using RustyTales.Game;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Presentation.Spatial;
+using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
 using RustyTales.Sdk.Simulations;
 
@@ -138,18 +140,20 @@ public sealed class InterruptionTests
     {
         private readonly ModuleSet _set;
         private readonly int? _work;
+        private readonly ISpatialBackend? _space;
 
         /// <param name="work">With a number, every advance pauses after that much scheduled work, and is saved and loaded there.</param>
-        public Play(TempModules scratch, string directory, int? work = null)
+        public Play(TempModules scratch, string directory, int? work = null, ISpatialBackend? space = null)
         {
             _work = work;
+            _space = space;
             _set = ModuleLoader.Load(directory, [scratch.Root], domains: TalesDomains.Default);
             Assert.Empty(_set.Diagnostics);
             RuleSet rules = _set.Rules!;
             List<ModuleDiagnostic> problems = [];
             Character hero = CharacterRules.Create(rules, Character.StampsOf(_set), new CreationRequest("Aldo", "warrior", "folk"), new DiceRoller(DeterministicRandom.Shared, 3, "hero"), problems)!;
             Assert.Empty(problems);
-            Runner = new CampaignRunner(rules, CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "road:quest", out _)!, [hero], 7)) { WorkPerTurn = work };
+            Runner = new CampaignRunner(rules, CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "road:quest", out _)!, [hero], 7)) { WorkPerTurn = work, SpatialBackend = space };
             Hero.Balances["gold"] = 100;
             Hp = 30;
             Runner.Begin(DeterministicRandom.Shared);
@@ -214,7 +218,8 @@ public sealed class InterruptionTests
             List<ModuleDiagnostic> problems = [];
             CampaignState? state = SaveFile.Read(Encoding.UTF8.GetBytes(save), "save", _set, problems, []);
             Assert.Empty(problems);
-            Runner = new CampaignRunner(_set.Rules!, state!) { WorkPerTurn = _work };
+            Runner.DisposeSpatial();
+            Runner = new CampaignRunner(_set.Rules!, state!) { WorkPerTurn = _work, SpatialBackend = _space };
             Assert.Equal(save, Save);
         }
     }
@@ -422,6 +427,9 @@ public sealed class InterruptionTests
     [InlineData("run ferry", "board direct")]
     [InlineData("run ferry", "board isle")]
     [InlineData("run school", "train 1")]
+    [InlineData("run sleep")]
+    [InlineData("run voyage")]
+    [InlineData("slip")]
     public void A_pause_for_too_much_work_changes_nothing(params string[] commands)
     {
         using TempModules scratch = new();
@@ -440,6 +448,218 @@ public sealed class InterruptionTests
         Assert.Equal((5m, 1m), (paused.Var("tally"), paused.Var("met")));
         Assert.True(paused.Pauses >= 10, $"{paused.Pauses} pauses");
         Assert.Equal(0, whole.Pauses);
+    }
+
+    /// <summary>
+    /// The same for what an event, a trigger, a script or a timer begins. The rest of what began it goes on
+    /// first, and the events that follow the activity wait for it, also in a save made partway.
+    /// </summary>
+    [Theory]
+    [InlineData("a rest event", "run sleep")]
+    [InlineData("a travel event", "run voyage")]
+    [InlineData("a travel operation", "slip")]
+    [InlineData("a cell's rest", "sleep", "move forward")]
+    [InlineData("a cell's journey", "voyage", "move forward")]
+    [InlineData("a script's rest and what it runs next", "lodge")]
+    [InlineData("a script's journey and what it runs next", "sail")]
+    [InlineData("a rest a script wrote", "camp-out")]
+    [InlineData("a rest from a timer in a wait", "later", "wait 1d")]
+    [InlineData("a rest from a timer in clock steps", "soon", "wait 3s")]
+    [InlineData("a rest and the time that the action itself takes", "superhot", "run sleep")]
+    public void What_an_event_or_a_script_begins_pauses_and_changes_nothing(string what, params string[] commands)
+    {
+        using TempModules scratch = new();
+        string place = commands[0] is "sleep" or "voyage" ? $"\"cells\": [{{ \"at\": [1, 0], \"event\": \"{commands[0]}\" }}]," : "";
+        string clock = commands[0] switch
+        {
+            "soon" => "\"clock\": { \"mode\": \"real_time\" },",
+            "superhot" => "\"clock\": { \"mode\": \"real_time\", \"superhot\": true, \"superhot_action_ms\": 500 },",
+            _ => "",
+        };
+        string directory = Write(scratch, clock + place, """
+            command("lodge", () => { op({ op: "run_event", event: "road:sleep" }); op({ op: "run_event", event: "road:arrived" }); say("a room is taken"); });
+            command("sail", () => {
+                op({ op: "travel", area: "road:isle", entry: "quay", days: 2, interrupted_at: { area: "road:camp", entry: "fire" } });
+                op({ op: "run_event", event: "road:arrived" });
+                op({ op: "run_event", event: "road:sleep" });
+            });
+            command("camp-out", () => { op({ op: "event", event: { kind: "rest", text: "Under the stars.", resting: "tiny-rules:sleep", periods: 3, tracks: [], next: "road:rested" } }); });
+            timer("bed", () => { op({ op: "run_event", event: "road:sleep" }); op({ op: "run_event", event: "road:arrived" }); });
+            command("later", () => { after(3600000, "bed"); });
+            command("soon", () => { after(1000, "bed"); });
+            """);
+        string[] all = [commands[0] == "soon" ? "crowd 0.02 5" : "crowd 60 5", "rider 150 tally other", .. commands.Where(each => each is not ("sleep" or "voyage" or "superhot")), "wait 1h"];
+        Play whole = new(scratch, directory);
+        Play paused = new(scratch, directory, work: 1);
+        string told = Told(whole.Do(all));
+        Assert.Equal(told, Told(paused.Do(all)));
+        Assert.Equal(whole.Save, paused.Save);
+        Assert.Equal(6m, paused.Var("tally"));
+        Assert.True(paused.Pauses >= 10, $"{what}: {paused.Pauses} pauses");
+        Assert.Equal(0, whole.Pauses);
+        Assert.True(whole.Hp > 30 || whole.Area == "isle", what);
+    }
+
+    /// <summary>Walking into a trigger that travels ends the walk there, and the journey pauses like any other.</summary>
+    [Fact]
+    public void A_journey_that_a_trigger_begins_pauses_and_changes_nothing()
+    {
+        using TempModules scratch = new();
+        string directory = Write(scratch);
+        scratch.Write(Path.Combine("road", "yard.json"), """
+            [
+              { "type": "event", "id": "to_yard", "kind": "teleport", "area": "yard", "entry": "gate" },
+              { "type": "area", "id": "yard", "name": "Yard", "renderer": "place_mesh", "clock": { "mode": "real_time" },
+                "continuous": { "bounds": { "min": [0, 0, -2], "max": [20, 10, 6] }, "eye_height": 1.5 },
+                "place_mesh": {
+                  "materials": [{ "id": "stone", "color": "#888888" }],
+                  "parts": [{ "id": "floor", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [20, 10, 0] }] }],
+                  "triggers": [
+                    { "id": "road_out", "kind": "portal", "min": [8, 0, 0], "max": [9, 10, 3], "travel": { "area": "isle", "entry": "quay", "days": "2", "currency": "gold", "cost": "10" } },
+                    { "id": "beyond", "kind": "plate", "min": [9, 0, -0.2], "max": [12, 10, 0.5], "event": "rider" }
+                  ]
+                },
+                "entries": { "gate": { "at": [2, 5], "pos": [2, 5, 0], "facing": "east", "yaw": 90 } } }
+            ]
+            """);
+        string[] all = ["run to_yard", "crowd 60 5", "goto 15 5", "wait 1h"];
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            Play whole = new(scratch, directory, space: new EngineSpatialBackend(engine.Spatial));
+            Play paused = new(scratch, directory, work: 1, new EngineSpatialBackend(engine.Spatial));
+            string told = Told(whole.Do(all));
+            Assert.Equal(("isle", 90m, 0m, 5m), (whole.Area, whole.Gold, whole.Var("met"), whole.Var("tally")));
+            Assert.Equal(told, Told(paused.Do(all)));
+            Assert.Equal(whole.Save, paused.Save);
+            Assert.True(paused.Pauses >= 5, $"{paused.Pauses} pauses");
+            whole.Runner.DisposeSpatial();
+            paused.Runner.DisposeSpatial();
+        });
+    }
+
+    /// <summary>A request in the middle, a failure in the middle, and a pause after every wake: the rest of the script comes after the journey each time.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1)]
+    public void What_a_script_runs_after_a_journey_waits_for_it(int? work)
+    {
+        using TempModules scratch = new();
+        Play play = new(scratch, Write(scratch, script: """
+            command("sail", () => {
+                op({ op: "travel", area: "road:isle", entry: "quay", days: 2 });
+                op({ op: "run_event", event: "road:arrived" });
+                say(`cast off at ${read("campaign.game_ms")}`);
+            });
+            on("campaign.event", (e) => { if (e.event === "road:arrived") say(`arrived at ${read("campaign.game_ms")}`); });
+            """), work);
+        play.Do("rider 60 break", "crowd 60 5", "sail");
+        Assert.True(play.Runner.TimeStopped);
+        Assert.Equal((1 * Hour, 0m), (play.Now, play.Var("arrived")));
+        play.Runner.State.Variables["broken"] = Kernel.Expressions.Value.Of(false);
+        List<PlayFact> facts = play.Do("reload", "simulation retry");
+        Assert.Equal(("isle", 1m, 5m), (play.Area, play.Var("arrived"), play.Var("tally")));
+        Assert.Contains($"arrived at {2 * Day}", Told(facts));
+        Assert.Contains($"after sail: {2 * Day} in road:isle", Told(facts));
+    }
+
+    /// <summary>A conversation, or a prompt that may be tried again, is open again after the rest that it led to.</summary>
+    [Theory]
+    [InlineData("run innkeeper", "ask bed", "ask bed")]
+    [InlineData("run riddle", "answer wrong", "answer wrong")]
+    public void A_conversation_is_open_again_after_a_rest(params string[] commands)
+    {
+        using TempModules scratch = new();
+        string directory = Write(scratch);
+        scratch.Write(Path.Combine("road", "inn.json"), """
+            [
+              { "type": "event", "id": "innkeeper", "kind": "ask", "text": "Good evening.", "topics": [{ "keywords": ["bed"], "text": "Sleep well.", "next": "sleep" }] },
+              { "type": "event", "id": "riddle", "kind": "prompt", "text": "What walks on four legs?", "answers": ["man"], "retry": true, "on_failure": "sleep" }
+            ]
+            """);
+        Play whole = new(scratch, directory);
+        Play paused = new(scratch, directory, work: 1);
+        string[] all = ["crowd 60 5", .. commands];
+        foreach (string command in all)
+        {
+            string told = Told(whole.Do(command));
+            Assert.Equal(told, Told(paused.Do(command)));
+            Assert.Equal(whole.Save, paused.Save);
+        }
+
+        Assert.Equal((16 * Hour, 2m), (whole.Now, whole.Var("rested")));
+        Assert.True(whole.Runner.IsAwaitingInput());
+        Assert.True(paused.Pauses >= 5, $"{paused.Pauses} pauses");
+    }
+
+    /// <summary>1.8 of 3 seconds pass before the rider calls: one report says so, also when time stopped on the way.</summary>
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(1, false)]
+    [InlineData(null, true)]
+    [InlineData(1, true)]
+    public void A_wait_in_seconds_reports_once_how_far_it_came(int? work, bool fails)
+    {
+        using TempModules scratch = new();
+        Play play = new(scratch, Write(scratch, "\"clock\": { \"mode\": \"real_time\" },"), work);
+        play.Do("crowd 0.02 5", "rider 0.03 call");
+        List<PlayFact> facts = [];
+        if (fails)
+        {
+            play.Do("rider 0.01 break other");
+            facts = play.Do("wait 3s");
+            Assert.True(play.Runner.TimeStopped);
+            Assert.DoesNotContain(facts, fact => fact is InterruptedFact);
+            play.Runner.State.Variables["broken"] = Kernel.Expressions.Value.Of(false);
+        }
+
+        facts.AddRange(play.Do(fails ? "simulation retry" : "wait 3s"));
+        InterruptedFact stopped = Assert.Single(facts.OfType<InterruptedFact>());
+        Assert.Equal(("A rider catches up with you.", 1800L, 1200L), (stopped.Reason, stopped.GameMs, stopped.LeftGameMs));
+        Assert.Equal((1800L, 5m, 1m), (play.Now, play.Var("tally"), play.Var("met")));
+        Assert.Equal(work is null, play.Pauses == 0);
+    }
+
+    /// <summary>
+    /// The time an action takes, in a Superhot or a stepped area, isn't the player's to break off: a rider who
+    /// calls halfway is answered at the end of it, after what comes due later in it, also when a wake fails on the way.
+    /// </summary>
+    [Theory]
+    [InlineData("superhot", false)]
+    [InlineData("superhot", true)]
+    [InlineData("stepped", false)]
+    [InlineData("stepped", true)]
+    public void An_action_finishes_before_what_asks_for_the_player_is_answered(string mode, bool fails)
+    {
+        using TempModules scratch = new();
+        string clock = mode == "stepped"
+            ? "\"clock\": { \"mode\": \"stepped\" },"
+            : "\"clock\": { \"mode\": \"real_time\", \"superhot\": true, \"superhot_action_ms\": 500 },";
+        string directory = Write(scratch, clock, """
+            command("scene", (words) => {
+                const at = (name: string, kind: string, ms: number) => op({ op: "start_group", simulation: "riders", group: name, state: { kind }, next: Number(read("campaign.game_ms")) + ms });
+                if (words[1] === "fails") at("lame", "break", 200);
+                at("caller", "call", 300);
+                at("late", "tally", 400);
+            });
+            on("campaign.event", (e) => { if (e.event === "road:rider") say(`met at ${read("campaign.game_ms")}, tally ${read("vars.tally")}`); });
+            """, """{ "type": "body", "id": "walker", "name": "Walker", "step_ms": 500 },""");
+        scratch.Write(Path.Combine("road", "tactics.json"), """[{ "type": "tactics", "id": "hall_bodies", "area": "hall", "bodies": [{ "id": "party", "body": "tiny-rules:walker", "name": "Party", "party": true }] }]""");
+        Play play = new(scratch, directory);
+        long start = play.Now;
+
+        // Every command is an action in a Superhot area; in a stepped one a step is, and this one isn't.
+        List<PlayFact> facts = play.Do([fails ? "scene fails" : "scene now", .. mode == "stepped" ? new[] { "move forward" } : []]);
+        if (fails)
+        {
+            Assert.True(play.Runner.TimeStopped);
+            Assert.Equal((start + 200, 0m), (play.Now, play.Var("met")));
+            play.Runner.State.Variables["broken"] = Kernel.Expressions.Value.Of(false);
+            facts = play.Do("reload", "simulation retry");
+        }
+
+        Assert.Contains($"met at {start + 500}, tally 1", Told(facts));
+        Assert.Equal((start + 500, 1m), (play.Now, play.Var("met")));
     }
 
     /// <summary>After the same time on the same road, only something that asks for the player gives control back to them.</summary>
@@ -461,7 +681,7 @@ public sealed class InterruptionTests
 
         CampaignRunner asked = Stopped("call", null);
         Assert.Equal((false, false, false, "camp"), (asked.StillPassing, asked.TimeStopped, asked.PartyAway, asked.State.Area.Id));
-                CampaignRunner failed = Stopped("break", null);
+        CampaignRunner failed = Stopped("break", null);
         Assert.Equal((false, true, true, "hall"), (failed.StillPassing, failed.TimeStopped, failed.PartyAway, failed.State.Area.Id));
         Assert.Contains(failed.Execute("move forward", DeterministicRandom.Shared), fact => fact is RefusedFact);
         CampaignRunner busy = Stopped("tally", 1);

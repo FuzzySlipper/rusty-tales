@@ -236,7 +236,8 @@ public sealed partial class Asking
                 int factStart = facts.Count;
                 State.PendingAsk = null;
                 RunInSpeakerInteraction(() => runner.Chain.Run(nextEvent, dice, facts));
-                if (!State.Ended && !runner.IsAwaitingInput() && State.Area == areaBefore)
+                bool reopens = runner.ReopenAfterActivity(ask);
+                if (reopens || (!State.Ended && !runner.IsAwaitingInput() && State.Area == areaBefore))
                 {
                     for (int i = factStart; i < facts.Count; i++)
                     {
@@ -246,8 +247,8 @@ public sealed partial class Asking
                         }
                     }
 
-                    State.PendingAsk = ask;
-                    if (promptChanged)
+                    State.PendingAsk = reopens ? null : ask;
+                    if (promptChanged && !reopens)
                     {
                         facts.Add(AskPrompt()!);
                     }
@@ -895,13 +896,15 @@ public sealed partial class Asking
                     State.PendingAsk = null;
                 }
 
+                // The table goes on from here, and no save holds its place, so what the event begins runs whole.
+                void RunEvent() => runner.RunWhole(dice.Random, facts, () => runner.Chain.Run(pendingEvent, dice, facts));
                 if (speakerBound)
                 {
-                    RunInSpeakerInteraction(() => runner.Chain.Run(pendingEvent, dice, facts));
+                    RunInSpeakerInteraction(RunEvent);
                 }
                 else
                 {
-                    runner.Chain.Run(pendingEvent, dice, facts);
+                    RunEvent();
                 }
 
                 if (_actionTableAborted)
