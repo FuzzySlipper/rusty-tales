@@ -665,7 +665,7 @@
     const startArea = g.areas.find((a) => a.isStartArea) || g.areas[0];
     const adj = new Map(g.areas.map((a) => [a.id, []]));
     for (const link of g.navigationLinks) {
-      if (link.kind === "teleport" && adj.has(link.fromArea) && link.fromArea !== link.toArea) {
+      if ((link.kind === "teleport" || link.kind === "travel") && adj.has(link.fromArea) && link.fromArea !== link.toArea) {
         adj.get(link.fromArea).push(link.toArea);
       }
     }
@@ -766,7 +766,7 @@
         "marker-end": marker,
       });
       edgeGroup.appendChild(path);
-      const rawLabel = link.kind === "teleport" && link.toEntry
+      const rawLabel = (link.kind === "teleport" || link.kind === "travel") && link.toEntry
         ? `${link.toEntry} (${shortId(link.viaEvent)})`
         : link.label;
       const pillText = rawLabel.length > 26 ? rawLabel.slice(0, 25) + "…" : rawLabel;

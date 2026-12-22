@@ -138,6 +138,77 @@ public sealed class WorkbenchGraphTests
         Assert.Contains(graph.Issues, i => i.Code == "unreachable_event" && i.EventId == "diag-camp:orphan_evt");
     }
 
+    /// <summary>
+    /// The graph takes events and travel from the references the loader records,
+    /// so a field it has no name for (a surface's <c>on_stay</c>, a wipe's
+    /// event) still reaches its event; only one nothing names is reported.
+    /// </summary>
+    [Fact]
+    public void GraphReachesEventsThroughAnyFieldThatNamesOne()
+    {
+        using TempModules modules = new();
+        string campaign = modules.Manifest("ref-camp", $$"""
+            { "format": 1, "id": "ref-camp", "kind": "campaign", "version": "0.1.0", "title": "References",
+              "requires": [{{TempModules.Require("classic", "*")}}, {{TempModules.Require("placeholder-art", "*")}}], "provenance": "Test",
+              "scripts": { "files": ["scripts/world.ts"], "state": { "n": 0 } } }
+            """);
+        modules.Write("ref-camp/scripts/out/world.js", """
+            command("ring", () => { op({ op: "run_event", event: "from_script" }); });
+            """);
+        modules.Write("ref-camp/areas.json", """
+            [
+              {
+                "type": "area", "id": "hall", "name": "Hall", "renderer": "place_mesh", "clock": { "mode": "real_time" },
+                "continuous": {
+                  "bounds": { "min": [0, 0, -1], "max": [18, 12, 8] },
+                  "geometry": { "floor_z": 0.0 },
+                  "surfaces": [ { "id": "acid", "kind": "hazard", "min": [2, 2, -1], "max": [4, 4, 1], "on_stay": "burn", "stay_interval_ms": 900 } ]
+                },
+                "place_mesh": {
+                  "materials": [ { "id": "stone", "color": "#777777" } ],
+                  "parts": [ { "id": "floor", "material": "stone", "boxes": [ { "min": [0, 0, -0.5], "max": [18, 12, 0] } ] } ],
+                  "triggers": [
+                    { "id": "plate", "kind": "plate", "min": [5, 5, 0], "max": [6, 6, 1], "event": "plate_down" },
+                    { "id": "gate", "kind": "portal", "min": [8, 5, 0], "max": [9, 6, 1], "travel": { "area": "yard", "entry": "in" } }
+                  ]
+                },
+                "interactables": [ { "id": "well", "name": "Well", "kind": "well", "pos": [4.2, 6.0, 0.8], "radius": 0.6, "event": "drink" } ],
+                "entries": { "start": { "at": [1, 1], "facing": "east", "pos": [1, 1, 0], "yaw": 90, "pitch": 0 } }
+              },
+              { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+", "|  |", "+--+"],
+                "entries": { "in": { "at": [0, 0], "facing": "north" } }, "cells": [ { "at": [0, 0], "event": "finish" } ] }
+            ]
+            """);
+        modules.Write("ref-camp/events.json", """
+            [
+              { "type": "event", "id": "burn", "kind": "text", "text": "It burns.", "next": "burn_more" },
+              { "type": "event", "id": "burn_more", "kind": "text", "text": "Still." },
+              { "type": "event", "id": "plate_down", "kind": "text", "text": "Click." },
+              { "type": "event", "id": "drink", "kind": "text", "text": "Cool water." },
+              { "type": "event", "id": "rescued", "kind": "text", "text": "Back home." },
+              { "type": "event", "id": "from_script", "kind": "text", "text": "Ding." },
+              { "type": "event", "id": "finish", "kind": "end", "text": "Done." },
+              { "type": "event", "id": "orphan", "kind": "text", "text": "Never.", "next": "orphan_next" },
+              { "type": "event", "id": "orphan_next", "kind": "text", "text": "Never either." }
+            ]
+            """);
+        modules.Write("ref-camp/campaign.json", """
+            { "type": "campaign", "id": "main", "name": "References", "start": { "area": "hall", "entry": "start" },
+              "party": { "min": 1, "max": 4 }, "wipe": { "area": "hall", "entry": "start", "event": "rescued" } }
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campaign, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        Assert.True(set.IsValid, string.Join("; ", set.Diagnostics.Select(d => $"{d.JsonPath}: {d.Message}")));
+
+        ModuleGraph graph = ModuleGraphBuilder.Build(set);
+        Assert.Equal(
+            ["ref-camp:orphan", "ref-camp:orphan_next"],
+            graph.Issues.Where(issue => issue.Code == "unreachable_event").Select(issue => issue.EventId));
+        Assert.DoesNotContain(graph.Issues, issue => issue.Code is "unreachable_area" or "dead_end_area");
+        GraphEventTrigger drink = Assert.Single(graph.Events.Single(evt => evt.LocalId == "drink").Triggers);
+        Assert.Equal(("interactables", "ref-camp:hall", "well", 4, 6), (drink.Kind, drink.AreaId, drink.DoorId, drink.X, drink.Y));
+    }
+
     [Fact]
     public async Task WorkbenchServerServesSpaGraphDefinitionsAssetsAndLiveReload()
     {

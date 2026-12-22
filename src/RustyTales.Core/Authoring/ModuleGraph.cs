@@ -1,5 +1,7 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
@@ -401,7 +403,7 @@ public sealed record GraphIssue(
     string? DoorId = null);
 
 /// <summary>Builds a <see cref="ModuleGraph"/> from a loaded <see cref="ModuleSet"/>.</summary>
-public static class ModuleGraphBuilder
+public static partial class ModuleGraphBuilder
 {
     /// <summary>Areas with more than this many cells (128×128) emit compact graph output (authored cells only; no full edge/frame matrices) while preserving full reachability analysis.</summary>
     private const int LargeGraphAreaCellLimit = 16384;
@@ -509,16 +511,11 @@ public static class ModuleGraphBuilder
         Dictionary<string, List<GraphEventEdge>> outEdges = eventDefs.ToDictionary(def => def.QualifiedId, _ => new List<GraphEventEdge>(), StringComparer.Ordinal);
         List<GraphEventEdge> allEventEdges = [];
 
-        Dictionary<string, (string TargetAreaId, string TargetEntry)> teleports = new(StringComparer.Ordinal);
+        Dictionary<string, List<GraphSite>> travels = new(StringComparer.Ordinal);
         Dictionary<string, string> generatorTeleports = new(StringComparer.Ordinal);
         Dictionary<string, List<string>> openEventsByDoorId = new(StringComparer.Ordinal);
         Dictionary<string, List<string>> itemSourcesByItemId = new(StringComparer.Ordinal);
         Dictionary<string, List<GraphEventTrigger>> triggersByEvent = eventDefs.ToDictionary(def => def.QualifiedId, _ => new List<GraphEventTrigger>(), StringComparer.Ordinal);
-
-        if (introEventId is not null && triggersByEvent.TryGetValue(introEventId, out List<GraphEventTrigger>? introTriggers))
-        {
-            introTriggers.Add(new GraphEventTrigger("campaign_intro", startAreaId, null, null, null, null, true));
-        }
 
         foreach (Definition evt in eventDefs)
         {
@@ -530,219 +527,28 @@ public static class ModuleGraphBuilder
                 allEventEdges.Add(edge);
             }
 
-            if (TryRef(rules, evt, "$.next") is Definition nextDef)
+            foreach (GraphSite site in GraphSite.Of(rules, evt, DefinitionTypes.Event))
             {
-                AddEdge(nextDef.QualifiedId, "next", "next");
+                (string edgeKind, string label, string? guard) = DescribeEdge(kind, site);
+                AddEdge(site.Target.QualifiedId, edgeKind, label, guard);
+            }
+
+            if (TryRef(rules, evt, "$.encounter") is Definition encDef)
+            {
+                foreach (GraphSite site in GraphSite.Of(rules, encDef, DefinitionTypes.Event))
+                {
+                    AddEdge(site.Target.QualifiedId, "trigger", site.TopField == "triggers" ? $"trigger {site.Ordinal}" : site.Path[2..], site.Guard);
+                }
+            }
+
+            travels[evt.QualifiedId] = GraphSite.Of(rules, evt, DefinitionTypes.Area).Where(site => site.Arrival is not null).ToList();
+            if (TryRef(rules, evt, "$.generator") is Definition destGen)
+            {
+                generatorTeleports[evt.QualifiedId] = destGen.QualifiedId;
             }
 
             switch (kind)
             {
-                case "menu" when evt.Json.TryGetProperty("options", out JsonElement options):
-                {
-                    int idx = 0;
-                    foreach (JsonElement opt in options.EnumerateArray())
-                    {
-                        if (TryRef(rules, evt, $"$.options[{idx}].next") is Definition optNext)
-                        {
-                            string label = TryString(opt, "label") ?? $"Option {idx + 1}";
-                            string? guard = TryString(opt, "when");
-                            AddEdge(optNext.QualifiedId, "choice", label, guard);
-                        }
-
-                        idx++;
-                    }
-
-                    break;
-                }
-                case "ask":
-                {
-                    if (evt.Json.TryGetProperty("topics", out JsonElement topics))
-                    {
-                        int idx = 0;
-                        foreach (JsonElement topic in topics.EnumerateArray())
-                        {
-                            if (TryRef(rules, evt, $"$.topics[{idx}].next") is Definition topicNext)
-                            {
-                                string label = topic.TryGetProperty("keywords", out JsonElement kws) && kws.GetArrayLength() > 0
-                                    ? kws[0].GetString()!
-                                    : $"topic {idx + 1}";
-                                string? guard = TryString(topic, "when");
-                                AddEdge(topicNext.QualifiedId, "ask", label, guard);
-                            }
-
-                            idx++;
-                        }
-                    }
-
-                    if (TryRef(rules, evt, "$.default_next") is Definition defaultNext)
-                    {
-                        AddEdge(defaultNext.QualifiedId, "ask_default", "default");
-                    }
-
-                    if (TryRef(rules, evt, "$.bye_next") is Definition byeNext)
-                    {
-                        AddEdge(byeNext.QualifiedId, "ask_bye", "bye");
-                    }
-
-                    break;
-                }
-                case "prompt":
-                {
-                    if (TryRef(rules, evt, "$.on_success") is Definition successNext)
-                    {
-                        AddEdge(successNext.QualifiedId, "prompt_success", "success");
-                    }
-
-                    if (TryRef(rules, evt, "$.on_failure") is Definition failNext)
-                    {
-                        AddEdge(failNext.QualifiedId, "prompt_failure", "failure");
-                    }
-
-                    if (TryRef(rules, evt, "$.on_cancel") is Definition cancelNext)
-                    {
-                        AddEdge(cancelNext.QualifiedId, "prompt_cancel", "cancel");
-                    }
-
-                    break;
-                }
-                case "branch":
-                {
-                    if (evt.Json.TryGetProperty("branches", out JsonElement branches))
-                    {
-                        int idx = 0;
-                        foreach (JsonElement br in branches.EnumerateArray())
-                        {
-                            if (TryRef(rules, evt, $"$.branches[{idx}].next") is Definition brNext)
-                            {
-                                string? guard = TryString(br, "when");
-                                AddEdge(brNext.QualifiedId, "branch", guard ?? $"branch {idx + 1}", guard);
-                            }
-
-                            idx++;
-                        }
-                    }
-
-                    if (TryRef(rules, evt, "$.otherwise") is Definition otherwiseDef)
-                    {
-                        AddEdge(otherwiseDef.QualifiedId, "otherwise", "otherwise");
-                    }
-
-                    break;
-                }
-                case "check" or "pay":
-                {
-                    if (TryRef(rules, evt, "$.on_success") is Definition succ)
-                    {
-                        AddEdge(succ.QualifiedId, "success", "on_success");
-                    }
-
-                    if (TryRef(rules, evt, "$.on_failure") is Definition fail)
-                    {
-                        AddEdge(fail.QualifiedId, "failure", "on_failure");
-                    }
-
-                    break;
-                }
-                case "observe":
-                {
-                    if (TryRef(rules, evt, "$.on_observed") is Definition observed)
-                    {
-                        AddEdge(observed.QualifiedId, "observed", "on_observed");
-                    }
-
-                    if (TryRef(rules, evt, "$.on_unseen") is Definition unseen)
-                    {
-                        AddEdge(unseen.QualifiedId, "unseen", "on_unseen");
-                    }
-
-                    break;
-                }
-                case "combat":
-                {
-                    if (TryRef(rules, evt, "$.on_win") is Definition win)
-                    {
-                        AddEdge(win.QualifiedId, "win", "on_win");
-                    }
-
-                    if (TryRef(rules, evt, "$.on_lose") is Definition lose)
-                    {
-                        AddEdge(lose.QualifiedId, "lose", "on_lose");
-                    }
-
-                    if (TryRef(rules, evt, "$.on_draw") is Definition draw)
-                    {
-                        AddEdge(draw.QualifiedId, "draw", "on_draw");
-                    }
-
-                    if (TryRef(rules, evt, "$.on_flee") is Definition flee)
-                    {
-                        AddEdge(flee.QualifiedId, "flee", "on_flee");
-                    }
-
-                    if (TryRef(rules, evt, "$.encounter") is Definition encDef
-                        && encDef.Json.TryGetProperty("triggers", out JsonElement encTriggers))
-                    {
-                        int tIdx = 0;
-                        foreach (JsonElement triggerEl in encTriggers.EnumerateArray())
-                        {
-                            if (TryRef(rules, encDef, $"$.triggers[{tIdx}].event") is Definition trigEvt)
-                            {
-                                string? guard = TryString(triggerEl, "when");
-                                AddEdge(trigEvt.QualifiedId, "trigger", $"trigger {tIdx + 1}", guard);
-                            }
-
-                            tIdx++;
-                        }
-                    }
-
-                    break;
-                }
-                case "take" or "join" or "dismiss":
-                {
-                    if (TryRef(rules, evt, "$.on_refused") is Definition refused)
-                    {
-                        AddEdge(refused.QualifiedId, "refused", "on_refused");
-                    }
-
-                    break;
-                }
-                case "rest":
-                {
-                    if (TryRef(rules, evt, "$.wandering.event") is Definition wandering)
-                    {
-                        AddEdge(wandering.QualifiedId, "wandering", "wandering", TryString(evt.Json.GetProperty("wandering"), "when"));
-                    }
-
-                    if (TryRef(rules, evt, "$.ambush.on_win") is Definition ambushWin)
-                    {
-                        AddEdge(ambushWin.QualifiedId, "ambush_win", "ambush.on_win");
-                    }
-
-                    if (TryRef(rules, evt, "$.ambush.on_lose") is Definition ambushLose)
-                    {
-                        AddEdge(ambushLose.QualifiedId, "ambush_lose", "ambush.on_lose");
-                    }
-
-                    if (TryRef(rules, evt, "$.ambush.on_flee") is Definition ambushFlee)
-                    {
-                        AddEdge(ambushFlee.QualifiedId, "ambush_flee", "ambush.on_flee");
-                    }
-
-                    break;
-                }
-                case "teleport":
-                {
-                    if (TryRef(rules, evt, "$.area") is Definition destArea && TryString(evt.Json, "entry") is string destEntry)
-                    {
-                        teleports[evt.QualifiedId] = (destArea.QualifiedId, destEntry);
-                    }
-                    else if (TryRef(rules, evt, "$.generator") is Definition destGen)
-                    {
-                        generatorTeleports[evt.QualifiedId] = destGen.QualifiedId;
-                    }
-
-                    break;
-                }
                 case "open":
                 {
                     if (TryString(evt.Json, "door") is string doorId)
@@ -810,69 +616,135 @@ public static class ModuleGraphBuilder
         HashSet<string> reachableEvents = new(StringComparer.Ordinal);
         Dictionary<string, HashSet<string>> eventAreas = eventDefs.ToDictionary(def => def.QualifiedId, _ => new HashSet<string>(StringComparer.Ordinal), StringComparer.Ordinal);
 
-        if (startAreaId is not null && areaAnalyses.ContainsKey(startAreaId))
+        bool changed = true;
+
+        void ReachEvent(string eventId, string? areaId)
         {
-            reachableAreas.Add(startAreaId);
-            if (startEntryName is not null)
+            changed |= reachableEvents.Add(eventId);
+            if (areaId is not null)
             {
-                reachableEntries.Add((startAreaId, startEntryName));
+                changed |= eventAreas[eventId].Add(areaId);
             }
         }
 
-        if (introEventId is not null && eventsById.ContainsKey(introEventId))
+        // Without an entry or a cell (a script names only the area), every entry counts.
+        void ReachArea(string areaId, string? entry, (int X, int Y)? at)
         {
-            reachableEvents.Add(introEventId);
-            if (startAreaId is not null)
+            changed |= reachableAreas.Add(areaId);
+            if (entry is not null)
             {
-                eventAreas[introEventId].Add(startAreaId);
+                changed |= reachableEntries.Add((areaId, entry));
             }
-        }
-
-        if (campaignDef is not null && campaignDef.Json.TryGetProperty("step_events", out JsonElement campStepEvents))
-        {
-            int idx = 0;
-            foreach (JsonElement stepEntry in campStepEvents.EnumerateArray())
+            else if (at is (int x, int y))
             {
-                if (TryRef(rules, campaignDef, $"$.step_events[{idx}].event") is Definition stepEvt
-                    && eventsById.ContainsKey(stepEvt.QualifiedId))
+                changed |= reachableBorderSeeds.Add((areaId, x, y));
+            }
+            else
+            {
+                foreach (EntryInfo each in areaAnalyses[areaId].Entries)
                 {
-                    reachableEvents.Add(stepEvt.QualifiedId);
-                    if (startAreaId is not null)
-                    {
-                        eventAreas[stepEvt.QualifiedId].Add(startAreaId);
-                    }
+                    changed |= reachableEntries.Add((areaId, each.Name));
+                }
+            }
+        }
 
-                    if (triggersByEvent.TryGetValue(stepEvt.QualifiedId, out List<GraphEventTrigger>? stepTriggers))
-                    {
-                        stepTriggers.Add(new GraphEventTrigger("step_event", null, null, null, null, null, false));
-                    }
+        void Travel(GraphSite site)
+        {
+            (string? entry, (int X, int Y)? at) = site.Arrival!.Value;
+            ReachArea(site.Target.QualifiedId, entry, at);
+        }
+
+        if (campaignDef is not null)
+        {
+            foreach (GraphSite site in GraphSite.Of(rules, campaignDef, DefinitionTypes.Area).Where(site => site.Arrival is not null))
+            {
+                Travel(site);
+            }
+
+            foreach (GraphSite site in GraphSite.Of(rules, campaignDef, DefinitionTypes.Event))
+            {
+                ReachEvent(site.Target.QualifiedId, startAreaId);
+                triggersByEvent[site.Target.QualifiedId].Add(site.TopField == "intro"
+                    ? new GraphEventTrigger("campaign_intro", startAreaId, null, null, null, null, true)
+                    : new GraphEventTrigger(TriggerKind(site), null, null, null, site.PlacedId, site.Guard, site.Once(false)));
+            }
+        }
+
+        // What each area reaches as soon as the party is in it. Cell and door
+        // events, border exits and tile steps depend on where the party can
+        // walk, so the walk below reaches those.
+        Dictionary<string, List<GraphSite>> eventsInArea = areaDefs.ToDictionary(
+            def => def.QualifiedId,
+            def => GraphSite.Of(rules, def, DefinitionTypes.Event).Where(site => !NeedsWalk(site)).ToList(),
+            StringComparer.Ordinal);
+        Dictionary<string, List<GraphSite>> travelsInArea = areaDefs.ToDictionary(
+            def => def.QualifiedId,
+            def => GraphSite.Of(rules, def, DefinitionTypes.Area).Where(site => site.Arrival is not null && !NeedsWalk(site)).ToList(),
+            StringComparer.Ordinal);
+        foreach ((string areaId, List<GraphSite> sites) in eventsInArea)
+        {
+            foreach (GraphSite site in sites)
+            {
+                AddAreaTrigger(triggersByEvent, areaId, TriggerKind(site), site);
+            }
+        }
+
+        // The graph follows events, areas and generators. Whether the party
+        // ever meets any other definition (an item, a spell, a shop's prefab)
+        // isn't followed, so what one names counts as reached, or as part of
+        // the area it is for (a tactics definition's "area").
+        foreach (Definition def in rules.Definitions)
+        {
+            if (def.Type == DefinitionTypes.Event || def.Type == DefinitionTypes.Area || def.Type == DefinitionTypes.Campaign
+                || def.Type == DefinitionTypes.Generator || def.Type == DefinitionTypes.Fragment)
+            {
+                continue;
+            }
+
+            string? forArea = TryRef(rules, def, "$.area")?.QualifiedId;
+            foreach (GraphSite site in GraphSite.Of(rules, def, DefinitionTypes.Event))
+            {
+                if (def.Type == DefinitionTypes.Tileset && site.Path.EndsWith(".on_step.event", StringComparison.Ordinal))
+                {
+                    continue;
                 }
 
-                idx++;
+                if (forArea is not null)
+                {
+                    eventsInArea[forArea].Add(site);
+                    AddAreaTrigger(triggersByEvent, forArea, $"{def.Type.Name}_{WithoutOn(site.Field)}", site);
+                }
+                else
+                {
+                    ReachEvent(site.Target.QualifiedId, null);
+                    triggersByEvent[site.Target.QualifiedId].Add(new GraphEventTrigger(def.Type.Name, null, null, null, def.QualifiedId, site.Guard, site.Once(false)));
+                }
+            }
+
+            foreach (GraphSite site in GraphSite.Of(rules, def, DefinitionTypes.Area).Where(site => site.Arrival is not null))
+            {
+                if (forArea is not null)
+                {
+                    travelsInArea[forArea].Add(site);
+                }
+                else
+                {
+                    Travel(site);
+                }
             }
         }
 
-        if (campaignDef is not null && campaignDef.Json.TryGetProperty("actions", out JsonElement campActions))
+        foreach ((string moduleId, string qualifiedId) in IdsNamedInScripts(set))
         {
-            int idx = 0;
-            foreach (JsonElement actionEntry in campActions.EnumerateArray())
+            if (eventsById.ContainsKey(qualifiedId))
             {
-                if (TryRef(rules, campaignDef, $"$.actions[{idx}].event") is Definition actionEvt
-                    && eventsById.ContainsKey(actionEvt.QualifiedId))
-                {
-                    reachableEvents.Add(actionEvt.QualifiedId);
-                    if (startAreaId is not null)
-                    {
-                        eventAreas[actionEvt.QualifiedId].Add(startAreaId);
-                    }
+                ReachEvent(qualifiedId, null);
+                triggersByEvent[qualifiedId].Add(new GraphEventTrigger("script", null, null, null, moduleId, null, false));
+            }
 
-                    if (triggersByEvent.TryGetValue(actionEvt.QualifiedId, out List<GraphEventTrigger>? actionTriggers))
-                    {
-                        actionTriggers.Add(new GraphEventTrigger("action", null, null, null, TryString(actionEntry, "id"), TryString(actionEntry, "when"), false));
-                    }
-                }
-
-                idx++;
+            if (areaAnalyses.ContainsKey(qualifiedId))
+            {
+                ReachArea(qualifiedId, null, null);
             }
         }
 
@@ -896,7 +768,7 @@ public static class ModuleGraphBuilder
         }
 
         Dictionary<string, (int SeedCount, AreaWalkMask Walkable)> walkCache = new(StringComparer.Ordinal);
-        bool changed = true;
+        HashSet<string> enteredAreas = new(StringComparer.Ordinal);
         while (changed)
         {
             changed = false;
@@ -905,6 +777,19 @@ public static class ModuleGraphBuilder
             foreach (string areaId in reachableAreas.ToList())
             {
                 AreaAnalysis area = areaAnalyses[areaId];
+                if (enteredAreas.Add(areaId))
+                {
+                    foreach (GraphSite site in eventsInArea[areaId])
+                    {
+                        ReachEvent(site.Target.QualifiedId, areaId);
+                    }
+
+                    foreach (GraphSite site in travelsInArea[areaId])
+                    {
+                        Travel(site);
+                    }
+                }
+
                 List<(int X, int Y)> seeds = area.Entries
                     .Where(entry => reachableEntries.Contains((areaId, entry.Name)))
                     .Select(entry => (entry.X, entry.Y))
@@ -1057,19 +942,6 @@ public static class ModuleGraphBuilder
                         }
                     }
                 }
-
-                foreach (string actorEventId in area.ActorEventIds)
-                {
-                    if (reachableEvents.Add(actorEventId))
-                    {
-                        changed = true;
-                    }
-
-                    if (eventAreas[actorEventId].Add(areaId))
-                    {
-                        changed = true;
-                    }
-                }
             }
 
             // 2. Propagate along event edges and teleports.
@@ -1092,25 +964,14 @@ public static class ModuleGraphBuilder
                     }
                 }
 
-                if (teleports.TryGetValue(evtId, out (string TargetArea, string TargetEntry) dest) && areaAnalyses.ContainsKey(dest.TargetArea))
+                foreach (GraphSite site in travels[evtId])
                 {
-                    if (reachableAreas.Add(dest.TargetArea))
-                    {
-                        changed = true;
-                    }
+                    Travel(site);
 
-                    if (reachableEntries.Add((dest.TargetArea, dest.TargetEntry)))
-                    {
-                        changed = true;
-                    }
-
-                    // If a teleport chains to a `next` event, that next event runs in the destination area.
+                    // What follows the travel runs in the destination area.
                     foreach (GraphEventEdge edge in outEdges[evtId])
                     {
-                        if (eventAreas[edge.To].Add(dest.TargetArea))
-                        {
-                            changed = true;
-                        }
+                        changed |= eventAreas[edge.To].Add(site.Target.QualifiedId);
                     }
                 }
 
@@ -1188,9 +1049,43 @@ public static class ModuleGraphBuilder
         // Map each event back to the area cells that can trigger it (transitively within the event graph).
         Dictionary<string, List<(string AreaId, int X, int Y)>> cellSourcesByEvent = FindEventSourceCells(areaAnalyses, outEdges, eventDefs);
 
-        foreach ((string teleportEventId, (string destArea, string destEntry)) in teleports)
+        void AddTravelLink(string linkKind, string fromArea, GraphSite site, string? viaEvent, List<int[]> cells)
         {
-            if (!areaAnalyses.ContainsKey(destArea))
+            string destArea = site.Target.QualifiedId;
+            string? destEntry = site.Arrival!.Value.Entry;
+            string destName = areaAnalyses[destArea].Name;
+            navLinks.Add(new GraphNavLink(
+                linkKind,
+                fromArea,
+                destArea,
+                destEntry,
+                viaEvent,
+                null,
+                null,
+                destEntry is null ? $"→ {destName}" : $"→ {destName} ({destEntry})",
+                cells));
+            if (destEntry is not null)
+            {
+                incomingTeleportsByEntry[(destArea, destEntry)] = incomingTeleportsByEntry.GetValueOrDefault((destArea, destEntry)) + 1;
+            }
+
+            if (fromArea != destArea)
+            {
+                outgoingAreasByArea[fromArea].Add(destArea);
+            }
+        }
+
+        foreach ((string areaId, List<GraphSite> sites) in travelsInArea)
+        {
+            foreach (GraphSite site in sites)
+            {
+                AddTravelLink("travel", areaId, site, null, []);
+            }
+        }
+
+        foreach ((string teleportEventId, List<GraphSite> sites) in travels)
+        {
+            if (sites.Count == 0)
             {
                 continue;
             }
@@ -1207,21 +1102,9 @@ public static class ModuleGraphBuilder
             foreach (string fromArea in fromAreas)
             {
                 List<int[]> cells = sources.Where(s => s.AreaId == fromArea).Select(s => new[] { s.X, s.Y }).ToList();
-                string destName = areaAnalyses[destArea].Name;
-                navLinks.Add(new GraphNavLink(
-                    "teleport",
-                    fromArea,
-                    destArea,
-                    destEntry,
-                    teleportEventId,
-                    null,
-                    null,
-                    $"→ {destName} ({destEntry})",
-                    cells));
-                incomingTeleportsByEntry[(destArea, destEntry)] = incomingTeleportsByEntry.GetValueOrDefault((destArea, destEntry)) + 1;
-                if (fromArea != destArea)
+                foreach (GraphSite site in sites)
                 {
-                    outgoingAreasByArea[fromArea].Add(destArea);
+                    AddTravelLink("teleport", fromArea, site, teleportEventId, cells);
                 }
             }
         }
@@ -1476,7 +1359,7 @@ public static class ModuleGraphBuilder
                 issues.Add(new GraphIssue(
                     "warning",
                     "unreachable_area",
-                    $"Area '{area.Name}' ({area.Id}) cannot be reached from campaign start '{startAreaId}' via teleports.",
+                    $"Area '{area.Name}' ({area.Id}) cannot be reached from campaign start '{startAreaId}': nothing the party can reach leads there, and no script names it.",
                     area.Module,
                     area.File,
                     "$",
@@ -1535,14 +1418,14 @@ public static class ModuleGraphBuilder
                 issues.Add(new GraphIssue(
                     "warning",
                     "unreachable_event",
-                    $"Event '{evt.QualifiedId}' ({kind}) is never reached from campaign intro, any reachable cell trigger, or any door event.",
+                    $"Event '{evt.QualifiedId}' ({kind}) is never reached: nothing the party can reach names it, and no script does.",
                     evt.Module,
                     evt.File,
                     evt.DiagnosticLocation("$").JsonPath,
                     EventId: evt.QualifiedId));
             }
 
-            teleports.TryGetValue(evt.QualifiedId, out (string TargetArea, string TargetEntry) tp);
+            GraphSite? teleport = kind == "teleport" ? travels[evt.QualifiedId].FirstOrDefault() : null;
             graphEvents.Add(new GraphEvent(
                 evt.QualifiedId,
                 evt.Id,
@@ -1557,8 +1440,8 @@ public static class ModuleGraphBuilder
                 TryRef(rules, evt, "$.sound")?.QualifiedId,
                 TryRef(rules, evt, "$.music")?.QualifiedId,
                 TryRef(rules, evt, "$.encounter")?.QualifiedId,
-                tp.TargetArea,
-                tp.TargetEntry,
+                teleport?.Target.QualifiedId,
+                teleport?.Arrival?.Entry,
                 kind == "open" ? TryString(evt.Json, "door") : null,
                 isReachable,
                 triggersByEvent[evt.QualifiedId]));
@@ -2287,199 +2170,6 @@ public static class ModuleGraphBuilder
             }
         }
 
-        List<string> actorEventIds = [];
-        if (areaDef.Json.TryGetProperty("actors", out JsonElement actorsEl))
-        {
-            int idx = 0;
-            foreach (JsonElement actorEl in actorsEl.EnumerateArray())
-            {
-                string actorId = actorEl.GetProperty("id").GetString()!;
-                JsonElement baseAt = actorEl.GetProperty("at");
-                int baseAx = baseAt[0].GetInt32();
-                int baseAy = baseAt[1].GetInt32();
-                string? field = actorEl.TryGetProperty("event", out _) ? "event"
-                    : actorEl.TryGetProperty("scene", out _) ? "scene"
-                    : null;
-                if (field is not null && TryRef(rules, areaDef, $"$.actors[{idx}].{field}") is Definition actorEvt)
-                {
-                    actorEventIds.Add(actorEvt.QualifiedId);
-                    if (triggersByEvent.TryGetValue(actorEvt.QualifiedId, out List<GraphEventTrigger>? actorTriggers))
-                    {
-                        actorTriggers.Add(new GraphEventTrigger("actor", areaDef.QualifiedId, baseAx, baseAy, actorId, TryString(actorEl, "when"), false));
-                    }
-                }
-
-                if (actorEl.TryGetProperty("on_witness", out _) && TryRef(rules, areaDef, $"$.actors[{idx}].on_witness") is Definition witnessEvt)
-                {
-                    actorEventIds.Add(witnessEvt.QualifiedId);
-                    if (triggersByEvent.TryGetValue(witnessEvt.QualifiedId, out List<GraphEventTrigger>? witnessTriggers))
-                    {
-                        witnessTriggers.Add(new GraphEventTrigger("actor_witness", areaDef.QualifiedId, baseAx, baseAy, actorId, TryString(actorEl, "when"), false));
-                    }
-                }
-
-                if (actorEl.TryGetProperty("on_defeat", out _) && TryRef(rules, areaDef, $"$.actors[{idx}].on_defeat") is Definition defeatEvt)
-                {
-                    actorEventIds.Add(defeatEvt.QualifiedId);
-                    if (triggersByEvent.TryGetValue(defeatEvt.QualifiedId, out List<GraphEventTrigger>? defeatTriggers))
-                    {
-                        defeatTriggers.Add(new GraphEventTrigger("actor_defeat", areaDef.QualifiedId, baseAx, baseAy, actorId, TryString(actorEl, "when"), false));
-                    }
-                }
-
-                if (actorEl.TryGetProperty("schedule", out JsonElement scheduleEl))
-                {
-                    int slotIdx = 0;
-                    foreach (JsonElement slotEl in scheduleEl.EnumerateArray())
-                    {
-                        string? slotField = slotEl.TryGetProperty("event", out _) ? "event"
-                            : slotEl.TryGetProperty("scene", out _) ? "scene"
-                            : null;
-                        if (slotField is not null && TryRef(rules, areaDef, $"$.actors[{idx}].schedule[{slotIdx}].{slotField}") is Definition slotEvt)
-                        {
-                            actorEventIds.Add(slotEvt.QualifiedId);
-                            if (triggersByEvent.TryGetValue(slotEvt.QualifiedId, out List<GraphEventTrigger>? slotTriggers))
-                            {
-                                int sx = slotEl.TryGetProperty("at", out JsonElement slotAt) ? slotAt[0].GetInt32() : baseAx;
-                                int sy = slotEl.TryGetProperty("at", out JsonElement slotAtY) ? slotAtY[1].GetInt32() : baseAy;
-                                slotTriggers.Add(new GraphEventTrigger("actor_schedule", areaDef.QualifiedId, sx, sy, actorId, TryString(slotEl, "when"), false));
-                            }
-                        }
-
-                        slotIdx++;
-                    }
-                }
-
-                idx++;
-            }
-        }
-
-        if (RustyTales.Core.Domains.Tactics.TacticsArea.Find(rules, areaDef.QualifiedId) is RustyTales.Core.Domains.Tactics.TacticsArea tacticsArea)
-        {
-            foreach (RustyTales.Core.Domains.Tactics.BodyPlacement placement in tacticsArea.Placements)
-            {
-                if (placement.OnDefeat is Definition defeatEvt)
-                {
-                    actorEventIds.Add(defeatEvt.QualifiedId);
-                    if (triggersByEvent.TryGetValue(defeatEvt.QualifiedId, out List<GraphEventTrigger>? defeatTriggers))
-                    {
-                        defeatTriggers.Add(new GraphEventTrigger("tactics_defeat", areaDef.QualifiedId, placement.At?.X, placement.At?.Y, placement.Id, null, false));
-                    }
-                }
-            }
-        }
-
-        if (areaDef.Json.TryGetProperty("step_events", out JsonElement areaStepEvents))
-        {
-            int idx = 0;
-            foreach (JsonElement stepEntry in areaStepEvents.EnumerateArray())
-            {
-                if (TryRef(rules, areaDef, $"$.step_events[{idx}].event") is Definition stepEvt)
-                {
-                    actorEventIds.Add(stepEvt.QualifiedId);
-                    if (triggersByEvent.TryGetValue(stepEvt.QualifiedId, out List<GraphEventTrigger>? stepTriggers))
-                    {
-                        stepTriggers.Add(new GraphEventTrigger("step_event", areaDef.QualifiedId, null, null, null, null, false));
-                    }
-                }
-
-                idx++;
-            }
-        }
-
-        if (areaDef.Json.TryGetProperty("triggers", out JsonElement areaTriggers))
-        {
-            int idx = 0;
-            foreach (JsonElement triggerEl in areaTriggers.EnumerateArray())
-            {
-                if (TryRef(rules, areaDef, $"$.triggers[{idx}].event") is Definition trigEvt)
-                {
-                    actorEventIds.Add(trigEvt.QualifiedId);
-                    if (triggersByEvent.TryGetValue(trigEvt.QualifiedId, out List<GraphEventTrigger>? floorTriggers))
-                    {
-                        JsonElement at = triggerEl.GetProperty("at");
-                        bool once = !triggerEl.TryGetProperty("once", out JsonElement onceEl) || onceEl.GetBoolean();
-                        floorTriggers.Add(new GraphEventTrigger("trigger", areaDef.QualifiedId, at[0].GetInt32(), at[1].GetInt32(), TryString(triggerEl, "id"), null, once));
-                    }
-                }
-
-                idx++;
-            }
-        }
-
-        if (areaDef.Json.TryGetProperty("objects", out JsonElement areaObjects))
-        {
-            int objIdx = 0;
-            foreach (JsonElement objEl in areaObjects.EnumerateArray())
-            {
-                JsonElement at = objEl.GetProperty("at");
-                int ox = at[0].GetInt32();
-                int oy = at[1].GetInt32();
-                string? objId = TryString(objEl, "id");
-                if (TryRef(rules, areaDef, $"$.objects[{objIdx}].on_theft") is Definition theftEvt)
-                {
-                    actorEventIds.Add(theftEvt.QualifiedId);
-                    if (triggersByEvent.TryGetValue(theftEvt.QualifiedId, out List<GraphEventTrigger>? theftTriggers))
-                    {
-                        theftTriggers.Add(new GraphEventTrigger("object", areaDef.QualifiedId, ox, oy, objId, TryString(objEl, "when"), false));
-                    }
-                }
-
-                if (objEl.TryGetProperty("verbs", out JsonElement verbsEl))
-                {
-                    int vIdx = 0;
-                    foreach (JsonElement verbEl in verbsEl.EnumerateArray())
-                    {
-                        bool once = verbEl.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean();
-                        string? when = TryString(verbEl, "when") ?? TryString(objEl, "when");
-                        string verbBase = $"$.objects[{objIdx}].verbs[{vIdx}]";
-                        foreach (string evtPath in new[] { $"{verbBase}.event", $"{verbBase}.on_success.event", $"{verbBase}.on_failure.event" })
-                        {
-                            if (TryRef(rules, areaDef, evtPath) is Definition objEvt)
-                            {
-                                actorEventIds.Add(objEvt.QualifiedId);
-                                if (triggersByEvent.TryGetValue(objEvt.QualifiedId, out List<GraphEventTrigger>? objTriggers))
-                                {
-                                    objTriggers.Add(new GraphEventTrigger("object", areaDef.QualifiedId, ox, oy, objId, when, once));
-                                }
-                            }
-                        }
-
-                        vIdx++;
-                    }
-                }
-
-                objIdx++;
-            }
-        }
-
-        if (areaDef.Json.TryGetProperty("wandering", out JsonElement wanderingEl))
-        {
-            if (TryRef(rules, areaDef, "$.wandering.event") is Definition wanderEvt)
-            {
-                actorEventIds.Add(wanderEvt.QualifiedId);
-                if (triggersByEvent.TryGetValue(wanderEvt.QualifiedId, out List<GraphEventTrigger>? wanderTriggers))
-                {
-                    wanderTriggers.Add(new GraphEventTrigger("wandering", areaDef.QualifiedId, null, null, null, TryString(wanderingEl, "when"), false));
-                }
-            }
-
-            if (wanderingEl.TryGetProperty("zones", out JsonElement zonesEl))
-            {
-                foreach (JsonProperty zoneProp in zonesEl.EnumerateObject())
-                {
-                    if (TryRef(rules, areaDef, $"$.wandering.zones.{zoneProp.Name}.event") is Definition zoneWanderEvt)
-                    {
-                        actorEventIds.Add(zoneWanderEvt.QualifiedId);
-                        if (triggersByEvent.TryGetValue(zoneWanderEvt.QualifiedId, out List<GraphEventTrigger>? zoneTriggers))
-                        {
-                            zoneTriggers.Add(new GraphEventTrigger("wandering", areaDef.QualifiedId, null, null, zoneProp.Name, TryString(zoneProp.Value, "when"), false));
-                        }
-                    }
-                }
-            }
-        }
-
         List<AreaExitInfo> exits = [];
         if (areaDef.Json.TryGetProperty("exits", out JsonElement exitsEl))
         {
@@ -2493,8 +2183,106 @@ public static class ModuleGraphBuilder
             }
         }
 
-        return new AreaAnalysis(areaDef.QualifiedId, areaDef.Id, areaDef.Name, areaDef.Module, areaDef.File, wallSet, areaDef.QualifiedId == startAreaId, map, view, tilemap, resolvedTm, entries, doors, lockedEdgeKeys, cells, actorEventIds, exits, areaDef.Json.TryGetProperty("map", out _));
+        return new AreaAnalysis(areaDef.QualifiedId, areaDef.Id, areaDef.Name, areaDef.Module, areaDef.File, wallSet, areaDef.QualifiedId == startAreaId, map, view, tilemap, resolvedTm, entries, doors, lockedEdgeKeys, cells, exits, areaDef.Json.TryGetProperty("map", out _));
     }
+
+    /// <summary>How an edge between two events is labelled: the choice, topic, branch or outcome that leads there.</summary>
+    private static (string Kind, string Label, string? Guard) DescribeEdge(string eventKind, GraphSite site)
+    {
+        string? guard = site.Guard;
+        switch (site.TopField, site.Field)
+        {
+            case ("options", "next"):
+                return ("choice", site.OwnerText("label") ?? $"Option {site.Ordinal}", guard);
+            case ("topics", "next"):
+                return ("ask", site.FirstOwnerText("keywords") ?? $"topic {site.Ordinal}", guard);
+            case ("branches", "next"):
+                return ("branch", guard ?? $"branch {site.Ordinal}", guard);
+            case ("default_next", _):
+                return ("ask_default", "default", null);
+            case ("bye_next", _):
+                return ("ask_bye", "bye", null);
+            case ("wandering", "event"):
+                return ("wandering", "wandering", guard);
+        }
+
+        string label = site.Path[2..];
+        if (eventKind == "prompt" && label.StartsWith("on_", StringComparison.Ordinal))
+        {
+            return ($"prompt_{label[3..]}", label[3..], null);
+        }
+
+        string prefix = site.TopField == label ? "" : $"{site.TopField}_";
+        return ($"{prefix}{WithoutOn(site.Field)}", label, guard);
+    }
+
+    private static string WithoutOn(string field) =>
+        field.StartsWith("on_", StringComparison.Ordinal) ? field[3..] : field;
+
+    /// <summary>Whether an area's site only counts once the party can walk to it: a cell or door event, or a border exit.</summary>
+    private static bool NeedsWalk(GraphSite site) =>
+        site.TopField == "exits"
+        || (site.TopField is "cells" or "doors" && site.Field == "event" && site.Path.Split('.').Length == 3);
+
+    /// <summary>What an area's or a campaign's site is called as a trigger: a known name, or its field.</summary>
+    private static string TriggerKind(GraphSite site) => site.TopField switch
+    {
+        "actors" when site.Path.Contains(".schedule[", StringComparison.Ordinal) => "actor_schedule",
+        "actors" when site.Field is "event" or "scene" => "actor",
+        "actors" => $"actor_{WithoutOn(site.Field)}",
+        "step_events" => "step_event",
+        "actions" => "action",
+        "triggers" => "trigger",
+        "objects" => "object",
+        string field => field,
+    };
+
+    private static void AddAreaTrigger(
+        Dictionary<string, List<GraphEventTrigger>> triggersByEvent,
+        string areaId,
+        string kind,
+        GraphSite site) =>
+        triggersByEvent[site.Target.QualifiedId].Add(new GraphEventTrigger(
+            kind,
+            areaId,
+            site.Cell?.X,
+            site.Cell?.Y,
+            site.PlacedId ?? site.Zone,
+            site.Guard,
+            site.Once(otherwise: kind == "trigger")));
+
+    /// <summary>
+    /// Every string literal in the loaded modules' scripts, as the qualified
+    /// ID it would name from that module. An ID a script puts together from
+    /// parts isn't seen.
+    /// </summary>
+    private static IEnumerable<(string Module, string QualifiedId)> IdsNamedInScripts(ModuleSet set)
+    {
+        foreach (LoadedModule loaded in set.LoadOrder)
+        {
+            if (loaded.Manifest.Scripts is not ModuleScripts scripts)
+            {
+                continue;
+            }
+
+            HashSet<string> named = new(StringComparer.Ordinal);
+            foreach (string file in scripts.Files)
+            {
+                string script = Encoding.UTF8.GetString(loaded.Manifest.Source.Read(ModuleScripts.CompiledPath(file)));
+                foreach (Match literal in ScriptLiteral().Matches(script))
+                {
+                    string id = literal.Groups["id"].Value;
+                    if (named.Add(id))
+                    {
+                        yield return (loaded.Manifest.Id, id.Contains(':') ? id : $"{loaded.Manifest.Id}:{id}");
+                    }
+                }
+            }
+        }
+    }
+
+    [GeneratedRegex("""(?<quote>["'`])(?<id>[\w.:-]+)\k<quote>""")]
+    private static partial Regex ScriptLiteral();
 
     private static GraphTileset BuildGraphTileset(TilesetDefinition ts, HashSet<string> usedBy)
     {
@@ -3028,7 +2816,6 @@ public static class ModuleGraphBuilder
         List<DoorInfo> Doors,
         HashSet<string> LockedEdgeKeys,
         Dictionary<(int X, int Y), CellInfo> Cells,
-        List<string> ActorEventIds,
         List<AreaExitInfo> Exits,
         bool HasExplicitMap = false);
 }
