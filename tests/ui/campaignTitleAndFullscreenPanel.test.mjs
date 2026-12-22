@@ -113,21 +113,23 @@ test('Module panel with placement: "fullscreen" covers HUD chrome via data-fulls
     screen: 'play',
     status: { area: 'Hall', campaign: 'Custom Forge' },
     skin: { layoutPreset: 'widescreen_bar' },
-    scripts: { 'custom-mod': { needs_setup: true, prompt: 'Choose your virtue.' } },
-    panels: [
-      {
-        id: 'custom-mod:setup_screen',
-        module: 'custom-mod',
-        title: 'Origin Selection',
-        source: 'scripts',
-        when: 'needs_setup',
-        placement: 'fullscreen',
-        body: [
-          { kind: 'text', text: '{prompt}' },
-          { kind: 'actions', actions: [{ label: 'Confirm', command: 'finish_setup' }] },
-        ],
-      },
-    ],
+    slices: {
+      scripts: { 'custom-mod': { needs_setup: true, prompt: 'Choose your virtue.' } },
+      panels: [
+        {
+          id: 'custom-mod:setup_screen',
+          module: 'custom-mod',
+          title: 'Origin Selection',
+          source: 'scripts',
+          when: 'needs_setup',
+          placement: 'fullscreen',
+          body: [
+            { kind: 'text', text: '{prompt}' },
+            { kind: 'actions', actions: [{ label: 'Confirm', command: 'finish_setup' }] },
+          ],
+        },
+      ],
+    },
   });
 
   const frame = root.querySelector('.gb-frame');
@@ -141,18 +143,20 @@ test('Module panel with placement: "fullscreen" covers HUD chrome via data-fulls
     screen: 'play',
     status: { area: 'Hall', campaign: 'Custom Forge' },
     skin: { layoutPreset: 'widescreen_bar' },
-    scripts: { 'custom-mod': { needs_setup: false } },
-    panels: [
-      {
-        id: 'custom-mod:setup_screen',
-        module: 'custom-mod',
-        title: 'Origin Selection',
-        source: 'scripts',
-        when: 'needs_setup',
-        placement: 'fullscreen',
-        body: [{ kind: 'text', text: '{prompt}' }],
-      },
-    ],
+    slices: {
+      scripts: { 'custom-mod': { needs_setup: false } },
+      panels: [
+        {
+          id: 'custom-mod:setup_screen',
+          module: 'custom-mod',
+          title: 'Origin Selection',
+          source: 'scripts',
+          when: 'needs_setup',
+          placement: 'fullscreen',
+          body: [{ kind: 'text', text: '{prompt}' }],
+        },
+      ],
+    },
   });
 
   assert.equal(frame.dataset.fullscreenPanel, 'false');
@@ -232,8 +236,7 @@ test('The open console keeps the keyboard after HUD clicks and fights, and modul
   const play = (camping, screen = 'play') => publish({
     screen,
     status: { area: 'Hall', campaign: 'Custom Forge' },
-    scripts: { 'custom-mod': { camping } },
-    panels: [panel, docked],
+    slices: { scripts: { 'custom-mod': { camping } }, panels: [panel, docked] },
   });
   play(false);
 
@@ -249,9 +252,11 @@ test('The open console keeps the keyboard after HUD clicks and fights, and modul
     screen: 'play',
     status: { area: 'Hall', campaign: 'Custom Forge' },
     skin: { layoutPreset: 'widescreen_bar' },
-    hotbar: { active_member: 1, slot_count: 10, members: [{ member: 1, name: 'Ash', slots: [{ slot: 1, kind: 'item', id: 'torch', label: 'Torch' }] }] },
-    scripts: { 'custom-mod': { camping: false } },
-    panels: [panel, docked],
+    slices: {
+      hotbar: { active_member: 1, slot_count: 10, members: [{ member: 1, name: 'Ash', slots: [{ slot: 1, kind: 'item', id: 'torch', label: 'Torch' }] }] },
+      scripts: { 'custom-mod': { camping: false } },
+      panels: [panel, docked],
+    },
   });
   const slot = root.querySelector('[data-hotbar-slot="1"]');
   assert.ok(slot, 'the widescreen layout draws the hotbar');

@@ -11,6 +11,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Generation;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Presentation;
 using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
@@ -106,7 +107,7 @@ internal static class GenCommand
         using EngineTestHost host = EngineTestHost.Create();
         return host.Call(engine =>
         {
-            CliContainerOpener containers = new(engine.Content);
+            EngineContainerOpener containers = new(engine.Content);
             ModuleSet set = ModuleLoader.Load(modulePath, searched, containers, domains: domains);
             if (set.Rules is null || !set.IsValid)
             {
@@ -418,7 +419,7 @@ internal static class GenCommand
         return TalesCli.Ok;
     }
 
-    private static int Bake(ModuleSet set, Definition generator, GenRequest request, Onto? onto, string modulePath, Arguments parsed, List<string> searched, CliContainerOpener containers, Output output, string workingDirectory)
+    private static int Bake(ModuleSet set, Definition generator, GenRequest request, Onto? onto, string modulePath, Arguments parsed, List<string> searched, EngineContainerOpener containers, Output output, string workingDirectory)
     {
         GenResult result = GeneratorRunner.Run(set.Rules!, request, DeterministicRandom.Shared);
         JsonObject area = Emit(generator, result.Canvas, onto);
@@ -524,7 +525,7 @@ internal static class GenCommand
         `--trace` shows it after each layer.
         """;
 
-    private static int Sample(ModuleSet set, Definition generator, (ulong From, ulong To) seeds, string instance, Dictionary<string, decimal> parameters, Onto? onto, Edited? edited, bool check, string modulePath, List<string> searched, CliContainerOpener containers, Output output)
+    private static int Sample(ModuleSet set, Definition generator, (ulong From, ulong To) seeds, string instance, Dictionary<string, decimal> parameters, Onto? onto, Edited? edited, bool check, string modulePath, List<string> searched, EngineContainerOpener containers, Output output)
     {
         List<SampleRun> runs = [];
         string? checkFile = null;

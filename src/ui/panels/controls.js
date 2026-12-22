@@ -446,15 +446,14 @@ export function createControls(send, ui) {
     lastView = view;
     const combat = view.screen === 'combat';
     const asking = Boolean(view.ask || view.prompt);
-    const busy = Boolean(view.shop || view.temple || view.training || view.tavern || view.vault || asking);
     // A waiting menu, ask, shop, temple or trainer takes a choice first; only Look still works.
-    const choosing = (view.menu ?? []).length > 0;
+    const busy = Boolean(view.busy);
     // At a hosted table only the leader moves the party; anyone may look.
     const follower = !leading(view);
     syncPad(view.position?.view === 'overhead' || view.position?.view === 'isometric' || view.camera?.projection === 'orthographic');
     for (const control of pad.children) {
       const looking = control.getAttribute('aria-label') === 'Look';
-      control.disabled = combat || Boolean(view.ended) || ((busy || choosing || follower) && !looking);
+      control.disabled = combat || Boolean(view.ended) || ((busy || follower) && !looking);
     }
     pad.title = follower ? 'The leader moves the party' : '';
 
@@ -471,16 +470,16 @@ export function createControls(send, ui) {
     // and contextual world interactions (Talk, Recover, Bye/Leave). When none
     // are active, fall back to the classic movement arrow pad.
     const contextHud = (view.hud ?? []).filter((entry) => (entry.slot ?? 'context') !== 'top');
-    const campaignActions = (!busy && !choosing && !view.ended)
+    const campaignActions = (!busy && !view.ended)
       ? (view.campaignActions ?? [])
       : [];
-    const adjacentActors = (!busy && !choosing && !view.ended)
+    const adjacentActors = (!busy && !view.ended)
       ? (view.actors ?? []).filter((actor) => actor.adjacent && actor.talkable !== false)
       : [];
-    const interactions = (!busy && !choosing && !view.ended)
+    const interactions = (!busy && !view.ended)
       ? (view.interactions ?? [])
       : [];
-    const reachableObjects = (!busy && !choosing && !view.ended)
+    const reachableObjects = (!busy && !view.ended)
       ? (view.objects ?? []).filter((obj) => obj.adjacent !== false)
       : [];
     const objectButtons = reachableObjects.flatMap((obj) => (obj.verbs ?? [])
@@ -489,7 +488,7 @@ export function createControls(send, ui) {
         class: 'gb-context-btn',
         title: `${verb.label}${obj.direction ? ` (${obj.direction})` : ''} — ${verb.command}`,
       })));
-    const floorItemsHere = (!busy && !choosing && !view.ended)
+    const floorItemsHere = (!busy && !view.ended)
       ? (view.floorItems ?? []).filter((item) => item.atParty)
       : [];
     const contextualButtons = [
@@ -510,11 +509,11 @@ export function createControls(send, ui) {
         class: 'gb-context-btn',
         title: `Talk to ${actor.name} (${actor.direction})`,
       })),
-      ...(!busy && !choosing && view.strandedHere?.length
-        ? [button(`Recover (${view.strandedHere.length})`, play('recover'), { class: 'gb-context-btn' })]
+      ...(!busy && view.slices?.strandedHere?.length
+        ? [button(`Recover (${view.slices.strandedHere.length})`, play('recover'), { class: 'gb-context-btn' })]
         : []),
       ...(asking ? [button('Bye', play('bye'), { class: 'gb-context-btn' })]
-        : busy ? [button('Leave', play('leave'), { class: 'gb-context-btn' })]
+        : view.openPlace ? [button('Leave', play('leave'), { class: 'gb-context-btn' })]
           : []),
     ];
     const actionButtons = campaignActions.map((act) => button(act.label, play(`act ${act.id}`), {
@@ -522,8 +521,8 @@ export function createControls(send, ui) {
       title: `${act.label} (act ${act.id})`,
     }));
 
-    const tacticalActions = (!busy && !choosing && !view.ended && Array.isArray(view.tactics?.actions))
-      ? view.tactics.actions
+    const tacticalActions = (!busy && !view.ended && Array.isArray(view.slices?.tactics?.actions))
+      ? view.slices.tactics.actions
       : [];
     const tacticalButtons = tacticalActions.map((act) => {
       const ready = Number(act.ready_count ?? 0);
@@ -539,8 +538,8 @@ export function createControls(send, ui) {
         'data-command': act.command,
       });
     });
-    const hasTacticalClock = (view.clock?.mode === 'real_time' || view.clock?.mode === 'superhot') && Boolean(view.tactics);
-    const tacticalMeta = (!busy && !choosing && !view.ended && hasTacticalClock)
+    const hasTacticalClock = (view.clock?.mode === 'real_time' || view.clock?.mode === 'superhot') && Boolean(view.slices?.tactics);
+    const tacticalMeta = (!busy && !view.ended && hasTacticalClock)
       ? [
         button(view.clock?.paused ? '▶ Resume' : '⏸ Pause', () => send({ action: 'pause' }), {
           class: 'gb-context-btn gb-tactics-meta-btn',

@@ -13,6 +13,7 @@ using RustyTales.Kernel.Modules;
 using static RustyTales.Tests.TempModules;
 
 using RustyTales.Game;
+using RustyTales.Presentation;
 
 namespace RustyTales.Tests;
 

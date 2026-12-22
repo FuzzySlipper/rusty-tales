@@ -92,7 +92,7 @@ export function createHotbar(send, dragDrop) {
   };
 
   const render = (view) => {
-    const hb = view?.hotbar;
+    const hb = view?.slices?.hotbar;
     const preset = view?.skin?.layoutPreset ?? 'classic';
     const show = Boolean(hb) && (preset === 'widescreen_bar' || hb.has_bindings);
     node.hidden = !show;

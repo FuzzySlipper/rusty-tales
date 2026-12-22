@@ -13,6 +13,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Presentation;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
 
@@ -925,7 +926,7 @@ public sealed class ScriptDataStateAndExportsTests
             host.Call(engine =>
             {
                 using ProductContentBundle bundle = ProductContentBundle.OpenContainer(engine.Content, rulesPak);
-                RustyTales.Game.BundleModuleSource source = new(bundle);
+                BundleModuleSource source = new(bundle);
                 Assert.False(source.Contains("scripts/api.ts"), "Expected scripts/api.ts to be stripped from packed .rpak.");
                 Assert.True(source.Contains("scripts/out/api.js"), "Expected compiled scripts/out/api.js inside packed .rpak.");
             });

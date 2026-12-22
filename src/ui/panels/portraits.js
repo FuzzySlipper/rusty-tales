@@ -228,7 +228,7 @@ export function createPortraits(send, ui) {
             track: view.fight?.track,
             secondary: sp,
             showAmount: true,
-            current: typeof member.partyIndex === 'number' && view.hotbar?.active_member === member.partyIndex + 1 && (view.skin?.layoutPreset === 'widescreen_bar' || Boolean(view.hotbar?.has_bindings)),
+            current: typeof member.partyIndex === 'number' && view.slices?.hotbar?.active_member === member.partyIndex + 1 && (view.skin?.layoutPreset === 'widescreen_bar' || Boolean(view.slices?.hotbar?.has_bindings)),
             mark: member.partyIndex === null || member.partyIndex === undefined ? [] : ownerMark(view, member.partyIndex),
           },
           // At a hosted table a player switches only their own fighters.
@@ -250,7 +250,7 @@ export function createPortraits(send, ui) {
     // With the inventory open a card switches whose gear it shows, and, when each member has a pack, takes items dropped on it.
     const shown = view.packs?.open;
     const inventory = typeof shown === 'number';
-    const hotbarSwitchMode = Boolean(view.hotbar) && (view.skin?.layoutPreset === 'widescreen_bar' || Boolean(view.hotbar?.has_bindings));
+    const hotbarSwitchMode = Boolean(view.slices?.hotbar) && (view.skin?.layoutPreset === 'widescreen_bar' || Boolean(view.slices?.hotbar?.has_bindings));
     showPage(party.length);
     title.replaceChildren('Party ', element('small', {}, String(party.length)));
     list.replaceChildren(...party.slice(page * pageSize, (page + 1) * pageSize).map((member, index) => {
@@ -271,7 +271,7 @@ export function createPortraits(send, ui) {
           track: vital?.name,
           secondary: sp,
           mark: ownerMark(view, rosterIndex),
-          current: (inventory && shown === rosterIndex) || (hotbarSwitchMode && view.hotbar?.active_member === rosterIndex + 1),
+          current: (inventory && shown === rosterIndex) || (hotbarSwitchMode && view.slices?.hotbar?.active_member === rosterIndex + 1),
           row: member.row ?? null,
           drop: inventory && view.packs.shared === false ? `${rosterIndex + 1}/pack` : null,
           portraitDropId: String(rosterIndex + 1),
@@ -280,14 +280,14 @@ export function createPortraits(send, ui) {
         },
         inventory
           ? () => {
-            if (hotbarSwitchMode && view.hotbar?.active_member !== rosterIndex + 1) {
+            if (hotbarSwitchMode && view.slices?.hotbar?.active_member !== rosterIndex + 1) {
               send({ action: 'play', command: `hotbar select ${rosterIndex + 1}` });
             }
             send({ action: 'inventory', member: rosterIndex });
           }
           : hotbarSwitchMode
             ? () => {
-              if (view.hotbar?.active_member !== rosterIndex + 1) {
+              if (view.slices?.hotbar?.active_member !== rosterIndex + 1) {
                 send({ action: 'play', command: `hotbar select ${rosterIndex + 1}` });
               }
               ui.onSelectMember?.(rosterIndex);

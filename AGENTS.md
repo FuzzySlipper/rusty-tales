@@ -63,9 +63,9 @@ using the CLI**, not someone working in a visual editor. So:
 | `src/RustyTales.Baked/` | The native module domains a build bakes in (each baked module's `native/`, compiled against the Sdk) and the generated `BakedDomains` list the CLI and the Game register; `Baking.targets` and the determinism lint (`BannedSymbols.txt`) live here. Empty unless a build names workspaces. |
 | `src/RustyTales.Baked.Game/` | The Game half of baked domains: each module's `native/game/` renderers and the generated `BakedRenderers` list. Only the Game references it. |
 | `src/RustyTales.Inference/` | Opt-in, zero-dependency, NativeAOT-clean local specialist inference client (`LocalInferenceClient`), managed loopback `llama-server` sidecar (`LlamaServerSidecar`), SHA-256 `SidecarInstaller`, `SpecialistRouter` (Sir, Osiris, Porter), and `HelpersHost`. Disabled by default; keeps HTTP/process management strictly out of `Kernel`/`Core` and keeps binaries/GGUF weights in user app-data outside `.rpak` bundles. |
-| `src/RustyTales.Cli/` | `tales` commands. Thin: parse arguments, call Core, print results. No rules logic. Uses the Kernel's `DeterministicRandom.Shared` directly; keeps a small `EngineBridge` strictly for `.rpak` container reads and Engine `--store` save slots. |
-| `src/RustyTales.Game/` | The Engine product: thin Engine adapters (`EngineAdapters.cs`), module bundles, Engine update/input, the session, hosting and recording, persistence and projections over Core, and the Core-aware scene/audio/video renderers (`Presentation/`: `SceneView.cs`, `GameAudio.cs`, `GameVideo.cs`, `AreaMesh.cs`, `CombatScene.cs`, `Paperdoll.cs`, `PrefabRenderer.cs`, `EnvironmentalFx.cs`, `SocketAttachments.cs`, `VignettePlayer.cs`, and `Presentation/Scene/` built-in area renderers and `GameRenderers`). |
-| `src/RustyTales.Presentation/` | Generic Core-free Engine presentation layer the Game and baked domains compose: sprites, pictures, VDTM puppets, rigged glTF & `parahuman` figures, directional stills, physics ragdolls & severed parts (`RagdollController`), meshes (`BoxMesh`, `GlbMesh`), `EngineSpatialBackend`, and the renderer contracts & registry (`Scene/`). References only `Rusty.Engine`, `Kernel`, and `Sdk` (zero `RustyTales.Core`). |
+| `src/RustyTales.Cli/` | `tales` commands. Thin: parse arguments, call Core, print results. No rules logic. Uses the Kernel's `DeterministicRandom.Shared` directly; starts an Engine host only for `.rpak` container reads and Engine `--store` save slots, through Presentation's adapters. |
+| `src/RustyTales.Game/` | The Engine product: module bundles, Engine update/input, the session, hosting and recording, persistence and projections over Core, and the Core-aware scene/audio/video renderers (`Presentation/`: `SceneView.cs`, `GameAudio.cs`, `GameVideo.cs`, `AreaMesh.cs`, `CombatScene.cs`, `Paperdoll.cs`, `PrefabRenderer.cs`, `EnvironmentalFx.cs`, `SocketAttachments.cs`, `VignettePlayer.cs`, and `Presentation/Scene/` built-in area renderers and `GameRenderers`). |
+| `src/RustyTales.Presentation/` | Generic Core-free Engine presentation layer the Game and baked domains compose: sprites, pictures, VDTM puppets, rigged glTF & `parahuman` figures, directional stills, physics ragdolls & severed parts (`RagdollController`), meshes (`BoxMesh`, `GlbMesh`), `EngineSpatialBackend`, the adapters that fill the Kernel's host seams for the Game and the CLI (`EngineAdapters.cs`), and the renderer contracts & registry (`Scene/`). References only `Rusty.Engine`, `Kernel`, and `Sdk` (zero `RustyTales.Core`). |
 | `src/ui/` | DOM companion. Observes projections and submits intents; it owns no game state. |
 | `modules/<id>/` | First-party module sources, each with `module.json`, provenance and, for adapted content, its licence. |
 | `modules/<id>/native/` | A module's own C# domain, baked into Tales at build time (`native/game/`: its Game renderers). Part of the module and its identity. |
@@ -262,8 +262,8 @@ Engine mechanisms this product relies on:
   CLI and `RustyTales.Game` use `DeterministicRandom.Shared` for gameplay dice so
   seeded runs, saves and live combat continuations match across hosts.
 - **Engine services in the CLI.** `RustyTales.Cli` sets `RustyEngineToolHost`
-  only for `.rpak` container reads (`CliContainerOpener`) and `--store` Engine
-  save slots (`CliEngineStateStore`) via `EngineBridge.cs`. Module loads read
+  only for `.rpak` container reads (`EngineContainerOpener`) and `--store` Engine
+  save slots (`EngineStateStore`). Module loads read
   containers in process rather than through `rusty unpack-content`: the
   in-process reader opens a container from its inventory and reads only the
   entries asked for, so a load reads an 857 MB art pack's JSON in about 3 ms
@@ -280,15 +280,15 @@ Engine mechanisms this product relies on:
   pinned pair's `rusty pack-content`; `ProductContentBundle.OpenContainer`
   opens an installed one (`InstalledModules`) as a bundle. The Kernel reads either
   through host `ModuleSource` / `IModuleContainerOpener` adapters
-  (`BundleModuleSource` in `RustyTales.Game/EngineAdapters.cs` and
-  `CliBundleModuleSource` in `RustyTales.Cli/EngineBridge.cs`), and a module's
+  (`BundleModuleSource` and `EngineContainerOpener` in
+  `RustyTales.Presentation/EngineAdapters.cs`), and a module's
   content identity is the Engine's bundle identity. Don't write a local
   container format, archive reader or second identity hash.
 - **Persistence.** Saves (`SaveSlots`) and the ruleset-bound character stable
   (`CharacterStableStore`) operate over the Kernel's `IStateStore`. The Game backs
   them with `EngineStateStore` (`ProductStateStore` in the Engine persistence
   root); the CLI reaches the same Engine slots through `--store`
-  (`CliEngineStateStore`) and standalone callers can use `FileStateStore`. Don't
+  and standalone callers can use `FileStateStore`. Don't
   write raw save files from the Game.
 
 ## Verification

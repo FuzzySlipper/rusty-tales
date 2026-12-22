@@ -830,7 +830,7 @@ public sealed class ScriptProjectViewAndShopProofTests
             Assert.StartsWith("rolled:", viewFacts[2].GetProperty("data").GetProperty("last_event").GetString(), StringComparison.Ordinal);
         }
 
-        // 4. Verify live Game SessionProjection (`projection["views"]` and `projection["panels"]`) reflects ruleset-only price change immediately!
+        // 4. Verify live Game SessionProjection (the `views` and `panels` slices) reflects ruleset-only price change immediately!
         List<string> packs = new[] { "tiny-art", "proof-rules", "proof-camp" }
             .Select(id => EngineContentTests.Pack(Path.Combine(scratch.Root, id), scratch))
             .ToList();
@@ -850,11 +850,11 @@ public sealed class ScriptProjectViewAndShopProofTests
             runner.Execute("camp-open", DeterministicRandom.Shared);
 
             JsonObject projBefore = SessionProjection.Build(session);
-            JsonArray panels = projBefore["panels"]!.AsArray();
+            JsonArray panels = projBefore["slices"]!["panels"]!.AsArray();
             Assert.Contains(panels, p => p!["id"]!.GetValue<string>() == "proof-camp:camp_panel"
                 && p["source"]!.GetValue<string>() == "view:camp_shop");
 
-            JsonObject viewBefore = projBefore["views"]!["proof-camp:camp_shop"]!.AsObject();
+            JsonObject viewBefore = projBefore["slices"]!["views"]!["proof-camp:camp_shop"]!.AsObject();
             Assert.True(viewBefore["open"]!.GetValue<bool>());
             Assert.Equal(0m, viewBefore["discount_percent"]!.GetValue<decimal>());
             Assert.Equal(25m, viewBefore["offers"]![0]!["price"]!.GetValue<decimal>());
@@ -864,7 +864,7 @@ public sealed class ScriptProjectViewAndShopProofTests
             runner.Execute("set-rep 4", DeterministicRandom.Shared);
 
             JsonObject projAfterRep = SessionProjection.Build(session);
-            JsonObject viewAfterRep = projAfterRep["views"]!["proof-camp:camp_shop"]!.AsObject();
+            JsonObject viewAfterRep = projAfterRep["slices"]!["views"]!["proof-camp:camp_shop"]!.AsObject();
             Assert.Equal(20m, viewAfterRep["discount_percent"]!.GetValue<decimal>());
             Assert.Equal(20m, viewAfterRep["offers"]![0]!["price"]!.GetValue<decimal>());
             Assert.Equal("Quartermaster Standing: -20%", viewAfterRep["discount_label"]!.GetValue<string>());
@@ -872,7 +872,7 @@ public sealed class ScriptProjectViewAndShopProofTests
             // Purchase discounted item and verify live Game projection updates gold & sold state.
             runner.Execute("camp-buy 1", DeterministicRandom.Shared);
             JsonObject projAfterBuy = SessionProjection.Build(session);
-            JsonObject viewAfterBuy = projAfterBuy["views"]!["proof-camp:camp_shop"]!.AsObject();
+            JsonObject viewAfterBuy = projAfterBuy["slices"]!["views"]!["proof-camp:camp_shop"]!.AsObject();
             Assert.Equal(30m, viewAfterBuy["gold"]!.GetValue<decimal>());
             Assert.True(viewAfterBuy["offers"]![0]!["sold"]!.GetValue<bool>());
             Assert.False(viewAfterBuy["offers"]![0]!["can_buy"]!.GetValue<bool>());

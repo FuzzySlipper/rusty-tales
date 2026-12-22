@@ -477,7 +477,11 @@ internal sealed class SceneView : IDisposable
         _fxPreview.ReleaseRetired();
     }
 
-    /// <summary>Shows the session: the area around the party while playing, the fight on the combat screen, nothing otherwise.</summary>
+    /// <summary>
+    /// Shows the session: the area around the party while playing, the fight on
+    /// the combat screen, nothing otherwise. The FX preview stage takes the
+    /// place of all of them while it is open.
+    /// </summary>
     public void Show(GameSession session)
     {
         _activeSession = session;
@@ -492,45 +496,8 @@ internal sealed class SceneView : IDisposable
         _isClassicOverhead = false;
         _overheadLayout = null;
         _worldCameraSpec = null;
-        if (_fxPreview.IsActive)
-        {
-            ResetSceneCover();
-            _fx.Clear();
-            _prefabs.Clear();
-            _combat.Leave();
-            RetireAreaFigures();
-            _areaRenderer?.Leave();
-            _areaRenderer = null;
-            _layout = AreaLayout.Grid(1, 1);
-            _groundArea = null;
-            if (_showingPaperdoll)
-            {
-                _showingPaperdoll = false;
-                _engine.CameraView.SetActiveCamera(_camera);
-                _paperdoll.Hide();
-            }
-
-            _lights.ShowNeutral();
-            StopPicture();
-            _vignette.Stop();
-            RetirePartyLeader();
-            _tactical.Clear();
-            ForgetCamera();
-
-            ShowFxPreview();
-            _combat.ReleaseRetired();
-            _fx.ReleaseRetired();
-            _vignette.ReleaseRetired();
-            _prefabs.ReleaseRetired();
-            _paperdoll.ReleaseRetired();
-            _partyLeaderAttachments.ReleaseRetired();
-            _tactical.ReleaseRetired();
-            ReleaseRetired();
-            return;
-        }
-
         CombatLightingState? combatLighting = null;
-        if (session.Runner is CampaignRunner runner && session.Set is not null && session.Rules is RuleSet rules)
+        if (!_fxPreview.IsActive && session.Runner is CampaignRunner runner && session.Set is not null && session.Rules is RuleSet rules)
         {
             CampaignState state = runner.State;
             if (session.Screen == Screen.Combat && session.Combat is CombatObservation live && session.CombatMetadata is PendingCombatState pending)
@@ -861,6 +828,11 @@ internal sealed class SceneView : IDisposable
             ForgetCamera();
         }
 
+        if (_fxPreview.IsActive)
+        {
+            _fxPreview.Show(_camera, facts);
+        }
+
         bool leaderWasEvaluatedInWorld = _partyLeaderPublishedInWorld;
         PublishScene(facts, jointAttachments);
         if (_showingArea)
@@ -882,20 +854,17 @@ internal sealed class SceneView : IDisposable
             nextCoverLabel = combatMeta.Combat.Name;
         }
 
-        if (!string.Equals(nextCoverKey, _coverSceneKey, StringComparison.Ordinal))
+        if (nextCoverKey is null)
+        {
+            ResetSceneCover();
+        }
+        else if (!string.Equals(nextCoverKey, _coverSceneKey, StringComparison.Ordinal))
         {
             _coverSceneKey = nextCoverKey;
             _coverLabel = nextCoverLabel;
             _coverTargetBatch = 0;
-            if (nextCoverKey is not null)
-            {
-                _coverState = SceneCoverState.AwaitingBatch;
-                _coverPublishedOnUpdate = _updateCount;
-            }
-            else
-            {
-                _coverState = SceneCoverState.Ready;
-            }
+            _coverState = SceneCoverState.AwaitingBatch;
+            _coverPublishedOnUpdate = _updateCount;
         }
 
         _frames.Published();
@@ -918,6 +887,7 @@ internal sealed class SceneView : IDisposable
         _partyLeaderAttachments.ReleaseRetired();
         _tactical.ReleaseRetired();
         _formationView.ReleaseRetired();
+        _fxPreview.ReleaseRetired();
         ReleaseRetired();
     }
 

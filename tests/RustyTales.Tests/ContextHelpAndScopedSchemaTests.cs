@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Cli;
@@ -738,6 +739,17 @@ public sealed class ContextHelpAndScopedSchemaTests
             Assert.True(ConsoleCommands.TryTranslate(session, "help pass-lead", out _, out string? passLeadHelp));
             Assert.NotNull(passLeadHelp);
             Assert.Contains("Usage: pass-lead", passLeadHelp!, StringComparison.Ordinal);
+
+            // An open travel service holds the party like any other place, and the projection says so (#12083).
+            Assert.True(new TalesDebugModule(session, engine, () => { }).Start(session.Campaigns[0].Id, "1").Succeeded);
+            JsonObject exploring = SessionProjection.Build(session);
+            Assert.False(exploring["busy"]!.GetValue<bool>());
+            Assert.Null(exploring["openPlace"]);
+            session.Execute(engine, "east");
+            JsonObject docked = SessionProjection.Build(session);
+            Assert.True(docked["busy"]!.GetValue<bool>());
+            Assert.Equal("travel_service", docked["openPlace"]!.GetValue<string>());
+            Assert.NotNull(docked["slices"]!["travel_service"]);
         });
     }
 }

@@ -487,7 +487,7 @@ public sealed class RealTimeClockTests
             Assert.False(clock["paused"]!.GetValue<bool>());
             JsonArray party = Assert.IsType<JsonArray>(projection["party"]);
             Assert.Equal(["front", "front", "back", "back"], party.Select(member => member!["row"]!.GetValue<string>()).ToArray());
-            JsonArray bodies = Assert.IsType<JsonArray>(projection["tactics"]!["bodies"]);
+            JsonArray bodies = Assert.IsType<JsonArray>(projection["slices"]!["tactics"]!["bodies"]);
             Assert.Contains(bodies, body => body!["id"]!.GetValue<string>() == "skel_archer");
 
             // An open menu or sheet holds the clock without changing the player's pause.

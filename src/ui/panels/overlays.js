@@ -634,7 +634,7 @@ export function createOverlay(send, ui, dragDrop = null) {
                   ...renderSpells(send, who, index, dragDrop))]
                 : [])]
             : [
-              ...renderFieldSpells(play, who, index, party, !(view.menu?.length || view.ask || view.prompt || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended)),
+              ...renderFieldSpells(play, who, index, party, !(view.busy || view.ended)),
               ...renderSpells(send, who, index, dragDrop),
             ]),
           ...renderMemorised(send, who, index))));
@@ -688,61 +688,61 @@ export function createOverlay(send, ui, dragDrop = null) {
           node.title = offer.refusalReason;
         }
         actions.push(node);
-        if (verb === 'Sell' && view.shop.canIdentify && offer.identified === false) {
+        if (verb === 'Sell' && view.slices.shop.canIdentify && offer.identified === false) {
           actions.push(button('Identify', play(`identify ${offer.number}`)));
         }
-        if (verb === 'Sell' && view.shop.canUncurse && offer.cursed === true) {
+        if (verb === 'Sell' && view.slices.shop.canUncurse && offer.cursed === true) {
           actions.push(button('Uncurse', play(`uncurse ${offer.number}`)));
         }
         return actions.length === 1 ? actions[0] : row(...actions);
       })() },
     ]));
-    return frame(view.shop.text, `Party: ${formatBalances(view.shop.balances)}`,
-      ...(view.shop.buyingMaxValue === null || view.shop.buyingMaxValue === undefined ? [] : [element('p', {}, `Buys goods worth at most ${view.shop.buyingMaxValue} ${currencyName(view.shop.buyingCurrency)} each.`)]),
+    return frame(view.slices.shop.text, `Party: ${formatBalances(view.slices.shop.balances)}`,
+      ...(view.slices.shop.buyingMaxValue === null || view.slices.shop.buyingMaxValue === undefined ? [] : [element('p', {}, `Buys goods worth at most ${view.slices.shop.buyingMaxValue} ${currencyName(view.slices.shop.buyingCurrency)} each.`)]),
       element('div', { class: 'gb-columns' },
-        element('div', {}, element('h3', {}, 'For sale'), offers(view.shop.stock, 'Buy')),
-        element('div', {}, element('h3', {}, 'Carried'), offers(view.shop.carried, 'Sell'))),
+        element('div', {}, element('h3', {}, 'For sale'), offers(view.slices.shop.stock, 'Buy')),
+        element('div', {}, element('h3', {}, 'Carried'), offers(view.slices.shop.carried, 'Sell'))),
       row(button('Leave shop', play('leave'))));
   };
 
   const temple = (view) => frame('Temple', '',
-    element('p', {}, view.temple.text),
-    ...view.temple.services.map((service) => element('div', {},
+    element('p', {}, view.slices.temple.text),
+    ...view.slices.temple.services.map((service) => element('div', {},
       element('h3', {}, service.label),
       row(...service.prices.map((price, index) => button(`${view.party[index]?.name ?? index + 1}: ${price} ${currencyName(service.currency)}`,
         play(`serve ${service.number} ${index + 1}`), { 'data-focus-key': `temple:${service.number}:${index}` }))))),
     row(button('Leave temple', play('leave'))));
 
   const training = (view) => frame('Trainer', '',
-    element('p', {}, view.training),
+    element('p', {}, view.slices.training),
     row(...(view.party ?? []).map((who, index) => button(`Train ${who.name}`, play(`train ${index + 1}`), { 'data-focus-key': `training:${index}` }))),
-    ...(view.reclassClasses?.length ? [
+    ...(view.slices.reclassClasses?.length ? [
       element('h3', {}, 'Change class'),
       ...(view.party ?? []).map((who, index) => row(
         element('span', {}, `${who.name}:`),
-        ...view.reclassClasses.map((cls) => button(cls.name, play(`reclass ${index + 1} ${cls.id}`), { 'data-focus-key': `reclass:${index}:${cls.id}` })))),
+        ...view.slices.reclassClasses.map((cls) => button(cls.name, play(`reclass ${index + 1} ${cls.id}`), { 'data-focus-key': `reclass:${index}:${cls.id}` })))),
     ] : []),
     row(button('Leave trainer', play('leave'))));
 
   const tavern = (view) => frame('Tavern', '',
-    element('p', {}, view.tavern.text),
+    element('p', {}, view.slices.tavern.text),
     element('div', { class: 'gb-columns' },
       element('div', {},
         element('h3', {}, 'Active party'),
-        ...(view.tavern.party?.length
-          ? view.tavern.party.map((entry, index) => row(
+        ...(view.slices.tavern.party?.length
+          ? view.slices.tavern.party.map((entry, index) => row(
             element('span', {}, `${index + 1}. ${entry}`),
             button('Remove', play(`remove ${index + 1}`), { 'data-focus-key': `tavern:remove:${index}` })))
           : [element('p', {}, 'Party is empty.')])),
       element('div', {},
         element('h3', {}, 'Waiting roster'),
-        ...(view.tavern.roster?.length
-          ? view.tavern.roster.map((entry, index) => row(
+        ...(view.slices.tavern.roster?.length
+          ? view.slices.tavern.roster.map((entry, index) => row(
             element('span', {}, `${index + 1}. ${entry}`),
             button('Add', play(`add ${index + 1}`), { 'data-focus-key': `tavern:add:${index}` })))
           : [element('p', {}, 'No adventurers waiting.')]))),
-    ...(view.tavern.stranded?.length
-      ? [element('h3', {}, 'Stranded in dungeon'), element('p', {}, view.tavern.stranded.join('; '))]
+    ...(view.slices.tavern.stranded?.length
+      ? [element('h3', {}, 'Stranded in dungeon'), element('p', {}, view.slices.tavern.stranded.join('; '))]
       : []),
     row(
       button('Pool gold', play('pool'), { 'data-focus-key': 'tavern:pool' }),
@@ -750,7 +750,7 @@ export function createOverlay(send, ui, dragDrop = null) {
       button('Leave tavern', play('leave'), { 'data-focus-key': 'tavern:leave' })));
 
   const vault = (view) => {
-    const v = view.vault;
+    const v = view.slices.vault;
     const coinRows = Object.keys({ ...(v.vaultBalances ?? {}), ...(v.partyBalances ?? {}) }).map((id) => {
       const storedAmt = v.vaultBalances?.[id] ?? 0;
       const partyAmt = v.partyBalances?.[id] ?? 0;
@@ -798,6 +798,9 @@ export function createOverlay(send, ui, dragDrop = null) {
       row(button('Leave vault', play('leave'), { 'data-focus-key': 'vault:leave' })));
   };
 
+  // One window for each of modulePanels.js's builtinPlaces.
+  const places = { shop, temple, training, tavern, vault };
+
   const mapDrawer = (view) => {
     const cm = view.continuousMap;
     const title = cm?.name ?? view.position?.name ?? 'Map';
@@ -807,7 +810,7 @@ export function createOverlay(send, ui, dragDrop = null) {
     svg.setAttribute('aria-label', `${title} Map`);
     svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     if (cm) {
-      renderContinuousRadarSvg(svg, cm, view.automap ?? null, null, null, { mode: 'overview' });
+      renderContinuousRadarSvg(svg, cm, view.slices?.automap ?? null, null, null, { mode: 'overview' });
     }
     const party = cm?.party;
     const coordText = party
@@ -842,7 +845,7 @@ export function createOverlay(send, ui, dragDrop = null) {
       craftMemberIndex = 0;
     }
 
-    const busy = Boolean(view.menu?.length || view.ask || view.prompt || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended);
+    const busy = Boolean(view.busy || view.ended);
     const chooser = party.length > 1
       ? [row(
         element('span', {}, 'Crafter:'),
@@ -971,6 +974,7 @@ export function createOverlay(send, ui, dragDrop = null) {
 
     const playerPanel = view.screen === 'play' && !open ? anyPlayerPanel : null;
     const automaticPanel = view.screen === 'play' && !open ? modules.automaticPanel(view) : null;
+    const place = view.screen === 'play' ? places[view.openPlace] : null;
     const showing = open?.kind === 'member' && view.screen === 'play'
       ? `member:${open.index}`
       : open?.kind === 'craft' && view.screen === 'play'
@@ -978,12 +982,8 @@ export function createOverlay(send, ui, dragDrop = null) {
         : open?.kind === 'codex' && view.screen === 'play'
           ? 'codex'
           : playerPanel ? `panel:${playerPanel.id}`
-          : view.screen === 'play' && view.shop ? 'shop'
-            : view.screen === 'play' && view.temple ? 'temple'
-              : view.screen === 'play' && view.training ? 'training'
-                : view.screen === 'play' && view.tavern ? 'tavern'
-                  : view.screen === 'play' && view.vault ? 'vault'
-                    : automaticPanel ? `panel:${automaticPanel.id}` : '';
+          : place ? view.openPlace
+            : automaticPanel ? `panel:${automaticPanel.id}` : '';
     const modulePanel = playerPanel ?? (showing === `panel:${automaticPanel?.id}` ? automaticPanel : null);
     modulePanelShowing = Boolean(modulePanel);
     modulePanelPauses = Boolean(modulePanel && modulePanel.pause !== false);
@@ -1019,8 +1019,8 @@ export function createOverlay(send, ui, dragDrop = null) {
       content = modules.content(view, playerPanel);
     }
 
-    if (!content && view.screen === 'play') {
-      content = view.shop ? shop(view) : view.temple ? temple(view) : view.training ? training(view) : view.tavern ? tavern(view) : view.vault ? vault(view) : null;
+    if (!content && place) {
+      content = place(view);
     }
 
     if (!content && modulePanel) {

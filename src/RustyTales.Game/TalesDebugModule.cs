@@ -228,81 +228,71 @@ public sealed class TalesDebugModule : IDebugCommandModule
         return DebugCommandResult.Success(readout.ToJsonString());
     }
 
-    private static readonly HashSet<string> KnownObserveSections = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "screen", "status", "notes", "skin", "skins", "skinPicked", "volumes", "layout", "layoutPicked",
-        "uiScale", "layoutParts", "modules", "stable", "workbench", "table", "tableChat", "you", "waiting", "pendingTurn", "campaigns",
-        "hosting", "cursorMode", "seed", "extensions", "campaignName", "rulesetId", "rulesetTitle", "importPolicy",
-        "partySize", "races", "classes", "creation", "creations", "lifepath", "features", "draftScores", "items", "portraits", "party",
-        "fight", "position", "map", "mapFog", "terrainMap", "localNav", "clock", "floorItems", "pits", "plates", "menu", "ask", "actors", "sky",
-        "interactions", "objects", "lighting", "recipes", "hud", "campaignActions", "codex", "journal",
-        "commands", "elapsedDays", "elapsedSteps", "training", "reclassClasses", "tavern", "vault",
-        "strandedHere", "shop", "temple", "inventory", "packs", "ended", "endedText", "log", "picture", "vignette", "music",
-        "viewEvent", "viewOptions", "view", "tactics", "panels", "formation", "scripts", "systemic",
-    };
-
-    [DebugCommand("tales.observe", Description = "Read live SessionProjection JSON ('summary', 'all', or comma-separated section names).")]
+    [DebugCommand("tales.observe", Description = "Read live SessionProjection JSON ('summary', 'all', or comma-separated section names; a domain's slice by its key, or slices.<key>).")]
     public DebugCommandResult Observe(string sections = "summary")
     {
         JsonObject projection = SessionProjection.Build(_session);
         projection["hosting"] = _session.Hosting.Readout(_engine);
 
-        string trimmed = sections.Trim();
-        if (string.Equals(trimmed, "all", StringComparison.OrdinalIgnoreCase))
+        return DebugCommandResult.Success(Sections(projection, sections).ToJsonString());
+    }
+
+    /// <summary>
+    /// The part of <paramref name="projection"/> that <paramref name="sections"/>
+    /// asks for, in the projection's own shape: <c>all</c>, <c>summary</c>, or
+    /// names of its fields and of the domain slices under <c>slices</c>. A name
+    /// the projection doesn't have now (a shop's while none is open, or a
+    /// misspelt one) comes back null and is listed in <c>absent</c>, with the
+    /// names there are in <c>available</c>.
+    /// </summary>
+    private JsonObject Sections(JsonObject projection, string sections)
+    {
+        string[] names = sections.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (names.Contains("all", StringComparer.OrdinalIgnoreCase))
         {
-            return DebugCommandResult.Success(projection.ToJsonString());
+            return projection;
         }
 
-        if (trimmed.Length == 0 || string.Equals(trimmed, "summary", StringComparison.OrdinalIgnoreCase))
+        bool summary = names.Length == 0 || names.Contains("summary", StringComparer.OrdinalIgnoreCase);
+        JsonObject picked = summary ? BuildSummaryProjection(projection) : new JsonObject { ["screen"] = projection["screen"]?.DeepClone() };
+        JsonObject slices = projection["slices"] as JsonObject ?? [];
+        JsonArray absent = [];
+        foreach (string name in names.Where(name => !string.Equals(name, "summary", StringComparison.OrdinalIgnoreCase)))
         {
-            return DebugCommandResult.Success(BuildSummaryProjection(projection).ToJsonString());
-        }
-
-        Dictionary<string, string> presentByLower = new(StringComparer.OrdinalIgnoreCase);
-        foreach (KeyValuePair<string, JsonNode?> entry in projection)
-        {
-            presentByLower[entry.Key] = entry.Key;
-        }
-
-        string[] tokens = trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        bool includeSummary = tokens.Any(token => string.Equals(token, "summary", StringComparison.OrdinalIgnoreCase));
-        JsonObject filtered = includeSummary
-            ? BuildSummaryProjection(projection)
-            : new JsonObject
+            string sliceName = name.StartsWith("slices.", StringComparison.OrdinalIgnoreCase) ? name["slices.".Length..] : name;
+            if (Named(projection, name) is string field)
             {
-                ["screen"] = projection["screen"]?.DeepClone(),
-            };
-        DomainRegistry domains = _session.Runner?.Rules.Domains ?? _session.Domains;
-        foreach (string rawToken in tokens)
-        {
-            if (string.Equals(rawToken, "summary", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
+                picked[field] = projection[field]?.DeepClone();
             }
+            else if (Named(slices, sliceName) is string slice)
+            {
+                if (picked["slices"] is not JsonObject pickedSlices)
+                {
+                    picked["slices"] = pickedSlices = [];
+                }
 
-            if (presentByLower.TryGetValue(rawToken, out string? actualKey))
-            {
-                filtered[actualKey] = projection[actualKey]?.DeepClone();
-            }
-            else if (KnownObserveSections.Contains(rawToken))
-            {
-                string canonical = KnownObserveSections.First(name => string.Equals(name, rawToken, StringComparison.OrdinalIgnoreCase));
-                filtered[canonical] = null;
-            }
-            else if (domains.Slices.FirstOrDefault(slice => string.Equals(slice.Key, rawToken, StringComparison.OrdinalIgnoreCase)) is ProjectionSlice knownSlice)
-            {
-                filtered[knownSlice.Key] = null;
+                pickedSlices[slice] = slices[slice]?.DeepClone();
             }
             else
             {
-                string available = string.Join(", ", projection.Select(entry => entry.Key));
-                return DebugCommandResult.Failure(
-                    DebugCommandStatus.InvalidArguments,
-                    $"Unknown observe section '{rawToken}'. Use 'summary', 'all', or keys available on {_session.Screen.ToString().ToLowerInvariant()}: {available}.");
+                picked[name] = null;
+                absent.Add((JsonNode)name);
             }
         }
 
-        return DebugCommandResult.Success(filtered.ToJsonString());
+        if (absent.Count > 0)
+        {
+            picked["absent"] = absent;
+            picked["available"] = new JsonArray(projection.Select(entry => entry.Key)
+                .Concat(slices.Select(entry => $"slices.{entry.Key}"))
+                .Select(name => (JsonNode)name)
+                .ToArray());
+        }
+
+        return picked;
+
+        static string? Named(JsonObject fields, string name) =>
+            fields.Select(entry => entry.Key).FirstOrDefault(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -344,7 +334,8 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 Copy("campaignName", "rulesetTitle", "partySize", "party", "draftScores", "races", "classes", "hosting");
                 break;
             case Screen.Play:
-                Copy("position", "ended", "clock", "tactics", "hud", "map", "terrainMap", "localNav", "menu", "ask", "actors", "objects", "shop", "temple", "tavern", "vault", "training", "campaignActions", "party");
+                Copy("position", "ended", "clock", "hud", "map", "terrainMap", "localNav", "busy", "openPlace", "menu", "ask", "actors", "objects", "campaignActions", "party");
+                summary["slices"] = SummarySlices(projection, summary);
                 if (projection["endedText"] is JsonNode endedTextNode)
                 {
                     summary["endedText"] = endedTextNode.DeepClone();
@@ -355,19 +346,6 @@ public sealed class TalesDebugModule : IDebugCommandModule
                     summary["floorItems"] = floorItems.DeepClone();
                 }
 
-                if (projection["world_interaction"] is JsonObject worldInteraction
-                    && (worldInteraction["focused"] is not null
-                        || (worldInteraction["candidates"] is JsonArray wiCandidates && wiCandidates.Count > 0)))
-                {
-                    summary["world_interaction"] = worldInteraction.DeepClone();
-                }
-
-                FilterVisibleTacticsSummary(summary);
-
-                if (BuildVisibleSystemicSummary(projection) is JsonObject systemicSummary)
-                {
-                    summary["systemic"] = systemicSummary;
-                }
                 if (projection["journal"] is JsonObject journalObj)
                 {
                     JsonArray quests = [];
@@ -411,12 +389,42 @@ public sealed class TalesDebugModule : IDebugCommandModule
         return summary;
     }
 
-    private static void FilterVisibleTacticsSummary(JsonObject summary)
+    /// <summary>The slices a turn is played from: the fight on the map, the open place, what is in reach and what burns or floods in sight.</summary>
+    private JsonObject SummarySlices(JsonObject projection, JsonObject summary)
     {
-        if (summary["tactics"] is not JsonObject tactics)
+        JsonObject all = projection["slices"] as JsonObject ?? [];
+        JsonObject slices = [];
+        foreach (string key in new[] { "tactics", "shop", "temple", "tavern", "vault", "training", "travel_service" })
         {
-            return;
+            if (all.TryGetPropertyValue(key, out JsonNode? value))
+            {
+                slices[key] = value?.DeepClone();
+            }
         }
+
+        if (slices["tactics"] is JsonObject tactics)
+        {
+            KeepVisibleTactics(tactics, summary);
+        }
+
+        if (all["world_interaction"] is JsonObject worldInteraction
+            && (worldInteraction["focused"] is not null
+                || (worldInteraction["candidates"] is JsonArray candidates && candidates.Count > 0)))
+        {
+            slices["world_interaction"] = worldInteraction.DeepClone();
+        }
+
+        if (all["systemic"] is JsonObject systemic && BuildVisibleSystemicSummary(systemic) is JsonObject visible)
+        {
+            slices["systemic"] = visible;
+        }
+
+        return slices;
+    }
+
+    /// <summary>Leaves only what the party sees in <paramref name="tactics"/> and in the summary's actors.</summary>
+    private static void KeepVisibleTactics(JsonObject tactics, JsonObject summary)
+    {
 
         HashSet<string> visibleIds = new(StringComparer.Ordinal);
         bool hasSightMetadata = false;
@@ -501,9 +509,9 @@ public sealed class TalesDebugModule : IDebugCommandModule
         }
     }
 
-    private JsonObject? BuildVisibleSystemicSummary(JsonObject projection)
+    private JsonObject? BuildVisibleSystemicSummary(JsonObject raw)
     {
-        if (projection["systemic"] is not JsonObject raw || _session.Runner is not CampaignRunner runner)
+        if (_session.Runner is not CampaignRunner runner)
         {
             return null;
         }
@@ -1358,7 +1366,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
     private static readonly HashSet<string> DevOnlyProjectionKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         "workbench", "modules", "stable", "skin", "skins", "skinPicked", "volumes",
-        "layout", "layoutPicked", "uiScale", "layoutParts", "campaigns", "hosting",
+        "layout", "layoutPicked", "uiScale", "layoutParts", "campaigns", "hosting", "seed",
     };
 
     [DebugCommand("tales.seat-observe", Description = "Read a player-scoped projection for an external seat ('summary', 'all', or comma-separated keys; excludes dev/workbench metadata).")]
@@ -1396,95 +1404,13 @@ public sealed class TalesDebugModule : IDebugCommandModule
         projection["chat"] = chat.DeepClone();
         projection.Remove("tableChat");
 
-        string trimmed = sections.Trim();
-        if (string.Equals(trimmed, "all", StringComparison.OrdinalIgnoreCase))
+        JsonObject observed = Sections(projection, sections);
+        foreach (string key in new[] { "seat", "you", "isLeader", "ownedCharacters", "table", "chat" })
         {
-            return DebugCommandResult.Success(projection.ToJsonString());
+            observed[key] ??= projection[key]?.DeepClone();
         }
 
-        if (trimmed.Length == 0 || string.Equals(trimmed, "summary", StringComparison.OrdinalIgnoreCase))
-        {
-            JsonObject summary = BuildSummaryProjection(projection);
-            summary["seat"] = seat.Name;
-            summary["you"] = seat.Member;
-            summary["isLeader"] = table.Leader == seat.Member;
-            summary["ownedCharacters"] = ownedNames;
-            summary["table"] = projection["table"]?.DeepClone();
-            summary["chat"] = chat;
-            if (projection.TryGetPropertyValue("map", out JsonNode? mapNode))
-            {
-                summary["map"] = mapNode?.DeepClone();
-            }
-
-            return DebugCommandResult.Success(summary.ToJsonString());
-        }
-
-        Dictionary<string, string> presentByLower = new(StringComparer.OrdinalIgnoreCase);
-        foreach (KeyValuePair<string, JsonNode?> entry in projection)
-        {
-            presentByLower[entry.Key] = entry.Key;
-        }
-
-        string[] tokens = trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        bool includeSummary = tokens.Any(token => string.Equals(token, "summary", StringComparison.OrdinalIgnoreCase));
-        JsonObject filtered;
-        if (includeSummary)
-        {
-            filtered = BuildSummaryProjection(projection);
-            filtered["seat"] = seat.Name;
-            filtered["you"] = seat.Member;
-            filtered["isLeader"] = table.Leader == seat.Member;
-            filtered["ownedCharacters"] = ownedNames.DeepClone();
-            filtered["table"] = projection["table"]?.DeepClone();
-            filtered["chat"] = chat.DeepClone();
-            if (projection.TryGetPropertyValue("map", out JsonNode? mapNode))
-            {
-                filtered["map"] = mapNode?.DeepClone();
-            }
-        }
-        else
-        {
-            filtered = new JsonObject
-            {
-                ["screen"] = projection["screen"]?.DeepClone(),
-                ["seat"] = seat.Name,
-                ["you"] = seat.Member,
-                ["isLeader"] = table.Leader == seat.Member,
-            };
-        }
-
-        foreach (string rawToken in tokens)
-        {
-            if (string.Equals(rawToken, "summary", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (DevOnlyProjectionKeys.Contains(rawToken))
-            {
-                return DebugCommandResult.Failure(
-                    DebugCommandStatus.InvalidArguments,
-                    $"Section '{rawToken}' is dev-only and unavailable on player-scoped seat-observe.");
-            }
-
-            if (presentByLower.TryGetValue(rawToken, out string? actualKey))
-            {
-                filtered[actualKey] = projection[actualKey]?.DeepClone();
-            }
-            else if (KnownObserveSections.Contains(rawToken) || string.Equals(rawToken, "chat", StringComparison.OrdinalIgnoreCase))
-            {
-                filtered[rawToken] = null;
-            }
-            else
-            {
-                string available = string.Join(", ", projection.Select(entry => entry.Key));
-                return DebugCommandResult.Failure(
-                    DebugCommandStatus.InvalidArguments,
-                    $"Unknown seat-observe section '{rawToken}'. Available: {available}.");
-            }
-        }
-
-        return DebugCommandResult.Success(filtered.ToJsonString());
+        return DebugCommandResult.Success(observed.ToJsonString());
     }
 
     [DebugCommand("tales.seat-leave", Description = "Detach an external-agent seat, handing its characters to Core automatic combat control.")]

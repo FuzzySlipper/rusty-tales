@@ -93,7 +93,7 @@ public sealed class TacticsFollowupTests
             Assert.True(tactics.Areas[hallId].ContainsKey("skel_archer"));
 
             JsonObject projection = SessionProjection.Build(session);
-            JsonObject tacticsSlice = Assert.IsType<JsonObject>(projection["tactics"]);
+            JsonObject tacticsSlice = Assert.IsType<JsonObject>(projection["slices"]!["tactics"]);
             JsonArray bodies = Assert.IsType<JsonArray>(tacticsSlice["bodies"]);
             Assert.Contains(bodies, b => b!["id"]!.GetValue<string>() == "party");
             Assert.Contains(bodies, b => b!["id"]!.GetValue<string>() == "skel_archer");
@@ -593,7 +593,7 @@ public sealed class TacticsFollowupTests
             TalesDebugModule debug = new(session, engine, () => { });
             session.Refresh();
 
-            // On Title screen, modular slices and registered custom slices are recognized (returning null, not InvalidArguments).
+            // On Title screen, slices no campaign projects yet come back null and are listed as absent.
             DebugCommandResult titleObs = debug.Observe("tactics,panels,formation,floorItems,pits,plates,vignette,cursorMode,custom_slice");
             Assert.True(titleObs.Succeeded, titleObs.Message);
             using (JsonDocument doc = JsonDocument.Parse(titleObs.Message))
@@ -613,7 +613,7 @@ public sealed class TacticsFollowupTests
             using (JsonDocument doc = JsonDocument.Parse(summary.Message))
             {
                 Assert.Equal("stepped", doc.RootElement.GetProperty("clock").GetProperty("mode").GetString());
-                JsonElement tactics = doc.RootElement.GetProperty("tactics");
+                JsonElement tactics = doc.RootElement.GetProperty("slices").GetProperty("tactics");
                 Assert.Equal(JsonValueKind.Object, tactics.ValueKind);
                 Assert.True(tactics.GetProperty("bodies").GetArrayLength() >= 2);
                 JsonElement nonParty = tactics.GetProperty("bodies").EnumerateArray().First(b => !b.GetProperty("party").GetBoolean());
@@ -626,7 +626,7 @@ public sealed class TacticsFollowupTests
             Assert.True(customObs.Succeeded, customObs.Message);
             using (JsonDocument doc = JsonDocument.Parse(customObs.Message))
             {
-                Assert.True(doc.RootElement.GetProperty("custom_slice").GetProperty("active").GetBoolean());
+                Assert.True(doc.RootElement.GetProperty("slices").GetProperty("custom_slice").GetProperty("active").GetBoolean());
             }
         });
     }

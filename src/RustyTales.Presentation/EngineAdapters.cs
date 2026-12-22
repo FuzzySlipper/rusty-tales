@@ -1,33 +1,15 @@
 using System.Buffers;
 using System.Globalization;
+using System.Security.Cryptography;
 using Rusty.Engine;
 using Rusty.Engine.Persistence;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Persistence;
-using RustyTales.Kernel.Random;
 
-namespace RustyTales.Game;
-
-/// <summary>Adapts Rusty Engine's deterministic <see cref="IRandomService"/> to Core's <see cref="ITalesRandom"/>.</summary>
-internal sealed class EngineRandom(IRandomService random) : ITalesRandom
-{
-    public ITalesRandomStream CreateScoped(ulong seed, string scope) =>
-        new Stream(random, random.CreateScoped(new ScopedRngCreateRequest(seed, scope)));
-
-    public uint DrawKeyed(ulong seed, string scope, string key, uint exclusiveMaximum) =>
-        checked((uint)random.DrawKeyed(new KeyedRngRequest(seed, scope, key, 0, (int)exclusiveMaximum - 1)).Value);
-
-    private sealed class Stream(IRandomService random, Rng stream) : ITalesRandomStream
-    {
-        public uint NextBounded(uint exclusiveMaximum) =>
-            checked((uint)random.NextBoundedU32(new ScopedRngBoundedRequest(stream, exclusiveMaximum)).Value);
-
-        public void Dispose() => stream.Dispose();
-    }
-}
+namespace RustyTales.Presentation;
 
 /// <summary>Adapts Rusty Engine's <see cref="ProductStateStore{T}"/> to Core's <see cref="IStateStore"/>.</summary>
-internal sealed class EngineStateStore(IEngineContext engine, string scope) : IStateStore
+public sealed class EngineStateStore(IEngineContext engine, string scope) : IStateStore
 {
     private readonly ProductStateStore<byte[]> _store = new(engine, scope, new Utf8Codec());
 
@@ -52,6 +34,8 @@ internal sealed class EngineStateStore(IEngineContext engine, string scope) : IS
 /// <summary>
 /// A module in an Engine content bundle: a build bundle opened with
 /// <c>Content.OpenBundle</c>, or a container opened with <c>ProductContentBundle.OpenContainer</c>.
+/// Reading opens only the entries asked for, so loading a large art pack's
+/// JSON doesn't unpack it (rusty-goldbox #11933).
 /// </summary>
 public sealed class BundleModuleSource : ModuleSource
 {
@@ -101,6 +85,27 @@ public sealed class BundleModuleSource : ModuleSource
     }
 
     public override string PathOf(string relativePath) => $"{Location}/{relativePath}";
+
+    /// <summary>
+    /// Each file under <paramref name="prefix"/>, by its path below it, with
+    /// its SHA-256 as lower-case hex: from the container's inventory, so
+    /// nothing is read.
+    /// </summary>
+    public Dictionary<string, string> Digests(string prefix = "")
+    {
+        Dictionary<string, string> digests = new(StringComparer.Ordinal);
+        foreach (ContentReferenceInfo entry in _bundle.Entries.Span)
+        {
+            if (entry.Path.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                digests[entry.Path[prefix.Length..]] = entry.HasSha256
+                    ? Hex(entry.Sha256)
+                    : Convert.ToHexStringLower(SHA256.HashData(Read(entry.Path)));
+            }
+        }
+
+        return digests;
+    }
 
     private static string Hex(ContentSha256 identity) =>
         string.Create(CultureInfo.InvariantCulture, $"{identity.Word0:x16}{identity.Word1:x16}{identity.Word2:x16}{identity.Word3:x16}");

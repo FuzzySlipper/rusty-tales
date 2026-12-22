@@ -106,8 +106,19 @@ public sealed class PairGamingTests
                 Assert.Single(root.GetProperty("ownedCharacters").EnumerateArray());
             }
 
-            // Explicitly requesting dev-only sections on seat-observe is refused.
-            Assert.Equal(DebugCommandStatus.InvalidArguments, debug.SeatObserve("sherpa", "workbench").Status);
+            // A seat can't read dev-only sections or the seed, which would tell it every roll to come, by name or with "all" (#12083).
+            using (JsonDocument named = JsonDocument.Parse(debug.SeatObserve("sherpa", "workbench,seed,hud").Message))
+            {
+                Assert.Equal(["workbench", "seed"], named.RootElement.GetProperty("absent").EnumerateArray().Select(name => name.GetString()));
+                Assert.Equal(JsonValueKind.Null, named.RootElement.GetProperty("seed").ValueKind);
+                Assert.Equal(JsonValueKind.Array, named.RootElement.GetProperty("hud").ValueKind);
+            }
+
+            using (JsonDocument all = JsonDocument.Parse(debug.SeatObserve("sherpa", "all").Message))
+            {
+                Assert.False(all.RootElement.TryGetProperty("seed", out _));
+                Assert.False(all.RootElement.TryGetProperty("workbench", out _));
+            }
 
             // Passing lead back to Host works cleanly.
             Assert.True(debug.SeatLead("host").Succeeded);

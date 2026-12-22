@@ -11,6 +11,7 @@ using RustyTales.Game;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Presentation;
 
 namespace RustyTales.Tests;
 

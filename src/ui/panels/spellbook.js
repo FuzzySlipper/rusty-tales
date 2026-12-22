@@ -43,7 +43,7 @@ export function createSpellbook(send, ui, dragDrop = null) {
   };
 
   const nextBindSlot = (view, memberNum) => {
-    const hb = view?.hotbar;
+    const hb = view?.slices?.hotbar;
     const slotCount = Number(hb?.slot_count ?? 10);
     const memberEntry = (hb?.members ?? []).find((m) => m.member === memberNum);
     const used = new Set((memberEntry?.slots ?? []).map((s) => Number(s.slot)));
@@ -146,8 +146,8 @@ export function createSpellbook(send, ui, dragDrop = null) {
 
     if (typeof openState.member === 'number') {
       memberIndex = openState.member;
-    } else if (typeof view.hotbar?.active_member === 'number') {
-      memberIndex = view.hotbar.active_member - 1;
+    } else if (typeof view.slices?.hotbar?.active_member === 'number') {
+      memberIndex = view.slices.hotbar.active_member - 1;
     }
     memberIndex = Math.max(0, Math.min(party.length - 1, memberIndex));
     const who = party[memberIndex];
@@ -172,11 +172,11 @@ export function createSpellbook(send, ui, dragDrop = null) {
       delete node.dataset.hasSchoolPage;
     }
 
-    const busy = Boolean(view.menu?.length || view.ask || view.prompt || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended);
-    const memberHotbar = (view.hotbar?.members ?? []).find((m) => m.member === memberNum);
+    const busy = Boolean(view.busy || view.ended);
+    const memberHotbar = (view.slices?.hotbar?.members ?? []).find((m) => m.member === memberNum);
     const quickSpellId = who.quickSpellId ?? memberHotbar?.quick_spell?.id ?? null;
     const quickSpellName = who.quickSpellName ?? memberHotbar?.quick_spell?.name ?? (quickSpellId ? (spells.find((s) => s.id === quickSpellId)?.name ?? quickSpellId) : null);
-    const key = JSON.stringify([memberIndex, selectedSchool, targetingSpellId, busy, quickSpellId, spells, view.skin?.spellSchools, view.hotbar?.active_member]);
+    const key = JSON.stringify([memberIndex, selectedSchool, targetingSpellId, busy, quickSpellId, spells, view.skin?.spellSchools, view.slices?.hotbar?.active_member]);
     if (key === shownKey) {
       return;
     }
@@ -195,7 +195,7 @@ export function createSpellbook(send, ui, dragDrop = null) {
           if (openState && typeof openState === 'object') {
             openState.member = idx;
           }
-          if (view.hotbar && view.hotbar.active_member !== idx + 1) {
+          if (view.slices?.hotbar && view.slices.hotbar.active_member !== idx + 1) {
             play(`hotbar select ${idx + 1}`);
           }
           shownKey = '';

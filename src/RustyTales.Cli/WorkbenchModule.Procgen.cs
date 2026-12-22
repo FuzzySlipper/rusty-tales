@@ -12,6 +12,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Generation;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Presentation;
 using static RustyTales.Cli.WorkbenchServer;
 
 namespace RustyTales.Cli;
@@ -72,7 +73,7 @@ internal sealed partial class WorkbenchModule
             try
             {
                 using EngineTestHost host = EngineTestHost.Create();
-                (set, edited) = host.Call(engine => GenCommand.Edit(set, generator, edits, _modulePath, _searchDirectories, new CliContainerOpener(engine.Content)));
+                (set, edited) = host.Call(engine => GenCommand.Edit(set, generator, edits, _modulePath, _searchDirectories, new EngineContainerOpener(engine.Content)));
             }
             catch (ArgumentException exception)
             {

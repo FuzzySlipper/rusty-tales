@@ -93,7 +93,7 @@ public sealed class QuickSpellTests
             Assert.Equal("rules:mend", (string?)m1["quickSpellId"]);
             Assert.Equal("Mend", (string?)m1["quickSpellName"]);
 
-            JsonObject hotbar = Assert.IsType<JsonObject>(proj["hotbar"]);
+            JsonObject hotbar = Assert.IsType<JsonObject>(proj["slices"]!["hotbar"]);
             JsonArray members = Assert.IsType<JsonArray>(hotbar["members"]);
             JsonObject hm1 = Assert.IsType<JsonObject>(members[0]);
             JsonObject qs = Assert.IsType<JsonObject>(hm1["quick_spell"]);

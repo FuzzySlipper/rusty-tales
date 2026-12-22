@@ -31,8 +31,7 @@ function playView(overrides = {}) {
     packs: { open: null },
     video: { active: false },
     fxPreview: { active: false },
-    formation: { ready: true },
-    panels: [panelDef()],
+    slices: { formation: { ready: true }, panels: [panelDef()] },
     ...overrides,
   };
 }
@@ -65,7 +64,7 @@ test('panel hotkeys do not fire behind built-in overlays, inventory, video, or s
   assert.equal(panels.playerPanel(vidView), null);
 
   // Built-in shop modal blocks hotkey.
-  const shopView = playView({ shop: { text: 'Shop' } });
+  const shopView = playView({ openPlace: 'shop' });
   panels.playerPanel(shopView);
   assert.equal(shim.win.dispatchKey('f'), false);
   assert.equal(panels.playerPanel(shopView), null);
@@ -80,9 +79,30 @@ test('panel hotkeys do not fire behind built-in overlays, inventory, video, or s
   panels.dispose();
 });
 
+test('a place the game has no window for leaves keys to the module panel that draws it (#12083)', () => {
+  const sent = [];
+  const panels = createModulePanels((msg) => sent.push(msg), { isOpen: () => false, refresh: () => {} });
+  const board = panelDef({ id: 'camp:docks', source: 'travel_service', key: undefined, body: [{ kind: 'actions', actions: [{ label: 'Board', command: 'board 1', key: 'b' }] }] });
+  const docks = playView({ busy: true, openPlace: 'travel_service', slices: { travel_service: { text: 'Docks' }, panels: [board] } });
+  panels.playerPanel(docks);
+  shim.root.replaceChildren(...panels.content(docks, panels.automaticPanel(docks)));
+  assert.equal(shim.win.dispatchKey('b'), true);
+  assert.deepEqual(sent.map((msg) => msg.command), ['board 1']);
+  panels.dispose();
+});
+
+test('a panel reads the slice it names, not the field of the same name the views use (#12083)', () => {
+  const panels = createModulePanels(() => {}, { isOpen: () => false, refresh: () => {} });
+  const roster = panelDef({ id: 'camp:roster', source: 'party', key: undefined, body: [{ kind: 'text', text: '{0.tracks.hp.current}' }] });
+  const view = playView({ party: [{ name: 'Ada', tracks: [{ id: 'hp', current: 3 }] }], slices: { party: [{ name: 'Ada', tracks: { hp: { current: 3, max: 8 } } }], panels: [roster] } });
+  shim.root.replaceChildren(...panels.content(view, roster));
+  assert.match(shim.root.allText(), /\b3\b/);
+  panels.dispose();
+});
+
 test('pressing hotkey for a hidden panel does not arm it to pop open later', () => {
   const panels = createModulePanels(() => {}, { isOpen: () => false, refresh: () => {} });
-  const hiddenView = playView({ formation: null });
+  const hiddenView = playView({ slices: { formation: null, panels: [panelDef()] } });
   panels.playerPanel(hiddenView);
 
   // Panel cannot show now (source is null): hotkey must not be consumed or arm opened.
@@ -101,7 +121,7 @@ test('opened panel and held input state reset on quit to title and on new campai
   const v1 = playView({ seed: '1' });
   panels.playerPanel(v1);
   assert.equal(shim.win.dispatchKey('f'), true);
-  const nodes = panels.content(v1, v1.panels[0]);
+  const nodes = panels.content(v1, v1.slices.panels[0]);
   shim.root.replaceChildren(...nodes);
   const input = shim.root.querySelector('input');
   input.value = 'Ada';
@@ -111,7 +131,7 @@ test('opened panel and held input state reset on quit to title and on new campai
   panels.playerPanel({ screen: 'title' });
   assert.equal(panels.playerPanel(v1), null);
   assert.equal(shim.win.dispatchKey('f'), true);
-  const afterTitle = panels.content(v1, v1.panels[0]);
+  const afterTitle = panels.content(v1, v1.slices.panels[0]);
   shim.root.replaceChildren(...afterTitle);
   assert.equal(shim.root.querySelector('input').value, '');
 
@@ -122,7 +142,7 @@ test('opened panel and held input state reset on quit to title and on new campai
   const v2 = playView({ seed: '2' });
   assert.equal(panels.playerPanel(v2), null);
   assert.equal(shim.win.dispatchKey('f'), true);
-  const afterSeed = panels.content(v2, v2.panels[0]);
+  const afterSeed = panels.content(v2, v2.slices.panels[0]);
   shim.root.replaceChildren(...afterSeed);
   assert.equal(shim.root.querySelector('input').value, '');
 
@@ -134,7 +154,7 @@ test('typing into an input updates sibling button enabled state live before blur
   const panels = createModulePanels((msg) => sent.push(msg), { isOpen: () => false, refresh: () => {} });
   const v = playView();
   panels.playerPanel(v);
-  const nodes = panels.content(v, v.panels[0]);
+  const nodes = panels.content(v, v.slices.panels[0]);
   shim.root.replaceChildren(...nodes);
 
   const input = shim.root.querySelector('input');
@@ -166,25 +186,28 @@ test('hud panels route independently between controls and beside_log docks', () 
   const controlsDock = shim.doc.createElement('div');
   const besideDock = shim.doc.createElement('aside');
   const v = playView({
-    panels: [
-      {
-        id: 'camp:side_hud',
-        module: 'camp',
-        title: 'Side HUD',
-        source: 'formation',
-        placement: 'hud',
-        body: [{ kind: 'text', text: 'In controls' }],
-      },
-      {
-        id: 'camp:telemetry',
-        module: 'camp',
-        title: 'Telemetry',
-        source: 'formation',
-        placement: 'hud',
-        dock: 'beside_log',
-        body: [{ kind: 'actions', actions: [{ label: 'Ping', command: 'ping', key: 'P' }] }],
-      },
-    ],
+    slices: {
+      formation: { ready: true },
+      panels: [
+        {
+          id: 'camp:side_hud',
+          module: 'camp',
+          title: 'Side HUD',
+          source: 'formation',
+          placement: 'hud',
+          body: [{ kind: 'text', text: 'In controls' }],
+        },
+        {
+          id: 'camp:telemetry',
+          module: 'camp',
+          title: 'Telemetry',
+          source: 'formation',
+          placement: 'hud',
+          dock: 'beside_log',
+          body: [{ kind: 'actions', actions: [{ label: 'Ping', command: 'ping', key: 'P' }] }],
+        },
+      ],
+    },
   });
 
   const shown = panels.renderHud(v, { controls: controlsDock, beside_log: besideDock });
@@ -197,7 +220,7 @@ test('hud panels route independently between controls and beside_log docks', () 
   assert.equal(besideDock.children[0].getAttribute('data-panel'), 'camp:telemetry');
 
   // Removing beside_log panels hides only that dock without disturbing controls dock.
-  const vOnlyControls = { ...v, panels: [v.panels[0]] };
+  const vOnlyControls = { ...v, slices: { ...v.slices, panels: [v.slices.panels[0]] } };
   const shown2 = panels.renderHud(vOnlyControls, { controls: controlsDock, beside_log: besideDock });
   assert.deepEqual(shown2, { controls: true, beside_log: false });
   assert.equal(controlsDock.hidden, false);
@@ -213,46 +236,48 @@ test('bottom_hotbar dock renders icon tiles with hotkey badges and dynamic panel
   const besideDock = shim.doc.createElement('aside');
   const hotbarDock = shim.doc.createElement('aside');
   const v = playView({
-    scripts: {
-      enroth: {
-        slot2_icon: 'enroth-art:sb_heal',
-        slot2_key: '2',
+    slices: {
+      scripts: {
+        enroth: {
+          slot2_icon: 'enroth-art:sb_heal',
+          slot2_key: '2',
+        },
       },
+      panels: [
+        {
+          id: 'enroth:hotbar',
+          module: 'enroth',
+          title: 'Spell Hotbar',
+          source: 'scripts',
+          placement: 'hud',
+          dock: 'bottom_hotbar',
+          body: [
+            {
+              kind: 'actions',
+              actions: [
+                {
+                  label: 'Fire Bolt',
+                  command: 'cast 4 fire_bolt',
+                  key: '1',
+                  tip: 'Cast Fire Bolt (3 SP)',
+                  icon: 'enroth-art:sb_fire',
+                  iconPicture: { url: '/assets/sb_fire.png', width: 32, height: 32 },
+                },
+                {
+                  label: 'Heal',
+                  command: 'cast 3 heal',
+                  key: '{slot2_key}',
+                  icon: '{slot2_icon}',
+                },
+              ],
+            },
+          ],
+        },
+      ],
     },
     panelIcons: {
       'enroth-art:sb_heal': { url: '/assets/sb_heal.png', width: 32, height: 32 },
     },
-    panels: [
-      {
-        id: 'enroth:hotbar',
-        module: 'enroth',
-        title: 'Spell Hotbar',
-        source: 'scripts',
-        placement: 'hud',
-        dock: 'bottom_hotbar',
-        body: [
-          {
-            kind: 'actions',
-            actions: [
-              {
-                label: 'Fire Bolt',
-                command: 'cast 4 fire_bolt',
-                key: '1',
-                tip: 'Cast Fire Bolt (3 SP)',
-                icon: 'enroth-art:sb_fire',
-                iconPicture: { url: '/assets/sb_fire.png', width: 32, height: 32 },
-              },
-              {
-                label: 'Heal',
-                command: 'cast 3 heal',
-                key: '{slot2_key}',
-                icon: '{slot2_icon}',
-              },
-            ],
-          },
-        ],
-      },
-    ],
   });
 
   const shown = panels.renderHud(v, { controls: controlsDock, beside_log: besideDock, bottom_hotbar: hotbarDock });
@@ -350,24 +375,26 @@ test('nested list controls, tiles layout, dynamic tabs with remember_by, svg min
   };
 
   const makeView = (selectedMember) => playView({
-    scripts: {
-      enroth: {
-        selected_member: selectedMember,
-        members: [
-          { name: 'Sir Roland', hp: 42, max_hp: 50, sp: 10, max_sp: 20 },
-          { name: 'Lyra Vance', hp: 30, max_hp: 30, sp: 45, max_sp: 50 },
-        ],
-        minimap: [
-          { kind: 'rect', x: 0, y: 0, width: 100, height: 100, fill: '#102030' },
-          { kind: 'circle', cx: 50, cy: 50, r: 4, fill: '#ffcc00' },
-        ],
-        schools: [
-          { id: 'fire', name: 'Fire', spells: [{ id: 'fireball', name: 'Fireball' }, { id: 'torch', name: 'Torch Light' }] },
-          { id: 'water', name: 'Water', spells: [{ id: 'awaken', name: 'Awaken' }, { id: 'ice_bolt', name: 'Ice Bolt' }] },
-        ],
+    slices: {
+      scripts: {
+        enroth: {
+          selected_member: selectedMember,
+          members: [
+            { name: 'Sir Roland', hp: 42, max_hp: 50, sp: 10, max_sp: 20 },
+            { name: 'Lyra Vance', hp: 30, max_hp: 30, sp: 45, max_sp: 50 },
+          ],
+          minimap: [
+            { kind: 'rect', x: 0, y: 0, width: 100, height: 100, fill: '#102030' },
+            { kind: 'circle', cx: 50, cy: 50, r: 4, fill: '#ffcc00' },
+          ],
+          schools: [
+            { id: 'fire', name: 'Fire', spells: [{ id: 'fireball', name: 'Fireball' }, { id: 'torch', name: 'Torch Light' }] },
+            { id: 'water', name: 'Water', spells: [{ id: 'awaken', name: 'Awaken' }, { id: 'ice_bolt', name: 'Ice Bolt' }] },
+          ],
+        },
       },
+      panels: [hudPanel, spellbookPanel],
     },
-    panels: [hudPanel, spellbookPanel],
   });
 
   // 1. HUD renders 2 party tiles with 4 meters (2 per member), quoted inspect command, and SVG minimap.
@@ -454,10 +481,12 @@ test('scripts panel can bind fields from both its own module and other modules v
     screen: 'play',
     seed: 7,
     campaignName: 'Enroth',
-    panels: [huntPanel],
-    scripts: {
-      'enroth-world': { trophies: 3 },
-      'enroth-rules': { standing_band: 'Saintly', follower_1: 'Banker' },
+    slices: {
+      panels: [huntPanel],
+      scripts: {
+        'enroth-world': { trophies: 3 },
+        'enroth-rules': { standing_band: 'Saintly', follower_1: 'Banker' },
+      },
     },
   };
 
@@ -493,65 +522,67 @@ test('#11789 compact media grid renders cell picture, meter, tone, combat micro-
   const controlsDock = shim.doc.createElement('div');
   const besideDock = shim.doc.createElement('aside');
   const v = playView({
-    formation: {
-      formation: 'rifles:ring',
-      name: 'Ring',
-      positions: [
-        {
-          at: [0, -1],
-          label: 'front',
-          member: 'Voss',
-          alive: true,
-          hp: 6,
-          hp_max: 20,
-          hp_fraction: 0.3,
-          portrait_state: 'hurt',
-          portrait: { url: '/img/voss.png', width: 48, height: 48 },
-          action: { id: 'rifles:aim', name: 'Aim', phase: 'windup', progress: 0.5 },
-          hit_recent: true,
-          moving: true,
-        },
-        {
-          at: [1, 0],
-          label: 'right',
-          member: 'Kael',
-          alive: false,
-          hp: 0,
-          hp_max: 20,
-          hp_fraction: 0,
-          portrait_state: 'dead',
-          portrait: { url: '/img/kael.png', width: 48, height: 48 },
-          action: null,
-          hit_recent: false,
-          moving: false,
-        },
-      ],
-    },
-    panels: [
-      {
-        id: 'rifles:ring_panel',
-        module: 'rifles',
-        title: 'Formation',
-        source: 'formation',
-        placement: 'hud',
-        dock: 'center_hud',
-        body: [
+    slices: {
+      formation: {
+        formation: 'rifles:ring',
+        name: 'Ring',
+        positions: [
           {
-            kind: 'grid',
-            cells: 'positions',
-            row: 'at.1',
-            col: 'at.0',
-            label: '{member}',
-            picture: 'portrait',
-            meter: { value: 'hp', max: 'hp_max' },
-            tone: '{portrait_state}',
-            backdrop: 'rifles:ring_bg',
-            backdropPicture: { url: '/img/ring_bg.png', width: 128, height: 128 },
-            compact: true,
+            at: [0, -1],
+            label: 'front',
+            member: 'Voss',
+            alive: true,
+            hp: 6,
+            hp_max: 20,
+            hp_fraction: 0.3,
+            portrait_state: 'hurt',
+            portrait: { url: '/img/voss.png', width: 48, height: 48 },
+            action: { id: 'rifles:aim', name: 'Aim', phase: 'windup', progress: 0.5 },
+            hit_recent: true,
+            moving: true,
+          },
+          {
+            at: [1, 0],
+            label: 'right',
+            member: 'Kael',
+            alive: false,
+            hp: 0,
+            hp_max: 20,
+            hp_fraction: 0,
+            portrait_state: 'dead',
+            portrait: { url: '/img/kael.png', width: 48, height: 48 },
+            action: null,
+            hit_recent: false,
+            moving: false,
           },
         ],
       },
-    ],
+      panels: [
+        {
+          id: 'rifles:ring_panel',
+          module: 'rifles',
+          title: 'Formation',
+          source: 'formation',
+          placement: 'hud',
+          dock: 'center_hud',
+          body: [
+            {
+              kind: 'grid',
+              cells: 'positions',
+              row: 'at.1',
+              col: 'at.0',
+              label: '{member}',
+              picture: 'portrait',
+              meter: { value: 'hp', max: 'hp_max' },
+              tone: '{portrait_state}',
+              backdrop: 'rifles:ring_bg',
+              backdropPicture: { url: '/img/ring_bg.png', width: 128, height: 128 },
+              compact: true,
+            },
+          ],
+        },
+      ],
+    },
   });
 
   const shown = panels.renderHud(v, { controls: controlsDock, beside_log: besideDock, center_hud: centerDock });
@@ -581,7 +612,7 @@ test('#11789 compact media grid renders cell picture, meter, tone, combat micro-
   panels.dispose();
 });
 
-test('#11926 view:<name> and view:<module>:<name> panels bind live projection.views rows and actions', () => {
+test('#11926 view:<name> and view:<module>:<name> panels bind live projection.slices.views rows and actions', () => {
   const sent = [];
   const panels = createModulePanels((command) => sent.push(command), { isOpen: () => false, refresh: () => {} });
 
@@ -618,19 +649,21 @@ test('#11926 view:<name> and view:<module>:<name> panels bind live projection.vi
     screen: 'play',
     seed: 42,
     campaignName: 'Delver',
-    panels: [campPanel, crossPanel],
-    scripts: { 'delver-campaign': { run_id: 1 } },
-    views: {
-      'delver-campaign:camp_shop': {
-        open: true,
-        title: "Delver's Camp — Run #1",
-        gold: 50,
-        discount_label: percent > 0 ? `Standing -${percent}%` : 'Standard',
-        offers: [
-          { slot: 1, label: 'Short Sword', price, price_text: sold ? 'SOLD' : `${price}g`, sold, can_buy: !sold },
-        ],
+    slices: {
+      panels: [campPanel, crossPanel],
+      scripts: { 'delver-campaign': { run_id: 1 } },
+      views: {
+        'delver-campaign:camp_shop': {
+          open: true,
+          title: "Delver's Camp — Run #1",
+          gold: 50,
+          discount_label: percent > 0 ? `Standing -${percent}%` : 'Standard',
+          offers: [
+            { slot: 1, label: 'Short Sword', price, price_text: sold ? 'SOLD' : `${price}g`, sold, can_buy: !sold },
+          ],
+        },
+        'delver-rules:standing': { reputation: percent / 5, percent },
       },
-      'delver-rules:standing': { reputation: percent / 5, percent },
     },
   });
 

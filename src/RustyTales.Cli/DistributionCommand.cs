@@ -3,6 +3,7 @@ using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Presentation;
 using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
@@ -55,7 +56,7 @@ internal static class DistributionCommand
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
-            CliContainerOpener containers = new(engine.Content);
+            EngineContainerOpener containers = new(engine.Content);
             ModuleFetcher fetcher = new(container => IdentityOf(containers, container));
             foreach ((string id, InstalledSources.Entry entry) in record.OrderBy(entry => entry.Key, StringComparer.Ordinal))
             {
@@ -225,7 +226,7 @@ internal static class DistributionCommand
         using EngineTestHost host = EngineTestHost.Create();
         FetchResult result = host.Call(engine =>
         {
-            CliContainerOpener containers = new(engine.Content);
+            EngineContainerOpener containers = new(engine.Content);
             ModuleFetcher fetcher = new(container => IdentityOf(containers, container));
             return fetcher.Get(source!, id, range, InstalledModules.Present(searched, containers), library).RunWith(ReadNow, DownloadNow);
         });

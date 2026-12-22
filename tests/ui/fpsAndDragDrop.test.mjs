@@ -142,16 +142,18 @@ test('#11736 Generalized dragDrop + persistent Hotbar dispatches world, portrait
 
   hotbar.render({
     skin: { layoutPreset: 'widescreen_bar' },
-    hotbar: {
-      active_member: 1,
-      slot_count: 10,
-      has_bindings: true,
-      shared: [],
-      members: [{
-        member: 1,
-        name: 'Ada',
-        slots: [{ slot: 1, kind: 'spell', id: 'rules:mend', label: 'Mend', cost: 2, available: true, equipped: false }],
-      }],
+    slices: {
+      hotbar: {
+        active_member: 1,
+        slot_count: 10,
+        has_bindings: true,
+        shared: [],
+        members: [{
+          member: 1,
+          name: 'Ada',
+          slots: [{ slot: 1, kind: 'spell', id: 'rules:mend', label: 'Mend', cost: 2, available: true, equipped: false }],
+        }],
+      },
     },
   });
 
@@ -278,15 +280,17 @@ test('#11746-#11749 Cutout HUD, dual HP/SP bars, portrait hotbar switching, Spel
       ],
     },
     position: { name: 'Harmondale', x: 2, y: 3, facing: 'north' },
-    hotbar: {
-      active_member: 1,
-      slot_count: 10,
-      has_bindings: true,
-      shared: [],
-      members: [
-        { member: 1, name: 'Aldric', slots: [{ slot: 1, kind: 'spell', id: 'enroth:torch_light', label: 'Torch Light', cost: 1, available: true }] },
-        { member: 2, name: 'Lyra', slots: [{ slot: 1, kind: 'spell', id: 'enroth:first_aid', label: 'First Aid', cost: 1, available: true }] },
-      ],
+    slices: {
+      hotbar: {
+        active_member: 1,
+        slot_count: 10,
+        has_bindings: true,
+        shared: [],
+        members: [
+          { member: 1, name: 'Aldric', slots: [{ slot: 1, kind: 'spell', id: 'enroth:torch_light', label: 'Torch Light', cost: 1, available: true }] },
+          { member: 2, name: 'Lyra', slots: [{ slot: 1, kind: 'spell', id: 'enroth:first_aid', label: 'First Aid', cost: 1, available: true }] },
+        ],
+      },
     },
     party: [
       {
@@ -474,7 +478,9 @@ test('#11752-#11755 right_stack status_bottom, unified center HUD bar with full-
     screen: 'play',
     skin,
     position: { name: 'Emerald Isle', x: 1, y: 1, facing: 'north' },
-    hotbar: { active_member: 1, slot_count: 10, has_bindings: true, shared: [], members: [{ member: 1, name: 'Aldric', slots: [] }] },
+    slices: {
+      hotbar: { active_member: 1, slot_count: 10, has_bindings: true, shared: [], members: [{ member: 1, name: 'Aldric', slots: [] }] },
+    },
     party: [{
       name: 'Aldric',
       tracks: [{ id: 'hp', name: 'HP', current: 20, max: 20, vital: true }],
@@ -727,48 +733,50 @@ test('#11787 & #11788 Widescreen HUD toggles (showControls, showHotbar, showPort
       rightMapSide: 'right',
     },
     position: { name: 'Darkspire', x: 3, y: 4, facing: 'north' },
-    hotbar: { activeMember: 1, slots: [{ slot: 1, kind: 'action', id: 'shoot', label: 'Shoot' }] },
-    formation: {
-      formation: 'rifles:ring',
-      name: 'Ring',
-      positions: [
-        { at: [0, -1], label: 'front', member: 'Voss', member_index: 1, alive: true, hp: 12, hp_max: 20, hp_fraction: 0.6, portrait_state: 'hurt', portrait: { url: '/img/voss.png', width: 48, height: 48 } },
-      ],
-    },
-    panels: [
-      {
-        id: 'rifles:company',
-        module: 'rifles',
-        title: 'Company',
-        source: 'formation',
-        placement: 'hud',
-        dock: 'center_hud',
-        body: [
-          {
-            kind: 'grid',
-            cells: 'positions',
-            row: 'at.1',
-            col: 'at.0',
-            label: '{member}',
-            picture: 'portrait',
-            meter: 'hp_fraction',
-            tone: '{portrait_state}',
-            backdrop: 'rifles:ring_bg',
-            backdropPicture: { url: '/img/ring.png', width: 128, height: 128 },
-            compact: true,
-          },
+    slices: {
+      hotbar: { activeMember: 1, slots: [{ slot: 1, kind: 'action', id: 'shoot', label: 'Shoot' }] },
+      formation: {
+        formation: 'rifles:ring',
+        name: 'Ring',
+        positions: [
+          { at: [0, -1], label: 'front', member: 'Voss', member_index: 1, alive: true, hp: 12, hp_max: 20, hp_fraction: 0.6, portrait_state: 'hurt', portrait: { url: '/img/voss.png', width: 48, height: 48 } },
         ],
       },
-      {
-        id: 'rifles:orders',
-        module: 'rifles',
-        title: 'Orders',
-        source: 'formation',
-        placement: 'hud',
-        dock: 'bottom_hotbar',
-        body: [{ kind: 'actions', actions: [{ label: 'Volley', command: 'act volley', key: 'V' }] }],
-      },
-    ],
+      panels: [
+        {
+          id: 'rifles:company',
+          module: 'rifles',
+          title: 'Company',
+          source: 'formation',
+          placement: 'hud',
+          dock: 'center_hud',
+          body: [
+            {
+              kind: 'grid',
+              cells: 'positions',
+              row: 'at.1',
+              col: 'at.0',
+              label: '{member}',
+              picture: 'portrait',
+              meter: 'hp_fraction',
+              tone: '{portrait_state}',
+              backdrop: 'rifles:ring_bg',
+              backdropPicture: { url: '/img/ring.png', width: 128, height: 128 },
+              compact: true,
+            },
+          ],
+        },
+        {
+          id: 'rifles:orders',
+          module: 'rifles',
+          title: 'Orders',
+          source: 'formation',
+          placement: 'hud',
+          dock: 'bottom_hotbar',
+          body: [{ kind: 'actions', actions: [{ label: 'Volley', command: 'act volley', key: 'V' }] }],
+        },
+      ],
+    },
     party: [{ name: 'Voss', tracks: [{ id: 'hp', name: 'HP', current: 12, max: 20, vital: true }] }],
   };
 

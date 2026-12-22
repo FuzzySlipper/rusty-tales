@@ -535,7 +535,7 @@ public sealed class ShortcutsWidescreenAndWorkspaceTests
             JsonObject proj = SessionProjection.Build(session, ImageUrl, null);
 
             Assert.Equal("widescreen_bar", proj["skin"]!["layoutPreset"]!.GetValue<string>());
-            JsonObject hotbarPanel = proj["panels"]!.AsArray().Single(p => p!["id"]!.GetValue<string>() == "ws-camp:spell_hotbar")!.AsObject();
+            JsonObject hotbarPanel = proj["slices"]!["panels"]!.AsArray().Single(p => p!["id"]!.GetValue<string>() == "ws-camp:spell_hotbar")!.AsObject();
             Assert.Equal("bottom_hotbar", hotbarPanel["dock"]!.GetValue<string>());
             JsonObject staticAction = hotbarPanel["body"]![0]!["actions"]![0]!.AsObject();
             Assert.Equal("/assets/fire_icon.png", staticAction["iconPicture"]!["url"]!.GetValue<string>());

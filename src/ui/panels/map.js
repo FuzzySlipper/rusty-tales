@@ -939,7 +939,7 @@ export function createMap(onPickTarget = null, onExpandMap = null) {
       const continuousMap = view.continuousMap ?? null;
       expandBtn.hidden = !(onExpandMap && continuousMap);
       if (continuousMap) {
-        const automap = view.automap ?? null;
+        const automap = view.slices?.automap ?? null;
         const cKey = JSON.stringify([
           continuousMap.area,
           continuousMap.party?.x,

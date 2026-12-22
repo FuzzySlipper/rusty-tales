@@ -18,7 +18,7 @@ function makeFpsProjection(overrides = {}) {
       mouseSensitivity: 0.18,
     },
     party: [{ name: 'Marine', tracks: [{ id: 'hp', name: 'HP', current: 100, max: 100 }] }],
-    world_interaction: null,
+    slices: { world_interaction: null },
     controls: {
       bindings: {},
       hide: [],
@@ -80,8 +80,10 @@ test('#11858 Reticle interaction prompt renders world_interaction.focused and up
   });
 
   publish(makeFpsProjection({
-    world_interaction: {
-      focused: { id: 'airlock_door', name: 'Airlock Door', label: 'Open Airlock', kind: 'door', in_reach: true, locked: false },
+    slices: {
+      world_interaction: {
+        focused: { id: 'airlock_door', name: 'Airlock Door', label: 'Open Airlock', kind: 'door', in_reach: true, locked: false },
+      },
     },
   }));
 
@@ -93,14 +95,16 @@ test('#11858 Reticle interaction prompt renders world_interaction.focused and up
   // Rebind interact to KeyF -> prompt badge updates to F!
   publish(makeFpsProjection({
     controls: { bindings: { interact: 'KeyF' }, hide: [], show: [], extra: [] },
-    world_interaction: {
-      focused: { id: 'airlock_door', name: 'Airlock Door', label: 'Open Airlock', kind: 'door', in_reach: true, locked: true },
+    slices: {
+      world_interaction: {
+        focused: { id: 'airlock_door', name: 'Airlock Door', label: 'Open Airlock', kind: 'door', in_reach: true, locked: true },
+      },
     },
   }));
   assert.match(prompt.allText(), /F.*Open Airlock.*\(Locked\)/);
 
   // Clear focus -> prompt hides cleanly.
-  publish(makeFpsProjection({ world_interaction: { focused: null } }));
+  publish(makeFpsProjection({ slices: { world_interaction: { focused: null } } }));
   assert.equal(prompt.hidden, true);
 
   mounted.dispose?.();
@@ -198,25 +202,28 @@ test('#11859 Single KeyE / KeyP press with a matching HUD panel hotkey dispatche
   });
 
   publish(makeFpsProjection({
-    panels: [
-      {
-        id: 'e1m1_hud',
-        title: 'UAC Status Bar',
-        source: 'party',
-        placement: 'hud',
-        dock: 'bottom_hotbar',
-        body: [
-          {
-            kind: 'actions',
-            actions: [
-              { label: 'Use', command: 'use', key: 'E' },
-              { label: 'Superhot', command: 'superhot toggle', key: 'P' },
-              { label: 'Fist', command: 'hotbar 1', key: '1' },
-            ],
-          },
-        ],
-      },
-    ],
+    slices: {
+      party: [{ name: 'Marine' }],
+      panels: [
+        {
+          id: 'e1m1_hud',
+          title: 'UAC Status Bar',
+          source: 'party',
+          placement: 'hud',
+          dock: 'bottom_hotbar',
+          body: [
+            {
+              kind: 'actions',
+              actions: [
+                { label: 'Use', command: 'use', key: 'E' },
+                { label: 'Superhot', command: 'superhot toggle', key: 'P' },
+                { label: 'Fist', command: 'hotbar 1', key: '1' },
+              ],
+            },
+          ],
+        },
+      ],
+    },
   }));
 
   sent.length = 0;
@@ -257,23 +264,26 @@ test('#11865 Clicking a non-modal HUD panel button blurs it and Space triggers m
       ],
     },
     keybinds: {},
-    panels: [
-      {
-        id: 'puzzle_hud',
-        title: 'Board HUD',
-        source: 'party',
-        placement: 'hud',
-        dock: 'center_hud',
-        body: [
-          {
-            kind: 'actions',
-            actions: [
-              { label: 'Restart', command: 'restart_room' },
-            ],
-          },
-        ],
-      },
-    ],
+    slices: {
+      party: [{ name: 'Marine' }],
+      panels: [
+        {
+          id: 'puzzle_hud',
+          title: 'Board HUD',
+          source: 'party',
+          placement: 'hud',
+          dock: 'center_hud',
+          body: [
+            {
+              kind: 'actions',
+              actions: [
+                { label: 'Restart', command: 'restart_room' },
+              ],
+            },
+          ],
+        },
+      ],
+    },
     party: [{ name: 'Scout', tracks: [{ id: 'hp', name: 'HP', current: 10, max: 10 }] }],
     log: [],
     slots: [],
@@ -539,4 +549,24 @@ test('#12067 On a grid map the page sends a move only when the Game yields that 
   assert.deepEqual(press({ look: 'ArrowUp' }, 'KeyW'), ['forward']);
 
   mounted.dispose?.();
+});
+
+test('#12083 any open place stops the party walking on and offers Leave, whichever domain opened it', async () => {
+  const { root } = createDomShim();
+  const { createControls } = await import('../../src/ui/panels/controls.js');
+  const sent = [];
+  const controls = createControls((msg) => sent.push(msg), {});
+  root.replaceChildren(controls.node);
+  const labelled = (label) => root.querySelectorAll('button').find((node) => node.getAttribute('aria-label') === label);
+  const leave = () => root.querySelectorAll('button').find((node) => node.allText() === 'Leave');
+  const view = { screen: 'play', position: { x: 0, y: 0, facing: 'north' }, party: [], slices: {} };
+
+  controls.render({ ...view, busy: false, openPlace: null });
+  assert.equal(labelled('Forward').disabled, false);
+  assert.equal(leave(), undefined);
+
+  controls.render({ ...view, busy: true, openPlace: 'travel_service', slices: { travel_service: { text: 'Docks' } } });
+  assert.equal(labelled('Forward').disabled, true);
+  leave().dispatch('click');
+  assert.equal(sent.at(-1).command, 'leave');
 });

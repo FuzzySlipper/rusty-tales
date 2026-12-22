@@ -42,8 +42,10 @@ internal static class LiveCommand
         Observe sections (--section):
           summary (default: compact screen-appropriate readout, trimmed combat paths)
           all     (full SessionProjection JSON)
-          Or comma-separated keys: screen,status,notes,pendingTurn,hud,journal,codex,position,map,terrainMap,localNav,log,menu,ask,actors,objects,floorItems,systemic,endedText,
-          party,packs,inventory,shop,temple,tavern,vault,commands,fight,campaigns,table,hosting
+          Or comma-separated keys: screen,status,notes,pendingTurn,hud,journal,codex,position,map,terrainMap,localNav,log,busy,openPlace,menu,ask,actors,objects,floorItems,endedText,
+          party,packs,inventory,commands,fight,campaigns,table,hosting
+          A domain's slice by its key (tactics, shop, systemic, ...) comes back under "slices"; where the readout has a field of
+          the same name, slices.<key> names the slice (slices.party). A name there is nothing for now is null and listed in "absent".
 
         Play commands (`tales live play`):
           Works in both exploration and combat, printing the new log/menu/refusal inline:

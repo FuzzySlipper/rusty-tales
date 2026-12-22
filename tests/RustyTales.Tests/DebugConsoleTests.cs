@@ -225,10 +225,12 @@ public sealed class DebugConsoleTests
                 Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("position").ValueKind);
             }
 
-            // Unknown section names are refused with InvalidArguments.
-            DebugCommandResult badSection = debug.Observe("definitely_not_a_section");
-            Assert.False(badSection.Succeeded);
-            Assert.Equal(DebugCommandStatus.InvalidArguments, badSection.Status);
+            // A name the projection doesn't have is listed as absent, with the names it does have.
+            using (JsonDocument doc = JsonDocument.Parse(debug.Observe("status,definitely_not_a_section").Message))
+            {
+                Assert.Equal("definitely_not_a_section", Assert.Single(doc.RootElement.GetProperty("absent").EnumerateArray()).GetString());
+                Assert.Contains(doc.RootElement.GetProperty("available").EnumerateArray(), name => name.GetString() == "campaigns");
+            }
 
             // Quickstart Sample Crypt and inspect filtered play projection.
             Assert.True(debug.Start("sample-crypt", "3").Succeeded);

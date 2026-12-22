@@ -278,6 +278,15 @@ public sealed class RagdollAndSeveredPartsTests
                 Assert.True(view.Ragdolls.TryReadRagdoll(bot1Key, out DynamicsRagdollResult deathRagdoll));
                 Assert.True(deathRagdoll.Bones.Length >= 2);
                 Assert.False(view.Ragdolls.TryReadRagdoll(bot2Key, out _));
+                Assert.Equal(1, view.Ragdolls.ActiveSeveredPartCount);
+
+                // 7. The FX preview stage replaces the area, so nothing of the area keeps simulating behind it (#12083).
+                TalesDebugModule debug = new(session, engine, () => view.Show(session), view);
+                string spark = Convert.ToBase64String(Encoding.UTF8.GetBytes("""{ "type": "fx", "id": "spark", "lights": [{ "color": "#ffffff" }] }"""));
+                var preview = debug.FxPreview("b64:" + spark, null, null, null);
+                Assert.True(preview.Succeeded, preview.Message);
+                Assert.True(view.FxPreview.IsActive);
+                Assert.Equal((0, 0), (view.Ragdolls.ActiveRagdollCount, view.Ragdolls.ActiveSeveredPartCount));
             });
         }
         finally

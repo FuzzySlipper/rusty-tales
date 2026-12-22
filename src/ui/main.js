@@ -175,7 +175,7 @@ export function mountProductUi(root, context) {
   const isInventoryOpen = (view) => typeof view?.packs?.open === 'number';
 
   const syncReticlePrompt = (projection) => {
-    const wi = projection?.world_interaction;
+    const wi = projection?.slices?.world_interaction;
     const focused = wi?.focused ?? null;
     const show = projection?.screen === 'play'
       && projection?.position?.continuous === true
@@ -991,10 +991,10 @@ export function mountProductUi(root, context) {
       return;
     }
 
-    const isHotbarMode = () => Boolean(lastView?.hotbar)
-      && (lastView?.skin?.layoutPreset === 'widescreen_bar' || Boolean(lastView?.hotbar?.has_bindings));
+    const isHotbarMode = () => Boolean(lastView?.slices?.hotbar)
+      && (lastView?.skin?.layoutPreset === 'widescreen_bar' || Boolean(lastView?.slices?.hotbar?.has_bindings));
     const playingScreen = lastView?.screen === 'play' || lastView?.screen === 'combat';
-    const busyInteraction = Boolean(lastView?.menu?.length || lastView?.ask || lastView?.prompt || lastView?.shop || lastView?.temple || lastView?.training || lastView?.tavern || lastView?.vault);
+    const busyInteraction = Boolean(lastView?.busy);
 
     // Module-defined extra controls (campaign.controls.extra) work in any play mode when no overlay/modal is open.
     if (!ev.ctrlKey && lastView?.screen === 'play' && open === null && !overlay.hasModulePanel() && !busyInteraction && bound?.isExtra) {
@@ -1045,13 +1045,13 @@ export function mountProductUi(root, context) {
       }
       if (bound?.id === 'spellbook' && !overlay.hasModulePanel()) {
         ev.preventDefault();
-        const activeIdx = Math.max(0, Number(lastView?.hotbar?.active_member ?? 1) - 1);
+        const activeIdx = Math.max(0, Number(lastView?.slices?.hotbar?.active_member ?? 1) - 1);
         ui.toggle({ kind: 'spellbook', member: activeIdx });
         return;
       }
       if (bound?.id === 'character_sheet' && !overlay.hasModulePanel() && (lastView?.party?.length ?? 0) > 0) {
         ev.preventDefault();
-        const activeIdx = Math.max(0, Number(lastView?.hotbar?.active_member ?? 1) - 1);
+        const activeIdx = Math.max(0, Number(lastView?.slices?.hotbar?.active_member ?? 1) - 1);
         ui.toggle({ kind: 'member', index: activeIdx });
         return;
       }
@@ -1073,7 +1073,7 @@ export function mountProductUi(root, context) {
         const partyLen = lastView?.party?.length ?? 0;
         if (partyLen > 1) {
           ev.preventDefault();
-          const cur = Math.max(1, Math.min(partyLen, Number(lastView?.hotbar?.active_member ?? 1)));
+          const cur = Math.max(1, Math.min(partyLen, Number(lastView?.slices?.hotbar?.active_member ?? 1)));
           const next = ev.shiftKey ? ((cur - 2 + partyLen) % partyLen) + 1 : (cur % partyLen) + 1;
           send({ action: 'play', command: `hotbar select ${next}` });
           if (typeof lastView?.packs?.open === 'number') {
@@ -1087,7 +1087,7 @@ export function mountProductUi(root, context) {
         ev.preventDefault();
         const digit = Number(ev.code.slice(5));
         const slot = digit === 0 ? 10 : digit;
-        const activeMember = Math.max(1, Number(lastView?.hotbar?.active_member ?? 1));
+        const activeMember = Math.max(1, Number(lastView?.slices?.hotbar?.active_member ?? 1));
         send({ action: 'play', command: `hotbar use ${slot} ${activeMember}` });
         return;
       }

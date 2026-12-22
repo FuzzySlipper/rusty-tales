@@ -5,6 +5,7 @@ using Rusty.Engine;
 using RustyTales.Core.Authoring;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Presentation;
 using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
@@ -18,7 +19,7 @@ internal static class ModuleSets
     public static ModuleSet Load(string path, IReadOnlyList<string> searchDirectories, DomainRegistry domains, IReadOnlyList<string>? extensions = null, IReadOnlyList<SavedModule>? saved = null)
     {
         using EngineTestHost host = EngineTestHost.Create();
-        return host.Call(engine => ModuleLoader.Load(path, searchDirectories, new CliContainerOpener(engine.Content), extensions, saved, domains));
+        return host.Call(engine => ModuleLoader.Load(path, searchDirectories, new EngineContainerOpener(engine.Content), extensions, saved, domains));
     }
 
     /// <summary>
@@ -61,7 +62,7 @@ internal static class ModuleSets
     public static WorkspaceBuildResult BuildWorkspace(Workspace workspace, DomainRegistry domains)
     {
         using EngineTestHost host = EngineTestHost.Create();
-        return host.Call(engine => WorkspaceBuilder.Build(workspace, new CliContainerOpener(engine.Content), domains));
+        return host.Call(engine => WorkspaceBuilder.Build(workspace, new EngineContainerOpener(engine.Content), domains));
     }
 
     /// <summary>
@@ -76,7 +77,7 @@ internal static class ModuleSets
         {
             WorkspacePacking.Prepare(
                 workspace,
-                new CliContainerOpener(engine.Content),
+                new EngineContainerOpener(engine.Content),
                 domains,
                 (staged, target) => ProductContentBundle.PackContainer(engine.Content, staged, target, false),
                 PackBuild,
@@ -93,7 +94,7 @@ internal static class ModuleSets
     public static List<string> CarryRequired(Workspace workspace, string packed, List<string> notes)
     {
         using EngineTestHost host = EngineTestHost.Create();
-        return host.Call(engine => WorkspacePacking.CarryRequired(workspace, packed, new CliContainerOpener(engine.Content), notes));
+        return host.Call(engine => WorkspacePacking.CarryRequired(workspace, packed, new EngineContainerOpener(engine.Content), notes));
     }
 
     /// <summary>
@@ -116,7 +117,7 @@ internal static class ModuleSets
         return host.Call(engine =>
         {
             using ProductContentBundle product = ProductContentBundle.OpenContainer(engine.Content, productContainer);
-            CliBundleModuleSource page = new(product);
+            BundleModuleSource page = new(product);
             Dictionary<string, string> builtIn = new(StringComparer.Ordinal);
             foreach (string file in page.ListFiles(null, diagnostics))
             {
@@ -135,7 +136,7 @@ internal static class ModuleSets
             }
 
             Dictionary<string, (string Path, Dictionary<string, string> Digests)> containers = new(StringComparer.Ordinal);
-            RecordingOpener opener = new(new CliContainerOpener(engine.Content), containers);
+            RecordingOpener opener = new(new EngineContainerOpener(engine.Content), containers);
             List<(ModuleManifest Manifest, string Container)> carry = [];
             HashSet<string> authoredPaths = authored.Select(path => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path))).ToHashSet(StringComparer.Ordinal);
             HashSet<string> compared = new(StringComparer.Ordinal);
@@ -201,7 +202,7 @@ internal static class ModuleSets
     /// </summary>
     private static void Rehearse(
         IContentService content,
-        CliBundleModuleSource page,
+        BundleModuleSource page,
         Dictionary<string, string> builtIn,
         List<(ModuleManifest Manifest, string Container)> carry,
         List<(string Path, ModuleSet Set)> checkedSets,
@@ -219,7 +220,7 @@ internal static class ModuleSets
                 files = source switch
                 {
                     _ when source.Identity is string identity && checkedContainers.TryGetValue(identity, out var recorded) => recorded.Digests,
-                    CliBundleModuleSource bundle => bundle.Digests(),
+                    BundleModuleSource bundle => bundle.Digests(),
                     FolderOfSource folder => folder.Digests(),
                     _ => Digests(source),
                 };
@@ -229,7 +230,7 @@ internal static class ModuleSets
             return files;
         }
 
-        CliContainerOpener opener = new(content);
+        EngineContainerOpener opener = new(content);
         List<OpenedModuleContainer> opened = carry.Select(entry => entry.Container).Distinct(StringComparer.Ordinal).Select(opener.Open).ToList();
         try
         {
@@ -301,7 +302,7 @@ internal static class ModuleSets
     }
 
     /// <summary>One folder of a bundle as a module source of its own: the page's copy of a built-in module, under <c>content/&lt;folder&gt;/</c>.</summary>
-    private sealed class FolderOfSource(CliBundleModuleSource bundle, string prefix) : ModuleSource
+    private sealed class FolderOfSource(BundleModuleSource bundle, string prefix) : ModuleSource
     {
         public override string Location => bundle.PathOf(prefix);
 
@@ -346,7 +347,7 @@ internal static class ModuleSets
         public OpenedModuleContainer Open(string path)
         {
             OpenedModuleContainer container = inner.Open(path);
-            if (container.Source is CliBundleModuleSource source)
+            if (container.Source is BundleModuleSource source)
             {
                 opened[source.Identity] = (path, source.Digests());
             }

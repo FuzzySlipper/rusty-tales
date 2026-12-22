@@ -4,6 +4,7 @@ using Rusty.Engine.Debugging;
 using RustyTales.Core.Authoring;
 using RustyTales.Game.Presentation;
 using RustyTales.Kernel.Modules;
+using RustyTales.Presentation;
 
 namespace RustyTales.Game;
 

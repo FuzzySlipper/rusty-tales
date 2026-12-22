@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using RustyTales.Cli;
 using RustyTales.Kernel.Modules;
+using RustyTales.Presentation;
 
 namespace RustyTales.Tests;
 
@@ -334,7 +335,7 @@ public sealed class ModuleUpdateTests
         using Rusty.Engine.Testing.EngineTestHost host = Rusty.Engine.Testing.EngineTestHost.Create();
         string? fromEngine = host.Call(engine =>
         {
-            using OpenedModuleContainer opened = new CliContainerOpener(engine.Content).Open(packed);
+            using OpenedModuleContainer opened = new EngineContainerOpener(engine.Content).Open(packed);
             return opened.Source.Identity;
         });
         Assert.Matches("^[0-9a-f]{64}$", fromEngine ?? "");

@@ -724,32 +724,21 @@ internal static partial class SessionProjection
             projection["commands"] = CampaignRunner.CommandListFor(runner.Rules.Domains, runner.Rules.Scripts);
             projection["elapsedDays"] = state.ElapsedDays;
             projection["elapsedSteps"] = state.ElapsedSteps;
-            if (runner.Calendar.Declared)
-            {
-                CalendarDate now = runner.CurrentDate;
-                projection["calendar"] = new JsonObject
-                {
-                    ["year"] = now.Year,
-                    ["month"] = now.Month,
-                    ["monthName"] = now.MonthName,
-                    ["day"] = now.Day,
-                    ["weekday"] = now.WeekdayName,
-                    ["hour"] = now.Hour,
-                    ["minute"] = now.Minute,
-                    ["hourOfDay"] = now.HourOfDay,
-                    ["isDaylight"] = now.IsDaylight,
-                    ["time"] = now.FormattedTime,
-                    ["date"] = now.FormattedDate,
-                    ["formatted"] = now.Formatted,
-                };
-            }
-            CampaignContext slices = new(runner, null, []);
+            // What the domains project, which module panels name as their source, apart from the fields the UI's own views read.
+            CampaignContext context = new(runner, null, []);
+            JsonObject slices = [];
             foreach (ProjectionSlice slice in runner.Rules.Domains.Slices)
             {
-                projection[slice.Key] = slice.Project(slices);
+                slices[slice.Key] = slice.Project(context);
             }
-            EnrichPanelIcons(runner.Rules, projection, imageUrl);
-            EnrichFormationProjection(runner, session.Rules!, state, projection, imageUrl);
+
+            projection["panelIcons"] = EnrichPanelIcons(runner.Rules, slices, imageUrl);
+            EnrichFormationProjection(runner, session.Rules!, state, slices, imageUrl);
+            projection["slices"] = slices;
+            // Whether something waits for an answer before the party can explore on (a fight has its own screen), and the place it is at
+            // (a shop, a travel service), if one is open.
+            projection["busy"] = session.Screen == Screen.Play && runner.IsAwaitingInput();
+            projection["openPlace"] = runner.Rules.Domains.OpenGate(state.Domains)?.Gate.Kind;
             projection["party"] = new JsonArray(state.Party.Select((character, index) =>
             {
                 JsonObject m = Member(session.Rules!, character, imageUrl, runner);
@@ -2315,10 +2304,10 @@ internal static partial class SessionProjection
         return sb.ToString();
     }
 
-    private static void EnrichPanelIcons(RuleSet rules, JsonObject projection, Func<Definition, string?> imageUrl)
+    private static JsonObject? EnrichPanelIcons(RuleSet rules, JsonObject slices, Func<Definition, string?> imageUrl)
     {
         bool hasDynamicIcon = false;
-        if (projection["panels"] is JsonArray panels && panels.Count > 0)
+        if (slices["panels"] is JsonArray panels && panels.Count > 0)
         {
             foreach (JsonNode? entry in panels)
             {
@@ -2331,25 +2320,22 @@ internal static partial class SessionProjection
         }
 
         JsonObject iconMap = [];
-        if (hasDynamicIcon && projection["scripts"] is JsonNode scriptsNode)
+        if (hasDynamicIcon && slices["scripts"] is JsonNode scriptsNode)
         {
             CollectScriptIconPictures(rules, scriptsNode, iconMap, imageUrl);
         }
 
-        if (hasDynamicIcon && projection["views"] is JsonNode viewsNode)
+        if (hasDynamicIcon && slices["views"] is JsonNode viewsNode)
         {
             CollectScriptIconPictures(rules, viewsNode, iconMap, imageUrl);
         }
 
-        if (projection["hotbar"] is JsonNode hotbarNode)
+        if (slices["hotbar"] is JsonNode hotbarNode)
         {
             CollectScriptIconPictures(rules, hotbarNode, iconMap, imageUrl);
         }
 
-        if (iconMap.Count > 0)
-        {
-            projection["panelIcons"] = iconMap;
-        }
+        return iconMap.Count > 0 ? iconMap : null;
     }
 
     private static void ResolvePanelActionIcons(RuleSet rules, JsonNode? node, string panelModule, Func<Definition, string?> imageUrl, ref bool hasDynamicIcon)
@@ -2438,10 +2424,10 @@ internal static partial class SessionProjection
         CampaignRunner runner,
         RuleSet rules,
         CampaignState state,
-        JsonObject projection,
+        JsonObject slices,
         Func<Definition, string?> imageUrl)
     {
-        if (projection["formation"] is not JsonObject formation
+        if (slices["formation"] is not JsonObject formation
             || formation["positions"] is not JsonArray positions)
         {
             return;

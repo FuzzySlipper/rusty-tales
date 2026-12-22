@@ -191,29 +191,29 @@ public sealed class RendererContractTests
 
             // The Engine read the model's skin and clips; the figure plays the authored map's clips.
             RiggedGlbArt model = art.ModelFor<RiggedGlbArt>(set, sentinel, _ => null)!;
-            Assert.Equal(["attack", "commit", "die", "effect", "hit", "idle", "recovery", "walk", "windup"], model.Clips.Keys.Order());
-            Assert.Equal(17, model.Joints.Count);
+            Assert.Equal(["attack", "commit", "die", "effect", "hit", "idle", "recovery", "walk", "windup"], model.Model.Clips.Keys.Order());
+            Assert.Equal(17, model.Body.Joints.Count);
             Assert.True(figure.Solid);
             Assert.True(figure.HasAnimation("attack"));
             Assert.False(figure.HasAnimation("cartwheel"));
             figure.Play("idle");
-            Assert.Equal(model.Clips["idle"], rigged.Clip);
+            Assert.Equal(model.Model.Clips["idle"], rigged.Clip);
             figure.Play("attack");
-            Assert.Equal(model.Clips["attack"], rigged.Clip);
+            Assert.Equal(model.Model.Clips["attack"], rigged.Clip);
             figure.Play("cartwheel");
-            Assert.Equal(model.Clips["attack"], rigged.Clip);
+            Assert.Equal(model.Model.Clips["attack"], rigged.Clip);
 
             // An action phase's clip plays once, stretched over the phase and joined where it already is.
-            Assert.Equal(0.5f, model.Lengths[model.Clips["windup"]], 3);
+            Assert.Equal(0.5f, model.Model.Lengths[model.Model.Clips["windup"]], 3);
             figure.PlayTimed("windup", 1.0f, 0.25f);
-            Assert.Equal(model.Clips["windup"], rigged.Clip);
+            Assert.Equal(model.Model.Clips["windup"], rigged.Clip);
             figure.PlayTimed("cartwheel", 1.0f, 0f);
-            Assert.Equal(model.Clips["windup"], rigged.Clip);
+            Assert.Equal(model.Model.Clips["windup"], rigged.Clip);
 
             // It stands its authored height on the ground point, turned by the pose's yaw.
             Transform placed = figure.Place(new FigurePose(new Vector3(2.5f, 0, 3.5f), MathF.PI / 2, FaceRight: true, Scale: 1.35f));
-            Assert.Equal(1.35f, placed.Scale.Y * model.ModelHeight, 3);
-            Assert.Equal(0f, placed.Translation.Y + (model.Info.BoundsMin.Y * placed.Scale.Y), 3);
+            Assert.Equal(1.35f, placed.Scale.Y * model.Body.ModelHeight, 3);
+            Assert.Equal(0f, placed.Translation.Y + (model.Body.Info.BoundsMin.Y * placed.Scale.Y), 3);
 
             // A weapon rides the hand_r socket's joint, offset by the socket's grip.
             FigureSocket socket = figure.Socket("hand_r")!;

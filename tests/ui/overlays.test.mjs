@@ -267,7 +267,7 @@ test('#11772 Spellbook drawer assigns, highlights, casts, and clears per-charact
   });
   const twoCasterView = {
     screen: 'play',
-    hotbar: { active_member: 1, members: [] },
+    slices: { hotbar: { active_member: 1, members: [] } },
     party: [
       { name: 'Roderick', spells: [] },
       { name: 'Zoltan', spells: [{ id: 'rules:spark', name: 'Spark', school: 'air', tier: 1, cost: 2, target: 'none', canCast: true }] },
@@ -279,6 +279,6 @@ test('#11772 Spellbook drawer assigns, highlights, casts, and clears per-charact
   assert.equal(openedState.member, 1);
   assert.deepEqual(sentSwitch, [{ action: 'play', command: 'hotbar select 2' }]);
   // Simulate server projection refresh arriving after hotbar select 2.
-  multiSb.render({ ...twoCasterView, hotbar: { active_member: 2, members: [] } }, openedState);
+  multiSb.render({ ...twoCasterView, slices: { hotbar: { active_member: 2, members: [] } }}, openedState);
   assert.ok(multiSb.node.findAll((n) => n.getAttribute('data-sb-member') === '1')[0].classList.contains('is-active'));
 });

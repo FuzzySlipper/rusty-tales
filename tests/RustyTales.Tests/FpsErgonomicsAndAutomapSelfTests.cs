@@ -196,7 +196,7 @@ public sealed class FpsErgonomicsAndAutomapSelfTests
 
             Assert.Equal(Screen.Play, session.Screen);
             JsonObject proj = SessionProjection.Build(session);
-            JsonArray landmarks = proj["automap"]!["landmarks"]!.AsArray();
+            JsonArray landmarks = proj["slices"]!["automap"]!["landmarks"]!.AsArray();
             Assert.Contains("armor_pickup", landmarks.Select(n => n!["id"]!.GetValue<string>()));
         });
     }

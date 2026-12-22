@@ -1,10 +1,13 @@
 import { element, button, selectBox, fill, picture } from '../dom.js';
 import { child, commandTemplate, display, holds, keyMatches, pressCell, read, rememberBucket, resolveTabs, scope, shown, svgShapes, template, walk } from './panelBinding.js';
 
+/** The places (`openPlace` in the projection) the game draws its own window for; a module's panel draws any other. */
+export const builtinPlaces = ['shop', 'temple', 'training', 'tavern', 'vault'];
+
 /**
  * Module panels: the `panel` definitions modules declare (`tales schema panel`),
  * drawn from their declarations over the projection. A panel holds no game
- * state. What it shows is its source in the projection; every button sends a
+ * state. What it shows is its source, a domain's slice in the projection; every button sends a
  * command line, the same line the console and `tales play` take. The only
  * state kept here is presentation: which panel the player opened with its
  * key, which tab shows, the picked row or cell, a choice or a typed value
@@ -89,18 +92,18 @@ export function createModulePanels(send, ui, dragDrop = null) {
     if (typeof panel.source === 'string' && panel.source.startsWith('view:')) {
       const ref = panel.source.slice(5);
       const key = ref.includes(':') ? ref : `${panel.module}:${ref}`;
-      const projected = view?.views?.[key];
-      return projected && typeof projected === 'object' && !Array.isArray(projected) && view?.scripts
-        ? { ...projected, $scripts: view.scripts }
+      const projected = view?.slices?.views?.[key];
+      return projected && typeof projected === 'object' && !Array.isArray(projected) && view?.slices?.scripts
+        ? { ...projected, $scripts: view.slices.scripts }
         : projected;
     }
-    const source = view?.[panel.source];
+    const source = view?.slices?.[panel.source];
     if (panel.source === 'scripts') {
       const own = source?.[panel.module];
       return own && typeof own === 'object' ? { ...own, $scripts: source } : own;
     }
-    if (source && typeof source === 'object' && !Array.isArray(source) && view?.scripts) {
-      return { ...source, $scripts: view.scripts };
+    if (source && typeof source === 'object' && !Array.isArray(source) && view?.slices?.scripts) {
+      return { ...source, $scripts: view.slices.scripts };
     }
     return source;
   };
@@ -120,10 +123,10 @@ export function createModulePanels(send, ui, dragDrop = null) {
     return openedPanel(view);
   };
   const isHud = (panel) => panel?.placement === 'hud';
-  const openedPanel = (view) => (view?.panels ?? []).find((panel) => !isHud(panel) && panel.key && opened.has(panel.id) && shows(view, panel)) ?? null;
+  const openedPanel = (view) => (view?.slices?.panels ?? []).find((panel) => !isHud(panel) && panel.key && opened.has(panel.id) && shows(view, panel)) ?? null;
 
   /** The first overlay panel without a key whose source and when hold, as a shop shows while the party is at one. */
-  const automaticPanel = (view) => (view?.panels ?? []).find((panel) => !isHud(panel) && !panel.key && shows(view, panel)) ?? null;
+  const automaticPanel = (view) => (view?.slices?.panels ?? []).find((panel) => !isHud(panel) && !panel.key && shows(view, panel)) ?? null;
 
   /** Non-blocking HUD panels docked beside play without pausing real-time play. */
   const hudPanels = (view) => {
@@ -132,7 +135,7 @@ export function createModulePanels(send, ui, dragDrop = null) {
     if (view?.screen !== 'play') {
       return [];
     }
-    return (view?.panels ?? []).filter((panel) => isHud(panel) && (!panel.key || opened.has(panel.id)) && shows(view, panel));
+    return (view?.slices?.panels ?? []).filter((panel) => isHud(panel) && (!panel.key || opened.has(panel.id)) && shows(view, panel));
   };
 
   const lastHudKeys = new Map();
@@ -251,7 +254,7 @@ export function createModulePanels(send, ui, dragDrop = null) {
       return;
     }
     const showing = openedPanel(view) ?? automaticPanel(view);
-    const builtinModal = Boolean(view.shop || view.temple || view.training || view.tavern || view.vault);
+    const builtinModal = builtinPlaces.includes(view.openPlace);
     if (!openedPanel(view) && builtinModal) {
       return;
     }
@@ -300,7 +303,7 @@ export function createModulePanels(send, ui, dragDrop = null) {
         }
       }
     }
-    const toggled = (view.panels ?? []).find((panel) => panel.key && keyMatches(panel.key, event) && (opened.has(panel.id) || shows(view, panel)));
+    const toggled = (view.slices?.panels ?? []).find((panel) => panel.key && keyMatches(panel.key, event) && (opened.has(panel.id) || shows(view, panel)));
     if (toggled) {
       event.preventDefault();
       event.stopImmediatePropagation?.();

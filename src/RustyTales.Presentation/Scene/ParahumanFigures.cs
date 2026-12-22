@@ -453,7 +453,6 @@ internal sealed class ParahumanBundleRuntime : IDisposable
 /// </summary>
 internal sealed class ParahumanArt : IDisposable
 {
-    private const float ToRadians = MathF.PI / 180f;
     private const string DefaultHipsJoint = "mixamorig:Hips";
     private const string DefaultClipProducer = "RustyTales Parahuman";
     private const string DefaultClipLicense = "Module";
@@ -473,41 +472,27 @@ internal sealed class ParahumanArt : IDisposable
     private ParahumanArt(
         ParahumanBundleRuntime runtime,
         byte[] baseRecipeBytes,
-        CharacterBody baseBody,
-        AnimatedMeshInfo baseInfo,
-        IReadOnlyDictionary<string, string> clips,
-        IReadOnlyDictionary<string, float> lengths,
-        IReadOnlyList<string> joints,
-        float height,
-        float facing,
+        SkinnedMesh baseBody,
+        SkinnedModel model,
         CharacterLod lod,
         uint skinTextureSize,
         bool nearest,
         string hipsJoint,
         string clipProducer,
         string clipLicense,
-        IReadOnlyDictionary<string, (string Clip, bool Loop)> clipMap,
-        IReadOnlyDictionary<string, (string Joint, Transform Grip)> sockets,
         IReadOnlyDictionary<string, IReadOnlyList<string>> wardrobeChoices,
         IReadOnlyDictionary<string, WardrobeRecipePatch> wardrobeOverrides)
     {
         Runtime = runtime;
         BaseRecipeBytes = baseRecipeBytes;
         BaseBody = baseBody;
-        BaseInfo = baseInfo;
-        Clips = clips;
-        Lengths = lengths;
-        Joints = joints;
-        Height = height;
-        Facing = facing;
+        Model = model;
         Lod = lod;
         SkinTextureSize = skinTextureSize;
         Nearest = nearest;
         HipsJoint = hipsJoint;
         ClipProducer = clipProducer;
         ClipLicense = clipLicense;
-        ClipMap = clipMap;
-        Sockets = sockets;
         WardrobeChoices = wardrobeChoices;
         WardrobeOverrides = wardrobeOverrides;
     }
@@ -516,23 +501,10 @@ internal sealed class ParahumanArt : IDisposable
 
     public byte[] BaseRecipeBytes { get; }
 
-    public CharacterBody BaseBody { get; }
+    /// <summary>The body in its own clothes, which every figure of this art shares.</summary>
+    public SkinnedMesh BaseBody { get; }
 
-    public AnimatedMeshInfo BaseInfo { get; }
-
-    public float ModelHeight => MathF.Max(BaseInfo.BoundsMax.Y - BaseInfo.BoundsMin.Y, 1e-4f);
-
-    public IReadOnlyDictionary<string, string> Clips { get; }
-
-    public IReadOnlyDictionary<string, float> Lengths { get; }
-
-    public IReadOnlyList<string> Joints { get; }
-
-    public IReadOnlyList<AnimationJointInfo> JointInfos { get; init; } = [];
-
-    public float Height { get; }
-
-    public float Facing { get; }
+    public SkinnedModel Model { get; }
 
     public CharacterLod Lod { get; }
 
@@ -546,19 +518,9 @@ internal sealed class ParahumanArt : IDisposable
 
     public string ClipLicense { get; }
 
-    public IReadOnlyDictionary<string, (string Clip, bool Loop)> ClipMap { get; }
-
-    public IReadOnlyDictionary<string, (string Joint, Transform Grip)> Sockets { get; }
-
     public IReadOnlyDictionary<string, IReadOnlyList<string>> WardrobeChoices { get; }
 
     public IReadOnlyDictionary<string, WardrobeRecipePatch> WardrobeOverrides { get; }
-
-    public (string Clip, bool Loop)? ClipFor(string animation)
-    {
-        (string name, bool loop) = ClipMap.TryGetValue(animation, out (string Clip, bool Loop) mapped) ? mapped : (animation, true);
-        return Clips.TryGetValue(name, out string? id) ? (id, loop) : null;
-    }
 
     public static ParahumanArt? Load(
         IEngineContext engine,
@@ -587,19 +549,18 @@ internal sealed class ParahumanArt : IDisposable
             return null;
         }
 
-        AnimatedMeshInfo info = engine.Animation.ReadMeshInfo(body.Mesh);
+        SkinnedMesh baseBody = SkinnedMesh.Read(engine.Animation, body.Mesh);
         float height = figure.TryGetProperty("height", out JsonElement heightEl)
             ? (float)heightEl.GetDouble()
-            : body.Height > 0.05f ? body.Height : MathF.Max(info.BoundsMax.Y - info.BoundsMin.Y, 1f);
-        float facing = figure.TryGetProperty("facing", out JsonElement facingEl) ? (float)facingEl.GetDouble() * ToRadians : 0f;
+            : body.Height > 0.05f ? body.Height : MathF.Max(baseBody.ModelHeight, 1f);
 
         Dictionary<string, (string Clip, bool Loop)> clipMap = new(StringComparer.Ordinal);
-        ReadClipMap(bundleConfig, "default_clips", clipMap);
-        ReadClipMap(figure, "clips", clipMap);
+        SkinnedModel.ReadClipMap(bundleConfig, "default_clips", clipMap);
+        SkinnedModel.ReadClipMap(figure, "clips", clipMap);
 
         Dictionary<string, (string Joint, Transform Grip)> sockets = new(StringComparer.Ordinal);
-        ReadSockets(bundleConfig, "default_sockets", sockets);
-        ReadSockets(figure, "sockets", sockets);
+        SkinnedModel.ReadSockets(bundleConfig, "default_sockets", sockets);
+        SkinnedModel.ReadSockets(figure, "sockets", sockets);
 
         Dictionary<string, IReadOnlyList<string>> wardrobeChoices = new(StringComparer.Ordinal);
         if (asset.Json.TryGetProperty("wardrobe", out JsonElement wardEl) && wardEl.ValueKind == JsonValueKind.Object)
@@ -637,28 +598,19 @@ internal sealed class ParahumanArt : IDisposable
             }
         }
 
-        AnimationJointInfo[] jointInfos = engine.Animation.ReadJoints(body.Mesh).ToArray();
-        string[] joints = jointInfos.Select(joint => joint.Id).ToArray();
         return new ParahumanArt(
             runtime,
             recipeBytes,
-            body,
-            info,
-            clips,
-            lengths,
-            joints,
-            height,
-            facing,
+            baseBody,
+            new SkinnedModel(height, SkinnedModel.ReadFacing(figure), clips, lengths, clipMap, sockets),
             lod,
             skinTextureSize,
             nearest,
             hipsJoint,
             clipProducer,
             clipLicense,
-            clipMap,
-            sockets,
             wardrobeChoices,
-            wardrobeOverrides) { JointInfos = jointInfos };
+            wardrobeOverrides);
     }
 
     public CharacterBody BuildCustomizedBody(IEngineContext engine, byte[] patchedRecipeBytes) =>
@@ -867,39 +819,6 @@ internal sealed class ParahumanArt : IDisposable
         return true;
     }
 
-    private static void ReadClipMap(JsonElement obj, string property, Dictionary<string, (string Clip, bool Loop)> target)
-    {
-        if (!obj.TryGetProperty(property, out JsonElement clipsEl) || clipsEl.ValueKind != JsonValueKind.Object)
-        {
-            return;
-        }
-
-        foreach (JsonProperty entry in clipsEl.EnumerateObject())
-        {
-            string clip = entry.Value.GetProperty("clip").GetString()!;
-            bool loop = !entry.Value.TryGetProperty("loop", out JsonElement loopEl) || loopEl.GetBoolean();
-            target[entry.Name] = (clip, loop);
-        }
-    }
-
-    private static void ReadSockets(JsonElement obj, string property, Dictionary<string, (string Joint, Transform Grip)> target)
-    {
-        if (!obj.TryGetProperty(property, out JsonElement socketsEl) || socketsEl.ValueKind != JsonValueKind.Object)
-        {
-            return;
-        }
-
-        foreach (JsonProperty entry in socketsEl.EnumerateObject())
-        {
-            JsonElement socket = entry.Value;
-            Vector3 offset = OptionalVec3(socket, "offset", Vector3.Zero);
-            Vector3 rotation = OptionalVec3(socket, "rotation", Vector3.Zero);
-            float scale = OptionalFloat(socket, "scale", 1f);
-            Transform grip = new(offset, EulerDegreesToQuaternion(rotation), new Vector3(scale));
-            target[entry.Name] = (socket.GetProperty("joint").GetString()!, grip);
-        }
-    }
-
     private static Dictionary<string, WardrobeRecipePatch> ReadWardrobeOverrides(JsonElement figure)
     {
         Dictionary<string, WardrobeRecipePatch> map = new(StringComparer.Ordinal);
@@ -943,238 +862,45 @@ internal sealed class ParahumanArt : IDisposable
             ? value
             : fallback;
 
-    private static float OptionalFloat(JsonElement obj, string name, float fallback) =>
-        obj.TryGetProperty(name, out JsonElement el) ? (float)el.GetDouble() : fallback;
-
-    private static Vector3 OptionalVec3(JsonElement obj, string name, Vector3 fallback) =>
-        obj.TryGetProperty(name, out JsonElement el) && el.ValueKind == JsonValueKind.Array && el.GetArrayLength() >= 3
-            ? new Vector3((float)el[0].GetDouble(), (float)el[1].GetDouble(), (float)el[2].GetDouble())
-            : fallback;
-
-    private static Quaternion EulerDegreesToQuaternion(Vector3 deg) =>
-        Quaternion.CreateFromYawPitchRoll(deg.Y * ToRadians, deg.X * ToRadians, deg.Z * ToRadians);
-
     internal sealed record WardrobeRecipePatch(
         IReadOnlyDictionary<string, string> Wardrobe,
         IReadOnlyDictionary<string, string> WardrobeTints,
         IReadOnlyDictionary<string, string> Params);
 }
 
-/// <summary>One live Parahuman character on screen: its animated appearance, Engine animation instance, Mixamo sockets, and dynamic wardrobe state.</summary>
-internal sealed class ParahumanFigure : IFigure
+/// <summary>One live Parahuman character on screen, whose wardrobe rebuilds its body.</summary>
+internal sealed class ParahumanFigure : SkinnedFigure
 {
-    private const float FadeSeconds = 0.15f;
-
     private readonly IEngineContext _engine;
     private readonly ParahumanArt _art;
-    private readonly ulong _objectId;
     private RenderResource? _ownedMesh;
-    private AnimatedMeshInfo _meshInfo;
-    private IReadOnlyList<string> _joints;
-    private IReadOnlyList<AnimationJointInfo> _jointInfos;
-    private Appearance _appearance;
-    private AnimationInstance? _instance;
-    private string? _clip;
-    private string? _requestedAnimation;
-    private bool _loop;
     private string _wardrobeKey = string.Empty;
-    private Vector3 _ground;
-    private Quaternion? _orientation;
-    private bool _faceRight = true;
-    private HashSet<string> _hiddenParts = new(StringComparer.OrdinalIgnoreCase);
-    private bool _poseOverridden;
-    private Dictionary<string, string> _clipOverrides = new(StringComparer.Ordinal);
 
     internal ParahumanFigure(IEngineContext engine, ParahumanArt art, ulong objectId)
+        : base(engine.Animation, art.Model, art.BaseBody, objectId)
     {
         _engine = engine;
         _art = art;
-        _objectId = objectId;
-        _meshInfo = art.BaseInfo;
-        _joints = art.Joints;
-        _jointInfos = art.JointInfos;
-        _appearance = engine.Animation.CreateAnimatedMeshAppearance(new AnimatedMeshAppearanceRequest(art.BaseBody.Mesh));
-        _instance = engine.Animation.CreateInstance(new AnimationInstanceRequest(_appearance, objectId));
-        Placement = Place(new FigurePose(Vector3.Zero, 0f, true));
     }
 
-    public string Kind => RendererKinds.Parahuman;
+    public override string Kind => RendererKinds.Parahuman;
 
-    public float Height => _art.Height;
-
-    public bool Solid => true;
-
-    public bool FacesRight => true;
-
-    public Transform Placement { get; private set; }
-
-    public IReadOnlyList<ulong> Objects => [_objectId];
-
-    public IReadOnlySet<string> HiddenParts => _hiddenParts;
-
-    public IReadOnlyDictionary<string, string> ClipOverrides => _clipOverrides;
-
-    public AnimationInstance? AnimationInstance => _instance;
-
-    public IReadOnlyList<AnimationJointInfo> RigJoints => _jointInfos;
-
-    private string ResolveAnimationName(string animation) =>
-        _clipOverrides.TryGetValue(animation, out string? replacement) && _art.ClipFor(replacement) is not null
-            ? replacement
-            : animation;
-
-    public bool HasAnimation(string animation) => _art.ClipFor(ResolveAnimationName(animation)) is not null;
-
-    public void SetHiddenParts(IEnumerable<string> parts)
+    public override void Wear(IReadOnlyDictionary<string, int> wardrobe, List<IDisposable> retired)
     {
-        HashSet<string> next = new(parts.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()), StringComparer.OrdinalIgnoreCase);
-        if (next.SetEquals(_hiddenParts))
-        {
-            return;
-        }
-
-        _hiddenParts = next;
-        ApplyHiddenPartsPose();
-    }
-
-    public void SetClipOverrides(IReadOnlyDictionary<string, string> overrides)
-    {
-        if (overrides.Count == _clipOverrides.Count
-            && overrides.All(kv => _clipOverrides.TryGetValue(kv.Key, out string? cur) && string.Equals(cur, kv.Value, StringComparison.Ordinal)))
-        {
-            return;
-        }
-
-        _clipOverrides = new Dictionary<string, string>(overrides, StringComparer.Ordinal);
-        if (_loop && _requestedAnimation is string currentAnim)
-        {
-            Play(currentAnim, loop: true);
-        }
-    }
-
-    private void ApplyHiddenPartsPose()
-    {
-        if (_instance is null)
-        {
-            return;
-        }
-
-        JointOverride[] overrides = FigurePartMask.BuildCollapseOverrides(_joints, null, null, _hiddenParts);
-        if (overrides.Length == 0 && !_poseOverridden)
-        {
-            return;
-        }
-
-        _engine.Animation.SetPose(new AnimationPoseRequest(_instance, ReadOnlyMemory<TwoBoneIk>.Empty, overrides));
-        _poseOverridden = overrides.Length > 0;
-    }
-
-    public void Play(string animation, bool? loop = null)
-    {
-        _requestedAnimation = animation;
-        string effective = ResolveAnimationName(animation);
-        if (_instance is null || _art.ClipFor(effective) is not var (clip, authoredLoop))
-        {
-            return;
-        }
-
-        bool repeat = loop ?? authoredLoop;
-        if (repeat && _loop && _clip == clip)
-        {
-            return;
-        }
-
-        float fade = _clip is null ? 0f : FadeSeconds;
-        _clip = clip;
-        _loop = repeat;
-        _engine.Animation.SetPlayback(new AnimationPlaybackRequest(
-            _instance,
-            AnimationPlaybackKind.Play,
-            clip,
-            repeat ? AnimationLoopMode.Repeat : AnimationLoopMode.Once,
-            1f,
-            1f,
-            true,
-            fade,
-            fade > 0f,
-            0f));
-    }
-
-    public void PlayTimed(string animation, float durationSeconds, float elapsedSeconds)
-    {
-        _requestedAnimation = animation;
-        string effective = ResolveAnimationName(animation);
-        if (_instance is null || _art.ClipFor(effective) is not var (clip, _))
-        {
-            return;
-        }
-
-        float length = _art.Lengths.GetValueOrDefault(clip);
-        float speed = length > 0f && durationSeconds > 0f ? length / durationSeconds : 1f;
-        float joined = durationSeconds > 0f ? Math.Clamp(elapsedSeconds / durationSeconds, 0f, 1f) : 1f;
-        float fade = _clip is null ? 0f : MathF.Min(FadeSeconds, durationSeconds * 0.5f);
-        _clip = clip;
-        _loop = false;
-        _engine.Animation.SetPlayback(new AnimationPlaybackRequest(
-            _instance,
-            AnimationPlaybackKind.Play,
-            clip,
-            AnimationLoopMode.Once,
-            speed,
-            1f,
-            true,
-            fade,
-            fade > 0f,
-            joined));
-    }
-
-    public Transform Place(FigurePose pose)
-    {
-        _faceRight = pose.FaceRight;
-        _ground = pose.Ground;
-        float modelHeight = MathF.Max(_meshInfo.BoundsMax.Y - _meshInfo.BoundsMin.Y, 1e-4f);
-        float scale = _art.Height * pose.Scale / modelHeight;
-        Placement = pose.ResolveSolidPlacement(_meshInfo.BoundsMin.Y, scale, _art.Facing, out _orientation);
-        return Placement;
-    }
-
-    public void Wear(IReadOnlyDictionary<string, int> wardrobe, List<IDisposable> retired)
-    {
-        if (_instance is null)
-        {
-            return;
-        }
-
         string nextKey = CanonicalWardrobeKey(wardrobe);
-        if (string.Equals(nextKey, _wardrobeKey, StringComparison.Ordinal))
+        if (Retired || string.Equals(nextKey, _wardrobeKey, StringComparison.Ordinal))
         {
             return;
         }
 
-        byte[]? patched = _art.BuildPatchedRecipe(wardrobe);
-        RenderResource targetMesh;
-        RenderResource? nextOwnedMesh = null;
-        AnimatedMeshInfo nextInfo;
-        IReadOnlyList<string> nextJoints;
-        IReadOnlyList<AnimationJointInfo> nextJointInfos;
-
-        if (patched is null)
-        {
-            targetMesh = _art.BaseBody.Mesh;
-            nextInfo = _art.BaseInfo;
-            nextJoints = _art.Joints;
-            nextJointInfos = _art.JointInfos;
-        }
-        else
+        RenderResource? rebuilt = null;
+        SkinnedMesh next = _art.BaseBody;
+        if (_art.BuildPatchedRecipe(wardrobe) is byte[] patched)
         {
             try
             {
-                CharacterBody rebuilt = _art.BuildCustomizedBody(_engine, patched);
-                nextOwnedMesh = rebuilt.Mesh;
-                targetMesh = rebuilt.Mesh;
-                nextInfo = _engine.Animation.ReadMeshInfo(targetMesh);
-                nextJointInfos = _engine.Animation.ReadJoints(targetMesh).ToArray();
-                nextJoints = nextJointInfos.Select(j => j.Id).ToArray();
+                rebuilt = _art.BuildCustomizedBody(_engine, patched).Mesh;
+                next = SkinnedMesh.Read(_engine.Animation, rebuilt);
             }
             catch (EngineCallException ex)
             {
@@ -1183,121 +909,27 @@ internal sealed class ParahumanFigure : IFigure
             }
         }
 
-        Appearance nextAppearance = _engine.Animation.CreateAnimatedMeshAppearance(new AnimatedMeshAppearanceRequest(targetMesh));
-
-        // Release old instance immediately so the object ID is free for the new animation instance;
-        // defer disposal of the old appearance and custom mesh until after the next published snapshot.
-        _instance.Dispose();
-        retired.Add(_appearance);
-        if (_ownedMesh is not null)
-        {
-            retired.Add(_ownedMesh);
-        }
-
-        _ownedMesh = nextOwnedMesh;
-        _meshInfo = nextInfo;
-        _joints = nextJoints;
-        _jointInfos = nextJointInfos;
-        _appearance = nextAppearance;
-        _instance = _engine.Animation.CreateInstance(new AnimationInstanceRequest(_appearance, _objectId));
+        ChangeBody(next, retired);
+        RetireOwnedMesh(retired);
+        _ownedMesh = rebuilt;
         _wardrobeKey = nextKey;
-
-        // Resume active animation cleanly on the swapped body.
-        string? resumeClip = _clip;
-        bool resumeLoop = _loop;
-        _clip = null;
-        if (resumeClip is not null)
-        {
-            _clip = resumeClip;
-            _loop = resumeLoop;
-            _engine.Animation.SetPlayback(new AnimationPlaybackRequest(
-                _instance,
-                AnimationPlaybackKind.Play,
-                resumeClip,
-                resumeLoop ? AnimationLoopMode.Repeat : AnimationLoopMode.Once,
-                1f,
-                1f,
-                true,
-                0f,
-                false,
-                0f));
-        }
-        else if (_requestedAnimation is not null)
-        {
-            Play(_requestedAnimation, _loop);
-        }
     }
 
-    public void Emit(bool visible, SceneFacts facts)
+    public override void Retire(List<IDisposable> retired)
     {
-        facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, Placement, _appearance, visible, facts.Layer));
+        base.Retire(retired);
+        RetireOwnedMesh(retired);
     }
 
-    public bool Tick(PlaybackFrames frames) => false;
+    private protected override string? DefaultJoint(string socket) => ParahumanArt.DefaultMixamoSockets.GetValueOrDefault(socket);
 
-    public FigureSocket? Socket(string name)
+    private void RetireOwnedMesh(List<IDisposable> retired)
     {
-        string joint;
-        Transform grip;
-        if (_art.Sockets.TryGetValue(name, out (string Joint, Transform Grip) authored))
-        {
-            (joint, grip) = authored;
-        }
-        else if (ParahumanArt.DefaultMixamoSockets.TryGetValue(name, out string? mixamoJoint))
-        {
-            joint = mixamoJoint;
-            grip = new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One);
-        }
-        else
-        {
-            joint = name;
-            grip = new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One);
-        }
-
-        int index = IndexOf(joint);
-        return index < 0 ? null : new FigureSocket(_objectId, joint, index, Vector3.Zero, grip, _instance);
-    }
-
-    public Vector3 Anchor(string? socket)
-    {
-        if (!string.IsNullOrEmpty(socket)
-            && Socket(socket) is FigureSocket held
-            && _instance is not null
-            && _engine.Animation.ReadJointPose(_instance) is { Reported: true } pose
-            && held.JointIndex < pose.Joints.Length)
-        {
-            // Compose live model-space joint pose against current Placement so same-frame moves/pitches never lag (#12001).
-            Transform joint = FigurePose.Compose(Placement, pose.Joints.Span[held.JointIndex].Model);
-            return joint.Translation + Vector3.Transform(held.Grip.Translation * joint.Scale, joint.Rotation);
-        }
-
-        float modelHeight = MathF.Max(_meshInfo.BoundsMax.Y - _meshInfo.BoundsMin.Y, 1e-4f);
-        return FigurePose.ResolveSolidAnchor(_ground, Placement.Scale.Y * modelHeight, _faceRight, _orientation, socket);
-    }
-
-    public void Retire(List<IDisposable> retired)
-    {
-        _instance?.Dispose();
-        _instance = null;
-        retired.Add(_appearance);
         if (_ownedMesh is not null)
         {
             retired.Add(_ownedMesh);
             _ownedMesh = null;
         }
-    }
-
-    private int IndexOf(string joint)
-    {
-        for (int i = 0; i < _joints.Count; i++)
-        {
-            if (string.Equals(_joints[i], joint, StringComparison.Ordinal))
-            {
-                return i;
-            }
-        }
-
-        return -1;
     }
 
     private static string CanonicalWardrobeKey(IReadOnlyDictionary<string, int> wardrobe)

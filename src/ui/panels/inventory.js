@@ -456,7 +456,7 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
     }
 
     const party = view.party;
-    const enabled = !(view.ended || view.menu?.length || view.ask || view.prompt || view.shop || view.temple || view.training || view.tavern || view.vault);
+    const enabled = !(view.ended || view.busy);
     const step = (by) => () => show((member + by + party.length) % party.length);
     heading.replaceChildren(
       element('span', {}, `${who.name} · Gear`),

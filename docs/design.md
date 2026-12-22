@@ -923,7 +923,8 @@ A module declares UI panels as `panel` definitions (`tales schema panel`,
 `tales schema panel-controls`), whichever tier its mechanism lives in: a data
 module over a built-in domain's slice, a script module over its own script
 state (`"source": "scripts"`), and a baked native domain's module over that
-domain's slice. A panel names one projection key as its source and draws
+domain's slice. A panel names one domain slice as its source (the projection keeps them
+under `slices`, apart from the fields the Game's own views read) and draws
 text, bars, pictures, lists, a board of cells, tabs, choices and inputs from
 it, reading values in braces (`{name}`, `{$.text}`, `{picked.id}`). Every
 button is a command line (`"command": "withdraw {number}"`), so a panel can
@@ -1827,8 +1828,8 @@ regression checks for module and rules behavior.
   `CharacterStableStore` over it. Both the CLI and the
   desktop Game use `DeterministicRandom.Shared`, so a seed and script reproduce
   identical rolls, saves and combat continuations across CLI, desktop Game and
-  any future web client. The CLI keeps `RustyEngineToolHost` strictly in
-  `EngineBridge.cs` for reading `.rpak` containers, in process and one entry
+  any future web client. The CLI keeps `RustyEngineToolHost` strictly
+  for reading `.rpak` containers, in process and one entry
   at a time, and accessing `--store` Engine save slots; `module pack` and
   `module release` read a packed container's identity with
   `rusty inspect-content`.

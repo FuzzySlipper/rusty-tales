@@ -72,12 +72,12 @@ export function createLog(send, ui) {
   const codexBtn = iconButton('codex', 'Codex', 'Codex & quest notes', () => ui?.toggle({ kind: 'codex' }));
   const craftBtn = iconButton('craft', 'Craft', 'Mix and craft recipes', () => ui?.toggle({ kind: 'craft' }));
   const partyBtn = iconButton('party', 'Party', 'Party and character sheets (C)', () => {
-    const idx = Math.max(0, Number(lastView?.hotbar?.active_member ?? 1) - 1);
+    const idx = Math.max(0, Number(lastView?.slices?.hotbar?.active_member ?? 1) - 1);
     ui?.toggle({ kind: 'member', index: idx });
   });
   const spellbookBtn = iconButton('spellbook', 'Spellbook', 'Spellbook (B)', () => ui?.toggle({ kind: 'spellbook' }));
   const inventoryBtn = iconButton('inventory', 'Inventory', 'Gear and pack (I)', () => {
-    const activeIdx = Math.max(0, Number(lastView?.hotbar?.active_member ?? 1) - 1);
+    const activeIdx = Math.max(0, Number(lastView?.slices?.hotbar?.active_member ?? 1) - 1);
     const openMember = typeof lastView?.packs?.open === 'number' ? null : activeIdx;
     send({ action: 'inventory', member: openMember });
   });
@@ -252,17 +252,15 @@ export function createLog(send, ui) {
       return;
     }
 
-    const asking = Boolean(view.ask || view.prompt);
-    const busy = Boolean(view.shop || view.temple || view.training || view.tavern || view.vault || asking);
-    const choosing = (view.menu ?? []).length > 0;
+    const busy = Boolean(view.busy);
     const hasRecipes = (view.recipes ?? []).some((recipe) => recipe.available);
     const hasCodex = Boolean(view.codex?.length);
     const hasParty = Boolean(view.party?.length);
     const hasSpells = (view.party ?? []).some((m) => (m.spells?.length ?? 0) > 0 || (m.castable?.length ?? 0) > 0);
 
-    searchBtn.hidden = busy || choosing;
+    searchBtn.hidden = busy;
     codexBtn.hidden = !hasCodex;
-    craftBtn.hidden = busy || choosing || Boolean(view.ended) || !hasRecipes;
+    craftBtn.hidden = busy || Boolean(view.ended) || !hasRecipes;
     spellbookBtn.hidden = !hasParty || !hasSpells;
     partyBtn.hidden = !hasParty;
     inventoryBtn.hidden = !hasParty;

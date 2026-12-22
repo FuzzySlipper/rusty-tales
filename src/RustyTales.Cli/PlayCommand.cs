@@ -14,6 +14,7 @@ using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Persistence;
 using RustyTales.Kernel.Random;
+using RustyTales.Presentation;
 using RustyTales.Presentation.Spatial;
 using RustyTales.Sdk;
 
@@ -485,7 +486,7 @@ internal static class PlayCommand
             using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = store });
             json = host.Call(engine =>
             {
-                using SaveSlots slots = new(new CliEngineStateStore(engine, SaveSlots.Scope));
+                using SaveSlots slots = new(new EngineStateStore(engine, SaveSlots.Scope));
                 return slots.Read(save);
             });
         }
@@ -525,7 +526,7 @@ internal static class PlayCommand
             using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = store });
             host.Call(engine =>
             {
-                using SaveSlots slots = new(new CliEngineStateStore(engine, SaveSlots.Scope));
+                using SaveSlots slots = new(new EngineStateStore(engine, SaveSlots.Scope));
                 slots.Write(save, json);
             });
             return null;

@@ -6,6 +6,7 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Combat;
 using RustyTales.Game;
 using RustyTales.Game.Presentation;
+using RustyTales.Presentation;
 
 namespace RustyTales.Tests;
 
