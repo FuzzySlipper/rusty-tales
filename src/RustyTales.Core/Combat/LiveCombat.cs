@@ -169,18 +169,8 @@ public sealed record CombatUseState(
     string? SpellId = null,
     string? FromItem = null,
     string? ItemKey = null,
-    string? ItemId = null);
-
-/// <summary>Committed check values carried by an operation scope across a save.</summary>
-public sealed record CombatScopeCheckState(
-    decimal Roll,
-    decimal Bonus,
-    decimal Modifier,
-    decimal Total,
-    decimal Target,
-    decimal Margin,
-    bool Success,
-    string Tier);
+    string? ItemId = null,
+    string? UseId = null);
 
 /// <summary>
 /// The operation boundary at which a reaction is waiting. Pending damage is
@@ -199,14 +189,12 @@ public sealed record CombatInterruptState(
     string? OperationOwner = null,
     string? OperationPath = null,
     string? UseId = null,
-    IReadOnlyList<DiceRoll>? PendingRolls = null,
     string? DamageType = null);
 
 /// <summary>
-/// Primitive continuation data for an operation that is suspended while an
-/// optional decision is answered. The live resolver remains the owner of the
-/// operation stack; this record identifies the frame to resume and carries
-/// only values that were already committed before the interruption.
+/// One operation list that was running when a fight stopped for a choice, and
+/// the next of its operations to run. For a check operation waiting for a
+/// post-roll choice, the path is that operation's own.
 /// </summary>
 public sealed record CombatOperationState(
     string OwnerId,
@@ -214,73 +202,84 @@ public sealed record CombatOperationState(
     string ActorId,
     string? TargetId = null,
     string? SourceId = null,
-    string? ActionId = null,
     int Index = 0,
-    decimal? PendingDamage = null,
-    string? UseId = null,
-    IReadOnlyList<string>? TargetIds = null,
-    int TargetIndex = 0,
-    bool AlreadyPaid = false,
-    string? ListPath = null,
-    CombatScopeCheckState? Check = null,
-    CombatScopeCheckState? Outer = null,
+    string? UserId = null,
+    CombatUseState? Use = null,
+    CheckResult? Check = null,
+    CheckResult? Outer = null,
+    HitLocationResult? Hit = null,
     IReadOnlyDictionary<string, decimal>? ConditionValues = null,
-    bool IsCursor = false,
-    string? DamageType = null,
     string? SpellId = null,
-    int? SpellPower = null,
-    int? SpellMaxPower = null);
+    int SpellPower = 1,
+    int SpellMaxPower = 1);
 
 /// <summary>
-/// A suspended interrupt frame beneath the currently offered decision. The
-/// frame is deliberately primitive so nested reactions can survive a JSON
-/// save without retaining a delegate, expression closure or replay command.
+/// How far an action had got when a fight stopped for a choice: the target,
+/// portion or swing it is on, the stage that comes next for it, and what its
+/// earlier stages found.
 /// </summary>
+public sealed record CombatActionState(
+    string ActorId,
+    CombatUseState Use,
+    string TargetId,
+    CombatActionStage Stage,
+    CombatActionRepeat Repeat,
+    IReadOnlyList<string> TargetIds,
+    int Count,
+    int Started,
+    int FrameStart,
+    CheckResult? Check = null,
+    HitLocationResult? Hit = null,
+    CheckResult? LocationCheck = null,
+    IReadOnlyList<Cell>? Path = null,
+    string? SpellId = null,
+    int SpellPower = 1,
+    int SpellMaxPower = 1);
+
+/// <summary>What a reaction interrupts: the reaction itself, the damage it answers and the dice rolled for that, and the action and move under way.</summary>
 public sealed class CombatInterruptFrameState
 {
     public CombatInterruptState Interrupt { get; set; } = new("", "", "");
 
-    public List<CombatDecisionOption> Options { get; set; } = [];
+    public List<DiceRoll> Rolls { get; set; } = [];
 
-    public CombatOperationState Operation { get; set; } = new("", "", "");
-
-    public decimal PendingDamage { get; set; }
-
-    public int RollsBefore { get; set; }
-
-    public int FactsBefore { get; set; }
-
-    public bool Physical { get; set; }
-
-    public bool Attack { get; set; }
-
-    public CombatOperationState? Action { get; set; }
+    public CombatActionState? Action { get; set; }
 
     public CombatMovementState? Movement { get; set; }
 
-    public List<DiceRoll> PendingRolls { get; set; } = [];
+    /// <summary>How many of the operation lists belong to what it interrupts.</summary>
+    public int FrameStart { get; set; }
 }
 
-/// <summary>Primitive movement values captured while a leaves-reach reaction is answered.</summary>
+/// <summary>One thing still to happen at a boundary: a condition's operations, a field's, or, naming neither, those of whichever fields the creature then stands in.</summary>
+public sealed record CombatBoundaryStep(string CreatureId, string? ConditionId = null, string? FieldId = null);
+
+/// <summary>What was still to happen as a round or turn started, or a turn ended, when a fight stopped for a choice.</summary>
+public sealed record CombatBoundaryState(
+    CombatBoundary Boundary,
+    string? ActorId,
+    bool Downed,
+    IReadOnlyList<CombatBoundaryStep> Steps);
+
+/// <summary>How far a move had got when a fight stopped for a choice.</summary>
 public sealed record CombatMovementState(
-    string OwnerId,
-    string Path,
     string ActorId,
     string TargetId,
     Cell Start,
     Cell Here,
-    Cell? PendingStep,
     decimal Allowed,
     decimal Within,
     decimal? Beyond,
     bool Away,
-    bool Provokes,
     bool Escape,
+    bool Provokes,
     decimal Spent,
     int Steps,
-    int EnemyIndex,
-    IReadOnlyList<Cell>? Selected = null,
-    int SelectedIndex = 0);
+    Cell? PendingStep,
+    int EnemiesAsked,
+    IReadOnlyList<string>? Entering,
+    IReadOnlyList<Cell>? Path,
+    int FrameStart);
 
 /// <summary>A read-only live combat view. Constructed without advancing or rolling.</summary>
 public sealed record CombatObservation(
@@ -553,7 +552,10 @@ public sealed record CombatItemState(
 /// </summary>
 public sealed class CombatContinuationState
 {
-    public int Format { get; set; } = 1;
+    /// <summary>The only format this version reads. A fight saved in another is refused.</summary>
+    public const int CurrentFormat = 2;
+
+    public int Format { get; set; } = CurrentFormat;
 
     public string CombatId { get; set; } = "";
 
@@ -622,22 +624,27 @@ public sealed class CombatContinuationState
 
     public long NextRandomKey { get; set; }
 
-    public CombatInterruptState? PendingInterrupt { get; set; }
-
-    /// <summary>Committed dice journal for a pending damage interrupt.</summary>
-    public List<DiceRoll> PendingInterruptRolls { get; set; } = [];
+    /// <summary>What the pending reaction choice interrupts.</summary>
+    public CombatInterruptFrameState? PendingInterrupt { get; set; }
 
     public CombatCheckState? PendingCheck { get; set; }
 
     /// <summary>Committed dice journal for the pending check, kept separate from the observable choice record.</summary>
     public List<DiceRoll> PendingCheckRolls { get; set; } = [];
 
-    /// <summary>All interrupt frames below the current decision, outermost first.</summary>
+    /// <summary>The check operation a post-roll choice waits in, when it isn't an action's own check.</summary>
+    public CombatOperationState? PendingCheckOperation { get; set; }
+
+    /// <summary>The action a post-roll choice waits in.</summary>
+    public CombatActionState? PendingCheckAction { get; set; }
+
+    /// <summary>The move a post-roll choice waits in.</summary>
+    public CombatMovementState? PendingCheckMovement { get; set; }
+
+    /// <summary>What the reactions resolving around the pending choice interrupted, outermost first.</summary>
     public List<CombatInterruptFrameState> ParentInterrupts { get; set; } = [];
 
     public List<CombatFactState> Facts { get; set; } = [];
-
-    public string? CommittedActionId { get; set; }
 
     /// <summary>Snapshot of the already-paid committed use so target selection survives item consumption or decay across save/reload.</summary>
     public CombatUseState? CommittedUse { get; set; }
@@ -657,16 +664,14 @@ public sealed class CombatContinuationState
     /// <summary>Dice consumed while evaluating a committed target cap.</summary>
     public List<DiceRoll> CommittedTargetRolls { get; set; } = [];
 
-    /// <summary>The operation frame to resume after a pending interrupt, when one exists.</summary>
-    public CombatOperationState? PendingOperation { get; set; }
+    /// <summary>The start or end of a round or turn that a choice is holding up.</summary>
+    public CombatBoundaryState? Boundary { get; set; }
 
-    public CombatMovementState? PendingMovement { get; set; }
+    /// <summary>Whose turns have already ended in an action-slots round.</summary>
+    public List<string> EndedTurns { get; set; } = [];
 
-    /// <summary>All active operation frames from the action down to the suspended operation.</summary>
+    /// <summary>The operation lists that were running, outermost first.</summary>
     public List<CombatOperationState> OperationStack { get; set; } = [];
-
-    /// <summary>Reaction nesting at the suspension boundary: 0 for an action, 1 for a reaction, 2 for its counter.</summary>
-    public int ReactionDepth { get; set; }
 
     /// <summary>Next deterministic sequence number for mid-combat summoned monster IDs.</summary>
     public int SummonSequence { get; set; }

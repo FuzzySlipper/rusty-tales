@@ -298,7 +298,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Definitions/OperationTypes.cs` | The operation vocabulary and its fields (the `schema operations` source) |
 | `src/RustyTales.Kernel/Grids/` and `src/RustyTales.Core/Grids/` | Canonical read-only spatial grid topology (`IGridTopology`, `GridCell`, `CellTraits`) and shared pure-.NET pathfinding/LOS/flood-fill (`GridSearch`) in the Kernel, and in Core the Ultima IV-style area-to-combat battlefield projection (`AreaCombatProjector`) shared across edge-wall `AreaMap`s, 2D `ResolvedTilemap`s, and tactical `CombatField`s |
 | `src/RustyTales.Core/Combat/CombatField.cs` | A combat definition's field with an encounter's tilemap, projected area layout, and explicit terrain: grid or shared-zone cells, distance, neighbours, what can be entered and at what cost, line of sight, and where each side starts |
-| `src/RustyTales.Core/Combat/CombatRunner.cs` and its partials | The live combat owner and shared resolver: surprise and forced surprise, placement, rolled or elective initiative, turns, budgets, legal choices, commands, multi-target `portions` and single-target `swings`, weighted `hit_locations` with post-hit penetration checks and `location_outcomes` branches, flee rules, checks and operations, condition durations and defeat; automatic runs drive this same owner |
+| `src/RustyTales.Core/Combat/CombatRunner.cs` and its partials | The live combat owner and shared resolver: surprise and forced surprise, placement, rolled or elective initiative, turns, budgets, legal choices, commands, multi-target `portions` and single-target `swings`, weighted `hit_locations` with post-hit penetration checks and `location_outcomes` branches, flee rules, checks and operations, condition durations and defeat; automatic runs drive this same owner. `.Actions.cs` resolves an action stage by stage and lands all combat damage and reactions, `.Movement.cs` takes a move's steps, `.Boundaries.cs` runs what happens as a round or turn starts or a turn ends, and `.Interrupts.cs` offers, saves and answers the choices made outside a turn |
 | `src/RustyTales.Core/Combat/LiveCombat.cs` and `CombatScript.cs` | Combat command, observation, pending-decision and continuation data, including stable combatant references, plus the shared text combat command parser used by both `tales play` and the running Game console |
 | `src/RustyTales.Core/Definitions/CombatBehavior.cs` | Checked reusable behavior profiles: finite action-use sequences, guards, scores, targets and destination preferences |
 | `src/RustyTales.Core/Combat/DefeatedRule.cs` | Whether a creature is out of the fight: the combat's `defeated` rule, else the first track at 0. A party member's only down state, read live by tactical and turn-based fights |
@@ -1452,12 +1452,22 @@ checked before budget, position or random-price changes. The Game projects this
 association so its controls offer paths for the selected target.
 Controller preferences do not restrict a human's legal choices. A committed
 spell price, random target limit and optional reaction or post-roll choice
-retain their actual rolls and suspended operation data. `Capture` and `Restore` carry that
+retain their actual rolls. `Capture` and `Restore` carry that
 continuation without repeating deployment, surprise or completed actions.
-The combat domain's `Fights` keeps one live `CombatRunner` between commands, moving its
-keyed dice to each callback's Engine random service; it restores from the
-continuation only after a save load or a step that failed partway. `Run` is
-the automatic driver of this owner.
+
+An action keeps how far it has got (which target, portion or swing, and which
+stage comes next for it) in one place. A move does likewise, and so does the
+start or end of a turn or round, with the conditions and hazards still to act.
+Each moves on before doing anything that can wait for a player. A reaction or
+post-roll choice throws out of the resolver with that progress kept; answering
+it runs the chosen reaction and then the same resolver from there, so a fight
+whose choices a player answers resolves exactly as an automatic one does. The
+continuation has a format number, and a fight saved partway in another format
+is refused, not converted. The combat domain's `Fights` keeps one live
+`CombatRunner` between commands, moving its keyed dice to each callback's
+Engine random service; it restores from the continuation only after a save
+load or a step that failed partway. `Run` is the automatic driver of this
+owner.
 
 Candidate construction evaluates spell prices without dice. A selected legal
 spell commits a random price in its existing pending action choice; if the

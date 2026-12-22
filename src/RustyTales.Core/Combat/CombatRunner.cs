@@ -66,23 +66,11 @@ public sealed partial class CombatRunner
     private readonly List<CombatTriggerVariable> _triggerVariableChanges = [];
     private readonly List<string> _triggerEventIds = [];
     private Combatant? _turn;
-    private PendingDamage? _pendingDamage;
     private bool _combatInitialized;
     private int _summonSequence;
-    /// <summary>How many reactions are resolving: 0 on a turn, 1 in a reaction, 2 in a counter-reaction.</summary>
-    private int _reactions;
     private Definition? _activeSpell;
     private int _activeSpellPower = 1;
     private int _activeSpellMaxPower = 1;
-
-    private sealed class PendingDamage(Combatant target, Combatant source, decimal amount)
-    {
-        public Combatant Target { get; } = target;
-
-        public Combatant Source { get; } = source;
-
-        public decimal Amount { get; set; } = amount;
-    }
 
     private CombatRunner(RuleSet rules, Definition combat, IReadOnlyList<CombatSide> sides, DiceRoller dice, Definition? encounter, CombatSetup? setup, bool initialize, ProjectedBattlefield? projected = null)
     {
@@ -356,11 +344,7 @@ public sealed partial class CombatRunner
             return null;
         }
 
-        if (ShouldSuspendInitiative(last, candidates))
-        {
-            return null;
-        }
-
+        OfferInitiative(last, candidates);
         if (last is null || last.Defeated || !_combat.Json.TryGetProperty("initiative_score", out _))
         {
             return candidates[0];
@@ -514,49 +498,6 @@ public sealed partial class CombatRunner
         }
     }
 
-    /// <summary>
-    /// Lets <paramref name="reactor"/> react to <paramref name="source"/>: the
-    /// first of its reactions to the trigger that it can afford, that
-    /// <paramref name="fits"/> and whose "when" holds. A creature out of the
-    /// fight, or one a condition stops acting, doesn't react. During a
-    /// reaction only counter-reactions can be taken, and nothing reacts to a
-    /// counter-reaction.
-    /// </summary>
-    private void React(string trigger, Combatant reactor, Combatant source, Func<Definition, bool>? fits = null, bool physical = false, bool attack = false)
-    {
-        if (_reactions > 1 || reactor.Defeated || reactor == source
-            || reactor.Creature.Conditions.Any(condition => condition.Json.TryGetProperty("prevents_actions", out JsonElement prevents) && prevents.GetBoolean()))
-        {
-            return;
-        }
-
-        List<(Definition Reaction, UseOption Use)> legal = reactor.Reactions
-            .Where(entry => ReactionFits(trigger, reactor, source, entry.Reaction, fits, physical, attack))
-            .ToList();
-        if (legal.Count > 0 && reactor.Controller == CombatControlMode.Manual)
-        {
-            SuspendReaction(trigger, reactor, source, legal, physical, attack);
-            return;
-        }
-
-        foreach ((Definition reaction, UseOption use) in legal)
-        {
-            Spend(reactor, reaction);
-            Record(new ReactionFact(reactor.DisplayName, reaction.Name, source.DisplayName), subject: reactor, targets: [source]);
-            _reactions++;
-            try
-            {
-                Act(reactor, use, [use.Action.Json.GetProperty("target").GetString() == "self" ? reactor : source]);
-            }
-            finally
-            {
-                _reactions--;
-            }
-
-            return;
-        }
-    }
-
     /// <summary>Whether self.rolled counts checks over the whole round (the combat's rolled: "round") rather than since the creature's own turn began.</summary>
     private bool RolledByRound => _combat.Json.TryGetProperty("rolled", out JsonElement rolled) && rolled.GetString() == "round";
 
@@ -573,14 +514,7 @@ public sealed partial class CombatRunner
     {
         _turn = downed;
         CountDown(downed, atStart: true);
-        foreach (Definition condition in downed.Creature.Conditions.ToList())
-        {
-            if (condition.Json.TryGetProperty("each_turn", out JsonElement operations))
-            {
-                RunOperations(condition, operations, "$.each_turn", ConditionScope(downed, condition), downed, null);
-            }
-        }
-
+        RunTurnBoundary(CombatBoundary.TurnStart, downed, downed: true);
         EndTurn(downed, downed: true);
         _turn = null;
     }
@@ -598,19 +532,12 @@ public sealed partial class CombatRunner
             combatant.SurprisedRounds--;
         }
 
-        foreach (Definition condition in combatant.Creature.Conditions.ToList())
-        {
-            if ((downed || !combatant.Defeated) && condition.Json.TryGetProperty("end_of_turn", out JsonElement operations))
-            {
-                RunOperations(condition, operations, "$.end_of_turn", ConditionScope(combatant, condition), combatant, null);
-            }
-        }
+        RunTurnBoundary(CombatBoundary.TurnEnd, combatant, downed);
+        CompleteTurnEnd(combatant);
+    }
 
-        if (!downed && !combatant.Defeated)
-        {
-            TriggerCellFieldsOnTurnEnd(combatant);
-        }
-
+    private void CompleteTurnEnd(Combatant combatant)
+    {
         CountDown(combatant, atStart: false);
         TickSideSwitchAtTurnEnd(combatant);
         TickTransformAtTurnEnd(combatant);
@@ -988,7 +915,8 @@ public sealed partial class CombatRunner
         IReadOnlyList<DiceRoll>? committedRolls = null,
         int? committedPortions = null,
         IReadOnlyDictionary<string, decimal>? committedSpellCosts = null,
-        IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = null)
+        IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = null,
+        IReadOnlyList<Cell>? path = null)
     {
         Definition action = use.Action;
         if (selectedTargets is not null)
@@ -1098,32 +1026,7 @@ public sealed partial class CombatRunner
             }
         }
 
-        if (action.Json.TryGetProperty("portions", out _))
-        {
-            Divide(actor, use, targets.FirstOrDefault(), selectedTargets, committedPortions);
-            return;
-        }
-
-        if (action.Json.TryGetProperty("swings", out _))
-        {
-            ResolveSwings(actor, use, targets.FirstOrDefault());
-            return;
-        }
-
-        for (int targetIndex = 0; targetIndex < targets.Count; targetIndex++)
-        {
-            Combatant target = targets[targetIndex];
-            if (target.Defeated && target != actor && action.Json.GetProperty("target").GetString() != "fallen_ally")
-            {
-                continue;
-            }
-
-            SetActionTargetContinuation(actor, use, targets, targetIndex, alreadyPaid);
-            if (!Resolve(actor, use, target))
-            {
-                return;
-            }
-        }
+        ResolveAction(actor, use, targets, selectedTargets, committedPortions, path);
     }
 
     private void PayUse(
@@ -1440,281 +1343,6 @@ public sealed partial class CombatRunner
         actor.RefreshUsesAndReactions(_rules, _combat);
     }
 
-    /// <summary>
-    /// An action with portions (missiles, shared damage): its effect resolves
-    /// once per portion, the first on the target it was taken against (a
-    /// reaction's provoker, or the one chosen), each after that on the target
-    /// it would choose now, so a target a portion felled passes its share to
-    /// the next. It stops when no target is left or the actor falls.
-    /// </summary>
-    private void Divide(
-        Combatant actor,
-        UseOption use,
-        Combatant? first,
-        IReadOnlyList<Combatant>? selectedTargets = null,
-        int? committedPortions = null)
-    {
-        int before = _dice.Rolls.Count;
-        int count = committedPortions
-            ?? PreviewPortionCount(actor, use)
-            ?? 0;
-        for (int portion = 1; portion <= count; portion++)
-        {
-            Combatant? chosen = selectedTargets is not null && selectedTargets.Count >= portion
-                ? selectedTargets[portion - 1]
-                : portion == 1 && first is not null && !first.Defeated ? first : Targets(actor, use).FirstOrDefault();
-            if (chosen is not Combatant target)
-            {
-                return;
-            }
-
-            // A single portion is just the action; only several say where each goes.
-            if (count > 1)
-            {
-                Record(new PortionFact(use.Name, portion, count, target.DisplayName), portion == 1 ? before : null, actor, [target]);
-            }
-            if (!Resolve(actor, use, target))
-            {
-                return;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Resolves N sequential swings of <paramref name="use"/> against the SAME chosen <paramref name="target"/>,
-    /// each with its own check, hit-location test, damage, and reactions. Stops immediately with a
-    /// <see cref="SwingStoppedFact"/> if the target is defeated mid-sequence (or the actor falls).
-    /// </summary>
-    private void ResolveSwings(Combatant actor, UseOption use, Combatant? target)
-    {
-        if (target is null)
-        {
-            return;
-        }
-
-        int count = (int)Math.Clamp(
-            decimal.Floor(Number(use.Action, "$.swings", new Scope(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy))),
-            0,
-            int.MaxValue);
-        string targetKind = use.Action.Json.GetProperty("target").GetString()!;
-        for (int swing = 1; swing <= count; swing++)
-        {
-            if (target.Defeated && target != actor && targetKind != "fallen_ally")
-            {
-                Record(
-                    new SwingStoppedFact(actor.DisplayName, use.Name, swing, count, target.DisplayName, "target defeated"),
-                    subject: actor,
-                    targets: [target]);
-                return;
-            }
-
-            if (count > 1)
-            {
-                Record(new SwingFact(actor.DisplayName, use.Name, swing, count, target.DisplayName), subject: actor, targets: [target]);
-            }
-
-            if (!Resolve(actor, use, target))
-            {
-                return;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Resolves the action against one target: its reaction first, then the check, optional hit-location roll/check/branches, and operations. Returns false if the actor fell to a reaction.
-    /// Every blow starts here (each target, each portion, each swing, each target left after an interrupt), so a blow cast through
-    /// the boards is cast here, against the board as it stands now: it lands on whoever stands in the way.
-    /// </summary>
-    private bool Resolve(Combatant actor, UseOption use, Combatant target)
-    {
-        Definition action = use.Action;
-        if (Casts(action) && target.Side != actor.Side && LandsOn(actor, target) is Combatant struck && struck != target)
-        {
-            Record(new BlowLandsFact(actor.DisplayName, use.Name, target.DisplayName, struck.DisplayName), subject: actor, targets: [struck]);
-            target = struck;
-        }
-
-        BeginActionContinuation(actor, use, target);
-        try
-        {
-            // An enemy it targets may interrupt first; it may not survive to act.
-            if (target != actor && target.Side != actor.Side)
-            {
-                React("targeted", target, actor);
-                if (actor.Defeated)
-                {
-                    return false;
-                }
-            }
-
-            Scope scope = new(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy);
-            CheckResult? primaryResult = null;
-            if (action.Json.TryGetProperty("check", out _))
-            {
-                decimal extra = action.Json.TryGetProperty("check_bonus", out _) ? Number(action, "$.check_bonus", scope) : 0;
-                decimal targetExtra = action.Json.TryGetProperty("check_target_bonus", out _) ? Number(action, "$.check_target_bonus", scope) : 0;
-                primaryResult = MakeCheck(
-                    _rules.Reference(action, "$.check"),
-                    actor,
-                    target,
-                    extra,
-                    new CheckOperationContext(action, "$.check", scope, actor, target, null, IsOperation: false),
-                    targetExtra);
-            }
-
-            HitLocationResult? hitLoc = TryRollHitLocation(action, actor, target, primaryResult);
-            if (hitLoc is not null)
-            {
-                scope = scope with { Hit = hitLoc };
-            }
-
-            if (primaryResult is not null
-                && action.Json.TryGetProperty("outcomes", out JsonElement outcomes)
-                && outcomes.TryGetProperty(primaryResult.Tier, out JsonElement operations))
-            {
-                RunOperations(action, operations, $"$.outcomes.{primaryResult.Tier}", scope with { Check = primaryResult }, actor, target);
-            }
-
-            // Post-hit location damage/penetration check & location-based damage branches!
-            bool runLocationBranch = hitLoc is not null || (!action.Json.TryGetProperty("check", out _) || primaryResult?.Success == true);
-            CheckResult? locCheckResult = null;
-            if (hitLoc is not null
-                && action.Json.TryGetProperty("hit_location", out JsonElement hlEl)
-                && hlEl.TryGetProperty("check", out _))
-            {
-                decimal locExtra = hlEl.TryGetProperty("check_bonus", out _) ? Number(action, "$.hit_location.check_bonus", scope) : 0;
-                decimal locTargetExtra = hlEl.TryGetProperty("check_target_bonus", out _) ? Number(action, "$.hit_location.check_target_bonus", scope) : 0;
-                locCheckResult = MakeCheck(
-                    _rules.Reference(action, "$.hit_location.check"),
-                    actor,
-                    target,
-                    locExtra,
-                    new CheckOperationContext(action, "$.hit_location.check", scope, actor, target, null, IsOperation: false),
-                    locTargetExtra,
-                    hitLoc);
-                if (hlEl.TryGetProperty("outcomes", out JsonElement hlOutcomes)
-                    && hlOutcomes.TryGetProperty(locCheckResult.Tier, out JsonElement hlOps))
-                {
-                    RunOperations(action, hlOps, $"$.hit_location.outcomes.{locCheckResult.Tier}", scope with { Check = locCheckResult, Outer = primaryResult }, actor, target);
-                }
-
-                runLocationBranch = locCheckResult.Success;
-            }
-
-            if (runLocationBranch && action.Json.TryGetProperty("location_outcomes", out JsonElement locBranches))
-            {
-                string? branchKey = hitLoc is not null && locBranches.TryGetProperty(hitLoc.Id, out _)
-                    ? hitLoc.Id
-                    : locBranches.TryGetProperty("default", out _) ? "default" : null;
-                if (branchKey is not null)
-                {
-                    JsonElement branchOps = locBranches.GetProperty(branchKey);
-                    Scope branchScope = locCheckResult is not null
-                        ? scope with { Check = locCheckResult, Outer = primaryResult }
-                        : scope with { Check = primaryResult };
-                    RunOperations(action, branchOps, $"$.location_outcomes.{branchKey}", branchScope, actor, target);
-                }
-            }
-
-            if (action.Json.TryGetProperty("always", out JsonElement always))
-            {
-                RunOperations(action, always, "$.always", scope, actor, target);
-            }
-
-            return true;
-        }
-        finally
-        {
-            EndActionContinuation();
-        }
-    }
-
-    private HitLocationResult? TryRollHitLocation(Definition action, Combatant actor, Combatant target, CheckResult? primaryResult)
-    {
-        if (!_combat.Json.TryGetProperty("hit_locations", out JsonElement combatHl))
-        {
-            return null;
-        }
-
-        bool hasHlBlock = action.Json.TryGetProperty("hit_location", out JsonElement hlEl);
-        bool hasLocOutcomes = action.Json.TryGetProperty("location_outcomes", out _);
-        if (!hasHlBlock && !hasLocOutcomes)
-        {
-            return null;
-        }
-
-        if (hasHlBlock && hlEl.TryGetProperty("enabled", out JsonElement enabledEl) && !enabledEl.GetBoolean())
-        {
-            return null;
-        }
-
-        if (primaryResult is not null)
-        {
-            if (hasHlBlock && hlEl.TryGetProperty("when", out JsonElement whenEl))
-            {
-                bool matched = false;
-                foreach (JsonElement t in whenEl.EnumerateArray())
-                {
-                    if (string.Equals(t.GetString(), primaryResult.Tier, StringComparison.Ordinal))
-                    {
-                        matched = true;
-                        break;
-                    }
-                }
-
-                if (!matched)
-                {
-                    return null;
-                }
-            }
-            else if (!primaryResult.Success)
-            {
-                return null;
-            }
-        }
-
-        JsonElement locs = combatHl.GetProperty("locations");
-        Scope weightScope = new(actor.Creature, target.Creature);
-        List<(string Id, string Name, int Weight)> weighted = [];
-        int totalWeight = 0;
-        for (int i = 0; i < locs.GetArrayLength(); i++)
-        {
-            JsonElement loc = locs[i];
-            int weight = (int)Math.Max(0, decimal.Floor(Number(_combat, $"$.hit_locations.locations[{i}].weight", weightScope)));
-            if (weight <= 0)
-            {
-                continue;
-            }
-
-            weighted.Add((loc.GetProperty("id").GetString()!, loc.GetProperty("name").GetString()!, weight));
-            totalWeight += weight;
-        }
-
-        if (totalWeight <= 0)
-        {
-            return null;
-        }
-
-        int before = _dice.Rolls.Count;
-        int roll = (int)_dice.Roll(1, totalWeight);
-        int cursor = 0;
-        (string Id, string Name, int Weight) chosen = weighted[^1];
-        foreach ((string Id, string Name, int Weight) entry in weighted)
-        {
-            cursor += entry.Weight;
-            if (roll <= cursor)
-            {
-                chosen = entry;
-                break;
-            }
-        }
-
-        decimal defense = _evaluator.LocationDefense(target.Creature, _combat, chosen.Id);
-        HitLocationResult result = new(chosen.Id, chosen.Name, defense);
-        Record(new HitLocationFact(actor.DisplayName, target.DisplayName, chosen.Id, chosen.Name, defense), before, actor, [target]);
-        return result;
-    }
-
     private CheckResult MakeCheck(
         Definition check,
         Combatant by,
@@ -1729,11 +1357,7 @@ public sealed partial class CombatRunner
         by.Creature.Rolled[check.Id] = by.Creature.Rolled.GetValueOrDefault(check.Id) + 1;
         Record(new CheckFact(by.DisplayName, check.Name, result), before, by, [against]);
         result = PostRoll(check, by, against, result, context);
-        if (check.Json.TryGetProperty("skill", out JsonElement checkSkill))
-        {
-            RecordSkillPractice(by, checkSkill.GetString()!, result.Success);
-        }
-
+        PracticeCheckedSkill(check, by, result);
         return result;
     }
 
@@ -1789,102 +1413,6 @@ public sealed partial class CombatRunner
         return ApplyPostRollOption(check, by, against, result, best);
     }
 
-    private void RunOperations(Definition owner, JsonElement operations, string path, Scope scope, Combatant actor, Combatant? target, Combatant? source = null)
-    {
-        OperationFrame? parent = _operationFrames.LastOrDefault();
-        OperationFrame frame = new()
-        {
-            Owner = owner,
-            Operations = operations,
-            Path = path,
-            Scope = scope,
-            Actor = actor,
-            Target = target ?? actor,
-            Source = source,
-            UseId = _actionContinuation is null ? parent?.UseId : UseId(_actionContinuation.Actor, _actionContinuation.Use),
-            ActionId = _actionContinuation?.Use.Action.QualifiedId ?? parent?.ActionId,
-        };
-        _operationFrames.Add(frame);
-        try
-        {
-            RunOperationFrame(frame, source);
-        }
-        finally
-        {
-            if (!_suspending && _operationFrames.Count > 0 && ReferenceEquals(_operationFrames[^1], frame))
-            {
-                RemoveOperationFrame(frame);
-            }
-        }
-    }
-
-    private void RunOperationFrame(OperationFrame frame, Combatant? source = null)
-    {
-        while (frame.Index < frame.Operations.GetArrayLength())
-        {
-            int index = frame.Index++;
-            SyncOperationFrames();
-            Run(
-                frame.Owner,
-                frame.Operations[index],
-                $"{frame.Path}[{index}]",
-                frame.Scope,
-                frame.Actor,
-                frame.Target,
-                source ?? frame.Source);
-        }
-
-        SyncOperationFrames();
-    }
-
-    private void ResumeOperationFramesForAction(ActionContinuation action)
-    {
-        Definition? prevSpell = _activeSpell;
-        int prevPower = _activeSpellPower;
-        int prevMaxPower = _activeSpellMaxPower;
-        if (action.Spell is not null)
-        {
-            _activeSpell = action.Spell;
-            _activeSpellPower = action.SpellPower;
-            _activeSpellMaxPower = action.SpellMaxPower;
-        }
-
-        try
-        {
-            ResumeOperationFrames(action.OperationFrameStart);
-        }
-        finally
-        {
-            _activeSpell = prevSpell;
-            _activeSpellPower = prevPower;
-            _activeSpellMaxPower = prevMaxPower;
-        }
-    }
-
-    private void ResumeOperationFrames(int start)
-    {
-        if (start > _operationFrames.Count)
-        {
-            return;
-        }
-
-        while (_operationFrames.Count > start)
-        {
-            OperationFrame frame = _operationFrames[^1];
-            try
-            {
-                RunOperationFrame(frame);
-            }
-            finally
-            {
-                if (!_suspending && _operationFrames.Count > 0 && ReferenceEquals(_operationFrames[^1], frame))
-                {
-                    RemoveOperationFrame(frame);
-                }
-            }
-        }
-    }
-
     private void Run(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, Combatant? target, Combatant? source = null)
     {
         string op = operation.GetProperty("op").GetString()!;
@@ -1937,7 +1465,15 @@ public sealed partial class CombatRunner
         }
 
         int before = _dice.Rolls.Count;
-        int factsBefore = _facts.Count;
+        if (op == "damage")
+        {
+            Definition track = operation.TryGetProperty("track", out _) ? _rules.Reference(owner, $"{path}.track") : _track;
+            string? damageType = operation.TryGetProperty("damage_type", out JsonElement typeElement) ? typeElement.GetString() : null;
+            decimal amount = Math.Max(0, Number(owner, $"{path}.amount", scope));
+            DealDamage(owner, path, scope, who, source ?? actor, track, damageType, amount, before);
+            return;
+        }
+
         Located(owner, path, () => Apply(owner, operation, path, scope, op, who, actor, source, before));
         if (op == "apply_condition" && _rules.Reference(owner, $"{path}.condition") is Definition applied && applied.Json.TryGetProperty("on_apply", out JsonElement onApply))
         {
@@ -1960,22 +1496,7 @@ public sealed partial class CombatRunner
             }
         }
 
-        bool fell = CheckDefeated(who);
-        Combatant effectSource = source ?? actor;
-        if (op == "damage" && who != effectSource && who.Side != effectSource.Side
-            && _facts.Skip(factsBefore).OfType<DamageFact>().Any(damage => (damage.SubjectIds.Contains(who.Id) || damage.Who == who.DisplayName) && damage.Amount > 0))
-        {
-            React("damaged", who, effectSource);
-        }
-
-        // An enemy felled it: its allies still fighting may react against that enemy.
-        if (fell && who.Side != effectSource.Side)
-        {
-            foreach (Combatant ally in Everyone.Where(member => member.Side == who.Side && member != who).ToList())
-            {
-                React("ally_defeated", ally, effectSource);
-            }
-        }
+        ReactToHarm(who, source ?? actor, damage: 0);
     }
 
     private bool Apply(Definition owner, JsonElement operation, string path, Scope scope, string op, Combatant who, Combatant actor, Combatant? source, int before)
@@ -2021,15 +1542,6 @@ public sealed partial class CombatRunner
                 UpdateLiveCombatItem(itemOwner, combatCopy, updatedCopy);
                 return false;
             }
-            case "damage":
-            {
-                Definition track = operation.TryGetProperty("track", out _) ? _rules.Reference(owner, $"{path}.track") : _track;
-                string? damageType = operation.TryGetProperty("damage_type", out JsonElement typeElement) ? typeElement.GetString() : null;
-                decimal amount = Math.Max(0, Number(owner, $"{path}.amount", scope));
-                ApplyStandardCombatDamage(owner, path, scope, who, actor, source, track, damageType, amount, before);
-                break;
-            }
-
             case "heal":
             {
                 Definition track = operation.TryGetProperty("track", out _) ? _rules.Reference(owner, $"{path}.track") : _track;
@@ -2103,7 +1615,7 @@ public sealed partial class CombatRunner
 
             case "reduce_damage":
             {
-                if (_pendingDamage is not PendingDamage pending || pending.Target != who)
+                if (_interrupted.LastOrDefault()?.Damage is not PendingDamage pending || pending.Target != who)
                 {
                     throw new RuleFailure(new ModuleDiagnostic("combat.reduce-damage", "reduce_damage can only run from a reaction triggered by hit while damage is pending.", owner.Module, owner.File, path));
                 }
@@ -2519,162 +2031,12 @@ public sealed partial class CombatRunner
             roller,
             other,
             extra,
-            new CheckOperationContext(owner, path, scope, actor, target, source, IsOperation: true));
+            new CheckOperationContext(owner, path, scope, actor, target, source));
         if (operation.GetProperty("outcomes").TryGetProperty(result.Tier, out JsonElement operations))
         {
             RunOperations(owner, operations, $"{path}.outcomes.{result.Tier}", scope with { Check = result, Outer = scope.Check }, actor, target, source);
         }
     }
-
-    /// <summary>
-    /// The move operation: the actor spends up to the distance in movement
-    /// (1 a cell, or the terrain's cost) stepping toward its target along the
-    /// cheapest way round obstacles, stopping once within its "within" (1 by
-    /// default) and in sight, or away from it, each step to the open cell
-    /// that most increases the distance, stopping once at least "beyond".
-    /// Creatures still fighting and impassable terrain block cells. Without a
-    /// field it does nothing.
-    /// </summary>
-    private void Move(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, Combatant? target)
-    {
-        if (_requestedPath is not null && !_requestedPathConsumed)
-        {
-            _requestedPathConsumed = true;
-            MoveAlongExplicitPath(owner, operation, path, scope, actor, target, _requestedPath);
-            return;
-        }
-
-        bool fleeing = operation.TryGetProperty("toward", out JsonElement way) && way.GetString() == "away"
-            && operation.TryGetProperty("escape", out JsonElement leaves) && leaves.GetBoolean();
-        if (_field is null && fleeing && target != actor)
-        {
-            // Without a field there is nowhere to run but away.
-            Escape(actor);
-            return;
-        }
-
-        if (_field is null || actor.Creature.Position is not Cell start || target?.Creature.Position is not Cell goal || target == actor)
-        {
-            return;
-        }
-
-        bool away = operation.TryGetProperty("toward", out JsonElement toward) && toward.GetString() == "away";
-        decimal allowed = Number(owner, $"{path}.distance", scope);
-        decimal within = operation.TryGetProperty("within", out _) ? Number(owner, $"{path}.within", scope) : 1;
-        decimal? beyond = operation.TryGetProperty("beyond", out _) ? Number(owner, $"{path}.beyond", scope) : null;
-        bool provokes = !operation.TryGetProperty("provokes", out JsonElement provoking) || provoking.GetBoolean();
-        bool escape = away && operation.TryGetProperty("escape", out JsonElement escaping) && escaping.GetBoolean();
-        HashSet<Cell> blocked = _field.Zones
-            ? []
-            : Everyone.Where(member => member != actor && !member.Defeated && member.Creature.Position is not null)
-                .Select(member => member.Creature.Position!.Value)
-                .ToHashSet();
-        Dictionary<Cell, int>? toGoal = away ? null : CostsToReach(actor, start, goal, within, blocked);
-        MovementContinuation movement = new()
-        {
-            Owner = owner,
-            Path = path,
-            Scope = scope,
-            Actor = actor,
-            Target = target ?? actor,
-            Start = start,
-            Here = start,
-            Allowed = allowed,
-            Within = within,
-            Beyond = beyond,
-            Away = away,
-            Provokes = provokes,
-            Escape = escape,
-            Blocked = blocked,
-            ToGoal = toGoal,
-            Enemies = Everyone.Where(member => provokes && member.Side != actor.Side && !member.Defeated && member.Creature.Position is not null).ToList(),
-        };
-        ContinueMovement(movement);
-    }
-
-    /// <summary>
-    /// Applies the path selected at the live decision boundary. The path has
-    /// already passed the no-roll legal-choice check; this method spends no
-    /// generic movement pool and only performs the authored operation's steps,
-    /// terrain costs, reactions and escape rule.
-    /// </summary>
-    private void MoveAlongExplicitPath(
-        Definition owner,
-        JsonElement operation,
-        string path,
-        Scope scope,
-        Combatant actor,
-        Combatant? target,
-        IReadOnlyList<Cell> selected)
-    {
-        if (_field is null || selected.Count == 0 || actor.Creature.Position is not Cell start)
-        {
-            return;
-        }
-
-        // Free destination moves target the actor itself (or null); target-bound moves require a positioned target.
-        bool freeDestination = target is null || target == actor;
-        if (!freeDestination && target!.Creature.Position is null)
-        {
-            return;
-        }
-
-        bool away = operation.TryGetProperty("toward", out JsonElement toward) && toward.GetString() == "away";
-        decimal allowed = Number(owner, $"{path}.distance", scope);
-        decimal within = operation.TryGetProperty("within", out _) ? Number(owner, $"{path}.within", scope) : 1;
-        decimal? beyond = operation.TryGetProperty("beyond", out _) ? Number(owner, $"{path}.beyond", scope) : null;
-        bool provokes = !operation.TryGetProperty("provokes", out JsonElement provoking) || provoking.GetBoolean();
-        bool escape = away && operation.TryGetProperty("escape", out JsonElement escaping) && escaping.GetBoolean();
-        HashSet<Cell> blocked = BlockedCellsForMove(actor);
-        MovementContinuation movement = new()
-        {
-            Owner = owner,
-            Path = path,
-            Scope = scope,
-            Actor = actor,
-            Target = target ?? actor,
-            Start = start,
-            Here = start,
-            Allowed = allowed,
-            Within = within,
-            Beyond = beyond,
-            Away = away,
-            Provokes = provokes,
-            Escape = escape,
-            Blocked = blocked,
-            ToGoal = null,
-            Enemies = Everyone.Where(member => provokes && member.Side != actor.Side && !member.Defeated && member.Creature.Position is not null).ToList(),
-            Selected = selected,
-            Explicit = true,
-        };
-        ContinueExplicitMovement(movement);
-    }
-
-    private HashSet<Cell> BlockedCellsForMove(Combatant actor)
-    {
-        return _field!.Zones
-            ? []
-            : Everyone.Where(member => member != actor && !member.Defeated && member.Creature.Position is not null)
-                .Select(member => member.Creature.Position!.Value)
-                .ToHashSet();
-    }
-
-    private bool MovementDestinationAllowedForCommit(Cell destination, Cell goal, decimal within, decimal? beyond, bool away)
-    {
-        if (_field!.Zones)
-        {
-            return away ? beyond is not decimal far || _field.Distance(destination, goal) >= far : _field.Distance(destination, goal) <= within;
-        }
-
-        if (away)
-        {
-            return beyond is not decimal far || _field.Distance(destination, goal) >= far;
-        }
-
-        return _field.Distance(destination, goal) <= within && _field.CanSee(destination, goal);
-    }
-
-    private bool IsEdge(Cell cell) => cell.X == 0 || cell.Y == 0 || cell.X == _field!.Width - 1 || cell.Y == _field.Height - 1;
 
     /// <summary>The creature leaves the fight, not felled: it can't be targeted or come back.</summary>
     private void Escape(Combatant creature)
@@ -2852,32 +2214,6 @@ public sealed partial class CombatRunner
         }
 
         return triggerGoals;
-    }
-
-    /// <summary>The neighbouring cell on the cheapest way to the goal, the first in neighbour order on a tie, or null if none gets closer.</summary>
-    private Cell? StepToward(Cell here, Dictionary<Cell, int> toGoal)
-    {
-        int now = toGoal.TryGetValue(here, out int cost) ? cost : int.MaxValue;
-        return _field!.Neighbours(here)
-            .Where(cell => toGoal.ContainsKey(cell))
-            .Select(cell => (Cell: cell, Total: _field.Cost(cell) + toGoal[cell]))
-            .Where(entry => entry.Total <= now && toGoal[entry.Cell] < now)
-            .OrderBy(entry => entry.Total)
-            .Select(entry => (Cell?)entry.Cell)
-            .FirstOrDefault();
-    }
-
-    /// <summary>The open neighbouring cell that most increases the distance from the goal, or null if none does.</summary>
-    private Cell? StepAway(Cell here, Cell goal, HashSet<Cell> blocked)
-    {
-        int now = _field!.Distance(here, goal);
-        return _field.Neighbours(here)
-            .Where(cell => !blocked.Contains(cell) && _field.Passable(cell))
-            .Select(cell => (Cell: cell, Distance: _field.Distance(cell, goal)))
-            .Where(entry => entry.Distance > now)
-            .OrderByDescending(entry => entry.Distance)
-            .Select(entry => (Cell?)entry.Cell)
-            .FirstOrDefault();
     }
 
     private static bool IsInstant(Definition condition) => condition.Json.TryGetProperty("instant", out JsonElement instant) && instant.GetBoolean();

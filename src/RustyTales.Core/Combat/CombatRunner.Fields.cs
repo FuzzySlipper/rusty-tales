@@ -100,7 +100,7 @@ public sealed partial class CombatRunner
 
         _nextFieldSequence++;
         string fieldId = $"field-{_nextFieldSequence.ToString(CultureInfo.InvariantCulture)}";
-        string? useId = _operationFrames.LastOrDefault()?.UseId;
+        string? useId = _operationFrames.LastOrDefault() is { Use: UseOption use, User: Combatant user } ? UseId(user, use) : null;
         ActiveCellField field = new()
         {
             Id = fieldId,
@@ -292,109 +292,6 @@ public sealed partial class CombatRunner
         return result;
     }
 
-    /// <summary>
-    /// Runs matching persistent field <c>on_enter</c> operations when <paramref name="actor"/> steps into <paramref name="at"/>.
-    /// Returns true if the actor is defeated or prevented from continuing movement.
-    /// </summary>
-    private bool TriggerCellFieldsOnEnter(Combatant actor, Cell at)
-    {
-        if (_activeFields.Count == 0 || actor.Defeated)
-        {
-            return false;
-        }
-
-        Cell? previous = actor.Creature.Position;
-        actor.Creature.Position = at;
-        try
-        {
-            foreach (ActiveCellField field in _activeFields.ToList())
-            {
-                if (actor.Defeated)
-                {
-                    break;
-                }
-
-                if (field.Cells.Contains(at))
-                {
-                    RunCellFieldTrigger(field, actor, at, "on_enter", "entered");
-                }
-            }
-        }
-        finally
-        {
-            actor.Creature.Position = previous;
-        }
-
-        return actor.Defeated || HasPreventingCondition(actor);
-    }
-
-    private void TriggerCellFieldsOnRoundStart()
-    {
-        if (_activeFields.Count == 0)
-        {
-            return;
-        }
-
-        foreach (Combatant occupant in Everyone.Where(member => !member.Defeated && member.Creature.Position is not null).ToList())
-        {
-            Cell pos = occupant.Creature.Position!.Value;
-            foreach (ActiveCellField field in _activeFields.ToList())
-            {
-                if (occupant.Defeated)
-                {
-                    break;
-                }
-
-                if (field.Cells.Contains(pos))
-                {
-                    RunCellFieldTrigger(field, occupant, pos, "on_round_start", "round start");
-                }
-            }
-        }
-    }
-
-    private void TriggerCellFieldsOnTurnStart(Combatant actor)
-    {
-        if (_activeFields.Count == 0 || actor.Defeated || actor.Creature.Position is not Cell pos)
-        {
-            return;
-        }
-
-        foreach (ActiveCellField field in _activeFields.ToList())
-        {
-            if (actor.Defeated)
-            {
-                break;
-            }
-
-            if (field.Cells.Contains(pos))
-            {
-                RunCellFieldTrigger(field, actor, pos, "on_turn_start", "turn start");
-            }
-        }
-    }
-
-    private void TriggerCellFieldsOnTurnEnd(Combatant actor)
-    {
-        if (_activeFields.Count == 0 || actor.Defeated || actor.Creature.Position is not Cell pos)
-        {
-            return;
-        }
-
-        foreach (ActiveCellField field in _activeFields.ToList())
-        {
-            if (actor.Defeated)
-            {
-                break;
-            }
-
-            if (field.Cells.Contains(pos))
-            {
-                RunCellFieldTrigger(field, actor, pos, "on_turn_end", "turn end");
-            }
-        }
-    }
-
     private void TickCellFieldsAtRoundEnd()
     {
         if (_activeFields.Count == 0)
@@ -454,7 +351,7 @@ public sealed partial class CombatRunner
 
         Combatant source = Find(field.OwnerId) ?? occupant;
         IReadOnlyDictionary<string, CompiledExpression>? useParameters = field.UseId is string useId
-            ? FindUseById(useId)?.Use.Parameters
+            ? FindUse(source, useId)?.Parameters
             : null;
         Record(new CellFieldTriggeredFact(occupant.DisplayName, field.Id, field.Kind, field.Name, at, triggerLabel), subject: source, targets: [occupant]);
         RunOperations(owner, operations, $"{field.OperationPath}.{propertyName}", new Scope(source.Creature, occupant.Creature, useParameters), source, occupant, source);

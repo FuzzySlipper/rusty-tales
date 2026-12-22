@@ -1315,73 +1315,30 @@ public sealed partial class CombatRunner
             return true;
         }
 
-        Definition? prevSpell = _activeSpell;
-        int prevPower = _activeSpellPower;
-        int prevMaxPower = _activeSpellMaxPower;
-        int autoPower = 1;
-        int autoMaxPower = 1;
-        if (chosen.Use.Spell is Definition sp)
+        TryChooseUsePower(actor, chosen.Use, null, out int autoPower, out int autoMaxPower, out _);
+        using SpellInUse spell = UseSpell(chosen.Use.Spell ?? chosen.Use.DeviceSpell, autoPower, autoMaxPower);
+        if (!TryResolveSpellCosts(
+            actor,
+            chosen.Use,
+            autoPower,
+            autoMaxPower,
+            chosen.SpellCosts,
+            offeredPoolCosts: null,
+            out IReadOnlyDictionary<string, decimal>? committedSpellCosts,
+            out IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts,
+            out string? spellReason))
         {
-            RustyTales.Core.Domains.SpellPowerBounds b = RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, actor.Creature, sp, _dice);
-            autoPower = b.Default;
-            autoMaxPower = b.Max;
-            _activeSpell = sp;
-            _activeSpellPower = autoPower;
-            _activeSpellMaxPower = autoMaxPower;
-        }
-        else if (chosen.Use.DeviceSpell is Definition dsp)
-        {
-            RustyTales.Core.Domains.SpellPowerBounds b = ResolveUsePowerBounds(actor, chosen.Use, _dice);
-            autoPower = b.Default;
-            autoMaxPower = b.Max;
-            _activeSpell = dsp;
-            _activeSpellPower = autoPower;
-            _activeSpellMaxPower = autoMaxPower;
+            Record(new TurnSkippedFact(actor.DisplayName, spellReason ?? $"cannot pay for '{chosen.Use.Name}'"), subject: actor);
+            return true;
         }
 
-        try
+        // Use identical Spend + PayUse(payItem: false) -> max_targets -> Act ordering as manual commands (R12010-11 & R12004-8).
+        if (hasMaxTargets)
         {
-            if (!TryResolveSpellCosts(
-                actor,
-                chosen.Use,
-                autoPower,
-                autoMaxPower,
-                chosen.SpellCosts,
-                offeredPoolCosts: null,
-                out IReadOnlyDictionary<string, decimal>? committedSpellCosts,
-                out IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts,
-                out string? spellReason))
+            int rollsBefore = _dice.Rolls.Count;
+            int cap = PayAndCountTargets(actor, chosen.Use, committedSpellCosts, committedSpellPoolCosts, targets.Count);
+            if (cap == 0)
             {
-                Record(new TurnSkippedFact(actor.DisplayName, spellReason ?? $"cannot pay for '{chosen.Use.Name}'"), subject: actor);
-                return true;
-            }
-
-            // Use identical Spend + PayUse(payItem: false) -> max_targets -> Act ordering as manual commands (R12010-11 & R12004-8).
-            if (hasMaxTargets)
-            {
-                int rollsBefore = _dice.Rolls.Count;
-                Spend(actor, chosen.Use.Action);
-                PayUse(actor, chosen.Use, committedSpellCosts, committedSpellPoolCosts, payItem: false);
-                decimal maximum = Number(chosen.Use.Action, "$.max_targets", new Scope(actor.Creature, null, chosen.Use.Parameters, Item: chosen.Use.ItemCopy));
-                int cap = (int)Math.Clamp(decimal.Floor(maximum), 0, targets.Count);
-                if (cap == 0)
-                {
-                    HandleZeroTargetItemUse(actor, chosen.Use);
-                    return true;
-                }
-
-                ResolveChosenAction(
-                    actor,
-                    chosen.Use,
-                    targets,
-                    null,
-                    alreadyPaid: true,
-                    committedMaxTargets: cap,
-                    rollsBefore: rollsBefore,
-                    committedPortions: chosen.PortionCount,
-                    committedSpellCosts: committedSpellCosts,
-                    committedSpellPoolCosts: committedSpellPoolCosts,
-                    explicitTargets: _activeSlot.TargetIds is { Count: > 0 });
                 return true;
             }
 
@@ -1390,84 +1347,26 @@ public sealed partial class CombatRunner
                 chosen.Use,
                 targets,
                 null,
+                alreadyPaid: true,
+                committedMaxTargets: cap,
+                rollsBefore: rollsBefore,
                 committedPortions: chosen.PortionCount,
                 committedSpellCosts: committedSpellCosts,
                 committedSpellPoolCosts: committedSpellPoolCosts,
                 explicitTargets: _activeSlot.TargetIds is { Count: > 0 });
             return true;
         }
-        finally
-        {
-            _activeSpell = prevSpell;
-            _activeSpellPower = prevPower;
-            _activeSpellMaxPower = prevMaxPower;
-        }
-    }
 
-    /// <summary>Shared combat damage helper used by <c>damage</c> and <c>resist_save</c>, preserving shield absorption and hit reactions (R12004-6).</summary>
-    private TrackOperations.TrackDamageResult ApplyStandardCombatDamage(
-        Definition owner,
-        string path,
-        Scope scope,
-        Combatant who,
-        Combatant actor,
-        Combatant? source,
-        Definition track,
-        string? damageType,
-        decimal amount,
-        int before)
-    {
-        Combatant damageSource = source ?? actor;
-        if (damageType is not null && amount > 0m)
-        {
-            amount = Located(owner, path, () => _evaluator.AdjustDamage(who.Creature, damageSource.Creature, damageType, amount));
-        }
-
-        if (amount > 0m && who != damageSource && who.Side != damageSource.Side)
-        {
-            PendingDamage pending = new(who, damageSource, amount);
-            PendingDamage? previous = _pendingDamage;
-            _pendingDamage = pending;
-            try
-            {
-                bool physical = scope.ConditionValues?.TryGetValue("physical", out decimal marker) == true && marker > 0;
-                bool attack = scope.ConditionValues?.TryGetValue("attack", out decimal attackMarker) == true && attackMarker > 0;
-                BeginDamageContinuation(owner, path, actor, who, damageSource, track, amount, before, physical, attack, damageType);
-                React("hit", who, damageSource, physical: physical, attack: attack);
-                amount = pending.Amount;
-            }
-            finally
-            {
-                EndDamageContinuation();
-                _pendingDamage = previous;
-            }
-        }
-
-        TrackOperations.TrackDamageResult damageResult = Located(owner, path, () => TrackOperations.DamageWithAbsorption(_rules, _evaluator, who.Creature, track, amount, damageType));
-        foreach ((Definition shieldTrack, decimal absorbedAmount, decimal shieldRemaining) in damageResult.Absorbed)
-        {
-            Record(new DamageFact(who.DisplayName, shieldTrack, absorbedAmount, shieldRemaining, damageType), before, damageSource, [who]);
-        }
-
-        Record(new DamageFact(who.DisplayName, track, damageResult.PrimaryApplied, damageResult.PrimaryRemaining, damageType), before, damageSource, [who]);
-        return damageResult;
-    }
-
-    private void TriggerPostDamageReactions(Combatant who, Combatant damageSource, decimal dealt)
-    {
-        bool fell = CheckDefeated(who);
-        if (who != damageSource && who.Side != damageSource.Side && dealt > 0m)
-        {
-            React("damaged", who, damageSource);
-        }
-
-        if (fell && who.Side != damageSource.Side)
-        {
-            foreach (Combatant ally in Everyone.Where(member => member.Side == who.Side && member != who).ToList())
-            {
-                React("ally_defeated", ally, damageSource);
-            }
-        }
+        ResolveChosenAction(
+            actor,
+            chosen.Use,
+            targets,
+            null,
+            committedPortions: chosen.PortionCount,
+            committedSpellCosts: committedSpellCosts,
+            committedSpellPoolCosts: committedSpellPoolCosts,
+            explicitTargets: _activeSlot.TargetIds is { Count: > 0 });
+        return true;
     }
 
     private (string Outcome, decimal SaveRoll, decimal PartialScale) ResolveResistSaveOutcome(
@@ -1587,9 +1486,7 @@ public sealed partial class CombatRunner
         {
             Definition targetTrack = track ?? _track;
             int dmgBefore = _dice.Rolls.Count;
-            TrackOperations.TrackDamageResult res = ApplyStandardCombatDamage(
-                _combat, "$", new Scope(source.Creature, who.Creature), who, source, source, targetTrack, damageType, magnitude, dmgBefore);
-            TriggerPostDamageReactions(who, source, res.PrimaryApplied);
+            DealDamage(_combat, "$", new Scope(source.Creature, who.Creature), who, source, targetTrack, damageType, magnitude, dmgBefore);
         }
     }
 
@@ -1658,7 +1555,6 @@ public sealed partial class CombatRunner
             return;
         }
 
-        // Route automatic resist_save damage through ApplyStandardCombatDamage so shields & hit reactions work (R12004-6).
         if (magnitude > 0m && (hasDice || hasAmount || operation.TryGetProperty("damage_type", out _) || operation.TryGetProperty("track", out _)))
         {
             Definition track = operation.TryGetProperty("track", out _) ? _rules.Reference(owner, $"{path}.track") : _track;
@@ -1666,8 +1562,7 @@ public sealed partial class CombatRunner
                 ? typeEl.GetString()
                 : null;
             int dmgBefore = _dice.Rolls.Count;
-            TrackOperations.TrackDamageResult res = ApplyStandardCombatDamage(owner, path, scope, who, actor, source, track, damageType, magnitude, dmgBefore);
-            TriggerPostDamageReactions(who, source ?? actor, res.PrimaryApplied);
+            DealDamage(owner, path, scope, who, source ?? actor, track, damageType, magnitude, dmgBefore);
         }
     }
 
@@ -1904,53 +1799,42 @@ public sealed partial class CombatRunner
         }
 
         Combatant? caster = Find(effect.OwnerId);
-        int prevPower = _activeSpellPower;
-        int prevMaxPower = _activeSpellMaxPower;
         int effectPowerInt = (int)Math.Max(1, decimal.Floor(effect.Power));
-        _activeSpellPower = effectPowerInt;
-        _activeSpellMaxPower = effectPowerInt;
-        try
+        using SpellInUse spell = UseSpell(_activeSpell, effectPowerInt, effectPowerInt);
+        for (int i = startIndex; i < allAffectedIds.Count; i++)
         {
-            for (int i = startIndex; i < allAffectedIds.Count; i++)
+            Combatant? occupant = Find(allAffectedIds[i]);
+            if (occupant is null || occupant.Defeated || occupant.Escaped)
             {
-                Combatant? occupant = Find(allAffectedIds[i]);
-                if (occupant is null || occupant.Defeated || occupant.Escaped)
-                {
-                    continue;
-                }
-
-                // Persist pulse continuation BEFORE running operations so a manual hit reaction
-                // can suspend and later resume remaining recipients + effect_tick + duration decrement (R12004-4).
-                _pendingEffectPulse = new CombatPendingEffectPulseState(
-                    effect.Id,
-                    phase,
-                    tick,
-                    fallbackRoundEnd,
-                    [.. allAffectedIds],
-                    NextTargetIndex: i + 1,
-                    NeedsTickEvent: true,
-                    NeedsDecrement: true,
-                    ContinuationStage: phase);
-
-                Combatant sourceActor = caster ?? occupant;
-                RunOperations(
-                    ownerDef,
-                    opsEl,
-                    opPath,
-                    new Scope(sourceActor.Creature, occupant.Creature, SpellPower: effectPowerInt, SpellMaxPower: effectPowerInt),
-                    sourceActor,
-                    occupant,
-                    sourceActor);
-                CheckDefeated(occupant);
+                continue;
             }
 
-            _pendingEffectPulse = null;
+            // Persist pulse continuation BEFORE running operations so a manual hit reaction
+            // can suspend and later resume remaining recipients + effect_tick + duration decrement (R12004-4).
+            _pendingEffectPulse = new CombatPendingEffectPulseState(
+                effect.Id,
+                phase,
+                tick,
+                fallbackRoundEnd,
+                [.. allAffectedIds],
+                NextTargetIndex: i + 1,
+                NeedsTickEvent: true,
+                NeedsDecrement: true,
+                ContinuationStage: phase);
+
+            Combatant sourceActor = caster ?? occupant;
+            RunOperations(
+                ownerDef,
+                opsEl,
+                opPath,
+                new Scope(sourceActor.Creature, occupant.Creature, SpellPower: effectPowerInt, SpellMaxPower: effectPowerInt),
+                sourceActor,
+                occupant,
+                sourceActor);
+            CheckDefeated(occupant);
         }
-        finally
-        {
-            _activeSpellPower = prevPower;
-            _activeSpellMaxPower = prevMaxPower;
-        }
+
+        _pendingEffectPulse = null;
     }
 
     private void FinishTimedEffectPulse(ActiveTimedEffect effect, string phase, int? tick, bool fallbackRoundEnd, List<string> allAffectedIds)

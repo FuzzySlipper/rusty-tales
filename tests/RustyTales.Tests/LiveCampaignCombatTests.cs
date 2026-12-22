@@ -647,8 +647,8 @@ public sealed class LiveCampaignCombatTests
     }
 
     [Theory]
-    [InlineData("PendingInterruptRolls", "entry")]
-    [InlineData("PendingInterruptRolls", "faces")]
+    [InlineData("PendingInterrupt.Rolls", "entry")]
+    [InlineData("PendingInterrupt.Rolls", "faces")]
     [InlineData("PendingCheckRolls", "entry")]
     [InlineData("PendingCheckRolls", "faces")]
     [InlineData("CommittedTargetRolls", "entry")]
@@ -686,7 +686,14 @@ public sealed class LiveCampaignCombatTests
                 });
             }
 
-            continuation[field] = rolls;
+            if (field == "PendingInterrupt.Rolls")
+            {
+                continuation["PendingInterrupt"] = new JsonObject { ["Rolls"] = rolls };
+            }
+            else
+            {
+                continuation[field] = rolls;
+            }
 
             List<ModuleDiagnostic> problems = [];
             Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), $"bad-{field}-{mutation}-save.json", set, problems));

@@ -262,7 +262,9 @@ public sealed class LiveCombatInterruptTests
             CombatCommandResult submitted = runner.Submit(new CombatCommand.UseAction(attacker.Id, strike.Id, [first.Id, second.Id]));
             CombatDecision firstInterrupt = AssertDecision(submitted.Observation, CombatDecisionKind.Interrupt);
             CombatContinuationState saved = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
-            Assert.Contains(saved.OperationStack, frame => frame.TargetIds?.Count == 2 && frame.TargetIndex == 0);
+            CombatActionState striking = saved.PendingInterrupt!.Action!;
+            Assert.Equal(2, striking.TargetIds.Count);
+            Assert.Equal(1, striking.Started);
 
             Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner restored = CombatRunner.Restore(rules, combat,
@@ -670,7 +672,7 @@ public sealed class LiveCombatInterruptTests
             CombatContinuationState roundTrip = CombatContinuationState.FromJson(json);
             Assert.Equal(decision.Id, roundTrip.PendingDecision!.Id);
             Assert.NotNull(roundTrip.PendingInterrupt);
-            Assert.NotNull(roundTrip.PendingOperation);
+            Assert.NotNull(roundTrip.PendingInterrupt.Action);
 
             int rollsBeforeRestore = dice.Rolls.Count;
             Evaluator restoredEvaluator = new(rules, dice);
@@ -778,7 +780,7 @@ public sealed class LiveCombatInterruptTests
             CombatDecision interrupt = AssertDecision(waiting.Observation, CombatDecisionKind.Interrupt);
             Assert.Equal("leaves_reach", interrupt.Interrupt!.Trigger);
             CombatContinuationState saved = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
-            Assert.NotNull(saved.PendingMovement);
+            Assert.NotNull(saved.PendingInterrupt!.Movement);
 
             Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner restored = CombatRunner.Restore(rules, combat,

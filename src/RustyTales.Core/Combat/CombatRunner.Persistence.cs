@@ -34,8 +34,7 @@ public sealed partial class CombatRunner
             TurnOrder = _order.Select(member => member.Id).ToList(),
             TookTurns = _tookTurns.Select(member => member.Id).ToList(),
             PendingDecision = _pendingDecision,
-            CommittedActionId = _pendingTargetUse is null ? null : _pendingDecision?.ActionId,
-            CommittedUse = _pendingTargetUse is UseOption committedUse ? CaptureUse(committedUse) : null,
+            CommittedUse = _pendingTargetUse is UseOption committedUse && _pendingTargetActor is Combatant committedActor ? CaptureUse(committedActor, committedUse) : null,
             CommittedActorId = _pendingTargetActor?.Id,
             CommittedMaximumTargets = _pendingTargetCap,
             CommittedSpellId = _pendingTargetSpell?.QualifiedId,
@@ -43,7 +42,6 @@ public sealed partial class CombatRunner
             CommittedSpellMaxPower = _pendingTargetSpell is not null ? _pendingTargetSpellMaxPower : null,
             CommittedTargetRollStart = _pendingTargetRollStart,
             CommittedTargetRolls = _pendingTargetRolls.ToList(),
-            ReactionDepth = _reactions,
             SummonSequence = _summonSequence,
             FiredTriggers = _firedTriggers.Order().ToList(),
             OpenedCells = _openedCells.ToList(),
@@ -65,7 +63,7 @@ public sealed partial class CombatRunner
         }
 
         CaptureBehaviorContinuation(state);
-        CaptureInterruptContinuation(state);
+        CaptureInterrupts(state);
         CaptureScheduleAndEffects(state);
 
         return state;
@@ -119,7 +117,7 @@ public sealed partial class CombatRunner
     /// <summary>Applies a snapshot after the no-initialization constructor ran.</summary>
     private void RestoreContinuation(CombatContinuationState state)
     {
-        if (state.Format != 1)
+        if (state.Format != CombatContinuationState.CurrentFormat)
         {
             throw new ArgumentException($"Combat continuation format {state.Format} is not supported.", nameof(state));
         }
@@ -199,7 +197,6 @@ public sealed partial class CombatRunner
         _turnIndex = state.TurnIndex;
         _phase = state.Phase;
         _fledSide = state.FledSide;
-        _reactions = state.ReactionDepth;
         _summonSequence = state.SummonSequence;
         _firedTriggers.Clear();
         foreach (int fired in state.FiredTriggers)
@@ -246,7 +243,8 @@ public sealed partial class CombatRunner
         ClearPendingTargetSelection();
         if (state.CommittedActorId is string actorId
             && members.TryGetValue(actorId, out Combatant? actor)
-            && RestoreCommittedUse(actor, state.CommittedUse, state.CommittedActionId) is UseOption use)
+            && state.CommittedUse is CombatUseState committed
+            && RestoreCommittedUse(actor, committed) is UseOption use)
         {
             _pendingTargetActor = actor;
             _pendingTargetUse = use;
@@ -261,64 +259,50 @@ public sealed partial class CombatRunner
             _pendingTargetRolls = state.CommittedTargetRolls ?? [];
             _pendingTargetRollsRestored = true;
         }
-        RestoreInterruptContinuation(state);
+        RestoreInterrupts(state);
         RestoreBehaviorContinuation(state);
         _previewOwners.Clear();
         SetCombatMoment(_round);
     }
 
-    private static CombatUseState CaptureUse(UseOption use) => new(
+    private CombatUseState CaptureUse(Combatant actor, UseOption use) => new(
         use.Action.QualifiedId,
         use.Name,
         use.Spell?.QualifiedId,
         use.FromItem,
         use.ItemKey,
-        use.Item?.QualifiedId);
+        use.Item?.QualifiedId,
+        UseId(actor, use));
 
-    private UseOption? RestoreCommittedUse(Combatant actor, CombatUseState? saved, string? fallbackActionId)
+    /// <summary>
+    /// The use a save names: the one the creature still has, by its ID and
+    /// otherwise by what it is, or for an item since used up, the use that
+    /// item gives.
+    /// </summary>
+    private UseOption? RestoreCommittedUse(Combatant actor, CombatUseState saved)
     {
-        if (saved is not null)
+        bool IsSaved(UseOption use) => use.Action.QualifiedId == saved.ActionId
+            && use.Name == saved.Name
+            && use.Spell?.QualifiedId == saved.SpellId
+            && use.FromItem == saved.FromItem
+            && use.ItemKey == saved.ItemKey
+            && use.Item?.QualifiedId == saved.ItemId;
+
+        if (saved.UseId is string useId && FindUse(actor, useId) is UseOption byId && IsSaved(byId))
         {
-            if (saved.ItemId is string itemId)
-            {
-                Definition? item = _rules.Find(DefinitionTypes.Item, itemId, out _);
-                if (item is not null && ItemProperties.HasCombatUse(item))
-                {
-                    List<UseOption> itemUses = Combatant.ReadItemCombatUse(_rules, item, saved.ItemKey, saved.Name);
-                    UseOption? matchedItemUse = itemUses.FirstOrDefault(u => u.Action.QualifiedId == saved.ActionId)
-                        ?? itemUses.FirstOrDefault();
-                    if (matchedItemUse is not null)
-                    {
-                        return matchedItemUse;
-                    }
-                }
-            }
-
-            UseOption? exact = actor.Uses.FirstOrDefault(u =>
-                u.Action.QualifiedId == saved.ActionId
-                && u.Name == saved.Name
-                && u.Spell?.QualifiedId == saved.SpellId
-                && u.FromItem == saved.FromItem
-                && u.ItemKey == saved.ItemKey
-                && u.Item?.QualifiedId == saved.ItemId);
-            if (exact is not null)
-            {
-                return exact;
-            }
-
-            foreach ((_, UseOption reactionUse) in actor.Reactions)
-            {
-                if (reactionUse.Action.QualifiedId == saved.ActionId
-                    && reactionUse.Name == saved.Name
-                    && reactionUse.Spell?.QualifiedId == saved.SpellId
-                    && reactionUse.FromItem == saved.FromItem)
-                {
-                    return reactionUse;
-                }
-            }
+            return byId;
         }
 
-        return fallbackActionId is string actionId ? FindUse(actor, actionId) : null;
+        if (actor.Uses.Concat(actor.Reactions.Select(entry => entry.Use)).FirstOrDefault(IsSaved) is UseOption held)
+        {
+            return held;
+        }
+
+        return saved.ItemId is string itemId
+            && _rules.Find(DefinitionTypes.Item, itemId, out _) is Definition item
+            && ItemProperties.HasCombatUse(item)
+                ? Combatant.ReadItemCombatUse(_rules, item, saved.ItemKey, saved.Name).FirstOrDefault(use => use.Action.QualifiedId == saved.ActionId)
+                : null;
     }
 
     private void RestoreCommittedCheckFact(CombatContinuationState state)
@@ -329,10 +313,7 @@ public sealed partial class CombatRunner
             return;
         }
 
-        string? actorId = saved.ById ?? state.PendingDecision?.ActorId ?? state.PendingOperation?.ActorId;
-        Combatant? actor = (actorId is null ? null : Find(actorId))
-            ?? (state.PendingDecision?.ActorId is string decisionActorId ? Find(decisionActorId) : null)
-            ?? (state.PendingOperation?.ActorId is string operationActorId ? Find(operationActorId) : null);
+        Combatant? actor = saved.ById is string actorId ? Find(actorId) : null;
         Definition? check = _rules.Find(DefinitionTypes.Check, saved.CheckId, out _);
         if (actor is null || check is null || _facts[index] is not RestoredCombatFact restored)
         {
@@ -340,7 +321,7 @@ public sealed partial class CombatRunner
         }
 
         CheckResult result = new(saved.Roll, saved.Bonus, saved.Modifier, saved.Total, saved.Target, saved.Margin, saved.Success, saved.Tier);
-        _facts[index] = new CheckFact(actor.Name, check.Name, result)
+        _facts[index] = new CheckFact(actor.DisplayName, check.Name, result)
         {
             Rolls = state.PendingCheckRolls.Count > 0
                 ? state.PendingCheckRolls

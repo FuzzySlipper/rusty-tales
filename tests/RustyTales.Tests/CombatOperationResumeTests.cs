@@ -582,7 +582,7 @@ public sealed class CombatOperationResumeTests
             CombatCommandResult waiting = runner.Submit(new CombatCommand.UseAction(attacker.Id, tail.Id, [guard.Id]));
             CombatDecision interrupt = AssertDecision(waiting.Observation, CombatDecisionKind.Interrupt);
             CombatContinuationState saved = RoundTrip(runner.Capture());
-            Assert.Single(saved.PendingInterruptRolls);
+            Assert.Single(saved.PendingInterrupt!.Rolls);
 
             CombatRunner active = runner;
             if (restore)
@@ -634,7 +634,7 @@ public sealed class CombatOperationResumeTests
             CombatCommandResult waiting = runner.Submit(new CombatCommand.UseAction(attacker.Id, nested.Id, [guard.Id]));
             CombatDecision interrupt = AssertDecision(waiting.Observation, CombatDecisionKind.Interrupt);
             CombatContinuationState saved = RoundTrip(runner.Capture());
-            Assert.Single(saved.PendingInterruptRolls);
+            Assert.Single(saved.PendingInterrupt!.Rolls);
 
             CombatRunner active = runner;
             if (restore)
@@ -686,7 +686,7 @@ public sealed class CombatOperationResumeTests
             CombatCommandResult waiting = runner.Submit(new CombatCommand.UseAction(mover.Id, advance.Id, [watcher.Id], path.Path));
             CombatDecision interrupt = AssertDecision(waiting.Observation, CombatDecisionKind.Interrupt);
             CombatContinuationState saved = RoundTrip(runner.Capture());
-            Assert.NotNull(saved.PendingMovement);
+            Assert.NotNull(saved.PendingInterrupt!.Movement);
 
             CombatRunner active = runner;
             if (restore)
@@ -716,7 +716,7 @@ public sealed class CombatOperationResumeTests
             target.Tracks["hit_points"]!.Value,
             observation.Facts.Count(fact => fact is ReactionFact),
             actor.Position,
-            saved.PendingInterruptRolls.Select(roll => roll.ToString()).ToArray());
+            saved.PendingInterrupt!.Rolls.Select(roll => roll.ToString()).ToArray());
     }
 
     private static int AssertFactIndex(IReadOnlyList<string> facts, string prefix)

@@ -459,7 +459,7 @@ public sealed class LiveCombatTests
             CombatCommandResult interrupted = runner.Submit(new CombatCommand.UseAction(attacker.Id, strong.Id, [guard.Id]));
             CombatDecision reaction = Assert.IsType<CombatDecision>(interrupted.Observation.PendingDecision);
             CombatContinuationState saved = CombatContinuationState.FromJson(CombatContinuationState.ToJson(runner.Capture()));
-            Assert.Contains("/use/1/", saved.PendingOperation!.UseId, StringComparison.Ordinal);
+            Assert.Contains("/use/1/", saved.PendingInterrupt!.Action!.Use.UseId, StringComparison.Ordinal);
 
             Evaluator restoredEvaluator = new(rules, dice);
             CombatRunner restored = CombatRunner.Restore(rules, combat,

@@ -387,9 +387,9 @@ internal sealed class FightSave(StateReadContext context)
             }
         }
 
-        if (continuation.Format != 1)
+        if (continuation.Format != CombatContinuationState.CurrentFormat)
         {
-            Error("$.pending.continuation.Format", $"Combat continuation format {continuation.Format} is not supported; expected 1.");
+            Error("$.pending.continuation.Format", $"Combat continuation format {continuation.Format} is not supported; expected {CombatContinuationState.CurrentFormat}. A fight saved partway by another version can't be resumed.");
         }
 
         if (continuation.MaxRounds < 1)
@@ -560,44 +560,13 @@ internal sealed class FightSave(StateReadContext context)
         }
 
         KnownParticipant(continuation.CommittedActorId, $"{root}.CommittedActorId", participantIds);
-        if (continuation.CommittedActionId is string committedActionId)
-        {
-            if (string.IsNullOrWhiteSpace(committedActionId))
-            {
-                Error($"{root}.CommittedActionId", "CommittedActionId must be nonempty when present.");
-            }
-            else if (!committedActionId.Contains("/use/", StringComparison.Ordinal)
-                && !committedActionId.Contains("/reaction/", StringComparison.Ordinal))
-            {
-                ResolveReference(committedActionId, $"{root}.CommittedActionId", DefinitionTypes.Action);
-            }
-        }
-
         if (continuation.CommittedUse is CombatUseState committedUse)
         {
-            if (!IsSyntheticContextSpellAction(committedUse.ActionId, committedUse.SpellId))
-            {
-                ResolveReference(committedUse.ActionId, $"{root}.CommittedUse.ActionId", DefinitionTypes.Action);
-            }
-            if (string.IsNullOrWhiteSpace(committedUse.Name))
-            {
-                Error($"{root}.CommittedUse.Name", "CommittedUse.Name must be nonempty.");
-            }
-
-            if (committedUse.SpellId is string committedSpellId)
-            {
-                ResolveReference(committedSpellId, $"{root}.CommittedUse.SpellId", DefinitionTypes.Spell);
-            }
-
-            if (committedUse.ItemId is string committedItemId)
-            {
-                ResolveReference(committedItemId, $"{root}.CommittedUse.ItemId", DefinitionTypes.Item);
-            }
+            ValidateUse(committedUse, $"{root}.CommittedUse");
         }
 
         ValidateFactStates(continuation.Facts, $"{root}.Facts");
 
-        ValidateDiceRolls(continuation.PendingInterruptRolls, $"{root}.PendingInterruptRolls");
         ValidateDiceRolls(continuation.PendingCheckRolls, $"{root}.PendingCheckRolls");
         if (continuation.CommittedTargetRolls is not null)
         {
@@ -625,7 +594,7 @@ internal sealed class FightSave(StateReadContext context)
         ValidateTimeStop(continuation.TimeStop, participantIds, $"{root}.TimeStop");
         ValidateCombatLighting(continuation.Lighting, $"{root}.Lighting");
         ValidateBehaviorContinuation(continuation, participantIds, root);
-        ValidateDecision(continuation.PendingDecision, participantIds, $"{root}.PendingDecision");
+        ValidateDecision(continuation.PendingDecision, participantIds, $"{root}.PendingDecision", continuation.PendingInterrupt?.Action?.Use.SpellId);
         ValidateContinuationFrames(continuation, participantIds, root);
     }
 
@@ -1110,7 +1079,7 @@ internal sealed class FightSave(StateReadContext context)
     private void ValidateDecision(
         CombatDecision? decision,
         IReadOnlySet<string> participantIds,
-        string at)
+        string at, string? interruptedSpellId)
     {
         if (decision is null)
         {
@@ -1224,7 +1193,7 @@ internal sealed class FightSave(StateReadContext context)
         }
         else
         {
-            ValidateInterrupt(decision.Interrupt, participantIds, $"{at}.Interrupt");
+            ValidateInterrupt(decision.Interrupt, participantIds, $"{at}.Interrupt", interruptedSpellId);
         }
 
         if (decision.Kind == CombatDecisionKind.PostRoll && decision.Check is null)
@@ -1339,13 +1308,27 @@ internal sealed class FightSave(StateReadContext context)
 
     private void ValidateContinuationFrames(CombatContinuationState continuation, IReadOnlySet<string> participantIds, string root)
     {
-        if (continuation.PendingInterrupt is CombatInterruptState interrupt)
+        if (continuation.PendingDecision?.Kind == CombatDecisionKind.Interrupt && continuation.PendingInterrupt is null)
         {
-            ValidateInterrupt(interrupt, participantIds, $"{root}.PendingInterrupt");
+            Error($"{root}.PendingInterrupt", "A reaction choice must carry what it interrupts.");
         }
 
+        if (continuation.PendingCheckOperation is not null && continuation.OperationStack is not { Count: > 0 })
+        {
+            Error($"{root}.OperationStack", "A post-roll choice for a check operation must carry the operations around it.");
+        }
+
+        ValidateBoundary(continuation.Boundary, participantIds, $"{root}.Boundary");
+        foreach (string ended in continuation.EndedTurns ?? [])
+        {
+            RequiredParticipant(ended, $"{root}.EndedTurns", participantIds);
+        }
+
+        ValidateFrame(continuation.PendingInterrupt, participantIds, $"{root}.PendingInterrupt");
         ValidateCheck(continuation.PendingCheck, participantIds, $"{root}.PendingCheck");
-        ValidateOperation(continuation.PendingOperation, participantIds, $"{root}.PendingOperation");
+        ValidateOperation(continuation.PendingCheckOperation, participantIds, $"{root}.PendingCheckOperation");
+        ValidateAction(continuation.PendingCheckAction, participantIds, $"{root}.PendingCheckAction");
+        ValidateMovement(continuation.PendingCheckMovement, participantIds, $"{root}.PendingCheckMovement");
         if (continuation.OperationStack is null)
         {
             Error($"{root}.OperationStack", "OperationStack must be an array of operation states.");
@@ -1358,17 +1341,6 @@ internal sealed class FightSave(StateReadContext context)
             }
         }
 
-        if (continuation.PendingMovement is CombatMovementState movement)
-        {
-            ValidateKnownAction(movement.OwnerId, $"{root}.PendingMovement.OwnerId");
-            RequiredParticipant(movement.ActorId, $"{root}.PendingMovement.ActorId", participantIds);
-            RequiredParticipant(movement.TargetId, $"{root}.PendingMovement.TargetId", participantIds);
-            if (movement.Steps < 0 || movement.EnemyIndex < 0 || movement.SelectedIndex < 0)
-            {
-                Error($"{root}.PendingMovement", "Movement continuation indices cannot be negative.");
-            }
-        }
-
         if (continuation.ParentInterrupts is null)
         {
             Error($"{root}.ParentInterrupts", "ParentInterrupts must be an array of interrupt frames.");
@@ -1377,77 +1349,126 @@ internal sealed class FightSave(StateReadContext context)
         {
             for (int index = 0; index < continuation.ParentInterrupts.Count; index++)
             {
-                CombatInterruptFrameState? frame = continuation.ParentInterrupts[index];
-                string at = $"{root}.ParentInterrupts[{index}]";
-                if (frame is null)
-                {
-                    Error(at, "A parent interrupt frame must be an object.");
-                    continue;
-                }
-
-                if (frame.Interrupt is null)
-                {
-                    Error($"{at}.Interrupt", "A parent interrupt frame must carry its interrupt state.");
-                }
-                else
-                {
-                    ValidateInterrupt(frame.Interrupt, participantIds, $"{at}.Interrupt");
-                }
-
-                if (frame.Operation is null)
-                {
-                    Error($"{at}.Operation", "A parent interrupt frame must carry its operation state.");
-                }
-                else
-                {
-                    ValidateOperation(frame.Operation, participantIds, $"{at}.Operation");
-                }
-                ValidateOperation(frame.Action, participantIds, $"{at}.Action");
-                if (frame.Movement is CombatMovementState parentMovement)
-                {
-                    ValidateKnownAction(parentMovement.OwnerId, $"{at}.Movement.OwnerId");
-                    RequiredParticipant(parentMovement.ActorId, $"{at}.Movement.ActorId", participantIds);
-                    RequiredParticipant(parentMovement.TargetId, $"{at}.Movement.TargetId", participantIds);
-                }
-
-                if (frame.Options is null)
-                {
-                    Error($"{at}.Options", "Parent interrupt options must be an array.");
-                }
-                else
-                {
-                    for (int optionIndex = 0; optionIndex < frame.Options.Count; optionIndex++)
-                    {
-                        CombatDecisionOption? option = frame.Options[optionIndex];
-                        string optionAt = $"{at}.Options[{optionIndex}]";
-                        if (option is null)
-                        {
-                            Error(optionAt, "A parent interrupt option must be an object.");
-                            continue;
-                        }
-
-                        if (string.IsNullOrWhiteSpace(option.Id))
-                        {
-                            Error($"{optionAt}.Id", "Decision option IDs must not be empty.");
-                        }
-
-                        if (option.QualifiedId is string reactionId)
-                        {
-                            ResolveReference(reactionId, $"{optionAt}.QualifiedId", DefinitionTypes.Reaction);
-                        }
-
-                        KnownParticipant(option.TargetId, $"{optionAt}.TargetId", participantIds);
-                        if (option.TrackId is string trackId)
-                        {
-                            ResolveReference(trackId, $"{optionAt}.TrackId", DefinitionTypes.Track);
-                        }
-                    }
-                }
+                ValidateFrame(continuation.ParentInterrupts[index], participantIds, $"{root}.ParentInterrupts[{index}]");
             }
         }
     }
 
-    private void ValidateInterrupt(CombatInterruptState? interrupt, IReadOnlySet<string> participantIds, string at)
+    private void ValidateBoundary(CombatBoundaryState? boundary, IReadOnlySet<string> participantIds, string at)
+    {
+        if (boundary is null)
+        {
+            return;
+        }
+
+        KnownParticipant(boundary.ActorId, $"{at}.ActorId", participantIds);
+        if (boundary.Steps is null)
+        {
+            Error($"{at}.Steps", "A saved round or turn boundary must list its steps.");
+            return;
+        }
+
+        for (int index = 0; index < boundary.Steps.Count; index++)
+        {
+            CombatBoundaryStep step = boundary.Steps[index];
+            RequiredParticipant(step.CreatureId, $"{at}.Steps[{index}].CreatureId", participantIds);
+            if (step.ConditionId is string conditionId)
+            {
+                ResolveReference(conditionId, $"{at}.Steps[{index}].ConditionId", DefinitionTypes.Condition);
+            }
+        }
+    }
+
+    private void ValidateFrame(CombatInterruptFrameState? frame, IReadOnlySet<string> participantIds, string at)
+    {
+        if (frame is null)
+        {
+            return;
+        }
+
+        if (frame.Interrupt is null)
+        {
+            Error($"{at}.Interrupt", "An interrupt must say who reacts to what.");
+        }
+
+        ValidateInterrupt(frame.Interrupt, participantIds, $"{at}.Interrupt", frame.Action?.Use.SpellId);
+        ValidateDiceRolls(frame.Rolls, $"{at}.Rolls");
+        ValidateAction(frame.Action, participantIds, $"{at}.Action");
+        ValidateMovement(frame.Movement, participantIds, $"{at}.Movement");
+    }
+
+    private void ValidateAction(CombatActionState? action, IReadOnlySet<string> participantIds, string at)
+    {
+        if (action is null)
+        {
+            return;
+        }
+
+        RequiredParticipant(action.ActorId, $"{at}.ActorId", participantIds);
+        RequiredParticipant(action.TargetId, $"{at}.TargetId", participantIds);
+        ValidateUse(action.Use, $"{at}.Use");
+        if (action.TargetIds is null)
+        {
+            Error($"{at}.TargetIds", "A saved action must list its targets.");
+            return;
+        }
+
+        for (int index = 0; index < action.TargetIds.Count; index++)
+        {
+            RequiredParticipant(action.TargetIds[index], $"{at}.TargetIds[{index}]", participantIds);
+        }
+
+        if (action.SpellId is string spellId)
+        {
+            ResolveReference(spellId, $"{at}.SpellId", DefinitionTypes.Spell);
+        }
+    }
+
+    private void ValidateMovement(CombatMovementState? movement, IReadOnlySet<string> participantIds, string at)
+    {
+        if (movement is null)
+        {
+            return;
+        }
+
+        RequiredParticipant(movement.ActorId, $"{at}.ActorId", participantIds);
+        RequiredParticipant(movement.TargetId, $"{at}.TargetId", participantIds);
+        if (movement.Steps < 0 || movement.EnemiesAsked < 0)
+        {
+            Error(at, "Movement steps cannot be negative.");
+        }
+    }
+
+    private void ValidateUse(CombatUseState? use, string at)
+    {
+        if (use is null)
+        {
+            Error(at, "A saved action must say which use it is.");
+            return;
+        }
+
+        if (!IsSyntheticContextSpellAction(use.ActionId, use.SpellId))
+        {
+            ResolveReference(use.ActionId, $"{at}.ActionId", DefinitionTypes.Action);
+        }
+
+        if (string.IsNullOrWhiteSpace(use.Name))
+        {
+            Error($"{at}.Name", "A saved action use must have a name.");
+        }
+
+        if (use.SpellId is string spellId)
+        {
+            ResolveReference(spellId, $"{at}.SpellId", DefinitionTypes.Spell);
+        }
+
+        if (use.ItemId is string itemId)
+        {
+            ResolveReference(itemId, $"{at}.ItemId", DefinitionTypes.Item);
+        }
+    }
+
+    private void ValidateInterrupt(CombatInterruptState? interrupt, IReadOnlySet<string> participantIds, string at, string? spellId)
     {
         if (interrupt is null)
         {
@@ -1462,7 +1483,7 @@ internal sealed class FightSave(StateReadContext context)
             ResolveReference(reactionId, $"{at}.ReactionId", DefinitionTypes.Reaction);
         }
 
-        if (interrupt.ActionId is string actionId)
+        if (interrupt.ActionId is string actionId && !IsSyntheticContextSpellAction(actionId, spellId))
         {
             ResolveReference(actionId, $"{at}.ActionId", DefinitionTypes.Action);
         }
@@ -1472,7 +1493,7 @@ internal sealed class FightSave(StateReadContext context)
             ResolveReference(trackId, $"{at}.TrackId", DefinitionTypes.Track);
         }
 
-        if (interrupt.OperationOwner is string operationOwner)
+        if (interrupt.OperationOwner is string operationOwner && !IsSyntheticContextSpellAction(operationOwner, spellId))
         {
             ResolveAnyDefinition(operationOwner, $"{at}.OperationOwner");
         }
@@ -1502,37 +1523,24 @@ internal sealed class FightSave(StateReadContext context)
             return;
         }
 
-        ResolveAnyDefinition(operation.OwnerId, $"{at}.OwnerId");
+        if (!IsSyntheticContextSpellAction(operation.OwnerId, operation.Use?.SpellId))
+        {
+            ResolveAnyDefinition(operation.OwnerId, $"{at}.OwnerId");
+        }
+
         RequiredParticipant(operation.ActorId, $"{at}.ActorId", participantIds);
         KnownParticipant(operation.TargetId, $"{at}.TargetId", participantIds);
         KnownParticipant(operation.SourceId, $"{at}.SourceId", participantIds);
-        if (operation.ActionId is string actionId && !IsSyntheticContextSpellAction(actionId, operation.SpellId))
+        KnownParticipant(operation.UserId, $"{at}.UserId", participantIds);
+        if (operation.Use is CombatUseState use)
         {
-            ResolveReference(actionId, $"{at}.ActionId", DefinitionTypes.Action);
+            ValidateUse(use, $"{at}.Use");
         }
 
-        if (operation.UseId is string useId && string.IsNullOrWhiteSpace(useId))
+        if (operation.Index < 0)
         {
-            Error($"{at}.UseId", "UseId must be nonempty when present.");
+            Error(at, "An operation index cannot be negative.");
         }
-
-        if (operation.TargetIds is not null)
-        {
-            for (int index = 0; index < operation.TargetIds.Count; index++)
-            {
-                KnownParticipant(operation.TargetIds[index], $"{at}.TargetIds[{index}]", participantIds);
-            }
-        }
-
-        if (operation.Index < 0 || operation.TargetIndex < 0)
-        {
-            Error(at, "Operation indices cannot be negative.");
-        }
-    }
-
-    private void ValidateKnownAction(string id, string at)
-    {
-        ResolveReference(id, at, DefinitionTypes.Action);
     }
 
     private bool IsSyntheticContextSpellAction(string? actionId, string? spellId)
