@@ -515,12 +515,16 @@ Characters:
   party(id?: string): PartyHandle: A party and its members in order; the player's party without an ID.
     example: const leader = party().members[0];
   character_id(definition: Ids["npc"], key: string): string: The ID a character this module creates from the definition with this key has, whether or not it exists yet.
-    example: const porter = character_id("rules:porter", "reed_house");
+    example: op({ op: "create_character", definition: "rules:porter", key: "reed_house", data: { person: { household: "reed" } } }); set("porter", character_id("rules:porter", "reed_house"));
   set_character_data<K extends keyof CharacterData>(id: string, name: K, value?: CharacterData[K]): void: Attaches this module's data (scripts.character_data) to a character, or replaces it, when the handler returns. Without a value it attaches the declared default. The data is saved, and goes when the character is removed.
     example: set_character_data(porter, "person", { household: "reed" });
   remove_character_data(id: string, name: keyof CharacterData): void: Takes this module's data off a character when the handler returns.
     example: remove_character_data(porter, "person");
-  every handle: id: string, name: string, definition: string | null, tags: string[], traits: Record<string, string>, party: string | null, position: CharacterPosition | null, has(capability): boolean, data(name)
+  every handle: id: string, name: string, definition: string | null, tags: string[], traits: Record<string, string>, party: string | null, position: CharacterPosition | null
+  .has(capability: CharacterCapability): boolean: Whether the character has this part.
+    example: if (person.has("progression")) say(`${person.name} is level ${person.progression.level}`);
+  .data<K extends keyof CharacterData>(name: K): CharacterData[K] | null: This module's data on the character, or null when none was attached.
+    example: const household = character(state.porter).data("person")?.household;
   .vitals (CharacterVitals): Health, other tracks and pools, and conditions. In a fight these are the fight's current values. { tracks: Record<string, CharacterGauge>, pools: Record<string, CharacterGauge>, conditions: string[], down: boolean }
   .stats (CharacterStats): Race, age, attributes, derived values and ranked skills. { race_id: string | null, age: number, attributes: Record<string, number>, derived: Record<string, string>, skills: Record<string, CharacterSkill> }
   .progression (CharacterProgression): Classes, level and experience. { class_id: string | null, class_text: string, classes: CharacterClassLevel[], level: number, experience: number }

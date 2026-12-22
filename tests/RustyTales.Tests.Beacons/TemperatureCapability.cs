@@ -45,7 +45,10 @@ public sealed class TemperatureCapability : CharacterCapability<TemperatureState
     public override ScriptRecord ScriptView { get; } = new(
         "TemperatureInfo",
         "The character's current temperature.",
-        [new("current", ExprType.Number, "The current temperature.")]);
+        [new("current", ExprType.Number, "The current temperature."), new("range", ExprType.Number, "Degrees between the lowest and the highest.")]);
+
+    /// <summary>The fields scripts have had made, in order.</summary>
+    public List<string> FieldsRead { get; } = [];
 
     public override void CheckDefinition(IDefinition definition, JsonElement block, Action<string, string> report)
     {
@@ -90,5 +93,9 @@ public sealed class TemperatureCapability : CharacterCapability<TemperatureState
 
     public override TemperatureState Copy(TemperatureState state) => new(state.Minimum, state.Maximum, state.Current);
 
-    public override ScriptArg View(TemperatureState state) => ScriptArg.Record(("current", ScriptArg.Of(state.Current)));
+    public override ScriptArg ViewField(TemperatureState state, string field)
+    {
+        FieldsRead.Add(field);
+        return ScriptArg.Of(field == "current" ? state.Current : state.Maximum - state.Minimum);
+    }
 }

@@ -38,7 +38,8 @@ public sealed class CharacterCapabilityTests
         Assert.Empty(errors);
         Character template = CampaignRunner.StartingParty(rules, campaign)!.Single();
         Assert.Null(template.Capabilities.Find(temperature));
-        Assert.Null(template.Capabilities.View("temperature"));
+        Assert.False(template.Capabilities.Has("temperature"));
+        Assert.Null(template.Capabilities.ViewField("temperature", "current"));
         ((ICharacterCapability)temperature).CreateInto(definition, block.RootElement, rules,
             new DiceRoller(DeterministicRandom.Shared, 3, "temperature"), template.Capabilities);
 
@@ -47,16 +48,18 @@ public sealed class CharacterCapabilityTests
         first.Capabilities.Find(temperature)!.Current = 13;
         Assert.Equal(10, template.Capabilities.Find(temperature)!.Current);
         Assert.Equal(10, second.Capabilities.Find(temperature)!.Current);
-        ScriptArg view = first.Capabilities.View("temperature")!.Value;
-        Assert.Equal(13m, view.RecordFields!.Single().Value.One!.Value.Number);
+        Assert.Equal(13m, first.Capabilities.ViewField("temperature", "current")!.Value.One!.Value.Number);
 
         // Scripts read it as a part of the character, like a built-in one, and only of those who have it.
         CharacterView part = Assert.Single(domains.CharacterViews, entry => entry.Id == "temperature");
         CampaignRunner warm = new(rules, CampaignRunner.NewState(rules, campaign, [first], 3));
         CampaignContext context = new(warm, null, []);
         string id = warm.State.Party.Single().Id;
+        temperature.FieldsRead.Clear();
         Assert.True(part.Has(context, id));
-        Assert.Equal(13m, part.Fields.Single().Read(context, id).One!.Value.Number);
+        Assert.Empty(temperature.FieldsRead);
+        Assert.Equal(13m, part.Fields.Single(field => field.Shape.Name == "current").Read(context, id).One!.Value.Number);
+        Assert.Equal(["current"], temperature.FieldsRead);
         CampaignRunner without = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, 3));
         Assert.False(part.Has(new CampaignContext(without, null, []), without.State.Party.Single().Id));
 
@@ -79,6 +82,35 @@ public sealed class CharacterCapabilityTests
         using JsonDocument invalid = JsonDocument.Parse("""{ "minimum": 20, "maximum": 10 }""");
         temperature.CheckDefinition(definition, invalid.RootElement, (path, message) => errors.Add((path, message)));
         Assert.Contains(errors, problem => problem.Path == "$.minimum" && problem.Message.Contains("maximum", StringComparison.Ordinal));
+    }
+
+    /// <summary>Asking who has a part makes none of its fields, and reading one field makes only that one.</summary>
+    [Fact]
+    public void AScriptMakesOnlyTheCapabilityFieldsItReads()
+    {
+        using TempModules modules = new();
+        string campaignPath = DomainContractTests.WriteBeacons(modules, "[]");
+        JsonObject manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(campaignPath, "module.json")))!.AsObject();
+        manifest["scripts"] = new JsonObject { ["files"] = new JsonArray("scripts/warmth.ts") };
+        File.WriteAllText(Path.Combine(campaignPath, "module.json"), manifest.ToJsonString());
+        Directory.CreateDirectory(Path.Combine(campaignPath, "scripts", "out"));
+        File.WriteAllText(Path.Combine(campaignPath, "scripts", "out", "warmth.js"), """
+            command("who", () => { say(`${characters({ with: ["temperature"] }).filter((one) => one.has("temperature")).length} warm`); });
+            command("spread", () => { say(`${characters({ with: ["temperature"] })[0].temperature.range} degrees`); });
+            """);
+        DomainRegistry domains = TalesDomains.Build([new TemperatureDomain()]);
+        ModuleSet set = ModuleLoader.Load(campaignPath, [], domains: domains);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics));
+        Definition campaign = set.Rules!.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(set.Rules, CampaignRunner.NewState(set.Rules, campaign, CampaignRunner.StartingParty(set.Rules, campaign)!, 3));
+        runner.State.Party[0].Capabilities.Set(TemperatureDomain.Temperature, new TemperatureState(10, 20, 13));
+
+        List<string> read = TemperatureDomain.Temperature.FieldsRead;
+        read.Clear();
+        Assert.Contains(runner.Execute("who", DeterministicRandom.Shared), fact => fact.Describe().Contains("1 warm", StringComparison.Ordinal));
+        Assert.Empty(read);
+        Assert.Contains(runner.Execute("spread", DeterministicRandom.Shared), fact => fact.Describe().Contains("10 degrees", StringComparison.Ordinal));
+        Assert.Equal(["range"], read);
     }
 
     [Fact]

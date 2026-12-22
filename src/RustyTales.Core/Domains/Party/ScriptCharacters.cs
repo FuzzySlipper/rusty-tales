@@ -207,8 +207,11 @@ internal sealed class ScriptCharacters : ICharacterDirectory
             : source.Id;
     }
 
-    public ScriptArg? Capability(DomainContext context, string id, string capability) =>
-        Of(CampaignContext.Of(context), id).Capabilities.View(capability);
+    public bool HasCapability(DomainContext context, string id, string capability) =>
+        Of(CampaignContext.Of(context), id).Capabilities.Has(capability);
+
+    public ScriptArg CapabilityField(DomainContext context, string id, string capability, string field) =>
+        Of(CampaignContext.Of(context), id).Capabilities.ViewField(capability, field) ?? ScriptArg.Null;
 
     private static CharacterCollection All(DomainContext context) => CampaignContext.Of(context).Campaign.Characters.AllCharacters;
 

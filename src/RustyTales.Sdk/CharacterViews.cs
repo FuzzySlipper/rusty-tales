@@ -46,6 +46,9 @@ public interface ICharacterDirectory
     /// <summary>The ID a character created from <paramref name="definition"/> by <paramref name="module"/> with <paramref name="key"/> has or would have.</summary>
     string KeyedId(DomainContext context, string module, string definition, string key);
 
-    /// <summary>The character's state for a registered <see cref="ICharacterCapability"/>, as its domain shows it, or null when it isn't attached.</summary>
-    ScriptArg? Capability(DomainContext context, string id, string capability);
+    /// <summary>Whether a registered <see cref="ICharacterCapability"/> is attached to the character.</summary>
+    bool HasCapability(DomainContext context, string id, string capability);
+
+    /// <summary>One field of the character's state for a registered <see cref="ICharacterCapability"/>, as its domain shows it.</summary>
+    ScriptArg CapabilityField(DomainContext context, string id, string capability, string field);
 }

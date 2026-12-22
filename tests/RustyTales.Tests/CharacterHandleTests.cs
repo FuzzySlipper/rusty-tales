@@ -414,6 +414,21 @@ public sealed class CharacterHandleTests
         }
 
         Assert.Contains("character_data (optional)", text.ToString(), StringComparison.Ordinal);
+
+        // The same examples, and those of a handle's own methods and of creating someone, in the JSON and in tales.d.ts.
+        using StringWriter json = new();
+        Assert.Equal(0, TalesCli.Run(["schema", "scripts", "--json"], json, scratch.Root));
+        using JsonDocument schema = JsonDocument.Parse(json.ToString());
+        JsonElement described = schema.RootElement.GetProperty("characters");
+        List<string> examples = [.. described.GetProperty("calls").EnumerateArray().Concat(described.GetProperty("methods").EnumerateArray()).Select(entry => entry.GetProperty("example").GetString()!)];
+        Assert.Equal(CharacterHandlesNames.Length + 2, examples.Count);
+        string declarations = File.ReadAllText(Path.Combine(Rules.RepositoryRoot, "tests/RustyTales.Tests/Golden/tales-script-surface.d.ts"));
+        foreach (string use in new[] { ".has(\"", ".data(\"", "op({ op: \"create_character\"" })
+        {
+            string example = Assert.Single(examples, entry => entry.Contains(use, StringComparison.Ordinal));
+            Assert.Contains($"    example: {example}", text.ToString(), StringComparison.Ordinal);
+            Assert.Contains($"Example: `{example}`", declarations, StringComparison.Ordinal);
+        }
     }
 
     private static readonly string[] CharacterHandlesNames =

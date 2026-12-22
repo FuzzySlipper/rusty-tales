@@ -1192,6 +1192,7 @@ internal static class SchemaCommand
                 characters = domains.Characters is not ICharacterDirectory characters ? null : new
                 {
                     calls = ScriptDeclarations.CharacterCalls.Select(call => new { signature = CallSignature(call.Signature, characters), description = call.Description, example = call.Example }),
+                    methods = ScriptDeclarations.CharacterMethods.Select(method => new { signature = method.Signature, description = method.Description, example = method.Example }),
                     fields = characters.Fields.Select(field => ScriptFieldJson(field.Shape)),
                     capabilities = domains.CharacterViews.Select(view => new { name = view.Id, type = view.TypeName, description = view.Description, fields = view.Fields.Select(field => ScriptFieldJson(field.Shape)) }),
                 },
@@ -1317,7 +1318,13 @@ internal static class SchemaCommand
                 output.Line($"    example: {example}");
             }
 
-            output.Line($"  every handle: id: string, {string.Join(", ", directory.Fields.Select(field => ScriptFieldText(field.Shape)))}, has(capability): boolean, data(name)");
+            output.Line($"  every handle: id: string, {string.Join(", ", directory.Fields.Select(field => ScriptFieldText(field.Shape)))}");
+            foreach ((string signature, string description, string example) in ScriptDeclarations.CharacterMethods)
+            {
+                output.Line($"  .{signature}: {description}");
+                output.Line($"    example: {example}");
+            }
+
             foreach (CharacterView view in domains.CharacterViews)
             {
                 output.Line($"  .{view.Id} ({view.TypeName}): {view.Description} {{ {string.Join(", ", view.Fields.Select(field => ScriptFieldText(field.Shape)))} }}");

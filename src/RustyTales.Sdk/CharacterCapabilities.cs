@@ -29,7 +29,7 @@ public interface ICharacterCapability
 
     void CopyInto(object state, CharacterCapabilityValues values);
 
-    ScriptArg View(object state);
+    ScriptArg ViewField(object state, string field);
 }
 
 /// <summary>A character capability whose saved state has one domain-owned type.</summary>
@@ -61,7 +61,8 @@ public abstract class CharacterCapability<T> : ICharacterCapability where T : cl
     /// <summary>Copies mutable state when a character definition becomes an instance.</summary>
     public abstract T Copy(T state);
 
-    public abstract ScriptArg View(T state);
+    /// <summary>One field of <see cref="ScriptView"/>, by name. A script reads each when it asks for it, so make only that one.</summary>
+    public abstract ScriptArg ViewField(T state, string field);
 
     void ICharacterCapability.CreateInto(IDefinition definition, JsonElement block, IDefinitionLookup definitions, DiceRoller dice, CharacterCapabilityValues values) =>
         values.Set(this, Create(definition, block, definitions, dice));
@@ -73,7 +74,7 @@ public abstract class CharacterCapability<T> : ICharacterCapability where T : cl
 
     void ICharacterCapability.CopyInto(object state, CharacterCapabilityValues values) => values.Set(this, Copy((T)state));
 
-    ScriptArg ICharacterCapability.View(object state) => View((T)state);
+    ScriptArg ICharacterCapability.ViewField(object state, string field) => ViewField((T)state, field);
 }
 
 /// <summary>One character's optional, typed capability slots.</summary>
@@ -103,6 +104,10 @@ public sealed class CharacterCapabilityValues
         }
     }
 
-    /// <summary>Returns the registered domain's script view without creating an absent slot.</summary>
-    public ScriptArg? View(string id) => _values.TryGetValue(id, out var value) ? value.Capability.View(value.State) : null;
+    /// <summary>Whether the capability is attached. Nothing of its state is read.</summary>
+    public bool Has(string id) => _values.ContainsKey(id);
+
+    /// <summary>One field of an attached capability's script view, or null when it isn't attached.</summary>
+    public ScriptArg? ViewField(string id, string field) =>
+        _values.TryGetValue(id, out var value) ? value.Capability.ViewField(value.State, field) : null;
 }

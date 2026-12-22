@@ -205,19 +205,12 @@ public sealed class DomainRegistry
     /// <summary>What scripts read of a character besides the directory's own fields: registered views, then one for each capability.</summary>
     public IReadOnlyList<CharacterView> CharacterViews { get; }
 
-    private static CharacterView ViewOf(ICharacterCapability capability, ICharacterDirectory characters)
-    {
-        ScriptArg Read(DomainContext context, string id, string field) =>
-            characters.Capability(context, id, capability.Id) is { RecordFields: IReadOnlyList<(string Name, ScriptArg Value)> fields }
-                ? fields.First(entry => entry.Name == field).Value
-                : ScriptArg.Null;
-        return new CharacterView(
-            capability.Id,
-            capability.ScriptView.Name,
-            capability.ScriptView.Description,
-            capability.ScriptView.Fields.Select(field => new CharacterField(field, (context, id) => Read(context, id, field.Name))).ToList(),
-            (context, id) => characters.Capability(context, id, capability.Id) is not null);
-    }
+    private static CharacterView ViewOf(ICharacterCapability capability, ICharacterDirectory characters) => new(
+        capability.Id,
+        capability.ScriptView.Name,
+        capability.ScriptView.Description,
+        capability.ScriptView.Fields.Select(field => new CharacterField(field, (context, id) => characters.CapabilityField(context, id, capability.Id, field.Name))).ToList(),
+        (context, id) => characters.HasCapability(context, id, capability.Id));
 
     public IReadOnlyList<ICommand> Commands { get; }
 

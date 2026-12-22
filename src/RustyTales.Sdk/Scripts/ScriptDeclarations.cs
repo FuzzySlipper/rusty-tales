@@ -558,9 +558,16 @@ public static class ScriptDeclarations
         ("character_exists(id: string): boolean", "Whether a character with this ID exists now.", "if (character_exists(state.porter)) say(character(state.porter).name);"),
         ("characters(filter?: CharacterFilter): readonly CharacterHandle[]", "Every character that fits the filter, in ID order, in and out of the party. data lists the ones this module has attached that data to, without reading any of it.", "for (const person of characters({ data: \"person\" })) say(person.name);"),
         ("party(id?: string): PartyHandle", "A party and its members in order; the player's party without an ID.", "const leader = party().members[0];"),
-        ("character_id(definition: DEFINITION, key: string): string", "The ID a character this module creates from the definition with this key has, whether or not it exists yet.", "const porter = character_id(\"rules:porter\", \"reed_house\");"),
+        ("character_id(definition: DEFINITION, key: string): string", "The ID a character this module creates from the definition with this key has, whether or not it exists yet.", "op({ op: \"create_character\", definition: \"rules:porter\", key: \"reed_house\", data: { person: { household: \"reed\" } } }); set(\"porter\", character_id(\"rules:porter\", \"reed_house\"));"),
         ("set_character_data<K extends keyof CharacterData>(id: string, name: K, value?: CharacterData[K]): void", "Attaches this module's data (scripts.character_data) to a character, or replaces it, when the handler returns. Without a value it attaches the declared default. The data is saved, and goes when the character is removed.", "set_character_data(porter, \"person\", { household: \"reed\" });"),
         ("remove_character_data(id: string, name: keyof CharacterData): void", "Takes this module's data off a character when the handler returns.", "remove_character_data(porter, \"person\");"),
+    ];
+
+    /// <summary>What the same places say of the methods every character handle has.</summary>
+    public static IReadOnlyList<(string Signature, string Description, string Example)> CharacterMethods { get; } =
+    [
+        ("has(capability: CharacterCapability): boolean", "Whether the character has this part.", "if (person.has(\"progression\")) say(`${person.name} is level ${person.progression.level}`);"),
+        ("data<K extends keyof CharacterData>(name: K): CharacterData[K] | null", "This module's data on the character, or null when none was attached.", "const household = character(state.porter).data(\"person\")?.household;"),
     ];
 
     private static void AppendCharacterTypes(StringBuilder text, DomainRegistry registry, ModuleManifest module, HashSet<string> types)
@@ -610,10 +617,12 @@ public static class ScriptDeclarations
             text.Append("    readonly ").Append(view.Id).Append(": ").Append(view.TypeName).AppendLine(";");
         }
 
-        text.AppendLine("    /** Whether the character has this part. */");
-        text.AppendLine("    has(capability: CharacterCapability): boolean;");
-        text.AppendLine("    /** This module's data on the character, or null when none was attached. */");
-        text.AppendLine("    data<K extends keyof CharacterData>(name: K): CharacterData[K] | null;");
+        foreach ((string signature, string description, string example) in CharacterMethods)
+        {
+            AppendDocComment(text, $"{description} Example: `{example}`", "    ");
+            text.Append("    ").Append(signature).AppendLine(";");
+        }
+
         text.AppendLine("}");
         text.AppendLine("interface PartyHandle { readonly id: string; readonly members: readonly CharacterHandle[]; }");
         text.AppendLine("/** Which characters characters() lists: those in this area, with all of these parts, with this data of the module's own. */");

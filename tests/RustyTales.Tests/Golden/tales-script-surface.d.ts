@@ -1158,9 +1158,9 @@ interface CharacterHandle {
     readonly spells: CharacterSpells;
     /** The timed action it is running in a tactical area. */
     readonly combat: CharacterCombat;
-    /** Whether the character has this part. */
+    /** Whether the character has this part. Example: `if (person.has("progression")) say(`${person.name} is level ${person.progression.level}`);` */
     has(capability: CharacterCapability): boolean;
-    /** This module's data on the character, or null when none was attached. */
+    /** This module's data on the character, or null when none was attached. Example: `const household = character(state.porter).data("person")?.household;` */
     data<K extends keyof CharacterData>(name: K): CharacterData[K] | null;
 }
 interface PartyHandle { readonly id: string; readonly members: readonly CharacterHandle[]; }
@@ -1962,7 +1962,7 @@ declare function character_exists(id: string): boolean;
 declare function characters(filter?: CharacterFilter): readonly CharacterHandle[];
 /** A party and its members in order; the player's party without an ID. Example: `const leader = party().members[0];` */
 declare function party(id?: string): PartyHandle;
-/** The ID a character this module creates from the definition with this key has, whether or not it exists yet. Example: `const porter = character_id("rules:porter", "reed_house");` */
+/** The ID a character this module creates from the definition with this key has, whether or not it exists yet. Example: `op({ op: "create_character", definition: "rules:porter", key: "reed_house", data: { person: { household: "reed" } } }); set("porter", character_id("rules:porter", "reed_house"));` */
 declare function character_id(definition: never, key: string): string;
 /** Attaches this module's data (scripts.character_data) to a character, or replaces it, when the handler returns. Without a value it attaches the declared default. The data is saved, and goes when the character is removed. Example: `set_character_data(porter, "person", { household: "reed" });` */
 declare function set_character_data<K extends keyof CharacterData>(id: string, name: K, value?: CharacterData[K]): void;
