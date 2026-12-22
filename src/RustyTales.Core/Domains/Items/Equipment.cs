@@ -152,7 +152,7 @@ public sealed class Equipment(CampaignRunner runner)
             destination = new WornPlace(member, character, null, -1, character.Name);
         }
 
-        Move(source, destination, copy, facts);
+        MoveToWorn(source, destination, copy, facts, exactPosition: true);
     }
 
     /// <summary>Moves one existing equipped copy (by opaque EntityPlace handle, item ID, display name, or slot/worn place) to the first free space of the member's pack.</summary>
@@ -1158,7 +1158,12 @@ public sealed class Equipment(CampaignRunner runner)
         }
     }
 
-    private void MoveToWorn(ItemPlace from, WornPlace to, ItemCopy copy, List<PlayFact> facts)
+    /// <summary>
+    /// Wears an item. Worn items fill a slot's positions in order, so one put past an
+    /// empty position settles into the first free one, unless <paramref name="exactPosition"/>
+    /// refuses that.
+    /// </summary>
+    private void MoveToWorn(ItemPlace from, WornPlace to, ItemCopy copy, List<PlayFact> facts, bool exactPosition = false)
     {
         Character wearer = to.Character;
         Definition item = copy.Item;
@@ -1242,7 +1247,7 @@ public sealed class Equipment(CampaignRunner runner)
             return;
         }
 
-        if (slot is not null && to.Position >= 0 && resultingPlacement?.Position != to.Position)
+        if (exactPosition && slot is not null && to.Position >= 0 && resultingPlacement?.Position != to.Position)
         {
             facts.Add(new RefusedFact($"{copy.DisplayName} cannot be placed in {slot.Name}/{to.Position + 1} while an earlier {slot.Name} position is empty."));
             return;

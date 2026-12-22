@@ -1372,7 +1372,9 @@ operations to that member. `move <from> <to>` and `discard <place>` name
 places: `pack/<cell>` in a shared pack, `<member>/pack[/<cell>]` (no cell: the
 first free one), `<member>/<slot>[/<n>]`, or `<member>/worn` for whichever
 slot takes the item; an item moved onto another swaps with it when each can go
-where the other was. These commands are refused while a live
+where the other was, and one moved past a slot's empty position settles into
+the first free one (`equip_item` with an explicit `slot` position refuses
+instead). These commands are refused while a live
 combat or another pending menu, shop, temple or training interaction owns
 commands. `use` also refuses an ended adventure or an item without a `use`
 definition. `reorder <from> <to>` swaps two 1-based party positions (or
