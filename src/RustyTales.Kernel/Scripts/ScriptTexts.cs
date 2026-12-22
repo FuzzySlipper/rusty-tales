@@ -5,7 +5,8 @@ namespace RustyTales.Kernel.Scripts;
 
 /// <summary>
 /// The text a module's scripts hold, from their syntax rather than from a run:
-/// what a tool needs to tell which definitions a script names. Comments aren't part of it.
+/// what a tool needs to tell which definitions a script names. Comments aren't
+/// part of it, nor is a text the script only compares something with.
 /// </summary>
 public sealed class ScriptTexts
 {
@@ -13,7 +14,7 @@ public sealed class ScriptTexts
 
     private readonly List<IReadOnlyList<string>> _computed = [];
 
-    private readonly HashSet<string> _openFields = new(StringComparer.Ordinal);
+    private readonly List<ScriptChangingField> _changingFields = [];
 
     internal ScriptTexts(IEnumerable<Node> scripts)
     {
@@ -33,8 +34,8 @@ public sealed class ScriptTexts
     /// </summary>
     public IReadOnlyList<IReadOnlyList<string>> Computed => _computed;
 
-    /// <summary>The object fields given a value the script works out, such as <c>event</c> in <c>{ event: next }</c>.</summary>
-    public IReadOnlySet<string> OpenFields => _openFields;
+    /// <summary>The object fields given a text the script works out, such as <c>event</c> in <c>{ op: "run_event", event: next }</c>.</summary>
+    public IReadOnlyList<ScriptChangingField> ChangingFields => _changingFields;
 
     private void Visit(Node node)
     {
@@ -59,19 +60,61 @@ public sealed class ScriptTexts
 
         if (node is ObjectExpression literal)
         {
-            foreach (Property field in literal.Properties.OfType<Property>())
+            List<(string Name, Node Value)> fields = literal.Properties.OfType<Property>()
+                .Where(field => !field.Computed && NameOf(field.Key) is not null)
+                .Select(field => (NameOf(field.Key)!, (Node)field.Value))
+                .ToList();
+            string? op = ConstantOf(fields, "op");
+            string? kind = ConstantOf(fields, "kind");
+            foreach ((string name, Node value) in fields)
             {
-                if (!field.Computed && field.Value is not Literal && TextOf(field.Value) is null && NameOf(field.Key) is string name)
-                {
-                    _openFields.Add(name);
-                }
+                AddChanging(op, kind, name, value);
             }
+        }
+        else if (node is AssignmentExpression { Left: MemberExpression { Computed: false, Property: Identifier member } } assignment)
+        {
+            AddChanging(null, null, member.Name, assignment.Right);
         }
 
         foreach (Node child in node.ChildNodes)
         {
-            Visit(child);
+            if (!(child is Literal && IsCompared(child, node)))
+            {
+                Visit(child);
+            }
         }
+    }
+
+    private void AddChanging(string? op, string? kind, string name, Node value) =>
+        _changingFields.AddRange(TextsOf(value).Where(parts => parts.Count > 1).Select(parts => new ScriptChangingField(op, kind, name, parts)));
+
+    private static string? ConstantOf(List<(string Name, Node Value)> fields, string name) =>
+        fields.Where(field => field.Name == name).Select(field => field.Value).OfType<Literal>().FirstOrDefault()?.Value as string;
+
+    private static bool IsCompared(Node text, Node parent) => parent switch
+    {
+        BinaryExpression comparison => comparison.Operator is Operator.Equality or Operator.Inequality or Operator.StrictEquality or Operator.StrictInequality,
+        SwitchCase option => option.Test == text,
+        _ => false,
+    };
+
+    /// <summary>The texts a value may be, each as its constant parts; none for a value that is never a text.</summary>
+    private static IEnumerable<List<string>> TextsOf(Node value)
+    {
+        if (TextOf(value) is List<string> parts)
+        {
+            return [parts];
+        }
+
+        return value switch
+        {
+            ConditionalExpression choice => TextsOf(choice.Consequent).Concat(TextsOf(choice.Alternate)),
+            LogicalExpression { Operator: Operator.LogicalAnd } both => TextsOf(both.Right),
+            LogicalExpression either => TextsOf(either.Left).Concat(TextsOf(either.Right)),
+            Literal or Identifier { Name: "undefined" } or ObjectExpression or ArrayExpression or IFunction or UnaryExpression or UpdateExpression => [],
+            BinaryExpression { Operator: not Operator.Addition } => [],
+            _ => [["", ""]],
+        };
     }
 
     private static string? NameOf(Node key) => key switch
@@ -114,3 +157,9 @@ public sealed class ScriptTexts
         _ => [node],
     };
 }
+
+/// <summary>A field of an object a script writes whose text changes as it runs.</summary>
+/// <param name="Op">The object's <c>op</c>, when it is written out: the operation it asks for.</param>
+/// <param name="Kind">The object's <c>kind</c>, when it is written out.</param>
+/// <param name="Parts">The constant parts of the text, as in <see cref="ScriptTexts.Computed"/>; two empty ones for a text nothing is known of.</param>
+public sealed record ScriptChangingField(string? Op, string? Kind, string Name, IReadOnlyList<string> Parts);

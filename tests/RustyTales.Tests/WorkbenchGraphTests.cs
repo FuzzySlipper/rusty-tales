@@ -279,6 +279,80 @@ public sealed class WorkbenchGraphTests
         Assert.All(unsure, issue => Assert.Contains("may never be reached", issue.Message, StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Doubt is for what a script could pick: a name it works out, wherever
+    /// that goes, but not an event written in place or text that names nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("""command("go", words => { op({ op: "run_event", event: `${words[1]}` }); });""", true)]
+    [InlineData("""command("go", words => { op({ op: "run_event", event: `ref-camp:${words[1]}` }); });""", true)]
+    [InlineData("""command("go", words => { op({ op: "run_event", event: words[1] ?? "whole" }); });""", true)]
+    [InlineData("""command("go", words => { op({ op: "event", event: { kind: "text", text: "Hello.", next: words[1] } }); });""", true)]
+    [InlineData("""command("go", words => { const said = { kind: "menu", text: "Where?", options: words.map(word => ({ text: word, next: word })) }; op({ op: "event", event: said }); });""", true)]
+    [InlineData("""command("go", words => { const call = { op: "run_event", event: "" }; call.event = words[1]; op(call); });""", true)]
+    [InlineData("""command("go", () => { op({ op: "event", event: { kind: "text", text: "Hello." } }); });""", false)]
+    [InlineData("""command("go", words => { const said = { kind: "text", text: words[1] }; op({ op: "event", event: said }); });""", false)]
+    [InlineData("""command("go", words => { say(`${words[1]}:${words[2]}`); });""", false)]
+    [InlineData("""on("campaign.event", ev => { if (ev.event === "ref-camp:orphan") { say("Never."); } });""", false)]
+    [InlineData("""command("go", words => { op({ op: "event", event: { kind: "teleport", area: words[1], entry: "in" } }); });""", false)]
+    public void GraphDoubtsOnlyWhatAScriptCouldPick(string javaScript, bool doubted)
+    {
+        using TempModules modules = new();
+        GraphIssue orphan = Assert.Single(Unreached(Graph(ScriptedCampaign(modules, javaScript))), issue => issue.EventId == "ref-camp:orphan");
+        Assert.Equal(doubted ? "info" : "warning", orphan.Severity);
+    }
+
+    /// <summary>A script that picks the area or the fight could also run what belongs to any of them.</summary>
+    [Theory]
+    [InlineData("""op({ op: "event", event: { kind: "teleport", area: words[1], entry: "in" } });""", "ref-camp:attic", "ref-camp:cobwebs", "ref-camp:cobwebs_next")]
+    [InlineData("""op({ op: "event", event: { kind: "combat", encounter: words[1] } });""", null, "ref-camp:plate")]
+    public void GraphDoubtsWhatAPickedAreaOrFightLeadsTo(string call, string? doubtedArea, params string[] doubted)
+    {
+        using TempModules modules = new();
+        string campaign = ScriptedCampaign(modules, $$"""command("go", words => { {{call}} });""");
+        modules.Write("ref-camp/more.json", """
+            [
+              { "type": "area", "id": "attic", "name": "Attic", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "north" } },
+                "cells": [ { "at": [0, 0], "event": "cobwebs" } ] },
+              { "type": "event", "id": "cobwebs", "kind": "text", "text": "E.", "next": "cobwebs_next" },
+              { "type": "event", "id": "cobwebs_next", "kind": "text", "text": "F." },
+              { "type": "event", "id": "plate", "kind": "text", "text": "G." },
+              { "type": "encounter", "id": "guards", "name": "Guards", "monsters": [ { "monster": "classic:skeleton", "count": "1" } ],
+                "triggers": [ { "at": [1, 1], "event": "plate" } ] }
+            ]
+            """);
+        ModuleGraph graph = Graph(campaign);
+        Assert.Equal(doubted, Unreached(graph).Where(issue => issue.Severity == "info").Select(issue => issue.EventId));
+        Assert.Contains(Unreached(graph), issue => issue is { EventId: "ref-camp:orphan", Severity: "warning" });
+        GraphIssue attic = Assert.Single(graph.Issues, issue => issue.Code == "unreachable_area");
+        Assert.Equal(doubtedArea is null ? "warning" : "info", attic.Severity);
+    }
+
+    /// <summary>Landing on a cell, by a pit or over a border, opens the area from there: its cells and doors count as reached, like its events.</summary>
+    [Theory]
+    [InlineData("""{ "at": [1, 0], "pit": { "to_area": "cellar", "to_at": [0, 0] } }""", "")]
+    [InlineData("""{ "at": [1, 0], "zone": "far" }""", """, "exits": { "east": { "area": "cellar" } }""")]
+    public void GraphWalksAnAreaFromTheCellThePartyLandsOn(string cell, string exits)
+    {
+        using TempModules modules = new();
+        string campaign = modules.Module("pit-camp", "campaign", requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("placeholder-art", "*")}");
+        modules.Write("pit-camp/world.json", $$"""
+            [
+              { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|      ", "+--+--+"],
+                "entries": { "in": { "at": [0, 0], "facing": "north" } }, "cells": [ {{cell}} ]{{exits}} },
+              { "type": "area", "id": "cellar", "name": "Cellar", "map": ["+--+--+--+", "         |", "+--+--+--+"],
+                "entries": { "unused": { "at": [2, 0], "facing": "north" } }, "cells": [ { "at": [1, 0], "event": "bones" } ] },
+              { "type": "event", "id": "bones", "kind": "end", "text": "Bones." },
+              { "type": "campaign", "id": "main", "name": "Pits", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }
+            ]
+            """);
+        ModuleGraph graph = Graph(campaign);
+        Assert.DoesNotContain(graph.Issues, issue => issue.Code is "unreachable_event" or "unreachable_cell_event" or "unreachable_area");
+        GraphArea cellar = graph.Areas.Single(area => area.Id == "pit-camp:cellar");
+        Assert.Equal("open", cellar.Cells.Single(at => at is { X: 1, Y: 0 }).Reachability);
+        Assert.False(Assert.Single(cellar.Entries).Reachable);
+    }
+
     [Fact]
     public void GraphReadsScriptsOfAPackedModuleAndReportsUncompiledOnes()
     {

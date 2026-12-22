@@ -645,6 +645,14 @@ public static partial class ModuleGraphBuilder
             }
         }
 
+        // Where the party starts in an area: the entries it comes in by, and the cells a pit or a border drops it on.
+        List<(int X, int Y)> SeedsOf(AreaAnalysis area) => area.Entries
+            .Where(entry => campaignDef is null || reachableEntries.Contains((area.Id, entry.Name)))
+            .Select(entry => (entry.X, entry.Y))
+            .Concat(reachableBorderSeeds.Where(seed => seed.AreaId == area.Id).Select(seed => (seed.X, seed.Y)))
+            .Distinct()
+            .ToList();
+
         void Travel(GraphSite site)
         {
             (string? entry, (int X, int Y)? at) = site.Arrival!.Value;
@@ -797,12 +805,7 @@ public static partial class ModuleGraphBuilder
                     }
                 }
 
-                List<(int X, int Y)> seeds = area.Entries
-                    .Where(entry => reachableEntries.Contains((areaId, entry.Name)))
-                    .Select(entry => (entry.X, entry.Y))
-                    .Concat(reachableBorderSeeds.Where(seed => seed.AreaId == areaId).Select(seed => (seed.X, seed.Y)))
-                    .Distinct()
-                    .ToList();
+                List<(int X, int Y)> seeds = SeedsOf(area);
                 if (seeds.Count == 0)
                 {
                     continue;
@@ -1041,6 +1044,8 @@ public static partial class ModuleGraphBuilder
             }
         }
 
+        (HashSet<string> maybeEvents, HashSet<string> maybeAreas) = LeadsFromPicks(rules, scripts, areaDefs, eventDefs);
+
         // If there is no campaign definition (e.g. standalone ruleset or partial module), treat all areas/events as unflagged for campaign reachability.
         bool hasCampaign = campaignDef is not null;
 
@@ -1165,10 +1170,7 @@ public static partial class ModuleGraphBuilder
         foreach (AreaAnalysis area in areaAnalyses.Values.OrderBy(a => !a.IsStartArea).ThenBy(a => a.Id, StringComparer.Ordinal))
         {
             bool areaReachable = !hasCampaign || reachableAreas.Contains(area.Id);
-            List<(int X, int Y)> seedPoints = area.Entries
-                .Where(e => !hasCampaign || reachableEntries.Contains((area.Id, e.Name)))
-                .Select(e => (e.X, e.Y))
-                .ToList();
+            List<(int X, int Y)> seedPoints = SeedsOf(area);
             if (seedPoints.Count == 0 && !hasCampaign && area.Entries.Count > 0)
             {
                 seedPoints.Add((area.Entries[0].X, area.Entries[0].Y));
@@ -1371,10 +1373,13 @@ public static partial class ModuleGraphBuilder
 
             if (hasCampaign && !areaReachable)
             {
+                bool maybe = maybeAreas.Contains(area.Id);
                 issues.Add(new GraphIssue(
-                    "warning",
+                    maybe ? "info" : "warning",
                     "unreachable_area",
-                    $"Area '{area.Name}' ({area.Id}) cannot be reached from campaign start '{startAreaId}': nothing the party can reach leads there, and no script names it.",
+                    maybe
+                        ? $"Area '{area.Name}' ({area.Id}) may never be reached: nothing the party can reach leads there, and no script does by a name the graph can read. Scripts here pick some places or events as they run ({scripts.Choosers}), so check those before removing it."
+                        : $"Area '{area.Name}' ({area.Id}) cannot be reached from campaign start '{startAreaId}': nothing the party can reach leads there, and no script names it.",
                     area.Module,
                     area.File,
                     "$",
@@ -1430,11 +1435,12 @@ public static partial class ModuleGraphBuilder
             bool isReachable = !hasCampaign || reachableEvents.Contains(evt.QualifiedId);
             if (hasCampaign && !isReachable && (root is null || evt.Module == root.Id))
             {
+                bool maybe = maybeEvents.Contains(evt.QualifiedId);
                 issues.Add(new GraphIssue(
-                    scripts.ChooseEvents ? "info" : "warning",
+                    maybe ? "info" : "warning",
                     "unreachable_event",
-                    scripts.ChooseEvents
-                        ? $"Event '{evt.QualifiedId}' ({kind}) may never be reached: nothing the party can reach names it, and no script does by a name the graph can read. Scripts here choose some events as they run ({scripts.Choosers}), so check those before removing it."
+                    maybe
+                        ? $"Event '{evt.QualifiedId}' ({kind}) may never be reached: nothing the party can reach names it, and no script does by a name the graph can read. Scripts here pick some places or events as they run ({scripts.Choosers}), so check those before removing it."
                         : $"Event '{evt.QualifiedId}' ({kind}) is never reached: nothing the party can reach names it, and no script does.",
                     evt.Module,
                     evt.File,
@@ -2239,6 +2245,57 @@ public static partial class ModuleGraphBuilder
     /// <summary>The events the encounters <paramref name="definition"/> starts name: their battlefield triggers'.</summary>
     private static IEnumerable<GraphSite> EncounterEvents(RuleSet rules, Definition definition) =>
         GraphSite.Of(rules, definition, DefinitionTypes.Encounter).SelectMany(fight => GraphSite.Of(rules, fight.Target, DefinitionTypes.Event));
+
+    /// <summary>
+    /// The events and areas a script could lead to by a value the graph can't
+    /// read: any event, area or encounter where scripts pick one of that type,
+    /// and what those name in turn.
+    /// </summary>
+    private static (HashSet<string> Events, HashSet<string> Areas) LeadsFromPicks(RuleSet rules, ScriptNames scripts, List<Definition> areas, List<Definition> events)
+    {
+        HashSet<string> maybeEvents = new(StringComparer.Ordinal);
+        HashSet<string> maybeAreas = new(StringComparer.Ordinal);
+        Queue<Definition> open = new();
+
+        void Add(Definition definition)
+        {
+            if ((definition.Type == DefinitionTypes.Area ? maybeAreas : maybeEvents).Add(definition.QualifiedId))
+            {
+                open.Enqueue(definition);
+            }
+        }
+
+        void Follow(Definition from)
+        {
+            foreach (GraphSite site in GraphSite.Of(rules, from, DefinitionTypes.Event)
+                .Concat(EncounterEvents(rules, from))
+                .Concat(GraphSite.Of(rules, from, DefinitionTypes.Area).Where(site => site.Arrival is not null || site.TopField == "exits")))
+            {
+                Add(site.Target);
+            }
+        }
+
+        foreach (Definition picked in (scripts.Pick(DefinitionTypes.Event) ? events : []).Concat(scripts.Pick(DefinitionTypes.Area) ? areas : []))
+        {
+            Add(picked);
+        }
+
+        foreach (Definition encounter in scripts.Pick(DefinitionTypes.Encounter) ? rules.OfType(DefinitionTypes.Encounter) : [])
+        {
+            Follow(encounter);
+        }
+
+        while (open.TryDequeue(out Definition? next))
+        {
+            Follow(next);
+            foreach (GraphSite tiles in next.Type == DefinitionTypes.Area ? GraphSite.Of(rules, next, DefinitionTypes.Tileset) : [])
+            {
+                Follow(tiles.Target);
+            }
+        }
+
+        return (maybeEvents, maybeAreas);
+    }
 
     /// <summary>Whether an area's site only counts once the party can walk to it: a cell or door event, or a pit.</summary>
     private static bool NeedsWalk(GraphSite site) =>
