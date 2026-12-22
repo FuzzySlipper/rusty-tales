@@ -133,4 +133,4 @@ jobs:
             echo "Install: \`curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/scripts/install-tales.sh | sh -s -- $version\`"
             echo "(Windows: \`& ([scriptblock]::Create((irm https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/scripts/install-tales.ps1))) -Version $version\`)"
           } > notes.md
-          gh release create "$GITHUB_REF_NAME" archives/* --repo "$GITHUB_REPOSITORY" --title "Rusty Tales $version" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" archives/*.tar.gz archives/*.sha256 --repo "$GITHUB_REPOSITORY" --title "Rusty Tales $version" --notes-file notes.md
