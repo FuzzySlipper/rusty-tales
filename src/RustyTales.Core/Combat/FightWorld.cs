@@ -30,6 +30,13 @@ internal interface IFightWorld
     /// <param name="fight">The fight's dice, for a world with none of its own.</param>
     Character Make(Definition definition, string name, Evaluator fight);
 
+    /// <summary>Has <paramref name="arrival"/>, just made, stay with <paramref name="by"/> for <paramref name="lastsMs"/> of game time, after the fight too.</summary>
+    /// <param name="items">What becomes of its things when it goes (<c>drop</c> or <c>vanish</c>), or null for what its definition says.</param>
+    void Bind(Character arrival, Character by, long lastsMs, string? items);
+
+    /// <summary>ID of the character <paramref name="fighter"/> is bound to, and flees with, or null.</summary>
+    string? BoundTo(Character fighter);
+
     /// <summary>Whether <paramref name="fighter"/> is in the player's party.</summary>
     bool InParty(Character fighter);
 
@@ -41,6 +48,7 @@ internal interface IFightWorld
 internal sealed class LoneFightWorld : IFightWorld
 {
     private readonly CharacterIds _ids = new();
+    private readonly SortedDictionary<string, (long EndsMs, string By)> _stays = new(StringComparer.Ordinal);
     private decimal _nowMs;
 
     public long NowMs => (long)decimal.Floor(_nowMs);
@@ -53,6 +61,12 @@ internal sealed class LoneFightWorld : IFightWorld
     {
         _nowMs += fight.OwedMs ?? 0;
         fight.EndDueConditions(NowMs);
+        foreach (string id in _stays.Where(stay => stay.Value.EndsMs <= NowMs).OrderBy(stay => stay.Value.EndsMs).Select(stay => stay.Key).ToList())
+        {
+            _stays.Remove(id);
+            fight.Depart(fight.CombatantById(id)!);
+        }
+
         return true;
     }
 
@@ -64,6 +78,10 @@ internal sealed class LoneFightWorld : IFightWorld
         arrival.Id = _ids.Numbered(definition);
         return arrival;
     }
+
+    public void Bind(Character arrival, Character by, long lastsMs, string? items) => _stays[arrival.Id] = (checked(NowMs + lastsMs), by.Id);
+
+    public string? BoundTo(Character fighter) => _stays.TryGetValue(fighter.Id, out (long EndsMs, string By) stay) ? stay.By : null;
 
     public bool InParty(Character fighter) => false;
 

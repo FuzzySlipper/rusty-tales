@@ -220,8 +220,15 @@ internal sealed class Parties(CampaignRunner runner)
         return new CharacterPosition(State.Area, State.X, State.Y, State.Facing, ContinuousAreaConfig.IsContinuous(State.Area) ? new SpatialVec3(at.X, at.Y, at.Z) : null);
     }
 
-    private void PutOut(CharacterParty party, Character character, List<PlayFact> facts)
+    /// <summary>Takes <paramref name="character"/> out of <paramref name="party"/>, which ends when they were its last. Whoever calls this says where they are next.</summary>
+    internal void PutOut(CharacterParty party, Character character, List<PlayFact> facts)
     {
+        if (IsPlayers(party))
+        {
+            // Whoever travelled with the player stays in the campaign, whatever becomes of them.
+            character.Keep ??= true;
+        }
+
         if (IsPlayers(party) && ReferenceEquals(State.ViewedCharacter, character))
         {
             State.ViewedCharacter = null;

@@ -79,6 +79,63 @@ public static class RpgHooks
         FellFields,
         Fell);
 
+    private static ScriptRecord CraftAmount { get; } = new(
+        "CraftAmount",
+        "An amount of an item or a track.",
+        [
+            new("id", ExprType.Text, "Qualified ID of the item or track."),
+            new("amount", ExprType.Number, "How many copies, or how much of the track."),
+        ]);
+
+    /// <summary>Raised when a character has made a recipe, or failed to.</summary>
+    public static EventPoint<CraftFinishedRaised> CraftFinished { get; } = new(
+        "craft.finished",
+        "Someone finished working on a recipe, with the craft operation or the player's craft and mix commands: it succeeded, or its check failed. What it used and made has been taken and given.",
+        [
+            new("character", ExprType.Text, "ID of whoever made it."),
+            new("recipe", ExprType.Text, "Qualified recipe ID."),
+            new("success", ExprType.Boolean, "Whether it worked."),
+            ScriptField.RecordOf("items_spent", CraftAmount, "The items used up.", list: true),
+            ScriptField.RecordOf("tracks_spent", CraftAmount, "What it cost them.", list: true),
+            ScriptField.RecordOf("items_made", CraftAmount, "The items made.", list: true),
+            ScriptField.RecordOf("tracks_restored", CraftAmount, "What it added to their tracks.", list: true),
+            new("now_ms", ExprType.Number, "The game time, in milliseconds."),
+        ],
+        raised =>
+        [
+            ("character", ScriptArg.Of(raised.Character)),
+            ("recipe", ScriptArg.Of(raised.Recipe)),
+            ("success", ScriptArg.Of(raised.Succeeded)),
+            ("items_spent", Amounts(raised.ItemsSpent)),
+            ("tracks_spent", Amounts(raised.TracksSpent)),
+            ("items_made", Amounts(raised.ItemsMade)),
+            ("tracks_restored", Amounts(raised.TracksRestored)),
+            ("now_ms", ScriptArg.Of(raised.NowMs)),
+        ]);
+
+    private static ScriptArg Amounts(IReadOnlyList<(string Id, decimal Amount)> amounts) =>
+        ScriptArg.Records(amounts.Select(entry => (IReadOnlyList<(string, ScriptArg)>)[("id", ScriptArg.Of(entry.Id)), ("amount", ScriptArg.Of(entry.Amount))]));
+
+    /// <summary>Raised when a character is about to leave the campaign for good.</summary>
+    public static EventPoint<CharacterRemovedRaised> CharacterRemoved { get; } = new(
+        "character.removed",
+        "This character is about to leave the campaign for good, while it can still be read and what it has can still be moved: its time was up (\"expired\"), a set_temporary of 0 sent it away (\"dismissed\"), manage_roster deleted it (\"deleted\"), its dead body is gone (\"body_gone\", see the character field keep), or the turn-based fight it was made for is over (\"fight_over\"). Clear what your module keeps under its ID here; character data and behaviors attached to it go by themselves. set_temporary with more time, or with lasts_ms null, keeps one whose time is up.",
+        [
+            new("character", ExprType.Text, "The character's ID."),
+            new("definition", ExprType.Text, "Qualified ID of its definition, or null.", Nullable: true),
+            new("reason", ExprType.Text, "\"expired\", \"dismissed\", \"deleted\", \"body_gone\" or \"fight_over\"."),
+            new("bound_to", ExprType.Text, "ID of the character it was bound to, or null.", Nullable: true),
+            new("now_ms", ExprType.Number, "The game time, in milliseconds."),
+        ],
+        raised =>
+        [
+            ("character", ScriptArg.Of(raised.Character)),
+            ("definition", raised.Definition is string definition ? ScriptArg.Of(definition) : ScriptArg.Null),
+            ("reason", ScriptArg.Of(raised.Reason)),
+            ("bound_to", raised.BoundTo is string to ? ScriptArg.Of(to) : ScriptArg.Null),
+            ("now_ms", ScriptArg.Of(raised.NowMs)),
+        ]);
+
     /// <summary>Raised when an attack on the map makes a character hostile.</summary>
     public static EventPoint<CharacterProvokedRaised> CharacterProvoked { get; } = new(
         "character.provoked",
@@ -1632,6 +1689,20 @@ public sealed record CampaignEventRaised(string Event, string Kind, int X = -1, 
 
 /// <summary>The whole party fell in <paramref name="Area"/> (module:id) at <paramref name="NowMs"/>.</summary>
 public sealed record PartyDefeatQuery(string Area, long NowMs);
+
+/// <summary><paramref name="Character"/> finished working on <paramref name="Recipe"/>: what it used up and what came of it, by qualified ID.</summary>
+public sealed record CraftFinishedRaised(
+    string Character,
+    string Recipe,
+    bool Succeeded,
+    IReadOnlyList<(string Id, decimal Amount)> ItemsSpent,
+    IReadOnlyList<(string Id, decimal Amount)> TracksSpent,
+    IReadOnlyList<(string Id, decimal Amount)> ItemsMade,
+    IReadOnlyList<(string Id, decimal Amount)> TracksRestored,
+    long NowMs);
+
+/// <summary><paramref name="Character"/>, made from <paramref name="Definition"/> and bound to <paramref name="BoundTo"/>, leaves the campaign at <paramref name="NowMs"/>.</summary>
+public sealed record CharacterRemovedRaised(string Character, string? Definition, string Reason, string? BoundTo, long NowMs);
 
 /// <summary>Where a defeated party wakes, and what is left of its hurts; nothing when it doesn't wake.</summary>
 /// <param name="Restore">"<c>area/entry</c>", or null to follow the campaign's wipe policy.</param>

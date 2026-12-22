@@ -73,6 +73,12 @@ internal sealed partial class TacticalWorld
                     continue;
                 }
 
+                if (going.After is not null)
+                {
+                    // They came here with whom they follow, and walk from where they stand now.
+                    KeepPlace(body);
+                }
+
                 _state.VisualVersion++;
             }
             else
@@ -263,8 +269,10 @@ internal sealed partial class TacticalWorld
         {
             WorldPoint to = errand.AfterParty && Setup.Party is BodyPlacement party && Body(party.Id) is TacticalBody after
                 ? new WorldPoint(Area.QualifiedId, WorldPosOf(after).X, WorldPosOf(after).Y, WorldPosOf(after).Z)
-                : new WorldPoint(Area.QualifiedId, goal.X + 0.5, goal.Y + 0.5, _context.Runner.Grid.GroundAt(Area, goal.X + 0.5, goal.Y + 0.5));
-            if (!errand.AfterParty || DistanceToPartyFrom(from) > Beside * 0.8)
+                : errand.After ?? new WorldPoint(Area.QualifiedId, goal.X + 0.5, goal.Y + 0.5, _context.Runner.Grid.GroundAt(Area, goal.X + 0.5, goal.Y + 0.5));
+            bool close = errand.AfterParty ? DistanceToPartyFrom(from) <= Beside * 0.8
+                : errand.After is WorldPoint other && Math.Sqrt(Math.Pow(other.X - from.X, 2) + Math.Pow(other.Y - from.Y, 2)) <= Beside * 0.8;
+            if (!close)
             {
                 StepContinuousBody(body, to, toward: true, stepSeconds: seconds, speedScale: pace, avoidHazards: true);
             }
@@ -297,12 +305,12 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>
-    /// Someone whose dead body can no longer be searched is on no map any more, and neither is a party that travelled
-    /// together once all of it is dead. Whoever is only down lies on where they fell.
+    /// Someone whose dead body can no longer be searched leaves the campaign, or is on no map any more when it keeps
+    /// them, as a party that travelled together is once all of it is dead. Whoever is only down lies on where they fell.
     /// </summary>
     private void Depart(Character who)
     {
-        if (!who.Durable.Dead)
+        if (!who.Durable.Dead || _context.Runner.Temporaries.BodyGone(_context, who))
         {
             return;
         }

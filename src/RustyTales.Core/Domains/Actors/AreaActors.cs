@@ -123,7 +123,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             going.At.X,
             going.At.Y,
             SpriteOf(going, state),
-            !down && Has("movement", out JsonElement movement) ? movement.GetString()! : "still",
+            down ? "still" : going.After is not null ? "follow" : Has("movement", out JsonElement movement) ? movement.GetString()! : "still",
             down ? null : TalkOf(going),
             (going.Anchor ?? going.At).X,
             (going.Anchor ?? going.At).Y,
@@ -132,11 +132,11 @@ public sealed partial class AreaActors(CampaignRunner runner)
             Whole("chase_range"),
             Holds("chase_sight"),
             !down && (OfParty("on_contact") is JsonElement contact ? contact.GetBoolean() : Holds("on_contact")),
-            !down && going.Party is null && going.Routine is { Slots.Count: > 0 },
+            !down && going.Party is null && going.After is null && going.Routine is { Slots.Count: > 0 },
             down ? 0 : Math.Max(0, Whole("awareness_radius") ?? Witnesses.DefaultAwareness),
             Faction: character.Faction,
             IsHostile: !down && IsHostileToPlayer(going),
-            Passable: down || (state.Passable ?? Holds("passable")),
+            Passable: down || (state.Passable ?? (going.After is not null || Holds("passable"))),
             Down: down,
             BehaviorState: state.State,
             ActsEveryTurns: state.ActsEveryTurns,
@@ -697,8 +697,14 @@ public sealed partial class AreaActors(CampaignRunner runner)
     }
 
     /// <summary>Someone standing where this part of their schedule is spent has settled there.</summary>
-    private static void Settle(ActiveActor actor)
+    private void Settle(ActiveActor actor)
     {
+        if (actor.Going.After is not null && actor.Character.Position?.Area != actor.Going.At.Area)
+        {
+            // They came here with whom they follow, and walk from here on.
+            Step(actor.Going, actor.Going.At);
+        }
+
         if (actor.HasSchedule && (actor.X, actor.Y) == (actor.HomeX, actor.HomeY))
         {
             BehaviorCapability.For(actor.Character).Station = (actor.HomeX, actor.HomeY);
@@ -713,6 +719,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
         "wander" => StepWandering(actor, map, tilemap, grid, occupied, dice),
         "patrol" => StepPatrolling(actor, grid, occupied),
         "chase" => StepChasing(actor, map, grid, occupied),
+        "follow" => StepAfter(actor, map, grid, occupied),
         _ => null,
     };
 
@@ -743,8 +750,8 @@ public sealed partial class AreaActors(CampaignRunner runner)
         return next == (actor.X, actor.Y) ? null : next;
     }
 
-    /// <summary>What someone in a continuous area is about: wandering within <paramref name="Radius"/> of their place, or walking to a cell or after the party.</summary>
-    internal readonly record struct Errand(bool Wanders, int? Radius, (int X, int Y)? Goal, bool AfterParty);
+    /// <summary>What someone in a continuous area is about: wandering within <paramref name="Radius"/> of their place, or walking to a cell, after the party or after the one who stands at <paramref name="After"/>.</summary>
+    internal readonly record struct Errand(bool Wanders, int? Radius, (int X, int Y)? Goal, bool AfterParty, WorldPoint? After = null);
 
     /// <summary>What the character or party with this ID does next in a continuous area as their day has it. <paramref name="at"/> says whether they have reached a cell.</summary>
     internal Errand ErrandOf(string id, Func<(int X, int Y), bool> at)
@@ -778,6 +785,10 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 return new Errand(false, null, waypoints[state.Waypoint % waypoints.Count], false);
             case "chase" when ChasesNow(actor):
                 return new Errand(false, null, (State.X, State.Y), true);
+            case "follow" when actor.Going is { After: not null, Anchor: Characters.CharacterPosition there }:
+                Settle(actor);
+                Whereabouts place = Whereabouts.Of(runner, there);
+                return new Errand(false, null, home, false, new WorldPoint(place.Area, place.X, place.Y, place.Z));
             default:
                 return new Errand(false, null, actor.HasSchedule && !at(home) ? home : null, false);
         }
@@ -873,7 +884,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
     private (int X, int Y)? StepChasing(ActiveActor actor, AreaMap map, AreaGrid grid, CellOccupancy occupied)
     {
-        if (CanContactParty(map, grid, actor.X, actor.Y))
+        if (CanContact(map, grid, actor.X, actor.Y, State.X, State.Y))
         {
             return null;
         }
@@ -883,17 +894,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             || runner.World.InSight(GridWorld.Point(State.Area, actor.X, actor.Y), GridWorld.Point(State.Area, State.X, State.Y));
         if (inRange && hasSight)
         {
-            List<(int X, int Y)> besideParty = [];
-            foreach (Facing dir in Enum.GetValues<Facing>())
-            {
-                (int ax, int ay) = map.StepFrom(State.X, State.Y, dir);
-                if (map.Contains(ax, ay) && !occupied.IsBlocked(ax, ay) && grid.CanCross(ax, ay, Facings.Turn(dir, 2)))
-                {
-                    besideParty.Add((ax, ay));
-                }
-            }
-
-            return besideParty.Count > 0 ? StepToward(grid, (actor.X, actor.Y), besideParty, occupied) : null;
+            return StepBeside(actor, map, grid, occupied, State.X, State.Y);
         }
 
         if (actor.HasSchedule && (actor.X, actor.Y) != (actor.HomeX, actor.HomeY))
@@ -904,12 +905,28 @@ public sealed partial class AreaActors(CampaignRunner runner)
         return null;
     }
 
-    private bool CanContactParty(AreaMap map, AreaGrid grid, int actorX, int actorY)
+    /// <summary>The cell <paramref name="actor"/> steps to next on its way to a free one beside (<paramref name="x"/>, <paramref name="y"/>), or null when there is none.</summary>
+    private static (int X, int Y)? StepBeside(ActiveActor actor, AreaMap map, AreaGrid grid, CellOccupancy occupied, int x, int y)
+    {
+        List<(int X, int Y)> beside = [];
+        foreach (Facing dir in Enum.GetValues<Facing>())
+        {
+            (int ax, int ay) = map.StepFrom(x, y, dir);
+            if (map.Contains(ax, ay) && !occupied.IsBlocked(ax, ay) && grid.CanCross(ax, ay, Facings.Turn(dir, 2)))
+            {
+                beside.Add((ax, ay));
+            }
+        }
+
+        return beside.Count > 0 ? StepToward(grid, (actor.X, actor.Y), beside, occupied) : null;
+    }
+
+    private static bool CanContact(AreaMap map, AreaGrid grid, int actorX, int actorY, int x, int y)
     {
         foreach (Facing dir in Enum.GetValues<Facing>())
         {
             (int nx, int ny) = map.StepFrom(actorX, actorY, dir);
-            if (nx == State.X && ny == State.Y && grid.CanCross(actorX, actorY, dir))
+            if (nx == x && ny == y && grid.CanCross(actorX, actorY, dir))
             {
                 return true;
             }
@@ -1293,7 +1310,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
                     return "cannot move toward_party when targeting a different area.";
                 }
 
-                if (CanContactParty(map, grid, cx, cy))
+                if (CanContact(map, grid, cx, cy, State.X, State.Y))
                 {
                     break;
                 }
@@ -1492,7 +1509,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
     }
 
     /// <summary>Changes what a character is doing, the figure it is drawn with, whether others walk through it, or how often it acts. Returns what is wrong, or null.</summary>
-    internal string? SetBehavior(string id, string? doing, string? sprite, bool? passable, int? actsEveryTurns, List<PlayFact> facts)
+    internal string? SetBehavior(string id, string? doing, string? sprite, bool? passable, int? actsEveryTurns, string? follow, List<PlayFact> facts)
     {
         if (State.Characters.AllCharacters.Find(id) is not Characters.Character character)
         {
@@ -1507,6 +1524,11 @@ public sealed partial class AreaActors(CampaignRunner runner)
         if (actsEveryTurns < 1)
         {
             return "acts_every_turns must be at least 1.";
+        }
+
+        if (follow is { Length: > 0 } && (follow == id || State.Characters.AllCharacters.Find(follow) is null))
+        {
+            return follow == id ? "nobody follows themselves." : $"no character has the ID '{follow}'.";
         }
 
         string? drawn = null;
@@ -1524,6 +1546,12 @@ public sealed partial class AreaActors(CampaignRunner runner)
         state.State = doing ?? state.State;
         state.Sprite = sprite is null ? state.Sprite : drawn;
         state.Passable = passable ?? state.Passable;
+        if (follow is not null)
+        {
+            state.Follows = follow;
+            FollowersChanged();
+        }
+
         if (actsEveryTurns is int cadence)
         {
             (state.ActsEveryTurns, state.TurnsUntilAct) = (cadence, cadence);

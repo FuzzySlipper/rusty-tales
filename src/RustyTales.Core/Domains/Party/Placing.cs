@@ -146,6 +146,11 @@ internal static class Placing
             return problem;
         }
 
+        if (character is not null)
+        {
+            campaign.Runner.Actors.PartFrom(character, to);
+        }
+
         Whereabouts? from = At();
         if (party is not null)
         {
@@ -298,7 +303,7 @@ internal static class Placing
                 throw new RuleFailure(new ModuleDiagnostic("character.position", problem, definition.Module, definition.File));
             }
 
-            CharacterMaker.Finish(rules, resident, state.Seed);
+            CharacterMaker.Finish(rules, resident, state);
             state.Characters.AllCharacters.Place(resident, Written(rules, definition));
         }
 

@@ -27,6 +27,9 @@ public sealed class PendingCombatState
     /// <summary>IDs of the characters made for this fight: its enemies, and whoever was summoned. They leave the campaign with it.</summary>
     public List<string> Created { get; } = [];
 
+    /// <summary>Fighters who left the campaign during it, whose time was up: what it still tells of them.</summary>
+    internal List<Character> Departed { get; } = [];
+
     /// <summary>Everyone in the fight, by character ID.</summary>
     public List<PendingCombatantSource> Participants { get; } = [];
 

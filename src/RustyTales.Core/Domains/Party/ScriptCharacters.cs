@@ -357,7 +357,7 @@ internal sealed class ScriptCharacters : ICharacterDirectory
             throw new ScriptRefusedException(problem);
         }
 
-        CharacterMaker.Finish(campaign.Rules, character, campaign.Campaign.Seed);
+        CharacterMaker.Finish(campaign.Rules, character, campaign.Campaign);
         if (placed)
         {
             Whereabouts.Set(campaign.Runner, character, position);

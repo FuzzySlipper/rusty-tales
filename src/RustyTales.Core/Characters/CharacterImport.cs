@@ -71,6 +71,7 @@ public static class CharacterImport
     [
         ("definition", "Cleared the link to the definition it was made from in the previous campaign."),
         ("perception", "Cleared previous campaign's perception state."),
+        ("keep", "Cleared whether the previous campaign kept them once dead."),
         ("faction", "Left the previous campaign's faction."),
         ("attitudes", "Cleared attitudes to people of the previous campaign."),
         ("services", "Cleared what had changed about the services they gave."),

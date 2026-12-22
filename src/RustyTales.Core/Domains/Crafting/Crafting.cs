@@ -2,6 +2,7 @@ using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Systemic;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
@@ -23,7 +24,19 @@ public sealed record RecipeSummary(
     IReadOnlyList<string> Outputs,
     IReadOnlyList<bool> CanCraftByMember);
 
-/// <summary>Recipes: which the party can make, and crafting or mixing one.</summary>
+/// <summary>An item a recipe needs: how many copies, how many are at hand, and whether it is a tool, which isn't used up.</summary>
+internal sealed record CraftItem(Definition Item, int Needed, int Have, bool Tool);
+
+/// <summary>A track a recipe spends from whoever makes it, and what they have.</summary>
+internal sealed record CraftTrack(Definition Track, decimal Needed, decimal Have);
+
+/// <summary>What <paramref name="Crafter"/> would use to make <paramref name="Recipe"/>, and why they can't, or null when they can.</summary>
+internal sealed record CraftPlan(Definition Recipe, Character Crafter, string? Problem, IReadOnlyList<CraftItem> Items, IReadOnlyList<CraftTrack> Tracks);
+
+/// <summary>
+/// Recipes: who can make one from which places, and making it. Anyone can craft. What it takes of them, and the practice
+/// it gives, is the crafter's; items come only from the places named.
+/// </summary>
 public sealed class Crafting(CampaignRunner runner)
 {
     private CampaignState State => runner.State;
@@ -47,7 +60,7 @@ public sealed class Crafting(CampaignRunner runner)
             List<string> inputLabels = DescribeRecipeEntries(recipe, "inputs");
             List<string> outputLabels = DescribeRecipeEntries(recipe, "outputs");
             List<bool> byMember = State.Party
-                .Select(partyMember => available && CheckRecipeInputs(recipe, partyMember, dice: null, out _))
+                .Select(partyMember => available && Plan(partyMember, recipe, SuppliesOf(partyMember), null).Problem is null)
                 .ToList();
             bool canCraft = selectedIndex < byMember.Count && byMember[selectedIndex];
             result.Add(new RecipeSummary(
@@ -210,215 +223,312 @@ public sealed class Crafting(CampaignRunner runner)
             return;
         }
 
+        Character crafter = State.Party[member - 1];
+        if (Craft(crafter, recipe, SuppliesOf(crafter), null, dice, facts) is string refused)
+        {
+            facts.Add(new RefusedFact(refused));
+        }
+    }
+
+    /// <summary>
+    /// Where <paramref name="crafter"/> takes supplies from when nobody says: what they carry, and for one of the
+    /// player's characters also what the rest of the party does.
+    /// </summary>
+    internal List<ItemSource> SuppliesOf(Character crafter) =>
+        Supplies(crafter, State.Party.Contains(crafter) ? ["pack", .. State.Party.Select(member => $"character:{member.Id}")] : [$"character:{crafter.Id}"], out _)!;
+
+    /// <summary>The places <paramref name="from"/> names, each once, or null and why one of them isn't there.</summary>
+    internal List<ItemSource>? Supplies(Character crafter, IEnumerable<string> from, out string? problem)
+    {
+        // "pack" is the player's packs, which can also be named one by one.
+        IEnumerable<string> places = from.SelectMany(place => !place.Equals("pack", StringComparison.OrdinalIgnoreCase) ? [place]
+            : runner.Packs.Shared ? [$"party:{State.Characters.Id}"]
+            : State.Party.Select(member => $"character:{member.Id}"));
+        Definition area = AreaOf(crafter);
+        List<ItemSource> supplies = [];
+        foreach (string place in places.Distinct(StringComparer.Ordinal))
+        {
+            List<PlayFact> refused = [];
+            if (!ItemPlaces.TryFindSource(runner, area, null, place, refused, out ItemSource source))
+            {
+                problem = Reason(refused);
+                return null;
+            }
+
+            supplies.Add(source);
+        }
+
+        problem = null;
+        return supplies;
+    }
+
+    /// <summary>The area <paramref name="crafter"/> is in, or the player's when they are on no map.</summary>
+    private Definition AreaOf(Character crafter) =>
+        Whereabouts.Of(new CampaignContext(runner, null, []), crafter) is Whereabouts at && Rules.Find(DefinitionTypes.Area, at.Area, out _) is Definition area ? area : State.Area;
+
+    private static string Reason(List<PlayFact> refused) => refused.OfType<RefusedFact>().Last().Reason;
+
+    /// <summary>What it would take <paramref name="crafter"/> to make <paramref name="recipe"/> from <paramref name="supplies"/>. Changes nothing.</summary>
+    internal CraftPlan Plan(Character crafter, Definition recipe, IReadOnlyList<ItemSource> supplies, DiceRoller? dice)
+    {
+        Dictionary<Definition, int> items = [];
+        Dictionary<Definition, decimal> tracks = [];
+        Creature creature = crafter.ToCreature();
+        Scope scope = runner.Operations.Scope(creature);
+        Evaluator evaluator = new(Rules, dice);
+        foreach ((JsonElement entry, string path) in Entries(recipe, "inputs"))
+        {
+            if (entry.TryGetProperty("item", out _))
+            {
+                Definition item = Rules.Reference(recipe, $"{path}.item");
+                items[item] = items.GetValueOrDefault(item) + CountOf(entry);
+            }
+            else if (AmountOf(recipe, path, evaluator, scope) is > 0 and decimal amount)
+            {
+                Definition track = Rules.Reference(recipe, $"{path}.track");
+                tracks[track] = tracks.GetValueOrDefault(track) + amount;
+            }
+        }
+
+        List<CraftItem> needs = [.. items.Select(need => new CraftItem(need.Key, need.Value, supplies.Sum(source => CountIn(source.Copies(), need.Key)), Tool: false))];
+        foreach (Definition tool in Entries(recipe, "tools").Select(entry => Rules.Reference(recipe, entry.Path)))
+        {
+            // A tool worn or held is at hand wherever supplies come from.
+            int have = supplies.Sum(source => CountIn(source.Copies(), tool)) - items.GetValueOrDefault(tool) + CountIn(crafter.Equipment.Copies, tool);
+            needs.Add(new CraftItem(tool, 1, Math.Max(0, have), Tool: true));
+        }
+
+        List<CraftTrack> costs = [.. tracks.Select(cost => new CraftTrack(cost.Key, cost.Value, crafter.Tracks.TryGetValue(cost.Key.Id, out TrackValue? value) ? value.Current ?? value.Max ?? 0m : 0m))];
+        string? problem = null;
         if (recipe.Json.TryGetProperty("when", out _) && !runner.IsTrue(recipe, "$.when"))
         {
-            facts.Add(new RefusedFact($"cannot craft {recipe.Name} right now."));
-            return;
+            problem = $"cannot craft {recipe.Name} right now.";
         }
-
-        Character crafter = State.Party[member - 1];
-        if (!CheckRecipeInputs(recipe, crafter, dice, out string? missingReason))
+        else if (crafter.HasVitals && Combat.DefeatedRule.Holds(Rules, crafter))
         {
-            facts.Add(new RefusedFact(missingReason!));
-            return;
+            problem = $"{crafter.Name} is down.";
+        }
+        else if (recipe.Json.TryGetProperty("requires", out _)
+            && !CampaignRunner.Located(recipe, "$.requires", () => evaluator.Evaluate(Rules.Expression(recipe, "$.requires"), scope).Boolean))
+        {
+            problem = recipe.Json.OptionalText("requires_text") ?? $"{crafter.Name} can't make {recipe.Name}.";
+        }
+        else if (needs.Find(need => need.Have < need.Needed) is CraftItem missing)
+        {
+            problem = missing.Tool ? $"{crafter.Name} needs {missing.Item.Name} to work with." : $"need {missing.Needed}x {missing.Item.Name} (have {missing.Have}).";
+        }
+        else if (costs.Find(cost => cost.Have < cost.Needed) is CraftTrack low)
+        {
+            problem = $"{crafter.Name} needs {CampaignRunner.Fact(low.Needed)} {low.Track.Name.ToLowerInvariant()} (has {CampaignRunner.Fact(low.Have)}).";
         }
 
-        bool refundOnFailure = recipe.Json.TryGetProperty("refund_on_failure", out JsonElement refundEl) && refundEl.GetBoolean();
+        return new CraftPlan(recipe, crafter, problem, needs, costs);
+    }
+
+    /// <summary>
+    /// <paramref name="crafter"/> makes <paramref name="recipe"/> from <paramref name="supplies"/>: rolls its check, uses
+    /// up what it takes, and puts what comes of it at <paramref name="to"/> or in their pack. Returns why it can't be
+    /// done, having changed nothing. A failed check is an outcome, not a refusal.
+    /// </summary>
+    internal string? Craft(Character crafter, Definition recipe, IReadOnlyList<ItemSource> supplies, string? to, DiceRoller dice, List<PlayFact> facts)
+    {
+        CraftPlan plan = Plan(crafter, recipe, supplies, dice);
+        if (plan.Problem is not null)
+        {
+            return plan.Problem;
+        }
+
+        List<ItemCopy> made = CopiesOf(recipe);
+        if (RoomFor(crafter, made, to, out ItemDestination? destination) is string full)
+        {
+            return full;
+        }
+
+        List<PlayFact> refused = [];
+
+        int member = State.Party.IndexOf(crafter) + 1;
+        bool succeeded = true;
         if (recipe.Json.TryGetProperty("check", out _))
         {
             Definition check = Rules.Reference(recipe, "$.check");
-            Creature creature = crafter.ToCreature();
-            Evaluator evaluator = new(Rules, dice);
-            CheckResult result = CampaignRunner.Located(recipe, "$.check", () => evaluator.Check(check, creature, null));
+            CheckResult result = CampaignRunner.Located(recipe, "$.check", () => new Evaluator(Rules, dice).Check(check, crafter.ToCreature(), null));
             facts.Add(new SceneCheckFact(member, crafter.Name, check.Name, result));
-            if (!result.Success)
+            succeeded = result.Success;
+            if (check.Json.OptionalText("skill") is string skill)
             {
-                if (!refundOnFailure)
-                {
-                    ConsumeRecipeInputs(recipe, crafter, dice);
-                }
-
-                string failSummary = refundOnFailure ? "check failed (inputs kept)." : "check failed (inputs lost).";
-                facts.Add(new CraftFact(recipe.Name, member, crafter.Name, false, failSummary));
-                if (recipe.Json.TryGetProperty("failure_text", out JsonElement failText))
-                {
-                    facts.Add(new TextFact(failText.GetString()!));
-                }
-
-                return;
+                runner.PartyStatus.RecordSkillPractice(crafter, skill, succeeded, dice, facts);
             }
         }
 
-        ConsumeRecipeInputs(recipe, crafter, dice);
-        List<string> granted = GrantRecipeOutputs(recipe, crafter, dice);
-        facts.Add(new CraftFact(recipe.Name, member, crafter.Name, true, string.Join(", ", granted) + "."));
-        if (recipe.Json.TryGetProperty("text", out JsonElement successText))
+        bool spends = succeeded || !(recipe.Json.TryGetProperty("refund_on_failure", out JsonElement refund) && refund.GetBoolean());
+        if (spends)
         {
-            facts.Add(new TextFact(successText.GetString()!));
+            foreach (CraftItem need in plan.Items.Where(need => !need.Tool))
+            {
+                TakeFrom(supplies, need.Item, need.Needed);
+            }
+
+            foreach (CraftTrack cost in plan.Tracks)
+            {
+                crafter.Tracks[cost.Track.Id].Current = Math.Max(0m, cost.Have - cost.Needed);
+            }
+        }
+
+        List<(Definition Track, decimal Amount)> restored = succeeded ? Restore(crafter, recipe, dice) : [];
+        if (succeeded)
+        {
+            foreach (ItemCopy copy in made)
+            {
+                if (destination is not ItemDestination place || !place.TryAdd(copy, refused))
+                {
+                    PutInPack(crafter, copy);
+                }
+            }
+        }
+        else
+        {
+            made.Clear();
+        }
+
+        SystemicDomain.MarkClockIndexDirty(State);
+        foreach (Definition floor in supplies.Select(source => source.FloorArea).Append(destination?.FloorArea).OfType<Definition>().Distinct())
+        {
+            runner.Puzzles.SyncWeightedTriggers(floor, dice, facts);
+        }
+
+        string summary = succeeded
+            ? string.Join(", ", DescribeMade(recipe, restored)) + "."
+            : spends ? "check failed (inputs lost)." : "check failed (inputs kept).";
+        facts.Add(new CraftFact(recipe.Name, member, crafter.Name, succeeded, summary) { Character = crafter.Id });
+        if (recipe.Json.OptionalText(succeeded ? "text" : "failure_text") is string told)
+        {
+            facts.Add(new TextFact(told));
+        }
+
+        new CampaignContext(runner, dice, facts).Raise(RpgHooks.CraftFinished, new CraftFinishedRaised(
+            crafter.Id,
+            recipe.QualifiedId,
+            succeeded,
+            spends ? [.. plan.Items.Where(need => !need.Tool).Select(need => (need.Item.QualifiedId, (decimal)need.Needed))] : [],
+            spends ? [.. plan.Tracks.Select(cost => (cost.Track.QualifiedId, cost.Needed))] : [],
+            [.. made.GroupBy(copy => copy.Item).Select(copies => (copies.Key.QualifiedId, (decimal)copies.Count()))],
+            [.. restored.Select(entry => (entry.Track.QualifiedId, entry.Amount))],
+            State.Clock.PresentMs));
+        return null;
+    }
+
+    private static IEnumerable<(JsonElement Entry, string Path)> Entries(Definition recipe, string field) =>
+        recipe.Json.TryGetProperty(field, out JsonElement list) ? list.EnumerateArray().Select((entry, index) => (entry, $"$.{field}[{index}]")) : [];
+
+    private static int CountOf(JsonElement entry) => entry.TryGetProperty("count", out JsonElement count) ? count.GetInt32() : 1;
+
+    private decimal AmountOf(Definition recipe, string path, Evaluator evaluator, Scope scope) =>
+        CampaignRunner.Located(recipe, $"{path}.amount", () => evaluator.Evaluate(Rules.Expression(recipe, $"{path}.amount"), scope).Number);
+
+    private static int CountIn(IEnumerable<ItemCopy> copies, Definition item) => copies.Where(copy => copy.Item == item).Sum(copy => copy.Count);
+
+    /// <summary>Uses up <paramref name="count"/> of <paramref name="item"/>, from the first place that has it on. Part of a stack leaves the rest where it was.</summary>
+    private static void TakeFrom(IReadOnlyList<ItemSource> supplies, Definition item, int count)
+    {
+        foreach (ItemSource source in supplies)
+        {
+            while (count > 0 && source.First(item) is ItemCopy copy && source.Take(copy))
+            {
+                if (copy.Count > count)
+                {
+                    source.PutBack(copy.WithCount(copy.Count - count));
+                }
+
+                count -= copy.Count;
+            }
         }
     }
 
-    private bool CheckRecipeInputs(Definition recipe, Character crafter, DiceRoller? dice, out string? reason)
+    /// <summary>The copies of items <paramref name="recipe"/> makes.</summary>
+    private List<ItemCopy> CopiesOf(Definition recipe)
     {
-        Dictionary<Definition, int> neededItems = [];
-        Dictionary<Definition, decimal> neededTracks = [];
-        Creature creature = crafter.ToCreature();
+        List<ItemCopy> made = [];
+        foreach ((JsonElement entry, string path) in Entries(recipe, "outputs").Where(output => output.Entry.TryGetProperty("item", out _)))
+        {
+            for (int number = 0; number < CountOf(entry); number++)
+            {
+                ItemCopy copy = ItemCopy.Default(Rules.Reference(recipe, $"{path}.item"));
+                made.Add(entry.TryGetProperty("charges", out JsonElement charges) ? copy.WithCharges(charges.GetInt32()) : copy);
+            }
+        }
+
+        return made;
+    }
+
+    /// <summary>Why what <paramref name="recipe"/> makes can't go to <paramref name="to"/>, or null when it can.</summary>
+    internal string? WhyNoRoom(Character crafter, Definition recipe, string? to) => RoomFor(crafter, CopiesOf(recipe), to, out _);
+
+    private string? RoomFor(Character crafter, List<ItemCopy> made, string? to, out ItemDestination? destination)
+    {
+        destination = null;
+        if (to is null)
+        {
+            return null;
+        }
+
+        List<PlayFact> refused = [];
+        if (!ItemPlaces.TryFindDestination(runner, AreaOf(crafter), null, to, refused, out ItemDestination place)
+            || !made.All(copy => place.CanAccept(copy, refused)))
+        {
+            return Reason(refused);
+        }
+
+        destination = place;
+        return null;
+    }
+
+    private void PutInPack(Character crafter, ItemCopy copy)
+    {
+        if (State.Party.Contains(crafter))
+        {
+            runner.Packs.Stow(State, copy, crafter);
+        }
+        else
+        {
+            crafter.Pack.AddRect(copy, runner.Packs.Columns, runner.Packs.Spaces);
+        }
+    }
+
+    /// <summary>Gives <paramref name="crafter"/> what <paramref name="recipe"/> adds to their tracks, up to each one's maximum.</summary>
+    private List<(Definition Track, decimal Amount)> Restore(Character crafter, Definition recipe, DiceRoller dice)
+    {
+        List<(Definition, decimal)> restored = [];
         Evaluator evaluator = new(Rules, dice);
-
-        int index = 0;
-        foreach (JsonElement entry in recipe.Json.GetProperty("inputs").EnumerateArray())
+        foreach ((JsonElement entry, string path) in Entries(recipe, "outputs"))
         {
-            string path = $"$.inputs[{index}]";
-            if (entry.TryGetProperty("item", out _))
+            if (!entry.TryGetProperty("track", out _))
             {
-                Definition item = Rules.Reference(recipe, $"{path}.item");
-                int count = entry.TryGetProperty("count", out JsonElement countEl) ? countEl.GetInt32() : 1;
-                neededItems[item] = neededItems.GetValueOrDefault(item) + count;
-            }
-            else if (entry.TryGetProperty("track", out _))
-            {
-                Definition track = Rules.Reference(recipe, $"{path}.track");
-                decimal amount = CampaignRunner.Located(recipe, $"{path}.amount", () =>
-                    evaluator.Evaluate(Rules.Expression(recipe, $"{path}.amount"), runner.Operations.Scope(creature)).Number);
-                if (amount > 0)
-                {
-                    neededTracks[track] = neededTracks.GetValueOrDefault(track) + amount;
-                }
+                continue;
             }
 
-            index++;
-        }
-
-        foreach ((Definition item, int needed) in neededItems)
-        {
-            int have = CountPackCopies(item);
-            if (have < needed)
+            Definition track = Rules.Reference(recipe, $"{path}.track");
+            decimal amount = AmountOf(recipe, path, evaluator, runner.Operations.Scope(crafter.ToCreature()));
+            if (amount > 0 && crafter.Tracks.TryGetValue(track.Id, out TrackValue? value))
             {
-                reason = $"need {needed}x {item.Name} (party has {have}).";
-                return false;
+                decimal current = value.Current ?? value.Max ?? 0m;
+                value.Current = value.Max is decimal max ? Math.Max(current, Math.Min(max, current + amount)) : current + amount;
+                restored.Add((track, value.Current.Value - current));
             }
         }
 
-        foreach ((Definition track, decimal needed) in neededTracks)
-        {
-            decimal have = crafter.Tracks.TryGetValue(track.Id, out TrackValue? tv) ? (tv.Current ?? tv.Max ?? 0m) : 0m;
-            if (have < needed)
-            {
-                reason = $"{crafter.Name} needs {CampaignRunner.Fact(needed)} {track.Name.ToLowerInvariant()} (has {CampaignRunner.Fact(have)}).";
-                return false;
-            }
-        }
-
-        reason = null;
-        return true;
+        return restored;
     }
 
-    private int CountPackCopies(Definition item)
+    private List<string> DescribeMade(Definition recipe, List<(Definition Track, decimal Amount)> restored)
     {
-        int total = State.Inventory.Copies.Count(copy => copy.Item == item);
-        foreach (Character character in State.Party)
+        List<string> made = [];
+        foreach ((JsonElement entry, string path) in Entries(recipe, "outputs").Where(output => output.Entry.TryGetProperty("item", out _)))
         {
-            total += character.Pack.Copies.Count(copy => copy.Item == item);
+            Definition item = Rules.Reference(recipe, $"{path}.item");
+            made.Add(CountOf(entry) > 1 ? $"{CountOf(entry)}x {item.Name}" : item.Name);
         }
 
-        return total;
-    }
-
-    private void ConsumeRecipeInputs(Definition recipe, Character crafter, DiceRoller dice)
-    {
-        Creature creature = crafter.ToCreature();
-        Evaluator evaluator = new(Rules, dice);
-        int index = 0;
-        foreach (JsonElement entry in recipe.Json.GetProperty("inputs").EnumerateArray())
-        {
-            string path = $"$.inputs[{index}]";
-            if (entry.TryGetProperty("item", out _))
-            {
-                Definition item = Rules.Reference(recipe, $"{path}.item");
-                int remaining = entry.TryGetProperty("count", out JsonElement countEl) ? countEl.GetInt32() : 1;
-                remaining = RemoveFromPack(State.Inventory, item, remaining);
-                foreach (Character member in State.Party)
-                {
-                    if (remaining <= 0)
-                    {
-                        break;
-                    }
-
-                    remaining = RemoveFromPack(member.Pack, item, remaining);
-                }
-            }
-            else if (entry.TryGetProperty("track", out _))
-            {
-                Definition track = Rules.Reference(recipe, $"{path}.track");
-                decimal amount = CampaignRunner.Located(recipe, $"{path}.amount", () =>
-                    evaluator.Evaluate(Rules.Expression(recipe, $"{path}.amount"), runner.Operations.Scope(creature)).Number);
-                if (amount > 0 && crafter.Tracks.TryGetValue(track.Id, out TrackValue? tv))
-                {
-                    decimal current = tv.Current ?? tv.Max ?? 0m;
-                    tv.Current = Math.Max(0m, current - amount);
-                }
-            }
-
-            index++;
-        }
-    }
-
-    private static int RemoveFromPack(Pack pack, Definition item, int count)
-    {
-        while (count > 0 && pack.Remove(item))
-        {
-            count--;
-        }
-
-        return count;
-    }
-
-    private List<string> GrantRecipeOutputs(Definition recipe, Character crafter, DiceRoller dice)
-    {
-        List<string> granted = [];
-        Creature creature = crafter.ToCreature();
-        Evaluator evaluator = new(Rules, dice);
-        PackRules packRules = PackRules.Of(State.Campaign, State.Domains);
-        Pack destination = packRules.Shared ? State.Inventory : crafter.Pack;
-
-        int index = 0;
-        foreach (JsonElement entry in recipe.Json.GetProperty("outputs").EnumerateArray())
-        {
-            string path = $"$.outputs[{index}]";
-            if (entry.TryGetProperty("item", out _))
-            {
-                Definition item = Rules.Reference(recipe, $"{path}.item");
-                int count = entry.TryGetProperty("count", out JsonElement countEl) ? countEl.GetInt32() : 1;
-                ItemCopy baseCopy = ItemCopy.Default(item);
-                if (entry.TryGetProperty("charges", out JsonElement chEl))
-                {
-                    baseCopy = baseCopy.WithCharges(chEl.GetInt32());
-                }
-
-                for (int c = 0; c < count; c++)
-                {
-                    destination.Add(baseCopy);
-                }
-
-                granted.Add(count > 1 ? $"{count}x {item.Name}" : item.Name);
-            }
-            else if (entry.TryGetProperty("track", out _))
-            {
-                Definition track = Rules.Reference(recipe, $"{path}.track");
-                decimal amount = CampaignRunner.Located(recipe, $"{path}.amount", () =>
-                    evaluator.Evaluate(Rules.Expression(recipe, $"{path}.amount"), runner.Operations.Scope(creature)).Number);
-                if (amount > 0 && crafter.Tracks.TryGetValue(track.Id, out TrackValue? tv))
-                {
-                    decimal current = tv.Current ?? tv.Max ?? 0m;
-                    decimal updated = tv.Max is decimal max ? Math.Min(max, current + amount) : current + amount;
-                    tv.Current = updated;
-                    granted.Add($"+{CampaignRunner.Fact(amount)} {track.Name.ToLowerInvariant()}");
-                }
-            }
-
-            index++;
-        }
-
-        return granted;
+        made.AddRange(restored.Select(entry => $"+{CampaignRunner.Fact(entry.Amount)} {entry.Track.Name.ToLowerInvariant()}"));
+        return made;
     }
 }

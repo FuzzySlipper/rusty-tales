@@ -259,7 +259,7 @@ public sealed partial class CampaignRunner
                     campaign.Module, campaign.File));
             }
 
-            CharacterMaker.Finish(rules, character, seed);
+            CharacterMaker.Finish(rules, character, state);
             if (waiting)
             {
                 state.Characters.Wait(character, Waiting.Tavern);

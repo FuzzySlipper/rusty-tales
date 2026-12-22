@@ -155,6 +155,7 @@ public static class CharacterFile
         new("id", new RustyTales.Kernel.Definitions.TextKind(), false, "Stable deterministic character identifier persisted across saves, party reorders, tavern swaps, and area transitions."),
         new("maps", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.NumberKind())), false, "Persistent character-scoped keyed numeric maps (signed numbers keyed by string or integer key)."),
         new("bitsets", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.IntegerKind())), false, "Persistent character-scoped integer-indexed bitsets (sorted non-negative set bit indices)."),
+        new("keep", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Whether they stay in the campaign, on no map, once they are dead and their body is gone. Without it, those written in a module, made by a script with a key or once in the player's party stay, and others (a spawned body's members, a party's counted ones) are removed."),
         new("faction", new RustyTales.Kernel.Definitions.TextKind(), false, "The faction they belong to wherever they are. Without it, they have the faction of the tactics body they are in, and a party member has the party's."),
         new("attitudes", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ObjectKind(
         [
@@ -310,6 +311,11 @@ public static class CharacterFile
                 }
 
                 writer.WriteEndObject();
+            }
+
+            if (character.Keep is bool keep)
+            {
+                writer.WriteBoolean("keep", keep);
             }
 
             if (character.Faction is string faction)
@@ -1179,6 +1185,18 @@ public static class CharacterFile
                     }
                 }
             }
+            if (root.TryGetProperty("keep", out JsonElement keep))
+            {
+                if (keep.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                {
+                    Error("$.keep", "\"keep\" must be true or false.");
+                }
+                else
+                {
+                    character.Keep = keep.GetBoolean();
+                }
+            }
+
             if (root.TryGetProperty("tags", out JsonElement tagsEl))
             {
                 if (tagsEl.ValueKind != JsonValueKind.Array)

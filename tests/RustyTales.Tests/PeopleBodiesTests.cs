@@ -268,6 +268,52 @@ public sealed class PeopleBodiesTests
         Assert.NotEqual((5, 1), (body.X, body.Y));
     }
 
+    /// <summary>The cat goes after the watch on their rounds, then after the player's party, into other areas too, until told to stay.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SomeoneInABodyWalksAfterWhomTheyFollow(bool continuous)
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch, continuous: continuous, people: """
+            { "id": "watch", "name": "Watch", "position": { "at": [5, 1] }, "behavior": { "body": "person", "movement": "patrol", "waypoints": [[7, 1], [2, 1]] } },
+            { "id": "cat", "name": "Cat", "position": { "at": [0, 1] }, "behavior": { "body": "person" } }
+            """);
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = Start(set, continuous ? new EngineSpatialBackend(engine.Spatial) : null);
+            Do(runner, "follow pb-camp.market.watch");
+            HashSet<int> walked = [];
+            for (int step = 0; step < 40; step++)
+            {
+                Do(runner, "wait 250ms");
+                (int x, int y) = Place(runner, "pb-camp.market.cat");
+                walked.Add(x);
+                if (step > 16)
+                {
+                    (int X, int Y) watch = Place(runner, "pb-camp.market.watch");
+                    Assert.True(Math.Abs(watch.X - x) + Math.Abs(watch.Y - y) <= 3, $"step {step}: the cat at {(x, y)}, the watch at {watch}");
+                }
+            }
+
+            Assert.True(walked.Count >= 4, string.Join(' ', walked));
+            Do(runner, "follow pb-camp.hero");
+            Do(runner, "go-down");
+            Do(runner, "wait 1s");
+            Assert.Contains("pb-camp:cellar", Do(runner, "whereis"), StringComparison.Ordinal);
+            runner = Reload(set, runner, continuous ? new EngineSpatialBackend(engine.Spatial) : null);
+            Do(runner, "go-up");
+            Do(runner, "wait 1s");
+            Assert.Contains("pb-camp:market", Do(runner, "whereis"), StringComparison.Ordinal);
+            Assert.Contains("pb-camp.market.cat", Bodies(runner).Keys);
+            Do(runner, "follow");
+            Do(runner, "go-down");
+            Do(runner, "wait 1s");
+            Assert.Contains("pb-camp:market", Do(runner, "whereis"), StringComparison.Ordinal);
+        });
+    }
+
     [Fact]
     public void InAContinuousAreaPeopleWalkToo()
     {
@@ -393,6 +439,8 @@ public sealed class PeopleBodiesTests
             command("go-down", () => op({ op: "run_event", event: "pb-camp:down" }));
             command("go-up", () => op({ op: "run_event", event: "pb-camp:up" }));
             command("carry", (words) => op({ op: "set_position", character: cat, position: { area: "pb-camp:market", at: [Number(words[1]), Number(words[2])] } }));
+            command("follow", (words) => op({ op: "set_behavior", character: cat, follow: words[1] ?? "" }));
+            command("whereis", () => say(character(cat).position.area));
             command("banish", () => op({ op: "set_position", character: cat, position: null }));
             command("near", (words) => {
               const things = world.nearby([Number(words[1]), Number(words[2])], 0.5).filter(thing => thing.kind !== "party");

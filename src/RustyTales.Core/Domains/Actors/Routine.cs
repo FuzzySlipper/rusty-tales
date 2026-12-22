@@ -56,7 +56,8 @@ internal sealed record Routine(Definition Definition, JsonElement Behavior, Char
 /// <param name="Anchor">The place it keeps to, or null when it has none.</param>
 /// <param name="At">Where it is.</param>
 /// <param name="Party">The party <paramref name="Character"/> leads there, which all of it goes about as, or null for someone alone.</param>
-internal sealed record Going(Character Character, Routine? Routine, int Index, CharacterPosition? Anchor, CharacterPosition At, CharacterParty? Party = null)
+/// <param name="After">ID of whom <paramref name="Character"/> follows, who stands at <paramref name="Anchor"/>, or null.</param>
+internal sealed record Going(Character Character, Routine? Routine, int Index, CharacterPosition? Anchor, CharacterPosition At, CharacterParty? Party = null, string? After = null)
 {
     /// <summary>The ID of who this is: the party's, or the character's.</summary>
     public string Id => Party?.Id ?? Character.Id;
@@ -122,6 +123,11 @@ public sealed partial class AreaActors
     /// </summary>
     internal Going? GoingOf(Character character)
     {
+        if (Leader(character) is Character leader)
+        {
+            return GoingAfter(character, leader);
+        }
+
         // Someone with no position was taken off the map, or travels with others.
         if (character.Position is not CharacterPosition stored)
         {
@@ -172,6 +178,16 @@ public sealed partial class AreaActors
     /// </summary>
     internal void KeepPlace(Character character)
     {
+        if (After(character) is string after && State.Characters.AllCharacters.Find(after) is Character leader && character.Party is not { Together: true } && !State.Party.Contains(character))
+        {
+            if (GoingAfter(character, leader) is Going behind)
+            {
+                Step(behind, behind.At);
+            }
+
+            return;
+        }
+
         if (character.Position is not CharacterPosition stored || RoutineOf(character) is not { Varies: true } routine)
         {
             return;
@@ -255,9 +271,11 @@ public sealed partial class AreaActors
     {
         CharacterCollection characters = State.Characters.AllCharacters;
         IReadOnlyList<Character> placed = characters.PlacedIn(area);
-        IEnumerable<Character> all = Comers(characters).TryGetValue(area, out List<Character>? comers)
-            ? placed.Concat(comers.Where(character => character.Position is CharacterPosition at && at.Area.QualifiedId != area)).OrderBy(character => character.Id, StringComparer.Ordinal)
-            : placed;
+        List<Character> others = Comers(characters).TryGetValue(area, out List<Character>? comers)
+            ? [.. comers.Where(character => character.Position is CharacterPosition at && at.Area.QualifiedId != area)]
+            : [];
+        others.AddRange(Followers().Select(entry => entry.Who).Where(character => character.Position?.Area.QualifiedId != area && !others.Contains(character)));
+        IEnumerable<Character> all = others.Count > 0 ? placed.Concat(others).OrderBy(character => character.Id, StringComparer.Ordinal) : placed;
         foreach (Character character in all.ToList())
         {
             if (GoingOf(character) is Going going && going.At.Area.QualifiedId == area)

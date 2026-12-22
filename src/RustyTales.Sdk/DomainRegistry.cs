@@ -331,7 +331,7 @@ public sealed class DomainRegistry
         Unique(registrations, registration => registration.Sights.Select(sight => sight.Id), "sight");
         Unique(registrations, registration => registration.GeneratorSteps.Select(step => step.Shape.Name), "generator step");
         Unique(registrations, registration => registration.ScriptRoots.Select(root => root.Name), "script root");
-        Unique(registrations, registration => registration.ScriptFunctions.Select(function => function.Name).Concat(registration.ScriptQueries.Select(query => query.Name)), "script function/query");
+        Unique(registrations, registration => registration.ScriptFunctions.Select(function => function.Name).Concat(registration.ScriptQueries.Select(query => query.Name)).Concat(registration.ScriptNamespaceQueries.Where(query => query.Namespace.Length == 0).Select(query => query.Name)), "script function/query");
         Unique(registrations, registration => registration.ScriptNamespaceQueries.Select(query => query.QualifiedName), "script namespace query");
         foreach (string clash in registrations.SelectMany(registration => registration.ScriptNamespaceQueries.Select(query => query.Namespace))
             .Intersect(registrations.SelectMany(registration => registration.ScriptFunctions.Select(function => function.Name).Concat(registration.ScriptQueries.Select(query => query.Name)))))

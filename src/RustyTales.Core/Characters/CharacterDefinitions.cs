@@ -23,7 +23,7 @@ public static class CharacterDefinitions
 
     private static readonly IReadOnlyList<Placed> Layout =
     [
-        .. In(null, "name", "race", "age", "tags", "traits", "portrait", "look", "maps", "bitsets", "story_flags", "capabilities"),
+        .. In(null, "name", "race", "age", "tags", "traits", "portrait", "look", "maps", "bitsets", "story_flags", "capabilities", "keep"),
         .. In(
             "vitals", "tracks", "pools", "conditions", "condition_values", "condition_expiry_days", "condition_expiry_steps", "condition_expiry_ms",
             "condition_expiry_game_ms", "condition_next_emit_ms", "condition_next_turn_ms", "dead"),

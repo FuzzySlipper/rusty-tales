@@ -112,7 +112,7 @@ public sealed class PartyMembers(CampaignRunner runner)
             return null;
         }
 
-        CharacterMaker.Finish(Rules, character, State.Seed);
+        CharacterMaker.Finish(Rules, character, State);
         return character;
     }
 

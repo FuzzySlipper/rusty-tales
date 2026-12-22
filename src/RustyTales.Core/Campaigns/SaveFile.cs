@@ -301,7 +301,7 @@ public static class SaveFile
 
             foreach (PendingCombatantSource participant in pendingCombat.Participants)
             {
-                if (state.Characters.AllCharacters.Find(participant.Id) is null)
+                if (state.Characters.AllCharacters.Find(participant.Id) is null && !pendingCombat.Departed.Any(gone => gone.Id == participant.Id))
                 {
                     Error("$.sections.combat.state.pending.participants", $"Combatant '{participant.Id}' is not a character in the save.");
                 }

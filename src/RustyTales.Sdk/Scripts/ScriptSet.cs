@@ -2048,7 +2048,7 @@ public sealed partial class ScriptSet
             foreach (ScriptNamespaceQuery query in group)
             {
                 int requiredCount = Math.Max(0, query.Parameters.Count - query.OptionalCount);
-                space.Set(query.Name, new ClrFunction(engine, query.Name, (_, args) =>
+                ClrFunction function = new(engine, query.Name, (_, args) =>
                 {
                     onExternalRead?.Invoke();
                     List<JsonElement> values = [];
@@ -2066,7 +2066,20 @@ public sealed partial class ScriptSet
                     }
 
                     return ToScript(engine, query.Call(context, values));
-                }, requiredCount));
+                }, requiredCount);
+                if (group.Key.Length == 0)
+                {
+                    engine.SetValue(query.Name, function);
+                }
+                else
+                {
+                    space.Set(query.Name, function);
+                }
+            }
+
+            if (group.Key.Length == 0)
+            {
+                continue;
             }
 
             space.PreventExtensions();
@@ -2636,11 +2649,12 @@ public sealed partial class ScriptSet
         IEnumerable<string> names = ["set", "after", "cancel_timer", "say", "op", "emitEvent", "query", "action", "def", "defs", "roll", "read", "slice", "send", "group_state", "group_value", "group_status"];
         if (registry is not null)
         {
-            names = names.Concat(registry.ScriptQueries.Select(query => query.Name)).Concat(registry.Characters is null ? [] : CharacterHandles.Names);
+            names = names.Concat(registry.ScriptQueries.Select(query => query.Name)).Concat(registry.Characters is null ? [] : CharacterHandles.Names)
+                .Concat(registry.ScriptNamespaceQueries.Where(query => query.Namespace.Length == 0).Select(query => query.Name));
         }
 
         InstallRefusing(engine, names, name => $"{name}() runs only inside a hook, event, timer, command, query or action handler, not at a script's top level");
-        foreach (IGrouping<string, ScriptNamespaceQuery> group in registry?.ScriptNamespaceQueries.GroupBy(query => query.Namespace) ?? [])
+        foreach (IGrouping<string, ScriptNamespaceQuery> group in registry?.ScriptNamespaceQueries.Where(query => query.Namespace.Length > 0).GroupBy(query => query.Namespace) ?? [])
         {
             JsObject space = new(engine);
             foreach (ScriptNamespaceQuery query in group)

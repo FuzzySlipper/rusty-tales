@@ -103,6 +103,9 @@ public sealed class PartyDomain : ITalesDomain
     /// <summary>The campaign's characters, saved.</summary>
     public static PartySection Section { get; } = new();
 
+    /// <summary>How long each character stays, and whom they came for.</summary>
+    public static TemporaryCapability Temporary { get; } = new();
+
     /// <summary>The join event kind: a character joins the party.</summary>
     public static DefinitionType Join { get; } = new(
         "join",
@@ -227,6 +230,7 @@ public sealed class PartyDomain : ITalesDomain
     {
         domain.StateSection(Section);
         ScriptCharacters.Register(domain);
+        TemporaryCharacters.Register(domain);
         Placing.Register(domain);
         domain.TargetProvider(new Systemic.CharacterTargetProvider());
         domain.Kind(new DefinitionKind("event", Join, RunChange));
@@ -574,15 +578,8 @@ public sealed class PartyDomain : ITalesDomain
                     Domains.Tactics.PartyFormation.Settle(campaign.Rules, state);
                 }
 
-                Whereabouts.Set(campaign.Runner, target, null);
-
-                if (state.Characters.SelectedId == target.Id)
-                {
-                    state.Characters.SelectedId = null;
-                }
-
-                state.Characters.AllCharacters.Remove(target);
-                (int behaviors, int timers) = state.Domains.Get(Sdk.Scripts.ScriptsSection.Instance).RemoveCharacter(target.Id);
+                campaign.Runner.Temporaries.Raise(campaign, target, TemporaryCharacters.Deleted);
+                (int behaviors, int timers) = campaign.Runner.Temporaries.Remove(target);
                 if (behaviors > 0)
                 {
                     string owner = Sdk.Scripts.BehaviorOwner.KeyOf(Kernel.Modules.ScriptBehavior.CharacterOwner, target.Id);

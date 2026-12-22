@@ -33,7 +33,7 @@ public sealed record ScriptQuery(
 /// <summary>
 /// A read-only query in a namespace, called as <c>&lt;namespace&gt;.&lt;name&gt;(...)</c> (<c>world.cell(x, y)</c>),
 /// whose arguments are schema-typed values such as points (<c>[x, y]</c>) and option records,
-/// checked where they enter the call; its answer is typed and frozen like a <see cref="ScriptQuery"/>'s.
+/// checked where they enter the call; with no <paramref name="Namespace"/> it is called by its name alone. Its answer is typed and frozen like a <see cref="ScriptQuery"/>'s.
 /// A trailing <paramref name="OptionalCount"/> arguments may be left out and reach
 /// <paramref name="Call"/> as JSON null. <paramref name="Example"/> is a line of TypeScript using it.
 /// </summary>
@@ -47,7 +47,7 @@ public sealed record ScriptNamespaceQuery(
     Func<DomainContext, IReadOnlyList<JsonElement>, ScriptArg> Call,
     int OptionalCount = 0)
 {
-    public string QualifiedName => $"{Namespace}.{Name}";
+    public string QualifiedName => Namespace.Length == 0 ? Name : $"{Namespace}.{Name}";
 }
 
 /// <summary>

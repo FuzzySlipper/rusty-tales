@@ -847,12 +847,12 @@ internal static class WorldSpellOperations
             return;
         }
 
-        if (!TryResolveTransferSource(runner, area, target, fromSpec, requestedItem, facts, out TransferSource source))
+        if (!ItemPlaces.TryFindSource(runner, area, target, fromSpec, facts, out ItemSource source))
         {
             return;
         }
 
-        if (!TryResolveTransferDestination(runner, area, target, toSpec, facts, out TransferDestination dest))
+        if (!ItemPlaces.TryFindDestination(runner, area, target, toSpec, facts, out ItemDestination dest))
         {
             return;
         }
@@ -860,7 +860,7 @@ internal static class WorldSpellOperations
         bool takingFromOwned = AreaObjects.IsOwnedByOther(source.Owner)
             && !string.Equals(policyOverride, "ignore_owner", StringComparison.OrdinalIgnoreCase);
         string effectivePolicy = policyOverride is "allow" or "refuse" ? policyOverride : source.TheftPolicy;
-        if (source.Peek() is not ItemCopy firstCandidate)
+        if (source.First(requestedItem) is not ItemCopy firstCandidate)
         {
             facts.Add(new TextFact($"{source.Label} has no matching item to transfer."));
             return;
@@ -880,7 +880,7 @@ internal static class WorldSpellOperations
 
         int moved = 0;
         ItemCopy? lastMoved = null;
-        for (int n = 0; n < requestedCount && source.Peek() is ItemCopy candidate; n++)
+        for (int n = 0; n < requestedCount && source.First(requestedItem) is ItemCopy candidate; n++)
         {
             ItemCopy outgoing = setOwner is not null
                 ? candidate.WithOwner(string.Equals(setOwner, "none", StringComparison.OrdinalIgnoreCase) ? null : setOwner)
@@ -909,9 +909,9 @@ internal static class WorldSpellOperations
         }
 
         runner.State.Domains.Find(Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
-        if (dest.FloorArea is Definition destFloorArea)
+        foreach (Definition floor in new[] { source.FloorArea, dest.FloorArea }.OfType<Definition>().Distinct())
         {
-            runner.Puzzles.SyncWeightedTriggers(destFloorArea, dice, facts);
+            runner.Puzzles.SyncWeightedTriggers(floor, dice, facts);
         }
 
         if (takingFromOwned)
@@ -926,389 +926,6 @@ internal static class WorldSpellOperations
         {
             runner.Chain.Run(source.OnTheft, dice, facts);
         }
-    }
-
-    /// <summary>Where a transfer takes from: who that belongs to, and how a copy is found, taken out and put back.</summary>
-    private readonly record struct TransferSource(
-        string Kind,
-        string Id,
-        string Label,
-        Func<ItemCopy?> Peek,
-        Func<ItemCopy, bool> Take,
-        Action<ItemCopy> PutBack,
-        string Owner = "none",
-        string TheftPolicy = "allow",
-        Definition? OnTheft = null);
-
-    private static bool TryResolveTransferSource(
-        CampaignRunner runner,
-        Definition area,
-        WorldSpellTarget? target,
-        string fromSpec,
-        Definition? wanted,
-        List<PlayFact> facts,
-        out TransferSource source)
-    {
-        source = default;
-        bool Matches(ItemCopy copy) => wanted is null || copy.Item == wanted;
-        if (string.Equals(fromSpec, "pack", StringComparison.OrdinalIgnoreCase))
-        {
-            source = new TransferSource(
-                "pack", "pack", "pack",
-                () => PeekPackItem(runner, wanted),
-                copy => TakePackItem(runner, copy),
-                copy => runner.Packs.Stow(runner.State, copy));
-            return true;
-        }
-
-        if (string.Equals(fromSpec, "vault", StringComparison.OrdinalIgnoreCase))
-        {
-            source = new TransferSource(
-                "vault", "vault", "vault",
-                () => PeekVaultItem(runner, wanted),
-                copy => TakeVaultItem(runner, copy),
-                copy => runner.State.Domains.Find(VaultDomain.Section)?.Stored.Add(copy));
-            return true;
-        }
-
-        bool targeted = string.Equals(fromSpec, "target", StringComparison.OrdinalIgnoreCase);
-        if (fromSpec.StartsWith("object:", StringComparison.OrdinalIgnoreCase) || (targeted && target?.Kind == WorldTargetKind.Object))
-        {
-            string objId = targeted ? target!.Descriptor.GetProperty("id").GetString()! : fromSpec["object:".Length..];
-            if (runner.AreaObjects.ContainerOf(area, objId) is not { } container)
-            {
-                facts.Add(new RefusedFact($"container object '{objId}' was not found in '{area.Id}'."));
-                return false;
-            }
-
-            source = new TransferSource(
-                "object", objId, container.Label,
-                () => container.Contents.FirstOrDefault(Matches),
-                container.Contents.Remove,
-                container.Contents.Add,
-                container.Owner, container.TheftPolicy, container.OnTheft);
-            return true;
-        }
-
-        if (fromSpec.StartsWith("character:", StringComparison.OrdinalIgnoreCase) || (targeted && target?.Kind == WorldTargetKind.Character))
-        {
-            string id = targeted ? target!.Key! : fromSpec["character:".Length..].Trim();
-            if (runner.State.Characters.AllCharacters.Find(id) is not Character carrier)
-            {
-                facts.Add(new RefusedFact($"no character has the ID '{id}'."));
-                return false;
-            }
-
-            source = new TransferSource(
-                "character", carrier.Id, carrier.Name,
-                () => carrier.Pack.Copies.FirstOrDefault(Matches),
-                copy => RemoveCopyFromPack(carrier.Pack, copy),
-                copy => carrier.Pack.Add(copy),
-                runner.AreaObjects.GoodsOwner(carrier));
-            return true;
-        }
-
-        if (fromSpec.StartsWith("party:", StringComparison.OrdinalIgnoreCase))
-        {
-            string id = fromSpec["party:".Length..].Trim();
-            if (runner.Parties.Find(id) is not CharacterParty party || runner.Parties.StashOf(id) is not Pack stash)
-            {
-                facts.Add(new RefusedFact($"no party has the ID '{id}'."));
-                return false;
-            }
-
-            source = new TransferSource(
-                "party", id, party.Name,
-                () => stash.Copies.FirstOrDefault(Matches),
-                copy => RemoveCopyFromPack(stash, copy),
-                copy => stash.Add(copy),
-                runner.Parties.IsPlayers(party) || party.Leader is not Character leader ? "party" : runner.AreaObjects.GoodsOwner(leader));
-            return true;
-        }
-
-        facts.Add(new RefusedFact(targeted ? "there is no creature targeted to transfer an item from." : $"unknown transfer source '{fromSpec}'."));
-        return false;
-    }
-
-    private readonly record struct TransferDestination(
-        string Label,
-        Func<ItemCopy, List<PlayFact>, bool> CanAccept,
-        Func<ItemCopy, List<PlayFact>, bool> TryAdd,
-        Definition? FloorArea = null);
-
-    private static bool TryFindPackPlacement(
-        CampaignRunner runner,
-        Character? specificMember,
-        ItemCopy item,
-        out Pack targetPack,
-        out int freeCell,
-        out string refusal)
-    {
-        targetPack = null!;
-        freeCell = -1;
-        refusal = "";
-        (int w, int h) = PackRules.ItemSize(item.Item);
-
-        if (runner.Packs.Shared)
-        {
-            int free = runner.State.Inventory.FindFreeRect(w, h, runner.Packs.Columns, runner.Packs.Spaces);
-            if (free < 0)
-            {
-                refusal = $"there is no room in the pack for {item.DisplayName}.";
-                return false;
-            }
-
-            if (runner.Packs.WeightRefusal(runner, null, item.TotalWeight) is string sharedOverweight)
-            {
-                refusal = sharedOverweight;
-                return false;
-            }
-
-            targetPack = runner.State.Inventory;
-            freeCell = free;
-            return true;
-        }
-
-        if (specificMember is not null)
-        {
-            int free = specificMember.Pack.FindFreeRect(w, h, runner.Packs.Columns, runner.Packs.Spaces);
-            if (free < 0)
-            {
-                refusal = $"there is no room in {specificMember.Name}'s pack for {item.DisplayName}.";
-                return false;
-            }
-
-            if (runner.Packs.WeightRefusal(runner, specificMember, item.TotalWeight) is string memberOverweight)
-            {
-                refusal = memberOverweight;
-                return false;
-            }
-
-            targetPack = specificMember.Pack;
-            freeCell = free;
-            return true;
-        }
-
-        string? weightRefusal = null;
-        foreach (Character member in runner.State.Party)
-        {
-            int free = member.Pack.FindFreeRect(w, h, runner.Packs.Columns, runner.Packs.Spaces);
-            if (free < 0)
-            {
-                continue;
-            }
-
-            if (runner.Packs.WeightRefusal(runner, member, item.TotalWeight) is string overweight)
-            {
-                weightRefusal ??= overweight;
-                continue;
-            }
-
-            targetPack = member.Pack;
-            freeCell = free;
-            return true;
-        }
-
-        refusal = weightRefusal ?? $"there is no room in the pack for {item.DisplayName}.";
-        return false;
-    }
-
-    private static bool TryResolveTransferDestination(
-        CampaignRunner runner,
-        Definition area,
-        WorldSpellTarget? target,
-        string toSpec,
-        List<PlayFact> facts,
-        out TransferDestination dest)
-    {
-        dest = default;
-        if (string.Equals(toSpec, "pack", StringComparison.OrdinalIgnoreCase) || string.Equals(toSpec, $"party:{runner.State.Characters.Id}", StringComparison.OrdinalIgnoreCase))
-        {
-            dest = new TransferDestination(
-                "pack",
-                (item, sink) =>
-                {
-                    if (!TryFindPackPlacement(runner, null, item, out _, out _, out string refusal))
-                    {
-                        sink.Add(new RefusedFact(refusal));
-                        return false;
-                    }
-
-                    return true;
-                },
-                (item, sink) =>
-                {
-                    if (!TryFindPackPlacement(runner, null, item, out Pack targetPack, out int freeCell, out string refusal))
-                    {
-                        sink.Add(new RefusedFact(refusal));
-                        return false;
-                    }
-
-                    targetPack.Put(freeCell, item);
-                    return true;
-                });
-            return true;
-        }
-
-        if (toSpec.StartsWith("pack:", StringComparison.OrdinalIgnoreCase))
-        {
-            string token = toSpec[5..].Trim();
-            if (!CampaignRunner.TryResolveMemberToken(runner.State.Party, token, out int memberOneBased))
-            {
-                facts.Add(new RefusedFact($"party member '{token}' was not found for transfer destination '{toSpec}'."));
-                return false;
-            }
-
-            Character member = runner.State.Party[memberOneBased - 1];
-            dest = new TransferDestination(
-                $"{member.Name}'s pack",
-                (item, sink) =>
-                {
-                    if (!TryFindPackPlacement(runner, member, item, out _, out _, out string refusal))
-                    {
-                        sink.Add(new RefusedFact(refusal));
-                        return false;
-                    }
-
-                    return true;
-                },
-                (item, sink) =>
-                {
-                    if (!TryFindPackPlacement(runner, member, item, out Pack targetPack, out int freeCell, out string refusal))
-                    {
-                        sink.Add(new RefusedFact(refusal));
-                        return false;
-                    }
-
-                    targetPack.Put(freeCell, item);
-                    return true;
-                });
-            return true;
-        }
-
-        if (string.Equals(toSpec, "vault", StringComparison.OrdinalIgnoreCase))
-        {
-            VaultState? vault = runner.State.Domains.Find(VaultDomain.Section);
-            if (vault is null)
-            {
-                facts.Add(new RefusedFact("vault storage is not available in this campaign."));
-                return false;
-            }
-
-            dest = new TransferDestination(
-                "vault",
-                (_, _) => true,
-                (item, _) => { vault.Stored.Add(item); return true; });
-            return true;
-        }
-
-        if (toSpec.StartsWith("party:", StringComparison.OrdinalIgnoreCase) && toSpec["party:".Length..].Trim() is string partyId && partyId != runner.State.Characters.Id)
-        {
-            if (runner.Parties.Find(partyId) is not CharacterParty party)
-            {
-                facts.Add(new RefusedFact($"no party has the ID '{partyId}'."));
-                return false;
-            }
-
-            dest = new TransferDestination(
-                party.Name,
-                (_, _) => true,
-                (item, _) =>
-                {
-                    party.Stash.AddRect(item, runner.Packs.Columns, runner.Packs.Spaces);
-                    return true;
-                });
-            return true;
-        }
-
-        if (toSpec.StartsWith("floor:", StringComparison.OrdinalIgnoreCase))
-        {
-            string[] parts = toSpec[6..].Split(',', StringSplitOptions.TrimEntries);
-            if (parts.Length != 2
-                || !int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int fx)
-                || !int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int fy))
-            {
-                facts.Add(new RefusedFact($"floor transfer destination must be 'floor:<x>,<y>', not '{toSpec}'."));
-                return false;
-            }
-
-            dest = new TransferDestination(
-                $"floor ({fx},{fy})",
-                (_, _) => true,
-                (item, _) =>
-                {
-                    runner.State.Features.FloorItems.Add(new FloorItem
-                    {
-                        Area = area,
-                        X = fx,
-                        Y = fy,
-                        Copy = item,
-                        Count = 1,
-                    });
-                    return true;
-                },
-                FloorArea: area);
-            return true;
-        }
-
-        if (toSpec.StartsWith("object:", StringComparison.OrdinalIgnoreCase)
-            || (string.Equals(toSpec, "target", StringComparison.OrdinalIgnoreCase) && target?.Kind == WorldTargetKind.Object))
-        {
-            string objId = toSpec.StartsWith("object:", StringComparison.OrdinalIgnoreCase)
-                ? toSpec[7..]
-                : target!.Descriptor.GetProperty("id").GetString()!;
-            var dstContainer = runner.AreaObjects.ContainerOf(area, objId);
-            if (dstContainer is null)
-            {
-                facts.Add(new RefusedFact($"container object '{objId}' was not found in '{area.Id}'."));
-                return false;
-            }
-
-            List<ItemCopy> destList = dstContainer.Value.Contents;
-            int destSpaces = dstContainer.Value.Spaces;
-            decimal? destMaxWeight = dstContainer.Value.MaxWeight;
-            string destLabel = dstContainer.Value.Label;
-            dest = new TransferDestination(
-                destLabel,
-                (item, sink) =>
-                {
-                    if (destList.Count >= destSpaces)
-                    {
-                        sink.Add(new RefusedFact($"{destLabel} is full ({destSpaces} spaces)."));
-                        return false;
-                    }
-
-                    if (destMaxWeight is decimal limit && destList.Sum(c => c.TotalWeight) + item.TotalWeight > limit)
-                    {
-                        sink.Add(new RefusedFact($"{destLabel} cannot hold that much weight (limit {limit})."));
-                        return false;
-                    }
-
-                    return true;
-                },
-                (item, _) => { destList.Add(item); return true; });
-            return true;
-        }
-
-        if (toSpec.StartsWith("character:", StringComparison.OrdinalIgnoreCase)
-            || (string.Equals(toSpec, "target", StringComparison.OrdinalIgnoreCase) && target?.Kind == WorldTargetKind.Character))
-        {
-            string id = toSpec.StartsWith("character:", StringComparison.OrdinalIgnoreCase) ? toSpec["character:".Length..].Trim() : target!.Key!;
-            if (runner.State.Characters.AllCharacters.Find(id) is not Character receiver)
-            {
-                facts.Add(new RefusedFact($"no character has the ID '{id}'."));
-                return false;
-            }
-
-            dest = new TransferDestination(
-                receiver.Name,
-                (_, _) => true,
-                (item, _) => { receiver.Pack.Add(item); return true; });
-            return true;
-        }
-
-        facts.Add(new RefusedFact($"unknown transfer destination '{toSpec}'."));
-        return false;
     }
 
     private static void ApplyTransferByPlace(
@@ -1336,7 +953,7 @@ internal static class WorldSpellOperations
             return;
         }
 
-        if (!TryResolveTransferDestination(runner, area, target, toSpec, facts, out TransferDestination dest))
+        if (!ItemPlaces.TryFindDestination(runner, area, target, toSpec, facts, out ItemDestination dest))
         {
             return;
         }
@@ -1405,92 +1022,6 @@ internal static class WorldSpellOperations
         {
             runner.Chain.Run(resolved.OnTheft, dice, facts);
         }
-    }
-
-    private static ItemCopy? PeekVaultItem(CampaignRunner runner, Definition? requestedItem)
-    {
-        VaultState? vault = runner.State.Domains.Find(VaultDomain.Section);
-        return vault?.Stored.Copies.FirstOrDefault(c => requestedItem is null || c.Item == requestedItem);
-    }
-
-    private static bool TakeVaultItem(CampaignRunner runner, ItemCopy copy)
-    {
-        VaultState? vault = runner.State.Domains.Find(VaultDomain.Section);
-        if (vault is null)
-        {
-            return false;
-        }
-
-        for (int i = 0; i < vault.Stored.CopyCells.Count; i++)
-        {
-            if (ReferenceEquals(vault.Stored.CopyCells[i], copy))
-            {
-                vault.Stored.RemoveAt(i);
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static ItemCopy? PeekPackItem(CampaignRunner runner, Definition? requestedItem)
-    {
-        if (runner.Packs.Shared)
-        {
-            return runner.State.Inventory.Copies.FirstOrDefault(c => requestedItem is null || c.Item == requestedItem);
-        }
-
-        foreach (Character member in runner.State.Party)
-        {
-            ItemCopy? found = member.Pack.Copies.FirstOrDefault(c => requestedItem is null || c.Item == requestedItem);
-            if (found is not null)
-            {
-                return found;
-            }
-        }
-
-        return null;
-    }
-
-    private static bool TakePackItem(CampaignRunner runner, ItemCopy copy)
-    {
-        if (runner.Packs.Shared)
-        {
-            return RemoveCopyFromPack(runner.State.Inventory, copy);
-        }
-
-        foreach (Character member in runner.State.Party)
-        {
-            if (RemoveCopyFromPack(member.Pack, copy))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool RemoveCopyFromPack(Pack pack, ItemCopy copy)
-    {
-        for (int cell = 0; cell < pack.CopyCells.Count; cell++)
-        {
-            if (pack.CopyAt(cell) is ItemCopy existing && ReferenceEquals(existing.Identity, copy.Identity))
-            {
-                pack.Put(cell, (ItemCopy?)null);
-                return true;
-            }
-        }
-
-        for (int cell = 0; cell < pack.CopyCells.Count; cell++)
-        {
-            if (pack.CopyAt(cell) is ItemCopy existing && existing.Equals(copy))
-            {
-                pack.Put(cell, (ItemCopy?)null);
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static void ApplyCopyItem(

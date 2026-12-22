@@ -1480,6 +1480,11 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                     break;
                 }
+                case "summon":
+                {
+                    Summon(owner, path, operation, selfCharacter, Shared(operation, path), dice, facts);
+                    break;
+                }
                 case "alter_level":
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
@@ -1608,6 +1613,38 @@ public sealed class SceneOperations(CampaignRunner runner)
         }
 
         return damagedNonCombat;
+    }
+
+    private void Summon(Definition owner, string path, JsonElement operation, Character? by, Domains.SharedOperation shared, DiceRoller dice, List<PlayFact> facts)
+    {
+        Definition template = Rules.Reference(owner, $"{path}.character");
+        if (by is null)
+        {
+            facts.Add(new RefusedFact($"nobody is there to summon {template.Name}."));
+            return;
+        }
+
+        decimal chance = shared.Number("chance", 1);
+        decimal count = chance <= 0 || (chance < 1 && !dice.Chance(chance)) ? 0 : shared.Number("count", 1);
+        CheckSummon(owner, path, count, operation.TryGetProperty("lasts_ms", out _) ? shared.Number("lasts_ms") : null, out long? lastsMs);
+        List<Character> made = runner.Temporaries.Summon(by, template, (int)count, lastsMs, operation.TryGetProperty("items", out JsonElement items) ? items.GetString() : null);
+        facts.Add(new SceneSummonFact(by.Name, template.Name, made.Count, [.. made.Select(one => one.Name)]));
+    }
+
+    /// <summary>Checks how many a summon came to and how long they stay, for a fight and outside one alike.</summary>
+    internal static void CheckSummon(Definition owner, string path, decimal count, decimal? lasts, out long? lastsMs)
+    {
+        if (count < 0m || count != decimal.Truncate(count) || count > int.MaxValue)
+        {
+            throw new RuleFailure(new ModuleDiagnostic("combat.summon", $"Summon count came to {count}; it must be a whole number >= 0.", owner.Module, owner.File, $"{path}.count"));
+        }
+
+        if (lasts is < 1 or > long.MaxValue / 2)
+        {
+            throw new RuleFailure(new ModuleDiagnostic("combat.summon", $"lasts_ms came to {lasts}; it must be at least 1.", owner.Module, owner.File, $"{path}.lasts_ms"));
+        }
+
+        lastsMs = lasts is decimal time ? (long)time : null;
     }
 
     /// <summary>Whether harm to <paramref name="character"/> happens where no fight watches for the party's defeat.</summary>

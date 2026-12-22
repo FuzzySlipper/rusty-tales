@@ -80,7 +80,7 @@ internal sealed partial class TacticalWorld
             }
         }
 
-        CharacterMaker.Finish(_context.Rules, made, Campaign.Seed);
+        CharacterMaker.Finish(_context.Rules, made, Campaign);
         return made;
     }
 
@@ -98,7 +98,7 @@ internal sealed partial class TacticalWorld
 
                 Character start = CharacterMaker.Start(_context.Rules, (Definition)member.Template!, member.Name);
                 start.Id = known.Id;
-                CharacterMaker.Finish(_context.Rules, start, Campaign.Seed);
+                CharacterMaker.Finish(_context.Rules, start, Campaign);
                 start.Durable.CopyInto(known.Durable);
                 known.Equipment.Replace(start.Equipment.Copies);
                 known.Pack.Replace(start.Pack);
@@ -115,7 +115,7 @@ internal sealed partial class TacticalWorld
         Systemic.SystemicDomain.MarkClockIndexDirty(Campaign);
     }
 
-    /// <summary>Takes the members of a spawned body that is gone out of the campaign; those written in the area's tactics stay, and so does whoever stood here by themselves, though on no map once dead.</summary>
+    /// <summary>Takes the members of a spawned body that is gone out of the campaign; those written in the area's tactics stay, and so does anyone the campaign keeps, on no map.</summary>
     private void Disband(TacticalBody body)
     {
         if (body.IsPerson)
@@ -135,10 +135,8 @@ internal sealed partial class TacticalWorld
 
         foreach (Character member in body.Members.Values.Select(Characters.Find).OfType<Character>().Where(member => !Campaign.Party.Contains(member)).ToList())
         {
-            Characters.Remove(member);
+            _context.Runner.Temporaries.BodyGone(_context, member);
         }
-
-        Systemic.SystemicDomain.MarkClockIndexDirty(Campaign);
     }
 
     /// <summary>The creature <paramref name="actor"/>'s expressions read as self, over its own state, or none for a body acting as itself.</summary>

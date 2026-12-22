@@ -45,6 +45,9 @@ public sealed class CharacterBehavior
     /// <summary>Whether something placed it where it is, which holds until its schedule moves on.</summary>
     public bool Held { get; set; }
 
+    /// <summary>ID of the character it was told to follow, "" when it was told to follow nobody, or null while that is up to whom it is bound to.</summary>
+    public string? Follows { get; set; }
+
     /// <summary>What it remembers, by name.</summary>
     public SortedDictionary<string, Value> Memory { get; } = new(StringComparer.Ordinal);
 
@@ -88,7 +91,7 @@ public sealed class BehaviorCapability : CharacterCapability<CharacterBehavior>
         "behavior",
         "What it does by itself on a map: how it moves, its schedule, and what it notices. Without it, it stands where it was put.",
         [
-            new("movement", new EnumKind(["still", "wander", "patrol", "chase", "script"]), false, "How it moves each turn: \"still\" (default), \"wander\" (a random step, within radius if given), \"patrol\" (from waypoint to waypoint), \"chase\" (after the party, within chase_range) or \"script\" (only as the character.turn event decides)."),
+            new("movement", new EnumKind(["still", "wander", "patrol", "chase", "follow", "script"]), false, "How it moves each turn: \"still\" (default; someone bound to a character follows them), \"follow\" (after whoever it is bound to or set_behavior names, into other areas too), \"wander\" (a random step, within radius if given), \"patrol\" (from waypoint to waypoint), \"chase\" (after the party, within chase_range) or \"script\" (only as the character.turn event decides)."),
             new("radius", new IntegerKind(), false, "How far it wanders from its place, in cells; without it, anywhere."),
             new("waypoints", new ListKind(Cell), false, "The cells [[x, y], ...] it patrols, in order."),
             new("chase_range", new IntegerKind(), false, "How near the party must be for it to give chase, in cells; without it, any distance."),
@@ -245,6 +248,11 @@ public sealed class BehaviorCapability : CharacterCapability<CharacterBehavior>
             writer.WriteBoolean("held", true);
         }
 
+        if (state.Follows is not null)
+        {
+            writer.WriteString("follows", state.Follows);
+        }
+
         if (state.Memory.Count > 0)
         {
             writer.WriteStartObject("memory");
@@ -264,6 +272,7 @@ public sealed class BehaviorCapability : CharacterCapability<CharacterBehavior>
         new("station", Cell, false, ""),
         new("slot", new IntegerKind(), false, ""),
         new("held", new BooleanKind(), false, ""),
+        new("follows", new TextKind(), false, ""),
         new("memory", new JsonObjectKind(), false, ""),
     ]);
 
@@ -285,6 +294,7 @@ public sealed class BehaviorCapability : CharacterCapability<CharacterBehavior>
         state.Station = json.TryGetProperty("station", out JsonElement station) ? (station[0].GetInt32(), station[1].GetInt32()) : null;
         state.Slot = Whole("slot");
         state.Held = json.TryGetProperty("held", out JsonElement held) && held.GetBoolean();
+        state.Follows = json.OptionalText("follows");
         if (json.TryGetProperty("memory", out JsonElement memory))
         {
             ReadMemory(memory, state.Memory);
@@ -346,6 +356,7 @@ public sealed class BehaviorCapability : CharacterCapability<CharacterBehavior>
             Station = state.Station,
             Slot = state.Slot,
             Held = state.Held,
+            Follows = state.Follows,
         };
         foreach ((string key, Value value) in state.Memory)
         {

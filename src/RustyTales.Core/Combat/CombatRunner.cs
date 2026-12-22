@@ -1769,11 +1769,7 @@ public sealed partial class CombatRunner
         }
 
         decimal rawCount = operation.TryGetProperty("count", out _) ? Number(owner, $"{path}.count", scope) : 1m;
-        if (rawCount < 0m || rawCount != decimal.Truncate(rawCount) || rawCount > int.MaxValue)
-        {
-            throw new RuleFailure(new ModuleDiagnostic("combat.summon", $"Summon count came to {rawCount}; it must be a whole number >= 0.", owner.Module, owner.File, $"{path}.count"));
-        }
-
+        Campaigns.SceneOperations.CheckSummon(owner, path, rawCount, operation.TryGetProperty("lasts_ms", out _) ? Number(owner, $"{path}.lasts_ms", scope) : null, out long? lastsMs);
         int count = (int)rawCount;
         if (count == 0)
         {
@@ -1826,6 +1822,11 @@ public sealed partial class CombatRunner
 
             string uniqueName = NextSummonName(template.Name, usedNames);
             Character arrival = World.Make(template, uniqueName, _evaluator);
+            if (lastsMs is long lasts)
+            {
+                World.Bind(arrival, actor.Character, lasts, operation.TryGetProperty("items", out JsonElement items) ? items.GetString() : null);
+            }
+
             Combatant newbie = Combatant.FromCharacter(_rules, arrival);
             newbie.Side = actor.Side;
             newbie.Group = targetGroup;
@@ -1989,7 +1990,7 @@ public sealed partial class CombatRunner
         }
     }
 
-    /// <summary>The creature leaves the fight, not felled: it can't be targeted or come back.</summary>
+    /// <summary>The creature leaves the fight, not felled: it can't be targeted or come back. Whoever on its side is bound to it goes too.</summary>
     private void Escape(Combatant creature)
     {
         creature.Escaped = true;
@@ -1997,10 +1998,25 @@ public sealed partial class CombatRunner
         creature.Defeated = true;
         UpdateDepths();
         Record(new EscapedFact(creature.DisplayName), subject: creature);
+        foreach (Combatant follower in _sides[creature.Side].Members.Where(member => !member.Defeated && World.BoundTo(member.Character) == creature.Id).ToList())
+        {
+            Escape(follower);
+        }
+
         if (!_sides[creature.Side].Members.Any(member => !member.Defeated))
         {
             _fledSide = creature.Side;
         }
+    }
+
+    /// <summary><paramref name="creature"/> is gone from the world, and so from the fight: nobody felled it and it didn't flee.</summary>
+    internal void Depart(Combatant creature)
+    {
+        creature.Escaped = true;
+        StopCountingTurns(creature);
+        creature.Defeated = true;
+        UpdateDepths();
+        Record(new DepartedFact(creature.DisplayName), subject: creature);
     }
 
     private bool ShouldFlee(Combatant actor)

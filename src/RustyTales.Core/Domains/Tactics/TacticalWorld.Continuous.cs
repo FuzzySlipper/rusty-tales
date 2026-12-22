@@ -1963,15 +1963,17 @@ internal sealed partial class TacticalWorld
             _state.Defeated.Remove(areaId);
             foreach (FallenBody fallen in _state.Fallen.Where(fallen => fallen.Area == areaId).ToList())
             {
-                Disband(fallen.Body);
                 _state.Fallen.Remove(fallen);
+                Disband(fallen.Body);
             }
 
             // Remove stale non-party bodies so authored and newly-rolled spawned bodies repopulate fresh.
             foreach (string id in _bodies.Keys.Where(id => Setup.Party?.Id != id).ToList())
             {
-                Disband(_bodies[id]);
-                _bodies.Remove(id);
+                if (_bodies.Remove(id, out TacticalBody? stale))
+                {
+                    Disband(stale);
+                }
             }
 
             RenewMembers();

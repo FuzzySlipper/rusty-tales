@@ -235,6 +235,14 @@ public sealed record ReactionFact(string Who, string Reaction, string To) : Comb
     public override string Describe() => $"{Who} reacts to {To}: {Reaction}.";
 }
 
+/// <summary>A creature's time in the world was up, so it left the fight.</summary>
+public sealed record DepartedFact(string Who) : CombatFact
+{
+    public override string Kind => "departed";
+
+    public override string Describe() => $"{Who} is gone.";
+}
+
 /// <summary>A creature moved on the combat field.</summary>
 public sealed record MoveFact(string Who, Cell From, Cell To, int Cells) : CombatFact
 {

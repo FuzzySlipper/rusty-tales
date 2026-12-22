@@ -210,6 +210,14 @@ public sealed record SceneLevelAlteredFact(int Member, string Who, int Delta, in
         : $"{Who} gains {Delta} level{(Delta == 1 ? "" : "s")} (now level {NewLevel}).";
 }
 
+/// <summary>Someone called up characters outside a turn-based fight.</summary>
+public sealed record SceneSummonFact(string Who, string Template, int Count, IReadOnlyList<string> SpawnedNames) : PlayFact
+{
+    public override string Kind => "summon";
+
+    public override string Describe() => new Combat.SummonFact(Who, Template, Count, SpawnedNames).Describe();
+}
+
 /// <summary>A party member changed class at a training ground.</summary>
 public sealed record ReclassFact(
     int Member,
@@ -281,6 +289,9 @@ public sealed record AskFact(string Text, string? Speaker, IReadOnlyList<string>
 public sealed record CraftFact(string RecipeName, int Member, string Who, bool Succeeded, string Summary) : PlayFact
 {
     public override string Kind => "craft";
+
+    /// <summary>ID of whoever made it; <paramref name="Member"/> is 0 for someone outside the player's party.</summary>
+    public required string Character { get; init; }
 
     public override string Describe() => Succeeded
         ? $"{Who} crafts {RecipeName}: {Summary}"

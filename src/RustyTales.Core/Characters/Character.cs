@@ -132,6 +132,12 @@ public sealed class Character
     /// <summary>The party it is in, or null. The campaign keeps it, and copies start without one. Set by <see cref="CharacterList"/>.</summary>
     public CharacterParty? Party { get; internal set; }
 
+    /// <summary>
+    /// Whether it stays in the campaign when it is dead and its body is gone, or null for the ordinary answer: those
+    /// with an ID of their own and whoever was in the player's party stay.
+    /// </summary>
+    public bool? Keep { get; set; }
+
     /// <summary>Whether it waits for the player's party to fetch it. The campaign keeps it, and copies start without it.</summary>
     public Waiting Waits { get; internal set; }
 
@@ -332,6 +338,7 @@ public sealed class Character
         into.ActsAs = ActsAs;
         into.Perception = Perception;
         into.Faction = Faction;
+        into.Keep = Keep;
         into.RetainedSpells = RetainedSpells;
         into.UsesFormerClasses = UsesFormerClasses;
         into.ForfeitsExperience = ForfeitsExperience;

@@ -121,7 +121,7 @@ internal static class AttitudeScripts
             : null;
 
     /// <summary>The faction <paramref name="character"/> is of: its own, else its tactics body's or the party's, or null.</summary>
-    private static string? FactionOf(CampaignContext campaign, Character character)
+    internal static string? FactionOf(CampaignContext campaign, Character character)
     {
         if (character.Faction is string own)
         {

@@ -29,7 +29,7 @@ public sealed class GrowthTests
         List<PlayFact> hunt = runner.Execute("wait 12s", DeterministicRandom.Shared);
         string told = string.Join('\n', hunt.Select(fact => fact.Describe()));
         Assert.True(Find(runner, Runt)!.Durable.Dead, told);
-        Assert.True(runner.State.Characters.AllCharacters.All.Where(one => one.Template?.Id == "goblin").All(goblin => goblin.Durable.Dead), told);
+        Assert.True(!runner.State.Characters.AllCharacters.All.Any(one => one.Template?.Id == "goblin"), told);
         Character alpha = Find(runner, Alpha)!;
         Assert.Equal((2, 60m, 10m), (alpha.Level, alpha.Experience, alpha.Tracks["hp"].Max));
         decimal wounds = alpha.Tracks["hp"].Max!.Value - alpha.Tracks["hp"].Current!.Value;
@@ -39,6 +39,23 @@ public sealed class GrowthTests
         alpha = Find(runner, Alpha)!;
         Assert.Equal((2, wounds), (alpha.Level, alpha.Tracks["hp"].Max!.Value - alpha.Tracks["hp"].Current!.Value));
         Assert.Equal(0m, runner.State.Party[0].Experience);
+    }
+
+    /// <summary>Two counted goblins leave the campaign with their bodies, unless their definition says otherwise; a module hears of it first.</summary>
+    [Theory]
+    [InlineData("", 0)]
+    [InlineData("\"keep\": true, ", 2)]
+    public void TheDeadLeaveTheCampaignWithTheirBodiesUnlessKept(string keep, int left)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Begin(Load(scratch, """, "plan": [{ "level": 3, "features": ["gr-rules:keen_nose"] }]""", keep));
+        Do(runner, "loose");
+        string told = string.Join('\n', runner.Execute("wait 12s", DeterministicRandom.Shared).Select(fact => fact.Describe()));
+        runner = Reload(set, runner);
+        List<Character> goblins = [.. runner.State.Characters.AllCharacters.All.Where(one => one.Template?.Id == "goblin")];
+        Assert.Equal(left, goblins.Count);
+        Assert.All(goblins, goblin => Assert.True(goblin.Durable.Dead && goblin.Position is null));
+        Assert.Equal(2 - left, told.Split("is gone: body_gone").Length - 1);
     }
 
     /// <summary>A level that offers a choice is taken as the plan has it by anyone the player doesn't control, and waits for the player otherwise.</summary>
@@ -158,7 +175,7 @@ public sealed class GrowthTests
         return (set, runner);
     }
 
-    private static ModuleSet Load(TempModules scratch, string plan)
+    private static ModuleSet Load(TempModules scratch, string plan, string keep = "")
     {
         scratch.Module("gr-rules", "ruleset");
         scratch.Write("gr-rules/rules.json", """
@@ -184,6 +201,7 @@ public sealed class GrowthTests
               "provenance": "Test.", "scripts": { "files": ["scripts/woods.ts"] } }
             """);
         scratch.Write("gr-woods/scripts/out/woods.js", """
+            on("character.removed", (event) => say(`${event.character} is gone: ${event.reason}`));
             const on_one = (id, work) => op({ op: "apply", creature: id, do: work });
             command("hurt", (words) => on_one(words[1], { op: "damage", track: "gr-rules:hp", amount: words[2] }));
             command("raise", (words) => on_one(words[1], { op: "alter_level", amount: words[2] }));
@@ -199,7 +217,7 @@ public sealed class GrowthTests
               { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 300, "turn_ms": 100 },
               { "type": "character", "id": "hero", "name": "Hero", "progression": { "levels": [{ "class": "gr-rules:beast", "gain": 6 }] }, "vitals": { "tracks": { "hp": { "current": 6, "max": 6 } } }, "stats": { "wit": 9 } },
               { "type": "character", "id": "wolf", "name": "Wolf", "progression": { "levels": [{ "class": "gr-rules:beast", "gain": 6 }]{{plan}} }, "vitals": { "tracks": { "hp": { "current": 6, "max": 6 } } }, "stats": { "wit": 6 }, "faction": { "id": "wild" }, {{hunter}} },
-              { "type": "character", "id": "goblin", "name": "Goblin", "vitals": { "tracks": { "hp": "2" } }, "stats": { "wit": 5 }, "faction": { "id": "goblins" }, {{hunter}}, "combat": { "acts_as": { "level": 1 }, "xp": 30 } },
+              { "type": "character", "id": "goblin", "name": "Goblin", {{keep}}"vitals": { "tracks": { "hp": "2" } }, "stats": { "wit": 5 }, "faction": { "id": "goblins" }, {{hunter}}, "combat": { "acts_as": { "level": 1 }, "xp": 30 } },
               { "type": "party", "id": "pack", "name": "Wolf pack", "members": [{ "character": "wolf", "count": 2 }] },
               { "type": "party", "id": "goblins", "name": "Goblins", "members": [{ "character": "goblin", "count": 2 }], "position": { "area": "glade", "at": [5, 0] } },
               { "type": "event", "id": "wolf_lesson", "kind": "experience", "amount": "200", "each": true, "to": ["gr-woods.wolf.5"] },

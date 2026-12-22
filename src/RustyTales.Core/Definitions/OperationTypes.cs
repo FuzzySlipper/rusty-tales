@@ -195,15 +195,17 @@ public static class OperationTypes
 
     public static DefinitionType Summon { get; } = new(
         "summon",
-        "Spawns additional characters into the acting creature's side during combat, with deterministic IDs and initiative.",
+        "The acting creature calls up characters. In a turn-based fight they join its side, and leave with the fight unless lasts_ms gives them longer. Anywhere else they stand beside it, bound to it: they follow it, take its faction if they have none, and join its fights.",
         [
             new("character", new ReferenceKind("character"), true, "The character definition to summon."),
             new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "How many to summon (whole number >= 0); without it, 1."),
             new("chance", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional probability from 0 to 1 that reinforcements answer the call; without it, 1."),
             new("group", new EnumKind(["same", "new"]), false, "Whether summoned characters join the summoner's group (\"same\", the default) or form a new group on the same side (\"new\")."),
             new("row", new IntegerKind(), false, "The line (1 the leading line, at least 1) summoned characters stand on in a fight on boards (see the combat's board_width); without it, the summoner's line for group \"same\", else a new line behind the side's deepest."),
+            new("lasts_ms", new ExpressionKind(ExprType.Number, ActionRoots), false, "How long they stay, in milliseconds of game time. They then outlive a fight they were called up in, bound to the summoner. Without it, they stay as long as the fight, or for good outside one."),
+            Domains.TemporaryCapability.Items,
         ],
-        """{ "op": "summon", "character": "orc", "count": "1d2", "chance": "0.5", "group": "same" }""");
+        """{ "op": "summon", "character": "imp", "count": "1d2", "chance": "0.5", "lasts_ms": "60000", "items": "vanish" }""");
 
     public static DefinitionType IdentifyEnemies { get; } = new(
         "identify_enemies",
@@ -572,7 +574,7 @@ public static class OperationTypes
         "Two-way item transfer between party pack, member packs (\"pack:<member>\"), map container objects (\"object:<id>\"), another character's pack (\"character:<id>\", or a targeted spell's creature), what a party carries in common (\"party:<id>\"), floor cells (\"floor:<x>,<y>\"), and the town vault (\"vault\"), preserving per-copy state and enforcing ownership/container rules. Pass opaque \"place\" to move one exact copy from any holder.",
         [
             new("place", new TextKind(), false, "Optional opaque EntityPlace key (returned by pack/party/items_in/shop_offers; re-read after moving) naming the exact item copy to move. Overrides \"from\" and \"item\"."),
-            new("from", new TextKind(), false, "Source container: \"pack\", \"pack:<member>\", \"object:<id>\", \"character:<id>\", \"party:<id>\", \"floor:<x>,<y>\", \"vault\", or \"target\" (default when targeted by a spell and \"place\" is omitted)."),
+            new("from", new TextKind(), false, "Source container: \"pack\", \"object:<id>\" (\"object:<area>@<id>\" in another area), \"character:<id>\", \"party:<id>\", \"floor:<x>,<y>\", \"vault\", or \"target\" (default when targeted by a spell and \"place\" is omitted)."),
             new("to", new TextKind(), false, "Destination container: \"pack\" (default), \"pack:<member>\", \"object:<id>\", \"character:<id>\", \"party:<id>\", \"floor:<x>,<y>\", \"vault\", or \"target\"."),
             new("item", new ReferenceKind("item"), false, "Optional specific item ID to transfer; without it (and without \"place\"), takes the first available item."),
             new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional number of copies to transfer (default 1; ignored when \"place\" targets a single copy)."),
@@ -839,6 +841,7 @@ public static class OperationTypes
             new("sprite", new TextKind(), false, "The asset (module:id) it is drawn with whatever its state, or \"\" to go back to what its definition says."),
             new("passable", new BooleanKind(), false, "Whether others can walk through the cell it stands in from now on, and still talk to it."),
             new("acts_every_turns", new IntegerKind(), false, "It acts once every this many turns from now on (at least 1)."),
+            new("follow", new TextKind(), false, "ID of a character it follows from now on, whatever its movement and schedule say, or \"\" to follow nobody. It walks after them, and is there beside them when they come to another area."),
         ],
         """{ "op": "set_behavior", "character": "wild.cave.cocoon", "state": "adult" }""");
 
@@ -931,7 +934,7 @@ public static class OperationTypes
         (Identify, OperationScope.Creature),
         (Uncurse, OperationScope.Creature),
         (SetItemState, OperationScope.Creature),
-        (Summon, OperationScope.TurnFight),
+        (Summon, OperationScope.World),
         (IdentifyEnemies, OperationScope.TurnFight),
         (AlterStat, OperationScope.Creature),
         (SetStat, OperationScope.Creature),

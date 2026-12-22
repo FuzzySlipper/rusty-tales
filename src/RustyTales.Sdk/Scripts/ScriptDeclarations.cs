@@ -326,19 +326,28 @@ public static class ScriptDeclarations
 
         foreach (IGrouping<string, ScriptNamespaceQuery> group in registry.ScriptNamespaceQueries.GroupBy(query => query.Namespace))
         {
-            text.Append("/** Read-only ").Append(group.Key).AppendLine(" queries: they read live state and change nothing, so they are safe in read-only hooks and decide phases. */");
-            text.Append("declare namespace ").Append(group.Key).AppendLine(" {");
+            bool named = group.Key.Length > 0;
+            string indent = named ? "    " : "";
+            if (named)
+            {
+                text.Append("/** Read-only ").Append(group.Key).AppendLine(" queries: they read live state and change nothing, so they are safe in read-only hooks and decide phases. */");
+                text.Append("declare namespace ").Append(group.Key).AppendLine(" {");
+            }
+
             foreach (ScriptNamespaceQuery query in group)
             {
-                text.Append("    /** ").Append(query.Description.Replace("*/", "* /", StringComparison.Ordinal))
+                text.Append(indent).Append("/** ").Append(query.Description.Replace("*/", "* /", StringComparison.Ordinal))
                     .Append(" Example: `").Append(query.Example.Replace("*/", "* /", StringComparison.Ordinal)).AppendLine("` */");
                 int requiredCount = Math.Max(0, query.Parameters.Count - query.OptionalCount);
-                text.Append("    function ").Append(query.Name).Append('(')
+                text.Append(indent).Append(named ? "function " : "declare function ").Append(query.Name).Append('(')
                     .Append(string.Join(", ", query.Parameters.Select((param, index) => $"{param.Name}{(index >= requiredCount ? "?" : "")}: {param.Type.ToTypeScript(optionalNullableFields: true)}")))
                     .Append("): ").Append(FieldType(query.Returns, types)).AppendLine(";");
             }
 
-            text.AppendLine("}");
+            if (named)
+            {
+                text.AppendLine("}");
+            }
         }
 
         return text.ToString();

@@ -1,5 +1,7 @@
 using System.Text.Json;
+using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Random;
@@ -12,7 +14,7 @@ internal static class CharacterMaker
     /// <summary>
     /// A new character made from <paramref name="definition"/>, for a fight outside any campaign: what the definition
     /// leaves to dice is rolled with <paramref name="evaluator"/>'s. In a campaign, <see cref="Start"/> it, give it its
-    /// ID, then <see cref="Finish(RuleSet, Character, ulong)"/> it.
+    /// ID, then <see cref="Finish(RuleSet, Character, CampaignState)"/> it.
     /// </summary>
     /// <param name="level">The level it acts at, instead of the definition's.</param>
     public static Character Make(RuleSet rules, Definition definition, string name, Evaluator evaluator, int? level = null)
@@ -37,11 +39,14 @@ internal static class CharacterMaker
     }
 
     /// <summary>
-    /// Finishes someone who has joined a campaign: the dice follow from its <paramref name="seed"/> and their ID, so
-    /// they don't depend on who else was made before.
+    /// Finishes someone who has joined <paramref name="campaign"/>: the dice follow from its seed and their ID, so they
+    /// don't depend on who else was made before, and any time they have to stay starts now.
     /// </summary>
-    public static void Finish(RuleSet rules, Character character, ulong seed) =>
-        Finish(rules, character, new Evaluator(rules, new DiceRoller(DeterministicRandom.Shared, seed, $"character.made:{character.Id}")));
+    public static void Finish(RuleSet rules, Character character, CampaignState campaign)
+    {
+        Finish(rules, character, new Evaluator(rules, new DiceRoller(DeterministicRandom.Shared, campaign.Seed, $"character.made:{character.Id}")));
+        TemporaryCharacters.Begin(character, campaign.Time.GameMs);
+    }
 
     /// <summary>
     /// Works out what <paramref name="character"/>'s definition gives as expressions and it doesn't have yet: its

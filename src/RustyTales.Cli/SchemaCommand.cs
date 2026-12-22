@@ -1356,7 +1356,7 @@ internal static class SchemaCommand
 
         foreach (IGrouping<string, ScriptNamespaceQuery> group in domains.ScriptNamespaceQueries.GroupBy(query => query.Namespace))
         {
-            output.Line($"{group.Key}.* queries (read-only; safe in read-only hooks and decide phases):");
+            output.Line($"{(group.Key.Length == 0 ? "Object-argument" : $"{group.Key}.*")} queries (read-only; safe in read-only hooks and decide phases):");
             foreach (ScriptNamespaceQuery query in group)
             {
                 int required = query.Parameters.Count - query.OptionalCount;

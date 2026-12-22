@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
@@ -89,6 +90,17 @@ internal sealed class FightSave(StateReadContext context)
         }
 
         writer.WriteEndArray();
+        if (pending.Departed.Count > 0)
+        {
+            writer.WriteStartArray("departed");
+            foreach (Character departed in pending.Departed)
+            {
+                CharacterFile.Write(writer, departed);
+            }
+
+            writer.WriteEndArray();
+        }
+
         writer.WriteStartArray("participants");
         foreach (PendingCombatantSource participant in pending.Participants)
         {
@@ -267,6 +279,18 @@ internal sealed class FightSave(StateReadContext context)
         else
         {
             pending.Created.AddRange(created.EnumerateArray().Select(id => id.GetString()!));
+        }
+
+        if (data.TryGetProperty("departed", out JsonElement departed) && departed.ValueKind == JsonValueKind.Array)
+        {
+            int index = 0;
+            foreach (JsonElement gone in departed.EnumerateArray())
+            {
+                if (CharacterFile.Read(gone, $"$.pending.departed[{index++}]", _rules, context.Error, context.Dropped) is Character character)
+                {
+                    pending.Departed.Add(character);
+                }
+            }
         }
 
         if (!data.TryGetProperty("participants", out JsonElement participants) || participants.ValueKind != JsonValueKind.Array)

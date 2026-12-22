@@ -481,7 +481,7 @@ public sealed class FightTimeTests
         timer("ambush", () => op({ op: "run_event", event: "ft-camp:fight" }));
         timer("nap", () => op({ op: "advance_time", minutes: 1 / 6, reason: "nap" }));
         command("rush", () => { op({ op: "advance_time", minutes: 0.05, reason: "rush" }); });
-        on("clock.jumped", (event) => { set("jumps", `${state.jumps}${event.reason} ${event.game_ms} at ${read("campaign.now_ms")};`); });
+        on("clock.jumped", (event, state) => { set("jumps", `${state.jumps}${event.reason} ${event.game_ms} at ${read("campaign.now_ms")};`); });
         command("watch", (words) => { op({ op: "start_group", simulation: "watch", group: "poisoner", state: { woken: 0 }, next: Number(words[1]) }); });
         simulation("watch", { wake(group) {
             if (read("vars.divisor") === 0) throw new Error("planted");
@@ -498,7 +498,7 @@ public sealed class FightTimeTests
         scratch.Manifest("ft-camp", """
             { "format": 1, "id": "ft-camp", "kind": "campaign", "version": "0.1.0", "title": "Fight time",
               "requires": [{ "id": "ft-rules", "version": "^0.1.0" }, { "id": "ft-art", "version": "^0.1.0" }],
-              "provenance": "Test.", "scripts": { "files": ["scripts/timers.ts"], "state": { "jumps": "string" }, "simulations": { "watch": { "state": { "record": { "woken": "number" } } } } } }
+              "provenance": "Test.", "scripts": { "files": ["scripts/timers.ts"], "state": { "jumps": "" }, "simulations": { "watch": { "state": { "record": { "woken": "number" } } } } } }
             """);
         scratch.Write("ft-camp/scripts/out/timers.js", Script);
         scratch.Write("ft-rules/rules.json", """

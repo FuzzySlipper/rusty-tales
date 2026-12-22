@@ -293,6 +293,8 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Characters/CharacterMaker.cs` | Making a character from its definition and working out what the definition leaves to expressions and dice. Every character of a campaign gets its ID first and is rolled on dice scoped by campaign seed and that ID, so its roll doesn't depend on what else was made or rolled; `tales sim` rolls its own with the fight's dice |
 | `src/RustyTales.Core/Characters/CharacterIds.cs` | Campaign-local character ID allocation: one saved counter for numbered characters, and what each named ID was given to (`CharacterSource`: a definition, a place inside one, or a script's key), including removed residents, so a clash can name both |
 | `src/RustyTales.Core/Characters/CharacterCollection.cs` and `CharacterSelector.cs` | The campaign's ID-keyed character collection and ordered membership lists, who stands in each area by themselves, and shared ID/number/unambiguous-name resolution for player commands |
+| `src/RustyTales.Core/Domains/Party/Temporary.cs` | `TemporaryCharacters` (`runner.Temporaries`): the `temporary` block, `set_temporary`, the clock work that ends a stay, summons outside fights, whoever joins a fight beside the one they are bound to, and `Remove`, the one way a character leaves the campaign, after `character.removed` |
+| `src/RustyTales.Core/Domains/Actors/Following.cs` | Who walks after whom, on a map and from one area to the next |
 | `src/RustyTales.Core/Characters/LevelPlan.cs` | Levels no player chooses for: those anyone outside the player's party takes by their definition's `progression.plan`, those `alter_level` gives, and the load check that every such choice is planned |
 | `src/RustyTales.Core/Characters/CharacterRules.cs` and `LifepathRules.cs` | Creating characters (attributes, race, class checks, level-1 hit points, declared currency balances, staged profession/personal skill choices, starting equipment and data-driven term careers), giving them a portrait asset, applying milestones and skill improvements, and gaining levels in one class or several, from character-creation, lifepath, advancement, race and class data; lifepath throws use the caller's Engine-backed dice and apply table choices to the existing attributes, stat bonuses, balances and equipment |
 | `src/RustyTales.Core/Characters/CharacterFile.cs` | The character JSON file, including staged skill-choice progress, lifepath age, choices, rolls and results, saved condition timers (through `DurableCombatantState`) and refusing one made under a different module set |
@@ -597,9 +599,14 @@ skill-point pools and mastery tiers, `skill_teacher` and `promote` events,
 with irreversible `exclusive_group` paths, and the `skills` projection slice.
 
 `CraftingDomain` (`Domains/Crafting/`) owns the `recipe` type, its read checks
-(`recipe.inputs`, `recipe.outputs`, `recipe.entry`) and the `craft`, `mix`
-and `recipes` commands, over `Crafting` (`runner.Crafting.Recipes` is what
-the Game's crafting panel lists). `RestDomain` (`Domains/Rest/`) owns the
+(`recipe.inputs`, `recipe.outputs`, `recipe.entry`), the `craft` operation and
+`can_craft` query for any character, the `craft.finished` event point, and the
+player's `craft`, `mix` and `recipes` commands. All of them go through
+`Crafting`: `Plan` says what a crafter would use from given places and why they
+can't, and `Craft` carries it out (`runner.Crafting.Recipes` is what the Game's
+crafting panel lists). `ItemPlaces` (`Domains/Items/`) reads the places that
+data and scripts name (`pack`, `character:`, `party:`, `object:`, `floor:`,
+`vault`) for both crafting and `transfer_item`. `RestDomain` (`Domains/Rest/`) owns the
 `rest` event kind, the ruleset's `resting` policy type and their set check
 (`event.rest`, `resting.duration`), over `Resting`. A rest's camp ambush is
 an encounter fight, so the fight's end still reads the rest's `ambush`
@@ -1664,7 +1671,9 @@ its health or items.
 A fight's enemies and summons are characters too. `CharacterMaker` makes each from
 its definition, and `Fights` gives it a numbered ID (`tale.goblin.17`), adds it to the
 campaign's characters and lists it in the pending fight's `created`. When the fight
-ends, those and no others leave the campaign. One that has a class or level without
+ends, those leave the campaign, except summons given a time of their own
+(`Fights.Staying`), who go back beside their summoner. Anyone whose time runs out
+during the fight leaves it then. One that has a class or level without
 having taken any acts at that level (`Character.ActsAs`): it uses the class's tables,
 and doesn't have the class's actions.
 

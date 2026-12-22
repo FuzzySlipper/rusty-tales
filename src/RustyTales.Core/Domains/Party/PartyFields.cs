@@ -139,7 +139,7 @@ internal static class PartyFields
                 return [];
             }
 
-            CharacterMaker.Finish(rules, person, state.Seed);
+            CharacterMaker.Finish(rules, person, state);
             return [person];
         }
 
@@ -148,7 +148,7 @@ internal static class PartyFields
         {
             Character one = CharacterMaker.Start(rules, definition, many == 1 ? definition.Name : $"{definition.Name} {number}");
             characters.AddNumbered(one);
-            CharacterMaker.Finish(rules, one, state.Seed);
+            CharacterMaker.Finish(rules, one, state);
             made.Add(one);
         }
 

@@ -386,6 +386,24 @@ limit, commands, and a defeat that a `party.defeat` hook may turn into waking
 somewhere else at a cost. A campaign can also have one `player` character and no
 party ([migrations/any-group-is-a-party.md](migrations/any-group-is-a-party.md)).
 
+A **temporary** character is an ordinary one whose time runs out. Its
+`temporary` block says how long it stays (`lasts_ms`) and whether what it has
+drops or vanishes when it goes; `set_temporary` changes that, and binds it to
+someone. `summon` makes characters bound to whoever acts, in a fight or out of
+one: they stand beside the summoner, follow them, and join their fights. A
+bound character's time is game time, so it runs out in a fight, during a rest
+or far from the player alike. `behavior.movement` `"follow"` and
+`set_behavior`'s `follow` have anyone walk after someone, into other areas too.
+
+Whoever leaves the campaign for good goes one way: `character.removed` is
+raised while they can still be read and their things moved, then what they
+have is put down or goes with them, and nothing about them is kept. Dead
+characters stay, on no map, if they are someone in particular: written in a
+module, made with a key, or once in the player's party. One of a number, such
+as the third wolf of a pack, is removed with its body. `keep` on the character
+says otherwise
+([migrations/temporary-characters-and-crafting.md](migrations/temporary-characters-and-crafting.md)).
+
 How one character feels about another is an **attitude**: `hostile`, `neutral`
 or `friendly`. It goes one way, so a wolf can hunt a porter who isn't its enemy.
 The first of these decides: the character's own attitude to the other, to the
@@ -1241,12 +1259,20 @@ shop does.
   the game, awaits input, or moves the party.
 - **Declarative recipes (`recipe`, `mix`/`craft`).** Rulesets and campaigns
   may declare `recipe` definitions (`id`, `name`, `description`?, `when`?,
-  `check`?, `refund_on_failure`?, `inputs`, `outputs`, `text`?, `failure_text`?)
+  `requires`?, `requires_text`?, `tools`?, `check`?, `refund_on_failure`?,
+  `inputs`, `outputs`, `text`?, `failure_text`?)
   whose inputs and outputs can each be items (`item`, `count`?, output `charges`?)
   or character tracks (`track`, `amount` expression). Players inspect available
   recipes with `recipes` and execute them with `mix [member] <recipe>` or
-  `craft [member] <recipe>` (or through the Game UI's `Craft` drawer). All
-  inputs are validated atomically before anything is consumed.
+  `craft [member] <recipe>` (or through the Game UI's `Craft` drawer).
+  `requires` is what the crafter has to be, and `tools` are items they need at
+  hand and keep. Anyone can work at a recipe: the `craft` script operation
+  names the character, the places supplies come from (`from`: their pack, a
+  party's stash, an object, the floor) and where the result goes (`to`). The
+  check, the track costs and the skill practice are that character's, and no
+  other place is touched. `can_craft` answers the same question without doing
+  it: whether, why not, and what it would use. A refusal changes nothing; a
+  failed check is an outcome, and `craft.finished` reports it like a success.
 - **Puzzle-room floor triggers (`triggers`) and sealed-room movement.** Both `area` and `encounter` may
   declare floor `triggers` (`id`?, `at`, `when`?, `once`?, `text`?, `set`?,
   `event`?, plus `open` door / `open_cells` / `close_cells` / `toggle_cells`
