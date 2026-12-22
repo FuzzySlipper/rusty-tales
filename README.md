@@ -185,7 +185,8 @@ no `--project` flag. Module edits reload as content bundles without a restart.
   requirements and persists ruleset-bound characters across campaigns with
   fail-open import. A character receives a campaign-local ID when it enters an
   adventure; reordering or renaming it does not change that ID or the owner in
-  its item addresses.
+  its item addresses. Scripts name characters by that ID
+  ([docs/migrations/characters-by-id.md](docs/migrations/characters-by-id.md)).
 - **Multiplayer:** host from the title screen's **Play together** panel and
   share the invite; the host runs Core, players vote on menus and control their
   own characters in combat.

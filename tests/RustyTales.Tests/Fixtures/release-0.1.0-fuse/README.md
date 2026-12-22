@@ -20,6 +20,13 @@ it is and when it was due, so that steps, jumps and reloads agree. A fuse's
 damage is therefore a different roll, and the test ignores those numbers. The
 order, times, text and results still have to match.
 
+One break is intended. Since #12106 scripts name characters by ID, and
+`powder-fuse` names the party members it wounds. The pack is unchanged, and a
+test checks that the current build refuses that line and says what to do. The
+replays use `powder-fuse` built from `source/` with the one-word change that
+[characters-by-id.md](../../../../docs/migrations/characters-by-id.md) asks
+for (`member.name` to `member.id`), beside the original packs of the rest.
+
 ## What is here
 
 - `modules/`: the packed `.rpak` files, as `tales workspace export` wrote them on v0.1.0.
@@ -65,8 +72,8 @@ order, times, text and results still have to match.
     refuses with its reason, and its module's state survives a save.
 - `transcripts/<campaign>/`: what v0.1.0 printed for each script. On
   v0.1.0 the Linux and Windows releases printed the same.
-- `source/`: the module sources the packs were made from, for reading only.
-  Nothing loads them.
+- `source/`: the module sources the packs were made from, for reading.
+  Only `powder-fuse` is loaded, for the change above.
 
 Run headless on v0.1.0 (seed 7 for `powder`, 11 for `mines` and `mines-drill`):
 

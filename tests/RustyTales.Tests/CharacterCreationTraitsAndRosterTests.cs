@@ -137,6 +137,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
                 "weight": 3,
                 "equip_when": "self.trait.gender == \"female\""
               },
+              { "type": "condition", "id": "weary", "name": "Weary" },
               { "type": "item", "id": "ration", "name": "Travel Ration", "kind": "consumable", "cost": 5, "currency": "gp", "weight": 0.5 },
               { "type": "item", "id": "wand", "name": "Charged Wand", "kind": "misc", "cost": 20, "currency": "gp", "weight": 0.5, "charges": 5, "max_charges": 5, "use": { "target": "ally", "operations": [ { "op": "heal", "track": "hp", "amount": "5" } ] } },
               { "type": "item", "id": "satchel", "name": "Field Satchel", "kind": "misc", "cost": 10, "currency": "gp", "weight": 1, "container": { "spaces": 4 } },
@@ -1036,9 +1037,16 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Do("hotbar bind 1 command look");
         Do($"limp character:{porter}");
         KeyedState.SetMapValue(rules, runner.State, $"character:{porter}", "affinity", "smith", 42m);
+        Definition ration = rules.Find(DefinitionTypes.Item, "ration", out _)!;
+        Definition weary = rules.Find(DefinitionTypes.Condition, "weary", out _)!;
+        runner.State.Party[1].Equipment.Add(ration);
+        runner.State.Party[1].ActiveConditions.Apply(weary);
 
         void OnlyThePorterHasThem()
         {
+            Character holder = Assert.Single(runner.State.Characters.AllCharacters.All, character => character.Conditions.Contains(weary));
+            Assert.Equal(porter, holder.Id);
+            Assert.Equal(porter, Assert.Single(runner.State.Characters.AllCharacters.All, character => character.Equipment.Contains(ration)).Id);
             Assert.Equal("look", Hotbar().SlotsFor(porter)[1].Id);
             Assert.Empty(Hotbar().SlotsFor(leif));
             Assert.Equal([$"character:{porter}"], Clips().Keys);
@@ -1066,6 +1074,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
         string second = IdOf(runner, "Porter");
         Assert.NotEqual(porter, second);
         Assert.Empty(Hotbar().SlotsFor(second));
+        Assert.DoesNotContain(runner.State.Characters.AllCharacters.All, character => character.Conditions.Contains(weary) || character.Equipment.Contains(ration));
         Assert.DoesNotContain($"character:{second}", Clips().Keys);
         Assert.Equal(0m, KeyedState.GetMapValue(rules, runner.State, $"character:{second}", "affinity", "smith"));
         Assert.Contains(runner.Execute($"limp character:{porter}", DeterministicRandom.Shared), fact => fact.Kind == "script_failed" && fact.Describe().Contains(porter, StringComparison.Ordinal));

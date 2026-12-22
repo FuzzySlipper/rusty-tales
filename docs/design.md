@@ -1472,11 +1472,30 @@ sources.
 Saves are temporary development data until Tales has players: a format change
 raises the section's version, old saves are refused, and nothing migrates them.
 
+Every character in a campaign has one permanent ID. An `npc` definition gives
+`<module>.<id>` and is one person, who enters a campaign at most once; a
+player's or imported character gets `<name>.<number>` from a counter that only
+goes up. A character written inside another definition gets
+`<module>.<definition>.<id>`, and one a script makes with a key gets
+`<calling module>.<id>.<key>`, so modules can't take each other's names. Two
+sources can still spell one ID (a key and an inline character of the same
+name); the second is refused with both named. Keys and inline names start with
+a letter, so they never read as a number. Scripts name characters by ID only;
+a player's command also takes a party number or an unambiguous name
+([migrations/characters-by-id.md](migrations/characters-by-id.md)).
+
+A domain gives characters state of its own by registering a
+`CharacterCapability<T>`: a name, a definition shape and check, a versioned
+save form, a copy and a script view. The state lives on the character, so it
+is copied, saved and removed with it, and a character without the capability
+stores nothing for it. `tales schema character-capabilities` lists what is
+registered.
+
 The `party` section writes each campaign character once in `characters`.
 Its party, reserve and absent lists contain character IDs; stranded entries
 pair an ID with a location, and the selected member is also an ID. The saved
-counter and set of used written IDs keep a removed character's ID from being
-given to someone else. Character-scoped maps and bitsets address this
+counter and the record of what each named ID was given to keep a removed
+character's ID from being given to someone else. Character-scoped maps and bitsets address this
 collection by ID, including characters outside the active party.
 The canonical condition target for a character is `character:<id>`; personal
 items use `pack:<id>:<cell>` and `worn:<id>:<slot>:<position>`, and the shared
