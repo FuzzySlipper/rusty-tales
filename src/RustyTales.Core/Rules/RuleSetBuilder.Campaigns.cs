@@ -100,6 +100,10 @@ public sealed partial class RuleSetBuilder
             {
                 CheckSpell(definition);
             }
+            else if (definition.Type == Domains.Tactics.TacticsActionTypes.TimedAction)
+            {
+                CheckOnMapCombatAction(definition);
+            }
             else if (definition.Type == DefinitionTypes.Slot)
             {
                 CheckSlot(definition);
@@ -3081,6 +3085,91 @@ public sealed partial class RuleSetBuilder
         return hasCondition;
     }
 
+    /// <summary>What only a turn-based fight runs, of the operations a combat action may list.</summary>
+    private static readonly HashSet<string> TurnFightOperations = new(StringComparer.Ordinal)
+    {
+        "move", "flee", "grant_budget", "reduce_damage", "summon", "identify_enemies", "place_field", "dispel_field",
+        "resist_save", "apply_combat_effect", "remove_combat_effect", "switch_side", "transform", "time_stop", "tween_object",
+    };
+
+    /// <summary>A timed action's <c>combat_action</c> runs on the map, with no turns: refuses an action that needs what only a turn-based fight has.</summary>
+    private void CheckOnMapCombatAction(Definition timedAction)
+    {
+        if (!_rules.References.TryGetValue((timedAction, "$.combat_action"), out Definition? action))
+        {
+            return;
+        }
+
+        void Refuse(string at, string why) =>
+            Error(timedAction, "timed_action.combat_action", "$.combat_action", $"{action.QualifiedId} can't be struck on the map: its {at[2..]} {why}");
+
+        foreach (string field in new[] { "portions", "swings", "check_target_bonus", "hit_location", "location_outcomes" })
+        {
+            if (action.Json.TryGetProperty(field, out _))
+            {
+                Refuse($"$.{field}", "is only worked out in a turn-based fight. Give the timed action a combat action without it.");
+            }
+        }
+
+        void CheckOperations(JsonElement operations, string operationsPath)
+        {
+            for (int index = 0; index < operations.GetArrayLength(); index++)
+            {
+                JsonElement operation = operations[index];
+                string path = $"{operationsPath}[{index}]";
+                string op = operation.GetProperty("op").GetString()!;
+                if (TurnFightOperations.Contains(op))
+                {
+                    Refuse(path, $"is a {op} operation, which only runs in a turn-based fight.");
+                }
+                else if (op == "apply_condition")
+                {
+                    foreach (string field in new[] { "rounds", "values" }.Where(field => operation.TryGetProperty(field, out _)))
+                    {
+                        Refuse($"{path}.{field}", "is only kept in a turn-based fight. For a condition that wears off, use the timed action's own hit operations with duration_ms instead of combat_action.");
+                    }
+
+                    if (_rules.References.TryGetValue((action, $"{path}.condition"), out Definition? condition)
+                        && TurnFightCondition(condition, "the map's fights") is string why)
+                    {
+                        Refuse($"{path}.condition", $"is {condition.QualifiedId}. {why}");
+                    }
+                }
+
+                foreach (string branch in new[] { "then", "else" })
+                {
+                    if (op == "if" && operation.TryGetProperty(branch, out JsonElement branchOps))
+                    {
+                        CheckOperations(branchOps, $"{path}.{branch}");
+                    }
+                }
+
+                if (op == "check" && operation.TryGetProperty("outcomes", out JsonElement checkOutcomes))
+                {
+                    CheckOutcomes(checkOutcomes, $"{path}.outcomes");
+                }
+            }
+        }
+
+        void CheckOutcomes(JsonElement outcomes, string path)
+        {
+            foreach (JsonProperty outcome in outcomes.EnumerateObject())
+            {
+                CheckOperations(outcome.Value, $"{path}.{outcome.Name}");
+            }
+        }
+
+        if (action.Json.TryGetProperty("outcomes", out JsonElement actionOutcomes))
+        {
+            CheckOutcomes(actionOutcomes, "$.outcomes");
+        }
+
+        if (action.Json.TryGetProperty("always", out JsonElement always))
+        {
+            CheckOperations(always, "$.always");
+        }
+    }
+
     private void CheckSpell(Definition definition)
     {
         if (definition.Json.TryGetProperty("skill", out JsonElement skillEl))
@@ -3181,22 +3270,33 @@ public sealed partial class RuleSetBuilder
             return;
         }
 
+        if (TurnFightCondition(condition, context) is string why)
+        {
+            Error(owner, rule, path, why);
+        }
+    }
+
+    /// <summary>Why <paramref name="condition"/> only works in a turn-based fight, or null when it lasts outside one.</summary>
+    private static string? TurnFightCondition(Definition condition, string context)
+    {
         if (condition.Json.TryGetProperty("instant", out JsonElement instant) && instant.GetBoolean())
         {
-            Error(owner, rule, path, $"Instant conditions are combat operations; {context} need a condition that remains on the character.");
+            return $"Instant conditions are combat operations; {context} need a condition that remains on the character.";
         }
 
         if (condition.Json.TryGetProperty("on_apply", out _))
         {
-            Error(owner, rule, path, $"Conditions with on_apply need the combat operation executor; {context} need a durable condition without an apply hook.");
+            return $"Conditions with on_apply need the combat operation executor; {context} need a durable condition without an apply hook.";
         }
 
         bool hasStepTick = condition.Json.TryGetProperty("each_step", out _) || condition.Json.TryGetProperty("each_action_turn", out _);
         if (condition.Json.TryGetProperty("rounds_end", out _)
             || (!hasStepTick && (condition.Json.TryGetProperty("each_turn", out _) || condition.Json.TryGetProperty("end_of_turn", out _))))
         {
-            Error(owner, rule, path, $"Turn hooks and turn duration belong to combat; {context} need a durable condition without combat timing.");
+            return $"Turn hooks and turn duration belong to combat; {context} need a durable condition without combat timing.";
         }
+
+        return null;
     }
 
     private void CheckTextViews(Definition definition)

@@ -16,89 +16,17 @@ namespace RustyTales.Core.Combat;
 /// </summary>
 public sealed partial class CombatRunner
 {
-    private sealed class ScheduledSlot
-    {
-        public required string Id { get; init; }
-
-        public required string ActorId { get; set; }
-
-        public int Tick { get; set; }
-
-        public int SlotIndex { get; set; }
-
-        public string Order { get; set; } = string.Empty;
-
-        public string? ActionId { get; set; }
-
-        public List<string>? TargetIds { get; set; }
-
-        public string? Tag { get; set; }
-
-        public int Priority { get; set; }
-
-        public bool Executed { get; set; }
-    }
-
-    private sealed class MutableCombatOrder
-    {
-        public required string ActorId { get; init; }
-
-        public string Order { get; set; } = string.Empty;
-
-        public string Stance { get; set; } = string.Empty;
-
-        public string? ActionId { get; set; }
-
-        public List<string>? TargetIds { get; set; }
-    }
-
-    private sealed class ActiveTimedEffect
-    {
-        public required string Id { get; init; }
-
-        public required string Kind { get; init; }
-
-        public required string Tag { get; init; }
-
-        public required string Name { get; set; }
-
-        public required string Scope { get; init; }
-
-        public int? TargetSide { get; init; }
-
-        public int? TargetGroup { get; init; }
-
-        public string? TargetActorId { get; init; }
-
-        public required string OwnerId { get; init; }
-
-        public decimal Power { get; set; }
-
-        public int RemainingRounds { get; set; }
-
-        public int? TickAt { get; set; }
-
-        public required string TickPhase { get; init; }
-
-        public decimal DecayPerRound { get; set; }
-
-        public string? SourceDefinitionId { get; init; }
-
-        public string? TickOperationPath { get; init; }
-
-        public int PlacedRound { get; init; }
-
-        public int LastTickedRound { get; set; }
-    }
-
     private int _currentTick;
     private int _nextSlotSequence;
-    private readonly List<ScheduledSlot> _scheduledSlots = [];
-    private ScheduledSlot? _activeSlot;
+    private readonly List<CombatScheduleSlotState> _scheduledSlots = [];
+    private string? _activeSlotId;
     private bool _activeSlotHandledByOrder;
-    private readonly Dictionary<string, MutableCombatOrder> _combatantOrders = new(StringComparer.Ordinal);
+
+    private CombatScheduleSlotState? ActiveSlot => _activeSlotId is string id ? _scheduledSlots.Find(slot => slot.Id == id) : null;
+
+    private readonly Dictionary<string, CombatOrderState> _combatantOrders = new(StringComparer.Ordinal);
     private int _nextTimedEffectSequence;
-    private readonly List<ActiveTimedEffect> _timedEffects = [];
+    private readonly List<CombatTimedEffectState> _timedEffects = [];
     private CombatPendingEffectPulseState? _pendingEffectPulse;
     private readonly List<CombatQueuedScriptOp> _queuedCombatScriptOps = [];
     private bool _pendingRoundStartSchedule;
@@ -194,9 +122,9 @@ public sealed partial class CombatRunner
 
     internal int CurrentTick => _currentTick;
 
-    internal string? ActiveSlotId => _activeSlot?.Id;
+    internal string? ActiveSlotId => _activeSlotId;
 
-    internal int ActiveSlotIndex => _activeSlot?.SlotIndex ?? -1;
+    internal int ActiveSlotIndex => ActiveSlot?.SlotIndex ?? -1;
 
     internal CombatClockObservation ObserveClock() => new(
         ScheduleMode,
@@ -204,54 +132,19 @@ public sealed partial class CombatRunner
         _currentTick,
         TicksPerRound,
         ScheduleDirection,
-        _activeSlot?.Id,
-        _activeSlot?.SlotIndex ?? -1);
+        ActiveSlot?.Id,
+        ActiveSlot?.SlotIndex ?? -1);
 
-    internal IReadOnlyList<CombatScheduleSlotState> ObserveScheduledSlots() => _scheduledSlots
-        .Select(slot => new CombatScheduleSlotState(
-            slot.Id,
-            slot.ActorId,
-            slot.Tick,
-            slot.SlotIndex,
-            slot.Order,
-            slot.ActionId,
-            slot.TargetIds is null ? null : [.. slot.TargetIds],
-            slot.Tag,
-            slot.Priority,
-            slot.Executed))
-        .ToList();
+    internal IReadOnlyList<CombatScheduleSlotState> ObserveScheduledSlots() => _scheduledSlots.ToList();
 
-    internal IReadOnlyList<CombatOrderState> ObserveCombatantOrders() => _combatantOrders.Values
-        .OrderBy(o => o.ActorId, StringComparer.Ordinal)
-        .Select(o => new CombatOrderState(
-            o.ActorId,
-            o.Order,
-            o.Stance,
-            o.ActionId,
-            o.TargetIds is null ? null : [.. o.TargetIds]))
-        .ToList();
+    internal IReadOnlyList<CombatOrderState> ObserveCombatantOrders() =>
+        _combatantOrders.Values.OrderBy(order => order.ActorId, StringComparer.Ordinal).ToList();
 
-    internal IReadOnlyList<CombatTimedEffectState> ObserveTimedEffects() => _timedEffects
-        .Select(effect => new CombatTimedEffectState(
-            effect.Id,
-            effect.Kind,
-            effect.Tag,
-            effect.Name,
-            effect.Scope,
-            effect.TargetSide,
-            effect.TargetGroup,
-            effect.TargetActorId,
-            effect.OwnerId,
-            effect.Power,
-            effect.RemainingRounds,
-            effect.TickAt,
-            effect.TickPhase,
-            effect.DecayPerRound,
-            effect.SourceDefinitionId,
-            effect.TickOperationPath,
-            effect.PlacedRound,
-            effect.LastTickedRound))
-        .ToList();
+    internal IReadOnlyList<CombatTimedEffectState> ObserveTimedEffects() => _timedEffects.ToList();
+
+    /// <summary>Changes one scheduled slot in place.</summary>
+    private void SetSlot(CombatScheduleSlotState changed) =>
+        _scheduledSlots[_scheduledSlots.FindIndex(slot => slot.Id == changed.Id)] = changed;
 
     /// <summary>Highest active timed combat effect power with <paramref name="tag"/> affecting <paramref name="creature"/> (or battlefield when null).</summary>
     internal decimal TimedEffectPowerFor(Creature? creature, string tag)
@@ -263,7 +156,7 @@ public sealed partial class CombatRunner
 
         Combatant? member = creature is null ? null : OwnerOf(creature);
         decimal best = 0m;
-        foreach (ActiveTimedEffect effect in _timedEffects)
+        foreach (CombatTimedEffectState effect in _timedEffects)
         {
             if (!string.Equals(effect.Tag, tag, StringComparison.OrdinalIgnoreCase))
             {
@@ -304,6 +197,18 @@ public sealed partial class CombatRunner
         return clamped;
     }
 
+    /// <summary>The ID of a creature a script names, or null when it names none. One that isn't in the fight is refused.</summary>
+    private string? NamedByScript(string? id, string operation)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        return Find(id.Trim())?.Id
+            ?? throw new Sdk.Scripts.ScriptRefusedException($"{operation} names '{id.Trim()}', which is not in this fight.");
+    }
+
     internal string ScheduleSlot(
         string actorId,
         int tick,
@@ -314,24 +219,21 @@ public sealed partial class CombatRunner
         string? tag = null,
         int priority = 0)
     {
-        string normalizedActor = actorId?.Trim() ?? string.Empty;
+        string normalizedActor = NamedByScript(actorId, "schedule_slot") ?? string.Empty;
         int resolvedSlotIndex = slotIndex ?? (string.IsNullOrEmpty(normalizedActor)
             ? 0
             : _scheduledSlots.Count(s => string.Equals(s.ActorId, normalizedActor, StringComparison.Ordinal)));
         string id = $"slot-{++_nextSlotSequence}";
-        _scheduledSlots.Add(new ScheduledSlot
-        {
-            Id = id,
-            ActorId = normalizedActor,
-            Tick = NormalizeScheduledSlotTick(tick),
-            SlotIndex = Math.Max(0, resolvedSlotIndex),
-            Order = order?.Trim() ?? string.Empty,
-            ActionId = string.IsNullOrWhiteSpace(actionId) ? null : actionId.Trim(),
-            TargetIds = targetIds is { Count: > 0 } ? targetIds.Where(t => !string.IsNullOrWhiteSpace(t)).ToList() : null,
-            Tag = string.IsNullOrWhiteSpace(tag) ? null : tag.Trim(),
-            Priority = priority,
-            Executed = false,
-        });
+        _scheduledSlots.Add(new CombatScheduleSlotState(
+            id,
+            normalizedActor,
+            NormalizeScheduledSlotTick(tick),
+            Math.Max(0, resolvedSlotIndex),
+            order?.Trim() ?? string.Empty,
+            string.IsNullOrWhiteSpace(actionId) ? null : actionId.Trim(),
+            targetIds is { Count: > 0 } ? targetIds.Where(t => !string.IsNullOrWhiteSpace(t)).ToList() : null,
+            string.IsNullOrWhiteSpace(tag) ? null : tag.Trim(),
+            priority));
         return id;
     }
 
@@ -347,7 +249,7 @@ public sealed partial class CombatRunner
         bool cancel = false)
     {
         int matched = 0;
-        foreach (ScheduledSlot slot in _scheduledSlots)
+        foreach (CombatScheduleSlotState slot in _scheduledSlots.ToList())
         {
             if (slot.Executed)
             {
@@ -372,29 +274,17 @@ public sealed partial class CombatRunner
             matched++;
             if (cancel)
             {
-                slot.Executed = true;
+                SetSlot(slot with { Executed = true });
                 continue;
             }
 
-            if (newTick is int t)
+            SetSlot(slot with
             {
-                slot.Tick = NormalizeScheduledSlotTick(t);
-            }
-
-            if (newOrder is not null)
-            {
-                slot.Order = newOrder.Trim();
-            }
-
-            if (newActionId is not null)
-            {
-                slot.ActionId = string.IsNullOrWhiteSpace(newActionId) ? null : newActionId.Trim();
-            }
-
-            if (newPriority is int p)
-            {
-                slot.Priority = p;
-            }
+                Tick = newTick is int t ? NormalizeScheduledSlotTick(t) : slot.Tick,
+                Order = newOrder?.Trim() ?? slot.Order,
+                ActionId = newActionId is null ? slot.ActionId : string.IsNullOrWhiteSpace(newActionId) ? null : newActionId.Trim(),
+                Priority = newPriority ?? slot.Priority,
+            });
         }
 
         return matched;
@@ -414,38 +304,22 @@ public sealed partial class CombatRunner
             return false;
         }
 
-        string key = actorId.Trim();
+        string key = NamedByScript(actorId, "set_combat_order")!;
         if (clear)
         {
             return _combatantOrders.Remove(key);
         }
 
-        if (!_combatantOrders.TryGetValue(key, out MutableCombatOrder? record))
+        CombatOrderState current = _combatantOrders.GetValueOrDefault(key) ?? new CombatOrderState(key);
+        _combatantOrders[key] = current with
         {
-            record = new MutableCombatOrder { ActorId = key };
-            _combatantOrders[key] = record;
-        }
-
-        if (order is not null)
-        {
-            record.Order = order.Trim();
-        }
-
-        if (stance is not null)
-        {
-            record.Stance = stance.Trim();
-        }
-
-        if (actionId is not null)
-        {
-            record.ActionId = string.IsNullOrWhiteSpace(actionId) ? null : actionId.Trim();
-        }
-
-        if (targetIds is not null)
-        {
-            record.TargetIds = targetIds.Count == 0 ? null : targetIds.Where(t => !string.IsNullOrWhiteSpace(t)).ToList();
-        }
-
+            Order = order?.Trim() ?? current.Order,
+            Stance = stance?.Trim() ?? current.Stance,
+            ActionId = actionId is null ? current.ActionId : string.IsNullOrWhiteSpace(actionId) ? null : actionId.Trim(),
+            TargetIds = targetIds is null ? current.TargetIds
+                : targetIds.Count == 0 ? null
+                : targetIds.Where(t => !string.IsNullOrWhiteSpace(t)).ToList(),
+        };
         return true;
     }
 
@@ -473,8 +347,8 @@ public sealed partial class CombatRunner
             scope: NormalizeEffectScope(scope),
             targetSide: targetSide,
             targetGroup: targetGroup,
-            targetActorId: string.IsNullOrWhiteSpace(targetActorId) ? null : targetActorId.Trim(),
-            ownerId: string.IsNullOrWhiteSpace(ownerId) ? (_activeActor?.Id ?? string.Empty) : ownerId.Trim(),
+            targetActorId: NamedByScript(targetActorId, "apply_combat_effect"),
+            ownerId: NamedByScript(ownerId, "apply_combat_effect") ?? _activeActor?.Id ?? string.Empty,
             power: power,
             rounds: Math.Max(1, rounds),
             tickAt: tickAt,
@@ -498,7 +372,7 @@ public sealed partial class CombatRunner
         int removed = 0;
         for (int i = _timedEffects.Count - 1; i >= 0; i--)
         {
-            ActiveTimedEffect effect = _timedEffects[i];
+            CombatTimedEffectState effect = _timedEffects[i];
             if (!string.IsNullOrWhiteSpace(id) && !string.Equals(effect.Id, id.Trim(), StringComparison.Ordinal))
             {
                 continue;
@@ -548,7 +422,7 @@ public sealed partial class CombatRunner
     private void RaiseRoundStartAndSchedule()
     {
         _scheduledSlots.Clear();
-        _activeSlot = null;
+        _activeSlotId = null;
         _activeSlotHandledByOrder = false;
         _currentTick = IsActionSlotsSchedule
             ? (ScheduleDescending ? TicksPerRound + 1 : 0)
@@ -698,7 +572,8 @@ public sealed partial class CombatRunner
                     : (item.TryGetProperty("actor_id", out JsonElement aidEl) && aidEl.ValueKind == JsonValueKind.String
                         ? aidEl.GetString()!
                         : string.Empty);
-                if (!item.TryGetProperty("tick", out JsonElement tickEl) || !tickEl.TryGetInt32(out int tick))
+                if (!item.TryGetProperty("tick", out JsonElement tickEl) || !tickEl.TryGetInt32(out int tick)
+                    || (!string.IsNullOrWhiteSpace(actor) && Find(actor.Trim()) is null))
                 {
                     continue;
                 }
@@ -756,7 +631,7 @@ public sealed partial class CombatRunner
                 }
             }
 
-            ScheduledSlot? nextSlot = PickNextPendingSlot();
+            CombatScheduleSlotState? nextSlot = PickNextPendingSlot();
             int? nextEffectTick = PickNextPendingEffectTick();
             if (nextSlot is null && nextEffectTick is null)
             {
@@ -782,8 +657,8 @@ public sealed partial class CombatRunner
             if (nextTick != _currentTick)
             {
                 _currentTick = nextTick;
-                _activeSlot = null;
-        _activeSlotHandledByOrder = false;
+                _activeSlotId = null;
+                _activeSlotHandledByOrder = false;
                 SetCombatMoment(_round);
 
                 // 1. Tick scheduled timed effects at this tick (may suspend on manual reaction).
@@ -801,7 +676,7 @@ public sealed partial class CombatRunner
             }
 
             // Pick the highest-priority pending slot at _currentTick.
-            ScheduledSlot? chosen = _scheduledSlots
+            CombatScheduleSlotState? chosen = _scheduledSlots
                 .Where(s => !s.Executed && s.Tick == _currentTick)
                 .OrderByDescending(s => s.Priority)
                 .ThenBy(s => s.SlotIndex)
@@ -814,18 +689,18 @@ public sealed partial class CombatRunner
 
             if (string.IsNullOrEmpty(chosen.ActorId))
             {
-                chosen.Executed = true;
+                SetSlot(chosen with { Executed = true });
                 continue;
             }
 
             Combatant? actor = Find(chosen.ActorId);
             if (actor is null || actor.Defeated || actor.Escaped)
             {
-                chosen.Executed = true;
+                SetSlot(chosen with { Executed = true });
                 continue;
             }
 
-            _activeSlot = chosen;
+            _activeSlotId = chosen.Id;
             SetCombatMoment(_round);
             return actor;
         }
@@ -847,7 +722,7 @@ public sealed partial class CombatRunner
             return;
         }
 
-        List<ScheduledSlot> atTick = _scheduledSlots
+        List<CombatScheduleSlotState> atTick = _scheduledSlots
             .Where(s => !s.Executed && s.Tick == tick)
             .OrderByDescending(s => s.Priority)
             .ThenBy(s => s.SlotIndex)
@@ -882,9 +757,9 @@ public sealed partial class CombatRunner
         DrainHookQueuedCombatScriptOps(tickOps);
     }
 
-    private ScheduledSlot? PickNextPendingSlot()
+    private CombatScheduleSlotState? PickNextPendingSlot()
     {
-        IEnumerable<ScheduledSlot> pending = _scheduledSlots.Where(s => !s.Executed);
+        IEnumerable<CombatScheduleSlotState> pending = _scheduledSlots.Where(s => !s.Executed);
         return ScheduleDescending
             ? pending.OrderByDescending(s => s.Tick).ThenByDescending(s => s.Priority).ThenBy(s => s.SlotIndex).ThenBy(s => s.Id, StringComparer.Ordinal).FirstOrDefault()
             : pending.OrderBy(s => s.Tick).ThenByDescending(s => s.Priority).ThenBy(s => s.SlotIndex).ThenBy(s => s.Id, StringComparer.Ordinal).FirstOrDefault();
@@ -1014,8 +889,8 @@ public sealed partial class CombatRunner
             return (null, null);
         }
 
-        _combatantOrders.TryGetValue(actor.Id, out MutableCombatOrder? orderState);
-        string currentOrder = !string.IsNullOrEmpty(_activeSlot?.Order) ? _activeSlot.Order : (orderState?.Order ?? string.Empty);
+        _combatantOrders.TryGetValue(actor.Id, out CombatOrderState? orderState);
+        string currentOrder = !string.IsNullOrEmpty(ActiveSlot?.Order) ? ActiveSlot.Order : (orderState?.Order ?? string.Empty);
         string currentStance = orderState?.Stance ?? string.Empty;
 
         List<PlayFact> hookFacts = [];
@@ -1025,7 +900,7 @@ public sealed partial class CombatRunner
             new Sdk.CombatLegalActionsQuery(
                 _round,
                 _currentTick,
-                _activeSlot?.SlotIndex ?? -1,
+                ActiveSlot?.SlotIndex ?? -1,
                 actor.Id,
                 actor.DisplayName,
                 actor.Side,
@@ -1181,15 +1056,15 @@ public sealed partial class CombatRunner
             return false;
         }
 
-        _combatantOrders.TryGetValue(actor.Id, out MutableCombatOrder? orderState);
-        string currentOrder = !string.IsNullOrEmpty(_activeSlot?.Order) ? _activeSlot.Order : (orderState?.Order ?? string.Empty);
+        _combatantOrders.TryGetValue(actor.Id, out CombatOrderState? orderState);
+        string currentOrder = !string.IsNullOrEmpty(ActiveSlot?.Order) ? ActiveSlot.Order : (orderState?.Order ?? string.Empty);
         string currentStance = orderState?.Stance ?? string.Empty;
         string resolvedAction = !string.IsNullOrWhiteSpace(actionId)
             ? actionId!
-            : (_activeSlot?.ActionId ?? orderState?.ActionId ?? string.Empty);
+            : (ActiveSlot?.ActionId ?? orderState?.ActionId ?? string.Empty);
         IReadOnlyList<string> resolvedTargets = targets is { Count: > 0 }
             ? targets
-            : (_activeSlot?.TargetIds ?? orderState?.TargetIds ?? (IReadOnlyList<string>)[]);
+            : (ActiveSlot?.TargetIds ?? orderState?.TargetIds ?? (IReadOnlyList<string>)[]);
 
         List<PlayFact> hookFacts = [];
         List<CombatQueuedScriptOp> orderOps = [];
@@ -1200,8 +1075,8 @@ public sealed partial class CombatRunner
                 phase,
                 _round,
                 _currentTick,
-                _activeSlot?.Id ?? string.Empty,
-                _activeSlot?.SlotIndex ?? -1,
+                ActiveSlot?.Id ?? string.Empty,
+                ActiveSlot?.SlotIndex ?? -1,
                 actor.Id,
                 actor.DisplayName,
                 actor.Side,
@@ -1212,7 +1087,7 @@ public sealed partial class CombatRunner
                 resolvedAction,
                 actionName ?? string.Empty,
                 resolvedTargets,
-                _activeSlot?.Tag ?? string.Empty));
+                ActiveSlot?.Tag ?? string.Empty));
         PublishHookFacts(hookFacts);
         bool handled = answer?.Handled == true;
         if (handled && string.Equals(phase, "execute", StringComparison.OrdinalIgnoreCase))
@@ -1226,12 +1101,12 @@ public sealed partial class CombatRunner
 
     private bool TryExecuteScheduledAction(Combatant actor)
     {
-        if (_activeSlot is null || string.IsNullOrWhiteSpace(_activeSlot.ActionId))
+        if (ActiveSlot is null || string.IsNullOrWhiteSpace(ActiveSlot.ActionId))
         {
             return false;
         }
 
-        string wanted = _activeSlot.ActionId.Trim();
+        string wanted = ActiveSlot.ActionId.Trim();
         List<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> legal = Options(actor, preview: true, allCandidates: true).ToList();
         (UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)? match = null;
         foreach (var entry in legal)
@@ -1261,7 +1136,7 @@ public sealed partial class CombatRunner
         bool hasMaxTargets = HasMaximumTargets(chosen.Use.Action);
         bool hasPortions = chosen.Use.Action.Json.TryGetProperty("portions", out _);
         List<Combatant> targets;
-        if (_activeSlot.TargetIds is { Count: > 0 } wantedTargets)
+        if (ActiveSlot.TargetIds is { Count: > 0 } wantedTargets)
         {
             targets = [];
             foreach (string wantedId in wantedTargets)
@@ -1353,7 +1228,7 @@ public sealed partial class CombatRunner
                 committedPortions: chosen.PortionCount,
                 committedSpellCosts: committedSpellCosts,
                 committedSpellPoolCosts: committedSpellPoolCosts,
-                explicitTargets: _activeSlot.TargetIds is { Count: > 0 });
+                explicitTargets: ActiveSlot.TargetIds is { Count: > 0 });
             return true;
         }
 
@@ -1365,7 +1240,7 @@ public sealed partial class CombatRunner
             committedPortions: chosen.PortionCount,
             committedSpellCosts: committedSpellCosts,
             committedSpellPoolCosts: committedSpellPoolCosts,
-            explicitTargets: _activeSlot.TargetIds is { Count: > 0 });
+            explicitTargets: ActiveSlot.TargetIds is { Count: > 0 });
         return true;
     }
 
@@ -1646,7 +1521,7 @@ public sealed partial class CombatRunner
         string? sourceDefinitionId,
         string? tickOperationPath)
     {
-        ActiveTimedEffect? existing = string.Equals(stackMode, "separate", StringComparison.OrdinalIgnoreCase)
+        CombatTimedEffectState? existing = string.Equals(stackMode, "separate", StringComparison.OrdinalIgnoreCase)
             ? null
             : _timedEffects.FirstOrDefault(e =>
                 string.Equals(e.Tag, tag, StringComparison.OrdinalIgnoreCase)
@@ -1660,21 +1535,21 @@ public sealed partial class CombatRunner
             switch (stackMode.ToLowerInvariant())
             {
                 case "max":
-                    existing.Power = Math.Max(existing.Power, power);
-                    existing.RemainingRounds = Math.Max(existing.RemainingRounds, rounds);
-                    existing.Name = name;
-                    Record(new CombatEffectFact("applied", existing.Name, $"{existing.Kind}:{existing.Tag}", DescribeEffectScope(existing), existing.Power, existing.RemainingRounds));
-                    return existing.Id;
+                    return Restack(Math.Max(existing.Power, power));
                 case "add":
-                    existing.Power += power;
-                    existing.RemainingRounds = Math.Max(existing.RemainingRounds, rounds);
-                    existing.Name = name;
-                    Record(new CombatEffectFact("applied", existing.Name, $"{existing.Kind}:{existing.Tag}", DescribeEffectScope(existing), existing.Power, existing.RemainingRounds));
-                    return existing.Id;
+                    return Restack(existing.Power + power);
                 default:
                     _timedEffects.Remove(existing);
                     break;
             }
+        }
+
+        string Restack(decimal stacked)
+        {
+            CombatTimedEffectState changed = existing with { Power = stacked, RemainingRounds = Math.Max(existing.RemainingRounds, rounds), Name = name };
+            _timedEffects[_timedEffects.IndexOf(existing)] = changed;
+            Record(new CombatEffectFact("applied", changed.Name, $"{changed.Kind}:{changed.Tag}", DescribeEffectScope(changed), changed.Power, changed.RemainingRounds));
+            return changed.Id;
         }
 
         // If a tick-scheduled effect is created on or after its pulse tick in the current round,
@@ -1690,27 +1565,25 @@ public sealed partial class CombatRunner
         }
 
         string id = $"eff-{++_nextTimedEffectSequence}";
-        ActiveTimedEffect created = new()
-        {
-            Id = id,
-            Kind = kind,
-            Tag = tag,
-            Name = name,
-            Scope = scope,
-            TargetSide = targetSide,
-            TargetGroup = targetGroup,
-            TargetActorId = targetActorId,
-            OwnerId = ownerId,
-            Power = power,
-            RemainingRounds = rounds,
-            TickAt = tickAt,
-            TickPhase = tickPhase,
-            DecayPerRound = decayPerRound,
-            SourceDefinitionId = sourceDefinitionId,
-            TickOperationPath = tickOperationPath,
-            PlacedRound = _round,
-            LastTickedRound = initialLastTicked,
-        };
+        CombatTimedEffectState created = new(
+            id,
+            kind,
+            tag,
+            name,
+            scope,
+            targetSide,
+            targetGroup,
+            targetActorId,
+            ownerId,
+            power,
+            rounds,
+            tickAt,
+            tickPhase,
+            decayPerRound,
+            sourceDefinitionId,
+            tickOperationPath,
+            _round,
+            initialLastTicked);
         _timedEffects.Add(created);
         Record(new CombatEffectFact("applied", created.Name, $"{created.Kind}:{created.Tag}", DescribeEffectScope(created), created.Power, created.RemainingRounds));
         return id;
@@ -1723,7 +1596,7 @@ public sealed partial class CombatRunner
             return;
         }
 
-        List<ActiveTimedEffect> due = _timedEffects
+        List<string> due = _timedEffects
             .Where(e =>
             {
                 if (e.LastTickedRound >= _round)
@@ -1750,11 +1623,12 @@ public sealed partial class CombatRunner
 
                 return true;
             })
+            .Select(e => e.Id)
             .ToList();
 
-        foreach (ActiveTimedEffect effect in due)
+        foreach (string effectId in due)
         {
-            if (!_timedEffects.Contains(effect))
+            if (_timedEffects.Find(active => active.Id == effectId) is not CombatTimedEffectState effect)
             {
                 continue;
             }
@@ -1769,12 +1643,12 @@ public sealed partial class CombatRunner
                 targets: affected);
 
             RunTimedEffectPulseTargets(effect, phase, tick, fallbackRoundEnd, allAffectedIds, startIndex: 0);
-            FinishTimedEffectPulse(effect, phase, tick, fallbackRoundEnd, allAffectedIds);
+            FinishTimedEffectPulse(effect.Id, phase, tick, fallbackRoundEnd, allAffectedIds);
         }
     }
 
     private void RunTimedEffectPulseTargets(
-        ActiveTimedEffect effect,
+        CombatTimedEffectState effect,
         string phase,
         int? tick,
         bool fallbackRoundEnd,
@@ -1837,9 +1711,9 @@ public sealed partial class CombatRunner
         _pendingEffectPulse = null;
     }
 
-    private void FinishTimedEffectPulse(ActiveTimedEffect effect, string phase, int? tick, bool fallbackRoundEnd, List<string> allAffectedIds)
+    private void FinishTimedEffectPulse(string effectId, string phase, int? tick, bool fallbackRoundEnd, List<string> allAffectedIds)
     {
-        if (_hookContext is not null && _timedEffects.Contains(effect))
+        if (_hookContext is not null && _timedEffects.Find(active => active.Id == effectId) is CombatTimedEffectState effect)
         {
             // Persist continuation BEFORE dispatching combat.effect_tick so if a script's resist_save
             // suspends on a manual hit reaction, remaining queued saves and duration decay resume cleanly (R12004-11).
@@ -1885,28 +1759,32 @@ public sealed partial class CombatRunner
             _pendingEffectPulse = null;
         }
 
-        ApplyTimedEffectDecayAndExpiry(effect);
+        ApplyTimedEffectDecayAndExpiry(effectId);
     }
 
-    private void ApplyTimedEffectDecayAndExpiry(ActiveTimedEffect effect)
+    private void ApplyTimedEffectDecayAndExpiry(string effectId)
     {
-        effect.LastTickedRound = _round;
-        if (!_timedEffects.Contains(effect))
+        int index = _timedEffects.FindIndex(effect => effect.Id == effectId);
+        if (index < 0)
         {
             return;
         }
 
-        if (effect.DecayPerRound > 0m)
+        CombatTimedEffectState effect = _timedEffects[index];
+        effect = effect with
         {
-            effect.Power = Math.Max(0m, effect.Power - effect.DecayPerRound);
+            LastTickedRound = _round,
+            Power = effect.DecayPerRound > 0m ? Math.Max(0m, effect.Power - effect.DecayPerRound) : effect.Power,
+            RemainingRounds = effect.RemainingRounds - 1,
+        };
+        if (effect.RemainingRounds > 0 && (effect.DecayPerRound <= 0m || effect.Power > 0m))
+        {
+            _timedEffects[index] = effect;
+            return;
         }
 
-        effect.RemainingRounds--;
-        if (effect.RemainingRounds <= 0 || (effect.DecayPerRound > 0m && effect.Power <= 0m))
-        {
-            _timedEffects.Remove(effect);
-            Record(new CombatEffectFact("expired", effect.Name, $"{effect.Kind}:{effect.Tag}", DescribeEffectScope(effect), effect.Power, 0));
-        }
+        _timedEffects.RemoveAt(index);
+        Record(new CombatEffectFact("expired", effect.Name, $"{effect.Kind}:{effect.Tag}", DescribeEffectScope(effect), effect.Power, 0));
     }
 
     /// <summary>Resumes a timed combat effect pulse after a manual reaction completes (R12004-4, R12004-11, R12004-18).</summary>
@@ -1926,7 +1804,7 @@ public sealed partial class CombatRunner
         }
 
         _pendingEffectPulse = null;
-        ActiveTimedEffect? effect = _timedEffects.FirstOrDefault(e => string.Equals(e.Id, pulse.EffectId, StringComparison.Ordinal));
+        CombatTimedEffectState? effect = _timedEffects.FirstOrDefault(e => string.Equals(e.Id, pulse.EffectId, StringComparison.Ordinal));
         if (effect is not null)
         {
             if (pulse.NextTargetIndex < pulse.AllAffectedIds.Count)
@@ -1936,11 +1814,11 @@ public sealed partial class CombatRunner
 
             if (pulse.NeedsTickEvent)
             {
-                FinishTimedEffectPulse(effect, pulse.Phase, pulse.Tick, pulse.FallbackRoundEnd, pulse.AllAffectedIds);
+                FinishTimedEffectPulse(effect.Id, pulse.Phase, pulse.Tick, pulse.FallbackRoundEnd, pulse.AllAffectedIds);
             }
             else if (pulse.NeedsDecrement)
             {
-                ApplyTimedEffectDecayAndExpiry(effect);
+                ApplyTimedEffectDecayAndExpiry(effect.Id);
             }
         }
 
@@ -1963,7 +1841,7 @@ public sealed partial class CombatRunner
         }
     }
 
-    private static bool TimedEffectAffects(ActiveTimedEffect effect, Combatant member)
+    private static bool TimedEffectAffects(CombatTimedEffectState effect, Combatant member)
     {
         return effect.Scope switch
         {
@@ -1999,7 +1877,7 @@ public sealed partial class CombatRunner
         return tickAt is not null ? "tick" : "round_end";
     }
 
-    private static string DescribeEffectScope(ActiveTimedEffect effect) => effect.Scope switch
+    private static string DescribeEffectScope(CombatTimedEffectState effect) => effect.Scope switch
     {
         "side" => $"side {effect.TargetSide}",
         "group" => $"side {effect.TargetSide} group {effect.TargetGroup}",
@@ -2010,7 +1888,7 @@ public sealed partial class CombatRunner
     private void CaptureScheduleAndEffects(CombatContinuationState state)
     {
         state.CurrentTick = _currentTick;
-        state.ActiveSlotId = _activeSlot?.Id;
+        state.ActiveSlotId = _activeSlotId;
         state.ActiveSlotHandledByOrder = _activeSlotHandledByOrder;
         state.NextSlotSequence = _nextSlotSequence;
         state.ScheduledSlots = ObserveScheduledSlots().ToList();
@@ -2029,68 +1907,19 @@ public sealed partial class CombatRunner
         _currentTick = state.CurrentTick;
         _nextSlotSequence = state.NextSlotSequence;
         _scheduledSlots.Clear();
-        foreach (CombatScheduleSlotState slot in state.ScheduledSlots)
-        {
-            _scheduledSlots.Add(new ScheduledSlot
-            {
-                Id = slot.Id,
-                ActorId = slot.ActorId,
-                Tick = slot.Tick,
-                SlotIndex = slot.SlotIndex,
-                Order = slot.Order,
-                ActionId = slot.ActionId,
-                TargetIds = slot.TargetIds is null ? null : [.. slot.TargetIds],
-                Tag = slot.Tag,
-                Priority = slot.Priority,
-                Executed = slot.Executed,
-            });
-        }
-
-        _activeSlot = string.IsNullOrWhiteSpace(state.ActiveSlotId)
-            ? null
-            : _scheduledSlots.FirstOrDefault(s => string.Equals(s.Id, state.ActiveSlotId, StringComparison.Ordinal));
+        _scheduledSlots.AddRange(state.ScheduledSlots);
+        _activeSlotId = state.ActiveSlotId;
         _activeSlotHandledByOrder = state.ActiveSlotHandledByOrder;
 
         _combatantOrders.Clear();
         foreach (CombatOrderState order in state.CombatantOrders)
         {
-            _combatantOrders[order.ActorId] = new MutableCombatOrder
-            {
-                ActorId = order.ActorId,
-                Order = order.Order,
-                Stance = order.Stance,
-                ActionId = order.ActionId,
-                TargetIds = order.TargetIds is null ? null : [.. order.TargetIds],
-            };
+            _combatantOrders[order.ActorId] = order;
         }
 
         _nextTimedEffectSequence = state.NextTimedEffectSequence;
         _timedEffects.Clear();
-        foreach (CombatTimedEffectState eff in state.TimedEffects)
-        {
-            _timedEffects.Add(new ActiveTimedEffect
-            {
-                Id = eff.Id,
-                Kind = eff.Kind,
-                Tag = eff.Tag,
-                Name = eff.Name,
-                Scope = eff.Scope,
-                TargetSide = eff.TargetSide,
-                TargetGroup = eff.TargetGroup,
-                TargetActorId = eff.TargetActorId,
-                OwnerId = eff.OwnerId,
-                Power = eff.Power,
-                RemainingRounds = eff.RemainingRounds,
-                TickAt = eff.TickAt,
-                TickPhase = eff.TickPhase,
-                DecayPerRound = eff.DecayPerRound,
-                SourceDefinitionId = eff.SourceDefinitionId,
-                TickOperationPath = eff.TickOperationPath,
-                PlacedRound = eff.PlacedRound,
-                LastTickedRound = eff.LastTickedRound,
-            });
-        }
-
+        _timedEffects.AddRange(state.TimedEffects);
         _pendingEffectPulse = state.PendingEffectPulse;
         _queuedCombatScriptOps.Clear();
         _queuedCombatScriptOps.AddRange(state.PendingScriptOps);

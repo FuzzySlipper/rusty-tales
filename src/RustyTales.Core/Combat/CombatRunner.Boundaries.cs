@@ -110,7 +110,7 @@ public sealed partial class CombatRunner
             return;
         }
 
-        if (_activeFields.FirstOrDefault(field => field.Id == step.FieldId) is ActiveCellField acting)
+        if (_activeFields.FirstOrDefault(field => field.Id == step.FieldId) is ActiveCellFieldState acting)
         {
             (string trigger, string label) = boundary.Boundary switch
             {

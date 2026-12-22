@@ -11,6 +11,7 @@ using RustyTales.Core.Modules;
 using RustyTales.Game;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Tests;
 
@@ -419,6 +420,31 @@ public sealed class LiveCampaignCombatTests
                 problem.JsonPath == "$.sections.combat.state.pending.continuation.TurnIndex"
                 && problem.Message.Contains("TurnOrder length", StringComparison.Ordinal));
         });
+    }
+
+    [Theory]
+    [InlineData("ScheduledSlots", """[{ "Id": "slot-1", "ActorId": "nobody", "Tick": 4, "SlotIndex": 0 }]""", "ScheduledSlots[0].ActorId")]
+    [InlineData("ActiveSlotId", "\"slot-9\"", "ActiveSlotId")]
+    [InlineData("CombatantOrders", """[{ "ActorId": "nobody" }]""", "CombatantOrders[0].ActorId")]
+    [InlineData("TimedEffects", """[{ "Id": "eff-1", "Kind": "cloud", "Tag": "fog", "Name": "Fog", "Scope": "actor", "TargetActorId": "nobody", "OwnerId": "", "Power": 1, "RemainingRounds": 2 }]""", "TimedEffects[0].TargetActorId")]
+    [InlineData("TimedEffects", """[{ "Id": "eff-1", "Kind": "cloud", "Tag": "fog", "Name": "Fog", "Scope": "battlefield", "OwnerId": "nobody", "Power": 1, "RemainingRounds": 2 }]""", "TimedEffects[0].OwnerId")]
+    [InlineData("PendingEffectPulse", """{ "EffectId": "eff-1", "Phase": "tick", "FallbackRoundEnd": false, "AllAffectedIds": ["nobody"], "NextTargetIndex": 0 }""", "PendingEffectPulse.AllAffectedIds[0]")]
+    [InlineData("PendingScriptOps", """[{ "ModuleId": "", "OpName": "resist_save", "RawJson": "{}" }]""", "PendingScriptOps[0]")]
+    public void MalformedCampaignSaveRejectsScheduleNamesNotInTheFight(string field, string value, string path)
+    {
+        using TempModules modules = new();
+        string campaign = CampaignFixture(modules);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        Assert.Empty(set.Diagnostics);
+        CampaignState state = CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, Party(modules, campaign, set), 41);
+        CampaignRunner runner = new(set.Rules, state) { DefaultCombatControl = CombatControlMode.Manual };
+        runner.Begin(DeterministicRandom.Shared);
+        JsonObject save = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
+        save["sections"]!["combat"]!["state"]!["pending"]!["continuation"]![field] = JsonNode.Parse(value);
+
+        List<ModuleDiagnostic> problems = [];
+        Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), "bad-schedule-save.json", set, problems));
+        Assert.Contains(problems, problem => problem.JsonPath == $"$.sections.combat.state.pending.continuation.{path}");
     }
 
     [Fact]

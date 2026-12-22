@@ -999,7 +999,7 @@ public sealed partial class CombatRunner
 
         // Preserve explicit scheduled action slot completion policy across interrupts (R12004-13):
         // an explicit slot ends immediately after its single committed action instead of spending leftover budget.
-        if (IsActionSlotsSchedule && (_activeSlotHandledByOrder || (_activeSlot is not null && !string.IsNullOrWhiteSpace(_activeSlot.ActionId))))
+        if (IsActionSlotsSchedule && (_activeSlotHandledByOrder || (ActiveSlot is not null && !string.IsNullOrWhiteSpace(ActiveSlot.ActionId))))
         {
             _activeSlotHandledByOrder = false;
             FinishCurrentTurn();

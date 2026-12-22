@@ -2001,7 +2001,7 @@ public sealed partial class CombatRunner
         }
 
         Refill(actor);
-        if (AskCombatOrderHook("execute", actor, _activeSlot?.ActionId, null, _activeSlot?.TargetIds))
+        if (AskCombatOrderHook("execute", actor, ActiveSlot?.ActionId, null, ActiveSlot?.TargetIds))
         {
             FinishCurrentTurn();
             return;
@@ -2137,10 +2137,10 @@ public sealed partial class CombatRunner
             EndTurn(_activeActor);
         }
 
-        if (_activeSlot is not null)
+        if (ActiveSlot is CombatScheduleSlotState slot)
         {
-            _activeSlot.Executed = true;
-            _activeSlot = null;
+            SetSlot(slot with { Executed = true });
+            _activeSlotId = null;
         }
 
         _tookTurns.Add(_activeActor);
@@ -2179,7 +2179,7 @@ public sealed partial class CombatRunner
         TickCellFieldsAtRoundEnd();
         TickCombatLightingAtRoundEnd();
         _roundOpen = false;
-        _activeSlot = null;
+        _activeSlotId = null;
         _order = ElectiveInitiative ? [] : _order;
         _tookTurns.Clear();
         _endedTurns.Clear();
@@ -2233,7 +2233,7 @@ public sealed partial class CombatRunner
             CanSee,
             AlliesNear,
             Tick: _currentTick,
-            Slot: _activeSlot?.SlotIndex ?? 0,
+            Slot: ActiveSlot?.SlotIndex ?? 0,
             EffectPower: TimedEffectPowerFor);
         _evaluator.Combat = moment;
         _previewEvaluator.Combat = moment;

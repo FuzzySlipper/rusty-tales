@@ -375,50 +375,7 @@ internal sealed partial class TacticalWorld
         dy /= len;
         dz /= len;
 
-        double maxDist = Math.Max(shape.Range, len + 0.5);
-        long estDurationMs = (long)Math.Ceiling((maxDist / Math.Max(0.1, speedUnitsPerSec)) * 1000.0);
-        int equivCellMs = Math.Max(1, (int)Math.Round(1000.0 / Math.Max(0.1, speedUnitsPerSec)));
-
-        Projectile shot = new()
-        {
-            Id = _state.NextProjectile++,
-            Area = Area.QualifiedId,
-            Body = by?.Body.Id,
-            Actor = by?.Id,
-            Source = source.QualifiedId,
-            FromEvent = by is null,
-            Aimed = target.Id,
-            FromX = self.X,
-            FromY = self.Y,
-            Path = [],
-            Walled = false,
-            CellMs = equivCellMs,
-            StartMs = NowMs,
-            Continuous = true,
-            PosX = start.X,
-            PosY = start.Y,
-            PosZ = start.Z,
-            DirX = dx,
-            DirY = dy,
-            DirZ = dz,
-            SpeedUnitsPerSec = speedUnitsPerSec,
-            Gravity = shape.Gravity,
-            VelX = dx * speedUnitsPerSec,
-            VelY = dy * speedUnitsPerSec,
-            VelZ = dz * speedUnitsPerSec,
-            MaxDistance = maxDist,
-            TraveledDistance = 0,
-            SplashRadius = shape.Radius,
-            FoesOnly = shape.Foes,
-            LastStepMs = NowMs,
-            Charge = _state.ActiveActionCharge,
-            HeldMs = _state.ActiveActionHeldMs,
-        };
-
-        int endX = (int)Math.Floor(start.X + (dx * maxDist));
-        int endY = (int)Math.Floor(start.Y + (dy * maxDist));
-        _context.Emit(new ProjectileMotionFact(Area.QualifiedId, shot.Id, shot.Body, shot.Actor, shot.Source, self.X, self.Y, endX, endY, equivCellMs, shot.StartMs, estDurationMs));
-        _state.Projectiles.Add(shot);
+        LooseContinuousRay(source, by, self, start, dx, dy, dz, Math.Max(shape.Range, len + 0.5), shape, speedUnitsPerSec, target.Id);
     }
 
     /// <summary>
@@ -485,7 +442,7 @@ internal sealed partial class TacticalWorld
 
             if (projectileSpeed is double speed)
             {
-                LooseContinuousRay(action.Definition, actor, self, eye, dx, dy, dz, shape, speed, running.Target);
+                LooseContinuousRay(action.Definition, actor, self, eye, dx, dy, dz, Math.Max(1.0, shape.Range), shape, speed, running.Target);
                 anyBodyHit = true; // Projectile handles its own wall/body/range resolution in flight.
                 continue;
             }
@@ -638,9 +595,9 @@ internal sealed partial class TacticalWorld
         return bestPitch;
     }
 
-    private void LooseContinuousRay(Definition source, Actor? by, TacticalBody self, WorldPoint start, double dx, double dy, double dz, TargetShape shape, double speedUnitsPerSec, string? aimed)
+    /// <summary>Looses a shot in continuous flight from <paramref name="start"/> along a unit direction, for at most <paramref name="maxDist"/>.</summary>
+    private void LooseContinuousRay(Definition source, Actor? by, TacticalBody self, WorldPoint start, double dx, double dy, double dz, double maxDist, TargetShape shape, double speedUnitsPerSec, string? aimed)
     {
-        double maxDist = Math.Max(1.0, shape.Range);
         long estDurationMs = (long)Math.Ceiling((maxDist / Math.Max(0.1, speedUnitsPerSec)) * 1000.0);
         int equivCellMs = Math.Max(1, (int)Math.Round(1000.0 / Math.Max(0.1, speedUnitsPerSec)));
 

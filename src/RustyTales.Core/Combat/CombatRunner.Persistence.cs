@@ -48,7 +48,7 @@ public sealed partial class CombatRunner
             TriggerVariables = _triggerVariableChanges.ToList(),
             TriggerEventIds = _triggerEventIds.ToList(),
             NextFieldSequence = _nextFieldSequence,
-            ActiveFields = CaptureActiveFields(),
+            ActiveFields = _activeFields.ToList(),
             TimeStop = _timeStop,
             Lighting = _combatLighting,
             RandomScope = _dice.RandomScope,

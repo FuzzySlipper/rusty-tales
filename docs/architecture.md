@@ -1463,11 +1463,12 @@ post-roll choice throws out of the resolver with that progress kept; answering
 it runs the chosen reaction and then the same resolver from there, so a fight
 whose choices a player answers resolves exactly as an automatic one does. The
 continuation has a format number, and a fight saved partway in another format
-is refused, not converted. The combat domain's `Fights` keeps one live
-`CombatRunner` between commands, moving its keyed dice to each callback's
-Engine random service; it restores from the continuation only after a save
-load or a step that failed partway. `Run` is the automatic driver of this
-owner.
+is refused, not converted.
+
+The combat domain's `Fights` keeps one live `CombatRunner` between commands,
+moving its keyed dice to each callback's Engine random service; it restores
+from the continuation only after a save load or a step that failed partway.
+`Run` is the automatic driver of this owner.
 
 Candidate construction evaluates spell prices without dice. A selected legal
 spell commits a random price in its existing pending action choice; if the

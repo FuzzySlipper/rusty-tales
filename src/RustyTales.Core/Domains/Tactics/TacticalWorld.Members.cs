@@ -121,56 +121,44 @@ internal sealed partial class TacticalWorld
     private void Hit(TacticalBody struck, Definition source, Actor? by, long? projectile, BoardPoint from) =>
         HitActor(struck, StruckMember(struck, from), source, by, projectile);
 
-    /// <summary>Applies <paramref name="source"/>'s hit operations to one specific <paramref name="hitActor"/> of <paramref name="struck"/>, then runs <c>on_hit</c>.</summary>
-    private void HitActor(TacticalBody struck, Actor? hitActor, Definition source, Actor? by, long? projectile)
+    /// <summary>Strikes one member of <paramref name="struck"/> (none, for a body with no members to hurt), then runs <c>on_hit</c>.</summary>
+    private void HitActor(TacticalBody struck, Actor? hitActor, Definition source, Actor? by, long? projectile) =>
+        HitMembers(struck, [hitActor], source, by, projectile);
+
+    /// <summary>Strikes every standing member of <paramref name="struck"/> (a blast, a splash), then runs <c>on_hit</c> once for the body.</summary>
+    private void HitArea(TacticalBody struck, Definition source, Actor? by)
+    {
+        List<Actor?> standing = [.. ActorsOf(struck).Where(actor => (actor.Member is not null || actor.Fighter is not null) && !Down(actor))];
+        HitMembers(struck, standing.Count > 0 ? standing : [null], source, by, projectile: null);
+    }
+
+    private void HitMembers(TacticalBody struck, List<Actor?> members, Definition source, Actor? by, long? projectile)
     {
         BodyPlacement placement = PlacementOf(struck);
-        Character? member = hitActor?.Member;
-        Actor? fighter = hitActor?.Fighter is not null ? hitActor : null;
-        string? memberName = member?.Name ?? (fighter is not null && placement.Members.Count > 1 ? fighter.Name : null);
-        _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, memberName, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, projectile, struck.X, struck.Y, NowMs));
-        if (placement.ActorId is string linkedActor && by is not null && PlacementOf(by.Body).Party)
+        for (int index = 0; index < members.Count; index++)
         {
-            _context.Emit(new FaultFact("attack", Area.QualifiedId, struck.X, struck.Y, $"actor:{linkedActor}", linkedActor, []));
-        }
-        ProvokeAround(struck, by);
-        bool fell = false;
-        decimal damageDealt = 0m;
-        if (hitActor is not null && source.Json.TryGetProperty("combat_action", out _))
-        {
-            (fell, damageDealt) = ResolveCombatActionHit(struck, placement, hitActor, source, by);
-            if (fell)
+            if (index > 0 && (Over || !_bodies.ContainsKey(struck.Id)))
             {
-                Fall(hitActor, by);
-            }
-        }
-        else if (source.Json.TryGetProperty("hit", out _))
-        {
-            decimal hpBefore = CurrentPrimaryTrack(hitActor);
-            if (member is not null)
-            {
-                if (_context.RunOperations(source, "$.hit", member, null))
-                {
-                    fell = true;
-                    Fall(hitActor!, by);
-                }
-            }
-            else if (fighter is not null)
-            {
-                MemberPlacement named = placement.Members.First(entry => entry.Id == fighter.Id);
-                if (_context.RunOperations(source, "$.hit", (Definition)named.Monster, fighter.Fighter!))
-                {
-                    fell = true;
-                    Fall(fighter, by);
-                }
+                break;
             }
 
-            damageDealt = Math.Max(0m, hpBefore - CurrentPrimaryTrack(hitActor));
-        }
+            Actor? hitActor = members[index];
+            string? memberName = hitActor?.Member?.Name ?? (hitActor?.Fighter is not null && placement.Members.Count > 1 ? hitActor.Name : null);
+            _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, memberName, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, projectile, struck.X, struck.Y, NowMs));
+            if (index == 0)
+            {
+                if (placement.ActorId is string linkedActor && by is not null && PlacementOf(by.Body).Party)
+                {
+                    _context.Emit(new FaultFact("attack", Area.QualifiedId, struck.X, struck.Y, $"actor:{linkedActor}", linkedActor, []));
+                }
 
-        if (!fell && damageDealt > 0 && hitActor is not null && !Over && _bodies.ContainsKey(struck.Id))
-        {
-            HandleMemberDamaged(struck, placement, hitActor, by, damageDealt);
+                ProvokeAround(struck, by);
+            }
+
+            if (hitActor is not null)
+            {
+                HurtMember(struck, placement, hitActor, source, by);
+            }
         }
 
         if (source.Json.TryGetProperty("on_hit", out _))
@@ -188,81 +176,38 @@ internal sealed partial class TacticalWorld
         }
     }
 
-    /// <summary>Area strike on <paramref name="struck"/>: hits every standing member of the body, then runs <c>on_hit</c> once for the body.</summary>
-    private void HitArea(TacticalBody struck, Definition source, Actor? by)
+    /// <summary>Runs <paramref name="source"/>'s combat action or hit operations on one member, who may fall or react to the pain.</summary>
+    private void HurtMember(TacticalBody struck, BodyPlacement placement, Actor hitActor, Definition source, Actor? by)
     {
-        BodyPlacement placement = PlacementOf(struck);
-        ProvokeAround(struck, by);
-        List<Actor> standing = ActorsOf(struck).Where(actor => (actor.Member is not null || actor.Fighter is not null) && !Down(actor)).ToList();
-        if (standing.Count == 0)
+        bool fell = false;
+        decimal damageDealt = 0m;
+        if (source.Json.TryGetProperty("combat_action", out _))
         {
-            HitActor(struck, null, source, by, null);
-            return;
+            (fell, damageDealt) = ResolveCombatActionHit(struck, placement, hitActor, source, by);
+        }
+        else if (source.Json.TryGetProperty("hit", out _))
+        {
+            decimal hpBefore = CurrentPrimaryTrack(hitActor);
+            if (hitActor.Member is Character member)
+            {
+                fell = _context.RunOperations(source, "$.hit", member, null);
+            }
+            else if (hitActor.Fighter is BodyMember fighter)
+            {
+                MemberPlacement named = placement.Members.First(entry => entry.Id == hitActor.Id);
+                fell = _context.RunOperations(source, "$.hit", (Definition)named.Monster, fighter);
+            }
+
+            damageDealt = Math.Max(0m, hpBefore - CurrentPrimaryTrack(hitActor));
         }
 
-        foreach (Actor hitActor in standing)
+        if (fell)
         {
-            if (Over || !_bodies.ContainsKey(struck.Id))
-            {
-                break;
-            }
-
-            Character? member = hitActor.Member;
-            Actor? fighter = hitActor.Fighter is not null ? hitActor : null;
-            string? memberName = member?.Name ?? (fighter is not null && placement.Members.Count > 1 ? fighter.Name : null);
-            _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, memberName, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, null, struck.X, struck.Y, NowMs));
-            bool fell = false;
-            decimal damageDealt = 0m;
-            if (source.Json.TryGetProperty("combat_action", out _))
-            {
-                (fell, damageDealt) = ResolveCombatActionHit(struck, placement, hitActor, source, by);
-                if (fell)
-                {
-                    Fall(hitActor, by);
-                }
-            }
-            else if (source.Json.TryGetProperty("hit", out _))
-            {
-                decimal hpBefore = CurrentPrimaryTrack(hitActor);
-                if (member is not null)
-                {
-                    if (_context.RunOperations(source, "$.hit", member, null))
-                    {
-                        fell = true;
-                        Fall(hitActor, by);
-                    }
-                }
-                else if (fighter is not null)
-                {
-                    MemberPlacement named = placement.Members.First(entry => entry.Id == fighter.Id);
-                    if (_context.RunOperations(source, "$.hit", (Definition)named.Monster, fighter.Fighter!))
-                    {
-                        fell = true;
-                        Fall(fighter, by);
-                    }
-                }
-
-                damageDealt = Math.Max(0m, hpBefore - CurrentPrimaryTrack(hitActor));
-            }
-
-            if (!fell && damageDealt > 0 && !Over && _bodies.ContainsKey(struck.Id))
-            {
-                HandleMemberDamaged(struck, placement, hitActor, by, damageDealt);
-            }
+            Fall(hitActor, by);
         }
-
-        if (!Over && _bodies.ContainsKey(struck.Id) && source.Json.TryGetProperty("on_hit", out _))
+        else if (damageDealt > 0 && !Over && _bodies.ContainsKey(struck.Id))
         {
-            string? before = _state.Struck;
-            _state.Struck = struck.Id;
-            try
-            {
-                _context.RunChain((Definition)_context.Definitions.Reference(source, "$.on_hit"));
-            }
-            finally
-            {
-                _state.Struck = before;
-            }
+            HandleMemberDamaged(struck, placement, hitActor, by, damageDealt);
         }
     }
 

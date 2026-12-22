@@ -593,10 +593,62 @@ internal sealed class FightSave(StateReadContext context)
         ValidateActiveFields(continuation.ActiveFields, participantIds, $"{root}.ActiveFields");
         ValidateTimeStop(continuation.TimeStop, participantIds, $"{root}.TimeStop");
         ValidateCombatLighting(continuation.Lighting, $"{root}.Lighting");
+        ValidateSchedule(continuation, participantIds, root);
         ValidateBehaviorContinuation(continuation, participantIds, root);
         ValidateDecision(continuation.PendingDecision, participantIds, $"{root}.PendingDecision", continuation.PendingInterrupt?.Action?.Use.SpellId);
         ValidateContinuationFrames(continuation, participantIds, root);
     }
+
+    private void ValidateSchedule(CombatContinuationState continuation, IReadOnlySet<string> participantIds, string root)
+    {
+        for (int index = 0; index < continuation.ScheduledSlots.Count; index++)
+        {
+            // An event slot belongs to no one. A slot's targets may be stale: it says so when its turn comes.
+            KnownParticipant(NullIfEmpty(continuation.ScheduledSlots[index].ActorId), $"{root}.ScheduledSlots[{index}].ActorId", participantIds);
+        }
+
+        if (continuation.ActiveSlotId is string activeSlot && continuation.ScheduledSlots.All(slot => slot.Id != activeSlot))
+        {
+            Error($"{root}.ActiveSlotId", $"There is no scheduled slot '{activeSlot}'.");
+        }
+
+        for (int index = 0; index < continuation.CombatantOrders.Count; index++)
+        {
+            RequiredParticipant(continuation.CombatantOrders[index].ActorId, $"{root}.CombatantOrders[{index}].ActorId", participantIds);
+        }
+
+        for (int index = 0; index < continuation.TimedEffects.Count; index++)
+        {
+            CombatTimedEffectState effect = continuation.TimedEffects[index];
+            string at = $"{root}.TimedEffects[{index}]";
+            KnownParticipant(NullIfEmpty(effect.OwnerId), $"{at}.OwnerId", participantIds);
+            KnownParticipant(effect.TargetActorId, $"{at}.TargetActorId", participantIds);
+            if (effect.SourceDefinitionId is string sourceId)
+            {
+                ResolveAnyDefinition(sourceId, $"{at}.SourceDefinitionId");
+            }
+        }
+
+        if (continuation.PendingEffectPulse is CombatPendingEffectPulseState pulse)
+        {
+            // The effect itself may be gone: its own pulse can end it.
+            for (int index = 0; index < pulse.AllAffectedIds.Count; index++)
+            {
+                RequiredParticipant(pulse.AllAffectedIds[index], $"{root}.PendingEffectPulse.AllAffectedIds[{index}]", participantIds);
+            }
+        }
+
+        for (int index = 0; index < continuation.PendingScriptOps.Count; index++)
+        {
+            CombatQueuedScriptOp op = continuation.PendingScriptOps[index];
+            if (string.IsNullOrWhiteSpace(op.ModuleId) || string.IsNullOrWhiteSpace(op.OpName))
+            {
+                Error($"{root}.PendingScriptOps[{index}]", "A waiting script operation must name its module and operation.");
+            }
+        }
+    }
+
+    private static string? NullIfEmpty(string? id) => string.IsNullOrEmpty(id) ? null : id;
 
     private void ValidateActiveFields(IReadOnlyList<ActiveCellFieldState>? fields, IReadOnlySet<string> participantIds, string at)
     {

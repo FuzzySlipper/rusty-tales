@@ -4,6 +4,7 @@ using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 
 namespace RustyTales.Tests;
@@ -38,6 +39,67 @@ public sealed class TacticsCombatPipelineTests
         // floor(10 * 0.5) = 5 absorbed by armor (50 -> 45), remainder 5 hits hp (100 -> 95)!
         Assert.Equal(45m, armor1);
         Assert.Equal(95m, hp1);
+    }
+
+    [Fact]
+    public void AreaBlow_OnABodyStandingForAnActor_IsOneAttackFaultAndOneOnHitForTheWholeBody()
+    {
+        using TempModules scratch = new();
+        string campDir = WritePipelineFixture(scratch);
+        Edit(scratch, "tac-camp/campaign.json",
+            ("\"target\": { \"shape\": \"line\", \"range\": 5 },\n    \"combat_action\": \"tac-rules:rifle_shot\"", "\"target\": { \"shape\": \"area\", \"range\": 5 },\n    \"on_hit\": \"cry\",\n    \"combat_action\": \"tac-rules:rifle_shot\""),
+            ("\"at\": [2, 0],", "\"at\": [2, 0], \"actor\": \"gate_imp\","),
+            ("\"members\": [{ \"id\": \"m1\", \"monster\": \"tac-rules:imp\", \"name\": \"Imp\" }]", "\"members\": [{ \"id\": \"m1\", \"monster\": \"tac-rules:imp\", \"name\": \"Imp\" }, { \"id\": \"m2\", \"monster\": \"tac-rules:imp\", \"name\": \"Second Imp\" }]"),
+            ("\"type\": \"campaign\",", "\"type\": \"event\", \"id\": \"cry\", \"kind\": \"text\", \"text\": \"A howl goes up.\" },\n  { \"type\": \"campaign\","));
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.ToString())));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 77));
+        runner.Begin(DeterministicRandom.Shared);
+
+        List<PlayFact> facts = [.. runner.Execute("act shoot", DeterministicRandom.Shared), .. runner.Execute("wait 200ms", DeterministicRandom.Shared)];
+
+        Assert.Equal(["Imp", "Second Imp"], facts.OfType<BodyHitFact>().Select(hit => hit.Member));
+        Assert.Equal("gate_imp", Assert.Single(facts.OfType<RustyTales.Core.Domains.FaultFact>(), fault => fault.FaultKind == "attack").ActorId);
+        Assert.Single(facts, fact => fact.Describe().Contains("A howl goes up.", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("\"swings\": \"2\",", "swings")]
+    [InlineData("\"portions\": \"2\",", "portions")]
+    [InlineData("\"check_target_bonus\": \"1\",", "check_target_bonus")]
+    [InlineData("\"location_outcomes\": { \"head\": [{ \"op\": \"damage\", \"track\": \"hp\", \"amount\": \"1\" }] },", "location_outcomes")]
+    [InlineData("\"always\": [{ \"op\": \"apply_condition\", \"condition\": \"pained\", \"rounds\": \"2\" }],", "always[0].rounds")]
+    [InlineData("\"always\": [{ \"op\": \"flee\" }],", "always[0] is a flee operation")]
+    [InlineData("\"always\": [{ \"op\": \"apply_condition\", \"condition\": \"burst\" }],", "always[0].condition is tac-rules:burst")]
+    public void CombatActionStruckOnTheMap_WithWhatOnlyATurnFightRuns_IsRefused(string field, string named)
+    {
+        using TempModules scratch = new();
+        string campDir = WritePipelineFixture(scratch);
+        Edit(scratch, "tac-rules/rules.json",
+            ("\"parameters\": [\"dmg\"],", $"\"parameters\": [\"dmg\"], {field}"),
+            ("\"id\": \"pained\",", "\"id\": \"burst\", \"name\": \"Burst\", \"on_apply\": [{ \"op\": \"damage\", \"track\": \"hp\", \"amount\": \"1\" }] },\n  { \"type\": \"condition\", \"id\": \"pained\","));
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+
+        ModuleDiagnostic refused = Assert.Single(set.Diagnostics, diagnostic => diagnostic.Rule == "timed_action.combat_action");
+        Assert.Contains(named, refused.Message, StringComparison.Ordinal);
+        Assert.Contains("tac-rules:rifle_shot", refused.Message, StringComparison.Ordinal);
+        Assert.EndsWith("combat_action", refused.JsonPath, StringComparison.Ordinal);
+    }
+
+    private static void Edit(TempModules scratch, string file, params (string Old, string New)[] edits)
+    {
+        string path = Path.Combine(scratch.Root, file);
+        string text = File.ReadAllText(path);
+        foreach ((string old, string replacement) in edits)
+        {
+            Assert.Contains(old, text, StringComparison.Ordinal);
+            text = text.Replace(old, replacement, StringComparison.Ordinal);
+        }
+
+        File.WriteAllText(path, text);
     }
 
     private static (decimal MarineHp, decimal MarineArmor, decimal ImpHp, bool ImpInterrupted, bool ImpPained) RunScenario(ModuleSet set, ulong seed)

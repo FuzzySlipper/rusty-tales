@@ -233,7 +233,7 @@ public sealed partial class CombatRunner
             {
                 string id = entering[0];
                 entering.RemoveAt(0);
-                if (_activeFields.FirstOrDefault(field => field.Id == id) is ActiveCellField field)
+                if (_activeFields.FirstOrDefault(field => field.Id == id) is ActiveCellFieldState field)
                 {
                     RunCellFieldTrigger(field, actor, movement.Here, "on_enter", "entered");
                 }

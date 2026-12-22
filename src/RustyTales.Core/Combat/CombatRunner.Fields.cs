@@ -10,42 +10,7 @@ namespace RustyTales.Core.Combat;
 /// <summary>Persistent cell-bound combat field effects (fire/poison/sleep/energy walls and dispel).</summary>
 public sealed partial class CombatRunner
 {
-    private sealed class ActiveCellField
-    {
-        public required string Id { get; init; }
-
-        public required string Kind { get; init; }
-
-        public required string Name { get; init; }
-
-        public required string OwnerId { get; init; }
-
-        public required int OwnerSide { get; init; }
-
-        public int RemainingRounds { get; set; }
-
-        public required int PlacedRound { get; init; }
-
-        public required List<Cell> Cells { get; init; }
-
-        public required bool BlocksMovement { get; init; }
-
-        public required bool BlocksSight { get; init; }
-
-        public required string Affects { get; init; }
-
-        public required string SourceDefinitionId { get; init; }
-
-        public required string OperationPath { get; init; }
-
-        public string? UseId { get; init; }
-
-        public string? Color { get; init; }
-
-        public string? Fx { get; init; }
-    }
-
-    private readonly List<ActiveCellField> _activeFields = [];
+    private readonly List<ActiveCellFieldState> _activeFields = [];
     private int _nextFieldSequence;
 
     private void ApplyPlaceField(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, Combatant target, int before)
@@ -90,36 +55,30 @@ public sealed partial class CombatRunner
             HashSet<Cell> placedSet = [.. cells];
             for (int i = _activeFields.Count - 1; i >= 0; i--)
             {
-                _activeFields[i].Cells.RemoveAll(cell => placedSet.Contains(cell));
-                if (_activeFields[i].Cells.Count == 0)
-                {
-                    _activeFields.RemoveAt(i);
-                }
+                KeepFieldCells(i, cell => !placedSet.Contains(cell));
             }
         }
 
         _nextFieldSequence++;
         string fieldId = $"field-{_nextFieldSequence.ToString(CultureInfo.InvariantCulture)}";
         string? useId = _operationFrames.LastOrDefault() is { Use: UseOption use, User: Combatant user } ? UseId(user, use) : null;
-        ActiveCellField field = new()
-        {
-            Id = fieldId,
-            Kind = kind,
-            Name = name,
-            OwnerId = actor.Id,
-            OwnerSide = actor.Side,
-            RemainingRounds = rounds,
-            PlacedRound = _round,
-            Cells = cells,
-            BlocksMovement = blocksMovement,
-            BlocksSight = blocksSight,
-            Affects = affects,
-            SourceDefinitionId = owner.QualifiedId,
-            OperationPath = path,
-            UseId = useId,
-            Color = color,
-            Fx = fx,
-        };
+        ActiveCellFieldState field = new(
+            fieldId,
+            kind,
+            name,
+            actor.Id,
+            actor.Side,
+            rounds,
+            _round,
+            cells,
+            blocksMovement,
+            blocksSight,
+            affects,
+            owner.QualifiedId,
+            path,
+            useId,
+            color,
+            fx);
         _activeFields.Add(field);
         SyncFieldBlockers();
 
@@ -163,7 +122,7 @@ public sealed partial class CombatRunner
         List<Cell> clearedCells = [];
         for (int i = 0; i < _activeFields.Count;)
         {
-            ActiveCellField field = _activeFields[i];
+            ActiveCellFieldState field = _activeFields[i];
             if (!MatchesDispelFilter(field, kindFilter, ownerFilter, actor.Side))
             {
                 i++;
@@ -181,16 +140,9 @@ public sealed partial class CombatRunner
 
             removedNames.Add(field.Name);
             clearedCells.AddRange(matchedCells);
-            foreach (Cell cell in matchedCells)
-            {
-                field.Cells.Remove(cell);
-            }
-
-            if (field.Cells.Count == 0)
-            {
-                _activeFields.RemoveAt(i);
-            }
-            else
+            int fieldsBefore = _activeFields.Count;
+            KeepFieldCells(i, cell => !matchedCells.Contains(cell));
+            if (_activeFields.Count == fieldsBefore)
             {
                 i++;
             }
@@ -204,7 +156,7 @@ public sealed partial class CombatRunner
         Record(new CellFieldDispelledFact(actor.DisplayName, removedNames, clearedCells.Distinct().OrderBy(c => c.Y).ThenBy(c => c.X).ToArray()), before, actor);
     }
 
-    private static bool MatchesDispelFilter(ActiveCellField field, string? kindFilter, string ownerFilter, int actorSide)
+    private static bool MatchesDispelFilter(ActiveCellFieldState field, string? kindFilter, string ownerFilter, int actorSide)
     {
         if (kindFilter is not null && !string.Equals(field.Kind, kindFilter, StringComparison.OrdinalIgnoreCase))
         {
@@ -302,16 +254,16 @@ public sealed partial class CombatRunner
         bool changed = false;
         for (int i = 0; i < _activeFields.Count;)
         {
-            ActiveCellField field = _activeFields[i];
+            ActiveCellFieldState field = _activeFields[i];
             if (field.PlacedRound >= _round)
             {
                 i++;
                 continue;
             }
 
-            field.RemainingRounds--;
-            if (field.RemainingRounds > 0)
+            if (field.RemainingRounds > 1)
             {
+                _activeFields[i] = field with { RemainingRounds = field.RemainingRounds - 1 };
                 i++;
                 continue;
             }
@@ -327,7 +279,7 @@ public sealed partial class CombatRunner
         }
     }
 
-    private void RunCellFieldTrigger(ActiveCellField field, Combatant occupant, Cell at, string propertyName, string triggerLabel)
+    private void RunCellFieldTrigger(ActiveCellFieldState field, Combatant occupant, Cell at, string propertyName, string triggerLabel)
     {
         if (occupant.Defeated || !FieldAffects(field, occupant))
         {
@@ -358,7 +310,7 @@ public sealed partial class CombatRunner
         CheckDefeated(occupant);
     }
 
-    private static bool FieldAffects(ActiveCellField field, Combatant occupant)
+    private static bool FieldAffects(ActiveCellFieldState field, Combatant occupant)
     {
         return field.Affects switch
         {
@@ -386,57 +338,25 @@ public sealed partial class CombatRunner
             _activeFields.Where(field => field.BlocksSight).SelectMany(field => field.Cells));
     }
 
-    private List<ActiveCellFieldState> CaptureActiveFields()
+    /// <summary>Leaves a field only the cells that pass, or takes it away if none do.</summary>
+    private void KeepFieldCells(int index, Func<Cell, bool> keep)
     {
-        return _activeFields.Select(field => new ActiveCellFieldState(
-            field.Id,
-            field.Kind,
-            field.Name,
-            field.OwnerId,
-            field.OwnerSide,
-            field.RemainingRounds,
-            field.PlacedRound,
-            field.Cells.ToArray(),
-            field.BlocksMovement,
-            field.BlocksSight,
-            field.Affects,
-            field.SourceDefinitionId,
-            field.OperationPath,
-            field.UseId,
-            field.Color,
-            field.Fx)).ToList();
+        List<Cell> cells = _activeFields[index].Cells.Where(keep).ToList();
+        if (cells.Count == 0)
+        {
+            _activeFields.RemoveAt(index);
+        }
+        else
+        {
+            _activeFields[index] = _activeFields[index] with { Cells = cells };
+        }
     }
 
     private void RestoreActiveFields(CombatContinuationState state)
     {
         _activeFields.Clear();
         _nextFieldSequence = state.NextFieldSequence;
-        if (state.ActiveFields is { Count: > 0 })
-        {
-            foreach (ActiveCellFieldState saved in state.ActiveFields)
-            {
-                _activeFields.Add(new ActiveCellField
-                {
-                    Id = saved.Id,
-                    Kind = saved.Kind,
-                    Name = saved.Name,
-                    OwnerId = saved.OwnerId,
-                    OwnerSide = saved.OwnerSide,
-                    RemainingRounds = saved.RemainingRounds,
-                    PlacedRound = saved.PlacedRound,
-                    Cells = saved.Cells.ToList(),
-                    BlocksMovement = saved.BlocksMovement,
-                    BlocksSight = saved.BlocksSight,
-                    Affects = saved.Affects,
-                    SourceDefinitionId = saved.SourceDefinitionId,
-                    OperationPath = saved.OperationPath,
-                    UseId = saved.UseId,
-                    Color = saved.Color,
-                    Fx = saved.Fx,
-                });
-            }
-        }
-
+        _activeFields.AddRange(state.ActiveFields);
         SyncFieldBlockers();
     }
 
