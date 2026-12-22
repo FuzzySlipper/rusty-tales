@@ -23,6 +23,22 @@ internal static class ModuleSets
     }
 
     /// <summary>
+    /// Loads a module set and gives it to <paramref name="use"/> with its
+    /// containers still open, so <paramref name="use"/> can read the modules'
+    /// files through <see cref="ModuleManifest.Source"/> wherever they are
+    /// installed. <see cref="Load"/> closes them.
+    /// </summary>
+    public static T With<T>(string path, IReadOnlyList<string> searchDirectories, DomainRegistry domains, IReadOnlyList<string> extensions, Func<ModuleSet, T> use)
+    {
+        using EngineTestHost host = EngineTestHost.Create();
+        return host.Call(engine =>
+        {
+            using KeptOpener opener = new(new EngineContainerOpener(engine.Content));
+            return use(ModuleLoader.Load(path, searchDirectories, opener, extensions, domains: domains));
+        });
+    }
+
+    /// <summary>
     /// Loads a module set, first typechecking and compiling the scripts of its
     /// loose modules (see <see cref="Scripts.ScriptCompiler"/>), so what loads
     /// is the JavaScript of the TypeScript on disk. Compiler errors stand in
@@ -353,6 +369,34 @@ internal static class ModuleSets
             }
 
             return container;
+        }
+    }
+
+    /// <summary>Opens containers that stay open until this is disposed, not only while the set loads.</summary>
+    private sealed class KeptOpener(IModuleContainerOpener inner) : IModuleContainerOpener, IDisposable
+    {
+        private readonly List<OpenedModuleContainer> _opened = [];
+
+        public OpenedModuleContainer Open(string path)
+        {
+            OpenedModuleContainer container = inner.Open(path);
+            _opened.Add(container);
+            return new OpenedModuleContainer(container.Source, new Kept());
+        }
+
+        public void Dispose()
+        {
+            foreach (OpenedModuleContainer container in _opened)
+            {
+                container.Dispose();
+            }
+        }
+
+        private sealed class Kept : IDisposable
+        {
+            public void Dispose()
+            {
+            }
         }
     }
 

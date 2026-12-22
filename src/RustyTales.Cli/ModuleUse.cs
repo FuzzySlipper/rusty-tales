@@ -8,65 +8,13 @@ namespace RustyTales.Cli;
 
 /// <summary>
 /// What a loaded module set uses (a party, spells, voxels, tactics, ...), and
-/// which operations, script queries and projection slices only matter to a
-/// set that uses it: <c>tales schema --module</c> leaves out the rest. A name
-/// without an entry is always shown.
+/// which script queries and projection slices only matter to a set that uses
+/// it: <c>tales schema --module</c> leaves out the rest. A name without an
+/// entry is always shown, and so is every operation: what one acts on can
+/// come from a script or a prefab as well as from a definition.
 /// </summary>
 internal sealed class ModuleUse
 {
-    /// <summary>What an operation needs before <c>tales schema --module</c> lists it.</summary>
-    public static readonly IReadOnlyDictionary<string, Func<ModuleUse, bool>> OperationNeeds = new Dictionary<string, Func<ModuleUse, bool>>(StringComparer.Ordinal)
-    {
-        ["inscribe_spell"] = use => use.Spells,
-        ["alter_level"] = use => use.Party && use.Classes,
-        ["alter_stat"] = use => use.Party && use.Stats,
-        ["set_stat"] = use => use.Party && use.Stats,
-        ["damage"] = use => use.Party && use.Tracks,
-        ["heal"] = use => use.Party && use.Tracks,
-        ["set_track"] = use => use.Party && use.Tracks,
-        ["apply_condition"] = use => use.Conditions,
-        ["remove_condition"] = use => use.Conditions,
-        ["clear_conditions"] = use => use.Conditions,
-        ["check"] = use => use.Checks,
-        ["set_character_tag"] = use => use.Party,
-        ["set_palette"] = use => use.Party,
-        ["give_item"] = use => use.Items,
-        ["take_item"] = use => use.Items,
-        ["transfer_item"] = use => use.Items,
-        ["copy_item"] = use => use.Items,
-        ["enchant_item"] = use => use.Items,
-        ["set_item_state"] = use => use.Items,
-        ["identify"] = use => use.Items,
-        ["uncurse"] = use => use.Items,
-        ["clear_inventory"] = use => use.Items,
-        ["give_currency"] = use => use.Party && use.Currencies,
-        ["take_currency"] = use => use.Party && use.Currencies,
-        ["buy_offer"] = use => use.EventKinds.Contains("shop"),
-        ["sell_item"] = use => use.EventKinds.Contains("shop"),
-        ["raise_skill"] = use => use.Party && use.Skills,
-        ["teach_skill"] = use => use.Party && use.Skills,
-        ["grant_skill_points"] = use => use.Party && use.Skills,
-        ["start_action"] = use => use.Tactics,
-        ["interrupt_action"] = use => use.Tactics,
-        ["step_body"] = use => use.Tactics,
-        ["spawn_body"] = use => use.Tactics,
-        ["set_tactics_pacing"] = use => use.Tactics,
-        ["set_voxels"] = use => use.Voxels,
-        ["carve_voxels"] = use => use.Voxels,
-        ["sculpt_voxels"] = use => use.Voxels,
-        ["set_door_surface"] = use => use.Voxels,
-        ["set_place_door"] = use => use.PlaceMesh,
-        ["set_place_switch"] = use => use.PlaceMesh,
-        ["set_place_light"] = use => use.PlaceMesh,
-        ["tween_object"] = use => use.PlaceMesh || use.Voxels,
-        ["grant_vision"] = use => use.Spells || use.Party,
-        ["set_transport"] = use => use.Transports,
-        ["move_roaming_party"] = use => use.RoamingParties,
-        ["set_roaming_state"] = use => use.RoamingParties,
-        ["set_speaker_attitude"] = use => use.Actors,
-        ["unlock_topic"] = use => use.Actors,
-    };
-
     /// <summary>What a script query needs.</summary>
     public static readonly IReadOnlyDictionary<string, Func<ModuleUse, bool>> QueryNeeds = new Dictionary<string, Func<ModuleUse, bool>>(StringComparer.Ordinal)
     {
@@ -115,19 +63,9 @@ internal sealed class ModuleUse
         Items = rules.OfType(DefinitionTypes.Item).Any();
         Currencies = rules.OfType(DefinitionTypes.Currency).Any();
         Spells = rules.OfType(DefinitionTypes.Spell).Any();
-        Classes = rules.OfType(DefinitionTypes.Class).Any() || rules.OfType(DefinitionTypes.Advancement).Any();
-        Stats = rules.OfType(DefinitionTypes.Attribute).Any() || rules.OfType(DefinitionTypes.Derived).Any();
-        Tracks = rules.OfType(DefinitionTypes.Track).Any();
-        Conditions = rules.OfType(DefinitionTypes.Condition).Any();
-        Checks = rules.OfType(DefinitionTypes.Check).Any();
-        Skills = rules.OfType(SkillsDomain.SkillType).Any();
         Recipes = rules.OfType(CraftingDomain.Recipe).Any();
-        Transports = rules.OfType(DefinitionTypes.Transport).Any();
         Combats = rules.OfType(DefinitionTypes.Combat).Any() || rules.OfType(DefinitionTypes.Monster).Any();
         Tactics = rules.OfType(TacticsTypes.Tactics).Any();
-        RoamingParties = campaign?.Json.TryGetProperty("roaming_parties", out _) == true;
-        Actors = AnyArea("actors");
-        Voxels = AnyArea("voxels");
         PlaceMesh = AnyArea("place_mesh");
         Tilemaps = AnyArea("tilemap");
         Continuous = AnyArea("continuous");
@@ -146,31 +84,11 @@ internal sealed class ModuleUse
 
     public bool Spells { get; }
 
-    public bool Classes { get; }
-
-    public bool Stats { get; }
-
-    public bool Tracks { get; }
-
-    public bool Conditions { get; }
-
-    public bool Checks { get; }
-
-    public bool Skills { get; }
-
     public bool Recipes { get; }
-
-    public bool Transports { get; }
 
     public bool Combats { get; }
 
     public bool Tactics { get; }
-
-    public bool RoamingParties { get; }
-
-    public bool Actors { get; }
-
-    public bool Voxels { get; }
 
     public bool PlaceMesh { get; }
 

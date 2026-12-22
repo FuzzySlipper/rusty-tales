@@ -496,7 +496,7 @@ internal static class SchemaCommand
         HashSet<string> viewReadSlices = views.SelectMany(v => v.reads).ToHashSet(StringComparer.OrdinalIgnoreCase);
         ModuleUse use = new(rules);
         var scopedDefinitionTypes = ScopedDefinitionTypes(set, rules, use, domains);
-        var scopedOperations = ScopedOperations(set, use, domains);
+        var scopedOperations = ScopedOperations(set, domains);
         var scopedPrimitives = ScopedScriptPrimitives(set, use, domains, viewReadSlices);
 
         if (output.Json)
@@ -715,7 +715,7 @@ internal static class SchemaCommand
         return result;
     }
 
-    private static List<ScopedOpEntry> ScopedOperations(ModuleSet set, ModuleUse use, DomainRegistry domains)
+    private static List<ScopedOpEntry> ScopedOperations(ModuleSet set, DomainRegistry domains)
     {
         if (set.Root!.Kind == ModuleKind.Assets)
         {
@@ -724,7 +724,6 @@ internal static class SchemaCommand
 
         return domains.ScriptOperations.Select(operation => operation.Shape)
             .Concat(OperationTypes.CampaignSafe)
-            .Where(operation => use.Meets(ModuleUse.OperationNeeds, operation.Name))
             .DistinctBy(operation => operation.Name, StringComparer.Ordinal)
             .Select(operation => new ScopedOpEntry(operation.Name, operation.Description))
             .ToList();

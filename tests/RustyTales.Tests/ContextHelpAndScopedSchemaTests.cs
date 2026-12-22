@@ -257,9 +257,9 @@ public sealed class ContextHelpAndScopedSchemaTests
         List<string> ops = root.GetProperty("operations").EnumerateArray().Select(e => e.GetProperty("op").GetString()!).ToList();
         Assert.Contains("set_variable", ops);
         Assert.Contains("move_object", ops);
-        Assert.DoesNotContain("inscribe_spell", ops);
-        Assert.DoesNotContain("alter_level", ops);
-        Assert.DoesNotContain("buy_offer", ops);
+        // Every registered operation is listed: a grid campaign without voxels or place_mesh can still tween a prefab.
+        Assert.Empty(TalesDomains.Default.ScriptOperations.Select(operation => operation.Shape.Name).Except(ops));
+        Assert.Contains("tween_object", ops);
 
         JsonElement prims = root.GetProperty("scriptPrimitives");
         List<string> queries = prims.GetProperty("queries").EnumerateArray().Select(e => e.GetString()!).ToList();

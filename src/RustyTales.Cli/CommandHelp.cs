@@ -7,6 +7,9 @@ namespace RustyTales.Cli;
 /// </summary>
 internal sealed record CommandHelp(string Name, string Summary, Func<string> Usage, string? Notes = null)
 {
+    /// <summary>What the command can be asked about, which <c>tales --help</c> lists under its line.</summary>
+    public Func<IEnumerable<string>>? Topics { get; init; }
+
     public static readonly IReadOnlyList<CommandHelp> All =
     [
         new("module new", "Creates a module directory with its manifest.", () => ModuleNewUsage, """
@@ -81,7 +84,10 @@ internal sealed record CommandHelp(string Name, string Summary, Func<string> Usa
             The format reference: definition types with fields and examples, genre starter kits,
             or with --module a scoped summary of the active ruleset/campaign's stats, actions,
             items, spells, monsters, and asset slots.
-            """),
+            """)
+        {
+            Topics = () => SchemaCommand.Topics.Select(topic => topic.Name),
+        },
         new("authoring", "Lists, shows or copies the campaign-authoring kit.", () => AuthoringCommand.Usage, """
             Discovers or copies the embedded revision-1.0 campaign-authoring kit;
             copied files include the kit index, brief, canon, chapter, encounter,
@@ -341,7 +347,7 @@ internal sealed record CommandHelp(string Name, string Summary, Func<string> Usa
     {
         if (output.Json)
         {
-            output.WriteJson(new { commands = commands.Select(command => new { name = command.Name, summary = command.Summary }) });
+            output.WriteJson(new { commands = commands.Select(command => new { name = command.Name, summary = command.Summary, topics = command.Topics?.Invoke() }) });
             return TalesCli.Ok;
         }
 
@@ -353,6 +359,13 @@ internal sealed record CommandHelp(string Name, string Summary, Func<string> Usa
         foreach (CommandHelp command in commands)
         {
             output.Line($"  {command.Name,-16} {command.Summary}");
+            if (command.Topics is not null)
+            {
+                foreach (string line in Wrapped($"Topics: {string.Join(", ", command.Topics())}.", 80))
+                {
+                    output.Line($"  {"",-16} {line}");
+                }
+            }
         }
 
         if (footer is not null)
@@ -362,6 +375,23 @@ internal sealed record CommandHelp(string Name, string Summary, Func<string> Usa
         }
 
         return TalesCli.Ok;
+    }
+
+    private static IEnumerable<string> Wrapped(string text, int width)
+    {
+        string line = "";
+        foreach (string word in text.Split(' '))
+        {
+            if (line.Length > 0 && line.Length + 1 + word.Length > width)
+            {
+                yield return line;
+                line = "";
+            }
+
+            line = line.Length == 0 ? word : $"{line} {word}";
+        }
+
+        yield return line;
     }
 
     private int Print(Output output)

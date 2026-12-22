@@ -294,39 +294,13 @@ internal static class PortraitCommand
             return Fail(output, "Missing required --asset <sheet-id> and/or --out <out-png>.");
         }
 
-        ModuleSet set = ModuleSets.Load(modulePath, searchDirs, domains, extensions);
-        if (set.Rules is null)
+        (Definition? asset, string sourcePath, PngRgba? frame, string? problem) = ModuleSets.With(
+            modulePath, searchDirs, domains, extensions, set => ReadFrame(set, modulePath, assetId, frameIndex));
+        if (asset is null || frame is null)
         {
-            return Fail(output, $"Could not load module at '{modulePath}': {string.Join("; ", set.Diagnostics.Select(d => d.Message))}");
+            return Fail(output, problem!);
         }
 
-        Definition? asset = set.Rules.Find(DefinitionTypes.Asset, assetId, out string? problem);
-        if (asset is null)
-        {
-            return Fail(output, problem ?? $"Asset '{assetId}' not found.");
-        }
-
-        LoadedModule? owner = set.LoadOrder.FirstOrDefault(m => m.Manifest.Id == asset.Module);
-        if (owner is null)
-        {
-            return Fail(output, $"Could not locate source directory for module '{asset.Module}'.");
-        }
-
-        string fileRel = asset.Json.GetProperty("file").GetString()!;
-        string sourcePath = Path.Combine(owner.Manifest.Source.Location, fileRel);
-        if (!File.Exists(sourcePath))
-        {
-            return Fail(output, $"Asset PNG not found at '{sourcePath}'.");
-        }
-
-        (int W, int H)? frameSize = null;
-        if (asset.Json.TryGetProperty("frame_size", out JsonElement fs) && fs.ValueKind == JsonValueKind.Array && fs.GetArrayLength() == 2)
-        {
-            frameSize = (fs[0].GetInt32(), fs[1].GetInt32());
-        }
-
-        PngRgba source = PngRgba.Load(sourcePath);
-        PngRgba frame = ExtractFrame(source, frameSize, frameIndex);
         PngRgba portrait = CropHeadBust(frame, size, headRatio, 0.0, bg, nearest);
         portrait.Save(outPath);
 
@@ -365,6 +339,39 @@ internal static class PortraitCommand
         }
 
         return TalesCli.Ok;
+    }
+
+    /// <summary>One frame of a sheet asset, read through the module that owns it, loose or packed; or what is wrong.</summary>
+    private static (Definition? Asset, string Path, PngRgba? Frame, string? Problem) ReadFrame(ModuleSet set, string modulePath, string assetId, int frameIndex)
+    {
+        if (set.Rules is null)
+        {
+            return (null, "", null, $"Could not load module at '{modulePath}': {string.Join("; ", set.Diagnostics.Select(d => d.Message))}");
+        }
+
+        Definition? asset = set.Rules.Find(DefinitionTypes.Asset, assetId, out string? problem);
+        if (asset is null)
+        {
+            return (null, "", null, problem ?? $"Asset '{assetId}' not found.");
+        }
+
+        ModuleSource source = set.LoadOrder.First(module => module.Manifest.Id == asset.Module).Manifest.Source;
+        string file = asset.Json.GetProperty("file").GetString()!;
+        string path = source.PathOf(file);
+        (int W, int H)? frameSize = null;
+        if (asset.Json.TryGetProperty("frame_size", out JsonElement size) && size.ValueKind == JsonValueKind.Array && size.GetArrayLength() == 2)
+        {
+            frameSize = (size[0].GetInt32(), size[1].GetInt32());
+        }
+
+        try
+        {
+            return (asset, path, ExtractFrame(PngRgba.Decode(source.Read(file)), frameSize, frameIndex), null);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return (asset, path, null, $"Could not read the PNG of {asset.QualifiedId} at '{path}': {exception.Message}");
+        }
     }
 
     internal static PngRgba ExtractFrame(PngRgba source, (int W, int H)? frameSize, int frameIndex)
