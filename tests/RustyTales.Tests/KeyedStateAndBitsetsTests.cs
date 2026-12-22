@@ -162,7 +162,7 @@ public sealed class KeyedStateAndBitsetsTests
     }
 
     [Fact]
-    public void ResumingLegacySave_WithDuplicateNamedPcsAndMissingIds_AssignsDistinctStableIds()
+    public void SavedCharactersWithMissingIds_AreRefusedRatherThanReassigned()
     {
         using TempModules scratch = new();
         WriteKeyedStateFixture(scratch);
@@ -177,7 +177,7 @@ public sealed class KeyedStateAndBitsetsTests
         RuleSet rules = set.Rules!;
         Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
 
-        // Build two separate PCs both named "Alex" with no explicit Id (simulating a pre-#12006 legacy save):
+        // A character file is reusable input, but a saved campaign must retain its issued IDs.
         Definition scout = rules.Find(DefinitionTypes.Class, "ks-rules:scout", out _)!;
         IReadOnlyList<ModuleStamp> stamps = [new ModuleStamp("ks-rules", new ModuleVersion(0, 1, 0))];
         Character alex1 = new() { Name = "Alex", Id = "", Modules = stamps, Race = null };
@@ -189,38 +189,14 @@ public sealed class KeyedStateAndBitsetsTests
         alex2.Attributes["str"] = 14;
         alex2.Tracks["hp"] = new TrackValue { Current = 15, Max = 15 };
 
-        CampaignState legacyState = CampaignRunner.NewState(rules, campaign, [alex1, alex2], seed: 7);
-        // Simulate a pre-#12006 legacy save where neither PC had a persisted "id":
-        legacyState.Party[0].Id = "";
-        legacyState.Party[1].Id = "";
-
-        // Serialize without calling Begin (so both PCs have no "id" in the save JSON), then resume via SaveFile.Read:
-        string legacyJson = SaveFile.ToJson(legacyState, set);
+        CampaignState state = CampaignRunner.NewState(rules, campaign, [alex1, alex2], seed: 7);
+        Assert.NotEqual(alex1.Id, alex2.Id);
+        state.Party[0].Id = "";
+        string json = SaveFile.ToJson(state, set);
         List<ModuleDiagnostic> problems = [];
-        CampaignState? resumed = SaveFile.Read(Encoding.UTF8.GetBytes(legacyJson), "legacy.json", set, problems);
-        Assert.True(resumed is not null, string.Join(Environment.NewLine, problems));
-        Assert.Equal(2, resumed!.Party.Count);
-        string firstId = resumed.Party[0].EffectiveId;
-        string secondId = resumed.Party[1].EffectiveId;
-        Assert.NotEqual(firstId, secondId);
-        Assert.Equal(resumed.Party[0].Id, firstId);
-        Assert.Equal(resumed.Party[1].Id, secondId);
-
-        // Write affinity to the second Alex by captured ID, reorder the party, resave, and reload:
-        CampaignRunner runner = new(rules, resumed);
-        KeyedState.SetMapValue(rules, runner.State, $"character:{secondId}", "affinity", "elder", 42m);
-        runner.Execute("reorder 2 1", DeterministicRandom.Shared);
-        Assert.Equal(secondId, runner.State.Party[0].EffectiveId);
-        Assert.Equal(firstId, runner.State.Party[1].EffectiveId);
-
-        string resavedJson = SaveFile.ToJson(runner.State, set);
-        List<ModuleDiagnostic> problems2 = [];
-        CampaignState? reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(resavedJson), "resaved.json", set, problems2);
-        Assert.True(reloaded is not null, string.Join(Environment.NewLine, problems2));
-        Assert.Equal(secondId, reloaded!.Party[0].EffectiveId);
-        Assert.Equal(firstId, reloaded.Party[1].EffectiveId);
-        Assert.Equal(42m, KeyedState.GetMapValue(rules, reloaded, $"character:{secondId}", "affinity", "elder"));
-        Assert.Equal(0m, KeyedState.GetMapValue(rules, reloaded, $"character:{firstId}", "affinity", "elder"));
+        CampaignState? resumed = SaveFile.Read(Encoding.UTF8.GetBytes(json), "missing-id.json", set, problems);
+        Assert.Null(resumed);
+        Assert.Contains(problems, problem => problem.Message.Contains("distinct ID", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -335,6 +311,19 @@ public sealed class KeyedStateAndBitsetsTests
         Assert.True(reloadedState is not null, string.Join(Environment.NewLine, probs));
         Assert.Equal(77m, KeyedState.GetMapValue(rules, reloadedState!, $"character:{cloneId}", "affinity", "guide"));
         Assert.Equal(0m, KeyedState.GetMapValue(rules, reloadedState, $"character:{origAdaId}", "affinity", "guide"));
+
+        // Removing a written resident must not let the same definition create a new
+        // person under its old ID, even after the campaign is reloaded.
+        List<ModuleDiagnostic> removedProblems = [];
+        CampaignState removed = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "before-removal.json", set, removedProblems)!;
+        Assert.Empty(removedProblems);
+        removed.Party.Remove(removed.Party.Single(character => character.Id == cloneId));
+        string afterRemoval = SaveFile.ToJson(removed, set);
+        CampaignState removedReloaded = SaveFile.Read(Encoding.UTF8.GetBytes(afterRemoval), "after-removal.json", set, removedProblems)!;
+        Assert.Empty(removedProblems);
+        CampaignRunner withoutClone = new(rules, removedReloaded);
+        Assert.Contains(withoutClone.Execute("recruit-clone", DeterministicRandom.Shared), fact => fact is RefusedFact);
+        Assert.DoesNotContain(removedReloaded.Party, character => character.Id == cloneId);
 
         // R12006-8: Seed `encounters` map on leader (`cloneId` at Party[0]) ONLY; put non-leader (`bram` at Party[2]) at lowest HP
         // so Alarm Hound targets the non-leader -> `map_add` with `scope: "auto"` MUST resolve against leader (not target `who`)!
@@ -516,7 +505,7 @@ public sealed class KeyedStateAndBitsetsTests
                 "kind": "branch",
                 "branches": [
                   {
-                    "when": "map_get('faction:umpani', 'attitude', 't_rang') == -35 and map_get('character:ks-camp:ada', 'npc_affinity', 12) == 20 and not bit_test('area:ks-camp:hall', 'level_flags', 7) and bit_count('area:ks-camp:hall', 'level_flags') == 2 and bit_first('area:ks-camp:hall', 'level_flags') == 2",
+                    "when": "map_get('faction:umpani', 'attitude', 't_rang') == -35 and map_get('character:ks-camp.ada', 'npc_affinity', 12) == 20 and not bit_test('area:ks-camp:hall', 'level_flags', 7) and bit_count('area:ks-camp:hall', 'level_flags') == 2 and bit_first('area:ks-camp:hall', 'level_flags') == 2",
                     "next": "gate_ok"
                   }
                 ],

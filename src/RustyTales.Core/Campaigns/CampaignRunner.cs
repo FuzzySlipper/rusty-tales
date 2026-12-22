@@ -289,8 +289,27 @@ public sealed partial class CampaignRunner
             }
         }
 
+        // Imported characters receive new campaign identities. Authored NPCs
+        // claim their written identity, independently of their embedded file ID.
+        foreach (Character character in state.Party.Concat(state.Roster))
+        {
+            if (character.Npc is Definition npc)
+            {
+                if (!state.Characters.Ids.Resident(character, npc))
+                {
+                    throw new RuleFailure(new ModuleDiagnostic(
+                        "play.character-id",
+                        $"The resident {npc.QualifiedId} appears more than once in the starting party and roster.",
+                        campaign.Module, campaign.File));
+                }
+            }
+            else
+            {
+                state.Characters.Ids.Player(character);
+            }
+        }
+
         PackRules.Of(campaign, state.Domains).Settle(state);
-        KeyedState.EnsureStableCharacterIds(state);
 
         Evaluator evaluator = new(rules, null);
         foreach (Definition variable in rules.Variables.Values)
@@ -882,7 +901,6 @@ public sealed partial class CampaignRunner
     private List<PlayFact> Begin(DiceRoller dice)
     {
         _clockArea = null;
-        KeyedState.EnsureStableCharacterIds(_state);
         Actors.SnapScheduled(_state.Area);
         Domains.Systemic.SystemicDomain.InitializeCurrentArea(this);
         HotbarDomain.SeedStartingHotbar(this);

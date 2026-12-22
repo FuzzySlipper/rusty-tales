@@ -183,7 +183,8 @@ no `--project` flag. Module edits reload as content bundles without a restart.
   save/resume.
 - **Character Forge & Stable:** displays rolled scores alongside class/race
   requirements and persists ruleset-bound characters across campaigns with
-  fail-open import.
+  fail-open import. A character receives a campaign-local ID when it enters an
+  adventure; reordering or renaming it does not change that ID.
 - **Multiplayer:** host from the title screen's **Play together** panel and
   share the invite; the host runs Core, players vote on menus and control their
   own characters in combat.

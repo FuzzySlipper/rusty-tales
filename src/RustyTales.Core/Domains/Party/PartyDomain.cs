@@ -21,6 +21,9 @@ namespace RustyTales.Core.Domains;
 /// </summary>
 public sealed class CampaignParty
 {
+    /// <summary>Identity allocation for the lifetime of this campaign.</summary>
+    public CharacterIds Ids { get; } = new();
+
     public List<Character> Members { get; } = [];
 
     /// <summary>NPCs currently outside the party; the same character moves between these and <see cref="Members"/>.</summary>
@@ -349,7 +352,7 @@ public sealed class PartyDomain : ITalesDomain
                     return;
                 }
 
-                EnsureUniqueCharacterId(state, created);
+                state.Characters.Ids.Player(created);
                 if (addActive)
                 {
                     state.Party.Add(created);
@@ -460,7 +463,7 @@ public sealed class PartyDomain : ITalesDomain
                     resolvedFlags.Add((varId!, flagVal));
                 }
 
-                EnsureUniqueCharacterId(state, imported.Character);
+                state.Characters.Ids.Player(imported.Character);
                 foreach ((string varId, Value flagVal) in resolvedFlags)
                 {
                     state.Variables[varId] = flagVal;
@@ -605,33 +608,6 @@ public sealed class PartyDomain : ITalesDomain
         }
 
         return null;
-    }
-
-    private static void EnsureUniqueCharacterId(CampaignState state, Character character)
-    {
-        HashSet<string> used = state.Party.Concat(state.Roster).Concat(state.AbsentNpcs)
-            .Select(c => c.EffectiveId)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (!string.IsNullOrWhiteSpace(character.Id) && !used.Contains(character.Id!))
-        {
-            return;
-        }
-
-        string baseSlug = new string(character.Name.ToLowerInvariant().Select(ch => char.IsLetterOrDigit(ch) ? ch : '_').ToArray()).Trim('_');
-        if (baseSlug.Length == 0)
-        {
-            baseSlug = "hero";
-        }
-
-        string candidate = baseSlug;
-        int suffix = 2;
-        while (used.Contains(candidate))
-        {
-            candidate = $"{baseSlug}_{suffix}";
-            suffix++;
-        }
-
-        character.Id = candidate;
     }
 
     private static CreationRequest? ParseCreationRequestJson(string? requestJson, string? fallbackName, List<PlayFact> facts)
@@ -996,16 +972,24 @@ public sealed class PartyDomain : ITalesDomain
 /// </summary>
 public sealed class PartySection : StateSection<CampaignParty>
 {
-    private static readonly string[] Fields = ["members", "absent_npcs", "roster", "stranded", "selected"];
+    private static readonly string[] Fields = ["members", "absent_npcs", "roster", "stranded", "selected", "next_character_number", "used_character_ids"];
 
     public override string Id => "party";
 
-    public override int Version => 1;
+    public override int Version => 2;
 
     public override CampaignParty Create() => new();
 
     public override void Write(Utf8JsonWriter writer, CampaignParty state)
     {
+        writer.WriteNumber("next_character_number", state.Ids.NextNumber);
+        writer.WriteStartArray("used_character_ids");
+        foreach (string id in state.Ids.Named.Order(StringComparer.Ordinal))
+        {
+            writer.WriteStringValue(id);
+        }
+
+        writer.WriteEndArray();
         writer.WriteStartArray("members");
         foreach (Character character in state.Members)
         {
@@ -1070,6 +1054,34 @@ public sealed class PartySection : StateSection<CampaignParty>
 
         RuleSet rules = CampaignContext.RulesOf(context.Definitions);
         Character? Character(JsonElement character, string at) => CharacterFile.Read(character, at, rules, context.Error, context.Dropped);
+
+        if (!json.TryGetProperty("next_character_number", out JsonElement counter)
+            || counter.ValueKind != JsonValueKind.Number || !counter.TryGetInt64(out long nextNumber) || nextNumber < 1)
+        {
+            context.Error("$.next_character_number", "Expected the next positive campaign character number.");
+        }
+        else
+        {
+            party.Ids.NextNumber = nextNumber;
+        }
+
+        if (!json.TryGetProperty("used_character_ids", out JsonElement usedIds) || usedIds.ValueKind != JsonValueKind.Array)
+        {
+            context.Error("$.used_character_ids", "Expected the list of written and keyed character IDs already used by this campaign.");
+        }
+        else
+        {
+            int index = 0;
+            foreach (JsonElement id in usedIds.EnumerateArray())
+            {
+                if (id.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(id.GetString()) || !party.Ids.Named.Add(id.GetString()!))
+                {
+                    context.Error($"$.used_character_ids[{index}]", "Expected a distinct nonempty character ID.");
+                }
+
+                index++;
+            }
+        }
 
         if (!json.TryGetProperty("members", out JsonElement members) || members.ValueKind != JsonValueKind.Array)
         {
@@ -1161,6 +1173,29 @@ public sealed class PartySection : StateSection<CampaignParty>
             .Where(group => group.Count() > 1))
         {
             context.Error("$.absent_npcs", $"NPC {duplicate.Key!.QualifiedId} appears more than once; keep one copy across members, roster, absent_npcs and stranded.");
+        }
+
+        HashSet<string> characterIds = new(StringComparer.Ordinal);
+        foreach (Character character in party.Members.Concat(party.AbsentNpcs).Concat(party.Roster).Concat(party.Stranded.Select(entry => entry.Character)))
+        {
+            if (string.IsNullOrWhiteSpace(character.Id) || !characterIds.Add(character.Id))
+            {
+                context.Error("$", $"Each saved character must have a distinct ID; '{character.Id}' is missing or duplicated.");
+                continue;
+            }
+
+            int dot = character.Id.LastIndexOf('.');
+            if (dot >= 0 && long.TryParse(character.Id.AsSpan(dot + 1), NumberStyles.None, CultureInfo.InvariantCulture, out long number))
+            {
+                if (number < 1 || number >= party.Ids.NextNumber)
+                {
+                    context.Error("$.next_character_number", $"The next character number must be greater than the number in '{character.Id}'.");
+                }
+            }
+            else if (!party.Ids.Named.Contains(character.Id))
+            {
+                context.Error("$.used_character_ids", $"The written or keyed character ID '{character.Id}' is missing from used_character_ids.");
+            }
         }
 
         return party;

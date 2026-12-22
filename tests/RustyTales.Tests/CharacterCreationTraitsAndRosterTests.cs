@@ -953,6 +953,13 @@ public sealed class CharacterCreationTraitsAndRosterTests
 
         runner.Execute("roster-create Astrid active", DeterministicRandom.Shared);
         runner.Execute("roster-create Leif reserve", DeterministicRandom.Shared);
+        string firstLeifId = state.Roster.Single(c => c.Name == "Leif").Id;
+        KeyedState.SetMapValue(rules, state, $"character:{firstLeifId}", "affinity", "smith", 42m);
+        runner.Execute("roster-delete Leif", DeterministicRandom.Shared);
+        runner.Execute("roster-create Leif reserve", DeterministicRandom.Shared);
+        string secondLeifId = state.Roster.Single(c => c.Name == "Leif").Id;
+        Assert.NotEqual(firstLeifId, secondLeifId);
+        Assert.Equal(0m, KeyedState.GetMapValue(rules, state, $"character:{secondLeifId}", "affinity", "smith"));
         runner.Execute("roster-rename Leif Leifson", DeterministicRandom.Shared);
         runner.Execute("roster-activate Leifson", DeterministicRandom.Shared);
         runner.Execute("set-gender Astrid female", DeterministicRandom.Shared);
@@ -976,6 +983,15 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Assert.Empty(saveProblems);
         Assert.Equal(6, reloadedState.Party.Count);
         Assert.Equal("female", reloadedState.Party.Single(p => p.Name == "Astrid").Traits["gender"]);
+        Assert.Equal(secondLeifId, reloadedState.Party.Single(p => p.Name == "Leifson").Id);
+
+        CampaignRunner reloadedRunner = new(rules, reloadedState);
+        reloadedRunner.Execute("roster-delete Leifson", DeterministicRandom.Shared);
+        reloadedRunner.Execute("roster-create Leif reserve", DeterministicRandom.Shared);
+        string thirdLeifId = reloadedState.Roster.Single(c => c.Name == "Leif").Id;
+        Assert.NotEqual(firstLeifId, thirdLeifId);
+        Assert.NotEqual(secondLeifId, thirdLeifId);
+        Assert.Equal(0m, KeyedState.GetMapValue(rules, reloadedState, $"character:{thirdLeifId}", "affinity", "smith"));
     }
 
     [Fact]
