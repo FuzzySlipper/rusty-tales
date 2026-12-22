@@ -1207,10 +1207,10 @@ test("formatPinnedLiveState surfaces #11750 floorItems, object/tile/party system
       { x: 4, y: 2, itemId: "water_flask", name: "Water Flask", count: 1, atParty: true },
       { x: 1, y: 5, itemId: "water_bucket", name: "Full Water Bucket", count: 1, atParty: false },
     ],
-    systemic: {
+    slices: { systemic: {
       tiles: [{ x: 4, y: 1, conditions: [{ id: "fire-rules:burning", name: "Burning" }] }],
       party: [{ name: "Warden", conditions: [{ id: "fire-rules:choking", name: "Choking" }] }],
-    },
+    } },
   })!;
   assert.match(pinned, /Ending: House saved! All fires extinguished\./);
   assert.match(pinned, /Heavy Curtain \[Burning\]\(curtain \[4,1\] adj; pour water_flask on curtain\)/);
@@ -1531,7 +1531,7 @@ test("buildPorterPlayCandidates and formatPinnedLiveState support real-time Supe
       deadEndDirections: [],
       landmarks: [],
     },
-    tactics: {
+    slices: { tactics: {
       area: "doom-e1m1:hangar",
       bodies: [
         { id: "party", name: "Marine", party: true, x: 57, y: 49, pos: [57, 49, 4], yaw: 0 },
@@ -1606,7 +1606,7 @@ test("buildPorterPlayCandidates and formatPinnedLiveState support real-time Supe
         { id: "far_exit", name: "Sector Exit", kind: "lever", distance: 10.5, in_reach: false, in_sight: true, label: "Descend" },
         { id: "open_door", name: "Open Door", kind: "door", distance: 1.5, in_reach: true, in_sight: true, opened: true },
       ],
-    },
+    } },
     actors: [
       { id: "imp_1", name: "Imp #1", tactical: true, hostile: true, distance: 8 },
       { id: "hidden_breacher", name: "Hidden Breacher", tactical: true, hostile: true, distance: 35 },
@@ -1786,7 +1786,7 @@ test("formatParserRoomContext surfaces tactics bodies/actions and custom module 
   const ctx = formatParserRoomContext({
     screen: "play",
     position: { area: "rifles-garrison:drill_hall", name: "Drill Hall", x: 1, y: 1, facing: "east" },
-    tactics: {
+    slices: { tactics: {
       bodies: [
         { id: "party", name: "Rifle Company", party: true, hostile: false, x: 1, y: 1 },
         { id: "raider_patrol", name: "Garrison Raider", party: false, hostile: true, x: 2, y: 1, distance: 1, bearing: "ahead", inSight: true },
@@ -1795,10 +1795,21 @@ test("formatParserRoomContext surfaces tactics bodies/actions and custom module 
         { id: "musket_fire", name: "Fire Musket", command: "act musket_fire all", available: true, ready_actors: ["Edda", "Fenn"], range: 5 },
         { id: "cast_reveal", name: "Reveal", command: "act cast_reveal all", available: true, ready_actors: ["Alden"] },
       ],
-    },
+    } },
     commands: "look, status, help [command], ability, charge, descend, fire, march, reload",
   });
   assert.match(ctx, /TACTICAL_BODIES: raider_patrol:"Garrison Raider"\(d=1 ahead \[2,1\] in_sight hostile\)/);
   assert.match(ctx, /TACTICAL_ACTIONS: musket_fire\("act musket_fire all" actors=Edda,Fenn r=5\)\[ready\]/);
   assert.match(ctx, /MODULE_COMMANDS: ability, charge, descend, fire, march, reload/);
+});
+
+test("an open place under slices reaches the pinned state, the in-reach summary and the parser", () => {
+  const obs = {
+    screen: "play",
+    position: { area: "crypt:market", name: "Market", x: 1, y: 1, facing: "north" },
+    slices: { shop: { name: "Smithy", items: [{ name: "Torch", price: 2 }] }, tavern: null, temple: null, vault: null, training: null },
+  };
+  assert.match(formatPinnedLiveState(obs)!, /Active shop open/);
+  assert.match(formatInReachSummary(obs).join("\n"), /Active shop: .*Smithy/);
+  assert.match(formatParserRoomContext(obs), /SERVICE_SHOP: open items=\[1:Torch\(2\)\]/);
 });

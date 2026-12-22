@@ -41,7 +41,7 @@ const DEFAULT_TALES_BIN =
   "/home/agent/dev/rusty-tales-playtest/src/RustyTales.Cli/bin/Debug/net10.0/tales";
 
 const OBSERVE_SECTIONS =
-  "screen,status,endedText,position,hud,menu,ask,actors,objects,floorItems,systemic,party,packs,inventory,shop,tavern,temple,vault,training,fight,terrainMap";
+  "screen,status,endedText,position,busy,hud,menu,ask,actors,objects,floorItems,systemic,party,packs,inventory,shop,tavern,temple,vault,training,fight,terrainMap";
 
 const PERSONAS = [
   {
@@ -642,7 +642,7 @@ function pickExplorerFallback(
     return "bye";
   }
   for (const svc of ["shop", "tavern", "temple", "vault", "training"] as const) {
-    if (obs?.[svc]) return "leave";
+    if (obs?.slices?.[svc]) return "leave";
   }
 
   // Pick up floor item if standing on it
@@ -742,15 +742,7 @@ async function main() {
 
       // Attempt atomic probe save on normal play screen
       let canRollback = false;
-      const isPlainPlay =
-        obs.screen === "play" &&
-        !obs.ask &&
-        (!Array.isArray(obs.menu) || obs.menu.length === 0) &&
-        !obs.shop &&
-        !obs.tavern &&
-        !obs.temple &&
-        !obs.vault &&
-        !obs.training;
+      const isPlainPlay = obs.screen === "play" && !obs.busy;
 
       if (isPlainPlay) {
         const sv = client.playAndVerify(["save probe"]);

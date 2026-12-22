@@ -283,8 +283,8 @@ export function formatInReachSummary(obs: any): string[] {
   }
 
   for (const service of ["shop", "tavern", "temple", "vault", "training"] as const) {
-    if (obs[service]) {
-      lines.push(`Active ${service}: ${JSON.stringify(obs[service])}`);
+    if (obs.slices?.[service]) {
+      lines.push(`Active ${service}: ${JSON.stringify(obs.slices?.[service])}`);
     }
   }
 
@@ -752,7 +752,7 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
       lines.push(obs.localNav.summary.trim());
     }
 
-    const rawTacticsBodies: any[] = Array.isArray(obs.tactics?.bodies) ? obs.tactics.bodies : [];
+    const rawTacticsBodies: any[] = Array.isArray(obs.slices?.tactics?.bodies) ? obs.slices?.tactics.bodies : [];
     const hasSightMeta = rawTacticsBodies.some((b: any) => b && typeof b.inSight === "boolean");
     const visibleTacticsBodies = rawTacticsBodies.filter(
       (b: any) => b && !b.party && !b.defeated && b.inSight !== false,
@@ -802,7 +802,7 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
       lines.push(`Actors: ${parts.join(" | ")}`);
     }
 
-    const projectiles: any[] = (Array.isArray(obs.tactics?.projectiles) ? obs.tactics.projectiles : []).filter(
+    const projectiles: any[] = (Array.isArray(obs.slices?.tactics?.projectiles) ? obs.slices?.tactics.projectiles : []).filter(
       (p: any) => p && (p.inSight !== false || p.incoming === true),
     );
     if (projectiles.length > 0) {
@@ -813,7 +813,7 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
       lines.push(`Projectiles: ${pParts.join(" | ")}`);
     }
 
-    const tacActions: any[] = Array.isArray(obs.tactics?.actions) ? obs.tactics.actions : [];
+    const tacActions: any[] = Array.isArray(obs.slices?.tactics?.actions) ? obs.slices?.tactics.actions : [];
     const readyTacActions = tacActions.filter((a: any) => a?.available && (a.ready_count ?? 1) > 0);
     if (readyTacActions.length > 0) {
       const aParts = readyTacActions.map(
@@ -822,8 +822,8 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
       lines.push(`Ready Tactical Actions: ${aParts.join(" | ")}`);
     }
 
-    const wiCandidates: any[] = (Array.isArray(obs.world_interaction?.candidates)
-      ? obs.world_interaction.candidates
+    const wiCandidates: any[] = (Array.isArray(obs.slices?.world_interaction?.candidates)
+      ? obs.slices?.world_interaction.candidates
       : []
     ).filter((c: any) => c && c.in_sight !== false && !(c.kind === "door" && c.opened === true));
     if (wiCandidates.length > 0) {
@@ -867,9 +867,9 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
       lines.push(`Floor Items: ${itemParts.join(" | ")}${more}`);
     }
 
-    if (obs.systemic && typeof obs.systemic === "object") {
+    if (obs.slices?.systemic && typeof obs.slices?.systemic === "object") {
       const sysParts: string[] = [];
-      const sysParty = Array.isArray(obs.systemic.party) ? obs.systemic.party : [];
+      const sysParty = Array.isArray(obs.slices?.systemic.party) ? obs.slices?.systemic.party : [];
       for (const m of sysParty) {
         const conds = Array.isArray(m?.conditions)
           ? m.conditions.map((c: any) => String(c?.name || c?.id || "").trim()).filter(Boolean)
@@ -878,7 +878,7 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
           sysParts.push(`${m.name || m.id || "Party"}:${conds.join(",")}`);
         }
       }
-      const sysTiles = Array.isArray(obs.systemic.tiles) ? obs.systemic.tiles : [];
+      const sysTiles = Array.isArray(obs.slices?.systemic.tiles) ? obs.slices?.systemic.tiles : [];
       for (const t of sysTiles.slice(0, 16)) {
         const conds = Array.isArray(t?.conditions)
           ? t.conditions.map((c: any) => String(c?.name || c?.id || "").trim()).filter(Boolean)
@@ -903,7 +903,7 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
       lines.push(`Ask ${obs.ask.speaker || "NPC"}: topics=[${topics}] (use ask <topic> or bye)`);
     }
     for (const service of ["shop", "tavern", "temple", "vault", "training"] as const) {
-      if (obs[service]) {
+      if (obs.slices?.[service]) {
         lines.push(`Active ${service} open (use \`leave\` to exit)`);
       }
     }
@@ -3951,7 +3951,7 @@ export function buildPorterPlayCandidates(
   };
 
   // 0) Real-time / Superhot tactical combat & world-interaction candidates (when in a tactics area)
-  const tacticsBodies: any[] = Array.isArray(obs?.tactics?.bodies) ? obs.tactics.bodies : [];
+  const tacticsBodies: any[] = Array.isArray(obs?.slices?.tactics?.bodies) ? obs.slices?.tactics.bodies : [];
   const visibleTacBodies = tacticsBodies
     .filter((b: any) => b && !b.party && !b.defeated && b.inSight !== false)
     .map((b: any) => {
@@ -3965,10 +3965,10 @@ export function buildPorterPlayCandidates(
     })
     .sort((a: any, c: any) => a.dist - c.dist);
   const visibleHostiles = visibleTacBodies.filter(({ b }: any) => Boolean(b.hostile));
-  const incomingProjectiles: any[] = (Array.isArray(obs?.tactics?.projectiles) ? obs.tactics.projectiles : []).filter(
+  const incomingProjectiles: any[] = (Array.isArray(obs?.slices?.tactics?.projectiles) ? obs.slices?.tactics.projectiles : []).filter(
     (p: any) => p && p.incoming === true,
   );
-  const readyTacActions: any[] = (Array.isArray(obs?.tactics?.actions) ? obs.tactics.actions : []).filter(
+  const readyTacActions: any[] = (Array.isArray(obs?.slices?.tactics?.actions) ? obs.slices?.tactics.actions : []).filter(
     (a: any) => a && a.available === true && (a.ready_count ?? 1) > 0 && typeof a.id === "string",
   );
 
@@ -4057,8 +4057,8 @@ export function buildPorterPlayCandidates(
   }
 
   // Continuous world_interaction candidates (only in-reach, in-sight doors, switches, pickups, corpses)
-  const wiCandidates: any[] = (Array.isArray(obs?.world_interaction?.candidates)
-    ? obs.world_interaction.candidates
+  const wiCandidates: any[] = (Array.isArray(obs?.slices?.world_interaction?.candidates)
+    ? obs.slices?.world_interaction.candidates
     : []
   ).filter((c: any) => c && c.id && c.in_reach !== false && c.in_sight !== false && !(c.kind === "door" && c.opened === true));
   for (const c of wiCandidates.slice(0, 3)) {

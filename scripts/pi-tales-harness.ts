@@ -892,8 +892,8 @@ export default function talesHarness(pi: ExtensionAPI): void {
       if (obs && parsed.screen === "play") {
         // Still surface open service details (shop stock/prices, etc.) inline when open.
         for (const service of ["shop", "tavern", "temple", "vault", "training"] as const) {
-          if (obs[service]) {
-            extra.push(`Active ${service}: ${JSON.stringify(obs[service])}`);
+          if (obs.slices?.[service]) {
+            extra.push(`Active ${service}: ${JSON.stringify(obs.slices?.[service])}`);
           }
         }
       }
@@ -2376,8 +2376,8 @@ export default function talesHarness(pi: ExtensionAPI): void {
                 const crit: Record<string, string> = chosenCrit;
                 const hasVisibleTacticalHostile =
                   !isCombat &&
-                  Array.isArray(curObs?.tactics?.bodies) &&
-                  curObs.tactics.bodies.some((b: any) => b && !b.party && !b.defeated && b.hostile && b.inSight !== false);
+                  Array.isArray(curObs?.slices?.tactics?.bodies) &&
+                  curObs.slices?.tactics.bodies.some((b: any) => b && !b.party && !b.defeated && b.hostile && b.inSight !== false);
                 chosenInstructions = isCombat
                   ? "Choose the best legal combat action right now to win efficiently and keep party safe."
                   : hasVisibleTacticalHostile

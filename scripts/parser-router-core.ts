@@ -316,9 +316,9 @@ export function formatParserRoomContext(obs: any): string {
     }
 
     // Systemic conditions nearby
-    if (obs.systemic && typeof obs.systemic === "object") {
+    if (obs.slices?.systemic && typeof obs.slices?.systemic === "object") {
       const sParts: string[] = [];
-      const sysTiles = Array.isArray(obs.systemic.tiles) ? obs.systemic.tiles : [];
+      const sysTiles = Array.isArray(obs.slices?.systemic.tiles) ? obs.slices?.systemic.tiles : [];
       for (const t of sysTiles.slice(0, 10)) {
         const conds = Array.isArray(t?.conditions)
           ? t.conditions.map((c: any) => String(c?.name || stripModulePrefix(c?.id) || "")).filter(Boolean)
@@ -340,9 +340,9 @@ export function formatParserRoomContext(obs: any): string {
       lines.push(`ASK_DIALOGUE: npc="${obs.ask.speaker || "NPC"}" topics=[${topics}]`);
     }
     for (const svc of ["shop", "tavern", "temple", "vault", "training"] as const) {
-      if (obs[svc]) {
-        const items = Array.isArray(obs[svc].items)
-          ? obs[svc].items.slice(0, 10).map((it: any, i: number) => `${i + 1}:${it.name || it.id}(${it.price ?? "?"})`).join(", ")
+      if (obs.slices?.[svc]) {
+        const items = Array.isArray(obs.slices?.[svc].items)
+          ? obs.slices?.[svc].items.slice(0, 10).map((it: any, i: number) => `${i + 1}:${it.name || it.id}(${it.price ?? "?"})`).join(", ")
           : "";
         lines.push(`SERVICE_${svc.toUpperCase()}: open${items ? ` items=[${items}]` : ""} (use buy <n>, sell <n>, leave)`);
       }
@@ -364,9 +364,9 @@ export function formatParserRoomContext(obs: any): string {
     }
 
     // Real-time / stepped on-map tactical bodies and actions (e.g. tales-rifles, tales-doom, tales-delver)
-    if (obs.tactics && typeof obs.tactics === "object") {
-      const tBodies = Array.isArray(obs.tactics.bodies)
-        ? obs.tactics.bodies.filter((b: any) => b && !b.party && !b.defeated)
+    if (obs.slices?.tactics && typeof obs.slices?.tactics === "object") {
+      const tBodies = Array.isArray(obs.slices?.tactics.bodies)
+        ? obs.slices?.tactics.bodies.filter((b: any) => b && !b.party && !b.defeated)
         : [];
       if (tBodies.length > 0) {
         const bParts = tBodies.slice(0, 10).map((b: any) => {
@@ -379,7 +379,7 @@ export function formatParserRoomContext(obs: any): string {
         });
         lines.push(`TACTICAL_BODIES: ${bParts.join(" | ")}`);
       }
-      const tActions = Array.isArray(obs.tactics.actions) ? obs.tactics.actions : [];
+      const tActions = Array.isArray(obs.slices?.tactics.actions) ? obs.slices?.tactics.actions : [];
       if (tActions.length > 0) {
         const ready = tActions.filter((a: any) => a && (a.available || (Array.isArray(a.ready_actors) && a.ready_actors.length > 0)));
         const shown = (ready.length > 0 ? ready : tActions).slice(0, 14);
@@ -505,9 +505,9 @@ export function formatHumanPlayerView(obs: any, recentOutput?: string): string {
           .join(", ")}`,
       );
     }
-    if (obs.systemic?.tiles && Array.isArray(obs.systemic.tiles) && obs.systemic.tiles.length > 0) {
+    if (obs.slices?.systemic?.tiles && Array.isArray(obs.slices?.systemic.tiles) && obs.slices?.systemic.tiles.length > 0) {
       const condSet = new Set<string>();
-      for (const t of obs.systemic.tiles.slice(0, 15)) {
+      for (const t of obs.slices?.systemic.tiles.slice(0, 15)) {
         for (const c of t?.conditions || []) {
           condSet.add(String(c?.name || stripModulePrefix(c?.id)));
         }
