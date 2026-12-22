@@ -141,39 +141,39 @@ public sealed class SkillsDomain : ITalesDomain
         "raise_skill",
         "Spends skill points on a party member to raise a learned ranked skill by 1 or more levels.",
         [
-            new("member", new IntegerKind(), true, "1-based party member number."),
+            new("member", new TextKind(), true, "The party member's character ID."),
             new("skill", new TextKind(), true, "Local or qualified skill ID."),
             new("ranks", new IntegerKind(), false, "Levels to raise (default 1)."),
         ],
-        """{ "op": "raise_skill", "member": 1, "skill": "sword", "ranks": 1 }""");
+        """{ "op": "raise_skill", "member": "aria.1", "skill": "sword", "ranks": 1 }""");
 
     public static DefinitionType TeachSkillOp { get; } = new(
         "teach_skill",
         "Teaches a ranked skill or promotes its mastery tier on a party member, enforcing class ceiling and min level.",
         [
-            new("member", new IntegerKind(), true, "1-based party member number."),
+            new("member", new TextKind(), true, "The party member's character ID."),
             new("skill", new TextKind(), true, "Local or qualified skill ID."),
             new("tier", new ScalarKind(), true, "Target tier ID or rank integer."),
         ],
-        """{ "op": "teach_skill", "member": 1, "skill": "sword", "tier": "expert" }""");
+        """{ "op": "teach_skill", "member": "aria.1", "skill": "sword", "tier": "expert" }""");
 
     public static DefinitionType PromoteClassOp { get; } = new(
         "promote_class",
         "Promotes a party member along their class's branching promotion ladder.",
         [
-            new("member", new IntegerKind(), true, "1-based party member number."),
+            new("member", new TextKind(), true, "The party member's character ID."),
             new("to", new TextKind(), true, "Target promoted class ID."),
         ],
-        """{ "op": "promote_class", "member": 1, "to": "cavalier" }""");
+        """{ "op": "promote_class", "member": "aria.1", "to": "cavalier" }""");
 
     public static DefinitionType GrantSkillPointsOp { get; } = new(
         "grant_skill_points",
         "Adds spendable ranked-skill points to a party member.",
         [
-            new("member", new IntegerKind(), true, "1-based party member number."),
+            new("member", new TextKind(), true, "The party member's character ID."),
             new("amount", new IntegerKind(), true, "Positive skill points to grant."),
         ],
-        """{ "op": "grant_skill_points", "member": 1, "amount": 5 }""");
+        """{ "op": "grant_skill_points", "member": "aria.1", "amount": 5 }""");
 
     public static DefinitionType SetRankedSkillOp { get; } = new(
         "set_ranked_skill",
@@ -905,7 +905,7 @@ public sealed class SkillsDomain : ITalesDomain
     private static void ApplyRaiseSkillOp(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        int member = json.GetProperty("member").GetInt32();
+        int member = ScriptMembers.Require(campaign, json, "raise_skill");
         string skill = json.GetProperty("skill").GetString()!;
         int ranks = json.TryGetProperty("ranks", out JsonElement r) ? r.GetInt32() : 1;
         List<PlayFact> local = [];
@@ -920,7 +920,7 @@ public sealed class SkillsDomain : ITalesDomain
     private static void ApplyTeachSkillOp(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        int member = json.GetProperty("member").GetInt32();
+        int member = ScriptMembers.Require(campaign, json, "teach_skill");
         string skillToken = json.GetProperty("skill").GetString()!;
         Definition skill = FindSkill(campaign.Rules, skillToken)
             ?? throw new ScriptValueException($"teach_skill names unknown skill '{skillToken}'");
@@ -938,7 +938,7 @@ public sealed class SkillsDomain : ITalesDomain
     private static void ApplyPromoteClassOp(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        int member = json.GetProperty("member").GetInt32();
+        int member = ScriptMembers.Require(campaign, json, "promote_class");
         string toToken = json.GetProperty("to").GetString()!;
         Definition target = campaign.Rules.Find(DefinitionTypes.Class, toToken, out _)
             ?? throw new ScriptValueException($"promote_class names unknown class '{toToken}'");
@@ -954,11 +954,11 @@ public sealed class SkillsDomain : ITalesDomain
     private static void ApplyGrantSkillPointsOp(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        int member = json.GetProperty("member").GetInt32();
+        int member = ScriptMembers.Require(campaign, json, "grant_skill_points");
         int amount = json.GetProperty("amount").GetInt32();
-        if (member < 1 || member > campaign.Campaign.Party.Count || amount <= 0)
+        if (amount <= 0)
         {
-            throw new ScriptValueException("grant_skill_points needs a valid 1-based member and positive amount");
+            throw new ScriptValueException("grant_skill_points needs a positive amount");
         }
 
         campaign.Campaign.Party[member - 1].SkillPoints = checked(campaign.Campaign.Party[member - 1].SkillPoints + amount);

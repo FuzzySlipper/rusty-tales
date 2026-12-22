@@ -275,7 +275,7 @@ public sealed class Advancement(CampaignRunner runner)
                 int memberNumber = index + 1;
                 int before = dice.Rolls.Count;
                 (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
-                    PreLevelCallbacks(character, memberNumber, trained: false, dice, facts);
+                    PreLevelCallbacks(character, trained: false, dice, facts);
                 List<LevelGain> gains = CampaignRunner.Located(
                     owner,
                     path,
@@ -284,7 +284,7 @@ public sealed class Advancement(CampaignRunner runner)
                         character,
                         memberShare,
                         dice,
-                        onLevelGained: gain => RaiseLevelUp(character, memberNumber, gain, trained: false, dice, facts),
+                        onLevelGained: gain => RaiseLevelUp(character, gain, trained: false, dice, facts),
                         onBeforeLevelUp: beforeHook,
                         resolveLevelHp: hpHook,
                         beginLevelRollback: rollback));
@@ -309,7 +309,7 @@ public sealed class Advancement(CampaignRunner runner)
             int memberNumber = index + 1;
             int before = dice.Rolls.Count;
             (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
-                PreLevelCallbacks(character, memberNumber, trained: false, dice, facts);
+                PreLevelCallbacks(character, trained: false, dice, facts);
             List<LevelGain> gains = CampaignRunner.Located(
                 owner,
                 path,
@@ -318,7 +318,7 @@ public sealed class Advancement(CampaignRunner runner)
                     character,
                     share,
                     dice,
-                    onLevelGained: gain => RaiseLevelUp(character, memberNumber, gain, trained: false, dice, facts),
+                    onLevelGained: gain => RaiseLevelUp(character, gain, trained: false, dice, facts),
                     onBeforeLevelUp: beforeHook,
                     resolveLevelHp: hpHook,
                     beginLevelRollback: rollback));
@@ -424,7 +424,6 @@ public sealed class Advancement(CampaignRunner runner)
 
     private (Action<CharacterRules.BeforeLevelUp>? Before, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? LevelHp, Func<Action>? Rollback) PreLevelCallbacks(
         Character character,
-        int member,
         bool trained,
         DiceRoller dice,
         List<PlayFact> facts)
@@ -437,8 +436,8 @@ public sealed class Advancement(CampaignRunner runner)
         }
 
         return (
-            hasBefore ? beforeLevel => RaiseBeforeLevelUp(character, member, beforeLevel, trained, dice, facts) : null,
-            hasHp ? request => ResolveLevelHp(character, member, request, trained, dice, facts) : null,
+            hasBefore ? beforeLevel => RaiseBeforeLevelUp(character, beforeLevel, trained, dice, facts) : null,
+            hasHp ? request => ResolveLevelHp(character, request, trained, dice, facts) : null,
             () => CapturePreLevelRollback(character, facts));
     }
 
@@ -685,13 +684,12 @@ public sealed class Advancement(CampaignRunner runner)
         }
     }
 
-    internal void RaiseBeforeLevelUp(Character character, int member, CharacterRules.BeforeLevelUp beforeLevel, bool trained, DiceRoller dice, List<PlayFact> facts)
+    internal void RaiseBeforeLevelUp(Character character, CharacterRules.BeforeLevelUp beforeLevel, bool trained, DiceRoller dice, List<PlayFact> facts)
     {
         Rules.Domains.Raise(
             RustyTales.Sdk.RpgHooks.AdvancementBeforeLevelUp,
             new CampaignContext(runner, dice, facts),
             new RustyTales.Sdk.AdvancementBeforeLevelUpRaised(
-                member,
                 character.Id,
                 character.Name,
                 beforeLevel.Class?.QualifiedId ?? "",
@@ -702,7 +700,7 @@ public sealed class Advancement(CampaignRunner runner)
                 trained));
     }
 
-    internal CharacterRules.LevelHp? ResolveLevelHp(Character character, int member, CharacterRules.LevelHpRequest request, bool trained, DiceRoller dice, List<PlayFact> facts)
+    internal CharacterRules.LevelHp? ResolveLevelHp(Character character, CharacterRules.LevelHpRequest request, bool trained, DiceRoller dice, List<PlayFact> facts)
     {
         if (!Rules.Domains.HasHookHandlers(RustyTales.Sdk.RpgHooks.AdvancementLevelHp, Rules.Scripts))
         {
@@ -713,7 +711,6 @@ public sealed class Advancement(CampaignRunner runner)
             RustyTales.Sdk.RpgHooks.AdvancementLevelHp,
             new CampaignContext(runner, dice, facts),
             new RustyTales.Sdk.AdvancementLevelHpQuery(
-                member,
                 character.Id,
                 character.Name,
                 request.Class?.QualifiedId ?? "",
@@ -789,7 +786,7 @@ public sealed class Advancement(CampaignRunner runner)
         return null;
     }
 
-    internal void RaiseLevelUp(Character character, int member, LevelGain gain, bool trained, DiceRoller dice, List<PlayFact> facts)
+    internal void RaiseLevelUp(Character character, LevelGain gain, bool trained, DiceRoller dice, List<PlayFact> facts)
     {
         int classLevel = gain.Class is not null
             ? character.ClassLevels().GetValueOrDefault(gain.Class)
@@ -798,7 +795,6 @@ public sealed class Advancement(CampaignRunner runner)
             RustyTales.Sdk.RpgHooks.AdvancementLevelUp,
             new CampaignContext(runner, dice, facts),
             new RustyTales.Sdk.AdvancementLevelUpRaised(
-                member,
                 character.Id,
                 character.Name,
                 gain.Class?.QualifiedId ?? "",
@@ -847,7 +843,7 @@ public sealed class Advancement(CampaignRunner runner)
         List<ModuleDiagnostic> problems = [];
         int before = dice.Rolls.Count;
         (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
-            PreLevelCallbacks(character, member, trained, dice, facts);
+            PreLevelCallbacks(character, trained, dice, facts);
         if (CharacterRules.AddExperience(
             Rules,
             character,
@@ -859,7 +855,7 @@ public sealed class Advancement(CampaignRunner runner)
             List(given.GetValueOrDefault("--boosts")),
             trained: trained || ignoreTraining,
             oneLevel: trained,
-            onLevelGained: gain => RaiseLevelUp(character, member, gain, trained, dice, facts),
+            onLevelGained: gain => RaiseLevelUp(character, gain, trained, dice, facts),
             onBeforeLevelUp: beforeHook,
             resolveLevelHp: hpHook,
             beginLevelRollback: rollback) is not List<LevelGain> gains)
@@ -908,7 +904,7 @@ public sealed class Advancement(CampaignRunner runner)
             int before = dice.Rolls.Count;
             List<ModuleDiagnostic> problems = [];
             (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
-                PreLevelCallbacks(character, member, trained: false, dice, facts);
+                PreLevelCallbacks(character, trained: false, dice, facts);
             List<LevelGain>? gains = CharacterRules.AddExperience(
                 Rules,
                 character,
@@ -917,7 +913,7 @@ public sealed class Advancement(CampaignRunner runner)
                 problems,
                 trained: ignoreTraining,
                 oneLevel: false,
-                onLevelGained: gain => RaiseLevelUp(character, member, gain, trained: false, dice, facts),
+                onLevelGained: gain => RaiseLevelUp(character, gain, trained: false, dice, facts),
                 onBeforeLevelUp: beforeHook,
                 resolveLevelHp: hpHook,
                 beginLevelRollback: rollback);
@@ -1034,7 +1030,6 @@ public sealed class Advancement(CampaignRunner runner)
             RustyTales.Sdk.RpgHooks.AdvancementClassChangeCheck,
             new CampaignContext(runner, dice, facts),
             new RustyTales.Sdk.AdvancementClassChangeCheckQuery(
-                member,
                 character.Id,
                 character.Name,
                 from?.QualifiedId ?? "",
@@ -1073,7 +1068,6 @@ public sealed class Advancement(CampaignRunner runner)
             RustyTales.Sdk.RpgHooks.AdvancementClassChanged,
             new CampaignContext(runner, dice, facts),
             new RustyTales.Sdk.AdvancementClassChangedRaised(
-                member,
                 character.Id,
                 character.Name,
                 from.QualifiedId,

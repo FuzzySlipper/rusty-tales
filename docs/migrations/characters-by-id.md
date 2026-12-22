@@ -33,10 +33,10 @@ These fields take a character ID only. Those marked * also take what they took b
 | `set_combat_order`, `schedule_slot`, `adjust_slot` | `actor` * (a combatant ID) |
 | `equip_item`, `unequip_item`, `use_item`, `identify_item`, `recharge_item` | `member`, and `target` * of `use_item` |
 | `cast_spell`, `memorise_spells`, `learn_spell`, `forget_spell`, `inscribe_spell`, `set_pool`, `restore_pools` | `member`, and `target` * of `cast_spell` |
-| `set_ranked_skill`, `change_class`, `advance_levels`, `grant_feature`, `remove_feature`, `reclass_character` | `member` |
+| `set_ranked_skill`, `raise_skill`, `teach_skill`, `promote_class`, `grant_skill_points`, `change_class`, `advance_levels`, `grant_feature`, `remove_feature`, `reclass_character` | `member` |
 | `set_character_trait`, `manage_roster`, `roster_add`, `roster_remove`, `roster_swap` | `member`, `roster` |
 | `buy_offer`, `sell_item`, `shop_service` | `member`, `payer` * and `recipient` * |
-| `set_modifier` | `member` |
+| `set_modifier`, `hotbar_bind`, `hotbar_clear`, `quickspell_set` | `member`, which may be left out |
 | `set_figure_parts`, `set_figure_clips`, `ragdoll_figure`, `sever_figure_part` | `target` *: `character:<id>`, not `member:<n>` |
 | `expr(text, member)`, `pool_get`, `pools_of` | the member |
 | `items_in` | `member:<id>` and `equipment:<id>` |
@@ -48,13 +48,13 @@ op({ op: "apply", creature: member.name, do: { op: "damage", track: "rules:hp", 
 op({ op: "apply", creature: member.id, do: { op: "damage", track: "rules:hp", amount: "1" } });
 ```
 
-Operations whose `member` is a whole number still take a party position: `hotbar_bind`, `hotbar_clear`,
-`quickspell_set`, `teach_skill`, `raise_skill`, `grant_skill_points` and `promote_class`. So do event fields.
-
 ## What hooks and views give
 
 - `spell.field_cast` and `spell.cast` have `caster_id`. Those two and `spell.cast_context` have `target_id`, the
   party member aimed at or `""`. `target` is still a label to show.
+- The numbered `member` is gone from `shop.transaction` and the `advancement.*` hooks and events. Use `member_id` and
+  `character_id`, which they already had.
+- `shop.theft` and `shop.theft_resolved` have `member_id` and `member_name` in place of `member`, which was the name.
 - `item.use`'s `target` is the member's ID, where it was the name.
 - `progression.xp_distribute` answers keyed by name or number no longer count: key them by ID.
 - Formation slots, moves and coverage, and tactics members and stations, give an ID in `member` or `id`.

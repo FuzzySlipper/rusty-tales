@@ -1017,7 +1017,7 @@ public sealed partial class Shop(CampaignRunner runner)
             bool claimed = Rules.Domains.TryAsk(
                 RustyTales.Sdk.RpgHooks.ShopTheft,
                 context,
-                new RustyTales.Sdk.ShopTheftQuery(shop.QualifiedId, actor.Name, offer.Item.QualifiedId, offer.Price),
+                new RustyTales.Sdk.ShopTheftQuery(shop.QualifiedId, actor.Id, actor.Name, offer.Item.QualifiedId, offer.Price),
                 out RustyTales.Sdk.ShopTheftAnswer? hookAnswer);
 
             before = dice.Rolls.Count;
@@ -1066,7 +1066,7 @@ public sealed partial class Shop(CampaignRunner runner)
             });
             context.Raise(
                 RustyTales.Sdk.RpgHooks.ShopTheftResolved,
-                new RustyTales.Sdk.ShopTheftResolvedRaised(shop.QualifiedId, actor.Name, offer.Item.QualifiedId, offer.Price, true));
+                new RustyTales.Sdk.ShopTheftResolvedRaised(shop.QualifiedId, actor.Id, actor.Name, offer.Item.QualifiedId, offer.Price, true));
             if (txDecision?.CloseShop == true)
             {
                 Close();
@@ -1088,7 +1088,7 @@ public sealed partial class Shop(CampaignRunner runner)
         });
         context.Raise(
             RustyTales.Sdk.RpgHooks.ShopTheftResolved,
-            new RustyTales.Sdk.ShopTheftResolvedRaised(shop.QualifiedId, actor.Name, offer.Item.QualifiedId, offer.Price, false));
+            new RustyTales.Sdk.ShopTheftResolvedRaised(shop.QualifiedId, actor.Id, actor.Name, offer.Item.QualifiedId, offer.Price, false));
         bool closeOnCaught = txDecision?.CloseShop == true
             || (hasAuthoredTheft && (!theft.TryGetProperty("close_on_caught", out JsonElement closeEl) || closeEl.GetBoolean()));
         if (closeOnCaught)

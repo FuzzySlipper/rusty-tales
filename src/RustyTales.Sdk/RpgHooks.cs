@@ -109,14 +109,16 @@ public static class RpgHooks
         "Asked when a party member attempts `steal <n> [member]` in a shop that enables theft. Return true if the theft succeeds, false if caught, or null/undefined to fall back to the shop's declared theft.check.",
         [
             new("shop", ExprType.Text, "The shop event (module:id).", "event"),
-            new("member", ExprType.Text, "The acting party member's name."),
+            new("member_id", ExprType.Text, "The acting party member's character ID."),
+            new("member_name", ExprType.Text, "Its name, to show."),
             new("item", ExprType.Text, "The target item (module:id).", "item"),
             new("cost", ExprType.Number, "The target item's listed cost."),
         ],
         query =>
         [
             ("shop", ScriptArg.Of(query.Shop)),
-            ("member", ScriptArg.Of(query.Member)),
+            ("member_id", ScriptArg.Of(query.MemberId)),
+            ("member_name", ScriptArg.Of(query.MemberName)),
             ("item", ScriptArg.Of(query.Item)),
             ("cost", ScriptArg.Of(query.Cost)),
         ],
@@ -131,7 +133,8 @@ public static class RpgHooks
         "Raised after a shop theft attempt resolves (whether decided by shop.theft or by the shop's declared theft.check). Use this to apply reputation penalties, fines, or guard alerts when caught without replacing the stealing check.",
         [
             new("shop", ExprType.Text, "The shop event (module:id).", "event"),
-            new("member", ExprType.Text, "The acting party member's name."),
+            new("member_id", ExprType.Text, "The acting party member's character ID."),
+            new("member_name", ExprType.Text, "Its name, to show."),
             new("item", ExprType.Text, "The target item (module:id).", "item"),
             new("cost", ExprType.Number, "The target item's listed cost."),
             new("succeeded", ExprType.Boolean, "True if the theft succeeded, false if caught."),
@@ -139,7 +142,8 @@ public static class RpgHooks
         raised =>
         [
             ("shop", ScriptArg.Of(raised.Shop)),
-            ("member", ScriptArg.Of(raised.Member)),
+            ("member_id", ScriptArg.Of(raised.MemberId)),
+            ("member_name", ScriptArg.Of(raised.MemberName)),
             ("item", ScriptArg.Of(raised.Item)),
             ("cost", ScriptArg.Of(raised.Cost)),
             ("succeeded", ScriptArg.Of(raised.Succeeded)),
@@ -229,7 +233,6 @@ public static class RpgHooks
         [
             new("shop", ExprType.Text, "The shop event (module:id).", "event"),
             new("action", ExprType.Text, "Transaction kind: \"buy\", \"sell\", \"give\", \"pool\", \"negotiate\", \"pilfer\", or a custom shop_service action."),
-            new("member", ExprType.Number, "1-based acting party member index, or 0 when unspecified."),
             new("member_id", ExprType.Text, "Acting member's stable character ID, or \"\"."),
             new("member_name", ExprType.Text, "Acting member's display name, or \"\"."),
             new("payer", ExprType.Text, "Requested payer mode: \"member\" or \"party\"."),
@@ -257,7 +260,6 @@ public static class RpgHooks
         [
             ("shop", ScriptArg.Of(query.Shop)),
             ("action", ScriptArg.Of(query.Action)),
-            ("member", ScriptArg.Of(query.Member)),
             ("member_id", ScriptArg.Of(query.MemberId)),
             ("member_name", ScriptArg.Of(query.MemberName)),
             ("payer", ScriptArg.Of(query.Payer)),
@@ -366,7 +368,6 @@ public static class RpgHooks
         "advancement.before_level_up",
         "Raised once per earned character level immediately before the class level HP expression (or advancement.level_hp) is evaluated, in deterministic member and ascending level order. Handlers have full dice and write access (roll(), op()) so random stat gains or pre-level adjustments run and consume RNG before the HP roll, and updated attributes/modifiers are already live when HP and track maxima are computed.",
         [
-            new("member", ExprType.Number, "1-based party member index (0 if outside the active party)."),
             new("character_id", ExprType.Text, "Stable character ID."),
             new("name", ExprType.Text, "Character display name."),
             new("class", ExprType.Text, "Qualified ID (module:id) of the class the level is about to be taken in, or \"\" for classless characters.", "class"),
@@ -378,7 +379,6 @@ public static class RpgHooks
         ],
         raised =>
         [
-            ("member", ScriptArg.Of(raised.Member)),
             ("character_id", ScriptArg.Of(raised.CharacterId)),
             ("name", ScriptArg.Of(raised.Name)),
             ("class", ScriptArg.Of(raised.Class)),
@@ -394,7 +394,6 @@ public static class RpgHooks
         "advancement.level_hp",
         "Asked once per earned level after advancement.before_level_up and immediately before the engine evaluates the class's stored level HP roll ($.levels[n].hp / $.hp_formula). Return a numeric string (for example String(kept)) or JSON object ({ kept } or { hp_gain }) to supply the stored per-level HP gain (LevelTaken.Gain) without rolling the class HP expression, or return null/undefined to evaluate the class HP expression normally. Any dynamic class hp_bonus / hp_bonus_formula continues to apply separately via Evaluator.LevelBonus. Example: `{ when: () => true, run: () => JSON.stringify({ kept: roll(8) }) }`.",
         [
-            new("member", ExprType.Number, "1-based party member index (0 if outside the active party)."),
             new("character_id", ExprType.Text, "Stable character ID."),
             new("name", ExprType.Text, "Character display name."),
             new("class", ExprType.Text, "Qualified ID (module:id) of the class the level is being taken in, or \"\" for classless characters.", "class"),
@@ -404,7 +403,6 @@ public static class RpgHooks
         ],
         query =>
         [
-            ("member", ScriptArg.Of(query.Member)),
             ("character_id", ScriptArg.Of(query.CharacterId)),
             ("name", ScriptArg.Of(query.Name)),
             ("class", ScriptArg.Of(query.Class)),
@@ -422,7 +420,6 @@ public static class RpgHooks
         "advancement.level_up",
         "Raised once per earned character level immediately after that level is applied (in deterministic member order and ascending level order). Handlers may roll dice and mutate stats, tracks, skills, features, modifiers, maps, and bitsets before any subsequent due level runs.",
         [
-            new("member", ExprType.Number, "1-based party member index (0 if outside the active party)."),
             new("character_id", ExprType.Text, "Stable character ID."),
             new("name", ExprType.Text, "Character display name."),
             new("class", ExprType.Text, "Qualified ID (module:id) of the class the level was taken in, or \"\" for classless characters.", "class"),
@@ -433,7 +430,6 @@ public static class RpgHooks
         ],
         raised =>
         [
-            ("member", ScriptArg.Of(raised.Member)),
             ("character_id", ScriptArg.Of(raised.CharacterId)),
             ("name", ScriptArg.Of(raised.Name)),
             ("class", ScriptArg.Of(raised.Class)),
@@ -448,7 +444,6 @@ public static class RpgHooks
         "advancement.class_change_check",
         "Asked before a character changes class via change_class, reclass or a promotion (read-only). Return a non-empty refusal message to block the class change, or null/undefined/\"\" to allow it.",
         [
-            new("member", ExprType.Number, "1-based party member index."),
             new("character_id", ExprType.Text, "Stable character ID."),
             new("name", ExprType.Text, "Character display name."),
             new("from_class", ExprType.Text, "Qualified ID (module:id) of the character's current class.", "class"),
@@ -459,7 +454,6 @@ public static class RpgHooks
         ],
         query =>
         [
-            ("member", ScriptArg.Of(query.Member)),
             ("character_id", ScriptArg.Of(query.CharacterId)),
             ("name", ScriptArg.Of(query.Name)),
             ("from_class", ScriptArg.Of(query.FromClass)),
@@ -479,7 +473,6 @@ public static class RpgHooks
         "advancement.class_changed",
         "Raised immediately after a character changes class: by change_class or reclass (which reset level/XP) or by a promotion (which keeps them). Ineligible gear is stowed after the handlers run. Use this to cap/raise attributes by race/class rules, record pre-change level, and update or defer derived fields until the next advancement.level_up.",
         [
-            new("member", ExprType.Number, "1-based party member index."),
             new("character_id", ExprType.Text, "Stable character ID."),
             new("name", ExprType.Text, "Character display name."),
             new("from_class", ExprType.Text, "Qualified ID (module:id) of the previous class.", "class"),
@@ -491,7 +484,6 @@ public static class RpgHooks
         ],
         raised =>
         [
-            ("member", ScriptArg.Of(raised.Member)),
             ("character_id", ScriptArg.Of(raised.CharacterId)),
             ("name", ScriptArg.Of(raised.Name)),
             ("from_class", ScriptArg.Of(raised.FromClass)),
@@ -1615,13 +1607,13 @@ public sealed record ClockJumpedRaised(string Reason, long DeltaGameMs, decimal 
 public sealed record ClockPeriodicRaised(long PeriodIndex, long GameMs, string Date);
 
 /// <summary>A party member attempts to steal an item from an open shop.</summary>
-public sealed record ShopTheftQuery(string Shop, string Member, string Item, decimal Cost);
+public sealed record ShopTheftQuery(string Shop, string MemberId, string MemberName, string Item, decimal Cost);
 
 /// <summary>Whether the theft succeeded (true), was caught (false), or fell back to the shop's check (null).</summary>
 public sealed record ShopTheftAnswer(bool? Succeeded);
 
 /// <summary>Raised after a shop theft attempt resolves.</summary>
-public sealed record ShopTheftResolvedRaised(string Shop, string Member, string Item, decimal Cost, bool Succeeded);
+public sealed record ShopTheftResolvedRaised(string Shop, string MemberId, string MemberName, string Item, decimal Cost, bool Succeeded);
 
 /// <summary>Asked when computing a shop's buy or sell price for an item.</summary>
 public sealed record ShopPriceMultiplierQuery(string Shop, string Action, string Item, decimal BasePrice, string Currency);
@@ -1655,7 +1647,6 @@ public sealed record ShopStockAnswer(string? StockJson);
 public sealed record ShopTransactionQuery(
     string Shop,
     string Action,
-    int Member,
     string MemberId,
     string MemberName,
     string Payer,
@@ -1708,7 +1699,6 @@ public sealed record ProgressionXpDistributeAnswer(string? SharesJson);
 
 /// <summary>Raised once per earned level immediately before the class level HP expression is evaluated.</summary>
 public sealed record AdvancementBeforeLevelUpRaised(
-    int Member,
     string CharacterId,
     string Name,
     string Class,
@@ -1720,7 +1710,6 @@ public sealed record AdvancementBeforeLevelUpRaised(
 
 /// <summary>Asked once per earned level immediately before the class level HP expression is evaluated.</summary>
 public sealed record AdvancementLevelHpQuery(
-    int Member,
     string CharacterId,
     string Name,
     string Class,
@@ -1733,7 +1722,6 @@ public sealed record AdvancementLevelHpAnswer(string? Payload);
 
 /// <summary>Raised once per earned level immediately after that level is applied.</summary>
 public sealed record AdvancementLevelUpRaised(
-    int Member,
     string CharacterId,
     string Name,
     string Class,
@@ -1744,7 +1732,6 @@ public sealed record AdvancementLevelUpRaised(
 
 /// <summary>Asked before a character changes class via change_class or reclass.</summary>
 public sealed record AdvancementClassChangeCheckQuery(
-    int Member,
     string CharacterId,
     string Name,
     string FromClass,
@@ -1758,7 +1745,6 @@ public sealed record AdvancementClassChangeCheckAnswer(string? Refusal);
 
 /// <summary>Raised immediately after a character changes class via change_class, reclass or a promotion.</summary>
 public sealed record AdvancementClassChangedRaised(
-    int Member,
     string CharacterId,
     string Name,
     string FromClass,

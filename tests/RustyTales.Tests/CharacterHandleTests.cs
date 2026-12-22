@@ -311,6 +311,30 @@ public sealed class CharacterHandleTests
     }
 
     [Fact]
+    public void HotbarAndSkillOperationsFollowTheIdAndRefuseAPartyNumber()
+    {
+        using TempModules scratch = new();
+        string camp = WriteCompiled(scratch, """
+            command("grant", () => {
+              op({ op: "grant_skill_points", member: "hc-camp.bo", amount: 3 });
+              op({ op: "hotbar_bind", slot: 1, kind: "command", id: "peek", member: "hc-camp.bo" });
+            });
+            command("number", () => op({ op: "grant_skill_points", member: "2", amount: 3 }));
+            command("integer", () => op({ op: "hotbar_clear", slot: 1, member: 2 }));
+            """);
+        (_, CampaignRunner runner) = Start(camp, scratch);
+        Character first = runner.State.Party[0];
+        runner.State.Party.RemoveAt(0);
+        runner.State.Party.Add(first);
+        Run(runner, "grant");
+        Assert.Equal([3, 0], runner.State.Party.Select(member => (int)member.SkillPoints));
+        Assert.Equal(["hc-camp.bo"], HotbarDomain.StateOf(runner.State.Domains).Members.Keys);
+        Assert.Contains(Run(runner, "number"), fact => fact is ScriptRefusedFact refused && refused.Reason.Contains("Scripts name characters by ID", StringComparison.Ordinal));
+        Assert.Contains(Run(runner, "integer"), fact => fact is ScriptRefusedFact or ScriptFailedFact);
+        Assert.Equal([3, 0], runner.State.Party.Select(member => (int)member.SkillPoints));
+    }
+
+    [Fact]
     public void ReadsDuringAFightShowTheFightsHealth()
     {
         using TempModules scratch = new();

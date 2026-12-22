@@ -103,30 +103,30 @@ public sealed class HotbarDomain : ITalesDomain
             new("slot", new IntegerKind(), true, "1-based slot number (1..12)."),
             new("kind", new EnumKind(["item", "spell", "action", "command"]), true, "Binding kind: item, spell, action, or command."),
             new("id", new TextKind(), true, "Item ID, spell ID, timed_action ID, or command line."),
-            new("member", new IntegerKind(), false, "1-based party member index (omit for active member; ignored when shared is true)."),
+            new("member", new TextKind(), false, "The party member\'s character ID (omit for the active member; ignored when shared is true)."),
             new("shared", new BooleanKind(), false, "If true, binds the shared party hotbar slot."),
             new("label", new TextKind(), false, "Optional custom short label."),
         ],
-        """{ "op": "hotbar_bind", "slot": 1, "kind": "spell", "id": "rules:heal", "member": 1 }""");
+        """{ "op": "hotbar_bind", "slot": 1, "kind": "spell", "id": "rules:heal", "member": "aria.1" }""");
 
     public static DefinitionType HotbarClearOp { get; } = new(
         "hotbar_clear",
         "Clears a persistent hotbar slot (1..12) for a party member or the shared party bar.",
         [
             new("slot", new IntegerKind(), true, "1-based slot number (1..12)."),
-            new("member", new IntegerKind(), false, "1-based party member index (omit for active member)."),
+            new("member", new TextKind(), false, "The party member\'s character ID (omit for the active member)."),
             new("shared", new BooleanKind(), false, "If true, clears the shared party hotbar slot."),
         ],
-        """{ "op": "hotbar_clear", "slot": 1, "member": 1 }""");
+        """{ "op": "hotbar_clear", "slot": 1, "member": "aria.1" }""");
 
     public static DefinitionType QuickSpellSetOp { get; } = new(
         "quickspell_set",
         "Assigns or clears a party member's persistent Quick Spell shown and toggled in the Spellbook drawer.",
         [
-            new("member", new IntegerKind(), false, "1-based party member index (omit for active member)."),
+            new("member", new TextKind(), false, "The party member\'s character ID (omit for the active member)."),
             new("spell", new OrNullKind(new TextKind()), true, "Spell ID (qualified or unqualified) to assign, or null/empty to clear."),
         ],
-        """{ "op": "quickspell_set", "member": 1, "spell": "rules:fire_bolt" }""");
+        """{ "op": "quickspell_set", "member": "aria.1", "spell": "rules:fire_bolt" }""");
 
     public static DefinitionType HotbarCapacityOp { get; } = new(
         "hotbar_capacity",
@@ -215,10 +215,10 @@ public sealed class HotbarDomain : ITalesDomain
     private static Character MemberOf(CampaignContext campaign, HotbarState hotbar, JsonElement json, string opName)
     {
         IReadOnlyList<Character> party = campaign.Campaign.Party;
-        int number = json.TryGetProperty("member", out JsonElement value) && value.TryGetInt32(out int given) ? given : hotbar.ActiveMemberNumber(party);
+        int number = json.TryGetProperty("member", out _) ? ScriptMembers.Require(campaign, json, opName) : hotbar.ActiveMemberNumber(party);
         return number >= 1 && number <= party.Count
             ? party[number - 1]
-            : throw new ScriptRefusedException($"{opName}: there is no party member {number} (1..{party.Count}).");
+            : throw new ScriptRefusedException($"{opName}: the party has no active member.");
     }
 
     private static void ApplyHotbarBindOp(DomainContext context, JsonElement json)

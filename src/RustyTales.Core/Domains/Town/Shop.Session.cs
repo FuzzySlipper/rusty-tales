@@ -641,13 +641,11 @@ public sealed partial class Shop
         out ShopTransactionDecision? decision)
     {
         decision = null;
-        int memberIdx = actingMember is null ? 0 : State.Party.IndexOf(actingMember) + 1;
         (string speakerId, _, string speakerFaction, string roamingPartyId, int attitude) = ActiveSpeakerContext();
 
         ShopTransactionQuery query = new(
             shop.QualifiedId,
             action,
-            memberIdx,
             actingMember?.Id ?? "",
             actingMember?.Name ?? "",
             requestedPayer,
