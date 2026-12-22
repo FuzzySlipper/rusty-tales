@@ -1501,7 +1501,8 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 "roll_explode" => Value.Of(RollPool(call.Function, arguments[0], arguments[1], null, arguments[2], 0, call.Column)),
                 "roll_fudge" => Value.Of(RollFudge(arguments[0], call.Column)),
                 "roll_pool" => Value.Of(RollPool(call.Function, arguments[0], arguments[1], arguments[2], arguments[3], arguments[4], call.Column)),
-                _ => Value.Of(RollDynamic(arguments[0], arguments[1], call.Column)),
+                "roll" => Value.Of(RollDynamic(arguments[0], arguments[1], call.Column)),
+                _ => throw new InvalidOperationException($"{call.Function}() is declared but nothing evaluates it."),
             };
         }
 

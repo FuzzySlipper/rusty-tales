@@ -267,27 +267,6 @@ public static class CharacterMutations
     }
 
     /// <summary>
-    /// Checks whether <paramref name="character"/> may reclass into
-    /// <paramref name="newClass"/> under <c>advancement.reclass</c> and
-    /// applies the class switch: resets to level 1 in the new class, keeps or
-    /// rerolls HP and spells per policy, unequips forbidden gear into pack,
-    /// and ages the character.
-    /// </summary>
-    public static ReclassResult? Reclass(
-        RuleSet rules,
-        Character character,
-        Definition newClass,
-        Pack? sharedPack,
-        DiceRoller dice,
-        List<ModuleDiagnostic> problems,
-        IReadOnlyList<string>? features = null,
-        int packColumns = Campaigns.PackRules.DefaultColumns,
-        int packSpaces = Campaigns.PackRules.DefaultSpaces)
-    {
-        return ChangeClass(rules, character, newClass, sharedPack, dice, problems, new ChangeClassOptions(RequireConfig: true, Features: features), packColumns, packSpaces);
-    }
-
-    /// <summary>
     /// Generic out-of-training or trainer-driven class change: validates eligibility
     /// (unless bypassed), resets to level 1 in <paramref name="newClass"/>, optionally
     /// resets experience, retains or rerolls HP and spells, unequips ineligible items

@@ -133,100 +133,17 @@ public sealed class Trainer(CampaignRunner runner)
             return false;
         }
 
-        Definition? advancement = Rules.Advancement;
-        if (advancement is null || !advancement.Json.TryGetProperty("reclass", out JsonElement reclass))
+        if (Rules.Advancement?.Json.TryGetProperty("reclass", out _) != true)
         {
             facts.Add(new RefusedFact("this ruleset does not configure class changes (advancement.reclass)."));
             return false;
         }
 
-        if (Rules.Find(DefinitionTypes.Class, classId, out string? problem) is not Definition newClass)
+        if (!runner.Advancement.ChangeClass(member, classId, new ChangeClassOptions(RequireConfig: true, Features: features), dice, facts, trainer))
         {
-            facts.Add(new RefusedFact(problem ?? $"There is no class '{classId}'."));
             return false;
         }
 
-        Character character = State.Party[member - 1];
-        string? hookRefusal = Rules.Domains.Ask(
-            RustyTales.Sdk.RpgHooks.AdvancementClassChangeCheck,
-            new CampaignContext(runner, dice, facts),
-            new RustyTales.Sdk.AdvancementClassChangeCheckQuery(
-                member,
-                character.EffectiveId,
-                character.Name,
-                character.Class?.QualifiedId ?? "",
-                newClass.QualifiedId,
-                character.Level,
-                character.Experience))?.Refusal;
-        if (!string.IsNullOrWhiteSpace(hookRefusal))
-        {
-            facts.Add(new RefusedFact(hookRefusal));
-            return false;
-        }
-
-        Definition? currency = null;
-        decimal price = 0;
-        if (reclass.TryGetProperty("cost", out _))
-        {
-            currency = Rules.Reference(advancement, "$.reclass.currency");
-            price = runner.Temple.ServicePrice(advancement, "$.reclass.cost", character);
-            if (!runner.Temple.CanPay(trainer, $"Reclass to {newClass.Name}", currency, price, facts))
-            {
-                return false;
-            }
-        }
-
-        int before = dice.Rolls.Count;
-        List<ModuleDiagnostic> problems = [];
-        ReclassResult? result = CharacterMutations.Reclass(
-            Rules,
-            character,
-            newClass,
-            runner.Packs.Shared ? State.Inventory : null,
-            dice,
-            problems,
-            features,
-            runner.Packs.Columns,
-            runner.Packs.Spaces);
-        if (result is null)
-        {
-            facts.Add(new RefusedFact(string.Join(" ", problems.Select(item => item.Message))));
-            return false;
-        }
-
-        if (currency is not null && price > 0)
-        {
-            CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
-        }
-
-        Rules.Domains.Raise(
-            RustyTales.Sdk.RpgHooks.AdvancementClassChanged,
-            new CampaignContext(runner, dice, facts),
-            new RustyTales.Sdk.AdvancementClassChangedRaised(
-                member,
-                character.EffectiveId,
-                character.Name,
-                result.PreviousClass.QualifiedId,
-                result.NewClass.QualifiedId,
-                result.PreviousLevel,
-                result.PreviousExperience,
-                result.Unequipped.Select(item => item.QualifiedId).ToList()));
-
-        List<Definition> allUnequipped = [.. result.Unequipped];
-        runner.Advancement.ReconcileIneligibleEquipment(character, allUnequipped, forceUnequipCursed: false);
-
-        facts.Add(new ReclassFact(
-            member,
-            character.Name,
-            result.PreviousClass,
-            result.NewClass,
-            result.PreviousLevel,
-            result.AgeAdded,
-            result.NewAge,
-            allUnequipped)
-        {
-            Rolls = dice.Rolls.Skip(before).ToList(),
-        });
         facts.Add(Snapshot()!);
         return true;
     }

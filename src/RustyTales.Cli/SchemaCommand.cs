@@ -1946,7 +1946,7 @@ internal static class SchemaCommand
         output.Line();
         foreach ((string topic, string text) in ExpressionReference.Topics)
         {
-            output.Line($"  {topic,-12} {text}");
+            output.Line($"  {topic,-13} {text}");
         }
 
         output.Line();

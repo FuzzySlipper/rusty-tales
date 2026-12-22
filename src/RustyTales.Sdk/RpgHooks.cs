@@ -445,10 +445,10 @@ public static class RpgHooks
             ("trained", ScriptArg.Of(raised.Trained)),
         ]);
 
-    /// <summary>Asked before a character changes class (reclass or out-of-training change_class); return a non-empty refusal message to block, or null/"" to allow.</summary>
+    /// <summary>Asked before a character changes class (reclass, out-of-training change_class or a promotion); return a non-empty refusal message to block, or null/"" to allow.</summary>
     public static HookPoint<AdvancementClassChangeCheckQuery, AdvancementClassChangeCheckAnswer> AdvancementClassChangeCheck { get; } = new(
         "advancement.class_change_check",
-        "Asked before a character changes class via change_class or reclass (read-only). Return a non-empty refusal message to block the class change, or null/undefined/\"\" to allow it.",
+        "Asked before a character changes class via change_class, reclass or a promotion (read-only). Return a non-empty refusal message to block the class change, or null/undefined/\"\" to allow it.",
         [
             new("member", ExprType.Number, "1-based party member index."),
             new("character_id", ExprType.Text, "Stable character ID."),
@@ -457,6 +457,7 @@ public static class RpgHooks
             new("to_class", ExprType.Text, "Qualified ID (module:id) of the target class.", "class"),
             new("level", ExprType.Number, "Character's current level before changing class."),
             new("experience", ExprType.Number, "Character's current experience before changing class."),
+            new("promotion", ExprType.Boolean, "True for a promotion, which keeps level and experience."),
         ],
         query =>
         [
@@ -467,6 +468,7 @@ public static class RpgHooks
             ("to_class", ScriptArg.Of(query.ToClass)),
             ("level", ScriptArg.Of(query.Level)),
             ("experience", ScriptArg.Of(query.Experience)),
+            ("promotion", ScriptArg.Of(query.Promotion)),
         ],
         ExprType.Text,
         answer => new AdvancementClassChangeCheckAnswer(answer?.Text),
@@ -474,10 +476,10 @@ public static class RpgHooks
         answerMayBeNull: true,
         nullPasses: true);
 
-    /// <summary>Raised immediately after a character changes class via change_class or reclass.</summary>
+    /// <summary>Raised immediately after a character changes class via change_class, reclass or a promotion.</summary>
     public static EventPoint<AdvancementClassChangedRaised> AdvancementClassChanged { get; } = new(
         "advancement.class_changed",
-        "Raised immediately after a character changes class (resetting level/XP and unequipping ineligible gear). Use this to cap/raise attributes by race/class rules, record pre-change level, and update or defer derived fields until the next advancement.level_up.",
+        "Raised immediately after a character changes class: by change_class or reclass (which reset level/XP) or by a promotion (which keeps them). Ineligible gear is stowed after the handlers run. Use this to cap/raise attributes by race/class rules, record pre-change level, and update or defer derived fields until the next advancement.level_up.",
         [
             new("member", ExprType.Number, "1-based party member index."),
             new("character_id", ExprType.Text, "Stable character ID."),
@@ -487,6 +489,7 @@ public static class RpgHooks
             new("previous_level", ExprType.Number, "Character level before changing class."),
             new("previous_experience", ExprType.Number, "Character experience before changing class."),
             new("unequipped", ExprType.Text, "Qualified item IDs unequipped into pack during the class change (ineligible gear, or all non-cursed gear when unequip_all_non_cursed is enabled).", "item", List: true),
+            new("promotion", ExprType.Boolean, "True for a promotion, which keeps level and experience."),
         ],
         raised =>
         [
@@ -498,6 +501,7 @@ public static class RpgHooks
             ("previous_level", ScriptArg.Of(raised.PreviousLevel)),
             ("previous_experience", ScriptArg.Of(raised.PreviousExperience)),
             ("unequipped", ScriptArg.List(raised.Unequipped)),
+            ("promotion", ScriptArg.Of(raised.Promotion)),
         ]);
 
     /// <summary>Raised after a rest event finishes or is interrupted by a wandering encounter or camp ambush.</summary>
@@ -1738,12 +1742,13 @@ public sealed record AdvancementClassChangeCheckQuery(
     string FromClass,
     string ToClass,
     int Level,
-    decimal Experience);
+    decimal Experience,
+    bool Promotion);
 
 /// <summary>Optional refusal message from <see cref="RpgHooks.AdvancementClassChangeCheck"/> (null or empty allows).</summary>
 public sealed record AdvancementClassChangeCheckAnswer(string? Refusal);
 
-/// <summary>Raised immediately after a character changes class via change_class or reclass.</summary>
+/// <summary>Raised immediately after a character changes class via change_class, reclass or a promotion.</summary>
 public sealed record AdvancementClassChangedRaised(
     int Member,
     string CharacterId,
@@ -1752,7 +1757,8 @@ public sealed record AdvancementClassChangedRaised(
     string ToClass,
     int PreviousLevel,
     decimal PreviousExperience,
-    IReadOnlyList<string> Unequipped);
+    IReadOnlyList<string> Unequipped,
+    bool Promotion);
 
 /// <summary>Raised when a rest event completes or is interrupted.</summary>
 public sealed record RestCompletedRaised(string Area, decimal Hours, bool Interrupted);

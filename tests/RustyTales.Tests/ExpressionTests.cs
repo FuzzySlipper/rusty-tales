@@ -1,6 +1,7 @@
 using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Expressions;
 using RustyTales.Core.Rules;
 
 using RustyTales.Game;
@@ -38,6 +39,54 @@ public sealed class ExpressionTests
         Value value = new Evaluator(rules, null).Evaluate(rules.Compile(text, "rules", Roots.Self | Roots.Target), self, target);
 
         Assert.Equal(expected, value.ToString());
+    }
+
+    [Fact]
+    public void EveryDeclaredFunctionChecksAndIsEvaluated()
+    {
+        using TempModules modules = new();
+        RuleSet rules = Rules.LoadValid(Rules.WriteSmallRuleset(modules));
+        Creature self = Character(rules, str: 15, conditions: []);
+        foreach (ExpressionFunction function in ExpressionFunctions.All.Where(function => function.Returns is not null))
+        {
+            IEnumerable<string> arguments = function.Arguments.Select(argument => argument.Type switch
+            {
+                ExprType.Boolean => "true",
+                ExprType.Text => "'x'",
+                _ => "2",
+            });
+            string call = $"{function.Name}({string.Join(", ", arguments)})";
+            CompiledExpression compiled = rules.Compile(call, "rules", Roots.Self | Roots.Campaign);
+            Assert.Equal(function.Returns, compiled.Type);
+
+            // Without a campaign many refuse, naming what is missing; none may be unknown to the evaluator.
+            try
+            {
+                Assert.Equal(function.Returns, new Evaluator(rules, new DiceRoller(DeterministicRandom.Shared, 1, "functions")).Evaluate(compiled, self, null).Type);
+            }
+            catch (ExpressionException exception)
+            {
+                Assert.Contains(function.Name, exception.Message, StringComparison.Ordinal);
+            }
+
+            if (function.Needs != Roots.None)
+            {
+                ExpressionException refused = Assert.Throws<ExpressionException>(() => rules.Compile(call, "rules", Roots.None));
+                Assert.Contains($"{function.Name}() {function.Reading}, but this field", refused.Message, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
+    public void TheReferenceNamesEveryRootAndBuiltInStat()
+    {
+        string text = string.Join(" ", ExpressionReference.Topics.Select(topic => $"{topic.Topic}: {topic.Text}"));
+        foreach (string root in Enum.GetValues<Roots>().Where(root => root != Roots.None).Select(root => root.ToString().ToLowerInvariant()))
+        {
+            Assert.True(text.Contains($"{root}.", StringComparison.Ordinal) || root == "target", $"The reference doesn't say what {root} reads.");
+        }
+
+        Assert.All(RuleSet.BuiltInStats.Keys, stat => Assert.Contains($"self.{stat}", text, StringComparison.Ordinal));
     }
 
     [Theory]

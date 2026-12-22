@@ -938,8 +938,12 @@ public sealed class Advancement(CampaignRunner runner)
         return totalGained;
     }
 
-    /// <summary>Changes a party member's class outside a training event, firing class_change_check and class_changed hooks.</summary>
-    internal bool ChangeClass(int member, string classId, ChangeClassOptions? options, DiceRoller dice, List<PlayFact> facts)
+    /// <summary>
+    /// Changes a party member's class back to level 1 of another, asking class_change_check
+    /// first and raising class_changed after. With a <paramref name="trainer"/> the party
+    /// pays it the ruleset's reclass cost.
+    /// </summary>
+    internal bool ChangeClass(int member, string classId, ChangeClassOptions? options, DiceRoller dice, List<PlayFact> facts, Definition? trainer = null)
     {
         if (member < 1 || member > State.Party.Count)
         {
@@ -954,24 +958,25 @@ public sealed class Advancement(CampaignRunner runner)
         }
 
         Character character = State.Party[member - 1];
-        string fromClass = character.Class?.QualifiedId ?? "";
-        string? refusal = Rules.Domains.Ask(
-            RustyTales.Sdk.RpgHooks.AdvancementClassChangeCheck,
-            new CampaignContext(runner, dice, facts),
-            new RustyTales.Sdk.AdvancementClassChangeCheckQuery(
-                member,
-                character.EffectiveId,
-                character.Name,
-                fromClass,
-                newClass.QualifiedId,
-                character.Level,
-                character.Experience))?.Refusal;
-        if (!string.IsNullOrWhiteSpace(refusal))
+        if (RefusesClassChange(member, character.Class, newClass, promotion: false, dice, facts))
         {
-            facts.Add(new RefusedFact(refusal));
             return false;
         }
 
+        Definition? currency = null;
+        decimal price = 0;
+        if (trainer is not null && Rules.Advancement is Definition advancement
+            && advancement.Json.TryGetProperty("reclass", out JsonElement reclass) && reclass.TryGetProperty("cost", out _))
+        {
+            currency = Rules.Reference(advancement, "$.reclass.currency");
+            price = runner.Temple.ServicePrice(advancement, "$.reclass.cost", character);
+            if (!runner.Temple.CanPay(trainer, $"Reclass to {newClass.Name}", currency, price, facts))
+            {
+                return false;
+            }
+        }
+
+        options ??= new ChangeClassOptions();
         int before = dice.Rolls.Count;
         List<ModuleDiagnostic> problems = [];
         ReclassResult? result = CharacterMutations.ChangeClass(
@@ -990,25 +995,13 @@ public sealed class Advancement(CampaignRunner runner)
             return false;
         }
 
-        Rules.Domains.Raise(
-            RustyTales.Sdk.RpgHooks.AdvancementClassChanged,
-            new CampaignContext(runner, dice, facts),
-            new RustyTales.Sdk.AdvancementClassChangedRaised(
-                member,
-                character.EffectiveId,
-                character.Name,
-                result.PreviousClass.QualifiedId,
-                result.NewClass.QualifiedId,
-                result.PreviousLevel,
-                result.PreviousExperience,
-                result.Unequipped.Select(item => item.QualifiedId).ToList()));
+        if (currency is not null && price > 0)
+        {
+            CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
+        }
 
-        // Reconcile equipment again after advancement.class_changed in case the callback lowered stats
-        // (for example capping attributes to racial minimums) and made worn gear ineligible (R12002-2 / R12002-10 / R12002-13).
-        ChangeClassOptions effectiveOptions = options ?? new ChangeClassOptions();
-        List<Definition> allUnequipped = [.. result.Unequipped];
-        ReconcileIneligibleEquipment(character, allUnequipped, effectiveOptions.ForceUnequipCursed);
-
+        List<Definition> unequipped = [.. result.Unequipped];
+        ClassChanged(member, result.PreviousClass, result.NewClass, result.PreviousLevel, result.PreviousExperience, promotion: false, unequipped, options.ForceUnequipCursed, dice, facts);
         facts.Add(new ReclassFact(
             member,
             character.Name,
@@ -1017,14 +1010,73 @@ public sealed class Advancement(CampaignRunner runner)
             result.PreviousLevel,
             result.AgeAdded,
             result.NewAge,
-            allUnequipped)
+            unequipped)
         {
             Rolls = dice.Rolls.Skip(before).ToList(),
         });
         return true;
     }
 
-    internal void ReconcileIneligibleEquipment(Character character, List<Definition> unequipped, bool forceUnequipCursed = false)
+    /// <summary>Whether a class_change_check hook refuses the change; its reason is then in <paramref name="facts"/>.</summary>
+    internal bool RefusesClassChange(int member, Definition? from, Definition to, bool promotion, DiceRoller dice, List<PlayFact> facts)
+    {
+        Character character = State.Party[member - 1];
+        string? refusal = Rules.Domains.Ask(
+            RustyTales.Sdk.RpgHooks.AdvancementClassChangeCheck,
+            new CampaignContext(runner, dice, facts),
+            new RustyTales.Sdk.AdvancementClassChangeCheckQuery(
+                member,
+                character.EffectiveId,
+                character.Name,
+                from?.QualifiedId ?? "",
+                to.QualifiedId,
+                character.Level,
+                character.Experience,
+                promotion))?.Refusal;
+        if (string.IsNullOrWhiteSpace(refusal))
+        {
+            return false;
+        }
+
+        facts.Add(new RefusedFact(refusal));
+        return true;
+    }
+
+    /// <summary>
+    /// Ends every change of class: raises class_changed, then stows the gear the character
+    /// can't wear any more, adding it to <paramref name="unequipped"/>. The stowing comes
+    /// second because a handler may lower scores the gear needs.
+    /// </summary>
+    internal void ClassChanged(
+        int member,
+        Definition from,
+        Definition to,
+        int previousLevel,
+        decimal previousExperience,
+        bool promotion,
+        List<Definition> unequipped,
+        bool forceUnequipCursed,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        Character character = State.Party[member - 1];
+        Rules.Domains.Raise(
+            RustyTales.Sdk.RpgHooks.AdvancementClassChanged,
+            new CampaignContext(runner, dice, facts),
+            new RustyTales.Sdk.AdvancementClassChangedRaised(
+                member,
+                character.EffectiveId,
+                character.Name,
+                from.QualifiedId,
+                to.QualifiedId,
+                previousLevel,
+                previousExperience,
+                unequipped.Select(item => item.QualifiedId).ToList(),
+                promotion));
+        ReconcileIneligibleEquipment(character, unequipped, forceUnequipCursed);
+    }
+
+    private void ReconcileIneligibleEquipment(Character character, List<Definition> unequipped, bool forceUnequipCursed)
     {
         Pack destination = runner.Packs.Shared ? State.Inventory : character.Pack;
         List<Definition> added = [];

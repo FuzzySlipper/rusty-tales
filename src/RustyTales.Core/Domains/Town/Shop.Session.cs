@@ -74,8 +74,8 @@ internal sealed class ShopStockRow
 
 /// <summary>
 /// Transient per-interaction merchant state (cash, markup, sell rate, greeting, dynamic stock,
-/// and arbitrary scalar session data). Exists only while the shop interaction is open and is
-/// never persisted back into NPC records or save files.
+/// and arbitrary scalar session data). Exists only while the shop is open, saved with it, and is
+/// never written back into NPC records.
 /// </summary>
 internal sealed class ShopSession
 {
@@ -134,9 +134,9 @@ public sealed partial class Shop
             ? s
             : null;
 
-    /// <summary>Clears any transient merchant session state when a shop closes.</summary>
-    internal void ClearSession()
+    private void Close()
     {
+        Opened.Open = null;
         Opened.Session = null;
     }
 
@@ -599,7 +599,12 @@ public sealed partial class Shop
         return Rules.Economy!.Json.GetProperty("sell_fraction").GetDecimal();
     }
 
-    private bool TryAskTransactionHook(
+    /// <summary>
+    /// Asks shop.transaction about what a customer wants to do, and does what every service
+    /// does with the answer. False ends the service here: the hook failed, did it all itself
+    /// (<c>handled</c>) or refused, with <paramref name="refusal"/> when it gives no reason.
+    /// </summary>
+    private bool AskTransaction(
         Definition shop,
         ShopSession session,
         string action,
@@ -616,13 +621,12 @@ public sealed partial class Shop
         Definition? currency,
         decimal? remaining,
         string target,
+        string refusal,
         DiceRoller? dice,
         List<PlayFact> facts,
-        out ShopTransactionDecision? decision,
-        out bool abortedByFailure)
+        out ShopTransactionDecision? decision)
     {
         decision = null;
-        abortedByFailure = false;
         int memberIdx = actingMember is null ? 0 : State.Party.IndexOf(actingMember) + 1;
         (string speakerId, _, string speakerFaction, string roamingPartyId, int attitude) = ActiveSpeakerContext();
 
@@ -657,29 +661,81 @@ public sealed partial class Shop
         bool claimed = Rules.Domains.TryAsk(RpgHooks.ShopTransaction, context, query, out ShopTransactionAnswer? answer);
         if (!claimed)
         {
-            return false;
+            return true;
         }
 
         if (answer is null)
         {
-            abortedByFailure = true;
             return false;
         }
 
         if (string.IsNullOrWhiteSpace(answer.DecisionJson))
         {
+            return true;
+        }
+
+        decision = ReadDecision(answer.DecisionJson, facts);
+        if (decision is null)
+        {
             return false;
         }
 
+        if (decision.Handled)
+        {
+            Finish(session, decision, null, facts);
+            return false;
+        }
+
+        if (decision.Allow != false)
+        {
+            return true;
+        }
+
+        ApplyDecisionSessionUpdates(session, decision);
+        facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(decision.Reason) ? refusal : decision.Reason));
+        if (decision.CloseShop)
+        {
+            Close();
+        }
+
+        return false;
+    }
+
+    /// <summary>Ends a service that went through: the answer's changes to the shop, its message or else <paramref name="done"/>, and the shop as it is now unless the answer closes it.</summary>
+    private void Finish(ShopSession session, ShopTransactionDecision? decision, string? done, List<PlayFact> facts)
+    {
+        if (decision is not null)
+        {
+            ApplyDecisionSessionUpdates(session, decision);
+        }
+
+        string? message = string.IsNullOrWhiteSpace(decision?.Message) ? done : decision.Message;
+        if (message is not null)
+        {
+            facts.Add(new TextFact(message));
+        }
+
+        if (decision?.CloseShop == true)
+        {
+            Close();
+        }
+        else if (Opened.Open is not null)
+        {
+            facts.Add(Snapshot()!);
+        }
+    }
+
+    /// <summary>Reads a shop.transaction answer, or null (refused in <paramref name="facts"/>) when it isn't a JSON object.</summary>
+    private static ShopTransactionDecision? ReadDecision(string json, List<PlayFact> facts)
+    {
         try
         {
-            using JsonDocument doc = JsonDocument.Parse(answer.DecisionJson);
+            using JsonDocument doc = JsonDocument.Parse(json);
             JsonElement root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
                 facts.Add(new RefusedFact("shop.transaction returned an invalid JSON payload; expected an object."));
-                abortedByFailure = true;
-                return false;
+                return null;
             }
 
             Dictionary<string, Value>? dataUpdates = null;
@@ -707,7 +763,7 @@ public sealed partial class Shop
             bool hasGreeting = root.TryGetProperty("greeting", out JsonElement greetEl);
             string? greetingVal = hasGreeting && greetEl.ValueKind == JsonValueKind.String ? greetEl.GetString() : null;
 
-            decision = new ShopTransactionDecision(
+            return new ShopTransactionDecision(
                 Handled: root.TryGetProperty("handled", out JsonElement hEl) && hEl.ValueKind == JsonValueKind.True,
                 Allow: root.TryGetProperty("allow", out JsonElement aEl) && (aEl.ValueKind == JsonValueKind.True || aEl.ValueKind == JsonValueKind.False) ? aEl.GetBoolean() : null,
                 Reason: root.TryGetProperty("reason", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.String ? rEl.GetString() : null,
@@ -728,14 +784,11 @@ public sealed partial class Shop
                 Succeeded: root.TryGetProperty("succeeded", out JsonElement sucEl) && (sucEl.ValueKind == JsonValueKind.True || sucEl.ValueKind == JsonValueKind.False) ? sucEl.GetBoolean() : null,
                 CloseShop: root.TryGetProperty("close_shop", out JsonElement closeEl) && closeEl.ValueKind == JsonValueKind.True,
                 Message: root.TryGetProperty("message", out JsonElement msgEl) && msgEl.ValueKind == JsonValueKind.String ? msgEl.GetString() : null);
-
-            return true;
         }
         catch (JsonException ex)
         {
             facts.Add(new RefusedFact($"shop.transaction returned invalid JSON: {ex.Message}"));
-            abortedByFailure = true;
-            return false;
+            return null;
         }
     }
 
@@ -902,51 +955,13 @@ public sealed partial class Shop
             ?? (!string.IsNullOrWhiteSpace(held.Holder) ? ResolveMember(held.Holder) : State.Party.FirstOrDefault());
 
         decimal basePrice = checked(ItemCost(held.Item) * held.Copy.Count);
-        bool hooked = TryAskTransactionHook(
+        if (!AskTransaction(
             shop, session, "give", giver, giver is not null ? "member" : "party",
             held.Item, held.Place?.Key ?? "", "", 1, held.Copy.Count,
-            basePrice, 0m, 0m, offer.Currency, null, "", dice, facts,
-            out ShopTransactionDecision? decision, out bool aborted);
-        if (aborted)
+            basePrice, 0m, 0m, offer.Currency, null, "", "the merchant refuses the gift.", dice, facts,
+            out ShopTransactionDecision? decision))
         {
             return;
-        }
-
-        if (hooked && decision is not null)
-        {
-            if (decision.Handled)
-            {
-                ApplyDecisionSessionUpdates(session, decision);
-                if (!string.IsNullOrWhiteSpace(decision.Message))
-                {
-                    facts.Add(new TextFact(decision.Message!));
-                }
-
-                if (decision.CloseShop)
-                {
-                    Opened.Open = null;
-                    ClearSession();
-                }
-                else if (Opened.Open is not null)
-                {
-                    facts.Add(Snapshot()!);
-                }
-
-                return;
-            }
-
-            if (decision.Allow == false)
-            {
-                ApplyDecisionSessionUpdates(session, decision);
-                facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(decision.Reason) ? "the merchant refuses the gift." : decision.Reason!));
-                if (decision.CloseShop)
-                {
-                    Opened.Open = null;
-                    ClearSession();
-                }
-
-                return;
-            }
         }
 
         if (held.IsEquipped && held.Copy.Cursed)
@@ -956,23 +971,7 @@ public sealed partial class Shop
         }
 
         held.Take();
-        if (decision is not null)
-        {
-            ApplyDecisionSessionUpdates(session, decision);
-        }
-
-        facts.Add(new TextFact(!string.IsNullOrWhiteSpace(decision?.Message)
-            ? decision!.Message!
-            : $"{giver?.Name ?? "The party"} gives {offer.DisplayName ?? offer.Item.Name} to the merchant."));
-        if (decision?.CloseShop == true)
-        {
-            Opened.Open = null;
-            ClearSession();
-        }
-        else if (Opened.Open is not null)
-        {
-            facts.Add(Snapshot()!);
-        }
+        Finish(session, decision, $"{giver?.Name ?? "The party"} gives {offer.DisplayName ?? offer.Item.Name} to the merchant.", facts);
     }
 
     internal void PoolGold(string? currencyToken, int memberIndex, DiceRoller dice, List<PlayFact> facts)
@@ -1003,53 +1002,18 @@ public sealed partial class Shop
         decimal totalBefore = currencies.Sum(c => CurrencyLedger.Total(State.Party, c.Id));
 
         ShopSession session = CurrentOrEmptySession(shop);
-        bool hooked = TryAskTransactionHook(
+        if (!AskTransaction(
             shop, session, "pool", targetMember, "member",
             null, "", "", 1, 1,
             totalBefore, totalBefore, totalBefore, chosenCurrency ?? currencies.FirstOrDefault(), null,
-            chosenCurrency?.QualifiedId ?? "", dice, facts,
-            out ShopTransactionDecision? decision, out bool aborted);
-        if (aborted)
+            chosenCurrency?.QualifiedId ?? "", "cannot pool currency right now.", dice, facts,
+            out ShopTransactionDecision? decision))
         {
             return;
         }
 
-        if (hooked && decision is not null)
+        if (decision is not null)
         {
-            if (decision.Handled)
-            {
-                ApplyDecisionSessionUpdates(session, decision);
-                if (!string.IsNullOrWhiteSpace(decision.Message))
-                {
-                    facts.Add(new TextFact(decision.Message!));
-                }
-
-                if (decision.CloseShop)
-                {
-                    Opened.Open = null;
-                    ClearSession();
-                }
-                else if (Opened.Open is not null)
-                {
-                    facts.Add(Snapshot()!);
-                }
-
-                return;
-            }
-
-            if (decision.Allow == false)
-            {
-                ApplyDecisionSessionUpdates(session, decision);
-                facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(decision.Reason) ? "cannot pool currency right now." : decision.Reason!));
-                if (decision.CloseShop)
-                {
-                    Opened.Open = null;
-                    ClearSession();
-                }
-
-                return;
-            }
-
             if (!string.IsNullOrWhiteSpace(decision.Recipient) && ResolveMember(decision.Recipient) is Character overrideTarget)
             {
                 targetMember = overrideTarget;
@@ -1091,33 +1055,10 @@ public sealed partial class Shop
             }
         }
 
-        if (decision is not null)
-        {
-            ApplyDecisionSessionUpdates(session, decision);
-        }
-
-        if (!string.IsNullOrWhiteSpace(decision?.Message))
-        {
-            facts.Add(new TextFact(decision!.Message!));
-        }
-        else if (summary.Count > 0)
-        {
-            facts.Add(new TextFact($"The party pools currency onto {targetMember.Name} ({string.Join(", ", summary)})."));
-        }
-        else
-        {
-            facts.Add(new TextFact($"{targetMember.Name} already holds all pooled party currency."));
-        }
-
-        if (decision?.CloseShop == true)
-        {
-            Opened.Open = null;
-            ClearSession();
-        }
-        else if (Opened.Open is not null)
-        {
-            facts.Add(Snapshot()!);
-        }
+        string pooled = summary.Count > 0
+            ? $"The party pools currency onto {targetMember.Name} ({string.Join(", ", summary)})."
+            : $"{targetMember.Name} already holds all pooled party currency.";
+        Finish(session, decision, pooled, facts);
     }
 
     internal void Negotiate(string target, int memberIndex, DiceRoller dice, List<PlayFact> facts)
@@ -1130,53 +1071,22 @@ public sealed partial class Shop
 
         ShopSession session = CurrentOrEmptySession(shop);
         Character? actor = ResolveMember(null, memberIndex) ?? State.Party.FirstOrDefault();
-        bool hooked = TryAskTransactionHook(
+        if (!AskTransaction(
             shop, session, "negotiate", actor, actor is not null ? "member" : "party",
             null, "", "", 1, 1,
-            0m, 0m, 0m, null, null, target, dice, facts,
-            out ShopTransactionDecision? decision, out bool aborted);
-        if (aborted)
+            0m, 0m, 0m, null, null, target, "the merchant refuses your offer.", dice, facts,
+            out ShopTransactionDecision? decision))
         {
             return;
         }
 
-        if (!hooked || decision is null)
+        if (decision is null)
         {
             facts.Add(new RefusedFact("this merchant is not open to haggling."));
             return;
         }
 
-        ApplyDecisionSessionUpdates(session, decision);
-        if (decision.Allow == false)
-        {
-            facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(decision.Reason) ? "the merchant refuses your offer." : decision.Reason!));
-            if (decision.CloseShop)
-            {
-                Opened.Open = null;
-                ClearSession();
-            }
-
-            return;
-        }
-
-        if (!string.IsNullOrWhiteSpace(decision.Message))
-        {
-            facts.Add(new TextFact(decision.Message!));
-        }
-        else
-        {
-            facts.Add(new TextFact($"{actor?.Name ?? "The party"} negotiates with the merchant."));
-        }
-
-        if (decision.CloseShop)
-        {
-            Opened.Open = null;
-            ClearSession();
-        }
-        else if (Opened.Open is not null)
-        {
-            facts.Add(Snapshot()!);
-        }
+        Finish(session, decision, $"{actor?.Name ?? "The party"} negotiates with the merchant.", facts);
     }
 
     internal void RunService(
@@ -1240,48 +1150,21 @@ public sealed partial class Shop
 
         ShopSession session = CurrentOrEmptySession(shop);
         Character? actor = ResolveMember(memberToken) ?? State.Party.FirstOrDefault();
-        bool hooked = TryAskTransactionHook(
+        if (!AskTransaction(
             shop, session, act, actor, actor is not null ? "member" : "party",
             null, placeKey ?? "", offerHandle ?? "", Math.Max(1, quantity), 1,
-            0m, 0m, 0m, null, null, target ?? "", dice, facts,
-            out ShopTransactionDecision? decision, out bool aborted);
-        if (aborted)
+            0m, 0m, 0m, null, null, target ?? "", "the merchant refuses.", dice, facts,
+            out ShopTransactionDecision? decision))
         {
             return;
         }
 
-        if (!hooked || decision is null)
+        if (decision is null)
         {
             facts.Add(new RefusedFact($"this shop does not offer '{action}'."));
             return;
         }
 
-        ApplyDecisionSessionUpdates(session, decision);
-        if (decision.Allow == false)
-        {
-            facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(decision.Reason) ? "the merchant refuses." : decision.Reason!));
-            if (decision.CloseShop)
-            {
-                Opened.Open = null;
-                ClearSession();
-            }
-
-            return;
-        }
-
-        if (!string.IsNullOrWhiteSpace(decision.Message))
-        {
-            facts.Add(new TextFact(decision.Message!));
-        }
-
-        if (decision.CloseShop)
-        {
-            Opened.Open = null;
-            ClearSession();
-        }
-        else if (Opened.Open is not null)
-        {
-            facts.Add(Snapshot()!);
-        }
+        Finish(session, decision, null, facts);
     }
 }

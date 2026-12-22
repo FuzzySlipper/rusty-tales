@@ -21,7 +21,7 @@ namespace RustyTales.Core.Domains;
 public sealed class ShopDomain : ITalesDomain
 {
     /// <summary>The open shop, saved.</summary>
-    public static OpenEventSection Section { get; } = new("shop", "shop");
+    public static ShopSection Section { get; } = new();
 
     /// <summary>The shop event kind.</summary>
     public static DefinitionType Kind { get; } = new(
@@ -190,7 +190,7 @@ public sealed class ShopDomain : ITalesDomain
     public string Description => "Shops: the shop event kind, buy, sell, identify and uncurse while one is open, and the open shop in saves.";
 
     /// <summary>The open shop of a running campaign.</summary>
-    public static OpenEvent StateOf(DomainState state) => state.Get(Section);
+    public static OpenShop StateOf(DomainState state) => state.Get(Section);
 
     public void Register(DomainRegistration domain)
     {
@@ -213,7 +213,7 @@ public sealed class ShopDomain : ITalesDomain
             state => StateOf(state).Open,
             state =>
             {
-                OpenEvent openState = StateOf(state);
+                OpenShop openState = StateOf(state);
                 openState.Open = null;
                 openState.Session = null;
             },
@@ -502,7 +502,7 @@ public sealed class ShopDomain : ITalesDomain
         CampaignContext campaign = CampaignContext.Of(context);
         RuleSet rules = campaign.Rules;
         CampaignState state = campaign.Campaign;
-        OpenEvent shopState = StateOf(state.Domains);
+        OpenShop shopState = StateOf(state.Domains);
         Evaluator evaluator = new(rules, null);
 
         foreach (Definition shop in rules.OfType(DefinitionTypes.Event).Where(evt => evt.Json.GetProperty("kind").GetString() == Kind.Name))

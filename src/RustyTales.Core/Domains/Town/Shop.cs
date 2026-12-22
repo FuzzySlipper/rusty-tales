@@ -20,7 +20,7 @@ public sealed partial class Shop(CampaignRunner runner)
     private RuleSet Rules => runner.Rules;
 
     /// <summary>The open shop event, saved in the <see cref="ShopDomain"/> section.</summary>
-    private OpenEvent Opened => ShopDomain.StateOf(State.Domains);
+    private OpenShop Opened => ShopDomain.StateOf(State.Domains);
 
     /// <summary>The open shop's current offers, read from its guards and the live inventory.</summary>
     public ShopFact? Snapshot()
@@ -246,11 +246,6 @@ public sealed partial class Shop(CampaignRunner runner)
         return value.Number;
     }
 
-    private void DecrementStock(Definition variable, decimal remaining)
-    {
-        VariableValues(variable)[variable.Id] = Value.Of(remaining - 1);
-    }
-
     private decimal ItemCost(Definition item)
     {
         if (item.Json.GetProperty("cost").TryGetDecimal(out decimal cost))
@@ -375,13 +370,7 @@ public sealed partial class Shop(CampaignRunner runner)
 
         string requestedPayer = actingMember is not null ? "member" : "party";
         var selected = stock[number - 1];
-        if (selected.DynamicRow is ShopStockRow dynRow)
-        {
-            BuyDynamicOffer(shop, session, dynRow, number, facts, quantity, actingMember, requestedPayer, recipientOverride: null, dice);
-            return;
-        }
-
-        BuyAuthoredOffer(shop, session, selected.AuthoredIndex, number, facts, quantity, actingMember, requestedPayer, recipientOverride: null, dice);
+        BuyLine(shop, session, new StockLine(number, selected.AuthoredIndex, selected.DynamicRow), facts, quantity, actingMember, requestedPayer, recipientOverride: null, dice);
     }
 
     internal void BuyOffer(
@@ -420,7 +409,7 @@ public sealed partial class Shop(CampaignRunner runner)
                 return;
             }
 
-            BuyDynamicOffer(shop, session, session.DynamicStock[dynIdx], dynIdx + 1, facts, quantity, actingMember, requestedPayer, recipientOverride, dice);
+            BuyLine(shop, session, new StockLine(dynIdx + 1, -1, session.DynamicStock[dynIdx]), facts, quantity, actingMember, requestedPayer, recipientOverride, dice);
             return;
         }
 
@@ -438,14 +427,84 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        BuyAuthoredOffer(shop, session, authoredIndex, authoredIndex + 1, facts, quantity, actingMember, requestedPayer, recipientOverride, dice);
+        BuyLine(shop, session, new StockLine(authoredIndex + 1, authoredIndex, null), facts, quantity, actingMember, requestedPayer, recipientOverride, dice);
     }
 
-    private void BuyDynamicOffer(
+    /// <summary>One line of a shop's stock: an item its event lists, or a row its shop.stock hook made.</summary>
+    private readonly record struct StockLine(int Number, int AuthoredIndex, ShopStockRow? Row);
+
+    /// <summary>What <paramref name="line"/> offers now, or null with the reason it offers nothing in <paramref name="facts"/>.</summary>
+    private ShopOffer? OfferOf(Definition shop, ShopSession session, StockLine line, out Definition? stockVariable, List<PlayFact> facts)
+    {
+        ShopOffer? offer;
+        Definition item;
+        decimal? remaining;
+        if (line.Row is ShopStockRow row)
+        {
+            stockVariable = null;
+            item = row.Item;
+            remaining = row.Remaining;
+            offer = BuildDynamicOffer(shop, session, row, line.Number);
+        }
+        else
+        {
+            TryBuildStockEntry(shop, session, line.AuthoredIndex, line.Number, out offer, out stockVariable, out item);
+            remaining = StockRemaining(shop, $"$.items[{line.AuthoredIndex}].stock", stockVariable);
+        }
+
+        if (remaining is 0)
+        {
+            facts.Add(new RefusedFact($"{item.Name} is sold out."));
+            return null;
+        }
+
+        if (offer is null)
+        {
+            facts.Add(new RefusedFact($"{item.Name} is no longer offered by this shop."));
+        }
+
+        return offer;
+    }
+
+    /// <summary>A copy of what <paramref name="offer"/> sells, belonging to <paramref name="owner"/> unless its row names one.</summary>
+    private static ItemCopy CopyOf(ShopOffer offer, ShopStockRow? row, string? owner)
+    {
+        if (row is not null)
+        {
+            return row.BuildCopy(owner);
+        }
+
+        ItemCopy copy = ItemCopy.Default(offer.Item);
+        return string.IsNullOrWhiteSpace(owner) ? copy : copy.WithOwner(owner);
+    }
+
+    /// <summary>Takes <paramref name="count"/> from the line's stock; a line that doesn't count its stock keeps it.</summary>
+    private void TakeStock(ShopOffer offer, ShopStockRow? row, Definition? stockVariable, int count)
+    {
+        if (offer.Remaining is not decimal remaining)
+        {
+            return;
+        }
+
+        if (row is not null)
+        {
+            row.Remaining = Math.Max(0m, remaining - count);
+        }
+        else if (stockVariable is not null)
+        {
+            VariableValues(stockVariable)[stockVariable.Id] = Value.Of(remaining - count);
+        }
+    }
+
+    /// <summary>
+    /// Buys <paramref name="quantity"/> of one line. Each is its own sale at the price of the
+    /// moment, so a purse or pack that runs out keeps what it got; an answer from
+    /// shop.transaction that prices or records the whole order makes it one sale, all or nothing.
+    /// </summary>
+    private void BuyLine(
         Definition shop,
         ShopSession session,
-        ShopStockRow row,
-        int displayNumber,
+        StockLine line,
         List<PlayFact> facts,
         int quantity,
         Character? actingMember,
@@ -453,385 +512,64 @@ public sealed partial class Shop(CampaignRunner runner)
         string? recipientOverride,
         DiceRoller? dice)
     {
-        if (row.Remaining is 0m)
-        {
-            facts.Add(new RefusedFact($"{row.Item.Name} is sold out."));
-            return;
-        }
-
-        ShopOffer initialOffer = BuildDynamicOffer(shop, session, row, displayNumber);
-        decimal baseUnitPrice = checked(ItemCost(row.Item) * row.Count);
-        bool hooked = TryAskTransactionHook(
-            shop, session, "buy", actingMember, requestedPayer,
-            row.Item, "", row.OfferKey, quantity, row.Count,
-            baseUnitPrice, initialOffer.Price, checked(initialOffer.Price * quantity),
-            initialOffer.Currency, row.Remaining, "", dice, facts,
-            out ShopTransactionDecision? decision, out bool aborted);
-        if (aborted)
+        if (OfferOf(shop, session, line, out _, facts) is not ShopOffer first
+            || !AskTransaction(
+                shop, session, "buy", actingMember, requestedPayer,
+                first.Item, "", first.OfferKey ?? "", quantity, first.Count,
+                checked(ItemCost(first.Item) * first.Count), first.Price, checked(first.Price * quantity),
+                first.Currency, first.Remaining, "", "the merchant refuses the purchase.", dice, facts,
+                out ShopTransactionDecision? decision))
         {
             return;
-        }
-
-        if (hooked && decision is not null)
-        {
-            if (decision.Handled)
-            {
-                ApplyDecisionSessionUpdates(session, decision);
-                if (!string.IsNullOrWhiteSpace(decision.Message))
-                {
-                    facts.Add(new TextFact(decision.Message!));
-                }
-
-                if (decision.CloseShop)
-                {
-                    Opened.Open = null;
-                    ClearSession();
-                }
-                else if (Opened.Open is not null)
-                {
-                    facts.Add(Snapshot()!);
-                }
-
-                return;
-            }
-
-            if (decision.Allow == false)
-            {
-                ApplyDecisionSessionUpdates(session, decision);
-                facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(decision.Reason) ? "the merchant refuses the purchase." : decision.Reason!));
-                if (decision.CloseShop)
-                {
-                    Opened.Open = null;
-                    ClearSession();
-                }
-
-                return;
-            }
         }
 
         string effectivePayerSpec = decision?.Payer ?? requestedPayer;
         IReadOnlyList<Character> payers = ResolvePayerPool(effectivePayerSpec, actingMember, out string payerLabel);
         bool individualPayer = !string.Equals(effectivePayerSpec, "party", StringComparison.OrdinalIgnoreCase);
         Character? recipient = ResolveRecipient(decision?.Recipient ?? recipientOverride, actingMember ?? (payers.Count == 1 ? payers[0] : null), individualPayer);
+        Definition? agreedCurrency = string.IsNullOrWhiteSpace(decision?.Currency) ? null : ResolveCurrency(decision.Currency!);
+        string? owner = shop.Json.TryGetProperty("owner", out _) ? "party" : null;
 
-        Definition currency = !string.IsNullOrWhiteSpace(decision?.Currency) && ResolveCurrency(decision.Currency!) is Definition curOverride
-            ? curOverride
-            : initialOffer.Currency;
-
+        int perSale = SellsAsOneOrder(decision) ? quantity : 1;
         int bought = 0;
-        if (RequiresFullOrderFulfillment(decision))
+        while (bought < quantity && OfferOf(shop, session, line, out Definition? stockVariable, facts) is ShopOffer offer)
         {
-            decimal unitPrice = decision!.UnitPrice ?? initialOffer.Price;
-            decimal orderTotal = decision.TotalPrice ?? checked(unitPrice * quantity);
-            if (row.Remaining is decimal avail && avail < quantity)
+            string itemName = offer.Item.Name;
+            Definition currency = agreedCurrency ?? offer.Currency;
+            decimal unitPrice = decision?.UnitPrice ?? offer.Price;
+            decimal price = decision?.TotalPrice ?? checked(unitPrice * perSale);
+            if (offer.Remaining is decimal available && available < perSale)
             {
-                facts.Add(new RefusedFact(avail == 0m
-                    ? $"{row.Item.Name} is sold out."
-                    : $"only {CampaignRunner.Fact(avail)} {row.Item.Name} left in stock."));
-                return;
+                facts.Add(new RefusedFact($"only {CampaignRunner.Fact(available)} {itemName} left in stock."));
+                break;
             }
 
-            if (!runner.Packs.HasRoomForCount(State, row.Item, quantity, recipient))
+            if (!runner.Packs.HasRoomForCount(State, offer.Item, perSale, recipient))
             {
-                facts.Add(new RefusedFact($"there is no room for {quantity} {row.Item.Name}: {runner.Equipment.RoomGuidance()}"));
-                return;
+                facts.Add(new RefusedFact($"there is no room for {(perSale == 1 ? "" : $"{perSale} ")}{itemName}: {runner.Equipment.RoomGuidance()}"));
+                break;
             }
 
-            if (!CanPayersAfford(shop, payers, payerLabel, row.Item.Name, currency, orderTotal, facts))
+            if (!CanPayersAfford(shop, payers, payerLabel, itemName, currency, price, facts))
             {
-                return;
+                break;
             }
 
-            CurrencyLedger.Pay(payers, currency.Id, orderTotal, Rules.CurrencyExchange);
-            string? defaultOwner = shop.Json.TryGetProperty("owner", out _) ? "party" : null;
-            for (int i = 0; i < quantity; i++)
+            CurrencyLedger.Pay(payers, currency.Id, price, Rules.CurrencyExchange);
+            for (int copy = 0; copy < perSale; copy++)
             {
-                ItemCopy purchased = row.BuildCopy(defaultOwner);
-                runner.Packs.Stow(State, purchased, recipient);
-                if (row.Remaining is decimal rem)
-                {
-                    row.Remaining = Math.Max(0m, rem - 1m);
-                }
-
-                bought++;
-                decimal factPrice = decision.TotalPrice is decimal tp
-                    ? (i == 0 ? tp : 0m)
-                    : unitPrice;
-                facts.Add(new TradeFact(true, row.DisplayName ?? row.Item.Name, currency, factPrice));
+                runner.Packs.Stow(State, CopyOf(offer, line.Row, owner), recipient);
+                decimal shown = decision?.TotalPrice is null ? unitPrice : copy == 0 ? price : 0m;
+                facts.Add(new TradeFact(true, offer.DisplayName ?? itemName, currency, shown));
             }
-        }
-        else
-        {
-            for (int i = 0; i < quantity; i++)
-            {
-                ShopOffer currentOffer = BuildDynamicOffer(shop, session, row, displayNumber);
-                decimal unitPrice = decision?.UnitPrice ?? currentOffer.Price;
 
-                if (row.Remaining is 0m)
-                {
-                    facts.Add(new RefusedFact($"{row.Item.Name} is sold out."));
-                    break;
-                }
-
-                if (!runner.Packs.HasRoomFor(State, row.Item, recipient))
-                {
-                    facts.Add(new RefusedFact($"there is no room for {row.Item.Name}: {runner.Equipment.RoomGuidance()}"));
-                    break;
-                }
-
-                if (!CanPayersAfford(shop, payers, payerLabel, row.Item.Name, currency, unitPrice, facts))
-                {
-                    break;
-                }
-
-                CurrencyLedger.Pay(payers, currency.Id, unitPrice, Rules.CurrencyExchange);
-                string? defaultOwner = shop.Json.TryGetProperty("owner", out _) ? "party" : null;
-                ItemCopy purchased = row.BuildCopy(defaultOwner);
-                runner.Packs.Stow(State, purchased, recipient);
-                if (row.Remaining is decimal rem)
-                {
-                    row.Remaining = Math.Max(0m, rem - 1m);
-                }
-
-                bought++;
-                facts.Add(new TradeFact(true, row.DisplayName ?? row.Item.Name, currency, unitPrice));
-            }
+            TakeStock(offer, line.Row, stockVariable, perSale);
+            bought += perSale;
         }
 
         if (bought > 0)
         {
-            if (decision is not null)
-            {
-                ApplyDecisionSessionUpdates(session, decision);
-            }
-
-            if (!string.IsNullOrWhiteSpace(decision?.Message))
-            {
-                facts.Add(new TextFact(decision!.Message!));
-            }
-
-            if (decision?.CloseShop == true)
-            {
-                Opened.Open = null;
-                ClearSession();
-            }
-            else if (Opened.Open is not null)
-            {
-                facts.Add(Snapshot()!);
-            }
-        }
-    }
-
-    private void BuyAuthoredOffer(
-        Definition shop,
-        ShopSession session,
-        int authoredIndex,
-        int displayNumber,
-        List<PlayFact> facts,
-        int quantity,
-        Character? actingMember,
-        string requestedPayer,
-        string? recipientOverride,
-        DiceRoller? dice)
-    {
-        if (!TryBuildStockEntry(shop, session, authoredIndex, displayNumber, out ShopOffer? previewOffer, out Definition? previewStockVar, out Definition previewItem))
-        {
-            decimal? remainingNow = StockRemaining(shop, $"$.items[{authoredIndex}].stock", previewStockVar);
-            facts.Add(new RefusedFact(remainingNow is 0
-                ? $"{previewItem.Name} is sold out."
-                : $"{previewItem.Name} is no longer offered by this shop."));
-            return;
-        }
-
-        if (previewOffer!.Remaining is 0)
-        {
-            facts.Add(new RefusedFact($"{previewOffer.Item.Name} is sold out."));
-            return;
-        }
-
-        decimal baseUnitPrice = ItemCost(previewItem);
-        bool hooked = TryAskTransactionHook(
-            shop, session, "buy", actingMember, requestedPayer,
-            previewItem, "", previewOffer!.OfferKey ?? OfferHandleOf(shop, authoredIndex), quantity, 1,
-            baseUnitPrice, previewOffer.Price, checked(previewOffer.Price * quantity),
-            previewOffer.Currency, previewOffer.Remaining, "", dice, facts,
-            out ShopTransactionDecision? decision, out bool aborted);
-        if (aborted)
-        {
-            return;
-        }
-
-        if (hooked && decision is not null)
-        {
-            if (decision.Handled)
-            {
-                ApplyDecisionSessionUpdates(session, decision);
-                if (!string.IsNullOrWhiteSpace(decision.Message))
-                {
-                    facts.Add(new TextFact(decision.Message!));
-                }
-
-                if (decision.CloseShop)
-                {
-                    Opened.Open = null;
-                    ClearSession();
-                }
-                else if (Opened.Open is not null)
-                {
-                    facts.Add(Snapshot()!);
-                }
-
-                return;
-            }
-
-            if (decision.Allow == false)
-            {
-                ApplyDecisionSessionUpdates(session, decision);
-                facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(decision.Reason) ? "the merchant refuses the purchase." : decision.Reason!));
-                if (decision.CloseShop)
-                {
-                    Opened.Open = null;
-                    ClearSession();
-                }
-
-                return;
-            }
-        }
-
-        string effectivePayerSpec = decision?.Payer ?? requestedPayer;
-        IReadOnlyList<Character> payers = ResolvePayerPool(effectivePayerSpec, actingMember, out string payerLabel);
-        bool individualPayer = !string.Equals(effectivePayerSpec, "party", StringComparison.OrdinalIgnoreCase);
-        Character? recipient = ResolveRecipient(decision?.Recipient ?? recipientOverride, actingMember ?? (payers.Count == 1 ? payers[0] : null), individualPayer);
-
-        int bought = 0;
-        if (RequiresFullOrderFulfillment(decision))
-        {
-            if (!TryBuildStockEntry(shop, session, authoredIndex, displayNumber, out ShopOffer? builtOffer, out Definition? stockVariable, out Definition item))
-            {
-                decimal? remainingNow = StockRemaining(shop, $"$.items[{authoredIndex}].stock", stockVariable);
-                facts.Add(new RefusedFact(remainingNow is 0
-                    ? $"{item.Name} is sold out."
-                    : $"{item.Name} is no longer offered by this shop."));
-                return;
-            }
-
-            ShopOffer offer = builtOffer!;
-            Definition currency = !string.IsNullOrWhiteSpace(decision!.Currency) && ResolveCurrency(decision.Currency!) is Definition curOverride
-                ? curOverride
-                : offer.Currency;
-            decimal unitPrice = decision.UnitPrice ?? offer.Price;
-            decimal orderTotal = decision.TotalPrice ?? checked(unitPrice * quantity);
-
-            if (offer.Remaining is decimal avail && avail < quantity)
-            {
-                facts.Add(new RefusedFact(avail == 0m
-                    ? $"{offer.Item.Name} is sold out."
-                    : $"only {CampaignRunner.Fact(avail)} {offer.Item.Name} left in stock."));
-                return;
-            }
-
-            if (!runner.Packs.HasRoomForCount(State, offer.Item, quantity, recipient))
-            {
-                facts.Add(new RefusedFact($"there is no room for {quantity} {offer.Item.Name}: {runner.Equipment.RoomGuidance()}"));
-                return;
-            }
-
-            if (!CanPayersAfford(shop, payers, payerLabel, offer.Item.Name, currency, orderTotal, facts))
-            {
-                return;
-            }
-
-            CurrencyLedger.Pay(payers, currency.Id, orderTotal, Rules.CurrencyExchange);
-            for (int i = 0; i < quantity; i++)
-            {
-                ItemCopy purchased = shop.Json.TryGetProperty("owner", out _)
-                    ? ItemCopy.Default(offer.Item).WithOwner("party")
-                    : ItemCopy.Default(offer.Item);
-                runner.Packs.Stow(State, purchased, recipient);
-                bought++;
-                decimal factPrice = decision.TotalPrice is decimal tp
-                    ? (i == 0 ? tp : 0m)
-                    : unitPrice;
-                facts.Add(new TradeFact(true, offer.Item.Name, currency, factPrice));
-            }
-
-            if (stockVariable is Definition variable && offer.Remaining is decimal startRemaining)
-            {
-                VariableValues(variable)[variable.Id] = Value.Of(startRemaining - quantity);
-            }
-        }
-        else
-        {
-            for (int i = 0; i < quantity; i++)
-            {
-                if (!TryBuildStockEntry(shop, session, authoredIndex, displayNumber, out ShopOffer? builtOffer, out Definition? stockVariable, out Definition item))
-                {
-                    decimal? remainingNow = StockRemaining(shop, $"$.items[{authoredIndex}].stock", stockVariable);
-                    facts.Add(new RefusedFact(remainingNow is 0
-                        ? $"{item.Name} is sold out."
-                        : $"{item.Name} is no longer offered by this shop."));
-                    break;
-                }
-
-                ShopOffer offer = builtOffer!;
-                Definition currency = !string.IsNullOrWhiteSpace(decision?.Currency) && ResolveCurrency(decision.Currency!) is Definition curOverride
-                    ? curOverride
-                    : offer.Currency;
-                decimal unitPrice = decision?.UnitPrice ?? offer.Price;
-
-                if (offer.Remaining is 0)
-                {
-                    facts.Add(new RefusedFact($"{offer.Item.Name} is sold out."));
-                    break;
-                }
-
-                if (!runner.Packs.HasRoomFor(State, offer.Item, recipient))
-                {
-                    facts.Add(new RefusedFact($"there is no room for {offer.Item.Name}: {runner.Equipment.RoomGuidance()}"));
-                    break;
-                }
-
-                if (!CanPayersAfford(shop, payers, payerLabel, offer.Item.Name, currency, unitPrice, facts))
-                {
-                    break;
-                }
-
-                CurrencyLedger.Pay(payers, currency.Id, unitPrice, Rules.CurrencyExchange);
-                ItemCopy purchased = shop.Json.TryGetProperty("owner", out _)
-                    ? ItemCopy.Default(offer.Item).WithOwner("party")
-                    : ItemCopy.Default(offer.Item);
-                runner.Packs.Stow(State, purchased, recipient);
-                if (stockVariable is Definition variable && offer.Remaining is decimal remaining)
-                {
-                    DecrementStock(variable, remaining);
-                }
-
-                bought++;
-                facts.Add(new TradeFact(true, offer.Item.Name, currency, unitPrice));
-            }
-        }
-
-        if (bought > 0)
-        {
-            if (decision is not null)
-            {
-                ApplyDecisionSessionUpdates(session, decision);
-            }
-
-            if (!string.IsNullOrWhiteSpace(decision?.Message))
-            {
-                facts.Add(new TextFact(decision!.Message!));
-            }
-
-            if (decision?.CloseShop == true)
-            {
-                Opened.Open = null;
-                ClearSession();
-            }
-            else if (Opened.Open is not null)
-            {
-                facts.Add(Snapshot()!);
-            }
+            Finish(session, decision, null, facts);
         }
     }
 
@@ -908,52 +646,14 @@ public sealed partial class Shop(CampaignRunner runner)
         string requestedPayer = !string.IsNullOrWhiteSpace(payerOverride) ? payerOverride! : "party";
 
         decimal baseItemPrice = checked(ItemCost(held.Item) * held.Copy.Count);
-        bool hooked = TryAskTransactionHook(
+        if (!AskTransaction(
             shop, session, "sell", seller, requestedPayer,
             held.Item, held.Place?.Key ?? "", "", 1, held.Copy.Count,
             baseItemPrice, offer.Price, offer.Price,
-            offer.Currency, null, "", dice, facts,
-            out ShopTransactionDecision? decision, out bool aborted);
-        if (aborted)
+            offer.Currency, null, "", "this shop refuses to buy that item.", dice, facts,
+            out ShopTransactionDecision? decision))
         {
             return;
-        }
-
-        if (hooked && decision is not null)
-        {
-            if (decision.Handled)
-            {
-                ApplyDecisionSessionUpdates(session, decision);
-                if (!string.IsNullOrWhiteSpace(decision.Message))
-                {
-                    facts.Add(new TextFact(decision.Message!));
-                }
-
-                if (decision.CloseShop)
-                {
-                    Opened.Open = null;
-                    ClearSession();
-                }
-                else if (Opened.Open is not null)
-                {
-                    facts.Add(Snapshot()!);
-                }
-
-                return;
-            }
-
-            if (decision.Allow == false)
-            {
-                ApplyDecisionSessionUpdates(session, decision);
-                facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(decision.Reason) ? "this shop refuses to buy that item." : decision.Reason!));
-                if (decision.CloseShop)
-                {
-                    Opened.Open = null;
-                    ClearSession();
-                }
-
-                return;
-            }
         }
 
         decimal finalPrice = decision?.TotalPrice ?? decision?.UnitPrice ?? offer.Price;
@@ -1042,26 +742,8 @@ public sealed partial class Shop(CampaignRunner runner)
         }
 
         held.Take();
-        if (decision is not null)
-        {
-            ApplyDecisionSessionUpdates(session, decision);
-        }
-
         facts.Add(new TradeFact(false, offer.DisplayName ?? offer.Item.Name, finalCurrency, finalPrice));
-        if (!string.IsNullOrWhiteSpace(decision?.Message))
-        {
-            facts.Add(new TextFact(decision!.Message!));
-        }
-
-        if (decision?.CloseShop == true)
-        {
-            Opened.Open = null;
-            ClearSession();
-        }
-        else if (Opened.Open is not null)
-        {
-            facts.Add(Snapshot()!);
-        }
+        Finish(session, decision, null, facts);
     }
 
     internal void ShopIdentify(int number, DiceRoller dice, List<PlayFact> facts)
@@ -1285,52 +967,14 @@ public sealed partial class Shop(CampaignRunner runner)
         }
 
         decimal baseUnitPrice = checked(ItemCost(offer.Item) * offer.Count);
-        bool txHooked = TryAskTransactionHook(
+        if (!AskTransaction(
             shop, session, "pilfer", actor, "member",
             offer.Item, "", offer.OfferKey ?? "", 1, offer.Count,
             baseUnitPrice, offer.Price, offer.Price,
-            offer.Currency, offer.Remaining, "", dice, facts,
-            out ShopTransactionDecision? txDecision, out bool txAborted);
-        if (txAborted)
+            offer.Currency, offer.Remaining, "", $"{actor.Name} cannot attempt to steal from this shop.", dice, facts,
+            out ShopTransactionDecision? txDecision))
         {
             return;
-        }
-
-        if (txHooked && txDecision is not null)
-        {
-            if (txDecision.Handled)
-            {
-                ApplyDecisionSessionUpdates(session, txDecision);
-                if (!string.IsNullOrWhiteSpace(txDecision.Message))
-                {
-                    facts.Add(new TextFact(txDecision.Message!));
-                }
-
-                if (txDecision.CloseShop)
-                {
-                    Opened.Open = null;
-                    ClearSession();
-                }
-                else if (Opened.Open is not null)
-                {
-                    facts.Add(Snapshot()!);
-                }
-
-                return;
-            }
-
-            if (txDecision.Allow == false)
-            {
-                ApplyDecisionSessionUpdates(session, txDecision);
-                facts.Add(new RefusedFact(string.IsNullOrWhiteSpace(txDecision.Reason) ? $"{actor.Name} cannot attempt to steal from this shop." : txDecision.Reason!));
-                if (txDecision.CloseShop)
-                {
-                    Opened.Open = null;
-                    ClearSession();
-                }
-
-                return;
-            }
         }
 
         if (!hasAuthoredTheft && txDecision?.Succeeded is null)
@@ -1410,20 +1054,8 @@ public sealed partial class Shop(CampaignRunner runner)
             string? shopOwner = shop.Json.TryGetProperty("owner", out JsonElement ownerEl) && ownerEl.ValueKind == JsonValueKind.String
                 ? ownerEl.GetString()
                 : null;
-            ItemCopy stolen = dynamicRow is not null
-                ? dynamicRow.BuildCopy(shopOwner)
-                : (string.IsNullOrWhiteSpace(shopOwner)
-                    ? ItemCopy.Default(offer.Item)
-                    : ItemCopy.Default(offer.Item).WithOwner(shopOwner));
-            runner.Packs.Stow(State, stolen, recipient);
-            if (dynamicRow is not null && dynamicRow.Remaining is decimal dynRem)
-            {
-                dynamicRow.Remaining = Math.Max(0m, dynRem - 1m);
-            }
-            else if (stockVariable is Definition variable && offer.Remaining is decimal remaining)
-            {
-                DecrementStock(variable, remaining);
-            }
+            runner.Packs.Stow(State, CopyOf(offer, dynamicRow, shopOwner), recipient);
+            TakeStock(offer, dynamicRow, stockVariable, 1);
 
             string summary = !string.IsNullOrWhiteSpace(txDecision?.Message)
                 ? txDecision!.Message!
@@ -1437,8 +1069,7 @@ public sealed partial class Shop(CampaignRunner runner)
                 new RustyTales.Sdk.ShopTheftResolvedRaised(shop.QualifiedId, actor.Name, offer.Item.QualifiedId, offer.Price, true));
             if (txDecision?.CloseShop == true)
             {
-                Opened.Open = null;
-                ClearSession();
+                Close();
             }
             else if (Opened.Open is not null)
             {
@@ -1462,8 +1093,7 @@ public sealed partial class Shop(CampaignRunner runner)
             || (hasAuthoredTheft && (!theft.TryGetProperty("close_on_caught", out JsonElement closeEl) || closeEl.GetBoolean()));
         if (closeOnCaught)
         {
-            Opened.Open = null;
-            ClearSession();
+            Close();
         }
 
         if (hasAuthoredTheft && Rules.References.TryGetValue((shop, "$.theft.on_caught"), out Definition? caughtEvent))
@@ -1476,7 +1106,7 @@ public sealed partial class Shop(CampaignRunner runner)
         }
     }
 
-    private static bool RequiresFullOrderFulfillment(ShopTransactionDecision? decision) =>
+    private static bool SellsAsOneOrder(ShopTransactionDecision? decision) =>
         decision is not null
         && (decision.TotalPrice is not null
             || decision.HasMerchantCash
@@ -1641,8 +1271,7 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        Opened.Open = null;
-        ClearSession();
+        Close();
         facts.Add(new TextFact("The party leaves the shop."));
         if (runner.Chain.Next(shop, "$.next") is Definition next)
         {

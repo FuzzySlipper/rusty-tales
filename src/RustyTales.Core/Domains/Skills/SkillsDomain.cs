@@ -9,6 +9,7 @@ using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
 using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
@@ -45,11 +46,12 @@ public sealed record SkillTaughtFact(int Member, string CharacterName, string Sk
 }
 
 /// <summary>Emitted when a character promotes along a branching class promotion ladder.</summary>
-public sealed record ClassPromotedFact(int Member, string CharacterName, string FromClass, string ToClass, string ToClassName) : PlayFact
+public sealed record ClassPromotedFact(int Member, string CharacterName, string FromClass, string ToClass, string ToClassName, IReadOnlyList<Definition> Unequipped) : PlayFact
 {
     public override string Kind => "class_promoted";
 
-    public override string Describe() => $"{CharacterName} is promoted to {ToClassName}!";
+    public override string Describe() =>
+        $"{CharacterName} is promoted to {ToClassName}!{(Unequipped.Count > 0 ? $" Stowed {string.Join(", ", Unequipped.Select(item => item.Name))}." : "")}";
 }
 
 /// <summary>
@@ -525,6 +527,7 @@ public sealed class SkillsDomain : ITalesDomain
         int member,
         Definition targetClass,
         Definition? eventOverride,
+        DiceRoller dice,
         List<PlayFact> facts)
     {
         CampaignState state = runner.State;
@@ -618,6 +621,11 @@ public sealed class SkillsDomain : ITalesDomain
             return false;
         }
 
+        if (runner.Advancement.RefusesClassChange(member, currentClass, targetClass, promotion: true, dice, facts))
+        {
+            return false;
+        }
+
         // Fee check (event cost overrides class promotion cost when given).
         decimal cost = 0m;
         Definition? currency = null;
@@ -674,7 +682,9 @@ public sealed class SkillsDomain : ITalesDomain
             facts.Add(new TextFact(promoText.GetString()!));
         }
 
-        facts.Add(new ClassPromotedFact(member, character.Name, currentClass.QualifiedId, targetClass.QualifiedId, targetClass.Name));
+        List<Definition> unequipped = [];
+        runner.Advancement.ClassChanged(member, currentClass, targetClass, character.Level, character.Experience, promotion: true, unequipped, forceUnequipCursed: false, dice, facts);
+        facts.Add(new ClassPromotedFact(member, character.Name, currentClass.QualifiedId, targetClass.QualifiedId, targetClass.Name, unequipped));
         return true;
     }
 
@@ -812,7 +822,7 @@ public sealed class SkillsDomain : ITalesDomain
         Definition toClass = campaign.Rules.Reference(evt, "$.to");
         if (evt.Json.TryGetProperty("member", out JsonElement memberEl))
         {
-            PromoteClass(campaign.Runner, memberEl.GetInt32(), toClass, evt, campaign.FactSink);
+            PromoteClass(campaign.Runner, memberEl.GetInt32(), toClass, evt, campaign.Dice, campaign.FactSink);
         }
         else
         {
@@ -823,7 +833,7 @@ public sealed class SkillsDomain : ITalesDomain
                 Definition? active = c.AdvancingClasses().FirstOrDefault() ?? c.Class;
                 if (active == fromClass)
                 {
-                    anyPromoted |= PromoteClass(campaign.Runner, i + 1, toClass, evt, campaign.FactSink);
+                    anyPromoted |= PromoteClass(campaign.Runner, i + 1, toClass, evt, campaign.Dice, campaign.FactSink);
                 }
             }
 
@@ -917,7 +927,7 @@ public sealed class SkillsDomain : ITalesDomain
         Definition target = campaign.Rules.Find(DefinitionTypes.Class, toToken, out _)
             ?? throw new ScriptValueException($"promote_class names unknown class '{toToken}'");
         List<PlayFact> local = [];
-        if (!PromoteClass(campaign.Runner, member, target, null, local))
+        if (!PromoteClass(campaign.Runner, member, target, null, campaign.Dice, local))
         {
             throw new ScriptRefusedException(local.OfType<RefusedFact>().FirstOrDefault()?.Reason ?? "Could not promote class.");
         }
@@ -1232,7 +1242,7 @@ public sealed class SkillsDomain : ITalesDomain
                 return;
             }
 
-            PromoteClass(campaign.Runner, payload.Member, target, null, campaign.FactSink);
+            PromoteClass(campaign.Runner, payload.Member, target, null, campaign.Dice, campaign.FactSink);
         }
     }
 }

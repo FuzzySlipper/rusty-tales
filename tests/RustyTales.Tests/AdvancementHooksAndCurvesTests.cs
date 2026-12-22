@@ -167,6 +167,47 @@ public sealed class AdvancementHooksAndCurvesTests
     }
 
     [Fact]
+    public void APromotionAsksTheClassChangeHookRaisesTheEventAndStowsGear()
+    {
+        using TempModules scratch = new();
+        WriteAdvancementFixture(scratch);
+        string rulesFile = Path.Combine(scratch.Root, "adv-rules", "rules.json");
+        File.WriteAllText(rulesFile, File.ReadAllText(rulesFile).Replace(
+            "\"starting_skills\": [\"sword\"],",
+            "\"starting_skills\": [\"sword\"], \"promotions\": [{ \"to\": \"mage\", \"stage\": 1, \"cost\": 20, \"currency\": \"gold\" }],",
+            StringComparison.Ordinal));
+        string campDir = Path.Combine(scratch.Root, "adv-camp");
+        using StringWriter validated = new();
+        Assert.True(TalesCli.Run(["module", "validate", campDir, "--json"], validated, scratch.Root, TalesDomains.Default) == TalesCli.Ok, validated.ToString());
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 3));
+        runner.Begin(DeterministicRandom.Shared);
+        Character aria = runner.State.Party[0];
+
+        // A refusal comes before the fee.
+        decimal gold = runner.State.Party.Sum(member => member.Balances["gold"]);
+        runner.Execute("block-reclass", DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> refused = runner.Execute("promote 1 mage", DeterministicRandom.Shared);
+        Assert.Contains(refused, fact => fact is RefusedFact refusal && refusal.Reason.Contains("Guild seal required", StringComparison.Ordinal));
+        Assert.Equal("warrior", aria.Class!.Id);
+        Assert.Equal(gold, runner.State.Party.Sum(member => member.Balances["gold"]));
+
+        runner.Execute("allow-reclass", DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> promoted = runner.Execute("promote 1 mage", DeterministicRandom.Shared);
+        Assert.DoesNotContain(promoted, fact => fact is RefusedFact);
+        Assert.Contains(promoted, fact => fact.Describe().Contains("changed aria promotion=true", StringComparison.Ordinal));
+        Assert.Contains(promoted, fact => fact is ClassPromotedFact { ToClassName: "Mage", Unequipped: [{ Id: "plate_armor" }] });
+        Assert.Equal("mage", aria.Class!.Id);
+        Assert.Equal(1m, aria.Maps["adv"]["prior_level"]);
+        Assert.Empty(aria.Equipment.Copies);
+        Assert.Contains(runner.State.Inventory.Copies, copy => copy.Item.Id == "plate_armor");
+        Assert.Equal(gold - 20m, runner.State.Party.Sum(member => member.Balances["gold"]));
+    }
+
+    [Fact]
     public void ReviewFixes_Round9095_CoverAllAdvancementEdgeCases()
     {
         using TempModules scratch = new();
@@ -813,6 +854,7 @@ public sealed class AdvancementHooksAndCurvesTests
         });
 
         on("advancement.class_changed", (e) => {
+          say(`changed ${e.character_id} promotion=${e.promotion}`);
           op({ op: "map_set", scope: `character:${e.character_id}`, map: "adv", key: "prior_level", value: e.previous_level });
           op({ op: "map_set", scope: `character:${e.character_id}`, map: "adv", key: "stale_defense", value: 1 });
           // Cap strength down to 14 on switching to mage:
