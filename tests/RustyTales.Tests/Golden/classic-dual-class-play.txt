@@ -8,40 +8,61 @@ seed 3
   Aldo calls on the old ways, and will earn no experience for the rest of this adventure.
 > forward
   The party moves to [1, 0], facing east.
+    Crypt guard is surprised for 1 round.  [1d6: 1 = 1]
     Round 1.
-    Party rolls 2 for initiative.  [1d6: 2 = 2]
-    Crypt guard rolls 5 for initiative.  [1d6: 5 = 5]
-    Skeleton 1 uses claw (charging) on Aldo.
-    Skeleton 1 moves 8 cells to (1, 2).
-    Skeleton 1 is Winded for 10 rounds.
-    Skeleton 1 rolls Melee attack: 9 + 2 modifiers = 11 against 9: success.  [1d20: 9 = 9]
-    Aldo loses 1 hit points (17 left).  [1d6: 1 = 1]
-    Skeleton 2 uses claw (charging) on Aldo.
-    Skeleton 2 moves 8 cells to (1, 3).
-    Skeleton 2 is Winded for 10 rounds.
-    Skeleton 2 rolls Melee attack: 3 + 2 modifiers = 5 against 9: failure.  [1d20: 3 = 3]
+    Party rolls 5 for initiative.  [1d6: 5 = 5]
+    Crypt guard rolls 3 for initiative.  [1d6: 3 = 3]
+    Aldo uses Charge (Dagger) on Skeleton 1.
+    Aldo moves 8 cells to (8, 2).
+    Aldo is Winded for 10 rounds.
+    Aldo rolls Melee attack: 12 + 2 modifiers = 14 against 11: success.  [1d20: 12 = 12]
+    Skeleton 1 loses 4 hit points (2 left).  [1d4: 3 = 3]
+    Ada uses Charge (Long sword) on Skeleton 1.
+    Ada moves 8 cells to (8, 3).
+    Ada is Winded for 10 rounds.
+    Ada rolls Melee attack: 9 + 2 modifiers = 11 against 13: failure.  [1d20: 9 = 9]
+    Skeleton 1 doesn't act (surprised).
+    Skeleton 2 doesn't act (surprised).
+    Round 2.
+    Party rolls 1 for initiative.  [1d6: 1 = 1]
+    Crypt guard rolls 1 for initiative.  [1d6: 1 = 1]
     Aldo uses Melee attack (Dagger) on Skeleton 1.
     Aldo rolls Melee attack: 2 against 11: failure.  [1d20: 2 = 2]
     Ada uses Melee attack (Long sword) on Skeleton 1.
     Ada rolls Melee attack: 3 against 13: failure.  [1d20: 3 = 3]
-    Round 2.
+    Skeleton 1 uses claw on Ada.
+    Skeleton 1 rolls Melee attack: 19 against 15: success.  [1d20: 19 = 19]
+    Ada loses 2 hit points (5 left).  [1d6: 2 = 2]
+    Skeleton 2 uses claw on Ada.
+    Skeleton 2 rolls Melee attack: 16 against 15: success.  [1d20: 16 = 16]
+    Ada loses 2 hit points (3 left).  [1d6: 2 = 2]
+    Round 3.
     Party rolls 5 for initiative.  [1d6: 5 = 5]
-    Crypt guard rolls 2 for initiative.  [1d6: 2 = 2]
+    Crypt guard rolls 6 for initiative.  [1d6: 6 = 6]
+    Skeleton 1 uses claw on Ada.
+    Skeleton 1 rolls Melee attack: 6 against 15: failure.  [1d20: 6 = 6]
+    Skeleton 2 uses claw on Ada.
+    Skeleton 2 rolls Melee attack: 17 against 15: success.  [1d20: 17 = 17]
+    Ada loses 4 hit points (-1 left).  [1d6: 4 = 4]
+    Ada is out of the fight.
     Aldo uses Melee attack (Dagger) on Skeleton 1.
-    Aldo rolls Melee attack: 16 against 11: success.  [1d20: 16 = 16]
-    Skeleton 1 loses 5 hit points (-4 left).  [1d4: 4 = 4]
+    Aldo rolls Melee attack: 13 against 11: success.  [1d20: 13 = 13]
+    Skeleton 1 loses 2 hit points (0 left).  [1d4: 1 = 1]
     Skeleton 1 is out of the fight.
-    Ada uses Melee attack (Long sword) on Skeleton 2.
-    Ada rolls Melee attack: 17 against 13: success.  [1d20: 17 = 17]
-    Skeleton 2 loses 7 hit points (-4 left).  [1d8: 6 = 6]
+    Round 4.
+    Party rolls 5 for initiative.  [1d6: 5 = 5]
+    Crypt guard rolls 5 for initiative.  [1d6: 5 = 5]
+    Aldo uses Melee attack (Dagger) on Skeleton 2.
+    Aldo rolls Melee attack: 20 against 11: success.  [1d20: 20 = 20]
+    Skeleton 2 loses 3 hit points (-1 left).  [1d4: 2 = 2]
     Skeleton 2 is out of the fight.
-    Party wins after 2 rounds.
+    Party wins after 4 rounds.
   Combat with Crypt guard: the party wins.
-  Experience: Aldo 14 (forfeited: called on a former class), Ada 14.
+  Experience: Aldo 28 (forfeited: called on a former class).
 > former 1 off
   Aldo sets the old ways aside.
 > forward
   The party moves to [2, 0], facing east.
   Experience: Aldo 100 (forfeited: called on a former class), Ada 100.
 > status
-  Aldo (hit points 17/18, 1st level spells 1/1, 4500 xp, forfeiting experience) | Ada (hit points 7/7, 114 xp) | gold 260 (100 + 160)
+  Aldo (hit points 18/18, 1st level spells 1/1, 4500 xp, forfeiting experience) | Ada (hit points -1/7, 100 xp) | gold 260 (100 + 160)

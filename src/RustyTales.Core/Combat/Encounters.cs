@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
@@ -12,10 +13,12 @@ public static class Encounters
     private const int MaxPartnerChainDepth = 3;
 
     /// <summary>Rolls an encounter's member counts, optional group/row/chance/partner chains, and hit points into combatants, numbering repeats.</summary>
+    /// <param name="make">Makes a character from a definition, with a name and the level it acts at; without it they are rolled with <paramref name="dice"/>.</param>
     /// <exception cref="RuleFailure">A count or hit point expression failed or isn't a usable number.</exception>
-    public static List<Combatant> Spawn(RuleSet rules, Definition encounter, DiceRoller dice)
+    public static List<Combatant> Spawn(RuleSet rules, Definition encounter, DiceRoller dice, Func<Definition, string, int?, Character>? make = null)
     {
         Evaluator evaluator = new(rules, dice);
+        make ??= (template, name, level) => CharacterMaker.Make(rules, template, name, evaluator, level);
         List<Combatant> members = [];
         int nextGroup = 0;
         int index = 0;
@@ -46,11 +49,11 @@ public static class Encounters
             }
 
             int spawnedCount = (int)count;
-            SpawnGroup(rules, template, spawnedCount, group, explicitRow, explicitLevel, explicitIdentified, evaluator, members);
+            SpawnGroup(rules, template, spawnedCount, group, explicitRow, explicitLevel, explicitIdentified, make, members);
 
             if (spawnedCount > 0)
             {
-                SpawnPartners(rules, template, ref nextGroup, evaluator, dice, members, depth: 0);
+                SpawnPartners(rules, template, ref nextGroup, evaluator, dice, make, members, depth: 0);
             }
 
             index++;
@@ -67,7 +70,7 @@ public static class Encounters
         int? explicitRow,
         int? explicitLevel,
         bool? explicitIdentified,
-        Evaluator evaluator,
+        Func<Definition, string, int?, Character> make,
         List<Combatant> output)
     {
         string? unknownBase = Combatant.UnknownNameOf(template);
@@ -75,7 +78,7 @@ public static class Encounters
         for (int i = 1; i <= count; i++)
         {
             string name = count == 1 ? template.Name : $"{template.Name} {i}";
-            Combatant combatant = Evaluate(rules, template, "$.vitals", () => Combatant.FromDefinition(rules, template, name, evaluator, explicitLevel));
+            Combatant combatant = Evaluate(rules, template, "$.vitals", () => Combatant.FromCharacter(rules, make(template, name, explicitLevel)));
             combatant.Group = group;
             combatant.ExplicitRow = explicitRow;
             if (explicitRow is int row)
@@ -99,6 +102,7 @@ public static class Encounters
         ref int nextGroup,
         Evaluator evaluator,
         DiceRoller dice,
+        Func<Definition, string, int?, Character> make,
         List<Combatant> output,
         int depth)
     {
@@ -128,8 +132,8 @@ public static class Encounters
 
         int group = nextGroup++;
         int? explicitRow = partner.TryGetProperty("row", out JsonElement rowEl) ? rowEl.GetInt32() : null;
-        SpawnGroup(rules, partnerTemplate, spawnedCount, group, explicitRow, explicitLevel: null, explicitIdentified: null, evaluator, output);
-        SpawnPartners(rules, partnerTemplate, ref nextGroup, evaluator, dice, output, depth + 1);
+        SpawnGroup(rules, partnerTemplate, spawnedCount, group, explicitRow, explicitLevel: null, explicitIdentified: null, make, output);
+        SpawnPartners(rules, partnerTemplate, ref nextGroup, evaluator, dice, make, output, depth + 1);
     }
 
     /// <summary>

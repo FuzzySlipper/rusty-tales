@@ -56,28 +56,27 @@ internal sealed partial class TacticalWorld
     /// <summary>The character for a member that has none yet: the one its place in the area's tactics already made, else a new one.</summary>
     private Character Enlist(TacticalBody body, MemberPlacement member)
     {
+        Character made = CharacterMaker.Start(_context.Rules, (Definition)member.Template, member.Name);
         if (Setup.Placement(body.Id) is null)
         {
-            Character spawned = Rolled(body.Id, member);
-            Characters.AddNumbered(spawned);
-            return spawned;
+            Characters.AddNumbered(made);
         }
-
-        CharacterSource source = TacticsMembers.SourceOf(Setup.Area, body.Id, member.Id);
-        if (Characters.Ids.Conflict(source) is null && Characters.Find(source.Id) is Character known)
+        else
         {
-            return known;
+            CharacterSource source = TacticsMembers.SourceOf(Setup.Area, body.Id, member.Id);
+            if (Characters.Ids.Conflict(source) is null && Characters.Find(source.Id) is Character known)
+            {
+                return known;
+            }
+
+            if (!Characters.AddWritten(made, source, out string problem))
+            {
+                throw new InvalidOperationException(problem);
+            }
         }
 
-        Character written = Rolled(body.Id, member);
-        return Characters.AddWritten(written, source, out string problem) ? written : throw new InvalidOperationException(problem);
-    }
-
-    /// <summary>A new character for a member, its tracks rolled from a stream keyed by area, body and member, so a member is the same however it came to be mustered.</summary>
-    private Character Rolled(string body, MemberPlacement member)
-    {
-        DiceRoller dice = _context.Dice.Keyed(Campaign.Seed, $"tactics.member:{Area.QualifiedId}:{body}:{member.Id}");
-        return CharacterMaker.Make(_context.Rules, (Definition)member.Template, member.Name, new Evaluator(_context.Rules, dice));
+        CharacterMaker.Finish(_context.Rules, made, Campaign.Seed);
+        return made;
     }
 
     /// <summary>The area respawns: everyone written here is as they started, though still who they were.</summary>
@@ -92,7 +91,9 @@ internal sealed partial class TacticalWorld
                     continue;
                 }
 
-                Character start = Rolled(placement.Id, member);
+                Character start = CharacterMaker.Start(_context.Rules, (Definition)member.Template, member.Name);
+                start.Id = known.Id;
+                CharacterMaker.Finish(_context.Rules, start, Campaign.Seed);
                 start.Durable.CopyInto(known.Durable);
                 known.Equipment.Replace(start.Equipment.Copies);
                 known.Pack.Replace(start.Pack);

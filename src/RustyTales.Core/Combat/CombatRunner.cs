@@ -1825,8 +1825,7 @@ public sealed partial class CombatRunner
             }
 
             string uniqueName = NextSummonName(template.Name, usedNames);
-            Character arrival = CharacterMaker.Make(_rules, template, uniqueName, _evaluator);
-            World.Admit(arrival);
+            Character arrival = World.Make(template, uniqueName, _evaluator);
             Combatant newbie = Combatant.FromCharacter(_rules, arrival);
             newbie.Side = actor.Side;
             newbie.Group = targetGroup;

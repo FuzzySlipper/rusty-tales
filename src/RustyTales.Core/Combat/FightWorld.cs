@@ -1,4 +1,6 @@
 using RustyTales.Core.Characters;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
 
 namespace RustyTales.Core.Combat;
 
@@ -24,8 +26,9 @@ internal interface IFightWorld
     /// <summary>Puts <paramref name="item"/>, which <paramref name="taker"/> took in the fight, where the taker's things go.</summary>
     void Stow(ItemCopy item, Character taker);
 
-    /// <summary>Gives <paramref name="arrival"/>, made during the fight, its ID and a place in the world while the fight lasts.</summary>
-    void Admit(Character arrival);
+    /// <summary>Makes a character from <paramref name="definition"/> during the fight, with an ID and a place in the world while the fight lasts.</summary>
+    /// <param name="fight">The fight's dice, for a world with none of its own.</param>
+    Character Make(Definition definition, string name, Evaluator fight);
 
     /// <summary>Whether <paramref name="fighter"/> is in the player's party.</summary>
     bool InParty(Character fighter);
@@ -52,7 +55,12 @@ internal sealed class LoneFightWorld : IFightWorld
 
     public void Stow(ItemCopy item, Character taker) => taker.Pack.Add(item);
 
-    public void Admit(Character arrival) => arrival.Id = _ids.Numbered(arrival.Template!);
+    public Character Make(Definition definition, string name, Evaluator fight)
+    {
+        Character arrival = CharacterMaker.Make(fight.Rules, definition, name, fight);
+        arrival.Id = _ids.Numbered(definition);
+        return arrival;
+    }
 
     public bool InParty(Character fighter) => false;
 }

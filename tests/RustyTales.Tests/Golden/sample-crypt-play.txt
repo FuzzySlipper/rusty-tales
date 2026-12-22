@@ -62,49 +62,49 @@ seed 1
   The party moves to [3, 2], facing south.
   [music placeholder-art:battle_music]
     Round 1.
-    Party rolls 4 for initiative.  [1d6: 4 = 4]
-    Crypt guard rolls 6 for initiative.  [1d6: 6 = 6]
-    Skeleton 1 uses claw (charging) on Ada.
-    Skeleton 1 moves 8 cells to (1, 2).
-    Skeleton 1 is Winded for 10 rounds.
-    Skeleton 1 rolls Melee attack: 10 + 2 modifiers = 12 against 15: failure.  [1d20: 10 = 10]
-    Skeleton 2 uses claw (charging) on Ada.
-    Skeleton 2 moves 8 cells to (1, 3).
-    Skeleton 2 is Winded for 10 rounds.
-    Skeleton 2 rolls Melee attack: 17 + 2 modifiers = 19 against 15: success.  [1d20: 17 = 17]
-    Ada loses 6 hit points (1 left).  [1d6: 6 = 6]
-    Ada uses Melee attack (Long sword) on Skeleton 1.
-    Ada rolls Melee attack: 19 against 13: success.  [1d20: 19 = 19]
-    Skeleton 1 loses 6 hit points (-3 left).  [1d8: 5 = 5]
+    Party rolls 5 for initiative.  [1d6: 5 = 5]
+    Crypt guard rolls 3 for initiative.  [1d6: 3 = 3]
+    Ada uses Charge (Long sword) on Skeleton 1.
+    Ada moves 8 cells to (8, 2).
+    Ada is Winded for 10 rounds.
+    Ada rolls Melee attack: 16 + 2 modifiers = 18 against 13: success.  [1d20: 16 = 16]
+    Skeleton 1 loses 5 hit points (0 left).  [1d8: 4 = 4]
     Skeleton 1 is out of the fight.
-    Brom uses Cure light wounds on Ada.
-    Brom spends 1 1st level spells (0 left).
-    Ada regains 3 hit points (4).  [1d8: 3 = 3]
+    Brom uses Charge (Heavy mace) on Skeleton 2.
+    Brom moves 8 cells to (8, 3).
+    Brom is Winded for 10 rounds.
+    Brom rolls Melee attack: 10 + 2 modifiers = 12 against 13: failure.  [1d20: 10 = 10]
+    Skeleton 2 uses claw on Brom.
+    Skeleton 2 rolls Melee attack: 17 against 14: success.  [1d20: 17 = 17]
+    Brom loses 6 hit points (-1 left).  [1d6: 6 = 6]
+    Brom is out of the fight.
     Round 2.
-    Party rolls 1 for initiative.  [1d6: 1 = 1]
+    Party rolls 3 for initiative.  [1d6: 3 = 3]
     Crypt guard rolls 5 for initiative.  [1d6: 5 = 5]
     Skeleton 2 uses claw on Ada.
-    Skeleton 2 rolls Melee attack: 18 against 15: success.  [1d20: 18 = 18]
-    Ada loses 3 hit points (1 left).  [1d6: 3 = 3]
+    Skeleton 2 rolls Melee attack: 15 against 15: success.  [1d20: 15 = 15]
+    Ada loses 1 hit points (6 left).  [1d6: 1 = 1]
     Ada uses Melee attack (Long sword) on Skeleton 2.
-    Ada rolls Melee attack: 5 against 13: failure.  [1d20: 5 = 5]
-    Brom uses Melee attack (Heavy mace) on Skeleton 2.
-    Brom rolls Melee attack: 13 against 13: success.  [1d20: 13 = 13]
-    Skeleton 2 loses 6 hit points (-2 left).  [1d6: 5 = 5]
+    Ada rolls Melee attack: 15 against 13: success.  [1d20: 15 = 15]
+    Skeleton 2 loses 3 hit points (-1 left).  [1d8: 2 = 2]
     Skeleton 2 is out of the fight.
     Party wins after 2 rounds.
   Combat with Crypt guard: the party wins.
-  Experience: Ada 14, Brom 14.
+  Experience: Ada 28.
   The party finds 50 gold.  [2d6: 4+1 = 5]
   The party receives 1 × Dagger.
   guards_defeated is now true.
   In the quiet guardroom you bind your wounds and pray.
+  Ada is no longer Winded.
+  Ada loses classic:winded (expired).
+  Brom is no longer Winded.
+  Brom loses classic:winded (expired).
   Rest period 1/1 (days); campaign time: 1.01 days.
   Ada recovers 1 hit points.
-  Brom recovers 0 hit points.
+  Brom recovers 1 hit points.
   The rattling stops. A draught rises from somewhere to the west.
 > status
-  Ada (hit points 2/7, 14 xp) | Brom (hit points 5/5, 1st level spells 1/1, 14 xp) | gold 280 (185 + 95) | carrying Dagger
+  Ada (hit points 7/7, 28 xp) | Brom (hit points 0/5, 1st level spells 1/1, 0 xp) | gold 280 (185 + 95) | carrying Dagger
 > around
   The party faces north.
 > forward

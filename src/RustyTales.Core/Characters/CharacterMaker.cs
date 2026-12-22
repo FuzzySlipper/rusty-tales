@@ -10,11 +10,21 @@ namespace RustyTales.Core.Characters;
 internal static class CharacterMaker
 {
     /// <summary>
-    /// A new character made from <paramref name="definition"/>, with what that leaves to dice rolled. It has no ID
-    /// until it joins a campaign.
+    /// A new character made from <paramref name="definition"/>, for a fight outside any campaign: what the definition
+    /// leaves to dice is rolled with <paramref name="evaluator"/>'s. In a campaign, <see cref="Start"/> it, give it its
+    /// ID, then <see cref="Finish(RuleSet, Character, ulong)"/> it.
     /// </summary>
     /// <param name="level">The level it acts at, instead of the definition's.</param>
     public static Character Make(RuleSet rules, Definition definition, string name, Evaluator evaluator, int? level = null)
+    {
+        Character character = Start(rules, definition, name, level);
+        Finish(rules, character, evaluator);
+        return character;
+    }
+
+    /// <summary>A new character made from <paramref name="definition"/>, before anything is rolled for it.</summary>
+    /// <param name="level">The level it acts at, instead of the definition's.</param>
+    public static Character Start(RuleSet rules, Definition definition, string name, int? level = null)
     {
         Character character = rules.Prototypes[definition].Copy();
         character.Name = name;
@@ -23,7 +33,6 @@ internal static class CharacterMaker
             character.ActsAs = new ActingLevel(character.ActsAs?.Class, level);
         }
 
-        Finish(rules, character, evaluator);
         return character;
     }
 

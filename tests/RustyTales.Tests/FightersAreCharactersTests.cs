@@ -259,6 +259,23 @@ public sealed class FightersAreCharactersTests
     }
 
     [Fact]
+    public void WhatAnEnemyRollsAtTheStartFollowsFromItsId()
+    {
+        // The two fights have dice of their own, and the same numbers are given out in each.
+        decimal?[][] rolled = [.. new[] { "imps", "same_imps" }.Select(id =>
+        {
+            using TempModules scratch = new();
+            (_, CampaignRunner runner) = Start(scratch);
+            runner.DefaultCombatControl = CombatControlMode.Manual;
+            runner.RunEvent(runner.Rules.Find(DefinitionTypes.Event, $"fc-camp:{id}", out _)!, DeterministicRandom.Shared);
+            return runner.State.Characters.AllCharacters.All.Where(character => character.Name.StartsWith("Imp", StringComparison.Ordinal))
+                .Select(imp => imp.Tracks["hp"].Current).ToArray();
+        })];
+        Assert.Equal(2, rolled[0].Distinct().Count());
+        Assert.Equal(rolled[0], rolled[1]);
+    }
+
+    [Fact]
     public void ASummonsWhoseActionFailsWasNeverThere()
     {
         using TempModules scratch = new();
@@ -307,7 +324,7 @@ public sealed class FightersAreCharactersTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void AMonstersDrainInAnotherShapeCountsOnce(bool save)
+    public void AnEnemysDrainInAnotherShapeCountsOnce(bool save)
     {
         using TempModules scratch = new();
         (ModuleSet set, CampaignRunner runner) = Start(scratch);
@@ -509,6 +526,10 @@ public sealed class FightersAreCharactersTests
               { "type": "variable", "id": "divisor", "value_type": "number", "initial": "0" },
               { "type": "variable", "id": "seen", "value_type": "number", "initial": "0" },
               { "type": "encounter", "id": "rats", "name": "Rats", "members": [{ "character": "fc-rules:rat", "count": 2 }] },
+              { "type": "character", "id": "imp", "name": "Imp", "vitals": { "tracks": { "hp": "20d100" } }, "stats": { "wit": 1 } },
+              { "type": "encounter", "id": "imps", "name": "Imps", "members": [{ "character": "imp", "count": 2 }] },
+              { "type": "event", "id": "imps", "kind": "combat", "encounter": "imps", "combat": "fc-rules:fight" },
+              { "type": "event", "id": "same_imps", "kind": "combat", "encounter": "imps", "combat": "fc-rules:fight" },
               { "type": "encounter", "id": "thief", "name": "Thief", "members": [{ "character": "fc-rules:magpie", "count": 1 }] },
               { "type": "encounter", "id": "stranger", "name": "Stranger", "members": [{ "character": "fc-rules:rat", "count": 1, "identified": false }] },
               { "type": "event", "id": "stranger", "kind": "combat", "encounter": "stranger", "combat": "fc-rules:fight" },

@@ -7,6 +7,7 @@ using RustyTales.Core.Authoring;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
 using RustyTales.Game;
 using RustyTales.Game.Presentation;
 
@@ -174,7 +175,10 @@ public sealed class AudioSoundscapesTests
             Assert.True(afterStepAndUi.EmittedSignals >= 3ul, $"Expected footsteps + menu_open + click signals, got {afterStepAndUi.EmittedSignals}.");
 
             // Stepping onto bridge ambush [8,5] enters combat and triggers combat SFX cues without perturbing Core RNG.
+            // She is alone against three, so give her the health to last until her turn whatever they roll.
             session.SetOverlayOpen(false);
+            TrackValue health = session.Runner!.State.Party[0].Tracks.Values.First();
+            (health.Max, health.Current) = (500, 500);
             session.Execute(engine, "east");
             session.Execute(engine, "east");
             session.Execute(engine, "east");

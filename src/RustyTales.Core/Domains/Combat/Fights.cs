@@ -284,10 +284,19 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
     bool IFightWorld.InParty(Character fighter) => State.Party.Contains(fighter);
 
-    void IFightWorld.Admit(Character arrival)
+    Character IFightWorld.Make(Definition definition, string name, Evaluator fight) => Make(definition, name, null, State.PendingCombat!.Created);
+
+    /// <summary>
+    /// Makes a character of the campaign from <paramref name="definition"/> for a fight, adding its ID to
+    /// <paramref name="created"/>. Its dice follow from that ID, not from the fight's.
+    /// </summary>
+    private Character Make(Definition definition, string name, int? level, List<string> created)
     {
-        State.Characters.AllCharacters.AddNumbered(arrival);
-        State.PendingCombat!.Created.Add(arrival.Id);
+        Character made = CharacterMaker.Start(Rules, definition, name, level);
+        State.Characters.AllCharacters.AddNumbered(made);
+        created.Add(made.Id);
+        CharacterMaker.Finish(Rules, made, State.Seed);
+        return made;
     }
 
     /// <summary>After an accepted command: saves the fight's continuation and, once it has ended, completes it and runs its outcome chain.</summary>
@@ -544,14 +553,10 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             }
         }
 
-        List<CombatSide> sides = Encounters.Distinct(
-        [
-            new CombatSide("Party", party),
-            new CombatSide(encounter.Name, Encounters.Spawn(Rules, encounter, combatDice)),
-        ]);
         CharacterCollection characters = State.Characters.AllCharacters;
         long nextNumber = characters.Ids.NextNumber;
-        List<string> created = sides[1].Members.Select(enemy => Admit(enemy)).ToList();
+        List<string> created = [];
+        List<CombatSide> sides;
         CombatSetup? setup = Setup(evt);
         CombatAreaOrigin? areaOrigin = AreaCombatProjector.UsesAreaLayout(State.Campaign, combat, encounter)
             ? new CombatAreaOrigin(State.Area.QualifiedId, State.X, State.Y, State.Facing)
@@ -571,6 +576,16 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         _combatDice = combatDice;
         try
         {
+            sides = Encounters.Distinct(
+            [
+                new CombatSide("Party", party),
+                new CombatSide(encounter.Name, Encounters.Spawn(Rules, encounter, combatDice, (definition, name, level) => Make(definition, name, level, created))),
+            ]);
+            foreach (Combatant enemy in sides[1].Members)
+            {
+                enemy.Character.Name = enemy.Name;
+            }
+
             _combat = CombatRunner.Create(Rules, combat, sides, combatDice, encounter, setup, projected);
         }
         catch
@@ -636,15 +651,6 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             _combat.RefreshSheets();
             SyncPendingCombat(pending);
         }
-    }
-
-    /// <summary>Makes <paramref name="enemy"/>, spawned for a fight that is about to start, one of the campaign's characters.</summary>
-    private string Admit(Combatant enemy)
-    {
-        enemy.Character.Name = enemy.Name;
-        State.Characters.AllCharacters.AddNumbered(enemy.Character);
-        enemy.TakeId();
-        return enemy.Id;
     }
 
     private void SyncPendingCombat(PendingCombatState pending)

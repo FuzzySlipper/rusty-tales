@@ -116,7 +116,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
 
     private DiceRoller? Dice => dice;
 
-    private RuleSet Rules => rules;
+    internal RuleSet Rules => rules;
 
     /// <summary>The fight this evaluator is resolving, read as combat.&lt;field&gt;; null outside one.</summary>
     public CombatMoment? Combat { get; set; }

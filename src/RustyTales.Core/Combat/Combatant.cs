@@ -257,13 +257,6 @@ public sealed class Combatant
         }
     }
 
-    /// <summary>Goes by its character's ID, after a campaign has given it one.</summary>
-    internal void TakeId()
-    {
-        Id = Character.Id;
-        Creature.CharacterId = Id;
-    }
-
     /// <summary>Gives it another name for this fight, where two fighters share one.</summary>
     internal void Rename(string name)
     {

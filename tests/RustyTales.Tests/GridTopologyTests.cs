@@ -344,7 +344,7 @@ public sealed class GridTopologyTests
         Assert.DoesNotContain(moveAction.FreeMoves!, mv => mv.Destination is { X: 0, Y: 0 or 5 });
 
         // 2. Now start a fresh run, descend into the 3D Barrow, and step south through the doorway into [1, 1] -> barrow_ambush!
-        CampaignState state2 = CampaignRunner.NewState(rules, campaign, [MakeHero("Aldric"), MakeHero("Bram"), MakeHero("Cora"), MakeHero("Dain")], seed: 1);
+        CampaignState state2 = CampaignRunner.NewState(rules, campaign, [MakeHero("Aldric"), MakeHero("Bram"), MakeHero("Cora"), MakeHero("Dain")], seed: 2);
         CampaignRunner barrowRunner = new(rules, state2) { DefaultCombatControl = CombatControlMode.Manual };
 
         Definition enterBarrow = rules.Find(DefinitionTypes.Event, "ultima-vale:enter_barrow", out _)!;
