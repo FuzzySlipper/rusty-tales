@@ -68,6 +68,16 @@ public sealed class SpellsDomain : ITalesDomain
         ],
         """{ "op": "memorise_spells", "member": "aria", "spells": ["rules:heal", "rules:light"] }""");
 
+    /// <summary><c>inscribe_spell</c> as a script gives it: it names the member, where a list in data acts on its target.</summary>
+    public static DefinitionType InscribeSpellOp { get; } = OperationTypes.InscribeSpell with
+    {
+        Fields =
+        [
+            .. OperationTypes.InscribeSpell.Fields.Where(field => field.Name != "to"),
+            new("member", new TextKind(), false, "Whose spellbook: a party member's stable ID, name, or 1-based index (default: the first member)."),
+        ],
+    };
+
     public static DefinitionType LearnSpellOp { get; } = new(
         "learn_spell",
         "Teaches a spell to a party member (adds it to their known spells list, persisting across saves).",
@@ -127,7 +137,7 @@ public sealed class SpellsDomain : ITalesDomain
         domain.ReadCheck("spell", null, "spell.min-level", CheckSpellMinLevel);
         domain.ReadCheck("item", null, "item.spellbook", CheckItemSpellbook);
         domain.SetCheck("event.spell-reward", Check);
-        domain.ScriptOperation(new ScriptOperation(OperationTypes.InscribeSpell, ApplyInscribeSpellScript));
+        domain.ScriptOperation(new ScriptOperation(InscribeSpellOp, ApplyInscribeSpellScript));
         domain.ScriptOperation(new ScriptOperation(CastSpellOp, ApplyCastSpellScript));
         domain.ScriptOperation(new ScriptOperation(MemoriseSpellsOp, ApplyMemoriseSpellsScript));
         domain.ScriptOperation(new ScriptOperation(LearnSpellOp, ApplyLearnSpellScript));
@@ -516,24 +526,10 @@ public sealed class SpellsDomain : ITalesDomain
                 ?? throw new ScriptValueException(itemProblem ?? $"inscribe_spell names unknown item '{itemId}'.");
         }
 
-        Character? recipient = campaign.Campaign.Party.FirstOrDefault();
-        if (json.TryGetProperty("member", out JsonElement memberEl) && memberEl.ValueKind == JsonValueKind.Number)
-        {
-            int idx = memberEl.GetInt32() - 1;
-            if (idx >= 0 && idx < campaign.Campaign.Party.Count)
-            {
-                recipient = campaign.Campaign.Party[idx];
-            }
-        }
-
-        if (!SpellAccess.TryInscribe(campaign.Rules, campaign.Campaign, recipient, bookItem, spell, out ItemCopy? updatedBook, out bool alreadyPresent, out string? error))
-        {
-            throw new ScriptRefusedException(error ?? $"Could not inscribe {spell.Name}.");
-        }
-
-        campaign.FactSink.Add(new TextFact(alreadyPresent
-            ? $"{spell.Name} is already inscribed in {updatedBook!.DisplayName}."
-            : $"Inscribed {spell.Name} into {updatedBook!.DisplayName}."));
+        Character? recipient = json.TryGetProperty("member", out _)
+            ? campaign.Campaign.Party[ResolveMemberOrThrow(campaign, json, "inscribe_spell") - 1]
+            : campaign.Campaign.Party.FirstOrDefault();
+        SharedOperation.Refused(SpellAccess.Inscribe(campaign.Rules, campaign.Campaign, recipient, bookItem, spell, campaign.FactSink));
     }
 
     private static IDefinition? RunReward(DomainContext context, IDefinition evt)

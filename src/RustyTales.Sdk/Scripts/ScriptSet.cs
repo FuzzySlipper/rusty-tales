@@ -1759,6 +1759,11 @@ public sealed class ScriptSet
         {
             string tag = Text(args, 0, "cancel_timer's tag");
             if (string.IsNullOrWhiteSpace(tag))
+            if (Kernel.Definitions.Field.ShapeError(registered.Shape.Fields, document.RootElement, tag: "op") is string wrong)
+            {
+                throw new ScriptValueException($"op {name}: {wrong}.");
+            }
+
             {
                 throw new ScriptValueException("cancel_timer(tag) requires a non-empty string tag");
             }

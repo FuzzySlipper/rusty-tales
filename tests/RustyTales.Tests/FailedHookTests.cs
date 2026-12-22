@@ -91,9 +91,13 @@ public sealed class FailedHookTests
     private static void AssertFailed(IEnumerable<PlayFact> facts, string hook) =>
         Assert.Contains(hook, Assert.Single(facts.OfType<ScriptFailedFact>()).Describe(), StringComparison.Ordinal);
 
-    internal static CampaignRunner Start(TempModules scratch, string script)
+    private const string EmptyArena = """{ "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } }""";
+
+    internal static CampaignRunner Start(TempModules scratch, string script, string arena = EmptyArena)
     {
-        scratch.Module("art", "assets");
+        string art = scratch.Module("art", "assets");
+        File.WriteAllBytes(Path.Combine(art, "figure.png"), Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="));
+        scratch.Write("art/assets.json", """[{ "type": "asset", "id": "figure", "media": "sheet", "file": "figure.png", "frame_size": [1, 1], "faces": "right", "height": 1 }]""");
         scratch.Module("rules", "ruleset");
         scratch.Write("rules/rules.json", """
             [
@@ -120,9 +124,9 @@ public sealed class FailedHookTests
         File.WriteAllText(Path.Combine(directory, "module.json"), """
             { "format": 1, "id": "camp", "kind": "campaign", "version": "0.1.0", "title": "Camp", "provenance": "Test fixture", "requires": [ { "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" } ], "scripts": { "files": ["scripts/camp.ts"], "state": {} } }
             """);
-        File.WriteAllText(Path.Combine(directory, "campaign.json"), """
+        File.WriteAllText(Path.Combine(directory, "campaign.json"), $$"""
             [
-              { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
+              {{arena}},
               { "type": "encounter", "id": "one_imp", "name": "One Imp", "monsters": [ { "monster": "rules:imp", "count": 1 } ] },
               { "type": "event", "id": "start_fight", "kind": "combat", "encounter": "one_imp", "combat": "rules:standard_fight" },
               {

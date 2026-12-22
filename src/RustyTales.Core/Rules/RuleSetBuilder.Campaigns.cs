@@ -3085,13 +3085,6 @@ public sealed partial class RuleSetBuilder
         return hasCondition;
     }
 
-    /// <summary>What only a turn-based fight runs, of the operations a combat action may list.</summary>
-    private static readonly HashSet<string> TurnFightOperations = new(StringComparer.Ordinal)
-    {
-        "move", "flee", "grant_budget", "reduce_damage", "summon", "identify_enemies", "place_field", "dispel_field",
-        "resist_save", "apply_combat_effect", "remove_combat_effect", "switch_side", "transform", "time_stop", "tween_object",
-    };
-
     /// <summary>A timed action's <c>combat_action</c> runs on the map, with no turns: refuses an action that needs what only a turn-based fight has.</summary>
     private void CheckOnMapCombatAction(Definition timedAction)
     {
@@ -3118,7 +3111,7 @@ public sealed partial class RuleSetBuilder
                 JsonElement operation = operations[index];
                 string path = $"{operationsPath}[{index}]";
                 string op = operation.GetProperty("op").GetString()!;
-                if (TurnFightOperations.Contains(op))
+                if (OperationTypes.TurnFightNames.Contains(op))
                 {
                     Refuse(path, $"is a {op} operation, which only runs in a turn-based fight.");
                 }
@@ -3233,11 +3226,7 @@ public sealed partial class RuleSetBuilder
         foreach (JsonElement operation in operations.EnumerateArray())
         {
             string? op = operation.TryGetProperty("op", out JsonElement opEl) ? opEl.GetString() : null;
-            if (op is "advance_time" or "journal_entry" or "set_lighting"
-                or "set_lock" or "detect_trap" or "set_trap" or "disarm_trap"
-                or "set_object_state" or "move_object" or "set_object_visibility" or "set_tile" or "move_party" or "teleport_party"
-                or "transfer_item" or "copy_item" or "enchant_item"
-                or "grant_vision" or "reveal_area")
+            if (OperationTypes.WorldScoped.Any(world => world.Name == op))
             {
                 continue;
             }

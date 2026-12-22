@@ -218,11 +218,10 @@ public static class PresentationCues
 
     private static void ApplySetAtmosphere(DomainContext context, JsonElement json)
     {
-        Check(json, SetAtmosphereOp, "set_atmosphere");
         CampaignContext campaign = CampaignContext.Of(context);
         Definition area = Area(campaign, json);
         FeatureState features = campaign.Campaign.Features;
-        if (json.TryGetProperty("reset", out JsonElement reset) && reset.ValueKind == JsonValueKind.True)
+        if (json.OptionalBoolean("reset") == true)
         {
             features.PresentationRevision++;
             features.AtmosphereOverrides.Remove(area.QualifiedId);
@@ -295,7 +294,6 @@ public static class PresentationCues
 
     private static void ApplySetDecal(DomainContext context, JsonElement json)
     {
-        Check(json, SetDecalOp, "set_decal");
         CampaignContext campaign = CampaignContext.Of(context);
         Definition area = Area(campaign, json);
         string id = json.GetProperty("id").GetString()!.Trim();
@@ -306,7 +304,7 @@ public static class PresentationCues
 
         FeatureState features = campaign.Campaign.Features;
         string key = BoardObjects.KeyOf(area.QualifiedId, id);
-        if (json.TryGetProperty("remove", out JsonElement remove) && remove.ValueKind == JsonValueKind.True)
+        if (json.OptionalBoolean("remove") == true)
         {
             features.PresentationRevision++;
             features.ScriptDecals.Remove(key);
@@ -333,7 +331,6 @@ public static class PresentationCues
 
     private static void ApplyCameraCue(DomainContext context, JsonElement json)
     {
-        Check(json, CameraCueOp, "camera_cue");
         double strength = json.TryGetProperty("strength", out JsonElement s) ? s.GetDouble() : 0.15;
         double duration = json.TryGetProperty("duration", out JsonElement d) ? d.GetDouble() : 0.4;
         if (strength is <= 0 or > 1)
@@ -351,7 +348,6 @@ public static class PresentationCues
 
     private static void ApplyChangeCells(DomainContext context, JsonElement json)
     {
-        Check(json, ChangeCellsOp, "change_cells");
         if (json.TryGetProperty("set_tiles", out JsonElement tiles))
         {
             foreach (JsonElement tile in tiles.EnumerateArray())
@@ -406,7 +402,7 @@ public static class PresentationCues
                     throw new ScriptValueException($"change_cells {path} needs an \"id\", or \"at\" with \"facing\".");
                 }
 
-                bool toggles = wall.TryGetProperty("toggle", out JsonElement toggle) && toggle.ValueKind == JsonValueKind.True;
+                bool toggles = wall.OptionalBoolean("toggle") == true;
                 if (!toggles && !wall.TryGetProperty("edge", out _))
                 {
                     throw new ScriptValueException($"change_cells {path} needs \"edge\" (the edge to set), or \"toggle\": true.");
@@ -440,12 +436,12 @@ public static class PresentationCues
             throw new ScriptValueException($"change_cells $.set_tiles: {area.QualifiedId} has no tilemap; set_tiles changes tilemap cells (use set_walls or open_cells on other maps).");
         }
 
-        bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
+        bool wrap = area.Json.OptionalBoolean("wrap") == true;
         int index = 0;
         foreach (JsonElement tile in tiles.EnumerateArray())
         {
             string path = $"$.set_tiles[{index++}]";
-            bool clears = tile.TryGetProperty("clear", out JsonElement clear) && clear.ValueKind == JsonValueKind.True;
+            bool clears = tile.OptionalBoolean("clear") == true;
             if (tile.TryGetProperty("tile", out JsonElement name))
             {
                 if (!tilemap.TryFindGlyph(name.GetString()!, out _))
@@ -501,80 +497,6 @@ public static class PresentationCues
         return hex ? text : throw new ScriptValueException($"{what} must be a hex colour (#rgb or #rrggbb), not \"{raw}\".");
     }
 
-    /// <summary>
-    /// Checks <paramref name="json"/> against the op's declared fields, as module loading checks a
-    /// definition: no unknown fields, required ones present, each value of its kind. The message names
-    /// the field's path and what it takes.
-    /// </summary>
-    internal static void Check(JsonElement json, DefinitionType shape, string op)
-    {
-        CheckObject(json, shape.Fields, op, "$");
-    }
-
-    private static void CheckObject(JsonElement json, IReadOnlyList<Field> fields, string op, string path)
-    {
-        if (json.ValueKind != JsonValueKind.Object)
-        {
-            throw new ScriptValueException($"{op} {path} must be an object.");
-        }
-
-        foreach (JsonProperty property in json.EnumerateObject())
-        {
-            if (property.Name == "op" && path == "$")
-            {
-                continue;
-            }
-
-            Field field = fields.FirstOrDefault(candidate => candidate.Name == property.Name)
-                ?? throw new ScriptValueException($"{op} {path}.{property.Name}: '{property.Name}' isn't a field here. Fields: {string.Join(", ", fields.Select(candidate => candidate.Name))}.");
-            CheckValue(property.Value, field.Kind, op, $"{path}.{property.Name}");
-        }
-
-        foreach (Field field in fields.Where(field => field.Required && !json.TryGetProperty(field.Name, out _)))
-        {
-            throw new ScriptValueException($"{op} {path}: missing required field \"{field.Name}\": {field.Kind.Describe()}.");
-        }
-    }
-
-    private static void CheckValue(JsonElement value, FieldKind kind, string op, string path)
-    {
-        bool ok = kind switch
-        {
-            TextKind or ReferenceKind => value.ValueKind == JsonValueKind.String,
-            IntegerKind => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _),
-            NumberKind => value.ValueKind == JsonValueKind.Number,
-            BooleanKind => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
-            EnumKind choice => value.ValueKind == JsonValueKind.String && choice.Values.Contains(value.GetString()!),
-            ListKind list => value.ValueKind == JsonValueKind.Array && (list.Count is not int length || value.GetArrayLength() == length),
-            ObjectKind or MapKind => value.ValueKind == JsonValueKind.Object,
-            _ => true,
-        };
-        if (!ok)
-        {
-            throw new ScriptValueException($"{op} {path} must be {kind.Describe()}, not {value.GetRawText()}.");
-        }
-
-        if (kind is ListKind items)
-        {
-            int index = 0;
-            foreach (JsonElement item in value.EnumerateArray())
-            {
-                CheckValue(item, items.Item, op, $"{path}[{index++}]");
-            }
-        }
-        else if (kind is ObjectKind shape)
-        {
-            CheckObject(value, shape.Fields, op, path);
-        }
-        else if (kind is MapKind map)
-        {
-            foreach (JsonProperty entry in value.EnumerateObject())
-            {
-                CheckValue(entry.Value, map.Value, op, $"{path}.{entry.Name}");
-            }
-        }
-    }
-
     /// <summary>Canonical saved key for a 1-based party member's runtime figure overrides.</summary>
     public static string MemberFigureKey(int oneBasedMember) => $"member:{oneBasedMember}";
 
@@ -583,7 +505,7 @@ public static class PresentationCues
 
     private static string ResolveFigureTargetKey(CampaignContext campaign, JsonElement json, string opName)
     {
-        string raw = json.TryGetProperty("target", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.String
+        string raw = json.TryGetProperty("target", out JsonElement tEl)
             ? tEl.GetString()!.Trim()
             : "leader";
         if (raw.Length == 0 || raw.Equals("leader", StringComparison.OrdinalIgnoreCase) || raw.Equals("party", StringComparison.OrdinalIgnoreCase))
@@ -628,12 +550,11 @@ public static class PresentationCues
 
     private static void ApplySetFigureParts(DomainContext context, JsonElement json)
     {
-        Check(json, SetFigurePartsOp, "set_figure_parts");
         CampaignContext campaign = CampaignContext.Of(context);
         string key = ResolveFigureTargetKey(campaign, json, "set_figure_parts");
         FeatureState features = campaign.Campaign.Features;
 
-        bool reset = json.TryGetProperty("reset", out JsonElement resetEl) && resetEl.ValueKind == JsonValueKind.True;
+        bool reset = json.OptionalBoolean("reset") == true;
         SortedSet<string> parts = !reset && features.FigureHiddenParts.TryGetValue(key, out SortedSet<string>? existing)
             ? new SortedSet<string>(existing, StringComparer.OrdinalIgnoreCase)
             : new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -676,12 +597,11 @@ public static class PresentationCues
 
     private static void ApplySetFigureClips(DomainContext context, JsonElement json)
     {
-        Check(json, SetFigureClipsOp, "set_figure_clips");
         CampaignContext campaign = CampaignContext.Of(context);
         string key = ResolveFigureTargetKey(campaign, json, "set_figure_clips");
         FeatureState features = campaign.Campaign.Features;
 
-        bool reset = json.TryGetProperty("reset", out JsonElement resetEl) && resetEl.ValueKind == JsonValueKind.True;
+        bool reset = json.OptionalBoolean("reset") == true;
         Dictionary<string, string> clips = !reset && features.FigureClipOverrides.TryGetValue(key, out Dictionary<string, string>? existing)
             ? new Dictionary<string, string>(existing, StringComparer.Ordinal)
             : new Dictionary<string, string>(StringComparer.Ordinal);
@@ -724,7 +644,6 @@ public static class PresentationCues
 
     private static void ApplyRagdollFigure(DomainContext context, JsonElement json)
     {
-        Check(json, RagdollFigureOp, "ragdoll_figure");
         CampaignContext campaign = CampaignContext.Of(context);
         string key = ResolveFigureTargetKey(campaign, json, "ragdoll_figure");
         FeatureState features = campaign.Campaign.Features;
@@ -807,7 +726,6 @@ public static class PresentationCues
 
     private static void ApplySeverFigurePart(DomainContext context, JsonElement json)
     {
-        Check(json, SeverFigurePartOp, "sever_figure_part");
         CampaignContext campaign = CampaignContext.Of(context);
         string key = ResolveFigureTargetKey(campaign, json, "sever_figure_part");
         FeatureState features = campaign.Campaign.Features;
@@ -855,7 +773,6 @@ public static class PresentationCues
 
     private static void ApplyCarveVoxels(DomainContext context, JsonElement json)
     {
-        Check(json, CarveVoxelsOp, "carve_voxels");
         CampaignContext campaign = CampaignContext.Of(context);
         Definition area = Area(campaign, json);
         if (!area.Json.TryGetProperty("voxels", out _))
@@ -873,8 +790,8 @@ public static class PresentationCues
         double wx = posEl.GetProperty("x").GetDouble();
         double wy = posEl.GetProperty("y").GetDouble();
         double wz = posEl.TryGetProperty("z", out JsonElement zEl) ? zEl.GetDouble() : 0.6;
-        bool preserveFloor = !json.TryGetProperty("preserve_floor", out JsonElement pfEl) || pfEl.ValueKind != JsonValueKind.False;
-        bool preservePerimeter = !json.TryGetProperty("preserve_perimeter", out JsonElement ppEl) || ppEl.ValueKind != JsonValueKind.False;
+        bool preserveFloor = json.OptionalBoolean("preserve_floor") != false;
+        bool preservePerimeter = json.OptionalBoolean("preserve_perimeter") != false;
         int? minZVoxel = json.TryGetProperty("min_z_voxel", out JsonElement mzEl) ? mzEl.GetInt32() : null;
 
         Definition surfaceSet = campaign.Rules.Reference(area, "$.voxels.surfaces");
@@ -894,7 +811,7 @@ public static class PresentationCues
         int r = voxels.Resolution;
         FeatureState features = campaign.Campaign.Features;
 
-        bool smooth = json.TryGetProperty("smooth", out JsonElement smEl) && smEl.ValueKind == JsonValueKind.True;
+        bool smooth = json.OptionalBoolean("smooth") == true;
         if (smooth)
         {
             double radiusCells = radius / r;
@@ -1022,7 +939,6 @@ public static class PresentationCues
 
     private static void ApplySculptVoxels(DomainContext context, JsonElement json)
     {
-        Check(json, SculptVoxelsOp, "sculpt_voxels");
         CampaignContext campaign = CampaignContext.Of(context);
         Definition area = Area(campaign, json);
         if (!area.Json.TryGetProperty("voxels", out _))
@@ -1031,7 +947,7 @@ public static class PresentationCues
         }
 
         FeatureState features = campaign.Campaign.Features;
-        bool reset = json.TryGetProperty("reset", out JsonElement resetEl) && resetEl.ValueKind == JsonValueKind.True;
+        bool reset = json.OptionalBoolean("reset") == true;
         bool hasOp = json.TryGetProperty("operation", out JsonElement opEl);
         bool hasPos = json.TryGetProperty("pos", out JsonElement posEl);
         bool hasRadius = json.TryGetProperty("radius", out JsonElement radiusEl);
@@ -1087,7 +1003,7 @@ public static class PresentationCues
             ? shapeEl.GetString()!
             : (hasMin || hasMax) && !hasPos ? "box" : "sphere";
 
-        bool preserveFloor = json.TryGetProperty("preserve_floor", out JsonElement pfEl) && pfEl.ValueKind == JsonValueKind.True;
+        bool preserveFloor = json.OptionalBoolean("preserve_floor") == true;
         AreaMap map = campaign.Runner.Grid.Map(area);
         AreaVoxels voxels = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
 
@@ -1172,7 +1088,6 @@ public static class PresentationCues
 
     private static void ApplySetVoxels(DomainContext context, JsonElement json)
     {
-        Check(json, SetVoxelsOp, "set_voxels");
         CampaignContext campaign = CampaignContext.Of(context);
         Definition area = Area(campaign, json);
         if (!area.Json.TryGetProperty("voxels", out _))
@@ -1182,7 +1097,7 @@ public static class PresentationCues
 
         Definition surfaceSet = campaign.Rules.Reference(area, "$.voxels.surfaces");
         FeatureState features = campaign.Campaign.Features;
-        bool reset = json.TryGetProperty("reset", out JsonElement resetEl) && resetEl.ValueKind == JsonValueKind.True;
+        bool reset = json.OptionalBoolean("reset") == true;
         bool changed = false;
         if (reset && features.VoxelEdits.Remove(area.QualifiedId))
         {
@@ -1197,7 +1112,7 @@ public static class PresentationCues
             {
                 JsonElement atEl = entry.GetProperty("at");
                 (int vx, int vy, int vz) coord = (atEl[0].GetInt32(), atEl[1].GetInt32(), atEl[2].GetInt32());
-                bool clear = entry.TryGetProperty("clear", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.True;
+                bool clear = entry.OptionalBoolean("clear") == true;
                 string? surface = null;
                 if (!clear)
                 {

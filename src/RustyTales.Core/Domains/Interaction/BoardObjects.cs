@@ -1368,13 +1368,25 @@ public sealed class BoardObjects(CampaignRunner runner)
             {
                 if (checkCollision && !CanStepFootprintEdge(area, map, destX, destY, obj.Width, obj.Height, dir, out string edgeStop))
                 {
-                    return step == 0 ? $"cannot move '{id}' {Facings.Name(dir)}: blocked by {edgeStop}." : null;
+                    // An object stopped partway stays where it got to.
+                    if (step > 0)
+                    {
+                        break;
+                    }
+
+                    return $"cannot move '{id}' {Facings.Name(dir)}: blocked by {edgeStop}.";
                 }
 
                 (int nx, int ny) = map.StepFrom(destX, destY, dir);
                 if (!map.Contains(nx, ny) || !map.Contains(nx + obj.Width - 1, ny + obj.Height - 1))
                 {
-                    return step == 0 ? $"cannot move '{id}' {Facings.Name(dir)}: edge of {area.Name}." : null;
+                    // An object stopped partway stays where it got to.
+                    if (step > 0)
+                    {
+                        break;
+                    }
+
+                    return $"cannot move '{id}' {Facings.Name(dir)}: edge of {area.Name}.";
                 }
 
                 if (checkCollision && !IsFootprintClear(area, nx, ny, obj.Width, obj.Height, selfIgnore, checkParty: true, out string stop, out string? blocker))
@@ -1615,14 +1627,7 @@ public sealed class BoardObjects(CampaignRunner runner)
         WorldObjectState st = GetOrCreateStaticState(area, id);
         if (!string.IsNullOrWhiteSpace(key))
         {
-            if (value is null)
-            {
-                st.Values.Remove(key);
-            }
-            else
-            {
-                st.Values[key] = value;
-            }
+            st.SetValue(key, value);
         }
 
         if (sprite is not null)

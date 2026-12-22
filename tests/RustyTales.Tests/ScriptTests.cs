@@ -800,8 +800,8 @@ public sealed class ScriptTests
         Assert.Equal(0, code);
         Assert.Contains("contains a circular reference", output, StringComparison.Ordinal);
         Assert.Contains("exceeds the operation payload limit", output, StringComparison.Ordinal);
-        Assert.Contains("the operation needs variable, as text", output, StringComparison.Ordinal);
-        Assert.Contains("set_variable needs value", output, StringComparison.Ordinal);
+        Assert.Contains("set_variable: $: missing required field \"variable\"", output, StringComparison.Ordinal);
+        Assert.Contains("set_variable: $: missing required field \"value\"", output, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -797,30 +797,14 @@ internal static class WorldSpellOperations
             ExprType.Number => value.Number.ToString(CultureInfo.InvariantCulture),
             _ => value.Text,
         };
-        objState.Values[key] = strVal;
-
-        if (key.Equals("owner", StringComparison.OrdinalIgnoreCase))
+        objState.SetValue(key, strVal);
+        facts.Add(new TextFact(key.ToLowerInvariant() switch
         {
-            objState.Owner = strVal;
-            facts.Add(new TextFact($"{targetLabel} now belongs to {strVal}."));
-        }
-        else if (key.Equals("lit", StringComparison.OrdinalIgnoreCase) || key.Equals("burning", StringComparison.OrdinalIgnoreCase))
-        {
-            bool lit = value.Type == ExprType.Boolean
-                ? value.Boolean
-                : value.Type == ExprType.Number ? value.Number != 0 : string.Equals(value.Text, "true", StringComparison.OrdinalIgnoreCase);
-            objState.Lit = lit;
-            facts.Add(new TextFact(lit ? $"{targetLabel} bursts into flame." : $"{targetLabel} is extinguished."));
-        }
-        else if (key.Equals("locked", StringComparison.OrdinalIgnoreCase) && value.Type == ExprType.Boolean)
-        {
-            objState.Locked = value.Boolean;
-            facts.Add(new TextFact(value.Boolean ? $"{targetLabel} locks tightly." : $"{targetLabel} unlocks."));
-        }
-        else
-        {
-            facts.Add(new TextFact($"{targetLabel}'s {key} becomes {strVal}."));
-        }
+            "owner" => $"{targetLabel} now belongs to {strVal}.",
+            "lit" or "burning" => objState.Lit == true ? $"{targetLabel} bursts into flame." : $"{targetLabel} is extinguished.",
+            "locked" => objState.Locked == true ? $"{targetLabel} locks tightly." : $"{targetLabel} unlocks.",
+            _ => $"{targetLabel}'s {key} becomes {strVal}.",
+        }));
     }
 
     private static void ApplyMoveObject(
@@ -896,7 +880,8 @@ internal static class WorldSpellOperations
         facts.Add(new TextFact($"{target.Label} shifts to ({cx}, {cy})."));
     }
 
-    private static Facing? ResolveMoveDirection(string dirMode, int fromX, int fromY, int partyX, int partyY)
+    /// <summary>The way <paramref name="dirMode"/> says to go: a compass direction, or "toward" or "away" from the party. Null where the party stands.</summary>
+    internal static Facing? ResolveMoveDirection(string dirMode, int fromX, int fromY, int partyX, int partyY)
     {
         if (Facings.TryParse(dirMode, out Facing explicitDir))
         {

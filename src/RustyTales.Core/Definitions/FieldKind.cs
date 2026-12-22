@@ -1,3 +1,4 @@
+using System.Text.Json;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 
@@ -64,6 +65,8 @@ public enum Roots
 /// <summary>An expression string. <see cref="Expected"/> null means any type (it is inferred).</summary>
 public sealed record ExpressionKind(ExprType? Expected, Roots Roots) : FieldKind
 {
+    public override string? ShapeError(JsonElement value, string path) => Unless(value.ValueKind == JsonValueKind.String, value, path);
+
     public override string ScriptType(Func<string, bool> hasType) => "string";
     public override string Describe()
     {
@@ -167,6 +170,8 @@ public sealed record ExpressionKind(ExprType? Expected, Roots Roots) : FieldKind
 /// <summary>The ID of a stat: an attribute or a derived value.</summary>
 public sealed record StatKind(bool AttributesOnly) : FieldKind
 {
+    public override string? ShapeError(JsonElement value, string path) => Unless(value.ValueKind == JsonValueKind.String, value, path);
+
     public override string Describe() => AttributesOnly ? "attribute ID" : "stat ID (an attribute or derived value)";
 
     public override string ScriptType(Func<string, bool> hasType) => "string";
@@ -178,6 +183,9 @@ public sealed record StatKind(bool AttributesOnly) : FieldKind
 /// </summary>
 public sealed record ItemEntryKind : FieldKind
 {
+    public override string? ShapeError(JsonElement value, string path) =>
+        Unless(value.ValueKind is JsonValueKind.String or JsonValueKind.Object, value, path);
+
     public override string Describe() => "item reference (\"id\" or \"module:id\") or object { item, level?, charges?, count?, identified?, cursed?, state? } setting per-copy state keys (the item definition must enable each state key used: `level` for level, `charges` for charges, `stackable`/`max_stack` for count, `unknown_name` for identified, `cursed` for cursed, or declared `item_state`)";
 
     public override string ScriptType(Func<string, bool> hasType) =>
@@ -206,6 +214,8 @@ public sealed record ModifierKind(Roots Roots = Roots.Self) : FieldKind
 /// </summary>
 public sealed record OperationKind(Roots Roots, IReadOnlyList<string>? Allowed = null) : FieldKind
 {
+    public override string? ShapeError(JsonElement value, string path) => Unless(value.ValueKind == JsonValueKind.Object, value, path);
+
     public override string Describe() => $"operation {{ \"op\": name, ...fields }} (see `tales schema operations`){(Allowed is null ? "" : $"; allowed: {string.Join(", ", Allowed)}; heal requires track")}";
 
     public override string ScriptType(Func<string, bool> hasType) => "InlineOp";
@@ -272,6 +282,23 @@ public sealed record PortraitFrameFieldKind(ReferenceKind PictureKind, ObjectKin
 /// </summary>
 public sealed record MemberSelectorKind(bool AllowChoose, bool AllowSelected, bool AllowParty = false) : FieldKind
 {
+    public override string? ShapeError(JsonElement value, string path)
+    {
+        bool fits = value.ValueKind switch
+        {
+            JsonValueKind.Number => value.TryGetInt32(out int member) && member > 0,
+            JsonValueKind.String => value.GetString() switch
+            {
+                "choose" => AllowChoose,
+                "selected" => AllowSelected,
+                "party" => AllowParty,
+                _ => false,
+            },
+            _ => false,
+        };
+        return Unless(fits, value, path);
+    }
+
     public override string ScriptType(Func<string, bool> hasType)
     {
         List<string> options = ["number"];

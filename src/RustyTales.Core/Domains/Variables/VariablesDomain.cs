@@ -151,34 +151,9 @@ public sealed class VariablesDomain : ITalesDomain
     {
         domain.StateSection(Section);
 
-        domain.ScriptOperation(new ScriptOperation(MapSetOp, (context, json) =>
-        {
-            CampaignContext campaign = CampaignContext.Of(context);
-            string? scope = ReadOptionalString(json, "scope");
-            string map = ReadRequiredString(json, "map", "map_set");
-            string key = ReadRequiredKey(json, "key", "map_set");
-            decimal value = ReadRequiredDecimal(json, "value", "map_set");
-            KeyedState.SetMapValue(campaign.Rules, campaign.Campaign, scope, map, key, value);
-        }));
-
-        domain.ScriptOperation(new ScriptOperation(MapAddOp, (context, json) =>
-        {
-            CampaignContext campaign = CampaignContext.Of(context);
-            string? scope = ReadOptionalString(json, "scope");
-            string map = ReadRequiredString(json, "map", "map_add");
-            string key = ReadRequiredKey(json, "key", "map_add");
-            decimal amount = ReadRequiredDecimal(json, "amount", "map_add");
-            KeyedState.AddMapValue(campaign.Rules, campaign.Campaign, scope, map, key, amount);
-        }));
-
-        domain.ScriptOperation(new ScriptOperation(MapRemoveOp, (context, json) =>
-        {
-            CampaignContext campaign = CampaignContext.Of(context);
-            string? scope = ReadOptionalString(json, "scope");
-            string map = ReadRequiredString(json, "map", "map_remove");
-            string key = ReadRequiredKey(json, "key", "map_remove");
-            KeyedState.RemoveMapKey(campaign.Rules, campaign.Campaign, scope, map, key);
-        }));
+        domain.ScriptOperation(Keyed(MapSetOp));
+        domain.ScriptOperation(Keyed(MapAddOp));
+        domain.ScriptOperation(Keyed(MapRemoveOp));
 
         domain.ScriptOperation(new ScriptOperation(MapClearOp, (context, json) =>
         {
@@ -188,15 +163,7 @@ public sealed class VariablesDomain : ITalesDomain
             KeyedState.ClearMap(campaign.Rules, campaign.Campaign, scope, map);
         }));
 
-        domain.ScriptOperation(new ScriptOperation(BitSetOp, (context, json) =>
-        {
-            CampaignContext campaign = CampaignContext.Of(context);
-            string? scope = ReadOptionalString(json, "scope");
-            string bitset = ReadRequiredString(json, "bitset", "bit_set");
-            int index = ReadRequiredBitIndex(json, "index", "bit_set");
-            bool value = !json.TryGetProperty("value", out JsonElement vEl) || vEl.ValueKind != JsonValueKind.False;
-            KeyedState.SetBit(campaign.Rules, campaign.Campaign, scope, bitset, index, value);
-        }));
+        domain.ScriptOperation(Keyed(BitSetOp));
 
         domain.ScriptOperation(new ScriptOperation(BitClearOp, (context, json) =>
         {
@@ -207,14 +174,7 @@ public sealed class VariablesDomain : ITalesDomain
             KeyedState.ClearBit(campaign.Rules, campaign.Campaign, scope, bitset, index);
         }));
 
-        domain.ScriptOperation(new ScriptOperation(BitToggleOp, (context, json) =>
-        {
-            CampaignContext campaign = CampaignContext.Of(context);
-            string? scope = ReadOptionalString(json, "scope");
-            string bitset = ReadRequiredString(json, "bitset", "bit_toggle");
-            int index = ReadRequiredBitIndex(json, "index", "bit_toggle");
-            KeyedState.ToggleBit(campaign.Rules, campaign.Campaign, scope, bitset, index);
-        }));
+        domain.ScriptOperation(Keyed(BitToggleOp));
 
         domain.ScriptOperation(new ScriptOperation(BitClearAllOp, (context, json) =>
         {
@@ -302,6 +262,56 @@ public sealed class VariablesDomain : ITalesDomain
             }));
     }
 
+    private static ScriptOperation Keyed(DefinitionType shape) =>
+        new(shape, (context, json) => SharedOperation.Refused(ApplyKeyed(shape.Name, SharedOperation.FromScript(context, json))));
+
+    /// <summary>Runs an operation on a keyed map or bitset that data and scripts share; returns why it was refused, or null.</summary>
+    internal static string? ApplyKeyed(string name, SharedOperation operation)
+    {
+        RuleSet rules = operation.Campaign.Rules;
+        CampaignState state = operation.Campaign.Campaign;
+        JsonElement fields = operation.Fields;
+        string? scope = fields.OptionalText("scope");
+        if (name is "bit_set" or "bit_toggle")
+        {
+            string bitset = fields.GetProperty("bitset").GetString()!;
+            decimal index = decimal.Truncate(operation.Number("index"));
+            if (index is < 0 or > int.MaxValue)
+            {
+                return $"{name} needs a bit index of 0 or more, not {index}.";
+            }
+
+            if (name == "bit_toggle")
+            {
+                KeyedState.ToggleBit(rules, state, scope, bitset, (int)index, operation.CharacterId);
+                return null;
+            }
+
+            bool value = !fields.TryGetProperty("value", out _) || operation.Evaluate("value").Boolean;
+            KeyedState.SetBit(rules, state, scope, bitset, (int)index, value, operation.CharacterId);
+            return null;
+        }
+
+        string map = fields.GetProperty("map").GetString()!;
+        string key = KeyedState.NormalizeKey(operation.Evaluate("key"));
+        switch (name)
+        {
+            case "map_set":
+                KeyedState.SetMapValue(rules, state, scope, map, key, operation.Number("value"), operation.CharacterId);
+                break;
+            case "map_add":
+                KeyedState.AddMapValue(rules, state, scope, map, key, operation.Number("amount"), operation.CharacterId);
+                break;
+            case "map_remove":
+                KeyedState.RemoveMapKey(rules, state, scope, map, key, operation.CharacterId);
+                break;
+            default:
+                throw new InvalidOperationException($"{name} isn't an operation on a keyed map or bitset.");
+        }
+
+        return null;
+    }
+
     private static string? ReadOptionalString(JsonElement json, string prop) =>
         json.TryGetProperty(prop, out JsonElement el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
 
@@ -309,21 +319,6 @@ public sealed class VariablesDomain : ITalesDomain
         json.TryGetProperty(prop, out JsonElement el) && el.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(el.GetString())
             ? el.GetString()!
             : throw new ScriptValueException($"{opName} requires non-empty '{prop}'.");
-
-    private static string ReadRequiredKey(JsonElement json, string prop, string opName)
-    {
-        if (!json.TryGetProperty(prop, out JsonElement el) || el.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined or JsonValueKind.Object or JsonValueKind.Array)
-        {
-            throw new ScriptValueException($"{opName} requires scalar '{prop}' (string or number).");
-        }
-
-        return KeyedState.NormalizeJsonKey(el);
-    }
-
-    private static decimal ReadRequiredDecimal(JsonElement json, string prop, string opName) =>
-        json.TryGetProperty(prop, out JsonElement el) && el.ValueKind == JsonValueKind.Number && el.TryGetDecimal(out decimal val)
-            ? val
-            : throw new ScriptValueException($"{opName} requires numeric '{prop}'.");
 
     private static int ReadRequiredBitIndex(JsonElement json, string prop, string opName)
     {

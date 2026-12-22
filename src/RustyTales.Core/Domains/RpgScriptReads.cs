@@ -446,10 +446,20 @@ internal static class RpgScriptReads
         domain.ProjectionSlice(new ProjectionSlice("balances", context => ProjectBalances(CampaignContext.Of(context)), balancesType));
     }
 
-    private static ScriptArg QueryExpr(CampaignContext campaign, IReadOnlyList<Value> args)
+    /// <summary>The number the expression <paramref name="text"/> gives, as <c>expr(text)</c> reads it.</summary>
+    internal static Value EvaluateNumber(CampaignContext campaign, string text)
     {
-        string text = args[0].Text;
-        string? memberName = args.Count > 1 && !string.IsNullOrWhiteSpace(args[1].Text) ? args[1].Text : null;
+        Value value = EvaluateText(campaign, text, null);
+        return value.Type == ExprType.Number
+            ? value
+            : throw new Kernel.Scripts.ScriptValueException($"\"{text}\" must give a number, but it is {ExprTypes.Name(value.Type)}.");
+    }
+
+    private static ScriptArg QueryExpr(CampaignContext campaign, IReadOnlyList<Value> args) =>
+        EvaluateText(campaign, args[0].Text, args.Count > 1 && !string.IsNullOrWhiteSpace(args[1].Text) ? args[1].Text : null);
+
+    private static Value EvaluateText(CampaignContext campaign, string text, string? memberName)
+    {
         Creature? self = null;
         if (memberName is not null)
         {
@@ -480,8 +490,7 @@ internal static class RpgScriptReads
         Evaluator evaluator = new(campaign.Rules, campaign.DiceOrNull);
         try
         {
-            Value value = evaluator.Evaluate(compiled, campaign.Runner.Operations.Scope(self));
-            return value;
+            return evaluator.Evaluate(compiled, campaign.Runner.Operations.Scope(self));
         }
         catch (Exception ex) when (ex is ExpressionException or KeyNotFoundException or InvalidOperationException)
         {

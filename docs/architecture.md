@@ -653,6 +653,16 @@ scope their expressions read are `SceneOperations` (`runner.Operations`) in
 `Campaigns/`, beside `HeldItem`, the item copy an item's own operations run
 for.
 
+An operation that a script's `op(...)` can run too is written once, over a
+`SharedOperation` (`Domains/SharedOperation.cs`: its fields, who asked, and how
+an expression field gets its value), and returns why it was refused or null.
+`SceneOperations` adds a refusal to the facts; the script operation stops its
+handler. `BoardOperations` holds the ones on board objects and actors,
+`VariablesDomain.ApplyKeyed` the keyed maps and bitsets, and
+`ClockDomain.AdvanceTimeBy` the clock's. A script gives the value itself where
+data writes an expression. Which operations a field may list comes from
+`OperationTypes` (`CampaignSafe`, `WorldScoped`, `TurnFightNames`).
+
 Interacting with the area is `InteractionDomain` in `Domains/Interaction/`.
 `AreaObjects` (`runner.AreaObjects`) holds an area's `objects` and their
 verbs and the verb-noun parser (`pull lever`, `use key on door`, `ask the

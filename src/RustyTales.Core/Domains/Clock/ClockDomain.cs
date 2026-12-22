@@ -253,27 +253,33 @@ public sealed class ClockDomain : ITalesDomain
 
     private static void ApplyAdvanceTime(DomainContext context, JsonElement json)
     {
-        CampaignContext campaign = CampaignContext.Of(context);
-        CalendarConfig calendar = campaign.Runner.Calendar;
-        double minutes = json.TryGetProperty("minutes", out JsonElement m) && m.ValueKind == JsonValueKind.Number ? m.GetDouble() : 0.0;
-        double hours = json.TryGetProperty("hours", out JsonElement h) && h.ValueKind == JsonValueKind.Number ? h.GetDouble() : 0.0;
-        double days = json.TryGetProperty("days", out JsonElement d) && d.ValueKind == JsonValueKind.Number ? d.GetDouble() : 0.0;
+        SharedOperation operation = SharedOperation.FromScript(context, json);
+        SharedOperation.Refused(AdvanceTimeBy(operation, out long gameMs));
+        if (gameMs > 0)
+        {
+            string reason = json.OptionalText("reason") is { } given && !string.IsNullOrWhiteSpace(given) ? given : "script";
+            operation.Campaign.Runner.JumpTime(gameMs, reason, operation.Campaign.Dice, operation.Campaign.FactSink, emitFact: true);
+        }
+    }
+
+    /// <summary>How far an <c>advance_time</c> operation moves the clock, in game milliseconds; returns why it was refused, or null.</summary>
+    internal static string? AdvanceTimeBy(SharedOperation operation, out long gameMs)
+    {
+        CalendarConfig calendar = operation.Campaign.Runner.Calendar;
+        decimal minutes = operation.Number("minutes");
+        decimal hours = operation.Number("hours");
+        decimal days = operation.Number("days");
+        gameMs = 0;
         if (minutes < 0 || hours < 0 || days < 0)
         {
-            throw new ScriptValueException("advance_time durations must be nonnegative");
+            return "advance_time can't turn the clock back: minutes, hours and days must be 0 or more.";
         }
 
-        long deltaGameMs = checked(
+        gameMs = checked(
             (long)Math.Round(minutes * calendar.MsPerMinute, MidpointRounding.AwayFromZero)
             + (long)Math.Round(hours * calendar.MsPerHour, MidpointRounding.AwayFromZero)
-            + (long)Math.Round(days * calendar.MsPerDay, MidpointRounding.AwayFromZero));
-        string reason = json.TryGetProperty("reason", out JsonElement r) && r.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(r.GetString())
-            ? r.GetString()!
-            : "script";
-        if (deltaGameMs > 0)
-        {
-            campaign.Runner.JumpTime(deltaGameMs, reason, campaign.Dice, campaign.FactSink, emitFact: true);
-        }
+            + calendar.DaysToGameMs(days));
+        return null;
     }
 
     private static void ApplyRecordHistory(DomainContext context, JsonElement json)

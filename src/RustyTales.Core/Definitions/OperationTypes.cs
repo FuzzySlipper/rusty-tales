@@ -910,7 +910,30 @@ public static class OperationTypes
         MoveActor, PushParty, SetActorState, SetCharacterTag, InscribeSpell, SetPalette,
     ];
 
+    /// <summary>
+    /// The <see cref="CampaignSafe"/> operations that act on the world, the campaign or the whole party and not on one
+    /// creature, so a spell that targets none may run them.
+    /// </summary>
+    public static IReadOnlyList<DefinitionType> WorldScoped { get; } =
+    [
+        AdvanceTime, JournalEntry, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState,
+        MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetModifier, ClearModifier,
+        SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea,
+        SetVariable, MapSet, MapAdd, MapRemove, BitSet, BitToggle, SetTransport,
+        MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty,
+        MoveActor, PushParty, SetActorState, SetPalette,
+    ];
+
     public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, SetTrack, ApplyCondition, RemoveCondition, ClearConditions, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, SetStat, AlterLevel, AdvanceTime, JournalEntry, Check, If, Move, Flee, GrantBudget, ReduceDamage, PlaceField, DispelField, ResistSave, ApplyCombatEffect, RemoveCombatEffect, SwitchSide, Transform, TimeStop, SetLighting, SetLock, DetectTrap, SetTrap, DisarmTrap, SetObjectState, MoveObject, SpawnObject, DestroyObject, SlideObject, AttachObject, DetachObject, SetModifier, ClearModifier, SetObjectVisibility, TransferItem, CopyItem, EnchantItem, GrantVision, RevealArea, GiveItem, TakeItem, ClearInventory, GiveCurrency, TakeCurrency, SetVariable, MapSet, MapAdd, MapRemove, BitSet, BitToggle, SetTransport, MoveRoamingParty, SetRoamingState, SetSpeakerAttitude, UnlockTopic, SetTile, MoveParty, TeleportParty, MoveActor, PushParty, SetActorState, SetCharacterTag, InscribeSpell, SetPalette];
+
+    /// <summary>The names of <see cref="CampaignSafe"/>, for a field that takes any of them.</summary>
+    public static IReadOnlyList<string> CampaignSafeNames { get; } = CampaignSafe.Select(operation => operation.Name).ToList();
+
+    /// <summary><see cref="CampaignSafeNames"/> where no item copy is at hand, so <c>set_item_state</c> has none to change.</summary>
+    public static IReadOnlyList<string> WithoutItemNames { get; } = CampaignSafeNames.Where(name => name != SetItemState.Name).ToList();
+
+    /// <summary>The names of the operations only a turn-based fight runs.</summary>
+    public static IReadOnlySet<string> TurnFightNames { get; } = All.Select(operation => operation.Name).Except(CampaignSafeNames).ToHashSet(StringComparer.Ordinal);
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

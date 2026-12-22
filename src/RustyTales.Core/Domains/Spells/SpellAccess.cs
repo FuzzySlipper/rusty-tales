@@ -4,6 +4,7 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Facts;
 
 namespace RustyTales.Core.Domains;
 
@@ -252,6 +253,20 @@ public static class SpellAccess
         string bookName = bookItemDef?.Name ?? "a spellbook";
         error = $"No carried {bookName} is available to inscribe {spell.Name}.";
         return false;
+    }
+
+    /// <summary>Inscribes as <see cref="TryInscribe"/> does and says so; returns why it couldn't, or null.</summary>
+    internal static string? Inscribe(RuleSet rules, CampaignState state, Character? recipient, Definition? bookItem, Definition spell, List<PlayFact> facts)
+    {
+        if (!TryInscribe(rules, state, recipient, bookItem, spell, out ItemCopy? book, out bool alreadyPresent, out string? error))
+        {
+            return error ?? $"Could not inscribe {spell.Name}.";
+        }
+
+        facts.Add(new TextFact(alreadyPresent
+            ? $"{spell.Name} is already inscribed in {book!.DisplayName}."
+            : $"Inscribed {spell.Name} into {book!.DisplayName}."));
+        return null;
     }
 
     private static bool TryInscribeInPack(

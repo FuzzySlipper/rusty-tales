@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
@@ -427,6 +428,40 @@ public sealed class WorldObjectState
     public List<Characters.ItemCopy>? Contents { get; set; }
 
     public Dictionary<string, string> Values { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Sets one of its values, or clears it with null. The keys the game itself reads (<c>owner</c>, <c>lit</c> or
+    /// <c>burning</c>, and <c>locked</c>) change what they name too.
+    /// </summary>
+    public void SetValue(string key, string? value)
+    {
+        if (value is null)
+        {
+            Values.Remove(key);
+        }
+        else
+        {
+            Values[key] = value;
+        }
+
+        bool? yes = value is null
+            ? null
+            : bool.TryParse(value, out bool flag)
+                ? flag
+                : decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal number) && number != 0;
+        switch (key.ToLowerInvariant())
+        {
+            case "owner":
+                Owner = value;
+                break;
+            case "lit" or "burning":
+                Lit = yes;
+                break;
+            case "locked":
+                Locked = yes;
+                break;
+        }
+    }
 
     /// <summary>Active systemic conditions on this world object.</summary>
     public Conditions.ConditionSet ActiveConditions { get; } = new();

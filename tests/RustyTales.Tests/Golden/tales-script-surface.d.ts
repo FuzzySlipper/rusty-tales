@@ -1441,7 +1441,7 @@ type Operation = { op: "vault_deposit_coin"; amount: number; currency?: Ids["cur
     | { op: "hotbar_clear"; slot: number; member?: number; shared?: boolean; }
     | { op: "quickspell_set"; member?: number; spell: string | null; }
     | { op: "hotbar_capacity"; slots?: number; delta?: number; max?: number; }
-    | { op: "inscribe_spell"; spell: Ids["spell"]; item?: Ids["item"]; to?: "target" | "self"; }
+    | { op: "inscribe_spell"; spell: Ids["spell"]; item?: Ids["item"]; member?: string; }
     | { op: "cast_spell"; member: string; spell: Ids["spell"]; target?: string; power?: number; context?: string; ignore_known?: boolean; ignore_costs?: boolean; }
     | { op: "memorise_spells"; member: string; spells: Array<Ids["spell"]>; }
     | { op: "learn_spell"; member: string; spell: Ids["spell"]; bypass_checks?: boolean; }
@@ -1468,11 +1468,11 @@ type Operation = { op: "vault_deposit_coin"; amount: number; currency?: Ids["cur
     | { op: "spawn_fx"; fx: Ids["fx"]; pos?: { x: number; y: number; z?: number; }; at?: Array<number>; duration?: number; decal_duration?: number; }
     | { op: "spawn_object"; id?: string; kind: string; name?: string; at: Array<number>; footprint?: Array<number>; blocking?: boolean; movable?: boolean; sprite?: string; tags?: Array<string>; state?: Record<string, string>; force?: boolean; area?: string; behaviors?: Array<{ id: string; config?: unknown; }>; }
     | { op: "destroy_object"; id: string; area?: string; }
-    | { op: "move_object"; object?: string; id?: string; area?: string; at?: Array<number>; direction?: "toward" | "away" | "north" | "south" | "east" | "west" | "facing" | "back" | "left" | "right"; steps?: string; check_collision?: boolean; }
+    | { op: "move_object"; object?: string; id?: string; area?: string; at?: Array<number>; direction?: "toward" | "away" | "north" | "south" | "east" | "west" | "facing" | "back" | "left" | "right"; steps?: number | boolean | string; check_collision?: boolean; }
     | { op: "slide_object"; id: string; direction: "north" | "east" | "south" | "west" | "facing" | "back" | "left" | "right"; max_distance?: number; area?: string; }
     | { op: "attach_object"; id: string; dx?: number; dy?: number; }
     | { op: "detach_object"; id?: string; }
-    | { op: "set_object_state"; object?: string; id?: string; area?: string; state?: string; value?: string; sprite?: string; kind?: string; name?: string; blocking?: boolean; movable?: boolean; add_tag?: string; remove_tag?: string; }
+    | { op: "set_object_state"; object?: string; id?: string; area?: string; state?: string; value?: number | boolean | string; sprite?: string; kind?: string; name?: string; blocking?: boolean; movable?: boolean; add_tag?: string; remove_tag?: string; }
     | { op: "tween_object"; id: string; area?: string; position?: Array<number>; rotation?: Array<number>; scale?: Array<number>; relative?: boolean; duration?: number; easing?: "linear" | "quad_in" | "quad_out" | "quad_in_out" | "cubic_in" | "cubic_out" | "cubic_in_out"; reset?: boolean; }
     | { op: "set_door_surface"; door: string; surface?: string; jamb_surface?: string; reset?: boolean; area?: Ids["area"]; }
     | { op: "set_light"; id: string; on?: boolean; action?: "on" | "off" | "toggle"; color?: string; intensity?: number; range?: number; mode?: "steady" | "flicker" | "pulse" | "strobe"; speed?: number; min_intensity?: number; pos?: Array<number>; at?: Array<number>; height?: number; remove?: boolean; area?: Ids["area"]; }
