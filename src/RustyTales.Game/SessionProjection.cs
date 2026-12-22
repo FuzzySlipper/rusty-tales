@@ -787,6 +787,11 @@ internal static partial class SessionProjection
             };
             projection["ended"] = state.Ended;
             projection["endedText"] = state.EndedText;
+            if (state.Ended)
+            {
+                projection["saves"] = CampaignSaves(session, state.Campaign);
+            }
+
             projection["log"] = Strings(session.Log);
             projection["picture"] = state.Picture is Definition shown ? Picture(session.Rules!, shown, imageUrl) : null;
             projection["vignette"] = state.Picture is Definition { Type.Name: "vignette" } activeVignette
@@ -875,13 +880,23 @@ internal static partial class SessionProjection
         return (offset, (uint)bytes.Length);
     }
 
+    /// <summary>This campaign's recent saves, newest first, for the title screen and the end of the game.</summary>
+    private static JsonArray CampaignSaves(GameSession session, Definition campaign) =>
+        new(session.SaveIndex
+            .Where(save => string.Equals(save.CampaignId, campaign.Module, StringComparison.OrdinalIgnoreCase))
+            .Select(save => (JsonNode)new JsonObject
+            {
+                ["slot"] = save.Slot,
+                ["campaignId"] = save.CampaignId,
+                ["campaignName"] = save.CampaignName,
+                ["areaName"] = save.AreaName,
+                ["savedAt"] = save.SavedAtUtc,
+            })
+            .ToArray());
+
     private static JsonObject BuildTitleScreen(GameSession session, RuleSet rules, Definition campaign, Func<Definition, string?> imageUrl)
     {
         CampaignTitleScreenConfig config = CampaignTitleScreen.Read(rules, campaign)!;
-        List<SaveSlotSummary> campaignSaves = session.SaveIndex
-            .Where(s => string.Equals(s.CampaignId, campaign.Module, StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
         return new JsonObject
         {
             ["title"] = config.Title,
@@ -895,14 +910,7 @@ internal static partial class SessionProjection
             ["logo"] = config.LogoAsset is not null ? Picture(rules, config.LogoAsset, imageUrl) : null,
             ["labels"] = new JsonObject(config.Labels.Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)JsonValue.Create(pair.Value)))),
             ["hide"] = new JsonArray(config.Hide.Select(item => (JsonNode)item).ToArray()),
-            ["saves"] = new JsonArray(campaignSaves.Select(s => (JsonNode)new JsonObject
-            {
-                ["slot"] = s.Slot,
-                ["campaignId"] = s.CampaignId,
-                ["campaignName"] = s.CampaignName,
-                ["areaName"] = s.AreaName,
-                ["savedAt"] = s.SavedAtUtc,
-            }).ToArray()),
+            ["saves"] = CampaignSaves(session, campaign),
             ["quickStarts"] = new JsonArray(config.QuickStarts.Select(qs => (JsonNode)new JsonObject
             {
                 ["id"] = qs.Id,

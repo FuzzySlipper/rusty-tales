@@ -29,7 +29,7 @@ internal sealed class Seat(uint member, string key, string name)
 /// <summary>
 /// Who plays what at a hosted game, kept by the host: seats, the party
 /// leader, and which party members each seat owns. Every guest action passes
-/// <see cref="Allows"/> before it reaches the ordinary commands; Core never
+/// its <see cref="GameAction.Refusal"/> before it reaches the ordinary commands; Core never
 /// sees roles. Party members no seat owns belong to the leader.
 /// </summary>
 internal sealed class PartyTable
@@ -234,52 +234,6 @@ internal sealed class PartyTable
         }
     }
 
-    /// <summary>
-    /// Whether <paramref name="member"/> may send <paramref name="action"/>
-    /// now: null when it may, else the reason, in words, for that player.
-    /// </summary>
-    /// <param name="seen">The last host sequence that member had received.</param>
-    public string? Allows(GameSession session, uint member, JsonElement action, ulong seen)
-    {
-        bool host = member == HostMember;
-        bool leader = member == Leader;
-        string name = action.TryGetProperty("action", out JsonElement value) ? value.GetString() ?? "" : "";
-        switch (name)
-        {
-            case "open" or "begin" or "save" or "load" or "quit" or "refresh":
-                return host ? null : "Only the host can do that.";
-            case "pass-lead":
-                return leader || host ? null : "Only the leader can pass the lead.";
-            case "decide":
-                return leader ? null : "Only the leader can settle the vote early.";
-            case "roll" or "stable-import" or "stable-import-json":
-                return session.Screen == Screen.Party ? null : "Characters are made before the adventure begins.";
-            case "drop" or "equip" or "skills" or "spells" or "memorise":
-                return Owns(member, Index(action, "member")) || host ? null : "That character isn't yours.";
-            case "reorder":
-                return leader || host ? null : "Only the leader can reorder the party.";
-            case "continue":
-                return leader || host ? null : "The leader moves the party on after a fight.";
-            case "play":
-                return Play(session, member, leader, action, seen);
-            case "combat-action" or "combat-end-turn" or "combat-control":
-                return Stale(name, seen) ?? Combatant(session, member, host, Text(action, "actor"));
-            case "combat-mode":
-                return action.TryGetProperty("member", out JsonElement modeMember) && modeMember.ValueKind == JsonValueKind.Number
-                    ? (Owns(member, modeMember.GetInt32()) || host ? null : "That character isn't yours.")
-                    : null;
-            case "combat-decide":
-                return Stale(name, seen)
-                    ?? (session.Combat?.PendingDecision is { } decision && decision.Id == Text(action, "decision")
-                        ? Combatant(session, member, host, decision.ActorId)
-                        : "That choice is no longer waiting.");
-            case "chat":
-                return null;
-            default:
-                return $"'{name}' isn't something a player at the table sends.";
-        }
-    }
-
     /// <summary>Who the party is waiting for, in words, or null when it waits on no one in particular.</summary>
     public string? Waiting(GameSession session)
     {
@@ -390,43 +344,43 @@ internal sealed class PartyTable
         return null;
     }
 
-    private string? Play(GameSession session, uint member, bool leader, JsonElement action, ulong seen)
+    /// <summary>Why a seat may not run a play command now, or null when it may.</summary>
+    public string? PlayRefusal(TableRequest ask)
     {
-        string command = Text(action, "command") ?? "";
-        string[] words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        string[] words = (ask.Text("command") ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
         string verb = words.Length > 0 ? words[0] : "";
         if (LookVerbs.Contains(verb))
         {
             return null;
         }
 
-        if (CharacterVerbs.Contains(verb) || (verb == "identify" && (session.Runner is null || RustyTales.Core.Domains.ShopDomain.StateOf(session.Runner.State.Domains).Open is null)))
+        CampaignRunner? runner = ask.Session.Runner;
+        if (CharacterVerbs.Contains(verb) || (verb == "identify" && (runner is null || RustyTales.Core.Domains.ShopDomain.StateOf(runner.State.Domains).Open is null)))
         {
-            IReadOnlyList<RustyTales.Core.Characters.Character> party = session.Runner?.State.Party ?? [];
-            return words.Length > 1 && CampaignRunner.TryResolveMemberToken(party, words[1], out int number) && Owns(member, number - 1)
+            IReadOnlyList<RustyTales.Core.Characters.Character> party = runner?.State.Party ?? [];
+            return words.Length > 1 && CampaignRunner.TryResolveMemberToken(party, words[1], out int number) && ask.Owns(number - 1)
                 ? null
                 : "That character isn't yours.";
         }
 
+        string? leads = ask.Leader ? null : "Only the leader moves the party and deals for it.";
         if (verb == "choose")
         {
             // A choice at an event menu or member-selected check is this member's vote; anywhere else it is the leader's.
-            return Stale("choose", seen)
-                ?? (HasPendingChoice(session) || leader ? null : "Only the leader moves the party and deals for it.");
+            return Stale(ask) ?? (HasPendingChoice(ask.Session) ? null : leads);
         }
 
-        return leader ? null : "Only the leader moves the party and deals for it.";
+        return leads;
     }
 
-    private string? Stale(string action, ulong seen)
-    {
-        return seen < DecisionSince ? $"The party has moved on since you chose ({action})." : null;
-    }
+    /// <summary>Why a choice made against an older menu or decision is refused, or null when it is current.</summary>
+    public string? Stale(TableRequest ask) =>
+        ask.Seen < DecisionSince ? "The party has moved on since you chose." : null;
 
-    private string? Combatant(GameSession session, uint member, bool host, string? actorId)
+    /// <summary>Why a seat may not act for a fighter, or null when it may.</summary>
+    public string? FighterRefusal(TableRequest ask, string? actorId)
     {
-        PendingCombatState? pending = session.CombatMetadata;
-        if (pending?.Participants.FirstOrDefault(participant => participant.Id == actorId) is not PendingCombatantSource source)
+        if (ask.Session.CombatMetadata?.Participants.FirstOrDefault(participant => participant.Id == actorId) is not PendingCombatantSource source)
         {
             return "There is no such fighter now.";
         }
@@ -436,14 +390,6 @@ internal sealed class PartyTable
             return "That fighter isn't in the party.";
         }
 
-        return host || OwnerOf(index) == member ? null : "That fighter isn't yours.";
+        return ask.Host || ask.Owns(index) ? null : "That fighter isn't yours.";
     }
-
-    private bool Owns(uint member, int partyIndex) => partyIndex >= 0 && OwnerOf(partyIndex) == member;
-
-    private static int Index(JsonElement action, string field) =>
-        action.TryGetProperty(field, out JsonElement value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int index) ? index : -1;
-
-    private static string? Text(JsonElement action, string field) =>
-        action.TryGetProperty(field, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 }

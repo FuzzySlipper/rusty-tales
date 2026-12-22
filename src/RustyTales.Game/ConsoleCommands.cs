@@ -708,7 +708,7 @@ internal static class ConsoleCommands
                     return false;
                 }
 
-                payload = BuildCombatActionPayload(actor, choiceId, targets, useAction.Path);
+                payload = BuildCombatActionPayload(actor, choiceId, targets, useAction.Path, useAction.Power);
                 return true;
             }
             case CombatMoveCommand move:

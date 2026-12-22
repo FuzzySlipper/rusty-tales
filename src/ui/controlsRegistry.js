@@ -463,6 +463,22 @@ export function activeKeyCode(view, id) {
   return ext ? String(ext.defaultKey ?? '') : '';
 }
 
+/**
+ * Whether the page, not the Game's own key map, answers a standard control's
+ * keys: the player rebound the control, or bound another to one of its default
+ * keys. The Game yields by the same rule (GameCommands.IsKeyIntentOverridden),
+ * so exactly one of the two acts on a press.
+ */
+export function pageOwnsControl(view, id) {
+  const bindings = view?.controls?.bindings ?? {};
+  if (Object.prototype.hasOwnProperty.call(bindings, id)) {
+    return true;
+  }
+  const control = STANDARD_CONTROLS.find((c) => c.id === id);
+  const defaults = [control?.defaultKey, control?.altKey].filter(Boolean).map((code) => code.toLowerCase());
+  return Object.values(bindings).some((code) => defaults.includes(String(code).toLowerCase()));
+}
+
 /** Formatted display label for a control's active binding (for example `"E"` or `"F"`). */
 export function activeKeyLabel(view, id) {
   return formatKeyCode(activeKeyCode(view, id));

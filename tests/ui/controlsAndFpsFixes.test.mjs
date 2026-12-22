@@ -503,3 +503,40 @@ test('#11882 Procedural viewmodel motion profiles, charge tremble, look sway, of
 
   vmPanel.dispose();
 });
+
+test('#12067 On a grid map the page sends a move only when the Game yields that key', async () => {
+  const { root, win } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  const sent = [];
+  let publish = null;
+  const mounted = mountProductUi(root, {
+    intents: { claim: (_intent, payload) => sent.push(payload.data) },
+    projection: { subscribe: (cb) => { publish = cb; return () => {}; } },
+    ui: { setCursorMode: () => {}, setScale: () => {} },
+  });
+  const press = (bindings, code) => {
+    publish({
+      value: {
+        screen: 'play',
+        position: { name: 'Crypt', x: 1, y: 1, facing: 'north' },
+        clock: { mode: 'turn_based', paused: false },
+        controls: { bindings },
+        party: [{ name: 'Ann', tracks: [] }],
+        log: [],
+      },
+    });
+    sent.length = 0;
+    win.dispatchEvent({ type: 'keydown', code, target: root });
+    return sent.filter((c) => c.action === 'play').map((c) => c.command);
+  };
+
+  // The Game's own key map still moves the party here, so the page must not.
+  assert.deepEqual(press({ look: 'KeyP' }, 'KeyW'), []);
+  assert.deepEqual(press({ look: 'KeyP' }, 'ArrowUp'), []);
+  // These the Game yields: the control itself is rebound, or another took one of its keys.
+  assert.deepEqual(press({ look: 'KeyP' }, 'KeyP'), ['look']);
+  assert.deepEqual(press({ move_forward: 'KeyI' }, 'KeyI'), ['forward']);
+  assert.deepEqual(press({ look: 'ArrowUp' }, 'KeyW'), ['forward']);
+
+  mounted.dispose?.();
+});

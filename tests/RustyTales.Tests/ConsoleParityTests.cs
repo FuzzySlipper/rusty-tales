@@ -208,9 +208,9 @@ public sealed class ConsoleParityTests
             using JsonDocument ownByName = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "play", command = $"equip {secondName} A1" }));
             using JsonDocument otherByAlias = JsonDocument.Parse("""{"action":"play","command":"equip party1 A1"}""");
 
-            Assert.Null(table.Allows(session, 2, ownByAlias.RootElement, ulong.MaxValue));
-            Assert.Null(table.Allows(session, 2, ownByName.RootElement, ulong.MaxValue));
-            Assert.Equal("That character isn't yours.", table.Allows(session, 2, otherByAlias.RootElement, ulong.MaxValue));
+            Assert.Null(GameAction.Find("play")!.Refusal(new TableRequest(table, session, 2, ownByAlias.RootElement, ulong.MaxValue)));
+            Assert.Null(GameAction.Find("play")!.Refusal(new TableRequest(table, session, 2, ownByName.RootElement, ulong.MaxValue)));
+            Assert.Equal("That character isn't yours.", GameAction.Find("play")!.Refusal(new TableRequest(table, session, 2, otherByAlias.RootElement, ulong.MaxValue)));
         });
     }
 

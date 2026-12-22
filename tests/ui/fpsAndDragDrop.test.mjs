@@ -613,14 +613,16 @@ test('#11780 Servo viewmodel computes explicit pixel width/height and fps_bar re
       position: { name: 'E1M1 Hangar', x: 1, y: 1, facing: 'north', continuous: true },
       clock: { mode: 'real_time', paused: false },
       camera: { controls: 'fps', primaryAction: 'shoot_pistol', hotbarItems: [] },
+      endedText: 'Hangar claims another marine.',
       log: ['You were gunned down by a Former Human.'],
-      slots: ['quicksave'],
+      saves: [{ slot: 'quicksave', campaignId: 'doom' }, { slot: 'older', campaignId: 'doom' }],
       party: [{ name: 'Marine', tracks: [{ id: 'hp', name: 'Health', current: 0, max: 100, vital: true }] }],
     },
   });
 
   assert.equal(gameOver.hidden, false);
   assert.equal(gameOver.querySelector('.gb-gameover-title')?.textContent, 'DEFEATED');
+  assert.equal(gameOver.querySelector('.gb-gameover-detail')?.textContent, 'Hangar claims another marine.');
   const goButtons = gameOver.querySelectorAll('button').map((b) => b.textContent);
   assert.ok(goButtons.includes('Return to Title'));
   assert.ok(goButtons.includes('Load "quicksave"'));

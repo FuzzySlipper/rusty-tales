@@ -538,6 +538,11 @@ internal sealed class SessionRecorder
             }
         }
 
+        if (payload.TryGetProperty("power", out JsonElement powerEl) && powerEl.ValueKind == JsonValueKind.Number && powerEl.TryGetInt32(out int power))
+        {
+            line.Append(CultureInfo.InvariantCulture, $" --power {power}");
+        }
+
         return line.ToString();
     }
 

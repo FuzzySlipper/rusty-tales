@@ -94,7 +94,7 @@ internal static class GameCommands
         if (input.ValueKind == InputValueKind.Digital && intent == InventoryIntent)
         {
             // When the player rebound the inventory key (or bound KeyI to something else), the DOM keybind dispatcher owns it.
-            if (IsInventoryIntentOverridden(session))
+            if (IsKeyIntentOverridden(session, intent))
             {
                 return false;
             }
@@ -111,7 +111,7 @@ internal static class GameCommands
         // While the inventory or a modal overlay covers the view, keys don't walk the party around unseen.
         if (input.ValueKind == InputValueKind.Digital && KeyCommands.TryGetValue(intent, out string? command))
         {
-            if (IsDigitalIntentOverridden(session, intent))
+            if (IsKeyIntentOverridden(session, intent))
             {
                 return false;
             }
@@ -204,13 +204,9 @@ internal static class GameCommands
         return input.Provenance == InputProvenance.DirectUi ? input.X > 0 : input.Edge == InputEdge.Pressed;
     }
 
-    /// <summary>Actions that only change this player's own settings or library, which a guest still does itself.</summary>
-    private static readonly HashSet<string> LocalActions =
-        ["volume", "ui-sound", "skin", "layout-config", "ui-scale", "verbose-journal", "movement-mode", "helpers-config", "module-option", "module-preview", "module-install", "module-updates", "module-remove", "module-cancel", "host", "join", "leave", "chat", "stable-save", "stable-export-party", "stable-remove", "workbench-url", "roll-scores", "skip-video"];
-
-    /// <summary>Gameplay and table actions captured in <see cref="SessionRecorder"/> once a campaign is active.</summary>
-    private static readonly HashSet<string> RecordedActions =
-        ["play", "pause", "reorder", "combat-control", "combat-mode", "combat-action", "combat-end-turn", "combat-decide", "continue", "save", "load", "chat", "pass-lead", "decide", "console", "debug-goto", "debug-event"];
+    private static GameAction Listed(string action) =>
+        GameAction.Find(action)
+        ?? throw new PayloadException($"'{action}' is not an action; actions are console, pick-viewport, {string.Join(", ", GameAction.All.Select(listed => listed.Name))}");
 
     /// <summary>Runs one <c>tales.command.v1</c> payload: <c>{ "action": ..., fields }</c>.</summary>
     public static void Run(GameSession session, IEngineContext engine, JsonElement payload, string source = "ui")
@@ -251,14 +247,15 @@ internal static class GameCommands
                 return;
             }
 
-            if (session.Guest && !LocalActions.Contains(action))
+            GameAction listed = Listed(action);
+            if (session.Guest && !listed.Local)
             {
                 // A guest's game choices are the host's to apply.
                 session.Outbox.Add(payload.Clone());
                 return;
             }
 
-            if (session.Table is PartyTable table && !LocalActions.Contains(action))
+            if (session.Table is PartyTable table && !listed.Local)
             {
                 // The host plays at its own table by the same rules as its guests.
                 Apply(session, engine, table, PartyTable.HostMember, payload, ulong.MaxValue, source);
@@ -268,7 +265,7 @@ internal static class GameCommands
             Screen screenBefore = session.Screen;
             session.ClearLastRefusal();
             IReadOnlyList<string>? overrideLines = Dispatch(session, engine, payload, action);
-            if (RecordedActions.Contains(action))
+            if (listed.Recorded)
             {
                 string? refusal = session.LastRefusal;
                 IReadOnlyList<string> scriptLines = SessionRecorder.ScriptLinesFor(screenBefore, action, payload, overrideLines);
@@ -315,13 +312,13 @@ internal static class GameCommands
                 }
 
                 using JsonDocument translatedDoc = JsonDocument.Parse(translated.ToJsonString());
-                ActionReply reply = Apply(session, engine, table, member, translatedDoc.RootElement, seen, source);
-                if (reply.Accepted && string.Equals((string?)translated["action"], "inventory", StringComparison.Ordinal))
+                if (string.Equals((string?)translated["action"], "inventory", StringComparison.Ordinal))
                 {
-                    return new ActionReply(true, ConsoleCommands.DescribeInventory(session, session.InventoryMember));
+                    // This seat reads the pack; opening it would cover the host's own screen.
+                    return new ActionReply(true, ConsoleCommands.DescribeInventory(session, (int?)translated["member"]));
                 }
 
-                return reply;
+                return Apply(session, engine, table, member, translatedDoc.RootElement, seen, source);
             }
 
             return Apply(session, engine, table, member, payload, seen, source);
@@ -347,7 +344,7 @@ internal static class GameCommands
         }
 
         string? recordedRefusal = refusal ?? session.LastRefusal;
-        if (RecordedActions.Contains(action))
+        if (Listed(action).Recorded)
         {
             IReadOnlyList<string> scriptLines = refusal is not null
                 ? []
@@ -380,7 +377,7 @@ internal static class GameCommands
     {
         scriptLinesOverride = null;
         string action = Text(payload, "action");
-        if (table.Allows(session, member, payload, seen) is string refusal)
+        if (Listed(action).Refusal(new TableRequest(table, session, member, payload, seen)) is string refusal)
         {
             return refusal;
         }
@@ -442,10 +439,19 @@ internal static class GameCommands
         }
 
         int partyBefore = session.Party.Count;
+        List<Character> membersBefore = [.. session.Party];
         scriptLinesOverride = Dispatch(session, engine, payload, action);
         if ((action is "roll" or "stable-import" or "stable-import-json") && session.Party.Count > partyBefore)
         {
             table.Claim(member, session.Party.Count - 1);
+        }
+        else if (action == "stable-load-active" && !membersBefore.SequenceEqual(session.Party))
+        {
+            // The roster replaced everyone: no seat's characters are here any more.
+            for (int index = partyBefore - 1; index >= 0; index--)
+            {
+                table.Dropped(index);
+            }
         }
         else if (action == "drop" && session.Party.Count < partyBefore)
         {
@@ -918,7 +924,8 @@ internal static class GameCommands
 
                     break;
                 default:
-                    throw new PayloadException($"'{action}' is not an action; actions are refresh, open, roll, skills, drop, equip, spells, memorise, begin, play, continue, combat-control, combat-mode, combat-action, combat-end-turn, combat-decide, save, load, quit, volume, skin, layout-config, ui-scale, module-preview, module-install, module-updates, module-remove, module-cancel, host, join, leave, chat, pass-lead, decide");
+                    // Listed, but only a hosted table answers it (pass-lead, decide).
+                    throw new PayloadException($"'{action}' needs a hosted table");
             }
 
             return null;
@@ -1217,32 +1224,15 @@ internal static class GameCommands
             : throw new PayloadException($"\"seed\" must be a whole number from 0 to {ulong.MaxValue}, written as text");
     }
 
-    private static bool IsInventoryIntentOverridden(GameSession session)
+    /// <summary>
+    /// Whether the page answers this key intent instead: the player rebound its
+    /// control, or bound another to one of its default keys. The page tests the
+    /// same thing (<c>pageOwnsControl</c> in <c>controlsRegistry.js</c>), so
+    /// exactly one of the two acts on a press.
+    /// </summary>
+    private static bool IsKeyIntentOverridden(GameSession session, string intent)
     {
-        if (session.Keybinds.ContainsKey("inventory"))
-        {
-            return true;
-        }
-
-        foreach (string bound in session.Keybinds.Values)
-        {
-            if (string.Equals(bound, "KeyI", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool IsDigitalIntentOverridden(GameSession session, string intent)
-    {
-        if (session.Keybinds.Count == 0)
-        {
-            return false;
-        }
-
-        (string ControlId, string[] DefaultCodes) mapping = intent switch
+        (string Control, string[] DefaultCodes)? mapped = intent switch
         {
             "party.forward" => ("move_forward", ["KeyW", "ArrowUp"]),
             "party.back" => ("move_back", ["KeyS", "ArrowDown"]),
@@ -1250,32 +1240,12 @@ internal static class GameCommands
             "party.right" => ("strafe_right", ["KeyD", "ArrowRight"]),
             "party.around" => ("turn_around", ["KeyX"]),
             "party.look" => ("look", ["KeyL"]),
-            _ => (string.Empty, []),
+            InventoryIntent => ("inventory", ["KeyI"]),
+            _ => null,
         };
-
-        if (mapping.ControlId.Length == 0)
-        {
-            return false;
-        }
-
-        if (session.Keybinds.ContainsKey(mapping.ControlId))
-        {
-            return true;
-        }
-
-        // Also yield to DOM dispatch if any custom binding now claims one of this intent's default keys.
-        foreach (string bound in session.Keybinds.Values)
-        {
-            foreach (string def in mapping.DefaultCodes)
-            {
-                if (string.Equals(bound, def, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        return mapped is (string control, string[] codes)
+            && (session.Keybinds.ContainsKey(control)
+                || session.Keybinds.Values.Any(bound => codes.Contains(bound, StringComparer.OrdinalIgnoreCase)));
     }
 
     private static void Refuse(GameSession session, string note)

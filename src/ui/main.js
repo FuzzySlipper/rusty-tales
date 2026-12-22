@@ -30,7 +30,7 @@ import { createWorkbench } from './panels/workbench.js';
 import { createTitle } from './screens/title.js';
 import { createCampaignTitle } from './screens/campaignTitle.js';
 import { createParty } from './screens/party.js';
-import { buildActiveKeyMap, activeKeyCode, activeKeyLabel } from './controlsRegistry.js';
+import { buildActiveKeyMap, activeKeyCode, activeKeyLabel, pageOwnsControl } from './controlsRegistry.js';
 import { installPageWorkspace } from './pageWorkspace.js';
 
 const COMMAND_INTENT = 'tales.command';
@@ -254,8 +254,9 @@ export function mountProductUi(root, context) {
     const defeated = hpTrack ? Number(hpTrack.current ?? 0) <= 0 : false;
     const titleText = defeated ? 'DEFEATED' : 'CAMPAIGN ENDED';
     const lines = projection.log ?? [];
-    const detail = [...lines].reverse().find((line) => typeof line === 'string' && line.trim().length > 0) ?? '';
-    const firstSlot = Array.isArray(projection.slots) && projection.slots.length > 0 ? projection.slots[0] : null;
+    const detail = projection.endedText
+      || ([...lines].reverse().find((line) => typeof line === 'string' && line.trim().length > 0) ?? '');
+    const firstSlot = projection.saves?.[0]?.slot ?? null;
     const nextKey = JSON.stringify([titleText, detail, firstSlot]);
     if (nextKey === gameOverKey) {
       return;
@@ -1011,10 +1012,7 @@ export function mountProductUi(root, context) {
 
     // Rebound inventory key (when customized, GameCommands yields the static party.inventory digital intent).
     if (!ev.ctrlKey && lastView?.screen === 'play' && open === null && !overlay.hasModulePanel() && bound?.id === 'inventory') {
-      const bindings = lastView?.controls?.bindings ?? {};
-      const invOverridden = Object.prototype.hasOwnProperty.call(bindings, 'inventory')
-        || Object.values(bindings).some((c) => String(c).toLowerCase() === 'keyi');
-      if (invOverridden || isFpsControls()) {
+      if (pageOwnsControl(lastView, 'inventory') || isFpsControls()) {
         ev.preventDefault();
         const activeLeader = Math.max(0, Number(lastView?.squad?.activeLeader ?? 0));
         send({ action: 'inventory', member: typeof lastView?.packs?.open === 'number' ? null : activeLeader });
@@ -1123,13 +1121,11 @@ export function mountProductUi(root, context) {
       return;
     }
     // Non-continuous grid / overhead custom-rebound movement & look keys.
-    if (!isContinuousRealTime() && lastView?.screen === 'play' && open === null && !overlay.hasModulePanel() && typeof lastView?.packs?.open !== 'number' && bound?.gridCommand) {
-      const bindings = lastView?.controls?.bindings ?? {};
-      if (Object.keys(bindings).length > 0) {
-        ev.preventDefault();
-        send({ action: 'play', command: bound.gridCommand });
-        return;
-      }
+    if (!isContinuousRealTime() && lastView?.screen === 'play' && open === null && !overlay.hasModulePanel() && typeof lastView?.packs?.open !== 'number' && bound?.gridCommand
+      && pageOwnsControl(lastView, bound.id)) {
+      ev.preventDefault();
+      send({ action: 'play', command: bound.gridCommand });
+      return;
     }
     if (bound?.id === 'interact' && !isFpsControls() && lastView?.screen === 'play' && open === null && !overlay.hasModulePanel()) {
       ev.preventDefault();
