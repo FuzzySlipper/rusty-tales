@@ -98,6 +98,9 @@ public sealed class GroupWake
 
     public string Id => Group.Id;
 
+    /// <summary>The group's simulation, as <c>module:name</c> or <c>domain:name</c>.</summary>
+    public string Simulation => Group.Simulation;
+
     public JsonElement State => Group.State;
 
     /// <summary>The calendar time now, in milliseconds since the game began.</summary>
@@ -117,6 +120,13 @@ public sealed class GroupWake
 
     /// <summary>What has become of the people it directs, and whether the player came or went, in the order it happened.</summary>
     public IReadOnlyList<GroupNews> News { get; }
+
+    /// <summary>
+    /// Whether what this wake asks for depends on what others do at the same moment, such as giving up people one of them may
+    /// kill. While others in the pass are still to wake, nothing of it is kept; the group wakes again after them, with the
+    /// same dice and whatever news they made.
+    /// </summary>
+    public bool WaitsForOthers { get; set; }
 
     internal IReadOnlyList<Action> Effects => _effects;
 

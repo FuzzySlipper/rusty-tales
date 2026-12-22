@@ -1332,7 +1332,9 @@ claimed and carries out `claim`, `transfer_claim` and `hand_over`. Everything el
 someone fights. `Whereabouts` still gives everyone's one position. `ArriveFrom` calls `PlayerArrives`
 before tactics bodies, lighting and `area.entered`, and that wakes each group concerned at once (`Groups.Visit`). While the player
 is on a journey `SimulationsState.SetOutFrom` holds where from, and no area is being played. `NoteFalls`
-and `CharacterCollection.Removing` report a fall, death or removal before scripts hear of it.
+and `CharacterCollection.Removing` report a fall, death or removal before scripts hear of it. A wake whose requests give
+people up (`ScriptOperation.WaitsForOthers`) isn't kept while others in its pass are still to wake: `GroupState.PutOff` marks the
+group, and it wakes again after them, so it has heard of every loss at that moment.
 
 Conditions held by a claim keep when they stopped (`ActiveCondition.ExpiryHeldAt`, `EmitHeldAt` and `TurnHeldAt`), and
 move on by the time that has passed when they are let go. Whether a timer is held follows from who has it now. A change of

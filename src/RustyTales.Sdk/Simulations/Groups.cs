@@ -12,7 +12,8 @@ namespace RustyTales.Sdk.Simulations;
 /// makes due at the same moment, its messages and replies included, waits for the next pass, which
 /// starts again from the effects. So every group in a pass sees the same moment, and what they send
 /// each other arrives together. Only news of what has happened to people (<see cref="Tell"/>) reaches a
-/// group that is still to wake in the pass.
+/// group that is still to wake in the pass. A wake that asks to give people up is put off until the rest
+/// of the pass has woken (<see cref="GroupWake.WaitsForOthers"/>), so it always hears of a loss first.
 /// </para>
 /// </summary>
 public static class Groups
@@ -69,6 +70,7 @@ public static class Groups
         group.State = state;
         group.NextMs = nextMs;
         group.SettledMs = context.CalendarMs;
+        group.PutOff = false;
         StateOf(context).Changed();
     }
 
@@ -158,7 +160,7 @@ public static class Groups
             return false;
         }
 
-        Wake(context, all, group, now);
+        Wake(context, all, group, now, mayPutOff: false);
         return all.Failure is null;
     }
 
@@ -201,7 +203,7 @@ public static class Groups
     }
 
     private static GroupState? FirstDue(SimulationsState all) =>
-        all.All.FirstOrDefault(group => IsDue(all, group));
+        all.All.FirstOrDefault(group => !group.PutOff && IsDue(all, group)) ?? all.All.FirstOrDefault(group => IsDue(all, group));
 
     /// <summary>Whether <paramref name="group"/> is to wake in the pass at hand.</summary>
     private static bool IsDue(SimulationsState all, GroupState group) =>
@@ -230,7 +232,7 @@ public static class Groups
         }
 
         all.PassOpen = true;
-        Wake(context, all, group, now);
+        Wake(context, all, group, now, mayPutOff: !group.PutOff);
     }
 
     /// <summary>Counts passes from the start again when time has moved on.</summary>
@@ -254,7 +256,7 @@ public static class Groups
         }
     }
 
-    private static void Wake(DomainContext context, SimulationsState all, GroupState group, long now)
+    private static void Wake(DomainContext context, SimulationsState all, GroupState group, long now, bool mayPutOff)
     {
         // OrderBy is stable, so what is due at one time stays in the order it was sent.
         List<GroupMail> mail = group.Inbox.Where(entry => Arrives(all, entry)).OrderBy(entry => entry.AtMs).ToList();
@@ -284,6 +286,12 @@ public static class Groups
             return;
         }
 
+        if (mayPutOff && wake.WaitsForOthers && all.All.Any(other => other != group && !other.PutOff && IsDue(all, other)))
+        {
+            group.PutOff = true;
+            return;
+        }
+
         JsonElement before = group.State;
         long? planned = group.NextMs;
         bool broughtBack = group.OwedDueMs is not null;
@@ -292,6 +300,7 @@ public static class Groups
         group.NextMs = result.NextMs;
         group.SettledMs = now;
         group.OwedDueMs = null;
+        group.PutOff = false;
         group.Wakes++;
         group.Inbox.RemoveAll(mail.Contains);
         all.Changed();
@@ -371,6 +380,7 @@ public static class Groups
         }
 
         group.SetAside = true;
+        group.PutOff = false;
         group.OwedDueMs = failure.DueMs;
         all.Failure = null;
         all.Changed();

@@ -31,6 +31,9 @@ op({ op: "claim", party: crew, simulation: "journeys", group: "gate", position: 
 - **`cargo`** moves items with them, in the same operation. When any part of it is refused, nothing has changed.
 - **`timers: "hold"`** makes their conditions wait, with those on what they wear and carry.
 - **`group.news`** tells a group of the player's coming and going, and of a death, fall or removal at the moment it happens.
+- **A loss is heard before a delivery is settled.** A wake that asks for `hand_over`, or passes someone on with
+  `transfer_claim`, is put off until the other groups due at that moment have woken, and then runs again with their news. Ask
+  for either in a `group.request` of its own; inside an action it is refused.
 - **`group_people(simulation, group)`** and the `director` of a character or party say who directs whom.
 
 If you kept a list of your own of who is on a journey and moved them with `set_position`, claim them instead: a schedule or

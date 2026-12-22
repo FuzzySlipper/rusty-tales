@@ -73,6 +73,7 @@ public sealed class ClaimsTests
         command("area-of", (words) => { say(String(character(words[1]!).position?.area)); });
         command("where", (words) => { say(String(character(words[1]!).position?.x)); });
         command("kindle", (words) => { const torch = items_in(words[1]!).find((copy) => copy.local_id === "torch")!; op({ op: "apply_systemic_condition", condition: "far:lit", target: torch.place, duration_ms: Number(words[2]) * 60000 }); });
+        exportAction("release", (args) => { op({ op: "hand_over", character: args.who }); return undefined; });
         on("area.entered", (entered) => {
             const there = characters({ area: entered.area }).map((one) => one.id.split(".").pop()).sort();
             say(`entered ${entered.area}: ${there.join(" ")}`);
@@ -107,7 +108,7 @@ public sealed class ClaimsTests
                 "Director": { "record": { "log": { "list": "string" }, "greet": "string", "asked": "number" } },
                 "Order": { "tagged": { "tag": "kind", "variants": { "ask": { "ops": "string" }, "greet": { "ops": "string" }, "deliver": { "ops": "string" } } } }
               },
-              "scripts": { "files": ["scripts/far.ts"], "simulations": { "directors": { "state": "Director", "message": "Order" } } }
+              "scripts": { "files": ["scripts/far.ts"], "exports": { "actions": { "release": { "description": "Lets someone go.", "params": { "who": "string" } } } }, "simulations": { "directors": { "state": "Director", "message": "Order" } } }
             }
             """);
         scratch.Write(Path.Combine("far", "campaign.json"), """
@@ -231,6 +232,19 @@ public sealed class ClaimsTests
             return this;
         }
 
+        /// <summary>Waits an hour, <paramref name="work"/> pieces of scheduled work at a time with a reload between.</summary>
+        public void WaitHour(int work)
+        {
+            Runner.WorkPerTurn = work;
+            Say("wait 1h");
+            while (Runner.StillPassing)
+            {
+                Say("reload");
+                Runner.WorkPerTurn = work;
+                Runner.ContinuePassing(DeterministicRandom.Shared);
+            }
+        }
+
         public void Dispose() => _scratch.Dispose();
     }
 
@@ -311,8 +325,8 @@ public sealed class ClaimsTests
     }
 
     /// <summary>
-    /// What another group does to a crew at the moment of its delivery reaches the crew's group before it settles that, when
-    /// it is still to wake. One that has settled it already hears of it after.
+    /// What another group does to a crew at the moment of its delivery reaches the crew's group before it settles that,
+    /// whichever of them sorts first, whether the crew is handed over or passed on, and wherever the moment is saved.
     /// </summary>
     [Theory]
     [InlineData("""{ "op": "apply", "creature": "far.porter.tomas", "do": { "op": "kill" } }""", "died far.porter.tomas")]
@@ -321,28 +335,56 @@ public sealed class ClaimsTests
     [InlineData("""{ "op": "transfer_claim", "character": "far.porter.tomas", "split": true }""", "taken far.porter.tomas")]
     public void A_loss_at_the_moment_of_a_delivery_is_heard_before_it_is_settled(string loss, string news)
     {
-        foreach ((string other, bool settled) in new[] { ("gang", false), ("west", true) })
+        string passOn = $$"""{ "op": "transfer_claim", "party": "{{Crew}}", "simulation": "directors", "group": "south" }""";
+        foreach (string other in new[] { "gang", "west" })
         {
-            foreach (int work in new[] { int.MaxValue, 1 })
+            foreach (string delivery in new[] { HandOver(Crew, At("far:sluice", 2)), passOn })
             {
-                using Play play = new();
-                play.Do("found north", $"found {other}", "gather far:mill", $"order north [{Claim(Crew)}]", "wait 1ms");
-                play.Do($"later {other} 60 [{loss}]", $"deliver north 60 [{HandOver(Crew, At("far:sluice", 2))}]", "reload");
-                play.Runner.WorkPerTurn = work;
-                play.Say("wait 1h");
-                while (play.Runner.StillPassing)
+                foreach (int work in new[] { int.MaxValue, 1 })
                 {
-                    play.Say("reload");
-                    play.Runner.WorkPerTurn = work;
-                    play.Runner.ContinuePassing(DeterministicRandom.Shared);
+                    using Play play = new();
+                    play.Do("found north", "found south", $"found {other}", "gather far:mill", $"order north [{Claim(Crew)}]", "wait 1ms");
+                    play.Do($"later {other} 60 [{loss}]", $"deliver north 60 [{delivery}]", "reload").WaitHour(work);
+                    Assert.Equal(["0 ok", $"60 {news}"], play.Log("north"));
+                    Assert.Equal("60 ok", Assert.Single(play.Log(other)));
+                    Assert.Equal("far:mill", play.Runner.State.Characters.AllCharacters.FindParty(Crew)!.Position!.Area.QualifiedId);
+                    Assert.Equal("far:directors north run", play.Say($"director {Crew}"));
                 }
-
-                // Once the crew is handed over nobody directs it, so there is nobody left to tell or to take.
-                Assert.Equal(settled ? ["0 ok", "60 ok"] : ["0 ok", $"60 {news}"], play.Log("north"));
-                Assert.Equal(settled ? "far:sluice" : "far:mill", play.Runner.State.Characters.AllCharacters.FindParty(Crew)!.Position!.Area.QualifiedId);
-                Assert.Equal(settled ? "nobody" : "far:directors north run", play.Say($"director {Crew}"));
             }
         }
+    }
+
+    /// <summary>Groups that all give people up at one moment each do so, once, with nothing lost on the way.</summary>
+    [Theory]
+    [InlineData(int.MaxValue)]
+    [InlineData(1)]
+    public void Deliveries_at_one_moment_all_go_through(int work)
+    {
+        using Play play = new();
+        const string Ann = "far.porter.ann", Bob = "far.porter.bob";
+        play.Do("found north", "found south", "found west", "person ann far:mill", "person bob far:mill 2", $"order north [{Claim(Ann)}]", $"order south [{Claim(Bob)}]", "wait 1ms");
+        long before = play.Groups.Find("far:directors", "north")!.Wakes;
+        play.Do($"deliver north 60 [{HandOver(Ann, At("far:sluice", 1))}]", $"deliver south 60 [{HandOver(Bob, At("far:sluice", 2))}]", "later west 60 []").WaitHour(work);
+        Assert.Equal(["0 ok", "60 ok"], play.Log("north"));
+        Assert.Equal(["0 ok", "60 ok"], play.Log("south"));
+        Assert.Equal(("far:sluice", "far:sluice"), (play.Who(Ann).Position!.Area.QualifiedId, play.Who(Bob).Position!.Area.QualifiedId));
+
+        // The delivery and its reply: a wake that was put off isn't one.
+        Assert.Equal(before + 2, play.Groups.Find("far:directors", "north")!.Wakes);
+    }
+
+    /// <summary>A hand-over inside an action can't wait for the others, so it is refused, and says what to ask for instead.</summary>
+    [Fact]
+    public void A_group_asks_for_a_hand_over_itself()
+    {
+        using Play play = new();
+        const string Ann = "far.porter.ann";
+        play.Do("found north", "person ann far:mill", $"order north [{Claim(Ann)}]", "wait 1ms");
+        play.Do($$"""order north [{ "action": "far:release", "args": { "who": "{{Ann}}" } }]""");
+        Assert.Contains("needs a group.request of its own", play.Say("wait 1ms"), StringComparison.Ordinal);
+        Assert.Equal("far:directors north run", play.Say($"director {Ann}"));
+        play.Do($"order north [{HandOver(Ann)}]", "wait 1ms");
+        Assert.Equal("nobody", play.Say($"director {Ann}"));
     }
 
     /// <summary>A group that answers the player's arrival by passing someone on hasn't handed them over: they aren't there, whether the other was asked before, after or not at all.</summary>

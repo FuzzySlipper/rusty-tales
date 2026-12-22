@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Scripts;
 
 namespace RustyTales.Sdk.Simulations;
@@ -61,6 +62,9 @@ public sealed class GroupState(string simulation, string id, JsonElement state, 
     /// <summary>When the wake it still owes was due, from the failure until that wake is kept.</summary>
     public long? OwedDueMs { get; internal set; }
 
+    /// <summary>Whether its wake in this pass was put off until the others due in it have woken (<see cref="GroupWake.WaitsForOthers"/>).</summary>
+    internal bool PutOff { get; set; }
+
     internal string Key => $"{Simulation.Length}:{Simulation}.{Id.Length}:{Id}";
 }
 
@@ -100,6 +104,9 @@ public sealed class SimulationsState
     /// answer only after whatever that time brought.
     /// </summary>
     public bool Requesting => Requester is not null;
+
+    /// <summary>The operation <see cref="Requester"/> asked for itself, or null while an action it asked for runs.</summary>
+    public DefinitionType? Requested { get; internal set; }
 
     /// <summary>The area the player set out from, while they are on a journey and in no area; else null.</summary>
     public string? SetOutFrom { get; set; }
@@ -301,6 +308,11 @@ public sealed class SimulationsSection : StateSection<SimulationsState>
             writer.WriteNumber("owed_due", due);
         }
 
+        if (group.PutOff)
+        {
+            writer.WriteBoolean("put_off", true);
+        }
+
         if (group.Areas.Count > 0)
         {
             WriteTexts(writer, "areas", group.Areas);
@@ -447,7 +459,7 @@ public sealed class SimulationsSection : StateSection<SimulationsState>
             return null;
         }
 
-        reader.Fields(json, at, "started", "settled", "wakes", "next", "set_aside", "owed_due", "areas", "directs", "inbox", "state");
+        reader.Fields(json, at, "started", "settled", "wakes", "next", "set_aside", "owed_due", "put_off", "areas", "directs", "inbox", "state");
         if (!json.TryGetProperty("state", out JsonElement stateJson))
         {
             context.Error(at, $"Group \"{entry.Name}\" of {simulation.Id} has no state.");
@@ -466,6 +478,7 @@ public sealed class SimulationsSection : StateSection<SimulationsState>
             NextMs = reader.OptionalTime(json, at, "next"),
             SetAside = reader.Flag(json, at, "set_aside"),
             OwedDueMs = reader.OptionalTime(json, at, "owed_due"),
+            PutOff = reader.Flag(json, at, "put_off"),
             Areas = reader.Texts(json, at, "areas"),
         };
         if (json.TryGetProperty("directs", out JsonElement directs) && reader.Object(directs, $"{at}.directs"))

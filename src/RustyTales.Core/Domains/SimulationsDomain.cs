@@ -87,7 +87,7 @@ public sealed class SimulationsDomain : ITalesDomain
     /// <summary>Script operation <c>transfer_claim</c>: another group directs someone from now on.</summary>
     public static DefinitionType TransferClaimOp { get; } = new(
         "transfer_claim",
-        "Has another group direct someone a group directs already, in one step: a capture, or a change of plans. " + DirectsWhom + " They stay where they are. The group that didn't ask for it is told.",
+        "Has another group direct someone a group directs already, in one step: a capture, or a change of plans. " + DirectsWhom + " They stay where they are. The group that didn't ask for it is told. A group that passes on its own people asks for this in a request of its own, and its wake is run after the others due at that moment.",
         [
             ClaimedCharacter,
             ClaimedParty,
@@ -102,7 +102,7 @@ public sealed class SimulationsDomain : ITalesDomain
     /// <summary>Script operation <c>hand_over</c>: nobody directs someone any more.</summary>
     public static DefinitionType HandOverOp { get; } = new(
         "hand_over",
-        "Ends the claim on someone, and says where they are: also in the area being played, where they are live in the same step. " + DirectsWhom + " In a group's request, it must be the one that directs them.",
+        "Ends the claim on someone, and says where they are: also in the area being played, where they are live in the same step. " + DirectsWhom + " In a group's request, it must be the one that directs them; the request must be for this operation itself, not for an action that uses it, and the wake is run after the others due at that moment, so it has heard of whoever was lost.",
         [
             ClaimedCharacter,
             ClaimedParty,
@@ -146,16 +146,22 @@ public sealed class SimulationsDomain : ITalesDomain
             CampaignContext campaign = CampaignContext.Of(context);
             GroupState group = GroupNamed(context, json) ?? throw new ScriptValueException("transfer_claim needs simulation and group, the group that directs them from now on, outside a group's request");
             IReadOnlyList<Directed> who = Named(campaign, json, out bool split);
+            if (group != context.State.Get(SimulationsSection.Instance).Requester)
+            {
+                AskedDirectly(campaign, TransferClaimOp, who);
+            }
+
             SharedOperation.Refused(campaign.Runner.Claims.Transfer(group, who, json.OptionalText("timers") is string timers ? timers == "hold" : null, split, Cargo(campaign, json), campaign.Dice, campaign.FactSink));
-        }));
+        }, PassesOn));
         domain.ScriptOperation(new ScriptOperation(HandOverOp, (context, json) =>
         {
             CampaignContext campaign = CampaignContext.Of(context);
             GroupState? group = GroupNamed(context, json);
             IReadOnlyList<Directed> who = Named(campaign, json, out bool split);
+            AskedDirectly(campaign, HandOverOp, who);
             CharacterPosition? to = PositionIn(campaign, "hand_over", json, out bool placed);
             SharedOperation.Refused(campaign.Runner.Claims.HandOver(group, who, split, placed, to, Cargo(campaign, json), campaign.Dice, campaign.FactSink));
-        }));
+        }, (_, _) => true));
         domain.Fact("claim", "A group began to direct a character or party, passed them on or handed them over, or their death ended it.");
         domain.Fact("people_absent", "The player came where a group's people might have been, and the group couldn't be woken to say who is there.");
         domain.Fact("group_failed", "A group's wake failed: nothing it did was kept, and time stopped there until `simulation retry` or `simulation set_aside`.");
@@ -163,6 +169,28 @@ public sealed class SimulationsDomain : ITalesDomain
             "simulations",
             Project,
             "{ readonly groups: readonly { readonly simulation: string; readonly group: string; readonly next: number | null; readonly settled: number; readonly waiting: number; readonly running: boolean; readonly directs: readonly string[] }[]; readonly failure: { readonly simulation: string; readonly group: string; readonly at: number; readonly date: string; readonly cause: string } | null } | null"));
+    }
+
+    /// <summary>Whether a <c>transfer_claim</c> that <paramref name="wake"/> asks for gives someone to another group. One that takes them doesn't wait: it is a loss to the other.</summary>
+    private static bool PassesOn(GroupWake wake, JsonElement json)
+    {
+        string own = wake.Simulation;
+        string? named = json.OptionalText("simulation");
+        string? simulation = named is null || named.Contains(':', StringComparison.Ordinal) ? named : $"{own[..own.IndexOf(':', StringComparison.Ordinal)]}:{named}";
+        return simulation is not null && (simulation != own || json.OptionalText("group") != wake.Id);
+    }
+
+    /// <summary>
+    /// Refuses a group that gives up its people through an action or event it asked for. Only a request for
+    /// <paramref name="operation"/> itself can wait until the group has heard what else happens at that moment.
+    /// </summary>
+    private static void AskedDirectly(CampaignContext campaign, DefinitionType operation, IReadOnlyList<Directed> who)
+    {
+        SimulationsState all = campaign.Campaign.Domains.Get(SimulationsSection.Instance);
+        if (all.Requester is GroupState group && all.Requested != operation && who.Any(one => all.DirectorOf(one.Id) == group || (one.Character is Character character && campaign.Runner.Claims.DirectorOf(character) == group)))
+        {
+            throw new ScriptRefusedException($"{operation.Name} gives up people the group directs, so it needs a group.request of its own, not one inside an action or event. Then the group hears first of whoever is lost at the same moment.");
+        }
     }
 
     private static void ApplyStart(DomainContext context, JsonElement json)

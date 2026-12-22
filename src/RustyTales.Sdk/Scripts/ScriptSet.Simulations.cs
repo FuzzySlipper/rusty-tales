@@ -3,6 +3,7 @@ using Jint;
 using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Scripts;
@@ -210,7 +211,7 @@ public sealed partial class ScriptSet
             Whole(Arg(args, 2), "draw's max"))));
         Method(engine, group, "request", 2, args =>
         {
-            Func<DomainContext, string?> apply = RequestOf(engine, module, Arg(args, 1));
+            Func<DomainContext, string?> apply = RequestOf(engine, module, wake, Arg(args, 1));
             Action ask = wake.Asking(Text(args, 0, "request's name"), apply);
             effects.Add(() =>
             {
@@ -256,7 +257,7 @@ public sealed partial class ScriptSet
     }
 
     /// <summary>What a request asks for: a registered operation, or an exported action of a visible module.</summary>
-    private Func<DomainContext, string?> RequestOf(Engine engine, ModuleScriptsLoaded module, JsValue wanted)
+    private Func<DomainContext, string?> RequestOf(Engine engine, ModuleScriptsLoaded module, GroupWake wake, JsValue wanted)
     {
         if (!wanted.IsObject() || wanted.IsArray() || wanted.IsCallable())
         {
@@ -266,11 +267,22 @@ public sealed partial class ScriptSet
         if (wanted.AsObject().Get("action").IsUndefined())
         {
             (ScriptOperation registered, JsonElement fields) = Operation(wanted);
+            wake.WaitsForOthers |= registered.WaitsForOthers?.Invoke(wake, fields) == true;
             return context =>
             {
                 int before = context.Facts.Count;
-                return ApplyOperation(context, module.Id, registered, fields)
-                    ?? context.Facts.Skip(before).OfType<RefusedFact>().FirstOrDefault()?.Reason;
+                SimulationsState all = context.State.Get(SimulationsSection.Instance);
+                DefinitionType? outer = all.Requested;
+                all.Requested = registered.Shape;
+                try
+                {
+                    return ApplyOperation(context, module.Id, registered, fields)
+                        ?? context.Facts.Skip(before).OfType<RefusedFact>().FirstOrDefault()?.Reason;
+                }
+                finally
+                {
+                    all.Requested = outer;
+                }
             };
         }
 

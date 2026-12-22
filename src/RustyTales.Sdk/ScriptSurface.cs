@@ -2,6 +2,7 @@ using System.Text.Json;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Scripts;
+using RustyTales.Sdk.Simulations;
 
 namespace RustyTales.Sdk;
 
@@ -54,7 +55,11 @@ public sealed record ScriptNamespaceQuery(
 /// An operation a domain exposes to data and scripts: its shape (the fields an
 /// <c>{ "op": name, ... }</c> takes) and what it does.
 /// </summary>
-public sealed record ScriptOperation(DefinitionType Shape, Action<DomainContext, JsonElement> Apply);
+/// <param name="WaitsForOthers">
+/// Whether a group whose wake asks for this should first hear what the others due at that moment do
+/// (<see cref="GroupWake.WaitsForOthers"/>), or null when it never needs to.
+/// </param>
+public sealed record ScriptOperation(DefinitionType Shape, Action<DomainContext, JsonElement> Apply, Func<GroupWake, JsonElement, bool>? WaitsForOthers = null);
 
 /// <summary>A typed field of a hook point's query or an event point, as a script sees it: <c>firearm</c>, a text.</summary>
 /// <param name="Type">The value's type; ignored for a <paramref name="Record"/> field.</param>
