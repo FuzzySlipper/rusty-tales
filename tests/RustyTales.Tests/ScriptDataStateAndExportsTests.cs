@@ -30,13 +30,6 @@ public sealed class ScriptDataStateAndExportsTests
 {
     private static readonly DomainRegistry BuiltIn = TalesDomains.Default;
 
-    private static (int Code, string Output) RunCli(TempModules scratch, DomainRegistry domains, params string[] args)
-    {
-        using StringWriter output = new();
-        int code = TalesCli.Run(args, output, scratch.Root, domains);
-        return (code, output.ToString());
-    }
-
     private static string EnsureTinyArt(TempModules scratch)
     {
         string artDir = Path.Combine(scratch.Root, "tiny-art");

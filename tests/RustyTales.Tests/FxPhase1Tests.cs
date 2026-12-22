@@ -224,8 +224,8 @@ public sealed class FxPhase1Tests
         modules.Write("rules/hp.json", """{ "type": "track", "id": "hp", "name": "HP", "max": "10" }""");
         modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "array", "array": [12], "default": true }""");
         string artDir = modules.Module("art", "assets");
-        File.WriteAllBytes(Path.Combine(artDir, "scorch.png"), RuntimeTileMutationTests.SolidPng(16, 16, 40, 30, 20));
-        File.WriteAllBytes(Path.Combine(artDir, "sigil.png"), RuntimeTileMutationTests.SolidPng(16, 16, 240, 220, 120));
+        File.WriteAllBytes(Path.Combine(artDir, "scorch.png"), SolidPng(16, 16, 40, 30, 20));
+        File.WriteAllBytes(Path.Combine(artDir, "sigil.png"), SolidPng(16, 16, 240, 220, 120));
         modules.Write("art/assets.json", """
             [
               { "type": "asset", "id": "scorch", "media": "image", "file": "scorch.png" },
@@ -305,8 +305,8 @@ public sealed class FxPhase1Tests
         modules.Write("rules/hp.json", """{ "type": "track", "id": "hp", "name": "HP", "max": "10" }""");
         modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "array", "array": [12], "default": true }""");
         string artDir = modules.Module("art", "assets");
-        File.WriteAllBytes(Path.Combine(artDir, "scorch.png"), RuntimeTileMutationTests.SolidPng(16, 16, 40, 30, 20));
-        File.WriteAllBytes(Path.Combine(artDir, "sigil.png"), RuntimeTileMutationTests.SolidPng(16, 16, 240, 220, 120));
+        File.WriteAllBytes(Path.Combine(artDir, "scorch.png"), SolidPng(16, 16, 40, 30, 20));
+        File.WriteAllBytes(Path.Combine(artDir, "sigil.png"), SolidPng(16, 16, 240, 220, 120));
         modules.Write("art/assets.json", """
             [
               { "type": "asset", "id": "scorch", "media": "image", "file": "scorch.png" },

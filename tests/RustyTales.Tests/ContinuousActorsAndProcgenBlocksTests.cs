@@ -23,20 +23,6 @@ namespace RustyTales.Tests;
 /// </summary>
 public sealed class ContinuousActorsAndProcgenBlocksTests
 {
-    private static string WriteModuleFiles(TempModules scratch, string id, string manifest, params (string Path, string Content)[] files)
-    {
-        string dir = Path.Combine(scratch.Root, id);
-        Directory.CreateDirectory(dir);
-        File.WriteAllText(Path.Combine(dir, "module.json"), manifest);
-        foreach ((string rel, string content) in files)
-        {
-            string full = Path.Combine(dir, rel);
-            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            File.WriteAllText(full, content);
-        }
-
-        return dir;
-    }
 
     private static ModuleSet LoadValid(string moduleDir, params string[] searchRoots)
     {
@@ -44,9 +30,6 @@ public sealed class ContinuousActorsAndProcgenBlocksTests
         Assert.Empty(set.Diagnostics);
         return set;
     }
-
-    private static byte[] SolidPng(int w, int h, byte r, byte g, byte b) =>
-        RuntimeTileMutationTests.SolidPng(w, h, r, g, b);
 
     private static string Glyphs(GenCanvas c) =>
         string.Join('\n', Enumerable.Range(0, c.Height).Select(y => new string(Enumerable.Range(0, c.Width).Select(x => c.TerrainAt(x, y).Glyph).ToArray())));

@@ -1380,7 +1380,7 @@ public sealed class SharedWorldCompositionProofTests
         scratch.Manifest("tiny-art", """
             { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
             """);
-        File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), RuntimeTileMutationTests.SolidPng(32, 32, 90, 110, 120));
+        File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), SolidPng(32, 32, 90, 110, 120));
         scratch.Write(Path.Combine("tiny-art", "art.json"), """
             [
               { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] },
@@ -1649,7 +1649,7 @@ public sealed class SharedWorldCompositionProofTests
         scratch.Manifest("tiny-art", """
             { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
             """);
-        File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), RuntimeTileMutationTests.SolidPng(32, 32, 90, 110, 120));
+        File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), SolidPng(32, 32, 90, 110, 120));
         scratch.Write(Path.Combine("tiny-art", "art.json"), """
             [
               { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] },
@@ -1887,7 +1887,7 @@ public sealed class SharedWorldCompositionProofTests
         scratch.Manifest("tiny-art", """
             { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
             """);
-        File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), RuntimeTileMutationTests.SolidPng(32, 32, 90, 110, 120));
+        File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), SolidPng(32, 32, 90, 110, 120));
         scratch.Write(Path.Combine("tiny-art", "art.json"), """
             [
               { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] },
@@ -2129,7 +2129,7 @@ public sealed class SharedWorldCompositionProofTests
         scratch.Manifest("tiny-art", """
             { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
             """);
-        File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), RuntimeTileMutationTests.SolidPng(32, 32, 90, 110, 120));
+        File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), SolidPng(32, 32, 90, 110, 120));
         scratch.Write(Path.Combine("tiny-art", "art.json"), """
             [
               { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] },
@@ -2237,7 +2237,7 @@ public sealed class SharedWorldCompositionProofTests
         scratch.Manifest("tiny-art", """
             { "format": 1, "id": "tiny-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
             """);
-        File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), RuntimeTileMutationTests.SolidPng(32, 32, 90, 110, 120));
+        File.WriteAllBytes(Path.Combine(scratch.Root, "tiny-art", "tiles.png"), SolidPng(32, 32, 90, 110, 120));
         scratch.Write(Path.Combine("tiny-art", "art.json"), """
             [
               { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] },

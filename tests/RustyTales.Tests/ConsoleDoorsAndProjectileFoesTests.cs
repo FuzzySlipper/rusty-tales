@@ -25,16 +25,6 @@ namespace RustyTales.Tests;
 /// </summary>
 public sealed class ConsoleDoorsAndProjectileFoesTests
 {
-    private static string WriteModuleFiles(TempModules scratch, string dirName, string manifestJson, params (string RelPath, string Content)[] files)
-    {
-        string moduleDir = scratch.Manifest(dirName, manifestJson);
-        foreach ((string rel, string content) in files)
-        {
-            scratch.Write(Path.Combine(dirName, rel), content);
-        }
-
-        return moduleDir;
-    }
 
     private static ModuleSet LoadValid(string moduleDir, params string[] searchRoots)
     {

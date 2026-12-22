@@ -114,8 +114,8 @@ public sealed class WitnessAndActorStateTests
               { "type": "asset", "id": "guard_sheet", "media": "sheet", "file": "guard.png", "frame_size": [16, 16], "faces": "right", "height": 1.0 }
             ]
             """);
-        File.WriteAllBytes(Path.Combine(scratch.Root, "wit-art", "tiles.png"), ActorSchedulesPatrolsAndContactTests.SolidPng(32, 16, 80, 120, 80));
-        File.WriteAllBytes(Path.Combine(scratch.Root, "wit-art", "guard.png"), ActorSchedulesPatrolsAndContactTests.SolidPng(16, 16, 200, 60, 60));
+        File.WriteAllBytes(Path.Combine(scratch.Root, "wit-art", "tiles.png"), SolidPng(32, 16, 80, 120, 80));
+        File.WriteAllBytes(Path.Combine(scratch.Root, "wit-art", "guard.png"), SolidPng(16, 16, 200, 60, 60));
 
         string campDir = scratch.Module("wit-camp", "campaign", requires: """{ "id": "wit-rules", "version": "^0.1.0" }, { "id": "wit-art", "version": "^0.1.0" }""");
         scratch.Write("wit-camp/campaign.json", """

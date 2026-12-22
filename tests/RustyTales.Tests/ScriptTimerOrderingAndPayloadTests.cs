@@ -33,13 +33,6 @@ public sealed class ScriptTimerOrderingAndPayloadTests
         public override long NowMs => CurrentMs;
     }
 
-    private static (int Code, string Output) RunCli(TempModules scratch, params string[] args)
-    {
-        using StringWriter output = new();
-        int code = TalesCli.Run(args, output, scratch.Root, BuiltIn);
-        return (code, output.ToString());
-    }
-
     private static (string RulesDir, string CampDir) CreatePair(
         TempModules scratch,
         string rulesId,

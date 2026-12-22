@@ -28,13 +28,6 @@ public sealed class ItemPlaceAndShopOfferTests
 {
     private static readonly DomainRegistry BuiltIn = TalesDomains.Default;
 
-    private static (int Code, string Output) RunCli(TempModules scratch, params string[] args)
-    {
-        using StringWriter output = new();
-        int code = TalesCli.Run(args, output, scratch.Root, BuiltIn);
-        return (code, output.ToString());
-    }
-
     private static decimal GoldTotal(CampaignRunner runner) =>
         runner.State.Party.Sum(m => m.Balances.GetValueOrDefault("gold"));
 

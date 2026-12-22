@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Text;
 using RustyTales.Cli;
 using RustyTales.Core.Authoring;
@@ -16,56 +15,6 @@ namespace RustyTales.Tests;
 
 public sealed class TimeWorldAndCellConditionTests
 {
-    private static byte[] SolidPng(int width, int height, byte r, byte g, byte b)
-    {
-        using MemoryStream raw = new();
-        for (int y = 0; y < height; y++)
-        {
-            raw.WriteByte(0);
-            for (int x = 0; x < width; x++)
-            {
-                raw.Write([r, g, b, 255]);
-            }
-        }
-
-        using MemoryStream compressed = new();
-        using (ZLibStream zlib = new(compressed, CompressionLevel.Fastest, leaveOpen: true))
-        {
-            raw.Position = 0;
-            raw.CopyTo(zlib);
-        }
-
-        using MemoryStream png = new();
-        png.Write([137, 80, 78, 71, 13, 10, 26, 10]);
-        WriteChunk(png, "IHDR", [
-            (byte)(width >> 24), (byte)(width >> 16), (byte)(width >> 8), (byte)width,
-            (byte)(height >> 24), (byte)(height >> 16), (byte)(height >> 8), (byte)height,
-            8, 6, 0, 0, 0,
-        ]);
-        WriteChunk(png, "IDAT", compressed.ToArray());
-        WriteChunk(png, "IEND", []);
-        return png.ToArray();
-    }
-
-    private static void WriteChunk(Stream dst, string type, byte[] data)
-    {
-        byte[] typeBytes = Encoding.ASCII.GetBytes(type);
-        dst.Write([(byte)(data.Length >> 24), (byte)(data.Length >> 16), (byte)(data.Length >> 8), (byte)data.Length]);
-        dst.Write(typeBytes);
-        dst.Write(data);
-        uint crc = 0xFFFFFFFFu;
-        foreach (byte b in typeBytes.Concat(data))
-        {
-            crc ^= b;
-            for (int i = 0; i < 8; i++)
-            {
-                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
-            }
-        }
-
-        crc ^= 0xFFFFFFFFu;
-        dst.Write([(byte)(crc >> 24), (byte)(crc >> 16), (byte)(crc >> 8), (byte)crc]);
-    }
 
     private static string WriteMoongateFixture(string root)
     {

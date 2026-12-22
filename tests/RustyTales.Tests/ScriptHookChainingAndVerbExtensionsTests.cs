@@ -58,13 +58,6 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
         }
     }
 
-    private static (int Code, string Output) RunCli(TempModules scratch, params string[] args)
-    {
-        using StringWriter output = new();
-        int code = TalesCli.Run(args, output, scratch.Root, BuiltIn);
-        return (code, output.ToString());
-    }
-
     private static void WriteMinimalBase(
         TempModules scratch,
         string rulesId,

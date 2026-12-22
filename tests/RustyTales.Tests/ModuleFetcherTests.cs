@@ -393,14 +393,4 @@ public sealed class ModuleUpdateTests
             Environment.SetEnvironmentVariable(InstalledModules.DirectoryVariable, previous);
         }
     }
-
-    private static void CopyDirectory(string source, string destination)
-    {
-        foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
-        {
-            string target = Path.Combine(destination, Path.GetRelativePath(source, file));
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(file, target);
-        }
-    }
 }

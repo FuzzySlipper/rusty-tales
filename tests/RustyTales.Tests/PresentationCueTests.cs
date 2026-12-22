@@ -254,7 +254,7 @@ public sealed class PresentationCueTests
           "scripts": { "files": ["scripts/main.ts"] }
         }
         """);
-        File.WriteAllBytes(Path.Combine(moduleDir, "tiles.png"), RuntimeTileMutationTests.SolidPng(64, 32, 90, 110, 120));
+        File.WriteAllBytes(Path.Combine(moduleDir, "tiles.png"), SolidPng(64, 32, 90, 110, 120));
         modules.Write("tile-cue/map.json", """
         [
           { "type": "asset", "id": "sheet", "media": "sheet", "file": "tiles.png", "frame_size": [32, 32] },

@@ -441,16 +441,6 @@ public sealed class LargePartyTests
         }
     }
 
-    private static void CopyDirectory(string source, string target)
-    {
-        foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
-        {
-            string destination = Path.Combine(target, Path.GetRelativePath(source, file));
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            File.Copy(file, destination);
-        }
-    }
-
     private static string Pack(string module, TempModules scratch, string library, bool includeModules)
     {
         string target = Path.Combine(library, $"{Path.GetFileName(module)}-0.1.0.rpak");

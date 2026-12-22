@@ -219,16 +219,6 @@ public sealed class TacticalChoreographyTests
         });
     }
 
-    private static void CopyDirectory(string from, string to)
-    {
-        foreach (string file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
-        {
-            string target = Path.Combine(to, Path.GetRelativePath(from, file));
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(file, target);
-        }
-    }
-
     private static void WriteCampaign(TempModules temp, string definitions)
     {
         temp.Write("camp/module.json", """

@@ -318,14 +318,4 @@ public sealed class DiagnosticCombatTraceAcceptanceTests
             true);
         return new CombatObservation(CombatPhase.AwaitingAction, 1, actor.Id, decision, null, null, [], []);
     }
-
-    private static void CopyDirectory(string source, string destination)
-    {
-        foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
-        {
-            string target = Path.Combine(destination, Path.GetRelativePath(source, file));
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(file, target);
-        }
-    }
 }

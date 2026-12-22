@@ -1,5 +1,3 @@
-using System.Buffers.Binary;
-using System.IO.Compression;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
@@ -388,7 +386,7 @@ public sealed class WorldStreamingTests
             ]
             """,
         });
-        File.WriteAllBytes(Path.Combine(assetsDir, "pixel.png"), CreateRgbaPng(4, 4, (_, _) => (255, 255, 255, 255)));
+        File.WriteAllBytes(Path.Combine(assetsDir, "pixel.png"), RgbaPng(4, 4, (_, _) => (255, 255, 255, 255)));
         return (rulesDir, assetsDir);
     }
 
@@ -474,7 +472,7 @@ public sealed class WorldStreamingTests
             """,
         });
         Directory.CreateDirectory(Path.Combine(modDir, "sprites"));
-        File.WriteAllBytes(Path.Combine(modDir, "sprites", "torch.png"), CreateRgbaPng(16, 16, (_, _) => (255, 180, 40, 255)));
+        File.WriteAllBytes(Path.Combine(modDir, "sprites", "torch.png"), RgbaPng(16, 16, (_, _) => (255, 180, 40, 255)));
         return modDir;
     }
 
@@ -533,7 +531,7 @@ public sealed class WorldStreamingTests
         });
 
         Directory.CreateDirectory(Path.Combine(modDir, "sprites"));
-        File.WriteAllBytes(Path.Combine(modDir, "sprites", "torch.png"), CreateRgbaPng(16, 16, (_, _) => (255, 180, 40, 255)));
+        File.WriteAllBytes(Path.Combine(modDir, "sprites", "torch.png"), RgbaPng(16, 16, (_, _) => (255, 180, 40, 255)));
 
         string sectorsDir = Path.Combine(modDir, "sectors");
         Directory.CreateDirectory(sectorsDir);
@@ -642,7 +640,7 @@ public sealed class WorldStreamingTests
         });
 
         Directory.CreateDirectory(Path.Combine(modDir, "sprites"));
-        File.WriteAllBytes(Path.Combine(modDir, "sprites", "npc.png"), CreateRgbaPng(16, 24, (_, _) => (90, 140, 210, 255)));
+        File.WriteAllBytes(Path.Combine(modDir, "sprites", "npc.png"), RgbaPng(16, 24, (_, _) => (90, 140, 210, 255)));
 
         string sectorsDir = Path.Combine(modDir, "sectors");
         Directory.CreateDirectory(sectorsDir);
@@ -761,8 +759,8 @@ public sealed class WorldStreamingTests
         });
 
         Directory.CreateDirectory(Path.Combine(modDir, "textures"));
-        File.WriteAllBytes(Path.Combine(modDir, "textures", "tex.png"), CreateRgbaPng(8, 8, (_, _) => (128, 128, 128, 255)));
-        File.WriteAllBytes(Path.Combine(modDir, "textures", "oak.png"), CreateRgbaPng(8, 8, (_, _) => (40, 120, 40, 255)));
+        File.WriteAllBytes(Path.Combine(modDir, "textures", "tex.png"), RgbaPng(8, 8, (_, _) => (128, 128, 128, 255)));
+        File.WriteAllBytes(Path.Combine(modDir, "textures", "oak.png"), RgbaPng(8, 8, (_, _) => (40, 120, 40, 255)));
 
         int total = tileSize * gridSize;
         float[] refHeights = new float[total * total];
@@ -794,7 +792,7 @@ public sealed class WorldStreamingTests
         {
             for (int px = 0; px < gridSize; px++)
             {
-                byte[] hPng = CreateRgbaPng(pagePixels, pagePixels, (lx, lz) =>
+                byte[] hPng = RgbaPng(pagePixels, pagePixels, (lx, lz) =>
                 {
                     int gx = Math.Clamp((px * tileSize) + lx - apron, 0, total - 1);
                     int gz = Math.Clamp((py * tileSize) + lz - apron, 0, total - 1);
@@ -803,7 +801,7 @@ public sealed class WorldStreamingTests
                 });
                 File.WriteAllBytes(Path.Combine(hDir, $"h_{px}_{py}.png"), hPng);
 
-                byte[] gPng = CreateRgbaPng(pagePixels, pagePixels, (lx, lz) =>
+                byte[] gPng = RgbaPng(pagePixels, pagePixels, (lx, lz) =>
                 {
                     int gx = Math.Clamp((px * tileSize) + lx - apron, 0, total - 1);
                     int gz = Math.Clamp((py * tileSize) + lz - apron, 0, total - 1);
@@ -865,72 +863,5 @@ public sealed class WorldStreamingTests
         }
 
         return new PlaceMeshBinary([.. positions], [.. normals], [.. uvs], [.. travel], [.. indices], [.. parts]).Write();
-    }
-
-    private static byte[] CreateRgbaPng(int width, int height, Func<int, int, (byte R, byte G, byte B, byte A)> pixel)
-    {
-        byte[] raw = new byte[height * (1 + (width * 4))];
-        int o = 0;
-        for (int y = 0; y < height; y++)
-        {
-            raw[o++] = 0;
-            for (int x = 0; x < width; x++)
-            {
-                (byte r, byte g, byte b, byte a) = pixel(x, y);
-                raw[o++] = r;
-                raw[o++] = g;
-                raw[o++] = b;
-                raw[o++] = a;
-            }
-        }
-
-        using MemoryStream idatStream = new();
-        using (ZLibStream zlib = new(idatStream, CompressionLevel.Fastest, leaveOpen: true))
-        {
-            zlib.Write(raw, 0, raw.Length);
-        }
-
-        using MemoryStream png = new();
-        png.Write([0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A]);
-        byte[] ihdr = new byte[13];
-        BinaryPrimitives.WriteInt32BigEndian(ihdr.AsSpan(0, 4), width);
-        BinaryPrimitives.WriteInt32BigEndian(ihdr.AsSpan(4, 4), height);
-        ihdr[8] = 8;
-        ihdr[9] = 6;
-        WriteChunk(png, "IHDR", ihdr);
-        WriteChunk(png, "IDAT", idatStream.ToArray());
-        WriteChunk(png, "IEND", []);
-        return png.ToArray();
-    }
-
-    private static void WriteChunk(Stream output, string type, byte[] data)
-    {
-        Span<byte> len = stackalloc byte[4];
-        BinaryPrimitives.WriteInt32BigEndian(len, data.Length);
-        output.Write(len);
-        byte[] typeBytes = Encoding.ASCII.GetBytes(type);
-        output.Write(typeBytes);
-        output.Write(data);
-        uint crc = Crc32(typeBytes, data);
-        BinaryPrimitives.WriteUInt32BigEndian(len, crc);
-        output.Write(len);
-    }
-
-    private static uint Crc32(byte[] a, byte[] b)
-    {
-        uint crc = 0xFFFFFFFFu;
-        foreach (byte[] buf in new[] { a, b })
-        {
-            foreach (byte v in buf)
-            {
-                crc ^= v;
-                for (int i = 0; i < 8; i++)
-                {
-                    crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
-                }
-            }
-        }
-
-        return ~crc;
     }
 }

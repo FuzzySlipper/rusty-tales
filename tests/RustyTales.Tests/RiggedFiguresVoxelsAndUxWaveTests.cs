@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
@@ -34,93 +33,11 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
 {
     private static readonly string SentinelGlb = Path.Combine(Rules.RepositoryRoot, "modules", "wizardry-art", "models", "clockwork_sentinel.glb");
 
-    private static string WriteModuleFiles(TempModules scratch, string dirName, string manifestJson, params (string RelPath, string Content)[] files)
-    {
-        string moduleDir = scratch.Manifest(dirName, manifestJson);
-        foreach ((string rel, string content) in files)
-        {
-            string full = Path.Combine(moduleDir, rel);
-            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            File.WriteAllText(full, content);
-        }
-
-        return moduleDir;
-    }
-
     private static ModuleSet LoadValid(string moduleDir, params string[] searchRoots)
     {
         ModuleSet set = ModuleLoader.Load(moduleDir, searchRoots);
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
         return set;
-    }
-
-    private static byte[] SolidPng(int width, int height, byte r, byte g, byte b)
-    {
-        using MemoryStream raw = new();
-        for (int y = 0; y < height; y++)
-        {
-            raw.WriteByte(0);
-            for (int x = 0; x < width; x++)
-            {
-                raw.Write([r, g, b, 255]);
-            }
-        }
-
-        using MemoryStream compressed = new();
-        using (ZLibStream zlib = new(compressed, CompressionLevel.Fastest, leaveOpen: true))
-        {
-            raw.Position = 0;
-            raw.CopyTo(zlib);
-        }
-
-        using MemoryStream png = new();
-        png.Write([137, 80, 78, 71, 13, 10, 26, 10]);
-        WriteChunk(png, "IHDR", [
-            (byte)(width >> 24), (byte)(width >> 16), (byte)(width >> 8), (byte)width,
-            (byte)(height >> 24), (byte)(height >> 16), (byte)(height >> 8), (byte)height,
-            8, 6, 0, 0, 0,
-        ]);
-        WriteChunk(png, "IDAT", compressed.ToArray());
-        WriteChunk(png, "IEND", []);
-        return png.ToArray();
-    }
-
-    private static void WriteChunk(Stream output, string type, byte[] data)
-    {
-        byte[] typeBytes = Encoding.ASCII.GetBytes(type);
-        output.Write([
-            (byte)(data.Length >> 24), (byte)(data.Length >> 16), (byte)(data.Length >> 8), (byte)data.Length,
-        ]);
-        output.Write(typeBytes);
-        output.Write(data);
-        uint crc = Crc32(typeBytes, data);
-        output.Write([
-            (byte)(crc >> 24), (byte)(crc >> 16), (byte)(crc >> 8), (byte)crc,
-        ]);
-    }
-
-    private static uint Crc32(byte[] a, byte[] b)
-    {
-        uint crc = 0xFFFFFFFFu;
-        foreach (byte x in a)
-        {
-            crc ^= x;
-            for (int i = 0; i < 8; i++)
-            {
-                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
-            }
-        }
-
-        foreach (byte x in b)
-        {
-            crc ^= x;
-            for (int i = 0; i < 8; i++)
-            {
-                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
-            }
-        }
-
-        return ~crc;
     }
 
     [Fact]

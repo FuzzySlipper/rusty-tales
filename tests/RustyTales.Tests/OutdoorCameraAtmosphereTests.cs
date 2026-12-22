@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Numerics;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -335,73 +334,6 @@ public sealed class OutdoorCameraAtmosphereTests
         (byte R, byte G, byte B, byte A) tl,
         (byte R, byte G, byte B, byte A) tr,
         (byte R, byte G, byte B, byte A) bl,
-        (byte R, byte G, byte B, byte A) br)
-    {
-        byte[] raw =
-        [
-            0, tl.R, tl.G, tl.B, tl.A, tr.R, tr.G, tr.B, tr.A,
-            0, bl.R, bl.G, bl.B, bl.A, br.R, br.G, br.B, br.A,
-        ];
-        using MemoryStream idatStream = new();
-        using (ZLibStream zlib = new(idatStream, CompressionLevel.Fastest, leaveOpen: true))
-        {
-            zlib.Write(raw, 0, raw.Length);
-        }
-
-        byte[] ihdr =
-        [
-            0, 0, 0, 2, // width 2
-            0, 0, 0, 2, // height 2
-            8, 6, 0, 0, 0, // 8-bit RGBA
-        ];
-
-        using MemoryStream png = new();
-        png.Write([137, 80, 78, 71, 13, 10, 26, 10]);
-        WriteChunk(png, "IHDR", ihdr);
-        WriteChunk(png, "IDAT", idatStream.ToArray());
-        WriteChunk(png, "IEND", []);
-        return png.ToArray();
-    }
-
-    private static void WriteChunk(Stream dst, string type, byte[] data)
-    {
-        Span<byte> len = stackalloc byte[4];
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(len, (uint)data.Length);
-        dst.Write(len);
-        byte[] typeBytes = Encoding.ASCII.GetBytes(type);
-        dst.Write(typeBytes);
-        dst.Write(data);
-
-        uint crc = Crc32(typeBytes, data);
-        Span<byte> crcBytes = stackalloc byte[4];
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(crcBytes, crc);
-        dst.Write(crcBytes);
-    }
-
-    private static uint Crc32(byte[] a, byte[] b)
-    {
-        uint crc = 0xFFFF_FFFFu;
-        foreach (byte v in a)
-        {
-            crc = StepCrc(crc, v);
-        }
-
-        foreach (byte v in b)
-        {
-            crc = StepCrc(crc, v);
-        }
-
-        return crc ^ 0xFFFF_FFFFu;
-    }
-
-    private static uint StepCrc(uint crc, byte v)
-    {
-        crc ^= v;
-        for (int i = 0; i < 8; i++)
-        {
-            crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB8_8320u : crc >> 1;
-        }
-
-        return crc;
-    }
+        (byte R, byte G, byte B, byte A) br) =>
+        RgbaPng(2, 2, (x, y) => (x, y) switch { (0, 0) => tl, (1, 0) => tr, (0, 1) => bl, _ => br });
 }

@@ -320,13 +320,4 @@ public sealed class TacticsMovementTests
 
         return Path.Combine(modules.Root, "tactics-crawler");
     }
-
-    private static void CopyDirectory(string from, string to)
-    {
-        Directory.CreateDirectory(to);
-        foreach (string file in Directory.GetFiles(from))
-        {
-            File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
-        }
-    }
 }

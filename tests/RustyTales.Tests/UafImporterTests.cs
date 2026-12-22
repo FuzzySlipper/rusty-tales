@@ -1,6 +1,4 @@
 using System.Buffers.Binary;
-using System.IO.Compression;
-using System.Text;
 using System.Text.Json;
 using RustyTales.Cli;
 using RustyTales.Core.Authoring.Uaf;
@@ -1211,67 +1209,17 @@ public sealed class UafImporterTests
 
     private static byte[] BuildRgb24Png(int width, int height)
     {
-        using MemoryStream raw = new();
+        using MemoryStream rows = new();
         for (int y = 0; y < height; y++)
         {
-            raw.WriteByte(0); // filter None
+            rows.WriteByte(0); // filter None
             for (int x = 0; x < width; x++)
             {
-                raw.WriteByte(160);
-                raw.WriteByte(90);
-                raw.WriteByte(60);
+                rows.Write([160, 90, 60]);
             }
         }
 
-        using MemoryStream compressed = new();
-        using (ZLibStream zlib = new(compressed, CompressionLevel.Fastest, leaveOpen: true))
-        {
-            byte[] scan = raw.ToArray();
-            zlib.Write(scan, 0, scan.Length);
-        }
-
-        byte[] ihdr = new byte[13];
-        BinaryPrimitives.WriteUInt32BigEndian(ihdr.AsSpan(0), (uint)width);
-        BinaryPrimitives.WriteUInt32BigEndian(ihdr.AsSpan(4), (uint)height);
-        ihdr[8] = 8; // 8-bit
-        ihdr[9] = 2; // RGB (not RGBA!)
-
-        using MemoryStream png = new();
-        png.Write([0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A]);
-        WriteChunk(png, "IHDR"u8, ihdr);
-        WriteChunk(png, "IDAT"u8, compressed.ToArray());
-        WriteChunk(png, "IEND"u8, []);
-        return png.ToArray();
-    }
-
-    private static void WriteChunk(Stream output, ReadOnlySpan<byte> type, ReadOnlySpan<byte> payload)
-    {
-        Span<byte> len = stackalloc byte[4];
-        BinaryPrimitives.WriteUInt32BigEndian(len, (uint)payload.Length);
-        output.Write(len);
-        output.Write(type);
-        output.Write(payload);
-
-        uint crc = 0xFFFF_FFFFu;
-        crc = UpdateCrc(crc, type);
-        crc = UpdateCrc(crc, payload);
-        Span<byte> crcBytes = stackalloc byte[4];
-        BinaryPrimitives.WriteUInt32BigEndian(crcBytes, crc ^ 0xFFFF_FFFFu);
-        output.Write(crcBytes);
-    }
-
-    private static uint UpdateCrc(uint crc, ReadOnlySpan<byte> data)
-    {
-        foreach (byte b in data)
-        {
-            crc ^= b;
-            for (int k = 0; k < 8; k++)
-            {
-                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB8_8320u : crc >> 1;
-            }
-        }
-
-        return crc;
+        return Png(width, height, colourType: 2, rows.ToArray()); // RGB, not RGBA
     }
 
     private sealed class TempDirectory : IDisposable

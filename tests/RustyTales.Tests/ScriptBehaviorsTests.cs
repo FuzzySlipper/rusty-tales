@@ -105,13 +105,6 @@ public sealed class ScriptBehaviorsTests
         });
         """;
 
-    private static (int Code, string Output) RunCli(TempModules scratch, params string[] args)
-    {
-        using StringWriter output = new();
-        int code = TalesCli.Run(args, output, scratch.Root, BuiltIn);
-        return (code, output.ToString());
-    }
-
     /// <summary>A ruleset, two unrelated behavior extensions and a campaign with two areas that both hold barrel_1.</summary>
     private static string CreateFixture(TempModules scratch, string? hallObjects = null, string campaignScript = "")
     {

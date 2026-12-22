@@ -28,13 +28,6 @@ public sealed class ContextHelpAndScopedSchemaTests
 {
     private static readonly DomainRegistry BuiltIn = TalesDomains.Default;
 
-    private static (int Code, string Output) RunCli(TempModules scratch, params string[] args)
-    {
-        using StringWriter output = new();
-        int code = TalesCli.Run(args, output, scratch.Root, BuiltIn);
-        return (code, output.ToString());
-    }
-
     [Fact]
     public void PartyFree_Puzzle_Help_Is_Concise_While_HelpAll_Is_Complete_And_ScopedSchema_Is_Focused()
     {

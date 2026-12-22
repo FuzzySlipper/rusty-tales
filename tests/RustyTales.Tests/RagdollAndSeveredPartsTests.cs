@@ -288,19 +288,4 @@ public sealed class RagdollAndSeveredPartsTests
             }
         }
     }
-
-    private static string WriteModuleFiles(TempModules scratch, string id, string manifest, params (string Path, string Content)[] files)
-    {
-        string dir = Path.Combine(scratch.Root, id);
-        Directory.CreateDirectory(dir);
-        File.WriteAllText(Path.Combine(dir, "module.json"), manifest);
-        foreach ((string rel, string content) in files)
-        {
-            string full = Path.Combine(dir, rel);
-            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            File.WriteAllText(full, content);
-        }
-
-        return dir;
-    }
 }
