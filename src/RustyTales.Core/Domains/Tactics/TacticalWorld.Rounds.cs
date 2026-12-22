@@ -127,7 +127,7 @@ internal sealed partial class TacticalWorld
     private bool BeginOrders(long atMs)
     {
         List<RoundOrder> orders = _state.Pacing.Orders;
-        List<RoundOrder> due = orders.Where(order => !order.Begun && order.AtMs <= atMs).ToList();
+        List<RoundOrder> due = orders.Where(order => order.AtMs <= atMs).ToList();
         if (due.Count == 0)
         {
             return false;
@@ -164,7 +164,8 @@ internal sealed partial class TacticalWorld
             {
                 if (order.Otherwise is not null || order.Target is not null)
                 {
-                    orders.Add(order with { Begun = true });
+                    ActorState state = StateOf(actor);
+                    state.Action = state.Action! with { Order = order };
                 }
 
                 continue;
@@ -201,25 +202,25 @@ internal sealed partial class TacticalWorld
     /// <summary>
     /// <paramref name="actor"/>'s action no longer reaches whom it was aimed at as it lands. An order that named them is
     /// lost and strikes no one else. With a fallback in the order, the action ends there and the fallback begins once they
-    /// are ready. Returns false for anything else, which aims again.
+    /// are ready, if that is in the round being played and they have no newer order. Returns false for anything else, which aims again.
     /// </summary>
     private bool LosesOrder(Actor actor, RunningAction running)
     {
-        List<RoundOrder> orders = _state.Pacing.Orders;
-        string key = TacticsRounds.KeyOf(actor);
-        if (orders.FirstOrDefault(order => order.Begun && order.Key == key) is not RoundOrder order)
+        if (running.Order is not RoundOrder order)
         {
             return false;
         }
 
-        orders.Remove(order);
+        TacticsPacingState pacing = _state.Pacing;
+        ActorState state = StateOf(actor);
+        long atMs = Math.Max(NowMs, state.ReadyMs);
+        RoundOrder? instead = pacing.Phase == "landing" && atMs < pacing.RoundEndsMs && !pacing.Orders.Any(newer => newer.Key == order.Key) ? order.Otherwise : null;
         string why = running.Target is string target && Body(target) is null && ActorById(target) is null ? "its target is gone" : "its target is out of reach";
-        ReportLost(actor, order, why, order.Otherwise);
-        if (order.Otherwise is RoundOrder otherwise)
+        ReportLost(actor, order, why, instead);
+        if (instead is not null)
         {
-            ActorState state = actor.Body.Actors[actor.Id];
             state.Action = null;
-            orders.Add(otherwise with { AtMs = Math.Max(NowMs, state.ReadyMs) });
+            pacing.Orders.Add(instead with { AtMs = atMs });
         }
 
         return true;

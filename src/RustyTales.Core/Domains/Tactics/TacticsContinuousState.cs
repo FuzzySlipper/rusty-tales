@@ -417,7 +417,6 @@ public sealed partial class TacticsSection
         if (order.Action is not null) writer.WriteString("action", order.Action);
         if (order.Target is not null) writer.WriteString("target", order.Target);
         if (order.AtMs > 0) writer.WriteNumber("at_ms", order.AtMs);
-        if (order.Begun) writer.WriteBoolean("begun", true);
         if (order.Otherwise is RoundOrder otherwise)
         {
             writer.WritePropertyName("otherwise");
@@ -432,8 +431,7 @@ public sealed partial class TacticsSection
         json.TryGetProperty("action", out JsonElement action) ? action.GetString() : null,
         json.TryGetProperty("target", out JsonElement target) ? target.GetString() : null,
         json.TryGetProperty("otherwise", out JsonElement otherwise) ? ReadOrder(otherwise) : null,
-        json.TryGetProperty("at_ms", out JsonElement at) ? at.GetInt64() : 0,
-        json.TryGetProperty("begun", out JsonElement begun) && begun.GetBoolean());
+        json.TryGetProperty("at_ms", out JsonElement at) ? at.GetInt64() : 0);
 
     private static void ReadContinuousExtensions(JsonElement json, TacticsState state, StateReadContext context)
     {

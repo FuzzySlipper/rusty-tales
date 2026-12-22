@@ -1534,8 +1534,8 @@ slow one, and the rules for one moment are those of simultaneous turns on a
 separate screen: all blows of a moment land, then the fallen fall, then what else
 was due happens. A foe that isn't in reach comes closer and acts in the same
 round if it still can. A shot in flight strikes when it arrives. An order at someone by
-name is lost if they are gone when it lands, and strikes no one else; one that named nobody
-aims again. If the party falls, nobody acts for the rest of the round, and its defeat
+name is lost if they are gone when it lands, and strikes no one else, even when it takes
+longer than the round; one that named nobody aims again. If the party falls, nobody acts for the rest of the round, and its defeat
 comes as the round ends. After either
 kind of round the party may move for `turn_movement_ms`.
 

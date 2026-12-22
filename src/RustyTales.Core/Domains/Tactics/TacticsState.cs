@@ -16,6 +16,7 @@ public sealed record BodyMotion(string Kind, int X, int Y, Facing Facing, IReadO
 /// </summary>
 /// <param name="Item">The item copy it uses, or null.</param>
 /// <param name="FollowUp">Whether the actor started it on its own after another action.</param>
+/// <param name="Order">The order of a round of simultaneous turns it carries out, when that named a target or a fallback. It holds until the action lands, however many rounds that takes.</param>
 public sealed record RunningAction(
     string Action,
     int Phase,
@@ -28,7 +29,8 @@ public sealed record RunningAction(
     long FullChargeMs = 0,
     long MaxHoldMs = 0,
     decimal Charge = 0m,
-    long HeldMs = 0)
+    long HeldMs = 0,
+    RoundOrder? Order = null)
 {
     public string PhaseName => TacticsActionTypes.Phases[Phase];
 
@@ -375,7 +377,7 @@ public sealed partial class TacticsState
 /// <summary>
 /// <c>{ "areas": { "&lt;area&gt;": { "&lt;body&gt;": { "at": [x, y], "facing", "slots": [...],
 /// "route_next"?, "wait"?, "members"?: { "&lt;member&gt;": character ID }, "places"?: { "&lt;character&gt;": position }, "actors"?: { "&lt;actor&gt;": { "action"?: { "id", "phase", "phase_start_ms",
-/// "durations_ms": [4], "item_slot"?, "follow_up"?, "target"? }, "cooldowns"?: { "&lt;action&gt;": ms }, "ready_ms"? } }, "motion"?: { "kind", "to": [x, y], "facing", "slots", "start_ms", "end_ms" } } } },
+/// "durations_ms": [4], "item_slot"?, "follow_up"?, "target"?, "order"? }, "cooldowns"?: { "&lt;action&gt;": ms }, "ready_ms"? } }, "motion"?: { "kind", "to": [x, y], "facing", "slots", "start_ms", "end_ms" } } } },
 /// "next_wait"?, "fallen"?: [ { "area", "id", "name", "expires_at_ms", "body": as an area's } ], "defeated"?: { "&lt;area&gt;": [ body IDs ] }, "vacated"?: { "&lt;area&gt;": [ "body:member" ] }, "projectiles"?: [ see <see cref="Projectile"/> ], "next_projectile"? }</c>.
 /// </summary>
 public sealed partial class TacticsSection : StateSection<TacticsState>
@@ -384,7 +386,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
 
     public override string Id => "tactics";
 
-    public override int Version => 8;
+    public override int Version => 9;
 
     public override TacticsState Create() => new();
 
@@ -726,6 +728,12 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
                     writer.WriteNumber("held_ms", action.HeldMs);
                 }
 
+                if (action.Order is RoundOrder order)
+                {
+                    writer.WritePropertyName("order");
+                    WriteOrder(writer, order);
+                }
+
                 writer.WriteEndObject();
             }
 
@@ -847,7 +855,8 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
         long maxHoldMs = json.TryGetProperty("max_hold_ms", out JsonElement maxEl) && maxEl.TryGetInt64(out long mh) && mh >= 0 ? mh : 0;
         decimal charge = json.TryGetProperty("charge", out JsonElement chEl) && chEl.TryGetDecimal(out decimal ch) ? Math.Clamp(ch, 0m, 1m) : 0m;
         long heldMs = json.TryGetProperty("held_ms", out JsonElement heldEl) && heldEl.TryGetInt64(out long hm) && hm >= 0 ? hm : 0;
-        return new RunningAction(id, phaseIndex, start, durations, slot is int saved ? ItemBinding.Saved(saved) : null, followUp, target, holding, fullChargeMs, maxHoldMs, charge, heldMs);
+        RoundOrder? order = json.TryGetProperty("order", out JsonElement orderEl) ? ReadOrder(orderEl) : null;
+        return new RunningAction(id, phaseIndex, start, durations, slot is int saved ? ItemBinding.Saved(saved) : null, followUp, target, holding, fullChargeMs, maxHoldMs, charge, heldMs, order);
     }
 
     private static void WriteCell(Utf8JsonWriter writer, string name, int x, int y)

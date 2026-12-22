@@ -14,8 +14,7 @@ namespace RustyTales.Core.Domains.Tactics;
 /// <param name="Action">The ordered action's ID.</param>
 /// <param name="Target">Whom the player named, as they typed it.</param>
 /// <param name="Otherwise">What they do instead when the action can't begin, or no longer reaches whom it was aimed at as it lands.</param>
-/// <param name="Begun">Whether the action has begun, and only <paramref name="Otherwise"/> may still be needed.</param>
-public sealed record RoundOrder(string Key, string? Action = null, string? Target = null, RoundOrder? Otherwise = null, long AtMs = 0, bool Begun = false);
+public sealed record RoundOrder(string Key, string? Action = null, string? Target = null, RoundOrder? Otherwise = null, long AtMs = 0);
 
 /// <summary>
 /// Everything that lands at one moment of such a round. Whoever it fells, and whatever it would cut short of what
@@ -236,7 +235,7 @@ internal static class TacticsRounds
             return null;
         }
 
-        long? next = p.Orders.Where(order => !order.Begun).Select(order => (long?)order.AtMs).Min();
+        long? next = p.Orders.Select(order => (long?)order.AtMs).Min();
         if (TacticsDomain.StateOf(context.State).Areas.TryGetValue(context.Campaign.Area.QualifiedId, out SortedDictionary<string, TacticalBody>? bodies))
         {
             foreach (RunningAction action in bodies.Values.SelectMany(body => body.Actors.Values).Select(actor => actor.Action).OfType<RunningAction>())

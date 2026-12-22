@@ -250,6 +250,41 @@ public sealed class SimultaneousMapTurnsTests
         Assert.Equal(lost ? ["its target is gone"] : [], facts.OfType<RoundOrderFact>().Where(order => order.State == "lost").Select(order => order.Reason));
     }
 
+    /// <summary>
+    /// The hammer takes longer than the round, and its target falls in the first. Whatever is chosen for the next round, or
+    /// even in real time, it is lost when it comes down, and hits nobody else. A newer order goes before its fallback.
+    /// </summary>
+    [Theory]
+    [InlineData("", "pass all", false, "", 0)]
+    [InlineData("", "pass all", true, "", 0)]
+    [InlineData("", "pacing real_time", false, "", 0)]
+    [InlineData(" --else brace", "pass all", false, ", so Brace", 1)]
+    [InlineData(" --else brace", "pass all", true, ", so Brace", 1)]
+    [InlineData(" --else brace", "act brace bo", false, "", 1)]
+    [InlineData(" --else brace", "pacing real_time", false, "", 0)]
+    public void AnOrderLongerThanItsRoundStillStrikesNoOneElse(string fallback, string next, bool save, string instead, int braces)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, foeAct: "brace", second: true, seconds: 1, hammer: 1200);
+        Do(runner, "act jab ann at ogre");
+        List<PlayFact> facts = [.. Do(runner, $"act hammer bo at ogre{fallback}")];
+        Assert.True(Down(runner, Ogre));
+        Assert.Equal(1_000, runner.State.Clock.ElapsedMs);
+        Assert.DoesNotContain(facts.OfType<RoundOrderFact>(), order => order.State == "lost");
+        runner = save ? Reload(set, runner) : runner;
+        facts = [];
+        foreach (string command in next.StartsWith("pacing", StringComparison.Ordinal) ? new[] { next, "wait 1s" } : ["end-move", next, "pass all"])
+        {
+            facts.AddRange(runner.State.Clock.ElapsedMs < 2_000 ? Do(runner, command) : []);
+        }
+
+        Assert.Equal(2_000, runner.State.Clock.ElapsedMs);
+        Assert.Empty(facts.OfType<BodyHitFact>());
+        Assert.False(Down(runner, "sm-camp.room.troll"));
+        Assert.Equal([$"its target is gone{instead}"], facts.OfType<RoundOrderFact>().Where(order => order.State == "lost").Select(order => order.Reason));
+        Assert.Equal(braces, facts.OfType<ActionPhaseFact>().Count(phase => phase.Actor == Bo && phase.Action == "sm-camp:brace" && phase.Phase == "windup"));
+    }
+
     [Theory]
     [InlineData("real_time")]
     [InlineData("stepped")]
@@ -356,6 +391,7 @@ public sealed class SimultaneousMapTurnsTests
         int sight = 9,
         int seconds = 3,
         bool second = false,
+        int hammer = 800,
         ISpatialBackend? spatial = null)
     {
         bool own = ruleset == "sm-rules";
@@ -395,7 +431,7 @@ public sealed class SimultaneousMapTurnsTests
             """;
         scratch.Write("sm-camp/camp.json", $$"""
             [
-              {{Attack("jab", "300", "500")}} {{Attack("blow", "500", "500")}} {{Attack("hammer", "800", "500")}} {{Attack("flail", "400", "1d3")}}
+              {{Attack("jab", "300", "500")}} {{Attack("blow", "500", "500")}} {{Attack("hammer", $"{hammer}", "500")}} {{Attack("flail", "400", "1d3")}}
               { "type": "timed_action", "id": "brace", "name": "Brace", "windup_ms": "100", "recovery_ms": "0" },
               { "type": "body", "id": "hero_body", "name": "Heroes", "faction": "party", "step_ms": 300, "turn_ms": 100, "actions": ["jab", "blow", "hammer", "flail", "brace"] },
               { "type": "body", "id": "person", "name": "Person", "faction": "brutes", "step_ms": 300, "turn_ms": 100, "actions": ["blow", "flail", "brace"] },
