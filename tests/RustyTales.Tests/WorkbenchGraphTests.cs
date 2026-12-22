@@ -209,6 +209,137 @@ public sealed class WorkbenchGraphTests
         Assert.Equal(("interactables", "ref-camp:hall", "well", 4, 6), (drink.Kind, drink.AreaId, drink.DoorId, drink.X, drink.Y));
     }
 
+    /// <summary>A pit leads on only once the party can walk to it, and a fight's triggers only once something starts the fight.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void GraphFollowsPitsAndEncounterTriggersOnlyFromReachablePlaces(bool openWall, bool startFight)
+    {
+        using TempModules modules = new();
+        string campaign = modules.Module("pit-camp", "campaign", requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("placeholder-art", "*")}");
+        modules.Write("pit-camp/world.json", $$"""
+            [
+              { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|  {{(openWall ? " " : "|")}}  |", "+--+--+"],
+                "entries": { "in": { "at": [0, 0], "facing": "north" } },
+                "cells": [
+                  {{(startFight ? """{ "at": [0, 0], "event": "fight" },""" : "")}}
+                  { "at": [1, 0], "pit": { "to_area": "cellar", "to_entry": "landing" } }
+                ] },
+              { "type": "area", "id": "cellar", "name": "Cellar", "map": ["+--+", "|  |", "+--+"],
+                "entries": { "landing": { "at": [0, 0], "facing": "north" } }, "cells": [ { "at": [0, 0], "event": "bones" } ] },
+              { "type": "event", "id": "bones", "kind": "end", "text": "Bones." },
+              { "type": "event", "id": "fight", "kind": "combat", "encounter": "guards" },
+              { "type": "event", "id": "plate", "kind": "text", "text": "Click.", "next": "plate_next" },
+              { "type": "event", "id": "plate_next", "kind": "text", "text": "Clunk." },
+              { "type": "encounter", "id": "guards", "name": "Guards", "monsters": [ { "monster": "classic:skeleton", "count": "1" } ],
+                "triggers": [ { "at": [1, 1], "event": "plate" } ] },
+              { "type": "campaign", "id": "main", "name": "Pits", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }
+            ]
+            """);
+        ModuleGraph graph = Graph(campaign);
+        List<string?> expected = [];
+        if (!openWall)
+        {
+            expected.Add("pit-camp:bones");
+        }
+
+        if (!startFight)
+        {
+            expected.AddRange(["pit-camp:fight", "pit-camp:plate", "pit-camp:plate_next"]);
+        }
+
+        Assert.Equal(expected, Unreached(graph).Select(issue => issue.EventId));
+        Assert.Equal(!openWall, graph.Issues.Any(issue => issue.Code == "unreachable_area" && issue.AreaId == "pit-camp:cellar"));
+        Assert.Contains(graph.NavigationLinks, link => link.FromArea == "pit-camp:hall" && link.ToArea == "pit-camp:cellar");
+    }
+
+    /// <summary>Only what a script says counts: not its comments, and an ID put together from parts reaches every event it could be.</summary>
+    [Fact]
+    public void GraphReadsEventIdsFromAScriptsSyntax()
+    {
+        using TempModules modules = new();
+        string campaign = ScriptedCampaign(modules, """
+            // op({ op: "run_event", event: "ref-camp:orphan" });
+            command("ring", () => { op({ op: "run_event", event: "whole" }); });
+            command("go", (choice) => { op({ op: "run_event", event: `ref-camp:room_${choice}` }); });
+            command("sum", (choice) => { op({ op: "run_event", event: "hall_" + choice + "_end" }); });
+            """);
+        ModuleGraph graph = Graph(campaign);
+        GraphIssue orphan = Assert.Single(Unreached(graph));
+        Assert.Equal(("ref-camp:orphan", "warning"), (orphan.EventId, orphan.Severity));
+
+        // An event a script picks as it runs could be any, so nothing is said for certain.
+        modules.Write("ref-camp/scripts/out/world.js", """
+            command("go", (choice) => { op({ op: "run_event", event: choice }); });
+            """);
+        List<GraphIssue> unsure = Unreached(Graph(campaign));
+        Assert.Equal(["ref-camp:hall_1_end", "ref-camp:orphan", "ref-camp:room_1", "ref-camp:whole"], unsure.Select(issue => issue.EventId));
+        Assert.All(unsure, issue => Assert.Equal("info", issue.Severity));
+        Assert.All(unsure, issue => Assert.Contains("may never be reached", issue.Message, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void GraphReadsScriptsOfAPackedModuleAndReportsUncompiledOnes()
+    {
+        using TempModules modules = new();
+        string campaign = ScriptedCampaign(modules, """command("ring", () => { op({ op: "run_event", event: "ref-camp:whole" }); });""");
+        string builtIn = Path.Combine(Rules.RepositoryRoot, "modules");
+        (int looseCode, string loose) = CampaignTests.Run(modules, "module", "graph", campaign, "--modules", builtIn, "--json");
+        string container = Path.Combine(modules.Root, "ref-camp.rpak");
+        (int packCode, string printed) = CampaignTests.Run(modules, "module", "pack", campaign, "--modules", builtIn, "--output", container);
+        Assert.True(packCode == 0, printed);
+        (int packedCode, string packed) = CampaignTests.Run(modules, "module", "graph", container, "--modules", builtIn, "--json");
+        Assert.True(looseCode == 0 && packedCode == 0, loose + packed);
+        Assert.Equal(UnreachedIds(loose), UnreachedIds(packed));
+        Assert.DoesNotContain("ref-camp:whole", UnreachedIds(packed));
+
+        Directory.Delete(Path.Combine(campaign, "scripts", "out"), recursive: true);
+        (int code, string output) = CampaignTests.Run(modules, "module", "graph", campaign, "--modules", builtIn);
+        Assert.Equal(TalesCli.Invalid, code);
+        Assert.Contains("script.not-compiled", output, StringComparison.Ordinal);
+    }
+
+    private static string ScriptedCampaign(TempModules modules, string javaScript)
+    {
+        string campaign = modules.Manifest("ref-camp", $$"""
+            { "format": 1, "id": "ref-camp", "kind": "campaign", "version": "0.1.0", "title": "Scripted",
+              "requires": [{{TempModules.Require("classic", "*")}}, {{TempModules.Require("placeholder-art", "*")}}], "provenance": "Test",
+              "scripts": { "files": ["scripts/world.ts"], "state": { "n": 0 } } }
+            """);
+        modules.Write("ref-camp/scripts/world.ts", javaScript);
+        modules.Write("ref-camp/scripts/out/world.js", javaScript);
+        modules.Write("ref-camp/world.json", """
+            [
+              { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "north" } } },
+              { "type": "event", "id": "whole", "kind": "text", "text": "A." },
+              { "type": "event", "id": "room_1", "kind": "text", "text": "B." },
+              { "type": "event", "id": "hall_1_end", "kind": "text", "text": "C." },
+              { "type": "event", "id": "orphan", "kind": "text", "text": "D." },
+              { "type": "campaign", "id": "main", "name": "Scripted", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }
+            ]
+            """);
+        return campaign;
+    }
+
+    private static ModuleGraph Graph(string campaign)
+    {
+        ModuleSet set = ModuleLoader.Load(campaign, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        Assert.True(set.IsValid, string.Join("; ", set.Diagnostics.Select(d => $"{d.JsonPath}: {d.Message}")));
+        return ModuleGraphBuilder.Build(set);
+    }
+
+    private static List<GraphIssue> Unreached(ModuleGraph graph) => graph.Issues.Where(issue => issue.Code == "unreachable_event").ToList();
+
+    private static List<string?> UnreachedIds(string json)
+    {
+        using JsonDocument graph = JsonDocument.Parse(json);
+        return graph.RootElement.GetProperty("issues").EnumerateArray()
+            .Where(issue => issue.GetProperty("code").GetString() == "unreachable_event")
+            .Select(issue => issue.GetProperty("eventId").GetString())
+            .ToList();
+    }
+
     [Fact]
     public async Task WorkbenchServerServesSpaGraphDefinitionsAssetsAndLiveReload()
     {

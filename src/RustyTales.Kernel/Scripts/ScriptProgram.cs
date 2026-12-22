@@ -37,6 +37,9 @@ public sealed class ScriptProgram
 
     public IEnumerable<string> Paths => _scripts.Select(script => script.Path);
 
+    /// <summary>The text the scripts hold, for a tool that asks which definitions they name.</summary>
+    public ScriptTexts Texts() => new(_scripts.Select(script => (Node)script.Script.Program!));
+
     /// <summary>Parses each file; a syntax error is a problem naming the file, line and column, and leaves no program.</summary>
     public static ScriptProgram? Prepare(string module, string location, IReadOnlyList<ScriptFile> files, List<ModuleDiagnostic> problems)
     {

@@ -533,12 +533,9 @@ public static partial class ModuleGraphBuilder
                 AddEdge(site.Target.QualifiedId, edgeKind, label, guard);
             }
 
-            if (TryRef(rules, evt, "$.encounter") is Definition encDef)
+            foreach (GraphSite site in EncounterEvents(rules, evt))
             {
-                foreach (GraphSite site in GraphSite.Of(rules, encDef, DefinitionTypes.Event))
-                {
-                    AddEdge(site.Target.QualifiedId, "trigger", site.TopField == "triggers" ? $"trigger {site.Ordinal}" : site.Path[2..], site.Guard);
-                }
+                AddEdge(site.Target.QualifiedId, "trigger", site.TopField == "triggers" ? $"trigger {site.Ordinal}" : site.Path[2..], site.Guard);
             }
 
             travels[evt.QualifiedId] = GraphSite.Of(rules, evt, DefinitionTypes.Area).Where(site => site.Arrival is not null).ToList();
@@ -661,7 +658,7 @@ public static partial class ModuleGraphBuilder
                 Travel(site);
             }
 
-            foreach (GraphSite site in GraphSite.Of(rules, campaignDef, DefinitionTypes.Event))
+            foreach (GraphSite site in GraphSite.Of(rules, campaignDef, DefinitionTypes.Event).Concat(EncounterEvents(rules, campaignDef)))
             {
                 ReachEvent(site.Target.QualifiedId, startAreaId);
                 triggersByEvent[site.Target.QualifiedId].Add(site.TopField == "intro"
@@ -671,15 +668,15 @@ public static partial class ModuleGraphBuilder
         }
 
         // What each area reaches as soon as the party is in it. Cell and door
-        // events, border exits and tile steps depend on where the party can
-        // walk, so the walk below reaches those.
+        // events, pits, border exits and tile steps depend on where the party
+        // can walk, so the walk below reaches those.
         Dictionary<string, List<GraphSite>> eventsInArea = areaDefs.ToDictionary(
             def => def.QualifiedId,
-            def => GraphSite.Of(rules, def, DefinitionTypes.Event).Where(site => !NeedsWalk(site)).ToList(),
+            def => GraphSite.Of(rules, def, DefinitionTypes.Event).Where(site => !NeedsWalk(site)).Concat(EncounterEvents(rules, def)).ToList(),
             StringComparer.Ordinal);
         Dictionary<string, List<GraphSite>> travelsInArea = areaDefs.ToDictionary(
             def => def.QualifiedId,
-            def => GraphSite.Of(rules, def, DefinitionTypes.Area).Where(site => site.Arrival is not null && !NeedsWalk(site)).ToList(),
+            def => GraphSite.Of(rules, def, DefinitionTypes.Area).Where(site => site.Arrival is not null && site.TopField != "exits").ToList(),
             StringComparer.Ordinal);
         foreach ((string areaId, List<GraphSite> sites) in eventsInArea)
         {
@@ -692,17 +689,18 @@ public static partial class ModuleGraphBuilder
         // The graph follows events, areas and generators. Whether the party
         // ever meets any other definition (an item, a spell, a shop's prefab)
         // isn't followed, so what one names counts as reached, or as part of
-        // the area it is for (a tactics definition's "area").
+        // the area it is for (a tactics definition's "area"). An encounter's
+        // triggers go with whatever starts the fight, not with the encounter.
         foreach (Definition def in rules.Definitions)
         {
             if (def.Type == DefinitionTypes.Event || def.Type == DefinitionTypes.Area || def.Type == DefinitionTypes.Campaign
-                || def.Type == DefinitionTypes.Generator || def.Type == DefinitionTypes.Fragment)
+                || def.Type == DefinitionTypes.Generator || def.Type == DefinitionTypes.Fragment || def.Type == DefinitionTypes.Encounter)
             {
                 continue;
             }
 
             string? forArea = TryRef(rules, def, "$.area")?.QualifiedId;
-            foreach (GraphSite site in GraphSite.Of(rules, def, DefinitionTypes.Event))
+            foreach (GraphSite site in GraphSite.Of(rules, def, DefinitionTypes.Event).Concat(EncounterEvents(rules, def)))
             {
                 if (def.Type == DefinitionTypes.Tileset && site.Path.EndsWith(".on_step.event", StringComparison.Ordinal))
                 {
@@ -734,17 +732,26 @@ public static partial class ModuleGraphBuilder
             }
         }
 
-        foreach ((string moduleId, string qualifiedId) in IdsNamedInScripts(set))
+        ScriptNames scripts = new(set);
+        foreach (Definition evt in eventDefs)
         {
-            if (eventsById.ContainsKey(qualifiedId))
+            if (scripts.Naming(evt) is string moduleId)
             {
-                ReachEvent(qualifiedId, null);
-                triggersByEvent[qualifiedId].Add(new GraphEventTrigger("script", null, null, null, moduleId, null, false));
+                ReachEvent(evt.QualifiedId, null);
+                triggersByEvent[evt.QualifiedId].Add(new GraphEventTrigger("script", null, null, null, moduleId, null, false));
             }
+        }
 
-            if (areaAnalyses.ContainsKey(qualifiedId))
+        foreach (Definition area in areaDefs.Where(area => scripts.Naming(area) is not null))
+        {
+            ReachArea(area.QualifiedId, null, null);
+        }
+
+        foreach (Definition encounter in rules.OfType(DefinitionTypes.Encounter).Where(encounter => scripts.Naming(encounter) is not null))
+        {
+            foreach (GraphSite site in GraphSite.Of(rules, encounter, DefinitionTypes.Event))
             {
-                ReachArea(qualifiedId, null, null);
+                ReachEvent(site.Target.QualifiedId, null);
             }
         }
 
@@ -784,7 +791,7 @@ public static partial class ModuleGraphBuilder
                         ReachEvent(site.Target.QualifiedId, areaId);
                     }
 
-                    foreach (GraphSite site in travelsInArea[areaId])
+                    foreach (GraphSite site in travelsInArea[areaId].Where(site => !NeedsWalk(site)))
                     {
                         Travel(site);
                     }
@@ -883,6 +890,14 @@ public static partial class ModuleGraphBuilder
                         {
                             changed = true;
                         }
+                    }
+                }
+
+                foreach (GraphSite pit in travelsInArea[areaId].Where(NeedsWalk))
+                {
+                    if (pit.Cell is (int px, int py) && allWalkable.Contains(px, py))
+                    {
+                        Travel(pit);
                     }
                 }
 
@@ -1416,9 +1431,11 @@ public static partial class ModuleGraphBuilder
             if (hasCampaign && !isReachable && (root is null || evt.Module == root.Id))
             {
                 issues.Add(new GraphIssue(
-                    "warning",
+                    scripts.ChooseEvents ? "info" : "warning",
                     "unreachable_event",
-                    $"Event '{evt.QualifiedId}' ({kind}) is never reached: nothing the party can reach names it, and no script does.",
+                    scripts.ChooseEvents
+                        ? $"Event '{evt.QualifiedId}' ({kind}) may never be reached: nothing the party can reach names it, and no script does by a name the graph can read. Scripts here choose some events as they run ({scripts.Choosers}), so check those before removing it."
+                        : $"Event '{evt.QualifiedId}' ({kind}) is never reached: nothing the party can reach names it, and no script does.",
                     evt.Module,
                     evt.File,
                     evt.DiagnosticLocation("$").JsonPath,
@@ -2219,9 +2236,13 @@ public static partial class ModuleGraphBuilder
     private static string WithoutOn(string field) =>
         field.StartsWith("on_", StringComparison.Ordinal) ? field[3..] : field;
 
-    /// <summary>Whether an area's site only counts once the party can walk to it: a cell or door event, or a border exit.</summary>
+    /// <summary>The events the encounters <paramref name="definition"/> starts name: their battlefield triggers'.</summary>
+    private static IEnumerable<GraphSite> EncounterEvents(RuleSet rules, Definition definition) =>
+        GraphSite.Of(rules, definition, DefinitionTypes.Encounter).SelectMany(fight => GraphSite.Of(rules, fight.Target, DefinitionTypes.Event));
+
+    /// <summary>Whether an area's site only counts once the party can walk to it: a cell or door event, or a pit.</summary>
     private static bool NeedsWalk(GraphSite site) =>
-        site.TopField == "exits"
+        (site.TopField == "cells" && site.Field == "to_area")
         || (site.TopField is "cells" or "doors" && site.Field == "event" && site.Path.Split('.').Length == 3);
 
     /// <summary>What an area's or a campaign's site is called as a trigger: a known name, or its field.</summary>
@@ -2250,39 +2271,6 @@ public static partial class ModuleGraphBuilder
             site.PlacedId ?? site.Zone,
             site.Guard,
             site.Once(otherwise: kind == "trigger")));
-
-    /// <summary>
-    /// Every string literal in the loaded modules' scripts, as the qualified
-    /// ID it would name from that module. An ID a script puts together from
-    /// parts isn't seen.
-    /// </summary>
-    private static IEnumerable<(string Module, string QualifiedId)> IdsNamedInScripts(ModuleSet set)
-    {
-        foreach (LoadedModule loaded in set.LoadOrder)
-        {
-            if (loaded.Manifest.Scripts is not ModuleScripts scripts)
-            {
-                continue;
-            }
-
-            HashSet<string> named = new(StringComparer.Ordinal);
-            foreach (string file in scripts.Files)
-            {
-                string script = Encoding.UTF8.GetString(loaded.Manifest.Source.Read(ModuleScripts.CompiledPath(file)));
-                foreach (Match literal in ScriptLiteral().Matches(script))
-                {
-                    string id = literal.Groups["id"].Value;
-                    if (named.Add(id))
-                    {
-                        yield return (loaded.Manifest.Id, id.Contains(':') ? id : $"{loaded.Manifest.Id}:{id}");
-                    }
-                }
-            }
-        }
-    }
-
-    [GeneratedRegex("""(?<quote>["'`])(?<id>[\w.:-]+)\k<quote>""")]
-    private static partial Regex ScriptLiteral();
 
     private static GraphTileset BuildGraphTileset(TilesetDefinition ts, HashSet<string> usedBy)
     {
