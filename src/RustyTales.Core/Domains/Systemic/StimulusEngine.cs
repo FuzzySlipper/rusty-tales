@@ -783,31 +783,8 @@ public static class StimulusEngine
         || SystemicDefinitions.OnExpireOf(entry.Condition) is not null
         || SystemicDefinitions.DefaultDurationMsOf(entry.Condition) is not null;
 
-    /// <summary>Drains all cross-area expiries and periodic emissions due at or before <paramref name="nowMs"/> in strict <c>(DueGameMs, PlaceKey)</c> order.</summary>
-    public static void AdvanceClock(CampaignRunner runner, long nowMs, DiceRoller dice, ConditionClockIndex index, List<PlayFact> facts)
-    {
-        KernelClock clock = runner.State.Clock;
-        long? outerCatchUp = clock.CatchingUpAtMs;
-        TacticsState? tactics = TacticsDomain.Find(runner.State.Domains);
-        (long nowSet, long nowSetAt) = (tactics?.NowMs ?? 0, tactics?.NowSetAtMs ?? -1);
-        try
-        {
-            CatchUp(runner, nowMs, dice, index, facts);
-        }
-        finally
-        {
-            clock.CatchingUpAtMs = outerCatchUp;
-
-            // A pulse that touched a body left the tactics clock at the time it was due. What happens next is at the present.
-            if (TacticsDomain.Find(runner.State.Domains) is TacticsState after)
-            {
-                after.NowMs = nowSet;
-                after.NowSetAtMs = nowSetAt;
-            }
-        }
-    }
-
-    private static void CatchUp(CampaignRunner runner, long nowMs, DiceRoller dice, ConditionClockIndex index, List<PlayFact> facts)
+    /// <summary>Drains cross-area expiries and emissions due on the selected clock, ordered by time and place.</summary>
+    public static void AdvanceClock(CampaignRunner runner, long nowMs, DiceRoller dice, ConditionClockIndex index, List<PlayFact> facts, ClockTimeBasis basis)
     {
         RuleSet rules = runner.Rules;
         KernelClock clock = runner.State.Clock;
@@ -818,14 +795,19 @@ public static class StimulusEngine
                 RebuildIndex(runner, index);
             }
 
-            if (!index.TryPopDue(nowMs, out long dueMs, out string? placeKey))
+            long nowSim = clock.PresentMs;
+            long basisNow = basis == ClockTimeBasis.Calendar ? nowMs : nowSim;
+            if (!index.TryPopDue(basis, basisNow, out long dueMs, out string? placeKey))
             {
                 break;
             }
 
-            // What a pulse does happens when it was due, not where a jump or step ends.
-            clock.CatchingUpAtMs = Math.Max(0, clock.ElapsedMs - runner.Calendar.ToSimMs(nowMs - dueMs));
-
+            long dueGame = basis == ClockTimeBasis.Calendar
+                ? dueMs
+                : runner.CalendarAtSimulation(dueMs);
+            long dueSim = basis == ClockTimeBasis.Simulation
+                ? dueMs
+                : runner.SimulationAtCalendar(dueMs);
             ResolvedEntity? holder = Resolve(runner, placeKey!);
             if (holder is null)
             {
@@ -844,11 +826,18 @@ public static class StimulusEngine
                     continue;
                 }
 
-                bool expired = entry.Expiry.Kind is ConditionExpiryKind.GameMs or ConditionExpiryKind.SystemicGameMs
-                    && entry.Expiry.LongValue <= dueMs;
-                bool emitDue = entry.NextEmitGameMs is long nextEmit && nextEmit <= dueMs;
+                bool expired = entry.Expiry.Kind switch
+                {
+                    ConditionExpiryKind.GameMs => entry.Expiry.LongValue <= dueSim,
+                    ConditionExpiryKind.SystemicGameMs => entry.Expiry.LongValue <= dueGame,
+                    _ => false,
+                };
+                bool emitDue = entry.NextEmitGameMs is long nextEmit && nextEmit <= dueGame;
+                bool emissionBeforeExpiry = entry.NextEmitGameMs is long emitAt && (entry.Expiry.Kind == ConditionExpiryKind.GameMs
+                    ? emitAt <= runner.CalendarInstantAtSimulation(entry.Expiry.LongValue)
+                    : emitAt <= entry.Expiry.LongValue);
 
-                if (emitDue && (!expired || entry.NextEmitGameMs!.Value <= entry.Expiry.LongValue))
+                if (emitDue && (!expired || emissionBeforeExpiry))
                 {
                     foreach (ConditionEmitSpec spec in SystemicDefinitions.EmitsOf(entry.Condition))
                     {
@@ -864,7 +853,7 @@ public static class StimulusEngine
                 if (expired)
                 {
                     holder.Conditions.Remove(entry.Condition);
-                    EmitCreatureConditionEndedFact(runner, holder, entry.Condition, dueMs, facts);
+                    EmitCreatureConditionEndedFact(runner, holder, entry.Condition, dueSim, facts);
                     ConditionExpireSpec? onExpire = SystemicDefinitions.OnExpireOf(entry.Condition);
                     if (onExpire?.Text is not null)
                     {
@@ -882,9 +871,9 @@ public static class StimulusEngine
                         && rules.Find(DefinitionTypes.Condition, becomesRef, out _, entry.Condition.Module) is Definition nextCond)
                     {
                         long? durMs = SystemicDefinitions.DefaultDurationMsOf(nextCond);
-                        ConditionExpiry nextExp = durMs is long d ? ConditionExpiry.SystemicGameMs(checked(dueMs + d)) : ConditionExpiry.Permanent;
+                        ConditionExpiry nextExp = durMs is long d ? ConditionExpiry.SystemicGameMs(checked(dueGame + d)) : ConditionExpiry.Permanent;
                         long? nextIv = SystemicDefinitions.EmitIntervalMsOf(nextCond);
-                        long? nextEm = nextIv is long ivMs && ivMs > 0 && SystemicDefinitions.EmitsOf(nextCond).Count > 0 ? checked(dueMs + ivMs) : null;
+                        long? nextEm = nextIv is long ivMs && ivMs > 0 && SystemicDefinitions.EmitsOf(nextCond).Count > 0 ? checked(dueGame + ivMs) : null;
                         holder.Conditions.Apply(nextCond, nextExp, null, nextEm, replaceExpiry: true);
                         facts.Add(new ConditionTransitionFact(place.Key, holder.Name, entry.Condition.QualifiedId, nextCond.QualifiedId, null, "expired"));
                     }
@@ -916,7 +905,7 @@ public static class StimulusEngine
                 }
 
                 HashSet<string> expandedContentsHolders = new(StringComparer.Ordinal);
-                List<EntityPlace> targets = ResolveEmissionTargets(runner, holder, emit.Scope, emit.Respect, stim, emit.Amount, dueMs, dice, facts, expandedContentsHolders, emit.Radius);
+                List<EntityPlace> targets = ResolveEmissionTargets(runner, holder, emit.Scope, emit.Respect, stim, emit.Amount, dueGame, dice, facts, expandedContentsHolders, emit.Radius);
                 HashSet<string> pulseVisited = new(StringComparer.Ordinal);
                 Dictionary<string, (string? AreaId, int? X, int? Y, double? WorldX, double? WorldY, double? WorldZ)> beforeTargetPose = new(StringComparer.Ordinal);
                 if (targets.Count > 1)
@@ -980,7 +969,7 @@ public static class StimulusEngine
                         }
                     }
 
-                    DeliverStimulusCore(runner, stim, emit.Amount, target, place, dueMs, dice, index, facts, applyCreatureTrackDamage: true, pulseVisited, expandedContentsHolders);
+                    DeliverStimulusCore(runner, stim, emit.Amount, target, place, dueGame, dice, index, facts, applyCreatureTrackDamage: true, pulseVisited, expandedContentsHolders);
                 }
             }
         }

@@ -37,6 +37,10 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<ClockJumpHandler> ClockJumpHandlers => _clockJumpHandlers;
 
+    public IReadOnlyList<ClockWork> ClockWorkItems => _clockWorkItems;
+
+    public IReadOnlyList<ClockPassageObserver> ClockPassageObservers => _clockPassageObservers;
+
     public IReadOnlyList<ClockActivityCheck> ClockActivityChecks => _clockActivityChecks;
 
     public IReadOnlyList<ClockHoldCheck> ClockHoldChecks => _clockHoldChecks;
@@ -112,6 +116,10 @@ public sealed class DomainRegistration
 
     private readonly List<ClockJumpHandler> _clockJumpHandlers = [];
 
+    private readonly List<ClockWork> _clockWorkItems = [];
+
+    private readonly List<ClockPassageObserver> _clockPassageObservers = [];
+
     private readonly List<ClockActivityCheck> _clockActivityChecks = [];
 
     private readonly List<ClockHoldCheck> _clockHoldChecks = [];
@@ -177,6 +185,12 @@ public sealed class DomainRegistration
 
     /// <summary>An observer notified whenever the campaign clock jumps discretely (rest, wait, travel, training).</summary>
     public void ClockJump(ClockJumpHandler handler) => _clockJumpHandlers.Add(handler);
+
+    /// <summary>Registers work that is due at an absolute simulation or calendar time.</summary>
+    public void ClockWork(ClockWork work) => _clockWorkItems.Add(work);
+
+    /// <summary>Registers state that follows the intervals between discrete deadlines.</summary>
+    public void ClockPassage(ClockPassageObserver observer) => _clockPassageObservers.Add(observer);
 
     /// <summary>An active-time probe indicating when player motion/actions in this domain keep Superhot time advancing.</summary>
     public void ClockActivity(ClockActivityCheck check) => _clockActivityChecks.Add(check);

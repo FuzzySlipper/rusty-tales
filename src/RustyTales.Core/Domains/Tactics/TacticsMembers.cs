@@ -51,7 +51,36 @@ internal static class TacticsMembers
         domain.EventPoint(TacticsHooks.MemberDown);
         domain.EventPoint(TacticsHooks.BodyDefeated);
         domain.Command(new TacticsCommands.MembersCommand());
-        domain.ClockStep(new ClockStep(ClockPhase.Effects, "tactics.expire", (context, tick) => Expire(CampaignContext.Of(context), tick.EndMs)));
+        domain.ClockWork(new ClockWork("tactics.expire", ClockPhase.Effects, NextExpiry, context => Expire(CampaignContext.Of(context), context.NowMs)));
+    }
+
+    private static ClockDeadline? NextExpiry(DomainContext context)
+    {
+        TacticsState? tactics = TacticsDomain.Find(context.State);
+        if (tactics is null)
+        {
+            return null;
+        }
+
+        Func<Conditions.ActiveCondition, bool>? filter = Systemic.SystemicDomain.Find(context.State) is not null
+            ? static entry => !Systemic.StimulusEngine.IsSystemicTimed(entry)
+            : null;
+        long? earliest = null;
+        foreach (SortedDictionary<string, TacticalBody> bodies in tactics.Areas.Values)
+        {
+            foreach (TacticalBody body in bodies.Values)
+            {
+                foreach (BodyMember member in body.Members.Values)
+                {
+                    if (member.State.ActiveConditions.NextExpiryMs(filter) is long at)
+                    {
+                        earliest = earliest is null ? at : Math.Min(earliest.Value, at);
+                    }
+                }
+            }
+        }
+
+        return earliest is long due ? new ClockDeadline(ClockTimeBasis.Simulation, due) : null;
     }
 
     /// <summary>

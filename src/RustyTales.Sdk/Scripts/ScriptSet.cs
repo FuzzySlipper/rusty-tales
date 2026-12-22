@@ -54,7 +54,6 @@ public sealed class ScriptSet
 
     private int _actionDepth;
 
-    private bool _runningTimers;
 
     private int _viewDepth;
 
@@ -1416,96 +1415,128 @@ public sealed class ScriptSet
         return key.ToString();
     }
 
+    /// <summary>The earliest pending script or behavior timer on the simulation clock.</summary>
+    public long? NextTimerMs(DomainContext context)
+    {
+        ScriptState all = context.State.Get(ScriptsSection.Instance);
+        long? earliest = null;
+        foreach (ModuleScriptsLoaded module in _modules)
+        {
+            if (all.Modules.TryGetValue(module.Id, out ModuleScriptState? state))
+            {
+                foreach (ScriptTimer timer in state.Timers)
+                {
+                    earliest = earliest is null ? timer.AtMs : Math.Min(earliest.Value, timer.AtMs);
+                }
+            }
+        }
+
+        foreach (SortedDictionary<string, BehaviorInstanceState> byBehavior in all.Behaviors.Values)
+        {
+            foreach (BehaviorInstanceState instance in byBehavior.Values)
+            {
+                foreach (ScriptTimer timer in instance.Timers)
+                {
+                    earliest = earliest is null ? timer.AtMs : Math.Min(earliest.Value, timer.AtMs);
+                }
+            }
+        }
+
+        return earliest;
+    }
+
     /// <summary>
     /// Fires all timers due by <paramref name="untilMs"/> in global chronological order across
     /// all loaded modules, breaking same-<see cref="ScriptTimer.AtMs"/> ties deterministically by
     /// <c>(module load order, in-module insertion order)</c>. Live presence is re-checked before
     /// firing each timer so same-tick cancellation or tag replacement prevents a stale timer from
-    /// firing; any timer scheduled while timers are firing waits for the next clock step.
+    /// firing. This call takes one snapshot; the clock asks again after the pass so newly
+    /// scheduled work that is still within the advance runs at its own due time.
     /// </summary>
     public void RunTimers(DomainContext context, long untilMs)
     {
-        if (_runningTimers)
+        ScriptState all = context.State.Get(ScriptsSection.Instance);
+        List<DueTimer> due = [];
+        for (int moduleIndex = 0; moduleIndex < _modules.Count; moduleIndex++)
+        {
+            ModuleScriptsLoaded module = _modules[moduleIndex];
+            ModuleScriptState state = all.Of(module.Id);
+            Dictionary<(string Name, long AtMs), int> ordinals = [];
+            foreach (ScriptTimer timer in state.Timers)
+            {
+                (string, long) key = (timer.Name, timer.AtMs);
+                int ordinal = ordinals.GetValueOrDefault(key);
+                ordinals[key] = ordinal + 1;
+                if (timer.AtMs <= untilMs)
+                {
+                    string identity = TimerIdentity("module", module.Id, timer, ordinal);
+                    due.Add(new DueTimer(timer, module, state, null, identity));
+                }
+            }
+        }
+
+        // Behavior instance timers come after module timers due at the same time, by owner key, then behavior, then insertion.
+        foreach (SortedDictionary<string, BehaviorInstanceState> byBehavior in all.Behaviors.Values)
+        {
+            foreach (BehaviorInstanceState instance in byBehavior.Values)
+            {
+                Dictionary<(string Name, long AtMs), int> ordinals = [];
+                foreach (ScriptTimer timer in instance.Timers)
+                {
+                    (string, long) key = (timer.Name, timer.AtMs);
+                    int ordinal = ordinals.GetValueOrDefault(key);
+                    ordinals[key] = ordinal + 1;
+                    if (timer.AtMs <= untilMs)
+                    {
+                        string identity = TimerIdentity(instance.Owner, instance.Behavior, timer, ordinal);
+                        due.Add(new DueTimer(timer, null, null, instance, identity));
+                    }
+                }
+            }
+        }
+
+        if (due.Count == 0)
         {
             return;
         }
 
-        _runningTimers = true;
-        try
+        // OrderBy is stable in .NET, so ties keep the collection order above.
+        foreach (DueTimer entry in due.OrderBy(entry => entry.Timer.AtMs).ToList())
         {
-            ScriptState all = context.State.Get(ScriptsSection.Instance);
-            List<DueTimer> due = [];
-            for (int moduleIndex = 0; moduleIndex < _modules.Count; moduleIndex++)
+            DomainContext scheduled = context.ForScheduledWork(entry.Identity);
+            if (entry.Instance is BehaviorInstanceState instance)
             {
-                ModuleScriptsLoaded module = _modules[moduleIndex];
-                ModuleScriptState state = all.Of(module.Id);
-                foreach (ScriptTimer timer in state.Timers)
-                {
-                    if (timer.AtMs <= untilMs)
-                    {
-                        due.Add(new DueTimer(timer, module, state, null));
-                    }
-                }
+                RunBehaviorTimer(scheduled, all, instance, entry.Timer);
+                continue;
             }
 
-            // Behavior instance timers come after module timers due at the same time, by owner key, then behavior, then insertion.
-            foreach (SortedDictionary<string, BehaviorInstanceState> byBehavior in all.Behaviors.Values)
+            ModuleScriptsLoaded module = entry.Module!;
+            ScriptTimer timer = entry.Timer;
+
+            // Live liveness check: skip if an earlier callback in this step cancelled or replaced this timer.
+            if (!entry.ModuleState!.Timers.Remove(timer))
             {
-                foreach (BehaviorInstanceState instance in byBehavior.Values)
-                {
-                    foreach (ScriptTimer timer in instance.Timers)
-                    {
-                        if (timer.AtMs <= untilMs)
-                        {
-                            due.Add(new DueTimer(timer, null, null, instance));
-                        }
-                    }
-                }
+                continue;
             }
 
-            if (due.Count == 0)
+            if (module.Timers.Contains(timer.Name))
             {
-                return;
+                scheduled.Emit(new ScriptTimerFact(module.Id, timer.Name, timer.AtMs, timer.Tag));
+                Call(scheduled, module, $"timer {timer.Name}", handlers => handlers.Timers[timer.Name], (engine, handler, scriptState) =>
+                {
+                    JsValue[] args = timer.Payload is JsonElement p
+                        ? [scriptState, ScriptSchema.ToScript(engine, p)]
+                        : [scriptState];
+                    engine.Call(handler, JsValue.Undefined, args);
+                });
             }
-
-            // OrderBy is stable in .NET, so ties keep the collection order above.
-            foreach (DueTimer entry in due.OrderBy(entry => entry.Timer.AtMs).ToList())
-            {
-                if (entry.Instance is BehaviorInstanceState instance)
-                {
-                    RunBehaviorTimer(context, all, instance, entry.Timer);
-                    continue;
-                }
-
-                ModuleScriptsLoaded module = entry.Module!;
-                ScriptTimer timer = entry.Timer;
-
-                // Live liveness check: skip if an earlier callback in this step cancelled or replaced this timer.
-                if (!entry.ModuleState!.Timers.Remove(timer))
-                {
-                    continue;
-                }
-
-                if (module.Timers.Contains(timer.Name))
-                {
-                    context.Emit(new ScriptTimerFact(module.Id, timer.Name, timer.AtMs, timer.Tag));
-                    Call(context, module, $"timer {timer.Name}", handlers => handlers.Timers[timer.Name], (engine, handler, scriptState) =>
-                    {
-                        JsValue[] args = timer.Payload is JsonElement p
-                            ? [scriptState, ScriptSchema.ToScript(engine, p)]
-                            : [scriptState];
-                        engine.Call(handler, JsValue.Undefined, args);
-                    });
-                }
-            }
-        }
-        finally
-        {
-            _runningTimers = false;
         }
     }
 
-    private sealed record DueTimer(ScriptTimer Timer, ModuleScriptsLoaded? Module, ModuleScriptState? ModuleState, BehaviorInstanceState? Instance);
+    private static string TimerIdentity(string owner, string module, ScriptTimer timer, int ordinal) =>
+        FormattableString.Invariant($"tales.timer.{owner.Length}:{owner}.{module.Length}:{module}.{timer.Name.Length}:{timer.Name}.{timer.AtMs}.{ordinal}");
+
+    private sealed record DueTimer(ScriptTimer Timer, ModuleScriptsLoaded? Module, ModuleScriptState? ModuleState, BehaviorInstanceState? Instance, string Identity);
 
     /// <summary>
     /// Fires one behavior instance timer, unless an earlier callback this step removed it, or its owner is gone

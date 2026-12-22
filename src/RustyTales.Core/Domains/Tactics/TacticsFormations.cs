@@ -803,7 +803,7 @@ public sealed class PartyFormation
         TacticalBody? partyBody = RpgScriptReads.FindPartyBody(context);
         long nowMs = context.State.Find(TacticsDomain.Section) is TacticsState tactics
             ? tactics.Now(context.Campaign.Clock)
-            : context.Campaign.Clock.ElapsedMs;
+            : context.Campaign.Clock.PresentMs;
         HashSet<string> movingMembers = State.Change is FormationChange activeChange
             ? activeChange.Moves
                 .Select(move => move.Member)
@@ -1109,7 +1109,7 @@ internal sealed class FormationCommand : Command<string[]>
     {
         CampaignContext campaign = CampaignContext.Of(context);
         PartyFormation formation = PartyFormation.Of(campaign)!;
-        TacticalWorld? world = TacticalWorld.Open(campaign, campaign.Campaign.Clock.ElapsedMs);
+        TacticalWorld? world = TacticalWorld.Open(campaign, campaign.Campaign.Clock.PresentMs);
         if (world is not null)
         {
             world.SettleFormation(formation);
@@ -1117,7 +1117,7 @@ internal sealed class FormationCommand : Command<string[]>
         else if (formation.State.Change is FormationChange stranded)
         {
             formation.State.Change = null;
-            context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "cancelled", stranded.Moves, campaign.Campaign.Clock.ElapsedMs));
+            context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "cancelled", stranded.Moves, campaign.Campaign.Clock.PresentMs));
         }
         string? why = null;
         switch (payload.Length == 0 ? "" : payload[0])
@@ -1194,7 +1194,7 @@ internal sealed class FormationCommand : Command<string[]>
         {
             formation.Apply(moves);
             formation.State.Draft = null;
-            context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "done", moves, campaign.Campaign.Clock.ElapsedMs));
+            context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "done", moves, campaign.Campaign.Clock.PresentMs));
             return null;
         }
 

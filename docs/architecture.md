@@ -326,10 +326,10 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Kernel/Clock/KernelClock.cs` | The fixed-step game clock (`KernelClock`: step length, steps run, remainder; runs whole steps and drops time while blocked) and `HostSteps`, which turns a host's fixed steps into whole milliseconds carrying the rest as nanoseconds |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Clock.cs` | The campaign side of the clock: an area's clock mode (`AreaClock`: turn, real time or stepped), `Advance`, the clock's own commands (`wait`, `pause`, `resume`, `hold`, `release`; `tick` is refused where the clock runs), each step's keyed dice and clock phases, and a stepped area's run after each party command until the party's actors are free (`RunUntilPartyFree`, over `TacticsDomain.PartyBusyUntil`). A real-time or stepped area's creatures are its tactics bodies, which act in those phases |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Tactics.cs` | What the tactics domain asks of the campaign: whether an edge lets a body start a step, the party's own step when a party body's move commits, its turn, and a timed action's expressions and operations for the member who acts |
-| `src/RustyTales.Sdk/` | The domain contracts (`ITalesDomain`, `DomainRegistration`, definitions, state sections, commands and gates, projection slices, sights (what `look` and `inspect` show), clock steps, script surface, generator steps, the spatial world) and `DomainRegistry`; see [Domains](#domains) |
+| `src/RustyTales.Sdk/` | The domain contracts (`ITalesDomain`, `DomainRegistration`, definitions, state sections, commands and gates, projection slices, sights (what `look` and `inspect` show), fixed clock steps and scheduled clock work, script surface, generator steps, the spatial world) and `DomainRegistry`; see [Domains](#domains) |
 | `src/RustyTales.Sdk/Scripts/` | The script tier over the registered surface: `ScriptSet` (loads each module's compiled `scripts/out/*.js`, runs a hook, event, timer, command, verb extension, exported query or exported action call in a fresh engine, chains multi-module hooks and opt-in two-phase `extendCommand()` verb extensions dependent-first along `requires` with side-effect-free pass semantics, provides direct-requires `def()`/`defs()` effective reads and CQRS cross-module `query()`/`action()`/`emitEvent()` dispatch, and applies effects after the handler returns), `ScriptsSection` (the `scripts` save section: each module's declared structured state fields with schema-evolution reset-to-default warnings and pending timers, plus `@behaviors`, each attached behavior instance's state and instance-scoped timers keyed by owner key and qualified behavior ID), `Behaviors.cs` (reusable data-attached behaviors: `BehaviorAttachments.Read` checking `{ id, config }` lists against `scripts.behaviors` declarations down to `config.<field>`, the `BehaviorOwner` contract a domain registers for an owner kind, and the `behavior_state`/`behavior_timer`/`behavior_owner` facts), `ScriptFacts` (`script_said`, `script_failed`, `script_state`, `script_operation`, `script_action`, `script_refused`) and `ScriptDeclarations` (the generated `tales.d.ts` including typed `Definitions`, `DataDefinitions`, cross-module exports, `ExtensibleCommandVerb`, the ES2022 deterministic standard library, and the pinned TypeScript version) |
 | `src/RustyTales.Kernel/Scripts/ScriptProgram.cs`, `ScriptTexts.cs` and `ScriptSchema.cs` | The Jint engine: preparing a module's JavaScript, the per-call engine without `Date`, `Math.random` or string compilation and with its statement and recursion budget, values across the boundary (`ScriptValues`), the text a script's syntax tree holds, whole or put together from parts (`ScriptTexts`), and the compact `ScriptSchema` type system shared by `scripts.state`, `"type": "data"` definitions, and `scripts.exports` |
-| `src/RustyTales.Core/Domains/ScriptsDomain.cs` | Registers the `scripts` save section, the script facts (`script_view`, `script_action`, `script_timer_cancelled`, etc.), the Events-phase clock step that runs due timers in global chronological order, the `scripts` projection slice (each module's script state), and the `views` projection slice (evaluating pure read-only, dice-free TS `project()` views for `"source": "view:<name>"` panels, with input-key caching: own state, declared reads and the own state of each module whose exported `query()` a view calls, and fresh evaluation whenever a view or a query it calls uses `read()`, `slice()` or a domain query); script commands run from `DomainRegistry.TryRun` after domain commands (`ScriptSet.TryRunCommand`, with `{ costs_time: false }` for zero-turn, zero-dice UI/panel toggles), and `view <name>` (or `view view:<name>` when an area object shares the noun) inspects raw projected JSON headlessly with zero game time and zero dice |
+| `src/RustyTales.Core/Domains/ScriptsDomain.cs` | Registers the `scripts` save section, the script facts (`script_view`, `script_action`, `script_timer_cancelled`, etc.), scheduled timer work in the Events phase, the `scripts` projection slice (each module's script state), and the `views` projection slice (evaluating pure read-only, dice-free TS `project()` views for `"source": "view:<name>"` panels, with input-key caching: own state, declared reads and the own state of each module whose exported `query()` a view calls, and fresh evaluation whenever a view or a query it calls uses `read()`, `slice()` or a domain query); script commands run from `DomainRegistry.TryRun` after domain commands (`ScriptSet.TryRunCommand`, with `{ costs_time: false }` for zero-turn, zero-dice UI/panel toggles), and `view <name>` (or `view view:<name>` when an area object shares the noun) inspects raw projected JSON headlessly with zero game time and zero dice |
 | `src/RustyTales.Sdk/Panels.cs` and `src/RustyTales.Core/Domains/PanelsDomain.cs` | The module UI panel contract: the `panel` definition type (modal `"overlay"` or non-blocking `"hud"` placement beside play) and its controls (`tales schema panel-controls`), and `PanelsDomain`, which registers it, checks each panel's source and command verbs once a module set's scripts load (against domain commands, script commands and `CampaignRunner.HostVerbs`), and projects the loaded panels as the `panels` slice |
 | `src/RustyTales.Sdk/RpgHooks.cs` and `src/RustyTales.Core/Domains/RpgScriptsDomain.cs` | The RPG's hook and event points, which `RpgScriptsDomain` declares (`tales schema scripts` lists every one with its query, answer and events). Among them: the `campaign.event` event point `CampaignRunner` raises as an authored event begins, the `party.defeat` hook point (`PartyStatus.TryRespawn`, returning `"area/entry"` to restore tracks and respawn before wipe/game-over runs), the `party.defeated` event point `PartyStatus.Defeat` and `Fights` raise, and the read-only hook points `combat.guard` and `combat.rank` that `CombatBehaviorController` asks per behavior rule (answers on the trace's `Script`); the `operations` definition type; and the script operations `set_variable`, `run_operations`, `run_event` and `start_action`, which call the `DomainContext` seam |
 | `src/RustyTales.Core/Domains/PresentationCues.cs` | The named presentation cue script operations beside `play_sound`, `spawn_fx`, `set_light` and `tween_object`: `set_atmosphere` (an area's saved fog, bloom, wind, precipitation and sky override, layered by `AreaAtmosphereResolver` and `Lighting.EvaluateSky`, which the Game eases over its `transition`), `set_decal` (saved stamps of an fx definition's decals, drawn by `EnvironmentalFx`, each with its own image), `camera_cue` (a `camera_cue` fact the Game plays as a shake) and `change_cells` (a trigger's `set_walls`/`set_tiles`/`open_cells` changes from a script). Each checks its fields against the op's declared shape and its references against what's loaded; registered by `RpgScriptsDomain` |
@@ -474,7 +474,7 @@ The contract families, in `src/RustyTales.Sdk/`:
 | State sections | `IStateSection` / `StateSection<T>` (ID, version, create, write, read), `DomainState`, `StateSections` | `SaveFile` writes `"sections": { id: { "version", "state" } }` in registration order and refuses a missing, unknown or other-version section; `StateSections.Write`/`Read` serialize one alone |
 | Commands and facts | `ICommand` / `Command<T>` (verb, syntax, parse with the context, refusal, run), `CommandGate` (a place that holds the player until `leave`), `Fact` registration, `PlayFact.Details` (the key and object the CLI's fact JSON adds) | `CampaignRunner.Execute` tries registered commands before its own; `tales play --json` |
 | Projections | `ProjectionSlice` (a key and a function of the context) | `SessionProjection` adds every slice under its key |
-| Clock | `ClockPhase` (Input, Ai, Actions, Movement, Effects, Events), `ClockTick` (the step's index, the step length and the held inputs), `ClockStep`, `ClockJumpHandler`, `ClockActivityCheck`, `ClockHoldCheck`, and `ICommand.CostsTime` | `DomainRegistry.ClockSteps` orders them by phase, then registration; `CampaignRunner.Clock` is the single centralized authority (`GetClockStatus` / `IsClockHolding`) governing real-time, RTwP pause, Superhot active-time gating (including discrete action ticks via `clock.superhot_action_ms`), domain activity/hold probes (`TacticsDomain`, `ContinuousWorldDomain`), and `GameSession.HoldsWorld` (see [The game clock](#the-game-clock)) |
+| Clock | `ClockPhase`, `ClockTick`, `ClockStep`, `ClockWork`, `ClockDeadline`, `ClockPassageObserver`, `ClockJumpHandler`, `ClockActivityCheck`, `ClockHoldCheck`, and `ICommand.CostsTime` | `DomainRegistry` orders steps and scheduled work by phase, then registration; `CampaignRunner` owns advancement and clock holds, including real-time, RTwP pause, Superhot gating and domain activity/hold probes (see [The game clock](#the-game-clock)) |
 | Script surface | `ScriptOperation`, `ScriptRoot`, `ScriptFunction`, `ScriptQuery`, `ScriptNamespaceQuery` (a read-only query in a namespace, `world.cell(...)`, with schema-typed arguments such as points and option records, and a usage example), `ScriptField` (how a script sees a hook or event point's fields) | `ScriptSet` (scripts call them), `ScriptDeclarations` (the generated `tales.d.ts`), `tales schema scripts` and `tales schema domains`; the expression checker doesn't read roots and functions yet |
 | Generator steps | `IGeneratorStep` / `GeneratorStep`, `GenLayer` | `GeneratorRunner`, module loading (a layer's `step` and its fields), `tales schema gen-steps` |
 | Renderer kinds | `Presentation/RendererKind` (name, area or figure, description) | Module validation and `tales schema renderers`; the Engine renderer itself goes in the Game's `RendererRegistry` (see [Scene renderers](#scene-renderers)) |
@@ -537,7 +537,7 @@ tactics domain builds `Combatant`s over these states
 (`Combatant.FromCharacter(..., live: true)`,
 `Combatant.FromMonsterState(..., state)`), so a hit changes the saved state
 directly; an encounter `CombatRunner` fight works on copies and hands them
-back when it ends. The party domain's `party.expire` clock step (Effects
+back when it ends. The party domain's `party.expire` scheduled work (Effects
 phase) ends party members' conditions whose clock-millisecond timer
 (`apply_condition`'s `duration_ms`, set in `Campaigns/SceneOperations.cs`)
 the game clock reaches; the tactics domain's `tactics.expire` does the same
@@ -716,8 +716,8 @@ party is wiped out, and `Defeat`, the party's defeat outside a turn-based
 fight: the wipe policy strands it, else the game ends, and `party.defeated`
 is raised either way).
 
-Campaign time is `ClockDomain`'s `clock` section (version 1: `days`, and
-`steps`, `elapsed_ms` and `remainder_ms` once they are not zero).
+Campaign time is `ClockDomain`'s `clock` section (version 2: days, clock
+progress, fractional calendar time and dated history).
 `CampaignState.ElapsedDays`, `ElapsedSteps` and `Clock` forward to it. A save
 knows the campaign's clock step only from the campaign, so once the sections
 load `SaveFile` builds the `KernelClock` with it and restores it
@@ -1170,14 +1170,12 @@ for the campaign or an area, whether time runs on its own (`mode:
 "real_time"`), runs after each party command until the party's actors are
 free (`"stepped"`), or passes only with commands (`"turn"`, the default). In a real-time
 area time arrives through `CampaignRunner.Advance(deltaMs)`, separate from
-`Execute`: the Kernel's `KernelClock` adds it to its remainder and runs each
-whole step, and each step runs every registered clock step in phase order with
-dice scoped `tales.clock.<step index>`. So results don't depend on how time is
-chunked: one `Advance(500)`, five hundred `Advance(1)`, the Engine's 60 Hz
-frames and a script's `wait 500ms` run the same steps with the same dice.
-While the game waits on the player (a menu, a question, a fight, an open
-vault) or has ended, the clock drops the time that arrives and its remainder
-goes to zero, which also doesn't depend on chunking.
+`Execute`. `CampaignRunner.AdvanceClockTo` and `AdvanceClockBy` share the same
+advancement path and return the requested deadline, the two times reached,
+remaining time and any stop reason. `KernelClock.PresentMs` includes progress
+inside the next fixed step; that progress is saved. A whole step runs every
+registered clock step in phase order with dice scoped by step index. While the
+game waits on the player or has ended, it does not accept new host time.
 
 In a turn-based area each exploration step adds `clock.minutes_per_step` of
 game time (a minute by default), whatever a rest or `advance_time` added
@@ -1185,13 +1183,29 @@ before it. A campaign that advances time itself, for example from
 `exploration.pass`, sets it to 0
 ([migrations/turn-based-step-time.md](migrations/turn-based-step-time.md)).
 
-A jump (`wait 1h`, a rest) passes over work that fell due on the way, such as
-a burning object's pulses. `StimulusEngine.AdvanceClock` catches it up in the
-order it was due and sets `KernelClock.CatchingUpAtMs` to each pulse's time,
-so a death is recorded, and its corpse timed, when the pulse landed.
+A step, jump (`wait 1h`, a rest), or turn-based exploration step reaches each
+registered `ClockWork` deadline before continuing. Physical effects and
+conditions run before script timers at the same instant; the runner asks again
+after each pass so newly scheduled work is included. Domains register a
+simulation- or calendar-time deadline and a callback. Script timers use
+simulation milliseconds, systemic pulses and `SystemicGameMs` expiries use
+calendar milliseconds, ordinary `GameMs` condition expiries use simulation
+milliseconds, and calendar periods use calendar milliseconds. A fight slice
+is measured in simulation milliseconds. Scheduled dice are scoped by the work's
+identity and due time. `ClockPassageObserver` lets a domain update derived
+state between discrete deadlines; scheduled area actors use it when time
+jumps. Shops and roaming parties still use their jump handlers.
 
-A command applies at the step boundary the clock has reached: it sees every
-step run so far and none after, and `CampaignRunner.Step` is that boundary.
+The calendar's `time_scale` relates the two clock bases: calendar time is
+always simulation time multiplied by it. The clock saves the fraction of a
+calendar millisecond, so conversion uses absolute instants and splitting a wait
+doesn't drift. Work that is still due after 100,000 runs at one moment stops the
+game with `clock.stuck` and the work's name.
+[docs/migrations/time-in-due-order.md](migrations/time-in-due-order.md) says
+what changed for modules and domains.
+
+A command sees the instant the clock has reached, including a partial step;
+`CampaignRunner.Step` still counts completed physical steps.
 Commands keep their own dice (`tales.play.<command count>`); the clock's
 commands (`wait`, `pause`, `resume`, `hold`, `release`) pass time or change input without counting as commands, so the
 Game advancing time on its own and a replay's `wait` leave the same command
@@ -1207,18 +1221,16 @@ a whole number of steps a second), so 15 frames at 30 Hz and 30 at 60 Hz are
 both 500 ms, as `wait 500ms` is. Pausing,
 or a menu, sheet or inventory over a real-time area, holds the Engine's
 gameplay time too (`IGameplayTimeService.Hold`, then `RunRealtime`). The
-`SessionRecorder` adds up the steps the Game ran, on its own or for a
-`wait` typed in it, and writes them as one `wait <steps ×
-step_ms>ms` record before the next command, so `tales replay export` gives a
-script that reaches every command at the same step; the typed command's own
-words are left out when it moved the clock, since they would replay from a
-whole step where the Game started part of one in. `pause` and `resume` are
+`SessionRecorder` records the simulation milliseconds the Game ran, including
+partial steps, before the next command. `tales replay export` therefore reaches
+the same instant before a command or timer. A typed fixed-step wait is recorded
+as that elapsed time; a discrete calendar jump keeps its command. `pause` and `resume` are
 recorded, so a wait typed while paused replays as one.
 Each record carries the step it applied at (`step`).
 
 Publishing follows facts. `GameSession.Update` runs the clock on an
-update's admitted steps and reports a change only when a step reported
-facts; a quiet step changes nothing the player sees except the
+update's admitted steps and reports a change when scheduled work or a step reports
+facts; quiet time changes nothing the player sees except the
 clock's own readout, so it builds no projection, publishes nothing and, when
 hosting, sends guests nothing (the projection's `clock.step` and `elapsedMs`
 are as of the last publish). In a real-time area the host shares its view only

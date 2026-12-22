@@ -170,7 +170,7 @@ public sealed class Resting(CampaignRunner runner)
                 bool interrupted = isCheckTick
                     && json.TryGetProperty("wandering", out _)
                     && CampaignRunner.Located(evt, "$.wandering.when", () => runner.Evaluate(evt, "$.wandering.when", dice).Boolean);
-                facts.Add(new TextFact($"Rest period {tickNum}/{periods} ({unitLabel}); campaign time: {CampaignRunner.Fact(State.ElapsedDays)} days{(interrupted ? "; interrupted by a wandering encounter" : "")}.") { Rolls = dice.Rolls.Skip(before).ToList() });
+                facts.Add(new TextFact($"Rest period {tickNum}/{periods} ({unitLabel}); campaign time: {CampaignRunner.Fact(Math.Round(State.ElapsedDays, 2))} days{(interrupted ? "; interrupted by a wandering encounter" : "")}.") { Rolls = dice.Rolls.Skip(before).ToList() });
                 if (interrupted)
                 {
                     RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);

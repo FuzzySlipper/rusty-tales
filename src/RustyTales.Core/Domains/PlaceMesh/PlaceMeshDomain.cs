@@ -380,8 +380,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
             Kind,
             RendererSubject.Area,
             "Draws a multi-part 3D place_mesh (inline geometry and/or binary PRMESH02) with repeat UVs, alpha cutout/blend, emissive materials, sliding doors, switchable face groups, and stationary lights; also composes onto terrain heightfield areas."));
-        domain.ClockStep(new ClockStep(ClockPhase.Movement, "place_mesh.doors", RunDoorsClockStep));
-        domain.ClockJump(new ClockJumpHandler("place_mesh.doors", RunDoorsClockJump));
+        domain.ClockWork(new ClockWork("place_mesh.doors", ClockPhase.Movement, NextDoorClockWork, RunDoorClockWork));
 
         domain.Kind(new DefinitionKind("event", PlaceDoorEvent, RunPlaceDoorEvent));
         domain.Kind(new DefinitionKind("event", PlaceSwitchEvent, RunPlaceSwitchEvent));
@@ -605,10 +604,12 @@ public sealed class PlaceMeshDomain : ITalesDomain
         if (instant || def.DurationMs <= 0)
         {
             live.Progress = nextTarget ? 1.0 : 0.0;
+            live.NextMotionAtMs = null;
+            live.NextVisualClearAtMs = null;
             live.LastStepProgressDelta = 0;
             live.LastStepSeconds = 0;
             live.AutoCloseAtMs = nextTarget && def.AutoCloseMs > 0
-                ? runner.State.Clock.ElapsedMs + def.AutoCloseMs
+                ? runner.State.Clock.PresentMs + def.AutoCloseMs
                 : null;
             areaState.DirtyCollisionDoors.Add(doorId);
             areaState.CollisionRevision++;
@@ -617,6 +618,8 @@ public sealed class PlaceMeshDomain : ITalesDomain
         else
         {
             live.AutoCloseAtMs = null;
+            live.NextMotionAtMs = NextDoorStep(runner.State.Clock.PresentMs, runner.State.Clock.StepMs);
+            live.NextVisualClearAtMs = null;
             areaState.VisualRevision++;
         }
 
@@ -1199,91 +1202,144 @@ public sealed class PlaceMeshDomain : ITalesDomain
         return feet.Z <= max.Z && (feet.Z + bodyHeight) >= min.Z;
     }
 
-    private static void RunDoorsClockJump(DomainContext context, ClockJump jump)
+    private static ClockDeadline? NextDoorClockWork(DomainContext context)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        CampaignRunner runner = campaign.Runner;
-        PlaceMeshState? pmState = Find(runner.State.Domains);
+        PlaceMeshState? pmState = Find(campaign.State);
         if (pmState is null)
         {
-            return;
+            return null;
         }
 
+        int stepMs = campaign.Campaign.Clock.StepMs;
+        long nextStep = NextDoorStep(context.NowMs, stepMs);
+        long? earliest = null;
         foreach ((string areaId, PlaceMeshAreaState areaState) in pmState.Areas)
         {
-            foreach ((string doorId, PlaceDoorState live) in areaState.Doors)
+            if (campaign.Rules.Find(DefinitionTypes.Area, areaId, out _) is not Definition area || !HasPlaceMesh(area))
             {
-                if (live.TargetOpen && live.AutoCloseAtMs is long closeAt && jump.ToMs >= closeAt)
+                continue;
+            }
+
+            CompiledPlaceMesh mesh = campaign.Runner.Continuous.PlaceMeshOf(area);
+            foreach ((string doorId, PlaceDoorState door) in areaState.Doors)
+            {
+                if (!mesh.Doors.ContainsKey(doorId))
                 {
-                    live.TargetOpen = false;
-                    live.Progress = 0.0;
-                    live.AutoCloseAtMs = null;
-                    areaState.DirtyCollisionDoors.Add(doorId);
-                    areaState.CollisionRevision++;
-                    areaState.VisualRevision++;
+                    continue;
+                }
+
+                if (door.TargetOpen && door.Progress >= 1.0 && door.AutoCloseAtMs is long closeAt)
+                {
+                    earliest = earliest is null ? closeAt : Math.Min(earliest.Value, closeAt);
+                }
+
+                double target = door.TargetOpen ? 1.0 : 0.0;
+                if (Math.Abs(door.Progress - target) >= 1e-6)
+                {
+                    door.NextMotionAtMs ??= nextStep;
+                    earliest = earliest is null ? door.NextMotionAtMs : Math.Min(earliest.Value, door.NextMotionAtMs.Value);
+                }
+
+                if (door.NextVisualClearAtMs is long clearAt)
+                {
+                    earliest = earliest is null ? clearAt : Math.Min(earliest.Value, clearAt);
                 }
             }
         }
+
+        return earliest is long due ? new ClockDeadline(ClockTimeBasis.Simulation, due) : null;
     }
 
-    private static void RunDoorsClockStep(DomainContext context, ClockTick tick)
+    private static void RunDoorClockWork(DomainContext context)
     {
         CampaignContext campaign = CampaignContext.Of(context);
         CampaignRunner runner = campaign.Runner;
-        Definition area = runner.State.Area;
-        if (!HasPlaceMesh(area))
+        PlaceMeshState? state = Find(context.State);
+        if (state is null)
         {
             return;
         }
 
-        PlaceMeshAreaState? areaState = Find(runner.State.Domains)?.FindArea(area.QualifiedId);
-        if (areaState is null || areaState.Doors.Count == 0)
+        long nowMs = context.NowMs;
+        int stepMs = runner.State.Clock.StepMs;
+        foreach ((string areaId, PlaceMeshAreaState areaState) in state.Areas)
         {
-            return;
-        }
-
-        CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
-        double dtSeconds = tick.StepMs / 1000.0;
-        long nowMs = runner.State.Clock.ElapsedMs;
-
-        foreach ((string doorId, PlaceDoorState live) in areaState.Doors)
-        {
-            live.LastStepProgressDelta = 0;
-            live.LastStepSeconds = dtSeconds;
-            if (!mesh.Doors.TryGetValue(doorId, out PlaceDoorDef? def))
+            if (runner.Rules.Find(DefinitionTypes.Area, areaId, out _) is not Definition area || !HasPlaceMesh(area))
             {
                 continue;
             }
 
-            if (live.TargetOpen && live.Progress >= 1.0 && live.AutoCloseAtMs is long closeAt && nowMs >= closeAt)
+            CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
+            foreach ((string doorId, PlaceDoorState live) in areaState.Doors)
             {
-                live.TargetOpen = false;
-                live.AutoCloseAtMs = null;
-            }
+                if (!mesh.Doors.TryGetValue(doorId, out PlaceDoorDef? def))
+                {
+                    continue;
+                }
 
-            double target = live.TargetOpen ? 1.0 : 0.0;
-            if (Math.Abs(live.Progress - target) < 1e-6)
-            {
-                live.Progress = target;
-                continue;
-            }
+                if (live.TargetOpen && live.Progress >= 1.0 && live.AutoCloseAtMs is long closeAt && nowMs >= closeAt)
+                {
+                    live.TargetOpen = false;
+                    live.AutoCloseAtMs = null;
+                    live.NextMotionAtMs = nowMs % stepMs == 0 ? nowMs : NextDoorStep(nowMs, stepMs);
+                }
 
-            double before = live.Progress;
-            double delta = def.DurationMs <= 0 ? 1.0 : (double)tick.StepMs / def.DurationMs;
-            live.Progress = target > live.Progress
-                ? Math.Min(1.0, live.Progress + delta)
-                : Math.Max(0.0, live.Progress - delta);
-            live.LastStepProgressDelta = live.Progress - before;
-            if (live.TargetOpen && live.Progress >= 1.0 && def.AutoCloseMs > 0)
-            {
-                live.AutoCloseAtMs = nowMs + def.AutoCloseMs;
-            }
+                if (live.NextVisualClearAtMs is long clearAt && clearAt <= nowMs)
+                {
+                    live.NextVisualClearAtMs = null;
+                    live.LastStepProgressDelta = 0;
+                    live.LastStepSeconds = stepMs / 1000.0;
+                }
 
-            areaState.DirtyCollisionDoors.Add(doorId);
-            areaState.CollisionRevision++;
-            areaState.VisualRevision++;
+                if (live.NextMotionAtMs is not long motionAt || motionAt > nowMs)
+                {
+                    continue;
+                }
+
+                live.NextMotionAtMs = null;
+                live.LastStepProgressDelta = 0;
+                live.LastStepSeconds = stepMs / 1000.0;
+                double target = live.TargetOpen ? 1.0 : 0.0;
+                if (Math.Abs(live.Progress - target) < 1e-6)
+                {
+                    live.Progress = target;
+                    continue;
+                }
+
+                double before = live.Progress;
+                double delta = def.DurationMs <= 0 ? 1.0 : (double)stepMs / def.DurationMs;
+                live.Progress = target > live.Progress
+                    ? Math.Min(1.0, live.Progress + delta)
+                    : Math.Max(0.0, live.Progress - delta);
+                if (Math.Abs(live.Progress - target) < 1e-6)
+                {
+                    live.Progress = target;
+                }
+
+                live.LastStepProgressDelta = live.Progress - before;
+                if (live.TargetOpen && live.Progress >= 1.0 && def.AutoCloseMs > 0)
+                {
+                    live.AutoCloseAtMs = nowMs + def.AutoCloseMs;
+                }
+
+                if (Math.Abs(live.Progress - target) >= 1e-6)
+                {
+                    live.NextMotionAtMs = checked(nowMs + stepMs);
+                }
+                else if (Math.Abs(live.LastStepProgressDelta) >= 1e-7)
+                {
+                    live.NextVisualClearAtMs = checked(nowMs + stepMs);
+                }
+
+                areaState.DirtyCollisionDoors.Add(doorId);
+                areaState.CollisionRevision++;
+                areaState.VisualRevision++;
+            }
         }
     }
+
+    private static long NextDoorStep(long nowMs, int stepMs) => checked(((nowMs / stepMs) + 1) * stepMs);
 
     private static IDefinition? RunPlaceDoorEvent(DomainContext context, IDefinition definition)
     {

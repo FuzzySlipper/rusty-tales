@@ -267,7 +267,7 @@ public sealed class TacticsDomain : ITalesDomain
             return (false, 0.0);
         }
 
-        long heldMs = Math.Max(0L, state.Clock.ElapsedMs - holding.PhaseStartMs);
+        long heldMs = Math.Max(0L, state.Clock.PresentMs - holding.PhaseStartMs);
         double charge = holding.FullChargeMs > 0
             ? Math.Clamp((double)heldMs / holding.FullChargeMs, 0.0, 1.0)
             : 1.0;
@@ -310,7 +310,7 @@ public sealed class TacticsDomain : ITalesDomain
                 continue;
             }
 
-            long heldMs = Math.Max(0L, state.Clock.ElapsedMs - running.PhaseStartMs);
+            long heldMs = Math.Max(0L, state.Clock.PresentMs - running.PhaseStartMs);
             decimal charge = running.FullChargeMs > 0
                 ? Math.Clamp((decimal)heldMs / running.FullChargeMs, 0m, 1m)
                 : 1m;
@@ -363,30 +363,15 @@ public sealed class TacticsDomain : ITalesDomain
             CampaignRunner runner = CampaignContext.Of(context).Runner;
             return !runner.InPacingAdvance && TacticsPacing.IsHoldingClock(runner);
         }));
-        domain.ClockJump(new ClockJumpHandler("tactics.jump", (context, jump) =>
+        domain.ClockWork(new ClockWork("tactics.corpse", ClockPhase.Effects, NextCorpseExpiry, context =>
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            if (campaign.State.Find(Section) is not TacticsState tactics)
-            {
-                return;
-            }
-
-            Func<Conditions.ActiveCondition, bool>? filter = Systemic.SystemicDomain.Find(campaign.State) is not null
-                ? static entry => !Systemic.StimulusEngine.IsSystemicTimed(entry)
-                : null;
-            foreach (SortedDictionary<string, TacticalBody> areaBodies in tactics.Areas.Values)
-            {
-                foreach (TacticalBody body in areaBodies.Values)
-                {
-                    foreach (BodyMember member in body.Members.Values)
-                    {
-                        member.State.ExpireAt(jump.ToMs, filter);
-                    }
-                }
-            }
-
-            // Re-open the current tactical area so corpse expiry and multi-day respawn evaluate cleanly.
-            TacticalWorld.Open(campaign, jump.ToMs)?.ExpireCorpses(jump.ToMs);
+            TacticalWorld.Open(campaign, context.NowMs)?.ExpireCorpses(context.NowMs);
+        }));
+        domain.ClockWork(new ClockWork("tactics.respawn", ClockPhase.Effects, NextRespawn, context =>
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            TacticalWorld.Open(campaign, context.NowMs);
         }));
         domain.Fact("body_motion", "A body starts a step, dodge, turn or knockback, or is displaced (moved aside at once from the cell the party takes): from and to (cell, facing, slots), start_ms and duration_ms in game milliseconds.");
         domain.Fact("body_arrived", "A body's step, dodge or turn committed at at_ms; it stands at its new cell, facing and slots.");
@@ -426,6 +411,39 @@ public sealed class TacticsDomain : ITalesDomain
         TacticsMembers.Register(domain);
         TacticsSights.Register(domain);
         TacticsScriptQueries.Register(domain);
+    }
+
+    private static ClockDeadline? NextCorpseExpiry(DomainContext context)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        TacticsState? tactics = Find(context.State);
+        if (tactics is null || TacticsArea.Find(context.Definitions, campaign.Campaign.Area.QualifiedId) is null)
+        {
+            return null;
+        }
+
+        long? earliest = null;
+        foreach (TacticalCorpse corpse in tactics.Corpses.Where(corpse => corpse.Area == campaign.Campaign.Area.QualifiedId))
+        {
+            earliest = earliest is null ? corpse.ExpiresAtMs : Math.Min(earliest.Value, corpse.ExpiresAtMs);
+        }
+
+        return earliest is long due ? new ClockDeadline(ClockTimeBasis.Simulation, due) : null;
+    }
+
+    private static ClockDeadline? NextRespawn(DomainContext context)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string area = campaign.Campaign.Area.QualifiedId;
+        TacticsArea? setup = TacticsArea.Find(context.Definitions, area);
+        if (setup is null || setup.RespawnDays <= 0m || Find(context.State) is not TacticsState tactics
+            || !tactics.Respawn.TryGetValue(area, out AreaRespawnState? respawn) || !respawn.Initialized)
+        {
+            return null;
+        }
+
+        long at = respawn.DueGameMs(setup.RespawnDays, campaign.Runner.Calendar);
+        return new ClockDeadline(ClockTimeBasis.Calendar, at);
     }
 
     private static void ApplySpawnBody(DomainContext context, JsonElement json)

@@ -36,7 +36,7 @@ internal static partial class TacticsCommands
     /// <summary>An order to one body: a motion and its direction word.</summary>
     internal sealed record Order(string Motion, string? Body, string Direction);
 
-    private static TacticalWorld? World(DomainContext context) => TacticalWorld.Open(CampaignContext.Of(context), CampaignContext.Of(context).Campaign.Clock.ElapsedMs);
+    private static TacticalWorld? World(DomainContext context) => TacticalWorld.Open(CampaignContext.Of(context), CampaignContext.Of(context).Campaign.Clock.PresentMs);
 
     private static bool HasTactics(DomainContext context) =>
         TacticsArea.Find(context.Definitions, CampaignContext.Of(context).Campaign.Area.QualifiedId) is not null;

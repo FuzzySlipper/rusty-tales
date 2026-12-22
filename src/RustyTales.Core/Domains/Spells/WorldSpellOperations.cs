@@ -1856,7 +1856,7 @@ internal static class WorldSpellOperations
             long ms = (long)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.duration_ms", () => evaluator.Evaluate(runner.Rules.Expression(owner, $"{path}.duration_ms"), scope).Number));
             if (ms > 0)
             {
-                expiresMs = checked(runner.State.Clock.ElapsedMs + ms);
+                expiresMs = checked(runner.State.Clock.PresentMs + ms);
             }
         }
 

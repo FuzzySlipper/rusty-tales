@@ -145,38 +145,6 @@ public sealed record CalendarConfig(
             PeriodicTickMinutes: periodic);
     }
 
-    /// <summary>Converts game milliseconds into simulation milliseconds using <see cref="TimeScale"/>.</summary>
-    public long ToSimMs(long deltaGameMs)
-    {
-        if (deltaGameMs <= 0)
-        {
-            return 0;
-        }
-
-        if (TimeScale <= 0 || Math.Abs(TimeScale - 1.0) < 1e-9)
-        {
-            return deltaGameMs;
-        }
-
-        return Math.Max(1L, (long)Math.Round(deltaGameMs / TimeScale, MidpointRounding.AwayFromZero));
-    }
-
-    /// <summary>Converts simulation milliseconds (one real-time step) into game milliseconds using <see cref="TimeScale"/>.</summary>
-    public long ToGameMs(long deltaSimMs)
-    {
-        if (deltaSimMs <= 0)
-        {
-            return 0;
-        }
-
-        if (TimeScale <= 0 || Math.Abs(TimeScale - 1.0) < 1e-9)
-        {
-            return deltaSimMs;
-        }
-
-        return (long)Math.Round(deltaSimMs * TimeScale, MidpointRounding.AwayFromZero);
-    }
-
     /// <summary>Converts fractional campaign days into game milliseconds.</summary>
     public long DaysToGameMs(decimal days)
     {
@@ -386,13 +354,13 @@ public sealed record ClockJumpedFact(string Reason, long DeltaGameMs, decimal De
     }
 }
 
-/// <summary>Emitted when one or more calendar periodic boundaries (e.g. 5-minute ticks) are crossed.</summary>
-public sealed record ClockPeriodicFact(long PeriodIndex, long PeriodsCrossed, long GameMs, string Date) : PlayFact
+/// <summary>Emitted at each calendar periodic boundary (e.g. a 5-minute tick).</summary>
+public sealed record ClockPeriodicFact(long PeriodIndex, long GameMs, string Date) : PlayFact
 {
     public override string Kind => "clock_periodic";
 
     public override string Describe() =>
-        string.Create(CultureInfo.InvariantCulture, $"Periodic tick #{PeriodIndex} ({PeriodsCrossed} crossed) at {Date}.");
+        string.Create(CultureInfo.InvariantCulture, $"Periodic tick #{PeriodIndex} at {Date}.");
 }
 
 /// <summary>Emitted when a dated entry is recorded in the campaign history/journal.</summary>

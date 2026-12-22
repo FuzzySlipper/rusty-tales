@@ -32,7 +32,11 @@ public sealed class ScriptsDomain : ITalesDomain
         domain.Fact("script_view", "Raw projected JSON returned by a module's pure project() view when inspected via `view <name>`.");
         domain.ProjectionSlice(new ProjectionSlice("scripts", Project));
         domain.ProjectionSlice(new ProjectionSlice("views", ProjectViews));
-        domain.ClockStep(new ClockStep(ClockPhase.Events, "scripts.timers", (context, tick) => context.Scripts?.RunTimers(context, tick.EndMs)));
+        domain.ClockWork(new ClockWork(
+            "scripts.timers",
+            ClockPhase.Events,
+            context => context.Scripts?.NextTimerMs(context) is long at ? new ClockDeadline(ClockTimeBasis.Simulation, at) : null,
+            context => context.Scripts?.RunTimers(context, context.NowMs)));
     }
 
     /// <summary>Evaluates every module's registered <c>project()</c> views, keyed by <c>module:view</c>, for panels (<c>"source": "view:&lt;name&gt;"</c>).</summary>

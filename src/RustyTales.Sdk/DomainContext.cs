@@ -47,6 +47,9 @@ public class DomainContext(DomainState state, IDefinitionLookup definitions, Dom
     public virtual DomainContext DetachedReadOnly(List<PlayFact> scratchFacts) =>
         new(state, definitions, domains, null, scratchFacts, scripts);
 
+    /// <summary>Gives scheduled work its own deterministic dice. Hosts with a campaign seed override this.</summary>
+    public virtual DomainContext ForScheduledWork(string identity) => this;
+
     /// <summary>The facts reported so far in this step.</summary>
     public IReadOnlyList<PlayFact> Facts => _facts;
 

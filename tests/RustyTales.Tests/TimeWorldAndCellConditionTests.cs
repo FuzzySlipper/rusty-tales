@@ -431,7 +431,7 @@ public sealed class TimeWorldAndCellConditionTests
         // Verify campaign.days advances via rest at [3,0] and unlocks dawn prop/event at [4,0].
         Assert.False(shrineRunner.Grid.IsCellPropVisible(plains, 3)); // cell index 3 is [4,0], days == 0
         shrineRunner.Execute("east", DeterministicRandom.Shared); // [3,0] -> camp_rest (+1 day)
-        Assert.Equal(1m, shrineState.ElapsedDays);
+        Assert.Equal(1m + (shrineState.ElapsedSteps / 1440m), shrineState.ElapsedDays); // each step took a minute
         Assert.True(shrineRunner.Grid.IsCellPropVisible(plains, 3));
 
         List<PlayFact> dawn = shrineRunner.Execute("east", DeterministicRandom.Shared); // [4,0] -> dawn_omen

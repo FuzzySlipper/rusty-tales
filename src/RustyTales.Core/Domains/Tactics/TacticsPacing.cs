@@ -77,7 +77,7 @@ internal static class TacticsPacing
         if (state.Pacing.MovementLeftMs == 0)
         {
             CampaignContext ctx = new(runner, dice, facts);
-            if (TacticalWorld.Open(ctx, runner.State.Clock.ElapsedMs) is TacticalWorld world)
+            if (TacticalWorld.Open(ctx, runner.State.Clock.PresentMs) is TacticalWorld world)
             {
                 EndMovement(world, runner, dice, facts);
             }
@@ -99,7 +99,7 @@ internal static class TacticsPacing
         p.TurnBased = true;
         if (p.Phase == "none")
         {
-            BeginRound(world, p, round: 1, runner.State.Clock.ElapsedMs);
+            BeginRound(world, p, round: 1, runner.State.Clock.PresentMs);
         }
 
         DriveUntilPlayerOrMovement(world, runner, dice, facts);
@@ -142,7 +142,7 @@ internal static class TacticsPacing
         }
 
         long cost = DefaultActionDurationMs(world, actor);
-        long nowMs = runner.State.Clock.ElapsedMs;
+        long nowMs = runner.State.Clock.PresentMs;
         if (!actor.Body.Actors.TryGetValue(actor.Id, out ActorState? st))
         {
             st = new ActorState();
@@ -187,7 +187,7 @@ internal static class TacticsPacing
             return "not in the turn-based movement phase.";
         }
 
-        BeginRound(world, p, p.Round + 1, runner.State.Clock.ElapsedMs);
+        BeginRound(world, p, p.Round + 1, runner.State.Clock.PresentMs);
         DriveUntilPlayerOrMovement(world, runner, dice, facts);
         return null;
     }
@@ -334,7 +334,7 @@ internal static class TacticsPacing
 
             if (p.Phase == "none")
             {
-                BeginRound(world, p, 1, runner.State.Clock.ElapsedMs);
+                BeginRound(world, p, 1, runner.State.Clock.PresentMs);
             }
 
             if (p.Phase == "movement")
@@ -355,7 +355,7 @@ internal static class TacticsPacing
                 p.CurrentActor = null;
             }
 
-            long nowMs = runner.State.Clock.ElapsedMs;
+            long nowMs = runner.State.Clock.PresentMs;
             long left = Math.Max(0, p.RoundLengthMs - p.RoundElapsedMs);
             (TacticalWorld.Actor Actor, bool IsParty)? best = null;
             string? bestKey = null;
@@ -441,7 +441,7 @@ internal static class TacticsPacing
 
     private static void ExecuteMonsterTurn(TacticalWorld world, CampaignRunner runner, TacticalWorld.Actor actor, string key)
     {
-        long nowMs = runner.State.Clock.ElapsedMs;
+        long nowMs = runner.State.Clock.PresentMs;
         world.ThinkSingleBody(actor.Body, nowMs);
 
         // Ensure the monster owes at least one action/turn recovery so it doesn't spin infinitely at 0ms.

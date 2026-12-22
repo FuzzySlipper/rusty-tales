@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Rules;
 
 namespace RustyTales.Core.Conditions;
@@ -19,7 +20,7 @@ public enum ConditionExpiryKind
     /// <summary>Absolute fictional campaign day at which the condition ends.</summary>
     Days = 3,
 
-    /// <summary>Absolute campaign simulation clock time (<c>Clock.ElapsedMs</c>) at which the condition ends.</summary>
+    /// <summary>Absolute campaign simulation clock time (<c>Clock.PresentMs</c>) at which the condition ends.</summary>
     GameMs = 4,
 
     /// <summary>Absolute unified systemic game time (<c>CurrentGameMs</c>) at which the condition ends (#12015).</summary>
@@ -355,6 +356,21 @@ public sealed class ConditionSet
 
     private static readonly IReadOnlyDictionary<string, decimal> EmptyValues = new Dictionary<string, decimal>(StringComparer.Ordinal);
 
+    /// <summary>The earliest simulation-clock expiry in this set, subject to an optional ownership filter.</summary>
+    public long? NextExpiryMs(Func<ActiveCondition, bool>? predicate = null)
+    {
+        long? earliest = null;
+        foreach (ActiveCondition entry in _entries)
+        {
+            if (entry.Expiry.Kind == ConditionExpiryKind.GameMs && (predicate is null || predicate(entry)))
+            {
+                earliest = earliest is null ? entry.Expiry.LongValue : Math.Min(earliest.Value, entry.Expiry.LongValue);
+            }
+        }
+
+        return earliest;
+    }
+
     /// <summary>Ends every condition whose GameMs timer is at or before <paramref name="nowMs"/> (optionally filtered by <paramref name="predicate"/>) and returns them.</summary>
     public List<Definition> ExpireAtMs(long nowMs, Func<ActiveCondition, bool>? predicate = null)
     {
@@ -393,12 +409,14 @@ public sealed class ConditionSet
     }
 
     /// <summary>Ends every condition whose day timer is at or before <paramref name="elapsedDays"/> and returns them.</summary>
-    public List<Definition> ExpireAtDays(decimal elapsedDays)
+    public List<Definition> ExpireAtDays(decimal elapsedDays, CalendarConfig calendar)
     {
+        // Whole calendar milliseconds, as the clock's deadline counts them: fractions of a day don't add up exactly.
+        long nowMs = calendar.DaysToGameMs(elapsedDays);
         List<Definition> ended = [];
         for (int i = _entries.Count - 1; i >= 0; i--)
         {
-            if (_entries[i].Expiry.Kind == ConditionExpiryKind.Days && _entries[i].Expiry.DecimalValue <= elapsedDays)
+            if (_entries[i].Expiry.Kind == ConditionExpiryKind.Days && calendar.DaysToGameMs(_entries[i].Expiry.DecimalValue) <= nowMs)
             {
                 ended.Add(_entries[i].Condition);
                 _entries.RemoveAt(i);

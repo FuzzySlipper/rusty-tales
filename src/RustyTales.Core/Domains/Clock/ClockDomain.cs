@@ -30,6 +30,9 @@ public sealed class CampaignTime
     /// <summary>Total elapsed game milliseconds since campaign start (unified across real-time steps and discrete clock jumps).</summary>
     public long GameMs { get; set; }
 
+    /// <summary>The fraction of a calendar millisecond retained across scaled clock advances.</summary>
+    public decimal GameFractionMs { get; set; }
+
     /// <summary>Highest periodic boundary tick index fired so far (for <c>calendar.periodic_tick_minutes</c>).</summary>
     public long LastPeriodicTick { get; set; }
 
@@ -89,7 +92,7 @@ public sealed class ClockDomain : ITalesDomain
                 new("hour", new IntegerKind(), false, "Starting hour 0..hours_per_day-1 (default 9)."),
                 new("minute", new IntegerKind(), false, "Starting minute 0..minutes_per_hour-1 (default 0)."),
             ]), false, "Starting date and time when a new campaign begins."),
-            new("periodic_tick_minutes", new NumberKind(), false, "Optional periodic boundary interval in game minutes (e.g. 5). Fires clock.periodic whenever boundaries are crossed during live play or discrete clock jumps."),
+            new("periodic_tick_minutes", new NumberKind(), false, "Optional periodic boundary interval in game minutes (e.g. 5). Fires clock.periodic at each boundary, in live play and in clock jumps."),
         ],
         """{ "type": "calendar", "id": "enroth", "time_scale": 60, "minutes_per_hour": 60, "hours_per_day": 24, "days_per_month": 28, "daylight": { "sunrise": 6, "sunset": 20 }, "start": { "year": 1168, "month": 1, "day": 1, "hour": 9, "minute": 0 }, "periodic_tick_minutes": 5 }""");
 
@@ -138,6 +141,9 @@ public sealed class ClockDomain : ITalesDomain
         domain.DefinitionType(CalendarType);
         domain.SetCheck("calendar", CheckCalendar);
         domain.StateSection(Section);
+        domain.ClockWork(new ClockWork("calendar.periodic", ClockPhase.Events,
+            context => CampaignContext.Of(context).Runner.NextPeriodicClockWork(),
+            context => CampaignContext.Of(context).Runner.RunPeriodicClockWork(CampaignContext.Of(context))));
         domain.EventPoint(RpgHooks.ClockJumped);
         domain.EventPoint(RpgHooks.ClockPeriodic);
         domain.ScriptOperation(new ScriptOperation(AdvanceTimeOp, ApplyAdvanceTime));
@@ -146,7 +152,7 @@ public sealed class ClockDomain : ITalesDomain
         domain.Command(new PassCommand());
         domain.ProjectionSlice(new ProjectionSlice("calendar", Project));
         domain.Fact("clock_jumped", "The unified game clock jumped discretely (rest, wait, travel, training, or advance_time).");
-        domain.Fact("clock_periodic", "One or more calendar periodic boundaries (periodic_tick_minutes) were crossed.");
+        domain.Fact("clock_periodic", "The calendar reached a periodic boundary (periodic_tick_minutes).");
         domain.Fact("history_entry", "A dated entry was recorded in the campaign journal/history log.");
     }
 
@@ -373,7 +379,7 @@ public sealed class ClockDomain : ITalesDomain
 
         return new JsonObject
         {
-            ["elapsed_ms"] = state.Clock.ElapsedMs,
+            ["elapsed_ms"] = state.Clock.PresentMs,
             ["game_ms"] = state.Time.GameMs,
             ["days"] = state.ElapsedDays,
             ["steps"] = state.ElapsedSteps,
@@ -425,14 +431,14 @@ public sealed class ClockDomain : ITalesDomain
         }
     }
 
-    /// <summary>The <c>clock</c> section: <c>{ "days", "steps"?, "elapsed_ms"?, "remainder_ms"?, "jump_ms"?, "game_ms"?, "last_periodic_tick"?, "history"? }</c>.</summary>
+    /// <summary>The clock section stores elapsed time, the fixed-step remainder, timeline origin, fractional calendar time and history.</summary>
     private sealed class ClockSection : StateSection<CampaignTime>
     {
-        private static readonly string[] Fields = ["days", "steps", "turns", "passes", "elapsed_ms", "remainder_ms", "jump_ms", "game_ms", "last_periodic_tick", "history"];
+        private static readonly string[] Fields = ["days", "steps", "turns", "passes", "elapsed_ms", "remainder_ms", "jump_ms", "game_ms", "game_fraction_ms", "last_periodic_tick", "history"];
 
         public override string Id => "clock";
 
-        public override int Version => 1;
+        public override int Version => 2;
 
         public override CampaignTime Create() => new();
 
@@ -467,6 +473,11 @@ public sealed class ClockDomain : ITalesDomain
             if (state.GameMs > 0)
             {
                 writer.WriteNumber("game_ms", state.GameMs);
+            }
+
+            if (state.GameFractionMs != 0m)
+            {
+                writer.WriteNumber("game_fraction_ms", state.GameFractionMs);
             }
 
             if (state.LastPeriodicTick > 0)
@@ -569,6 +580,18 @@ public sealed class ClockDomain : ITalesDomain
             else if (time.Days > 0)
             {
                 time.GameMs = CalendarConfig.Default.DaysToGameMs(time.Days);
+            }
+
+            if (json.TryGetProperty("game_fraction_ms", out JsonElement fractionEl))
+            {
+                if (fractionEl.ValueKind != JsonValueKind.Number || !fractionEl.TryGetDecimal(out decimal fraction) || fraction < 0m || fraction >= 1m)
+                {
+                    context.Error("$.game_fraction_ms", "game_fraction_ms must be a number from zero up to, but not including, one.");
+                }
+                else
+                {
+                    time.GameFractionMs = fraction;
+                }
             }
 
             if (json.TryGetProperty("last_periodic_tick", out JsonElement lptEl))

@@ -173,7 +173,7 @@ public sealed class FieldSpellTests
 
         // Resting 1 day expires the timed ward condition.
         List<PlayFact> rested = runner.Execute("forward", DeterministicRandom.Shared);
-        Assert.Equal(1, state.ElapsedDays);
+        Assert.Equal(1441m / 1440m, state.ElapsedDays); // a minute's step and a day's rest
         Assert.DoesNotContain(wardCondition, a.Conditions);
         Assert.DoesNotContain(wardCondition, b.Conditions);
         Assert.Equal(2, rested.OfType<SceneConditionFact>().Count(fact => !fact.Applied));

@@ -2079,7 +2079,7 @@ internal sealed partial class TacticalWorld
             respawn.Generation = 0;
             needRoll = Setup.Spawners.Count > 0;
         }
-        else if (Setup.RespawnDays > 0m && Campaign.ElapsedDays - respawn.LastVisitedDay >= Setup.RespawnDays)
+        else if (Setup.RespawnDays > 0m && _context.Runner.Calendar.DaysToGameMs(Campaign.ElapsedDays) >= respawn.DueGameMs(Setup.RespawnDays, _context.Runner.Calendar))
         {
             respawn.Generation++;
             respawn.LastVisitedDay = Campaign.ElapsedDays;

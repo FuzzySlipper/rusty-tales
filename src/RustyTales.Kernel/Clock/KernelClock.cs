@@ -39,12 +39,8 @@ public sealed class KernelClock
     /// <summary>The total game clock time covered by steps run plus discrete jumps.</summary>
     public long ElapsedMs => checked((Step * StepMs) + JumpMs);
 
-    /// <summary>
-    /// While work that fell due before now is caught up (a pulse a jump passed over), the
-    /// time it was due; null the rest of the time. What the work does happens then, not at
-    /// <see cref="ElapsedMs"/>. Never saved: catching up always finishes first.
-    /// </summary>
-    public long? CatchingUpAtMs { get; set; }
+    /// <summary>The current simulation instant, including progress toward the next fixed step.</summary>
+    public long PresentMs => checked(ElapsedMs + RemainderMs);
 
     /// <summary>Puts the clock where a save left it.</summary>
     public void Restore(long step, int remainderMs, long jumpMs = 0)
@@ -66,37 +62,21 @@ public sealed class KernelClock
     }
 
     /// <summary>
-    /// Adds <paramref name="deltaMs"/> and runs each step it completes, passing the
-    /// step's index. Stops, dropping what time is left, once <paramref name="blocked"/>
-    /// says the game can't take time. Returns how many steps ran.
+    /// Advances within the current step and returns the completed step's index, if this reaches its boundary.
+    /// The caller runs the step at that instant; a partial step is retained by the ordinary clock save.
     /// </summary>
-    public int Advance(int deltaMs, Func<bool> blocked, Action<long> runStep)
+    public long? AdvancePartial(int deltaMs)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(deltaMs);
-        if (blocked())
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(deltaMs, StepMs - RemainderMs);
+        RemainderMs += deltaMs;
+        if (RemainderMs < StepMs)
         {
-            RemainderMs = 0;
-            return 0;
+            return null;
         }
 
-        long pending = (long)RemainderMs + deltaMs;
-        int ran = 0;
-        while (pending >= StepMs)
-        {
-            pending -= StepMs;
-            long index = Step;
-            Step++;
-            ran++;
-            runStep(index);
-            if (blocked())
-            {
-                RemainderMs = 0;
-                return ran;
-            }
-        }
-
-        RemainderMs = (int)pending;
-        return ran;
+        RemainderMs = 0;
+        return Step++;
     }
 
     /// <summary>How long until the clock has run <paramref name="steps"/> more steps.</summary>

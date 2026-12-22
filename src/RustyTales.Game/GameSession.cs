@@ -701,18 +701,18 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         long before = runner.Step;
+        long beforeProgress = runner.State.Clock.PresentMs - runner.State.Clock.JumpMs;
         long visualBefore = TacticsDomain.StateOf(runner.State.Domains).VisualVersion;
         try
         {
             LastRefusal = null;
             List<PlayFact> facts = runner.Advance(ms, DeterministicRandom.Shared);
-            int ran = (int)(runner.Step - before);
-            if (ran == 0)
+            long advanced = runner.State.Clock.PresentMs - runner.State.Clock.JumpMs - beforeProgress;
+            if (advanced > 0)
             {
-                return false;
+                Recorder.AddClockTime(advanced, before);
             }
 
-            Recorder.AddClockSteps(ran, runner.State.Clock.StepMs, runner.Step);
             long visualAfter = TacticsDomain.StateOf(runner.State.Domains).VisualVersion;
             bool visualChanged = visualAfter != visualBefore;
             if (facts.Count == 0 && !visualChanged)
@@ -2271,7 +2271,8 @@ internal sealed class GameSession(ModuleLibrary library)
             int commandsBefore = runner.State.Commands;
             bool passesTime = runner.PassesTime(command);
             long before = runner.Step;
-            int remainderBefore = runner.State.Clock.RemainderMs;
+            long beforePresent = runner.State.Clock.PresentMs;
+            long beforeJump = runner.State.Clock.JumpMs;
             List<PlayFact> facts = runner.Execute(command, DeterministicRandom.Shared);
 
             if (runner.LastCommandMissedParser && Helpers.IsSirActive && resolvedCanonical is null)
@@ -2292,7 +2293,8 @@ internal sealed class GameSession(ModuleLibrary library)
                     string canonical = decision.CanonicalCommand;
                     passesTime = runner.PassesTime(canonical);
                     before = runner.Step;
-                    remainderBefore = runner.State.Clock.RemainderMs;
+                    beforePresent = runner.State.Clock.PresentMs;
+                    beforeJump = runner.State.Clock.JumpMs;
                     List<PlayFact> routedFacts = runner.Execute(canonical, DeterministicRandom.Shared);
                     if (!runner.LastCommandMissedParser)
                     {
@@ -2315,12 +2317,13 @@ internal sealed class GameSession(ModuleLibrary library)
             // A wait's steps are recorded in place of its words. Any other command that
             // moved the clock did so in a stepped area, running it until the party was
             // free, and its words replay those steps themselves.
-            if (passesTime)
+            bool recordedWait = passesTime && runner.State.Clock.JumpMs == beforeJump && runner.State.Clock.PresentMs > beforePresent;
+            if (recordedWait)
             {
-                Recorder.AddClockSteps((int)(runner.Step - before), runner.State.Clock.StepMs, runner.Step);
+                Recorder.AddClockTime(runner.State.Clock.PresentMs - beforePresent, before);
             }
 
-            _passedTime = passesTime && (runner.Step != before || runner.State.Clock.RemainderMs != remainderBefore);
+            _passedTime = recordedWait;
             SyncCombat(engine);
             return resolvedCanonical;
         }

@@ -128,7 +128,7 @@ public static class TacticsTargeting
         domain.Kind(new DefinitionKind("event", Projectile, LooseProjectile));
         domain.Kind(new DefinitionKind("event", Blast, RunBlast));
         domain.Fact("blast", "A 3D LOS-occluded blast detonated at origin, reporting its radius and struck body IDs.");
-        domain.ClockStep(new ClockStep(ClockPhase.Movement, "tactics.fly", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Fly(tick.EndMs)));
+        domain.ClockStep(new ClockStep(ClockPhase.Movement, "tactics.fly", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.EndMs - tick.StepMs)?.Fly(tick.EndMs)));
         domain.Fact("action_aimed", "An actor's action aims at a body: when it starts, and again at the effect if the body it aimed at is out of reach.");
         domain.Fact("action_missed", "An actor's action struck nothing at its effect: no body in reach (no target), or a wall in the way (wall).");
         domain.Fact("body_hit", "A shot or blow struck a body (the party: which member) at at_ms: by which body and actor, with which action, and the projectile if it travelled.");

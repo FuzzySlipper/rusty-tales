@@ -65,7 +65,7 @@ public sealed class PartyStatus(CampaignRunner runner)
     {
         CampaignContext context = new(runner, dice, facts);
         // A hook that failed can't bring the party back: the defeat stands.
-        if (!Rules.Domains.TryAsk(RpgHooks.PartyDefeat, context, new PartyDefeatQuery(State.Area.QualifiedId, State.Clock.ElapsedMs), out PartyDefeatAnswer? answer)
+        if (!Rules.Domains.TryAsk(RpgHooks.PartyDefeat, context, new PartyDefeatQuery(State.Area.QualifiedId, State.Clock.PresentMs), out PartyDefeatAnswer? answer)
             || answer?.Restore is not string restore
             || string.IsNullOrWhiteSpace(restore))
         {
@@ -171,7 +171,7 @@ public sealed class PartyStatus(CampaignRunner runner)
 
     /// <summary>Raises party.defeated: the whole party fell in <paramref name="area"/>, stranded by the wipe policy or with the game ended.</summary>
     internal void RaiseDefeated(Definition area, string outcome, DiceRoller dice, List<PlayFact> facts) =>
-        new CampaignContext(runner, dice, facts).Raise(RpgHooks.PartyDefeated, new PartyDefeatedRaised(area.QualifiedId, outcome, State.Clock.ElapsedMs));
+        new CampaignContext(runner, dice, facts).Raise(RpgHooks.PartyDefeated, new PartyDefeatedRaised(area.QualifiedId, outcome, State.Clock.PresentMs));
 
     /// <summary>
     /// Checks whether non-combat damage (stimulus tick, trap, hazard, spell) has left the entire active party

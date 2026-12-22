@@ -1202,7 +1202,7 @@ public static class WorldInteraction
 
                 if (npcBody.Mind is BehaviorMind mind)
                 {
-                    long pauseEnd = runner.State.Clock.ElapsedMs + 2500L;
+                    long pauseEnd = runner.State.Clock.PresentMs + 2500L;
                     mind.WanderGoal = null;
                     mind.WanderPaused = true;
                     if (mind.WanderUntilMs < pauseEnd)

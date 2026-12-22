@@ -106,7 +106,8 @@ public sealed class ConsumableItemTests
 
             CampaignRunner resumed = new(set.Rules, restored);
             List<PlayFact> rested = resumed.Execute("forward", new EngineRandom(engine.Random));
-            Assert.Equal(1, resumed.State.ElapsedDays);
+            // The step into the camp takes a minute, then the rest a day.
+            Assert.Equal(1441m / 1440m, resumed.State.ElapsedDays);
             Assert.DoesNotContain(condition, resumed.State.Party[0].Conditions);
             Assert.Contains(rested, fact => fact is SceneConditionFact { Applied: false, Condition: "Ready" or "Prone" });
         });

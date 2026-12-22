@@ -20,7 +20,7 @@ public sealed class SystemicRuntimeState
 {
     public ConditionClockIndex ClockIndex { get; } = new();
 
-    public long LastSyncedStep { get; set; }
+    internal string? ClockArea { get; set; }
 
     public Dictionary<string, Func<InteractionHandlerContext, string?>> Handlers { get; } = new(StringComparer.Ordinal);
 }
@@ -46,8 +46,8 @@ public sealed class SystemicRuntimeSection : StateSection<SystemicRuntimeState>
 /// Built-in structured interaction &amp; systemic simulation domain:
 /// declares <c>stimulus</c>, <c>material</c>, and <c>interaction</c>; validates Catala-style
 /// <c>overrides</c>, material threshold bands, and non-creature condition modifiers; drains
-/// the cross-area <see cref="ConditionClockIndex"/> on <see cref="ClockPhase.Events"/> and
-/// clock jumps; exposes the <c>systemic</c> projection slice (tile/object/item conditions)
+/// the cross-area <see cref="ConditionClockIndex"/> as scheduled Effects work;
+/// exposes the <c>systemic</c> projection slice (tile/object/item conditions)
 /// and uniform CLI/UI verb commands (<c>verbs</c>, authored interaction verbs).
 /// Direct stimulus delivery lives strictly on the dev/debug surface (<c>tales.deliver</c> / <see cref="DeliverStimulusDebug"/>).
 /// </summary>
@@ -146,8 +146,12 @@ public sealed class SystemicDomain : ITalesDomain
 
         domain.SetCheck("systemic.rules", InteractionEngine.ValidateSet);
 
-        domain.ClockStep(new ClockStep(ClockPhase.Events, "systemic.clock", RunClockStep));
-        domain.ClockJump(new ClockJumpHandler("systemic.clock", RunClockJump));
+        domain.ClockWork(new ClockWork("systemic.calendar", ClockPhase.Effects,
+            context => NextClockWork(context, ClockTimeBasis.Calendar),
+            context => RunClockWork(context, ClockTimeBasis.Calendar)));
+        domain.ClockWork(new ClockWork("systemic.simulation", ClockPhase.Effects,
+            context => NextClockWork(context, ClockTimeBasis.Simulation),
+            context => RunClockWork(context, ClockTimeBasis.Simulation)));
 
         domain.Command(new VerbsQueryCommand());
 
@@ -334,24 +338,29 @@ public sealed class SystemicDomain : ITalesDomain
         ]);
     }
 
-    private static void RunClockStep(DomainContext context, ClockTick tick)
+    private static ClockDeadline? NextClockWork(DomainContext context, ClockTimeBasis basis)
     {
         CampaignContext campaign = CampaignContext.Of(context);
         CampaignRunner runner = campaign.Runner;
         SystemicRuntimeState runtime = StateOf(runner.State.Domains);
-        StimulusEngine.InitializeAreaConditions(runner, runner.State.Area, runtime.ClockIndex);
-        long nowMs = StimulusEngine.CurrentGameMs(runner);
-        StimulusEngine.AdvanceClock(runner, nowMs, campaign.Dice, runtime.ClockIndex, campaign.FactSink);
+        EnsureClockArea(runner, runtime);
+        if (!runtime.ClockIndex.IsBuilt)
+        {
+            StimulusEngine.RebuildIndex(runner, runtime.ClockIndex);
+        }
+
+        long? at = basis == ClockTimeBasis.Calendar ? runtime.ClockIndex.NextCalendarMs : runtime.ClockIndex.NextSimulationMs;
+        return at is long due ? new ClockDeadline(basis, due) : null;
     }
 
-    private static void RunClockJump(DomainContext context, ClockJump jump)
+    private static void RunClockWork(DomainContext context, ClockTimeBasis basis)
     {
         CampaignContext campaign = CampaignContext.Of(context);
         CampaignRunner runner = campaign.Runner;
         SystemicRuntimeState runtime = StateOf(runner.State.Domains);
-        StimulusEngine.InitializeAreaConditions(runner, runner.State.Area, runtime.ClockIndex);
+        EnsureClockArea(runner, runtime);
         long nowMs = StimulusEngine.CurrentGameMs(runner);
-        StimulusEngine.AdvanceClock(runner, nowMs, campaign.Dice, runtime.ClockIndex, campaign.FactSink);
+        StimulusEngine.AdvanceClock(runner, nowMs, campaign.Dice, runtime.ClockIndex, campaign.FactSink, basis);
     }
 
     /// <summary>Rebuilds the derived cross-area <see cref="ConditionClockIndex"/> from saved campaign state.</summary>
@@ -362,7 +371,6 @@ public sealed class SystemicDomain : ITalesDomain
             return;
         }
 
-        runtime.LastSyncedStep = runner.State.ElapsedSteps;
         StimulusEngine.RebuildIndex(runner, runtime.ClockIndex);
     }
 
@@ -423,30 +431,16 @@ public sealed class SystemicDomain : ITalesDomain
         }
 
         StimulusEngine.InitializeAreaConditions(runner, runner.State.Area, runtime.ClockIndex);
+        runtime.ClockArea = runner.State.Area.QualifiedId;
     }
 
-    /// <summary>Advances stepped-area systemic clock when an exploration step increments <c>ElapsedSteps</c>.</summary>
-    public static void OnExplorationStep(CampaignRunner runner, DiceRoller dice, List<PlayFact> facts)
+    private static void EnsureClockArea(CampaignRunner runner, SystemicRuntimeState runtime)
     {
-        if (Find(runner.State.Domains) is not SystemicRuntimeState runtime)
+        if (runtime.ClockArea != runner.State.Area.QualifiedId)
         {
-            return;
+            StimulusEngine.InitializeAreaConditions(runner, runner.State.Area, runtime.ClockIndex);
+            runtime.ClockArea = runner.State.Area.QualifiedId;
         }
-
-        StimulusEngine.InitializeAreaConditions(runner, runner.State.Area, runtime.ClockIndex);
-        long stepDelta = runner.State.ElapsedSteps - runtime.LastSyncedStep;
-        if (stepDelta > 0)
-        {
-            runtime.LastSyncedStep = runner.State.ElapsedSteps;
-            // Only a turn-based area adds game time per step; elsewhere the live clock moves it (#11737).
-            if (!runner.EvaluateClock(runner.State.Area).RunsClock)
-            {
-                runner.State.Time.GameMs += CampaignRunner.GameMsPerStepOf(runner.State.Campaign) * stepDelta;
-            }
-        }
-
-        long nowMs = StimulusEngine.CurrentGameMs(runner);
-        StimulusEngine.AdvanceClock(runner, nowMs, dice, runtime.ClockIndex, facts);
     }
 
     /// <summary>Attempts to dispatch any authored verb rule from a full command string (verb + args).</summary>

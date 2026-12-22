@@ -129,7 +129,7 @@ seed 1
   Tomb rat 2's Gnaw: windup (4900-5100 ms).
   Tomb rat 2's Gnaw aims at The lantern crew.
 > members
-  Members at 4940 ms:
+  Members at 4950 ms:
   Ada (Ada) of The lantern crew: hp 17/20
   Brom (Brom) of The lantern crew: hp 20/20
   Tomb rat 1 (rats.1) of Rat pack: hp 0/2; down
@@ -137,7 +137,7 @@ seed 1
   Tomb rat 3 (rats.3) of Rat pack: hp 2/2
   defeated here: ghoul
 > act spear 1
-  Ada's Spear: windup (4940-5140 ms).
+  Ada's Spear: windup (4950-5150 ms).
   Ada's Spear aims at Rat pack.
 > wait 600ms
   Tomb rat 3 finishes Gnaw at 4950 ms.
@@ -148,47 +148,47 @@ seed 1
   Tomb rat 2's Gnaw: effect (5100-5150 ms).
   Tomb rat 2 strikes Ada of The lantern crew at [2, 0] at 5100 ms.
   Ada loses 1 hit points (16 left).
-  Ada's Spear: commit (5140-5140 ms).
-  Ada's Spear: effect (5140-5190 ms).
-  Ada strikes Tomb rat 2 of Rat pack at [3, 0] at 5140 ms.
+  Ada's Spear: commit (5150-5150 ms).
+  Ada's Spear: effect (5150-5200 ms).
+  Ada strikes Tomb rat 2 of Rat pack at [3, 0] at 5150 ms.
   Tomb rat 2 loses 2 hit points (0 left).
-  Tomb rat 2's Gnaw is cut short in its effect at 5140 ms (down).
-  Tomb rat 2 of Rat pack is down at 5140 ms.
-  Objective: Ada fells rats.2 of rats at 5140 ms (3 felled).
-  Ada's Spear: recovery (5190-5440 ms).
+  Tomb rat 2's Gnaw is cut short in its effect at 5150 ms (down).
+  Tomb rat 2 of Rat pack is down at 5150 ms.
+  Objective: Ada fells rats.2 of rats at 5150 ms (3 felled).
+  Ada's Spear: recovery (5200-5450 ms).
   Tomb rat 3's Gnaw: commit (5200-5200 ms).
   Tomb rat 3's Gnaw: effect (5200-5250 ms).
   Tomb rat 3 strikes Ada of The lantern crew at [2, 0] at 5200 ms.
   Ada loses 1 hit points (15 left).
   Tomb rat 3's Gnaw: recovery (5250-5650 ms).
-  Ada finishes Spear at 5440 ms.
+  Ada finishes Spear at 5450 ms.
 > act spear 2
-  Brom's Spear: windup (5540-5740 ms).
+  Brom's Spear: windup (5550-5750 ms).
   Brom's Spear aims at Rat pack.
 > wait 1s
   Tomb rat 3 finishes Gnaw at 5650 ms.
   Tomb rat 3's Gnaw: windup (5700-5900 ms).
   Tomb rat 3's Gnaw aims at The lantern crew.
-  Brom's Spear: commit (5740-5740 ms).
-  Brom's Spear: effect (5740-5790 ms).
-  Brom strikes Tomb rat 3 of Rat pack at [3, 0] at 5740 ms.
+  Brom's Spear: commit (5750-5750 ms).
+  Brom's Spear: effect (5750-5800 ms).
+  Brom strikes Tomb rat 3 of Rat pack at [3, 0] at 5750 ms.
   Tomb rat 3 loses 2 hit points (0 left).
-  Tomb rat 3's Gnaw is cut short in its windup at 5740 ms (down).
-  Tomb rat 3 of Rat pack is down at 5740 ms.
-  Objective: Brom fells rats.3 of rats at 5740 ms (4 felled).
-  Rat pack is defeated at [3, 0] at 5740 ms.
+  Tomb rat 3's Gnaw is cut short in its windup at 5750 ms (down).
+  Tomb rat 3 of Rat pack is down at 5750 ms.
+  Objective: Brom fells rats.3 of rats at 5750 ms (4 felled).
+  Rat pack is defeated at [3, 0] at 5750 ms.
   Experience: Ada 3, Brom 3.
   Objective: rats is beaten (3 members), 2 of 2.
-  Objective met at 5740 ms: the catacomb is clear, 4 felled.
-  Brom's Spear: recovery (5790-6040 ms).
-  Brom finishes Spear at 6040 ms.
+  Objective met at 5750 ms: the catacomb is clear, 4 felled.
+  Brom's Spear: recovery (5800-6050 ms).
+  Brom finishes Spear at 6050 ms.
 > members
-  Members at 6540 ms:
+  Members at 6550 ms:
   Ada (Ada) of The lantern crew: hp 15/20
   Brom (Brom) of The lantern crew: hp 20/20
   defeated here: ghoul, rats
 > bodies
-  Bodies at 6540 ms:
+  Bodies at 6550 ms:
   crew (The lantern crew) at [2, 0] facing east in nw,ne,sw,se: ready
 [exit 0]
 

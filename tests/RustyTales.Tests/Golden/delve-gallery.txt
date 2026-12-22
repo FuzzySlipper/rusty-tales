@@ -35,75 +35,75 @@ seed 7
   The party is in Clockwork Gallery at [0, 1], facing east.
   Beyond the bone gate lies a long hall of brass and ticking. Two sentinels stir: one paces its rounds, the other turns its head toward you. Here the clock runs on its own.
 > bodies
-  Bodies at 0 ms:
+  Bodies at 480000 ms:
   party (The party) at [0, 1] facing east in cell: ready
   patrol (Patrolling sentinel) at [2, 0] facing east in cell: ready
   warden (Brass warden) at [3, 1] facing west in cell: ready
 > forward
-  The party steps from [0, 1] to [1, 1] (0-400 ms).
+  The party steps from [0, 1] to [1, 1] (480000-480400 ms).
 > wait 500ms
-  Patrolling sentinel steps from [2, 0] to [3, 0] (0-700 ms).
+  Patrolling sentinel steps from [2, 0] to [3, 0] (480000-480700 ms).
   The party moves to [1, 1], facing east.
-  The party reaches [1, 1] at 400 ms.
+  The party reaches [1, 1] at 480400 ms.
 > act smash warden
-  Brass warden's Smash: windup (500-1200 ms).
+  Brass warden's Smash: windup (480500-481200 ms).
 > wait 400ms
-  Patrolling sentinel reaches [3, 0] at 700 ms.
-  Patrolling sentinel steps from [3, 0] to [4, 0] (700-1400 ms).
+  Patrolling sentinel reaches [3, 0] at 480700 ms.
+  Patrolling sentinel steps from [3, 0] to [4, 0] (480700-481400 ms).
 > interrupt warden
-  Brass warden's Smash is cut short in its windup at 900 ms (order).
+  Brass warden's Smash is cut short in its windup at 480900 ms (order).
 > act smash warden
-  Brass warden's Smash: windup (900-1600 ms).
+  Brass warden's Smash: windup (480900-481600 ms).
 > wait 2s
-  Patrolling sentinel reaches [4, 0] at 1400 ms.
-  Patrolling sentinel steps from [4, 0] to [4, 1] (1400-2100 ms).
-  Brass warden's Smash: commit (1600-1780 ms).
-  Brass warden's Smash: effect (1780-2000 ms).
-  Brass warden's Smash: recovery (2000-2500 ms).
-  Patrolling sentinel reaches [4, 1] at 2100 ms.
-  Patrolling sentinel steps from [4, 1] to [4, 2] (2100-2800 ms).
-  Brass warden finishes Smash at 2500 ms.
-  Patrolling sentinel reaches [4, 2] at 2800 ms.
-  Patrolling sentinel steps from [4, 2] to [3, 2] (2800-3500 ms).
+  Patrolling sentinel reaches [4, 0] at 481400 ms.
+  Patrolling sentinel steps from [4, 0] to [4, 1] (481400-482100 ms).
+  Brass warden's Smash: commit (481600-481780 ms).
+  Brass warden's Smash: effect (481780-482000 ms).
+  Brass warden's Smash: recovery (482000-482500 ms).
+  Patrolling sentinel reaches [4, 1] at 482100 ms.
+  Patrolling sentinel steps from [4, 1] to [4, 2] (482100-482800 ms).
+  Brass warden finishes Smash at 482500 ms.
+  Patrolling sentinel reaches [4, 2] at 482800 ms.
+  Patrolling sentinel steps from [4, 2] to [3, 2] (482800-483500 ms).
 > act bolt warden
-  Brass warden's Brass bolt: windup (2900-3400 ms).
+  Brass warden's Brass bolt: windup (482900-483400 ms).
   Brass warden's Brass bolt aims at The party.
 > wait 1500ms
-  Brass warden's Brass bolt: commit (3400-3400 ms).
-  Brass warden's Brass bolt: effect (3400-3460 ms).
-  Shot 1 flies from [3, 1] toward [0, 1] (3400-3940 ms).
-  Brass warden's Brass bolt: recovery (3460-3860 ms).
-  Patrolling sentinel reaches [3, 2] at 3500 ms.
-  Patrolling sentinel steps from [3, 2] to [2, 2] (3500-4200 ms).
-  Shot 1 (Brass warden) strikes Roland of The party at [1, 1] at 3760 ms.
-  Brass warden finishes Brass bolt at 3860 ms.
-  Patrolling sentinel reaches [2, 2] at 4200 ms.
-  Patrolling sentinel steps from [2, 2] to [2, 1] (4200-4900 ms).
+  Brass warden's Brass bolt: commit (483400-483400 ms).
+  Brass warden's Brass bolt: effect (483400-483460 ms).
+  Shot 1 flies from [3, 1] toward [0, 1] (483400-483940 ms).
+  Brass warden's Brass bolt: recovery (483460-483860 ms).
+  Patrolling sentinel reaches [3, 2] at 483500 ms.
+  Patrolling sentinel steps from [3, 2] to [2, 2] (483500-484200 ms).
+  Shot 1 (Brass warden) strikes Roland of The party at [1, 1] at 483760 ms.
+  Brass warden finishes Brass bolt at 483860 ms.
+  Patrolling sentinel reaches [2, 2] at 484200 ms.
+  Patrolling sentinel steps from [2, 2] to [2, 1] (484200-484900 ms).
 > turn warden left
-  Brass warden turns to face south (4400-4750 ms).
+  Brass warden turns to face south (484400-484750 ms).
 > wait 400ms
-  Brass warden faces south at 4750 ms.
+  Brass warden faces south at 484750 ms.
 > dodge warden left
-  Brass warden dodges from [3, 1] to [4, 1] (4800-5100 ms).
+  Brass warden dodges from [3, 1] to [4, 1] (484800-485100 ms).
 > wait 1s
-  Patrolling sentinel reaches [2, 1] at 4900 ms.
-  Patrolling sentinel steps from [2, 1] to [2, 0] (4900-5600 ms).
-  Brass warden reaches [4, 1] at 5100 ms.
-  Patrolling sentinel reaches [2, 0] at 5600 ms.
-  Patrolling sentinel steps from [2, 0] to [3, 0] (5600-6300 ms).
+  Patrolling sentinel reaches [2, 1] at 484900 ms.
+  Patrolling sentinel steps from [2, 1] to [2, 0] (484900-485600 ms).
+  Brass warden reaches [4, 1] at 485100 ms.
+  Patrolling sentinel reaches [2, 0] at 485600 ms.
+  Patrolling sentinel steps from [2, 0] to [3, 0] (485600-486300 ms).
 > act strike Roland
-  Roland's Strike: windup (5800-6050 ms).
+  Roland's Strike: windup (485800-486050 ms).
 > wait 1s
-  Roland's Strike: commit (6050-6110 ms).
-  Roland's Strike: effect (6110-6230 ms).
-  Roland's Strike: recovery (6230-6530 ms).
-  Patrolling sentinel reaches [3, 0] at 6300 ms.
-  Patrolling sentinel steps from [3, 0] to [4, 0] (6300-7000 ms).
-  Roland finishes Strike at 6530 ms.
+  Roland's Strike: commit (486050-486110 ms).
+  Roland's Strike: effect (486110-486230 ms).
+  Roland's Strike: recovery (486230-486530 ms).
+  Patrolling sentinel reaches [3, 0] at 486300 ms.
+  Patrolling sentinel steps from [3, 0] to [4, 0] (486300-487000 ms).
+  Roland finishes Strike at 486530 ms.
 > bodies
-  Bodies at 6800 ms:
+  Bodies at 486800 ms:
   party (The party) at [1, 1] facing east in cell: ready
-  patrol (Patrolling sentinel) at [3, 0] facing east in cell: step to [4, 0] facing east until 7000 ms
+  patrol (Patrolling sentinel) at [3, 0] facing east in cell: step to [4, 0] facing east until 487000 ms
   warden (Brass warden) at [4, 1] facing south in cell: ready
 [exit 0]
 

@@ -174,8 +174,7 @@ public sealed class PartyDomain : ITalesDomain
         domain.Fact("view", "What a member perceives of the current event's view.");
         domain.Fact("experience", "Experience shared out to the party.");
         domain.Fact("level", "A member gains a level, or has the experience for one that waits on choices.");
-        domain.ClockStep(new ClockStep(ClockPhase.Effects, "party.expire", (context, tick) => Expire(CampaignContext.Of(context), tick.EndMs)));
-        domain.ClockJump(new ClockJumpHandler("party.expire", (context, jump) => Expire(CampaignContext.Of(context), jump.ToMs)));
+        domain.ClockWork(new ClockWork("party.expire", ClockPhase.Effects, NextExpiry, context => Expire(CampaignContext.Of(context), context.NowMs)));
         domain.ScriptOperation(new ScriptOperation(SetCharacterTraitOp, ApplySetCharacterTrait));
         domain.ScriptOperation(new ScriptOperation(ManageRosterOp, ApplyManageRoster));
         domain.ScriptQuery(new ScriptQuery(
@@ -718,6 +717,25 @@ public sealed class PartyDomain : ITalesDomain
         }
 
         return result;
+    }
+
+    /// <summary>When the next party member's non-systemic timed condition runs out.</summary>
+    private static ClockDeadline? NextExpiry(DomainContext context)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Func<Conditions.ActiveCondition, bool>? filter = Systemic.SystemicDomain.Find(context.State) is not null
+            ? static entry => !Systemic.StimulusEngine.IsSystemicTimed(entry)
+            : null;
+        long? earliest = null;
+        foreach (Character character in campaign.Campaign.Party)
+        {
+            if (character.ActiveConditions.NextExpiryMs(filter) is long at)
+            {
+                earliest = earliest is null ? at : Math.Min(earliest.Value, at);
+            }
+        }
+
+        return earliest is long due ? new ClockDeadline(ClockTimeBasis.Simulation, due) : null;
     }
 
     /// <summary>Ends every party member's non-systemic conditions whose clock-millisecond timer is at or before <paramref name="nowMs"/> (systemic timed conditions are owned exclusively by <see cref="Systemic.StimulusEngine.AdvanceClock"/>).</summary>

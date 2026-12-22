@@ -23,9 +23,9 @@ seed 1
 > wait 350ms
   Brute reaches [3, 0] at 800 ms.
 > step brute south
-  Brute steps from [3, 0] to [3, 1] (840-1140 ms).
+  Brute steps from [3, 0] to [3, 1] (850-1150 ms).
 > wait 350ms
-  Brute reaches [3, 1] at 1140 ms.
+  Brute reaches [3, 1] at 1150 ms.
 > act cudgel brute
   Brute's Cudgel: windup (1200-1400 ms).
   Brute's Cudgel aims at The squad.
@@ -41,43 +41,43 @@ seed 1
 > wait 350ms
   Brute reaches [4, 1] at 2000 ms.
 > step brute south
-  Brute steps from [4, 1] to [4, 2] (2040-2340 ms).
+  Brute steps from [4, 1] to [4, 2] (2050-2350 ms).
 > wait 350ms
-  Brute reaches [4, 2] at 2340 ms.
+  Brute reaches [4, 2] at 2350 ms.
 > turn brute right
   Brute turns to face west (2400-2500 ms).
 > wait 150ms
   Brute faces west at 2500 ms.
 > act cudgel brute
-  Brute's Cudgel: windup (2540-2740 ms).
+  Brute's Cudgel: windup (2550-2750 ms).
   Brute's Cudgel aims at The squad.
 > wait 500ms
-  Brute's Cudgel: commit (2740-2740 ms).
-  Brute's Cudgel: effect (2740-2790 ms).
-  Brute strikes Rook of The squad at [2, 2] at 2740 ms.
+  Brute's Cudgel: commit (2750-2750 ms).
+  Brute's Cudgel: effect (2750-2800 ms).
+  Brute strikes Rook of The squad at [2, 2] at 2750 ms.
   Rook loses 5 hit points (15 left).
-  Brute's Cudgel: recovery (2790-2990 ms).
-  Brute finishes Cudgel at 2990 ms.
+  Brute's Cudgel: recovery (2800-3000 ms).
+  Brute finishes Cudgel at 3000 ms.
 > step brute south
-  Brute steps from [4, 2] to [4, 3] (3040-3340 ms).
+  Brute steps from [4, 2] to [4, 3] (3050-3350 ms).
 > wait 350ms
-  Brute reaches [4, 3] at 3340 ms.
+  Brute reaches [4, 3] at 3350 ms.
 > step brute south
   Brute steps from [4, 3] to [4, 4] (3400-3700 ms).
 > wait 350ms
   Brute reaches [4, 4] at 3700 ms.
 > step brute west
-  Brute steps from [4, 4] to [3, 4] (3740-4040 ms).
+  Brute steps from [4, 4] to [3, 4] (3750-4050 ms).
 > wait 350ms
-  Brute reaches [3, 4] at 4040 ms.
+  Brute reaches [3, 4] at 4050 ms.
 > step brute west
   Brute steps from [3, 4] to [2, 4] (4100-4400 ms).
 > wait 350ms
   Brute reaches [2, 4] at 4400 ms.
 > turn brute right
-  Brute turns to face north (4440-4540 ms).
+  Brute turns to face north (4450-4550 ms).
 > wait 150ms
-  Brute faces north at 4540 ms.
+  Brute faces north at 4550 ms.
 > act cudgel brute
   Brute's Cudgel: windup (4600-4800 ms).
   Brute's Cudgel aims at The squad.

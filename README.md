@@ -23,6 +23,8 @@ playtest them in the local **Tales Workbench**, verify them headlessly with the
   same campaign.
 - **Flexible clocks, combat, and simulation:** drive areas with turn-based,
   stepped, real-time, real-time-with-pause, or movement-driven Superhot clocks.
+  Conditions, calendar events, and script timers run in due-time order during
+  steps and time jumps, including when a calendar changes the clock speed.
   Use on-map tactics bodies (with physics ragdolls, active motor drives, and
   severable figure parts), structured systemic interactions (substances, tags,
   and environmental propagation), or event-driven turn-based combat in

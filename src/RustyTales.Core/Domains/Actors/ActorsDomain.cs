@@ -186,7 +186,7 @@ public sealed class ActorsDomain : ITalesDomain
             int ticks = Math.Max(1, (int)Math.Floor(jump.DeltaDays * 24m));
             campaign.Runner.Actors.AdvanceRoamingParties(ticks, context.Dice, campaign.FactSink);
         }));
-        domain.ClockJump(new ClockJumpHandler("scheduled-actors", (context, _) =>
+        domain.ClockPassage(new ClockPassageObserver("scheduled-actors", (context, _) =>
         {
             CampaignContext campaign = CampaignContext.Of(context);
             campaign.Runner.Actors.SnapScheduled(campaign.Campaign.Area);

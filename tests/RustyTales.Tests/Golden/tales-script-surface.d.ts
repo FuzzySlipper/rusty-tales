@@ -1188,8 +1188,8 @@ interface Events {
     "actor.turn": { readonly actor: string; readonly name: string; readonly area: Ids["area"]; readonly x: number; readonly y: number; readonly state: string; readonly movement: string; readonly turn: number; readonly party_x: number; readonly party_y: number; readonly distance: number; };
     /** Raised after a discrete clock jump (rest, multi-hour wait, travel, training, or advance_time) updates game time and expires timers. */
     "clock.jumped": { readonly reason: string; readonly delta_game_ms: number; readonly delta_days: number; readonly game_ms: number; readonly date: string; };
-    /** Raised when the campaign calendar crosses one or more periodic_tick_minutes boundaries during live play or discrete jumps. */
-    "clock.periodic": { readonly period: number; readonly periods_crossed: number; readonly game_ms: number; readonly date: string; };
+    /** Raised at every periodic_tick_minutes boundary, at the moment it falls due, in live play and in time jumps: an hour's jump over 5-minute periods raises it 12 times. */
+    "clock.periodic": { readonly period: number; readonly game_ms: number; readonly date: string; };
     /** Raised after a systemic stimulus resolves on a creature, object, item, actor, or tile. Always carries the recipient's own target_area and canonical opaque target_place (even when another area is active). */
     "stimulus.delivered": { readonly stimulus: string; readonly raw_amount: number; readonly effective_amount: number; readonly target: string; readonly target_kind: string; readonly now_ms: number; readonly target_area: string | null; readonly target_place: string; readonly source_place: string | null; readonly pos: Point3D | null; };
     /** Raised after a UI drag-and-drop resolves across world ground, world objects, portraits, hotbar slots, or panel drop zones. */

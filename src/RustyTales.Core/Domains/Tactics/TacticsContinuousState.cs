@@ -99,6 +99,10 @@ public sealed class AreaRespawnState
 {
     public decimal LastVisitedDay { get; set; }
 
+    /// <summary>The calendar millisecond the area is next due to respawn. The clock's deadline and the respawn itself both use it, so they can't disagree over a rounded day.</summary>
+    public long DueGameMs(decimal respawnDays, CalendarConfig calendar) =>
+        checked(calendar.DaysToGameMs(LastVisitedDay) + calendar.DaysToGameMs(respawnDays));
+
     public int Generation { get; set; }
 
     public bool Initialized { get; set; }

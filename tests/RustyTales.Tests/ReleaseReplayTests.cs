@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 namespace RustyTales.Tests;
 
 /// <summary>
@@ -5,10 +6,11 @@ namespace RustyTales.Tests;
 /// modules and transcripts in Fixtures/release-0.1.0-fuse were made by the
 /// unchanged tales-v0.1.0 release in a clean workspace (no .NET, Node or source).
 /// This build must play those packed modules, with the script JavaScript v0.1.0
-/// compiled, and say exactly what v0.1.0 said, including across a save made here.
+/// compiled, and say what v0.1.0 said, apart from the damage a fuse rolls, including
+/// across a save made here.
 /// Saves themselves aren't kept compatible while Tales has no players.
 /// </summary>
-public sealed class ReleaseReplayTests
+public sealed partial class ReleaseReplayTests
 {
     private static readonly string Fixture = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "release-0.1.0-fuse");
 
@@ -41,16 +43,16 @@ public sealed class ReleaseReplayTests
         if (File.Exists(Path.Combine(scripts, $"{scenario}.txt")))
         {
             string played = Play(scratch, "--campaign", packed, "--modules", modules, "--seed", seed, "--script", Path.Combine(scripts, $"{scenario}.txt"));
-            Assert.Equal(Read(Path.Combine(transcripts, $"{scenario}.txt")), played);
+            SaysTheSame(Path.Combine(transcripts, $"{scenario}.txt"), played);
             return;
         }
 
         // The first half from a new game, saved here; the second half from that save.
         string first = Play(scratch, "--campaign", packed, "--modules", modules, "--seed", seed, "--script", Path.Combine(scripts, $"{scenario}.a.txt"), "--save", "here.json");
-        Assert.Equal(Read(Path.Combine(transcripts, $"{scenario}.a.txt")), first);
+        SaysTheSame(Path.Combine(transcripts, $"{scenario}.a.txt"), first);
 
         string second = Play(scratch, "--campaign", packed, "--modules", modules, "--load", "here.json", "--script", Path.Combine(scripts, $"{scenario}.b.txt"));
-        Assert.Equal(Read(Path.Combine(transcripts, $"{scenario}.b.txt")), second);
+        SaysTheSame(Path.Combine(transcripts, $"{scenario}.b.txt"), second);
     }
 
     [Fact]
@@ -81,6 +83,17 @@ public sealed class ReleaseReplayTests
         Assert.Contains("behaviors    powder-fuse:timed_explosive {", schema, StringComparison.Ordinal);
         Assert.Contains("exports      query powder-fuse:detonations, event powder-fuse:detonated", schema, StringComparison.Ordinal);
     }
+
+    // Scheduled work rolls dice keyed by what it is and when it was due (#12117), so a fuse's
+    // damage differs from v0.1.0's. Everything else must read as v0.1.0 printed it.
+    private static void SaysTheSame(string transcript, string played)
+    {
+        const string Unrolled = "loses # hit points (# left).  [${dice}]";
+        Assert.Equal(RolledDamage().Replace(Read(transcript), Unrolled), RolledDamage().Replace(played, Unrolled));
+    }
+
+    [GeneratedRegex(@"loses \d+ hit points \(\d+ left\)\.  \[(?<dice>\d+d\d+): \d+ = \d+\]")]
+    private static partial Regex RolledDamage();
 
     private static string Play(TempModules scratch, params string[] args)
     {

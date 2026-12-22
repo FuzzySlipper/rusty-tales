@@ -363,7 +363,7 @@ internal static partial class SessionProjection
                 ["mode"] = clockStatus.Mode,
                 ["stepMs"] = state.Clock.StepMs,
                 ["step"] = state.Clock.Step,
-                ["elapsedMs"] = state.Clock.ElapsedMs,
+                ["elapsedMs"] = state.Clock.PresentMs,
                 ["paused"] = clockStatus.Paused,
                 ["superhot"] = clockStatus.Superhot,
                 ["superhotActive"] = clockStatus.Active,
@@ -2209,7 +2209,7 @@ internal static partial class SessionProjection
             {
                 phase = running.PhaseName;
                 actionId = running.Action;
-                phaseElapsedMs = Math.Max(0, state.Clock.ElapsedMs - running.PhaseStartMs);
+                phaseElapsedMs = Math.Max(0, state.Clock.PresentMs - running.PhaseStartMs);
                 phaseDurationMs = running.Phase >= 0 && running.Phase < running.Durations.Count ? running.Durations[running.Phase] : 0;
                 if (!holdingWindup && running.Charge > 0m)
                 {

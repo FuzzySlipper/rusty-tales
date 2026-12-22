@@ -354,7 +354,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
             ApplyTrackDamage = (runner, track, flooredAmount, stimulusId, dice, facts) =>
             {
                 CampaignContext damageCtx = new(runner, dice, facts);
-                long nowMs = TacticsDomain.Find(runner.State.Domains)?.Now(runner.State.Clock) ?? runner.State.Clock.ElapsedMs;
+                long nowMs = TacticsDomain.Find(runner.State.Domains)?.Now(runner.State.Clock) ?? runner.State.Clock.PresentMs;
                 TacticalWorld? liveWorld = TacticalWorld.OpenForArea(damageCtx, areaId, nowMs);
                 return liveWorld?.ApplyStimulusTrackDamage(body.Id, mp.Id, track, flooredAmount, stimulusId) == true;
             },

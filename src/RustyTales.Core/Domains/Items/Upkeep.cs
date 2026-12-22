@@ -9,6 +9,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
@@ -58,7 +59,10 @@ public sealed class Upkeep(CampaignRunner runner)
         }
 
         ExpireFeatureTimers(facts);
-        Systemic.SystemicDomain.OnExplorationStep(runner, dice, facts);
+        if (!runner.EvaluateClock(State.Area).RunsClock)
+        {
+            runner.AdvanceCalendarTime(CampaignRunner.GameMsPerStepOf(State.Campaign), dice, facts);
+        }
     }
 
     internal void AdvanceTurn(DiceRoller dice, List<PlayFact> facts)
@@ -133,7 +137,7 @@ public sealed class Upkeep(CampaignRunner runner)
     {
         if (State.Features.LightingOverride is GlobalLightingOverride lighting
             && ((lighting.ExpiresAtStep is long expStep && expStep <= State.ElapsedSteps)
-                || (lighting.ExpiresAtMs is long expMs && expMs <= State.Clock.ElapsedMs)))
+                || (lighting.ExpiresAtMs is long expMs && expMs <= State.Clock.PresentMs)))
         {
             State.Features.LightingOverride = null;
             string label = string.IsNullOrWhiteSpace(lighting.Name) ? "Magical lighting" : lighting.Name;
@@ -144,7 +148,7 @@ public sealed class Upkeep(CampaignRunner runner)
         {
             ActiveVisionEffect effect = State.Features.VisionEffects[i];
             if ((effect.ExpiresAtStep is long vStep && vStep <= State.ElapsedSteps)
-                || (effect.ExpiresAtMs is long vMs && vMs <= State.Clock.ElapsedMs))
+                || (effect.ExpiresAtMs is long vMs && vMs <= State.Clock.PresentMs))
             {
                 State.Features.VisionEffects.RemoveAt(i);
                 facts.Add(new TextFact($"Your {effect.Kind.Replace('_', ' ')} fades."));
@@ -153,11 +157,30 @@ public sealed class Upkeep(CampaignRunner runner)
 
         if (State.Features.RemoteView is RemoteViewState remote
             && ((remote.ExpiresAtStep is long rStep && rStep <= State.ElapsedSteps)
-                || (remote.ExpiresAtMs is long rMs && rMs <= State.Clock.ElapsedMs)))
+                || (remote.ExpiresAtMs is long rMs && rMs <= State.Clock.PresentMs)))
         {
             State.Features.RemoteView = null;
             facts.Add(new TextFact("The remote view fades and your sight returns to the party."));
         }
+    }
+
+    internal ClockDeadline? NextFeatureDeadline()
+    {
+        long? earliest = State.Features.LightingOverride?.ExpiresAtMs;
+        foreach (ActiveVisionEffect effect in State.Features.VisionEffects)
+        {
+            if (effect.ExpiresAtMs is long at)
+            {
+                earliest = earliest is null ? at : Math.Min(earliest.Value, at);
+            }
+        }
+
+        if (State.Features.RemoteView?.ExpiresAtMs is long remote)
+        {
+            earliest = earliest is null ? remote : Math.Min(earliest.Value, remote);
+        }
+
+        return earliest is long due ? new ClockDeadline(ClockTimeBasis.Simulation, due) : null;
     }
 
     private void ExpireCharacterStepConditions(Character character, int? member, List<PlayFact> facts)
@@ -207,9 +230,27 @@ public sealed class Upkeep(CampaignRunner runner)
         }
     }
 
+    internal ClockDeadline? NextDayDeadline()
+    {
+        long? earliest = null;
+        foreach (Character character in State.Party.Concat(State.AbsentNpcs))
+        {
+            foreach (Conditions.ActiveCondition condition in character.ActiveConditions.Entries)
+            {
+                if (condition.Expiry.Kind == Conditions.ConditionExpiryKind.Days)
+                {
+                    long at = runner.Calendar.DaysToGameMs(condition.Expiry.DecimalValue);
+                    earliest = earliest is null ? at : Math.Min(earliest.Value, at);
+                }
+            }
+        }
+
+        return earliest is long due ? new ClockDeadline(ClockTimeBasis.Calendar, due) : null;
+    }
+
     private void ExpireCharacterConditions(Character character, int? member, List<PlayFact> facts)
     {
-        foreach (Definition condition in character.ActiveConditions.ExpireAtDays(State.ElapsedDays))
+        foreach (Definition condition in character.ActiveConditions.ExpireAtDays(State.ElapsedDays, runner.Calendar))
         {
             if (member is int activeMember)
             {

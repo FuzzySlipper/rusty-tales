@@ -127,6 +127,12 @@ public sealed class EquipmentDomain : ITalesDomain
         domain.Fact("unequipped", "A member takes off an item copy.");
         domain.Fact("stowed", "An item moved to another pack cell or slot.");
         domain.Fact("discarded", "An item taken out of the game to free its space.");
+        domain.ClockWork(new ClockWork("party.days", ClockPhase.Effects,
+            context => CampaignContext.Of(context).Runner.Upkeep.NextDayDeadline(),
+            context => CampaignContext.Of(context).Runner.Upkeep.ExpireConditions(CampaignContext.Of(context).FactSink)));
+        domain.ClockWork(new ClockWork("party.features", ClockPhase.Effects,
+            context => CampaignContext.Of(context).Runner.Upkeep.NextFeatureDeadline(),
+            context => CampaignContext.Of(context).Runner.Upkeep.ExpireFeatureTimers(CampaignContext.Of(context).FactSink)));
         domain.MovementStep(new MovementStep(MovementPhase.Presence, "equipment.antimagic", static (context, move) =>
         {
             if (!move.IsParty || (move.Continuous && !move.EnteredNewCell))

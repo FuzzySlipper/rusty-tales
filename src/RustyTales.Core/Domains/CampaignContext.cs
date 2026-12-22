@@ -19,13 +19,18 @@ namespace RustyTales.Core.Domains;
 public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, List<PlayFact> facts)
     : DomainContext(runner.State.Domains, runner.Rules, runner.Rules.Domains, dice, facts, runner.Rules.Scripts)
 {
-    public override long NowMs => runner.State.Clock.ElapsedMs;
+    public override long NowMs => runner.State.Clock.PresentMs;
 
     public override DomainContext WithoutDice() =>
         DiceOrNull is null ? this : new CampaignContext(runner, null, FactList);
 
     public override DomainContext DetachedReadOnly(List<PlayFact> scratchFacts) =>
         new CampaignContext(runner, null, scratchFacts);
+
+    public override DomainContext ForScheduledWork(string identity) =>
+        DiceOrNull is DiceRoller dice
+            ? new CampaignContext(runner, dice.Keyed(runner.State.Seed, identity), FactList) { TryDeferScriptOperation = TryDeferScriptOperation }
+            : this;
 
     public CampaignRunner Runner => runner;
 

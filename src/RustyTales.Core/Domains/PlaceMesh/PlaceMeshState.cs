@@ -14,11 +14,17 @@ public sealed class PlaceDoorState
     /// <summary>Optional game-clock timestamp in ms when an open door should automatically begin closing.</summary>
     public long? AutoCloseAtMs { get; set; }
 
+    /// <summary>The next simulation-clock instant that advances an in-flight slide.</summary>
+    public long? NextMotionAtMs { get; set; }
+
     /// <summary>Transient per-step progress delta (<c>progressAfter - progressBefore</c>) for Engine <c>CharacterMeshInstance</c> velocity.</summary>
     internal double LastStepProgressDelta { get; set; }
 
     /// <summary>Transient step duration in seconds matching <see cref="LastStepProgressDelta"/>.</summary>
     internal double LastStepSeconds { get; set; }
+
+    /// <summary>When the transient collision velocity from the final slide step clears.</summary>
+    internal long? NextVisualClearAtMs { get; set; }
 }
 
 /// <summary>Mutable runtime overrides for one event-addressable switchable face group.</summary>
@@ -126,6 +132,11 @@ internal sealed class PlaceMeshSection : StateSection<PlaceMeshState>
                         writer.WriteNumber("auto_close_at_ms", ac);
                     }
 
+                    if (door.NextMotionAtMs is long motion)
+                    {
+                        writer.WriteNumber("next_motion_at_ms", motion);
+                    }
+
                     writer.WriteEndObject();
                 }
 
@@ -224,6 +235,7 @@ internal sealed class PlaceMeshSection : StateSection<PlaceMeshState>
                         TargetOpen = dp.Value.TryGetProperty("target_open", out JsonElement toEl) && toEl.GetBoolean(),
                         Progress = dp.Value.TryGetProperty("progress", out JsonElement prEl) ? Math.Clamp(prEl.GetDouble(), 0.0, 1.0) : 0.0,
                         AutoCloseAtMs = dp.Value.TryGetProperty("auto_close_at_ms", out JsonElement acEl) ? acEl.GetInt64() : null,
+                        NextMotionAtMs = dp.Value.TryGetProperty("next_motion_at_ms", out JsonElement motionEl) ? motionEl.GetInt64() : null,
                     };
                     area.Doors[dp.Name] = ds;
                 }

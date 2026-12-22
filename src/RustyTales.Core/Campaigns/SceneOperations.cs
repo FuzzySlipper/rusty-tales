@@ -431,7 +431,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                         long deltaMs = (long)Math.Ceiling(ms);
                         expiry = isSystemic
                             ? Conditions.ConditionExpiry.SystemicGameMs(checked(systemicNowMs + deltaMs))
-                            : Conditions.ConditionExpiry.GameMs(checked(State.Clock.ElapsedMs + deltaMs));
+                            : Conditions.ConditionExpiry.GameMs(checked(State.Clock.PresentMs + deltaMs));
                     }
                     else if (durationSteps is long steps)
                     {
@@ -1158,7 +1158,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                         long ms = (long)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.duration_ms", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.duration_ms"), CurrentScope()).Number));
                         if (ms > 0)
                         {
-                            expiresMs = checked(State.Clock.ElapsedMs + ms);
+                            expiresMs = checked(State.Clock.PresentMs + ms);
                         }
                     }
 

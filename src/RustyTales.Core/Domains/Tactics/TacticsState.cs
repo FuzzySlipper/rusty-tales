@@ -256,7 +256,7 @@ public sealed partial class TacticsState
     /// <summary>The game time the domain is working at (a command's step boundary, a clock step's start or a commit). Not saved: set before every use.</summary>
     internal long NowMs { get; set; }
 
-    /// <summary>The clock time (<see cref="Kernel.Clock.KernelClock.ElapsedMs"/>) when <see cref="NowMs"/> was set; not saved.</summary>
+    /// <summary>The clock time (<see cref="Kernel.Clock.KernelClock.PresentMs"/>) when <see cref="NowMs"/> was set; not saved.</summary>
     internal long NowSetAtMs { get; set; } = -1;
 
     /// <summary>Transient world center &amp; body ID of the most recently defeated body (used as default origin for on_defeat blast events).</summary>
@@ -273,13 +273,12 @@ public sealed partial class TacticsState
 
     /// <summary>
     /// The game time for something that happens outside the domain's own work (an event,
-    /// a command): when overdue work being caught up was due, else the time the domain is
-    /// working at when the clock hasn't moved since it was set (a commit's millisecond,
-    /// mid-step), else the clock's elapsed time. None depends on what ran before a save,
+    /// a command): the time the domain is working at when the clock hasn't moved since it
+    /// was set (a commit's millisecond, mid-step), else the clock's present. None depends on what ran before a save,
     /// so play after loading matches play straight through.
     /// </summary>
     internal long Now(Kernel.Clock.KernelClock clock) =>
-        clock.CatchingUpAtMs ?? (NowSetAtMs == clock.ElapsedMs ? NowMs : clock.ElapsedMs);
+        NowSetAtMs == clock.PresentMs ? NowMs : clock.PresentMs;
 }
 
 /// <summary>

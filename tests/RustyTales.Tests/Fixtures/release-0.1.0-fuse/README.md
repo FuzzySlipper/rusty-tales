@@ -15,6 +15,11 @@ check into a self-comparison. If an intended behaviour change makes the
 replay differ, the change breaks what v0.1.0 authors shipped: say so in the
 change, and keep the old answer or migrate it.
 
+One difference is intended. Since #12117, scheduled work rolls dice keyed by what
+it is and when it was due, so that steps, jumps and reloads agree. A fuse's
+damage is therefore a different roll, and the test ignores those numbers. The
+order, times, text and results still have to match.
+
 ## What is here
 
 - `modules/`: the packed `.rpak` files, as `tales workspace export` wrote them on v0.1.0.

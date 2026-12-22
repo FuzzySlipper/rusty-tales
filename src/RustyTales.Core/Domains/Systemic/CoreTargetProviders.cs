@@ -257,7 +257,7 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
                 ? (r, track, flooredAmount, stimulusId, dice, facts) =>
                 {
                     CampaignContext damageCtx = new(r, dice, facts);
-                    long nowMs = Tactics.TacticsDomain.Find(r.State.Domains)?.Now(r.State.Clock) ?? r.State.Clock.ElapsedMs;
+                    long nowMs = Tactics.TacticsDomain.Find(r.State.Domains)?.Now(r.State.Clock) ?? r.State.Clock.PresentMs;
                     Tactics.TacticalWorld? world = Tactics.TacticalWorld.Open(damageCtx, nowMs);
                     return world?.ApplyPartyStimulusTrackDamage(member, track, flooredAmount, stimulusId) == true;
                 }

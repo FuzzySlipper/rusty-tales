@@ -336,6 +336,11 @@ internal static class GameCommands
         session.ClearLastRefusal();
         Screen screenBefore = session.Screen;
         string action = Text(payload, "action");
+        if (Listed(action).Recorded)
+        {
+            session.Recorder.Flush(session);
+        }
+
         string? refusal = Decide(session, engine, table, member, payload, seen, out IReadOnlyList<string>? scriptLinesOverride);
         List<string> noted = [.. session.Notes];
         if (refusal is not null)

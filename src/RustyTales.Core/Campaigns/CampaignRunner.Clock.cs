@@ -65,6 +65,14 @@ public readonly record struct ClockStatus(
     public bool Advancing => IsRealTime && !Holding;
 }
 
+/// <summary>The outcome of advancing toward an absolute deadline, in the deadline's own time basis.</summary>
+public readonly record struct ClockAdvanceResult(
+    ClockDeadline Requested,
+    long ReachedSimulationMs,
+    long ReachedCalendarMs,
+    long RemainingMs,
+    string? StopReason);
+
 public sealed partial class CampaignRunner
 {
     private readonly HashSet<string> _held = new(StringComparer.Ordinal);
@@ -209,7 +217,7 @@ public sealed partial class CampaignRunner
 
         CalendarConfig calendar = Calendar;
         long deltaGameMs = calendar.DaysToGameMs(days);
-        JumpInternal(deltaGameMs, days, reason, dice, facts, emitFact);
+        JumpInternal(deltaGameMs, reason, dice, facts, emitFact);
     }
 
     /// <summary>
@@ -222,32 +230,23 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        CalendarConfig calendar = Calendar;
-        decimal deltaDays = calendar.GameMsToDays(deltaGameMs);
-        JumpInternal(deltaGameMs, deltaDays, reason, dice, facts, emitFact);
+        JumpInternal(deltaGameMs, reason, dice, facts, emitFact);
     }
 
     internal bool SuppressRoamingClockJump { get; set; }
 
-    private void JumpInternal(long deltaGameMs, decimal deltaDays, string reason, DiceRoller dice, List<PlayFact> facts, bool emitFact)
+    private void JumpInternal(long deltaGameMs, string reason, DiceRoller dice, List<PlayFact> facts, bool emitFact)
     {
         CalendarConfig calendar = Calendar;
-        long fromMs = _state.Clock.ElapsedMs;
-        long deltaSimMs = calendar.ToSimMs(deltaGameMs);
-        _state.Clock.Jump(deltaSimMs);
-        long toMs = _state.Clock.ElapsedMs;
-
-        _state.Time.GameMs = checked(_state.Time.GameMs + deltaGameMs);
-        _state.ElapsedDays = calendar.Declared
-            ? calendar.GameMsToDays(_state.Time.GameMs)
-            : checked(_state.ElapsedDays + deltaDays);
+        long fromMs = _state.Clock.PresentMs;
+        long fromGameMs = _state.Time.GameMs;
+        AdvanceCalendarTime(deltaGameMs, dice, facts, discretePassage: true);
+        long toMs = _state.Clock.PresentMs;
+        long reachedGameMs = _state.Time.GameMs - fromGameMs;
+        decimal reachedDays = calendar.GameMsToDays(reachedGameMs);
 
         CampaignContext context = new(this, dice, facts);
-        FirePeriodicTicks(context, calendar);
-        Upkeep.ExpireConditions(facts);
-        context.Scripts?.RunTimers(context, toMs);
-
-        ClockJump jump = new(fromMs, toMs, deltaGameMs, deltaDays, reason);
+        ClockJump jump = new(fromMs, toMs, reachedGameMs, reachedDays, reason);
         foreach (ClockJumpHandler handler in _rules.Domains.ClockJumpHandlers)
         {
             if (_state.Ended)
@@ -261,10 +260,10 @@ public sealed partial class CampaignRunner
         CalendarDate now = CurrentDate;
         if (emitFact)
         {
-            facts.Add(new ClockJumpedFact(reason, deltaGameMs, deltaDays, now.Formatted));
+            facts.Add(new ClockJumpedFact(reason, reachedGameMs, reachedDays, now.Formatted));
         }
 
-        context.Raise(RpgHooks.ClockJumped, new ClockJumpedRaised(reason, deltaGameMs, deltaDays, _state.Time.GameMs, now.Formatted));
+        context.Raise(RpgHooks.ClockJumped, new ClockJumpedRaised(reason, reachedGameMs, reachedDays, _state.Time.GameMs, now.Formatted));
     }
 
     private void FirePeriodicTicks(CampaignContext context, CalendarConfig calendar)
@@ -275,18 +274,25 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        long currentIndex = _state.Time.GameMs / periodMs;
-        if (currentIndex <= _state.Time.LastPeriodicTick)
+        long index = _state.Time.LastPeriodicTick + 1;
+        if (index * periodMs > _state.Time.GameMs)
         {
             return;
         }
 
-        long crossed = currentIndex - _state.Time.LastPeriodicTick;
-        _state.Time.LastPeriodicTick = currentIndex;
+        _state.Time.LastPeriodicTick = index;
         CalendarDate now = CurrentDate;
-        context.Emit(new ClockPeriodicFact(currentIndex, crossed, _state.Time.GameMs, now.Formatted));
-        context.Raise(RpgHooks.ClockPeriodic, new ClockPeriodicRaised(currentIndex, crossed, _state.Time.GameMs, now.Formatted));
+        context.Emit(new ClockPeriodicFact(index, _state.Time.GameMs, now.Formatted));
+        context.Raise(RpgHooks.ClockPeriodic, new ClockPeriodicRaised(index, _state.Time.GameMs, now.Formatted));
     }
+
+    internal ClockDeadline? NextPeriodicClockWork()
+    {
+        long periodMs = Calendar.PeriodicTickMs;
+        return periodMs > 0 ? new ClockDeadline(ClockTimeBasis.Calendar, checked((_state.Time.LastPeriodicTick + 1) * periodMs)) : null;
+    }
+
+    internal void RunPeriodicClockWork(CampaignContext context) => FirePeriodicTicks(context, Calendar);
 
     /// <summary>The campaign clock's fixed step: <c>clock.step_ms</c>, else <see cref="KernelClock.DefaultStepMs"/>.</summary>
     public static int StepMsOf(Definition campaign) =>
@@ -389,7 +395,11 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        _state.Clock.Advance(deltaMs, ClockBlocked, index => RunClockStep(index, random, facts));
+        if (!ClockBlocked() && deltaMs > 0)
+        {
+            AdvanceClockBy(deltaMs, random, facts, () => ClockBlocked() ? "held" : null);
+        }
+
         return facts;
     }
 
@@ -448,19 +458,8 @@ public sealed partial class CampaignRunner
         InPacingAdvance = true;
         try
         {
-            long remaining = deltaMs;
-            while (remaining > 0 && !_state.Ended && !IsAwaitingInput())
-            {
-                int chunk = (int)Math.Min(remaining, int.MaxValue);
-                _state.Clock.Advance(chunk, ClockBlocked, index => RunClockStep(index, random, facts));
-                remaining -= chunk;
-                if (_state.Clock.RemainderMs > 0 && remaining == 0)
-                {
-                    // Ensure an exact turn-due millisecond isn't stranded in the sub-step remainder.
-                    int pad = _state.Clock.StepMs - _state.Clock.RemainderMs;
-                    _state.Clock.Advance(pad, ClockBlocked, index => RunClockStep(index, random, facts));
-                }
-            }
+            AdvanceClockBy(deltaMs, random, facts,
+                () => _state.Ended ? "ended" : IsAwaitingInput() ? "input" : null);
         }
         finally
         {
@@ -484,7 +483,7 @@ public sealed partial class CampaignRunner
             && EvaluateClock(area).IsStepped
             && Domains.Tactics.TacticsDomain.PartyBusyUntil(new CampaignContext(this, null, [])) is long until)
         {
-            long steps = Math.Max(1, (until - _state.Clock.ElapsedMs + _state.Clock.StepMs - 1) / _state.Clock.StepMs);
+            long steps = Math.Max(1, (until - _state.Clock.PresentMs + _state.Clock.StepMs - 1) / _state.Clock.StepMs);
             facts.AddRange(Advance(_state.Clock.MillisecondsUntil(steps), random));
         }
     }
@@ -494,15 +493,7 @@ public sealed partial class CampaignRunner
         using ITalesRandomStream stream = random.CreateScoped(_state.Seed, $"tales.clock.{index}");
         DiceRoller dice = new(random, stream);
         CampaignContext context = new(this, dice, facts);
-        CalendarConfig calendar = Calendar;
-        _state.Time.GameMs = checked(_state.Time.GameMs + calendar.ToGameMs(_state.Clock.StepMs));
-        if (calendar.Declared)
-        {
-            _state.ElapsedDays = calendar.GameMsToDays(_state.Time.GameMs);
-            FirePeriodicTicks(context, calendar);
-        }
-
-        ClockTick tick = new(index, _state.Clock.StepMs, _held, _state.Clock.ElapsedMs);
+        ClockTick tick = new(index, _state.Clock.StepMs, _held, _state.Clock.PresentMs);
         foreach (ClockStep step in _rules.Domains.ClockSteps)
         {
             if (_state.Ended || IsAwaitingInput())

@@ -834,7 +834,8 @@ registers handlers at its top level and acts only inside them:
   runs (a real-time or stepped area) and sees the state after the moment has passed, so without it a script
   could hear what a native domain can't.
 - `timer(name, (state) => ...)` handles a timer set with `after(ms, name)`,
-  due on the kernel clock (`ScriptsDomain`'s Events-phase clock step).
+  due on the simulation clock. The registered timer work runs at its due
+  instant during a step or jump, including timers scheduled by another timer.
 - `command(verb, (words, state) => ...)` adds a command line of the module's
   own, which the player, a panel, the console and `tales play` all send: the
   handler gets the words (the verb first) and acts like any other handler; a

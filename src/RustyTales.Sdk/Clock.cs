@@ -60,6 +60,31 @@ public readonly record struct ClockJump(
 /// <summary>A domain's observer invoked whenever the campaign clock jumps discretely.</summary>
 public sealed record ClockJumpHandler(string Name, Action<DomainContext, ClockJump> Run);
 
+/// <summary>The clock a scheduled deadline is measured against.</summary>
+public enum ClockTimeBasis
+{
+    /// <summary>Simulation milliseconds, used by script timers and tactical effects.</summary>
+    Simulation,
+
+    /// <summary>Calendar milliseconds, used by systemic conditions and calendar events.</summary>
+    Calendar,
+}
+
+/// <summary>An absolute time at which a domain has work to do.</summary>
+public readonly record struct ClockDeadline(ClockTimeBasis Basis, long AtMs);
+
+/// <summary>
+/// A domain's next scheduled work. The runner orders all deadlines together and calls
+/// <see cref="Run"/> at the due instant, then asks again because the work may schedule more.
+/// </summary>
+public sealed record ClockWork(string Name, ClockPhase Phase, Func<DomainContext, ClockDeadline?> Next, Action<DomainContext> Run);
+
+/// <summary>An interval reached by a discrete advance, in both clock bases.</summary>
+public readonly record struct ClockPassage(long FromSimulationMs, long ToSimulationMs, long FromCalendarMs, long ToCalendarMs);
+
+/// <summary>Updates a domain's continuously derived state as a discrete advance reaches each scheduled instant.</summary>
+public sealed record ClockPassageObserver(string Name, Action<DomainContext, ClockPassage> Run);
+
 /// <summary>
 /// A domain's active-time probe for Superhot / active-time mode: returns <see langword="true"/>
 /// while the player has an active motion, leap, animation, or timed action in progress so the

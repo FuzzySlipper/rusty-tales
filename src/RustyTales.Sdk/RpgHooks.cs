@@ -87,20 +87,18 @@ public static class RpgHooks
             ("date", ScriptArg.Of(raised.Date)),
         ]);
 
-    /// <summary>Raised when one or more calendar periodic boundary ticks (e.g. every 5 game minutes) are crossed.</summary>
+    /// <summary>Raised at each calendar periodic boundary (e.g. every 5 game minutes).</summary>
     public static EventPoint<ClockPeriodicRaised> ClockPeriodic { get; } = new(
         "clock.periodic",
-        "Raised when the campaign calendar crosses one or more periodic_tick_minutes boundaries during live play or discrete jumps.",
+        "Raised at every periodic_tick_minutes boundary, at the moment it falls due, in live play and in time jumps: an hour's jump over 5-minute periods raises it 12 times.",
         [
             new("period", ExprType.Number, "Current periodic boundary index (1-based)."),
-            new("periods_crossed", ExprType.Number, "How many periodic boundaries were crossed in this step or jump."),
             new("game_ms", ExprType.Number, "Current total elapsed game milliseconds."),
             new("date", ExprType.Text, "Formatted calendar date and time."),
         ],
         raised =>
         [
             ("period", ScriptArg.Of(raised.PeriodIndex)),
-            ("periods_crossed", ScriptArg.Of(raised.PeriodsCrossed)),
             ("game_ms", ScriptArg.Of(raised.GameMs)),
             ("date", ScriptArg.Of(raised.Date)),
         ]);
@@ -1604,7 +1602,7 @@ public sealed record CombatRankAnswer(decimal Rank);
 public sealed record ClockJumpedRaised(string Reason, long DeltaGameMs, decimal DeltaDays, long GameMs, string Date);
 
 /// <summary>Raised when one or more calendar periodic boundaries are crossed.</summary>
-public sealed record ClockPeriodicRaised(long PeriodIndex, long PeriodsCrossed, long GameMs, string Date);
+public sealed record ClockPeriodicRaised(long PeriodIndex, long GameMs, string Date);
 
 /// <summary>A party member attempts to steal an item from an open shop.</summary>
 public sealed record ShopTheftQuery(string Shop, string Member, string Item, decimal Cost);

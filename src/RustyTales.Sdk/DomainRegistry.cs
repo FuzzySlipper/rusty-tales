@@ -61,6 +61,10 @@ public sealed class DomainRegistry
             .SelectMany(phase => registrations.SelectMany(registration => registration.MovementSteps.Where(step => step.Phase == phase)))
             .ToList();
         ClockJumpHandlers = registrations.SelectMany(registration => registration.ClockJumpHandlers).ToList();
+        ClockWorkItems = Enum.GetValues<ClockPhase>()
+            .SelectMany(phase => registrations.SelectMany(registration => registration.ClockWorkItems.Where(work => work.Phase == phase)))
+            .ToList();
+        ClockPassageObservers = registrations.SelectMany(registration => registration.ClockPassageObservers).ToList();
         ClockActivityChecks = registrations.SelectMany(registration => registration.ClockActivityChecks).ToList();
         ClockHoldChecks = registrations.SelectMany(registration => registration.ClockHoldChecks).ToList();
         ScriptRoots = registrations.SelectMany(registration => registration.ScriptRoots).ToList();
@@ -215,6 +219,12 @@ public sealed class DomainRegistry
 
     /// <summary>Every discrete clock-jump observer, in registration order.</summary>
     public IReadOnlyList<ClockJumpHandler> ClockJumpHandlers { get; }
+
+    /// <summary>Scheduled work in phase and domain registration order.</summary>
+    public IReadOnlyList<ClockWork> ClockWorkItems { get; }
+
+    /// <summary>Domains that update derived state between discrete deadlines.</summary>
+    public IReadOnlyList<ClockPassageObserver> ClockPassageObservers { get; }
 
     /// <summary>Every domain active-time probe, in registration order.</summary>
     public IReadOnlyList<ClockActivityCheck> ClockActivityChecks { get; }

@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Cli;
@@ -29,6 +30,68 @@ namespace RustyTales.Tests;
 /// </summary>
 public sealed class PlaceMesh3DTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SlidingDoorAndAutoCloseFollowTheSameScheduleAcrossStepsJumpsAndReload(bool reload)
+    {
+        using TempModules scratch = new();
+        string campDir = WriteIndoorDungeonFixture(scratch);
+        string areaPath = Path.Combine(scratch.Root, "pm", "dungeon.json");
+        JsonNode areaJson = JsonNode.Parse(File.ReadAllText(areaPath))!;
+        areaJson["place_mesh"]!["doors"]![0]!["auto_close_ms"] = 200;
+        File.WriteAllText(areaPath, areaJson.ToJsonString());
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        Definition campaign = set.Rules!.OfType(DefinitionTypes.Campaign).Single();
+
+        (bool Open, double Progress, long? AutoClose)[] Run(bool jump)
+        {
+            using EngineTestHost host = EngineTestHost.Create();
+            return host.Call(engine =>
+            {
+                CampaignRunner runner = new(set.Rules, CampaignRunner.NewState(set.Rules, campaign, CampaignRunner.StartingParty(set.Rules, campaign)!, seed: 19))
+                {
+                    SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+                };
+                runner.Begin(DeterministicRandom.Shared);
+                Assert.True(PlaceMeshDomain.SetDoor(runner, runner.State.Area, "portcullis", "open", false, []));
+                List<(bool, double, long?)> result = [];
+                foreach (long target in new long[] { 250, 500, 700, 1200 })
+                {
+                    long delta = target - runner.State.Clock.PresentMs;
+                    if (jump)
+                    {
+                        runner.JumpTime(delta, "test", new DiceRoller(DeterministicRandom.Shared, 19, "test.door"), []);
+                    }
+                    else
+                    {
+                        runner.AdvanceClockTo(target, DeterministicRandom.Shared, []);
+                    }
+
+                    PlaceDoorState door = PlaceMeshDomain.StateOf(runner.State.Domains).Area("pm:dungeon").Doors["portcullis"];
+                    result.Add((door.TargetOpen, door.Progress, door.AutoCloseAtMs));
+                    if (reload && target == 250)
+                    {
+                        List<ModuleDiagnostic> errors = [];
+                        CampaignState state = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "door.json", set, errors)!;
+                        Assert.Empty(errors);
+                        runner = new CampaignRunner(set.Rules, state) { SpatialBackend = new EngineSpatialBackend(engine.Spatial) };
+                    }
+                }
+
+                return result.ToArray();
+            });
+        }
+
+        (bool Open, double Progress, long? AutoClose)[] steps = Run(false);
+        Assert.Equal((true, 0.5, null), steps[0]);
+        Assert.Equal((true, 1.0, 700L), steps[1]);
+        Assert.False(steps[2].Open);
+        Assert.Equal(0.0, steps[3].Progress);
+        Assert.Equal(steps, Run(true));
+    }
+
     [Fact]
     public void IndoorMultiRoomPlaceMesh_SlidingDoorSwitchBridgeLightsAndCostedTriggers_SyncRenderingAndCollision()
     {

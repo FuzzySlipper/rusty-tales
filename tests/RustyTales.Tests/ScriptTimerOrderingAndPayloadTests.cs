@@ -411,7 +411,7 @@ public sealed class ScriptTimerOrderingAndPayloadTests
     }
 
     [Fact]
-    public void Timer_scheduled_from_inside_firing_timer_callback_waits_for_next_clock_step()
+    public void Timer_scheduled_from_inside_firing_timer_callback_waits_for_next_dispatch_pass()
     {
         using TempModules scratch = new();
         (_, string campDir) = CreatePair(
@@ -427,8 +427,7 @@ public sealed class ScriptTimerOrderingAndPayloadTests
             });
             timer("first", () => {
                 say("first_fired");
-                // Scheduled while first is firing: even though AtMs (1000 + 100 = 1100) <= untilMs (5000),
-                // it MUST wait for the next clock step (single-step scheduling rule).
+                // A dispatch pass snapshots the timers present when it begins.
                 after(100, "second", { payload: "deferred" });
             });
             timer("second", (_state, payload) => {
@@ -452,7 +451,7 @@ public sealed class ScriptTimerOrderingAndPayloadTests
         set.Rules!.Scripts.RunTimers(ctx, 5000);
         Assert.Equal(["first_fired"], step1Facts.OfType<ScriptSaidFact>().Select(f => f.Text).ToList());
 
-        // Step 2: Next clock step fires `second`!
+        // The next dispatch pass fires `second`.
         List<PlayFact> step2Facts = [];
         TimedContext ctx2 = new(domains, set.Rules!, BuiltIn, step2Facts, set.Rules!.Scripts, nowMs: 5000);
         set.Rules!.Scripts.RunTimers(ctx2, 5000);
@@ -460,7 +459,7 @@ public sealed class ScriptTimerOrderingAndPayloadTests
     }
 
     [Fact]
-    public void Timer_callback_advancing_time_does_not_fire_newly_scheduled_timer_or_bypass_same_tick_cancel()
+    public void Timer_callback_advancing_time_processes_due_work_before_later_effects()
     {
         using TempModules scratch = new();
         (_, string campDir) = CreatePair(
@@ -488,15 +487,15 @@ public sealed class ScriptTimerOrderingAndPayloadTests
             timer("first", (state) => {
                 set("log", [...state.log, "first"]);
                 say("first_ran");
-                // Schedule `second`, then jump the clock inside the same callback, then cancel same-tick `fuse`.
+                // Schedule `second`, then jump the clock, then try to cancel the already-due fuse.
                 after(100, "second", { payload: "after_jump" });
                 op({ op: "advance_time", minutes: 1 });
                 cancel_timer("fuse");
             });
 
             timer("fuse", (state) => {
-                set("log", [...state.log, "fuse_BAD"]);
-                say("fuse_SHOULD_NOT_FIRE");
+                set("log", [...state.log, "fuse"]);
+                say("fuse_ran");
             });
 
             timer("second", (state, payload) => {
@@ -514,22 +513,14 @@ public sealed class ScriptTimerOrderingAndPayloadTests
 
         runner.Execute("arm", DeterministicRandom.Shared);
 
-        // First independent clock advance triggers `first`. Its nested `advance_time` must NOT re-enter
-        // RunTimers to fire `second` early or fire `fuse` before `cancel_timer("fuse")` runs.
+        // The nested advance processes the already-due fuse, then the new 1100 ms timer,
+        // before applying the cancellation that follows the advance operation.
         List<PlayFact> pass1 = runner.Execute("step-time", DeterministicRandom.Shared);
         List<string> said1 = pass1.OfType<ScriptSaidFact>().Select(f => f.Text).ToList();
-        Assert.Equal(["first_ran"], said1);
-
-        // `second` must still be pending and `fuse` must be gone.
+        Assert.Equal(["first_ran", "fuse_ran", "second_ran:after_jump"], said1);
         List<ScriptTimer> pendingAfterPass1 = runner.State.Domains.Get(ScriptsSection.Instance).Of("reenter-camp").Timers;
-        ScriptTimer remaining = Assert.Single(pendingAfterPass1);
-        Assert.Equal("second", remaining.Name);
-
-        // Second independent clock advance fires `second`!
-        List<PlayFact> pass2 = runner.Execute("step-time", DeterministicRandom.Shared);
-        List<string> said2 = pass2.OfType<ScriptSaidFact>().Select(f => f.Text).ToList();
-        Assert.Equal(["second_ran:after_jump"], said2);
-        Assert.Empty(runner.State.Domains.Get(ScriptsSection.Instance).Of("reenter-camp").Timers);
+        Assert.Empty(pendingAfterPass1);
+        Assert.Equal(61_000, runner.State.Clock.PresentMs);
     }
 
     [Fact]

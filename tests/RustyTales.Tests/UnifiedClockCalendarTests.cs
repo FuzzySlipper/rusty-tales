@@ -222,7 +222,7 @@ public sealed class UnifiedClockCalendarTests
 
         // 2. Real-time progression with time_scale=60: wait 6s -> 6 game minutes -> crosses one 5-minute periodic tick!
         List<PlayFact> rtFacts = runner.Execute("wait 6s", DeterministicRandom.Shared);
-        Assert.Contains(rtFacts, f => f is ClockPeriodicFact { PeriodIndex: 1, PeriodsCrossed: 1 });
+        Assert.Contains(rtFacts, f => f is ClockPeriodicFact { PeriodIndex: 1 });
         Assert.Equal(9, runner.CurrentDate.Hour);
         Assert.Equal(6, runner.CurrentDate.Minute);
         Assert.True(state.ElapsedDays > 0m);
@@ -249,7 +249,7 @@ public sealed class UnifiedClockCalendarTests
         List<PlayFact> jumpFacts = runner.Execute("wait 13h", DeterministicRandom.Shared);
         Assert.Equal(stepBeforeJump, state.Clock.Step); // Did NOT run millions of 20ms steps!
         Assert.Contains(jumpFacts, f => f is ClockJumpedFact { Reason: "wait" });
-        Assert.Contains(jumpFacts, f => f is ClockPeriodicFact { PeriodsCrossed: >= 150 });
+        Assert.Equal(Enumerable.Range(2, 156).Select(index => (long)index), jumpFacts.OfType<ClockPeriodicFact>().Select(tick => tick.PeriodIndex));
         Assert.DoesNotContain(state.Party[0].Conditions, c => c.Id == "haste");
         Assert.Equal(22, runner.CurrentDate.Hour);
         Assert.False(runner.CurrentDate.IsDaylight);
