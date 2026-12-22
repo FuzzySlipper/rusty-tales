@@ -225,9 +225,9 @@ public static class OperationTypes
 
     public static DefinitionType AlterLevel { get; } = new(
         "alter_level",
-        "Permanently lowers a character's class levels (for example undead level drain), adjusting level-track maximum and experience floor to match.",
+        "Gives a character levels for good, or takes them (for example undead level drain), with the level track, its choices and its experience to match. A level that needs a choice is taken as the character's progression.plan has it; one of the player's waits for the player to choose. Without levels of its own, the level it acts at changes.",
         [
-            new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Whole-number level change (negative to drain levels, for example \"-1\" or \"-1d2\")."),
+            new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Whole-number level change: \"1\" gives a level, \"-1\" or \"-1d2\" drains."),
             To,
         ],
         """{ "op": "alter_level", "amount": "-1" }""");

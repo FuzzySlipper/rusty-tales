@@ -32,6 +32,9 @@ internal interface IFightWorld
 
     /// <summary>Whether <paramref name="fighter"/> is in the player's party.</summary>
     bool InParty(Character fighter);
+
+    /// <summary>Gives <paramref name="fighter"/> <paramref name="count"/> levels, as many as need no choice nobody has made. Returns how many.</summary>
+    int GiveLevels(Character fighter, int count, Evaluator fight);
 }
 
 /// <summary>The world of a fight with no campaign around it, as <c>tales sim</c> runs.</summary>
@@ -63,6 +66,8 @@ internal sealed class LoneFightWorld : IFightWorld
     }
 
     public bool InParty(Character fighter) => false;
+
+    public int GiveLevels(Character fighter, int count, Evaluator fight) => LevelPlan.Give(fight.Rules, fighter, count, chooses: false, fight.Dice!, []);
 }
 
 /// <summary>What a turn costs the clock, settled as the turn begins.</summary>

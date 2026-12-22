@@ -1226,6 +1226,17 @@ public static partial class CharacterRules
     /// <summary>Why an asset can't be a portrait (a picture slot), or null when it can.</summary>
     public static string? PortraitProblem(Definition asset) => Media.Problem("picture", asset);
 
+    /// <summary>What a campaign's hooks do as a level is taken.</summary>
+    /// <param name="Gained">Told of each level once it is taken.</param>
+    /// <param name="Before">Runs before a level's hit points are worked out.</param>
+    /// <param name="LevelHp">Gives a level's hit points in place of the class's roll, or null to leave them to it.</param>
+    /// <param name="BeginRollback">Remembers what the hooks may change, and returns what puts it back when the level can't be taken.</param>
+    public sealed record LevelHooks(
+        Action<LevelGain>? Gained = null,
+        Action<BeforeLevelUp>? Before = null,
+        Func<LevelHpRequest, LevelHp?>? LevelHp = null,
+        Func<Action>? BeginRollback = null);
+
     /// <summary>
     /// Adds experience and gains every level it reaches, rolling hit points
     /// for each. Under an advancement by character, each level is taken in
@@ -1259,10 +1270,7 @@ public static partial class CharacterRules
         IReadOnlyList<string>? boosts = null,
         bool trained = false,
         bool oneLevel = false,
-        Action<LevelGain>? onLevelGained = null,
-        Action<BeforeLevelUp>? onBeforeLevelUp = null,
-        Func<LevelHpRequest, LevelHp?>? resolveLevelHp = null,
-        Func<Action>? beginLevelRollback = null)
+        LevelHooks? hooks = null)
     {
         if (rules.AdvancementKind != "experience")
         {
@@ -1280,13 +1288,12 @@ public static partial class CharacterRules
             return null;
         }
 
-        // When no onLevelGained callback is supplied (or before any callback has fired),
-        // an error rolls back the entire pass atomically. Once onLevelGained has fired
-        // for a committed level, each subsequent level is snapshotted individually inside
+        // Without hooks (or before any has fired), an error rolls back the entire pass
+        // atomically. Once a hook has heard of a committed level, each subsequent level is snapshotted individually inside
         // Advance so a failed later level rolls back only itself without discarding
         // already-committed levels or duplicating script side effects (R12002-3 / R12002-11).
         LevelSnapshot before = LevelSnapshot.Of(character);
-        List<LevelGain>? gains = Gain(rules, character, experience, dice, problems, nextClass, features, boosts, oneLevel, onLevelGained, onBeforeLevelUp, resolveLevelHp, beginLevelRollback);
+        List<LevelGain>? gains = Gain(rules, character, experience, dice, problems, nextClass, features, boosts, oneLevel, hooks);
         if (gains is null)
         {
             before.Restore(character);
@@ -1770,10 +1777,7 @@ public static partial class CharacterRules
         Character character,
         decimal experience,
         DiceRoller dice,
-        Action<LevelGain>? onLevelGained = null,
-        Action<BeforeLevelUp>? onBeforeLevelUp = null,
-        Func<LevelHpRequest, LevelHp?>? resolveLevelHp = null,
-        Func<Action>? beginLevelRollback = null)
+        LevelHooks? hooks = null)
     {
         if (character.ForfeitsExperience)
         {
@@ -1785,18 +1789,23 @@ public static partial class CharacterRules
             && !RequiresTraining(rules)
             && !DefersLevelUp(rules)
             && !classChosen
-            && AddExperience(rules, character, experience, dice, [], onLevelGained: onLevelGained, onBeforeLevelUp: onBeforeLevelUp, resolveLevelHp: resolveLevelHp, beginLevelRollback: beginLevelRollback) is List<LevelGain> gains)
+            && AddExperience(rules, character, experience, dice, [], hooks: hooks) is List<LevelGain> gains)
         {
             return gains;
         }
 
+        Earn(rules, character, experience);
+        return [];
+    }
+
+    /// <summary>Adds experience without taking the levels it reaches.</summary>
+    internal static void Earn(RuleSet rules, Character character, decimal experience)
+    {
         character.Experience = checked(character.Experience + experience);
         if (rules.ExperienceSplit)
         {
             Share(character, experience);
         }
-
-        return [];
     }
 
     /// <summary>
@@ -1921,12 +1930,9 @@ public static partial class CharacterRules
         IReadOnlyList<string>? features,
         IReadOnlyList<string>? boosts,
         bool oneLevel,
-        Action<LevelGain>? onLevelGained = null,
-        Action<BeforeLevelUp>? onBeforeLevelUp = null,
-        Func<LevelHpRequest, LevelHp?>? resolveLevelHp = null,
-        Func<Action>? beginLevelRollback = null)
+        LevelHooks? hooks = null)
     {
-        bool hasHooks = onLevelGained is not null || onBeforeLevelUp is not null || resolveLevelHp is not null;
+        bool hasHooks = hooks is not null;
         Queue<string> boostChoices = new(boosts ?? []);
         List<Definition>? choices = FindFeatures(rules, features, problems);
         if (choices is null)
@@ -1956,7 +1962,7 @@ public static partial class CharacterRules
                     // Changing class: the old classes stop, and the new one starts at its first level.
                     character.LeftClasses.AddRange(character.AdvancingClasses());
                     character.ClassExperience[chosen] = 0;
-                    if (!Advance(rules, character, chosen, evaluator, gains, choices, boostChoices, problems, onLevelGained, onBeforeLevelUp, resolveLevelHp, beginLevelRollback))
+                    if (!Advance(rules, character, chosen, evaluator, gains, choices, boostChoices, problems, hooks))
                     {
                         return null;
                     }
@@ -1967,7 +1973,7 @@ public static partial class CharacterRules
                 {
                     while ((!oneLevel || gains.Count == 0) && character.ClassProgress(rules).First(progress => progress.Class == each) is { Next: decimal needed } progress && progress.Experience >= needed)
                     {
-                        if (!Advance(rules, character, each, evaluator, gains, choices, boostChoices, problems, onLevelGained, onBeforeLevelUp, resolveLevelHp, beginLevelRollback))
+                        if (!Advance(rules, character, each, evaluator, gains, choices, boostChoices, problems, hooks))
                         {
                             if (hasHooks && gains.Count > 0)
                             {
@@ -1994,7 +2000,7 @@ public static partial class CharacterRules
                     break;
                 }
 
-                if (!Advance(rules, character, characterClass, evaluator, gains, choices, boostChoices, problems, onLevelGained, onBeforeLevelUp, resolveLevelHp, beginLevelRollback))
+                if (!Advance(rules, character, characterClass, evaluator, gains, choices, boostChoices, problems, hooks))
                 {
                     if (hasHooks && gains.Count > 0)
                     {
@@ -2037,15 +2043,10 @@ public static partial class CharacterRules
         List<Definition> choices,
         Queue<string> boostChoices,
         List<ModuleDiagnostic> problems,
-        Action<LevelGain>? onLevelGained = null,
-        Action<BeforeLevelUp>? onBeforeLevelUp = null,
-        Func<LevelHpRequest, LevelHp?>? resolveLevelHp = null,
-        Func<Action>? beginLevelRollback = null)
+        LevelHooks? hooks = null)
     {
         LevelSnapshot levelBefore = LevelSnapshot.Of(character);
-        Action? rollbackHooks = (onBeforeLevelUp is not null || resolveLevelHp is not null)
-            ? beginLevelRollback?.Invoke()
-            : null;
+        Action? rollbackHooks = hooks?.BeginRollback?.Invoke();
         List<Definition> choicesCopy = [.. choices];
         Queue<string> boostsCopy = new(boostChoices);
         Dictionary<Definition, decimal?> before = Maxima(rules, character, evaluator);
@@ -2053,14 +2054,14 @@ public static partial class CharacterRules
             track => track,
             track => character.Tracks.TryGetValue(track.Id, out TrackValue? tv) ? tv.Current : null);
 
-        if (onBeforeLevelUp is not null)
+        if (hooks?.Before is Action<BeforeLevelUp> onBefore)
         {
             int currentLevel = character.Level;
             int currentClassLevel = character.ClassLevels().GetValueOrDefault(characterClass);
-            onBeforeLevelUp(new BeforeLevelUp(characterClass, currentLevel, currentLevel + 1, currentClassLevel, currentClassLevel + 1));
+            onBefore(new BeforeLevelUp(characterClass, currentLevel, currentLevel + 1, currentClassLevel, currentClassLevel + 1));
         }
 
-        if (TakeLevels(rules, character, [characterClass], evaluator, resolveLevelHp) is not [(decimal kept, decimal bonus)])
+        if (TakeLevels(rules, character, [characterClass], evaluator, hooks?.LevelHp) is not [(decimal kept, decimal bonus)])
         {
             levelBefore.Restore(character);
             rollbackHooks?.Invoke();
@@ -2131,7 +2132,7 @@ public static partial class CharacterRules
 
         LevelGain levelGain = new(character.Level, characterClass, gain);
         gains.Add(levelGain);
-        onLevelGained?.Invoke(levelGain);
+        hooks?.Gained?.Invoke(levelGain);
         return true;
     }
 

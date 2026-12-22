@@ -115,14 +115,11 @@ public sealed class Advancement(CampaignRunner runner)
 
         decimal amount = CampaignRunner.Located(evt, "$.amount", () => runner.Evaluate(evt, "$.amount", dice).Number);
         bool each = evt.Json.TryGetProperty("each", out JsonElement everyone) && everyone.GetBoolean();
-        CharacterParty? party = null;
-        if (evt.Json.TryGetProperty("party", out JsonElement named) && (party = runner.Parties.Find(named.GetString()!)) is null)
+        if (runner.PartyMembers.Meant(evt, facts) is not IReadOnlyList<Character> to)
         {
-            facts.Add(new RefusedFact($"no party has the ID '{named.GetString()}'."));
             return runner.Chain.Next(evt, "$.next");
         }
 
-        IReadOnlyList<Character> to = party is null ? State.Party : [.. party.Members];
         Award(evt, "$.amount", amount, each, to.Select(_ => true).ToList(), dice, facts, to: to);
         return runner.Chain.Next(evt, "$.next");
     }
@@ -134,7 +131,7 @@ public sealed class Advancement(CampaignRunner runner)
             facts.Add(new TextFact(text.GetString()!));
         }
 
-        if (!runner.PartyMembers.Members(evt, out List<int> members, facts))
+        if (runner.PartyMembers.Meant(evt, facts) is not IReadOnlyList<Character> who)
         {
             return null;
         }
@@ -163,12 +160,12 @@ public sealed class Advancement(CampaignRunner runner)
             ? Enumerable.Range(0, givenFeatures.GetArrayLength()).Select(index => Rules.Reference(evt, $"$.features[{index}]").QualifiedId).ToList()
             : [];
         List<string> refused = [];
-        foreach (int member in members)
+        foreach (Character character in who)
         {
             List<ModuleDiagnostic> problems = [];
-            if (!CharacterRules.ApplyMilestone(Rules, State.Party[member], new MilestoneChoices(raises, swaps, features), problems))
+            if (!CharacterRules.ApplyMilestone(Rules, character, new MilestoneChoices(raises, swaps, features), problems))
             {
-                refused.Add($"{State.Party[member].Name}: {string.Join(" ", problems.Select(problem => problem.Message))}");
+                refused.Add($"{character.Name}: {string.Join(" ", problems.Select(problem => problem.Message))}");
             }
         }
 
@@ -178,7 +175,7 @@ public sealed class Advancement(CampaignRunner runner)
         }
         else
         {
-            facts.Add(new TextFact($"Milestone choices applied to {string.Join(", ", members.Select(member => State.Party[member].Name))}."));
+            facts.Add(new TextFact($"Milestone choices applied to {string.Join(", ", who.Select(character => character.Name))}."));
         }
 
         return runner.Chain.Next(evt, "$.next");
@@ -191,19 +188,19 @@ public sealed class Advancement(CampaignRunner runner)
             facts.Add(new TextFact(text.GetString()!));
         }
 
-        if (!runner.PartyMembers.Members(evt, out List<int> members, facts))
+        if (runner.PartyMembers.Meant(evt, facts) is not IReadOnlyList<Character> who)
         {
             return null;
         }
 
         List<string> improved = [];
         List<string> refused = [];
-        foreach (int member in members)
+        foreach (Character character in who)
         {
             List<ModuleDiagnostic> problems = [];
-            List<SkillImprovement> results = CharacterRules.ImproveMarkedSkills(Rules, State.Party[member], dice, problems);
-            improved.AddRange(results.Where(result => result.Improved).Select(result => $"{State.Party[member].Name}: {result.Skill} +{result.Amount}"));
-            refused.AddRange(problems.Select(problem => $"{State.Party[member].Name}: {problem.Message}"));
+            List<SkillImprovement> results = CharacterRules.ImproveMarkedSkills(Rules, character, dice, problems);
+            improved.AddRange(results.Where(result => result.Improved).Select(result => $"{character.Name}: {result.Skill} +{result.Amount}"));
+            refused.AddRange(problems.Select(problem => $"{character.Name}: {problem.Message}"));
         }
 
         if (refused.Count > 0)
@@ -288,29 +285,10 @@ public sealed class Advancement(CampaignRunner runner)
             for (int index = 0; index < earners.Count; index++)
             {
                 decimal memberShare = index < customShares.Count ? Math.Max(0m, customShares[index]) : 0m;
-                if (memberShare <= 0m)
+                if (memberShare > 0m)
                 {
-                    continue;
+                    Earn(owner, path, earners[index], memberShare, dice, facts);
                 }
-
-                Character character = earners[index];
-                int memberNumber = players ? index + 1 : 0;
-                int before = dice.Rolls.Count;
-                (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
-                    PreLevelCallbacks(character, trained: false, dice, facts);
-                List<LevelGain> gains = CampaignRunner.Located(
-                    owner,
-                    path,
-                    () => CharacterRules.Award(
-                        Rules,
-                        character,
-                        memberShare,
-                        dice,
-                        onLevelGained: gain => RaiseLevelUp(character, gain, trained: false, dice, facts),
-                        onBeforeLevelUp: beforeHook,
-                        resolveLevelHp: hpHook,
-                        beginLevelRollback: rollback));
-                ReportLevels(character, memberNumber, gains, before, dice, facts);
             }
 
             return;
@@ -327,24 +305,59 @@ public sealed class Advancement(CampaignRunner runner)
         facts.Add(new ExperienceFact(sharing.Select(index => (earners[index].Name, share, earners[index].ForfeitsExperience)).ToList(), PartyName(earners, players)));
         foreach (int index in sharing)
         {
-            Character character = earners[index];
-            int memberNumber = players ? index + 1 : 0;
-            int before = dice.Rolls.Count;
-            (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
-                PreLevelCallbacks(character, trained: false, dice, facts);
-            List<LevelGain> gains = CampaignRunner.Located(
-                owner,
-                path,
-                () => CharacterRules.Award(
-                    Rules,
-                    character,
-                    share,
-                    dice,
-                    onLevelGained: gain => RaiseLevelUp(character, gain, trained: false, dice, facts),
-                    onBeforeLevelUp: beforeHook,
-                    resolveLevelHp: hpHook,
-                    beginLevelRollback: rollback));
-            ReportLevels(character, memberNumber, gains, before, dice, facts);
+            Earn(owner, path, earners[index], share, dice, facts);
+        }
+    }
+
+    /// <summary>
+    /// Gives <paramref name="character"/> its share of an award and the levels that reaches: one of the player's takes
+    /// those that need no choice, and anyone else takes each as its plan has it.
+    /// </summary>
+    private void Earn(Definition owner, string path, Character character, decimal share, DiceRoller dice, List<PlayFact> facts)
+    {
+        int member = State.Party.IndexOf(character) + 1;
+        int before = dice.Rolls.Count;
+        CharacterRules.LevelHooks hooks = Hooks(character, trained: false, dice, facts);
+        List<ModuleDiagnostic> problems = [];
+        List<LevelGain> gains = CampaignRunner.Located(owner, path, () =>
+        {
+            if (member > 0)
+            {
+                return CharacterRules.Award(Rules, character, share, dice, hooks);
+            }
+
+            if (character.ForfeitsExperience || Rules.AdvancementKind != "experience")
+            {
+                return [];
+            }
+
+            return runner.Fights.InTrueForm(character, () =>
+            {
+                CharacterRules.Earn(Rules, character, share);
+                return LevelPlan.Take(Rules, character, dice, problems, hooks);
+            });
+        });
+        ReportLevels(character, member, gains, before, dice, facts);
+        ReportUntaken(character, problems, facts);
+    }
+
+    /// <summary>Gives <paramref name="character"/> levels outright (the alter_level operation). Returns how many it could take.</summary>
+    internal int GiveLevels(Character character, int count, DiceRoller dice, List<PlayFact> facts)
+    {
+        int member = State.Party.IndexOf(character) + 1;
+        List<ModuleDiagnostic> problems = [];
+        int given = LevelPlan.Give(Rules, character, count, chooses: member > 0, dice, problems, Hooks(character, trained: false, dice, facts));
+        ReportLevels(character, member, [], dice.Rolls.Count, dice, facts);
+        ReportUntaken(character, problems, facts);
+        return given;
+    }
+
+    /// <summary>Says why someone no player controls didn't take a level they have earned.</summary>
+    private static void ReportUntaken(Character character, List<ModuleDiagnostic> problems, List<PlayFact> facts)
+    {
+        if (problems.Count > 0)
+        {
+            facts.Add(new TextFact($"{character.Name} doesn't take level {character.Level + 1}: {string.Join(" ", problems.Select(problem => problem.Message))}"));
         }
     }
 
@@ -457,23 +470,16 @@ public sealed class Advancement(CampaignRunner runner)
     internal IReadOnlyList<Character> EarnersFor(Character? by) =>
         by is null || State.Party.Contains(by) ? State.Party : by.Party is CharacterParty party ? [.. party.Members] : [by];
 
-    private (Action<CharacterRules.BeforeLevelUp>? Before, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? LevelHp, Func<Action>? Rollback) PreLevelCallbacks(
-        Character character,
-        bool trained,
-        DiceRoller dice,
-        List<PlayFact> facts)
+    /// <summary>What the campaign's hooks do as <paramref name="character"/> takes a level.</summary>
+    private CharacterRules.LevelHooks Hooks(Character character, bool trained, DiceRoller dice, List<PlayFact> facts)
     {
-        bool hasBefore = Rules.Domains.HasEventListeners(RustyTales.Sdk.RpgHooks.AdvancementBeforeLevelUp, Rules.Scripts);
-        bool hasHp = Rules.Domains.HasHookHandlers(RustyTales.Sdk.RpgHooks.AdvancementLevelHp, Rules.Scripts);
-        if (!hasBefore && !hasHp)
-        {
-            return (null, null, null);
-        }
-
-        return (
-            hasBefore ? beforeLevel => RaiseBeforeLevelUp(character, beforeLevel, trained, dice, facts) : null,
-            hasHp ? request => ResolveLevelHp(character, request, trained, dice, facts) : null,
-            () => CapturePreLevelRollback(character, facts));
+        bool before = Rules.Domains.HasEventListeners(RustyTales.Sdk.RpgHooks.AdvancementBeforeLevelUp, Rules.Scripts);
+        bool points = Rules.Domains.HasHookHandlers(RustyTales.Sdk.RpgHooks.AdvancementLevelHp, Rules.Scripts);
+        return new CharacterRules.LevelHooks(
+            gain => RaiseLevelUp(character, gain, trained, dice, facts),
+            before ? level => RaiseBeforeLevelUp(character, level, trained, dice, facts) : null,
+            points ? request => ResolveLevelHp(character, request, trained, dice, facts) : null,
+            before || points ? () => CapturePreLevelRollback(character, facts) : null);
     }
 
     /// <summary>
@@ -814,8 +820,6 @@ public sealed class Advancement(CampaignRunner runner)
         static List<string>? List(string? text) => text?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToList();
         List<ModuleDiagnostic> problems = [];
         int before = dice.Rolls.Count;
-        (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
-            tryOnly ? default : PreLevelCallbacks(character, trained, dice, facts);
         if (runner.Fights.InTrueForm(character, () => CharacterRules.AddExperience(
             Rules,
             character,
@@ -827,10 +831,7 @@ public sealed class Advancement(CampaignRunner runner)
             List(given.GetValueOrDefault("--boosts")),
             trained: trained || ignoreTraining,
             oneLevel: trained,
-            onLevelGained: tryOnly ? null : gain => RaiseLevelUp(character, gain, trained, dice, facts),
-            onBeforeLevelUp: beforeHook,
-            resolveLevelHp: hpHook,
-            beginLevelRollback: rollback)) is not List<LevelGain> gains)
+            hooks: tryOnly ? null : Hooks(character, trained, dice, facts))) is not List<LevelGain> gains)
         {
             facts.Add(new RefusedFact(string.Join(" ", problems.Select(problem => problem.Message))));
             return false;
@@ -879,8 +880,6 @@ public sealed class Advancement(CampaignRunner runner)
             int member = index + 1;
             int before = dice.Rolls.Count;
             List<ModuleDiagnostic> problems = [];
-            (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
-                PreLevelCallbacks(character, trained: false, dice, facts);
             List<LevelGain>? gains = runner.Fights.InTrueForm(character, () => CharacterRules.AddExperience(
                 Rules,
                 character,
@@ -889,10 +888,7 @@ public sealed class Advancement(CampaignRunner runner)
                 problems,
                 trained: ignoreTraining,
                 oneLevel: false,
-                onLevelGained: gain => RaiseLevelUp(character, gain, trained: false, dice, facts),
-                onBeforeLevelUp: beforeHook,
-                resolveLevelHp: hpHook,
-                beginLevelRollback: rollback));
+                hooks: Hooks(character, trained: false, dice, facts)));
             if (gains is null)
             {
                 facts.Add(new RefusedFact(string.Join(" ", problems.Select(problem => problem.Message))));

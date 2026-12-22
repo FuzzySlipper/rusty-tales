@@ -125,6 +125,15 @@ internal static class PartyScripts
             position = Placing.Resolve(campaign, place, area => Placing.AreaNamed(campaign, "create_party", area), out string? nowhere) ?? throw new ScriptRefusedException($"create_party: {nowhere}");
         }
 
+        // Everything that could refuse it comes first, since the key can be used only once.
+        List<string> everyone = [.. definition is null ? [] : PartyFields.Written(campaign.Rules, campaign.Campaign, definition), .. members.Select(member => member.Id)];
+        Refuse("create_party", everyone.GroupBy(id => id).FirstOrDefault(named => named.Count() > 1) is { } twice ? $"{twice.Key} would be in it twice." : campaign.Runner.Parties.WhyNotFree(members));
+        FormationNamed(campaign, "create_party", json);
+        if (json.OptionalText("leader") is string leader && !everyone.Contains(leader))
+        {
+            throw new ScriptRefusedException($"create_party: '{leader}' isn't one of its members.");
+        }
+
         CharacterSource source = SourceOf(module, definition, json.GetProperty("key").GetString()!);
         if (PartyFields.Make(campaign.Rules, campaign.Campaign, source, definition, json.OptionalText("name") ?? definition?.Name ?? "Party", out string problem) is not CharacterParty party)
         {
@@ -202,15 +211,18 @@ internal static class PartyScripts
             party.TargetLocation = target.GetString();
         }
 
-        if (json.TryGetProperty("formation", out JsonElement formation))
+        if (json.TryGetProperty("formation", out _))
         {
-            party.Formation = formation.GetString() is string id
-                ? campaign.Rules.Find(TacticsFormations.Formation, id, out string? problem) ?? throw new ScriptValueException($"{operation}: {problem}")
-                : null;
+            party.Formation = FormationNamed(campaign, operation, json);
         }
 
         campaign.Runner.Actors.ScheduleRoute(party);
     }
+
+    private static Definition? FormationNamed(CampaignContext campaign, string operation, JsonElement json) =>
+        json.OptionalText("formation") is string id
+            ? campaign.Rules.Find(TacticsFormations.Formation, id, out string? problem) ?? throw new ScriptValueException($"{operation}: {problem}")
+            : null;
 
     internal static Definition DefinitionNamed(CampaignContext campaign, string call, string id) =>
         campaign.Rules.Find(DefinitionTypes.Party, id, out string? problem) ?? throw new ScriptValueException($"{call}: {problem}");

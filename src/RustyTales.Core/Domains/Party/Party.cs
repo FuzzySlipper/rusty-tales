@@ -248,6 +248,27 @@ public sealed class PartyMembers(CampaignRunner runner)
         ];
         return string.Join(" | ", parts.Where(p => !string.IsNullOrEmpty(p)));
     }
+
+    /// <summary>
+    /// Whom an event is for: the characters its <c>to</c> names and everyone in the parties it names, else its
+    /// <c>member</c>, else the player's whole party. Null, with a refusal, when an ID names nobody.
+    /// </summary>
+    internal IReadOnlyList<Character>? Meant(Definition evt, List<PlayFact> facts)
+    {
+        if (!evt.Json.TryGetProperty("to", out JsonElement to))
+        {
+            return Members(evt, out List<int> members, facts) ? [.. members.Select(index => State.Party[index])] : null;
+        }
+
+        List<Character>? named = runner.Parties.Named(to.EnumerateArray().Select(id => id.GetString()!), out string? problem);
+        if (named is null)
+        {
+            facts.Add(new RefusedFact(problem!));
+        }
+
+        return named;
+    }
+
     internal bool Members(Definition evt, out List<int> members, List<PlayFact> facts)
     {
         members = [];

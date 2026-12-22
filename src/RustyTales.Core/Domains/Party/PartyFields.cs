@@ -100,6 +100,26 @@ internal static class PartyFields
         return party;
     }
 
+    /// <summary>The IDs of the people <paramref name="party"/>, a party definition, describes one by one who would be in a party made from it now.</summary>
+    internal static List<string> Written(RuleSet rules, CampaignState state, Definition party)
+    {
+        List<string> ids = [];
+        JsonElement members = party.Json.GetProperty("members");
+        for (int index = 0; index < members.GetArrayLength(); index++)
+        {
+            string id = new CharacterSource(rules.Reference(party, $"$.members[{index}].character").QualifiedId).Id;
+            bool free = state.Characters.AllCharacters.Find(id) is Character known
+                ? known.Party is null && !state.Party.Contains(known)
+                : !state.Characters.Ids.Named.ContainsKey(id);
+            if (free && !members[index].TryGetProperty("count", out _))
+            {
+                ids.Add(id);
+            }
+        }
+
+        return ids;
+    }
+
     /// <summary>The one person <paramref name="definition"/> describes, or <paramref name="count"/> new ones made from it.</summary>
     private static IEnumerable<Character> Recruit(RuleSet rules, CampaignState state, Definition definition, int? count)
     {

@@ -141,7 +141,8 @@ public static class CharacterMutations
     /// Permanently lowers a character's class levels by <paramref name="delta"/>
     /// (when negative), down to level 1, updating the level track maximum,
     /// reversing level boosts on popped levels, and lowering experience to match
-    /// the new level threshold. Returns the actual delta applied (0 or negative).
+    /// the new level threshold. Returns the actual delta applied (0 or negative);
+    /// <see cref="LevelPlan.Give"/> gives levels.
     /// </summary>
     public static int ApplyAlterLevel(RuleSet rules, Character character, int delta, out int newLevel)
     {
@@ -205,6 +206,18 @@ public static class CharacterMutations
         character.ActsAs = character.ActsAs! with { Level = newLevel };
         LowerLevelTrack(rules, character.Tracks, lost, () => character.ToCreature());
         return -remove;
+    }
+
+    /// <summary>Raises the level a character without levels of its own acts at, and its level track in proportion.</summary>
+    internal static void RaiseActingLevel(RuleSet rules, Character character, int add, int level)
+    {
+        character.ActsAs = character.ActsAs! with { Level = level + add };
+        if (level > 0 && rules.LevelTrack is Definition track && character.Tracks.TryGetValue(track.Id, out TrackValue? value) && value.Max is decimal maximum)
+        {
+            decimal gain = decimal.Truncate(maximum * add / level);
+            value.Max = maximum + gain;
+            value.Current += gain;
+        }
     }
 
     /// <summary>

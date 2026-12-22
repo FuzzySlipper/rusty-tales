@@ -120,11 +120,11 @@ public sealed class PartyDomain : ITalesDomain
     /// <summary>The experience event kind: the party is awarded experience.</summary>
     public static DefinitionType Experience { get; } = new(
         "experience",
-        "Awards experience to a party, as for a quest done or a puzzle solved. Characters gain the levels it reaches that need no choice; the others wait for a level command.",
+        "Awards experience to the player's party or to anyone else, as for a quest done or a puzzle solved. The player's characters gain the levels it reaches that need no choice, and the others wait for a level command; everyone else takes theirs as progression.plan in their definition has them, and only those with progression take a share.",
         [
             new("amount", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), true, "Experience awarded, for example \"500\"; split as fights' awards are (see the advancement's experience_to) unless each is true."),
             new("each", new BooleanKind(), false, "If true, every character gets the whole amount. Without it, the amount is shared."),
-            new("party", new TextKind(), false, "ID of the party that earns it. Without it, the player's. Only members with progression take a share."),
+            new("to", new ListKind(new TextKind()), false, "Whom it is for: the IDs of characters, and of parties for everyone in them, the player's or not. Without it, the player's party."),
             new("text", new TextKind(), false, "What the party sees first."),
             EventTypes.Next,
         ],
@@ -133,10 +133,11 @@ public sealed class PartyDomain : ITalesDomain
     /// <summary>The milestone event kind: a ruleset milestone for one member or all.</summary>
     public static DefinitionType Milestone { get; } = new(
         "milestone",
-        "Applies a ruleset milestone to one party member or every member. Choices are data, so Fate swaps, raises and new stunts use the same campaign hook.",
+        "Applies a ruleset milestone to one party member, every member, or anyone else. Choices are data, so Fate swaps, raises and new stunts use the same campaign hook.",
         [
             new("text", new TextKind(), true, "What the party sees first."),
             new("member", new IntegerKind(), false, "Party member number; omit to apply the milestone to every member."),
+            new("to", new ListKind(new TextKind()), false, "Whom it is for: the IDs of characters, and of parties for everyone in them, the player's or not. Without it, member or the player's party."),
             new("raises", new MapKind(new StatKind(false), new IntegerKind()), false, "Skills to raise; the configured milestone amount is used."),
             new("swaps", new ListKind(new ObjectKind([
                 new("from", new StatKind(false), true, "Skill to give up."),
@@ -153,10 +154,11 @@ public sealed class PartyDomain : ITalesDomain
     /// <summary>The improve event kind: marked-skill improvement checks.</summary>
     public static DefinitionType Improve { get; } = new(
         "improve",
-        "Runs the ruleset's marked-skill improvement checks for one party member or every member.",
+        "Runs the ruleset's marked-skill improvement checks for one party member, every member, or anyone else.",
         [
             new("text", new TextKind(), true, "What the party sees first."),
             new("member", new IntegerKind(), false, "Party member number; omit to improve every member."),
+            new("to", new ListKind(new TextKind()), false, "Whom it is for: the IDs of characters, and of parties for everyone in them, the player's or not. Without it, member or the player's party."),
             EventTypes.Next,
             EventTypes.Picture,
             EventTypes.Sound,

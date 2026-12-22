@@ -437,6 +437,15 @@ wait until the new class passes them (`self.former_level`). A class level's
 moves every level's hit points (3.5e), while rulesets without it keep each
 level's gain as rolled (first edition).
 
+Anyone with `progression` advances by the same rules: a wolf that wins fights
+for its pack takes levels like a party member. Only the player's characters
+wait for someone to choose, to train or to rest. Everyone else takes a level
+as soon as they have the experience, and `progression.plan` in their definition
+says what they pick at the levels that offer a choice. Module validation goes
+through the levels of everyone who can earn them outside the player's hands and
+reports the first one whose choice isn't planned. When such a character joins
+the player's party, the player chooses from then on.
+
 A roll creation may give some attributes their own roll (`attribute_rolls`,
 SIZ at 2d6 + 6). A combat's `rolled` says whether `self.rolled.<check>` counts
 since the creature's turn (a multiple attack penalty) or the round (a penalty
@@ -1377,7 +1386,9 @@ shop does.
   of the next level) waits until the player takes it with its choices. A
   dual-classed character may call on its former class before the new one
   passes it (`former <member> on`), and earns no more experience that
-  adventure.
+  adventure. `experience`, `milestone` and `improve` events, and experience
+  for a kill, reach anyone: `to` names characters and parties, the player's or
+  not.
 - **Variables** are global or area-scoped. Each is declared with a type, an
   initial value and an optional `scope` (`campaign` is the default); undeclared
   variables fail validation. Expressions read global values as
@@ -1415,8 +1426,8 @@ definition whose `kind` picks its fields (`tales schema events`).
   can locate them (via `spell.field.locate_stranded`) and bring them back (`recover [n]`).
 - **Structural mutations & branching services.** Permanent character mutations use `alter_stat`
   (attributes clamped to `[min, max]`, `max_<track>`, numeric derived stats, or `age`, also
-  readable as `self.age`), `alter_level` (level drain lowering `levels`, level-track maximum, and
-  experience floor), and `advancement.reclass` (`reclass <member> <class>` at a `training` event:
+  readable as `self.age`), `alter_level` (levels given or drained for anyone, with the level-track maximum and
+  the experience to match), and `advancement.reclass` (`reclass <member> <class>` at a `training` event:
   switches into a qualifying class at level 1, optionally retaining HP and known spells, stowing
   forbidden equipment, and aging the character). Non-combat `temple`, `effect`, `spell.field`, and
   `item.use` operation lists support `check` and `if` branches alongside `alter_stat` and

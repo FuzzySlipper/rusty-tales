@@ -1491,7 +1491,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                         break;
                     }
 
-                    int applied = runner.Fights.AlterLevel(affectedCharacter, delta, out int newLevel);
+                    int applied = runner.Fights.AlterLevel(affectedCharacter, delta, dice, facts, out int newLevel);
                     if (applied != 0)
                     {
                         RefreshSheets();

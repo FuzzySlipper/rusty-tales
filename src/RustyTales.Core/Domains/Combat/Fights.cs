@@ -350,11 +350,25 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             ? _combat!.AlterStat(fighter, stat, set, by, out delta, out after)
             : CharacterMutations.ChangeStat(Rules, character, stat, set, by, out delta, out after);
 
-    /// <summary>Takes levels from <paramref name="character"/> for good, in a fight or out of one.</summary>
-    internal int AlterLevel(Character character, int delta, out int level) =>
-        FighterOf(character) is Combatant fighter
-            ? _combat!.AlterLevel(fighter, delta, out level)
-            : CharacterMutations.ApplyAlterLevel(Rules, character, delta, out level);
+    /// <summary>Gives levels to <paramref name="character"/> or takes them for good, in a fight or out of one.</summary>
+    internal int AlterLevel(Character character, int delta, DiceRoller dice, List<PlayFact> facts, out int level)
+    {
+        if (FighterOf(character) is Combatant fighter)
+        {
+            return _combat!.AlterLevel(fighter, delta, out level);
+        }
+
+        if (delta <= 0)
+        {
+            return CharacterMutations.ApplyAlterLevel(Rules, character, delta, out level);
+        }
+
+        int given = runner.Advancement.GiveLevels(character, delta, dice, facts);
+        level = character.LevelNow;
+        return given;
+    }
+
+    int IFightWorld.GiveLevels(Character fighter, int count, Evaluator fight) => runner.Advancement.GiveLevels(fighter, count, fight.Dice!, _facts);
 
     /// <summary>Makes <paramref name="change"/> to <paramref name="character"/> as they are under any shape they have assumed in a fight.</summary>
     internal T InTrueForm<T>(Character character, Func<T> change) =>
@@ -531,26 +545,12 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
     /// </summary>
     internal List<Character>? Opponents(IEnumerable<string> ids, out string? problem)
     {
-        List<Character> found = [];
-        foreach (string id in ids)
+        if (runner.Parties.Named(ids, out problem) is not List<Character> named)
         {
-            IEnumerable<Character> named;
-            if (State.Characters.AllCharacters.Find(id) is Character one)
-            {
-                named = [one];
-            }
-            else if (runner.Parties.Find(id) is CharacterParty party)
-            {
-                named = party.Members;
-            }
-            else
-            {
-                problem = $"no character or party has the ID '{id}'.";
-                return null;
-            }
-
-            found.AddRange(named.Where(who => !found.Contains(who) && !(who.HasVitals && DefeatedRule.Holds(Rules, who))));
+            return null;
         }
+
+        List<Character> found = [.. named.Where(who => !(who.HasVitals && DefeatedRule.Holds(Rules, who)))];
 
         if (found.FirstOrDefault(State.Party.Contains) is Character own)
         {

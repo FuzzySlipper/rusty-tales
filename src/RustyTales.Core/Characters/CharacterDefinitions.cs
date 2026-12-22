@@ -117,6 +117,8 @@ public static class CharacterDefinitions
                 rules.Prototypes[definition] = character;
             }
         }
+
+        LevelPlan.Check(rules, definitions, problems);
     }
 
     /// <summary>The definition's fixed values as character data, with every reference in full. What it leaves to dice isn't there yet.</summary>

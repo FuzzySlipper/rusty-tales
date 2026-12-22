@@ -119,6 +119,51 @@ public sealed class PartyWalkthroughTests
         Assert.Equal(("pw-camp:tollhouse 1,1,1", "true"), (Say(runner, "crew"), Say(runner, "dead mira")));
     }
 
+    /// <summary>The player's party leaves its dead too, even where that takes it below the size the campaign lets it part to.</summary>
+    [Fact]
+    public void ThePlayersPartyLeavesItsDeadBelowItsMinimum()
+    {
+        using TempModules scratch = new();
+        (_, CampaignRunner runner) = Start(scratch, player: "\"party\": { \"min\": 2, \"max\": 3 }, \"starting_party\": [\"hero\", \"porter\"]");
+        Do(runner, "leave-our-dead");
+        Assert.Contains("minimum", Say(runner, "part-from pw-camp.porter"), StringComparison.Ordinal);
+        Do(runner, "take-gate-as pw-camp.porter");
+        Do(runner, "kill-one pw-camp.porter");
+        Assert.Equal(["pw-camp.hero"], runner.State.Party.Select(member => member.Id));
+        Assert.Equal(("pw-camp:sluice 0", "pw-camp:gate"), (Say(runner, "where-one pw-camp.porter"), Say(runner, "holds-one pw-camp.porter")));
+    }
+
+    /// <summary>A party that can't be made leaves nothing behind: nobody has moved, and its key can still be used.</summary>
+    [Fact]
+    public void ARefusedPartyIsNeverMade()
+    {
+        using TempModules scratch = new();
+        (_, CampaignRunner runner) = Start(scratch);
+        Do(runner, "gather");
+        int parties = runner.State.Characters.AllCharacters.Parties.Count();
+        Assert.Contains("minimum", Say(runner, "divide pw-camp.porter.mira pw-camp.hero"), StringComparison.Ordinal);
+        Assert.Contains("twice", Say(runner, "divide pw-camp.porter.mira pw-camp.porter.mira"), StringComparison.Ordinal);
+        Assert.Contains("isn't one of its members", Say(runner, "split-under pw-camp.hero pw-camp.porter.mira"), StringComparison.Ordinal);
+        Assert.Equal(parties, runner.State.Characters.AllCharacters.Parties.Count());
+        Assert.Equal("pw-camp:sluice 1,1,1", Say(runner, "crew"));
+        Do(runner, "divide pw-camp.porter.mira pw-camp.porter.osk");
+        Assert.Equal(("pw-camp:sluice 1,1", "pw-camp:sluice 1"), (Say(runner, "splinter"), Say(runner, "crew")));
+    }
+
+    /// <summary>Whoever goes straight from a party that travels together to another brings the place they were at.</summary>
+    [Fact]
+    public void WhoeverChangesPartiesComesFromWhereTheyWere()
+    {
+        using TempModules scratch = new();
+        (_, CampaignRunner runner) = Start(scratch);
+        Do(runner, "gather");
+        Do(runner, "to tollhouse 2");
+        Do(runner, "split-apart pw-camp.porter.mira");
+        Do(runner, "join-splinter pw-camp.porter.osk");
+        Assert.Equal(("null 2,2", "pw-camp:tollhouse 2"), (Say(runner, "splinter"), Say(runner, "crew")));
+        Assert.Equal("pw-camp:tollhouse 2", Say(runner, "where osk"));
+    }
+
     /// <summary>Walkthrough 3: three wolves travel as one body, share what a kill is worth, and one of them joins the player.</summary>
     [Fact]
     public void AWolfPackCrossesAreasSharesAKillAndLosesOneToThePlayer()
@@ -353,6 +398,17 @@ public sealed class PartyWalkthroughTests
             command("part", (words) => op({ op: "leave_party", character: id(words[1]) }));
             command("part-from", (words) => op({ op: "leave_party", character: words[1] }));
             command("leave-dead", () => op({ op: "set_party", party: crew, fallen: "left" }));
+            const splinter = "pw-camp.party.splinter";
+            command("divide", (words) => op({ op: "create_party", key: "splinter", name: "Splinter", members: words.slice(1) }));
+            command("split-apart", (words) => op({ op: "create_party", key: "splinter", name: "Splinter", members: words.slice(1), together: false }));
+            command("split-under", (words) => op({ op: "create_party", key: "splinter", name: "Splinter", members: words.slice(2), leader: words[1] }));
+            command("join-splinter", (words) => op({ op: "join_party", party: splinter, character: words[1] }));
+            command("splinter", () => say(standing(party(splinter))));
+            command("leave-our-dead", () => op({ op: "set_party", party: party().id, fallen: "left" }));
+            command("kill-one", (words) => op({ op: "apply", creature: words[1], do: { op: "kill" } }));
+            command("take-gate-as", (words) => op({ op: "apply", creature: words[1], do: { op: "give_item", item: "pw-camp:gate" } }));
+            command("where-one", (words) => { const now = character(words[1]).position; say(now ? `${now.area} ${now.x}` : "null"); });
+            command("holds-one", (words) => say(holding(`character:${words[1]}`)));
             command("kill", (words) => op({ op: "apply", creature: id(words[1]), do: { op: "kill" } }));
             command("raise", (words) => op({ op: "apply", creature: id(words[1]), do: { op: "revive" } }));
             command("dead", (words) => say(String(character(id(words[1])).vitals.dead)));

@@ -63,6 +63,9 @@ size the campaign still limits.
 - **A dead member is carried** and stays in the party. With `"fallen": "left"` they stay where they fell, with their
   belongings, and the others go on. The last one down stays its member.
 - **Experience for a kill on the map goes to the killer's party,** which may not be the player's.
+- **Characters nobody plays take levels.** One with `progression` that can earn experience needs `progression.plan` for
+  each level with a choice; module validation names the first one missing. `experience`, `milestone` and `improve` events
+  take `"to": [ids]` for characters and parties other than the player's.
 - **Someone who is dismissed stands where the party was,** and can be talked to there. `set_position` puts them elsewhere.
   The fact kind `dismissed` is gone; the character's `position` says where they are.
 - **`give_item` to someone outside the player's party** goes to their own pack and no longer to the shared one.

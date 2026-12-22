@@ -186,7 +186,7 @@ public sealed partial class CombatRunner
         return known;
     }
 
-    /// <summary>Takes levels from <paramref name="who"/> for good, at once, with what they gave it. Returns the change made.</summary>
+    /// <summary>Gives levels to <paramref name="who"/> or takes them for good, at once, with what they give it. Returns the change made.</summary>
     internal int AlterLevel(Combatant who, int delta, out int level)
     {
         int applied = 0;
@@ -196,13 +196,19 @@ public sealed partial class CombatRunner
         decimal? before = track is null ? null : form?.OriginalTrackMaximums.GetValueOrDefault(track);
         InTrueForm(who, () =>
         {
-            applied = CharacterMutations.ApplyAlterLevel(_rules, who.Character, delta, out now);
+            applied = delta > 0 ? World.GiveLevels(who.Character, delta, _evaluator) : CharacterMutations.ApplyAlterLevel(_rules, who.Character, delta, out now);
+            now = who.Character.LevelNow;
             return applied != 0;
         });
-        if (before - form?.OriginalTrackMaximums.GetValueOrDefault(track!) is decimal lost && lost > 0)
+        if (before - form?.OriginalTrackMaximums.GetValueOrDefault(track!) is decimal lost && lost != 0)
         {
-            // The shape loses as much as the form under it.
+            // The shape loses or gains as much as the form under it.
             TrackValue value = who.Creature.Track(track!);
+            if (lost < 0)
+            {
+                value.Current -= lost;
+            }
+
             value.Max = value.Max is decimal maximum ? Math.Min(maximum, Math.Max(1, maximum - lost)) : null;
             value.Current = value.Current > value.Max ? value.Max : value.Current;
         }

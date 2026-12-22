@@ -24,6 +24,26 @@ internal sealed class Parties(CampaignRunner runner)
     /// <summary>The party with this ID, or null.</summary>
     public CharacterParty? Find(string id) => Characters.FindParty(id);
 
+    /// <summary>The characters <paramref name="ids"/> name, and everyone in the parties named, each once. Null, and why, when one of the IDs names nobody.</summary>
+    internal List<Character>? Named(IEnumerable<string> ids, out string? problem)
+    {
+        List<Character> found = [];
+        foreach (string id in ids)
+        {
+            IEnumerable<Character>? named = Characters.Find(id) is Character one ? [one] : Find(id)?.Members;
+            if (named is null)
+            {
+                problem = $"no character or party has the ID '{id}'.";
+                return null;
+            }
+
+            found.AddRange(named.Where(who => !found.Contains(who)));
+        }
+
+        problem = null;
+        return found;
+    }
+
     public bool IsPlayers(CharacterParty party) => party == State.Characters.PlayerParty;
 
     /// <summary>What the party with this ID carries that belongs to no one member, or null when there is no such party.</summary>
@@ -55,29 +75,33 @@ internal sealed class Parties(CampaignRunner runner)
             return $"{character.Name} is already in {party.Name}.";
         }
 
-        if (State.Party.Contains(character) && State.Characters.PlayerParty is null)
-        {
-            return $"{character.Name} is the player's character, who is in no party.";
-        }
-
         if (IsPlayers(party) && State.Party.Count >= PartyDomain.SizeOf(State.Campaign).Max)
         {
             return "the party is at its campaign maximum.";
         }
 
-        if (character.Party is CharacterParty before && PutOut(before, character, facts) is string kept)
+        if (WhyNotFree([character]) is string kept)
         {
             return kept;
         }
 
-        // Someone alone keeps the place they have; the first of a party that travels together brings it there.
-        CharacterPosition? own = character.Position;
+        // They come from where they stand, alone or with the party they leave; the first of a party that travels together brings it there.
+        CharacterPosition? own = character.Party is CharacterParty before ? PositionOf(before, character) : character.Position;
+        if (character.Party is CharacterParty left)
+        {
+            PutOut(left, character, facts);
+        }
+
         Tactics.TacticsDomain.Find(State.Domains)?.TakeOut(character.Id);
         int at = Math.Clamp(index ?? party.Members.Count, 0, party.Members.Count);
         party.Members.Insert(at, character);
         if (!IsPlayers(party) && party.Together && party.Members.Count == 1 && party.Position is null && own is not null)
         {
             Place(party, own);
+        }
+        else if (!party.Together && character.Position is null && own is not null)
+        {
+            Whereabouts.Set(runner, character, own);
         }
 
         if (IsPlayers(party))
@@ -91,6 +115,16 @@ internal sealed class Parties(CampaignRunner runner)
         return null;
     }
 
+    /// <summary>Why <paramref name="leaving"/>, together, can't leave the parties they are in for another, or null.</summary>
+    internal string? WhyNotFree(IReadOnlyList<Character> leaving)
+    {
+        int players = leaving.Count(State.Party.Contains);
+        return players == 0 ? null
+            : State.Characters.PlayerParty is null ? $"{State.Party[0].Name} is the player's character, who is in no party."
+            : State.Party.Count - players < PartyDomain.SizeOf(State.Campaign).Min ? "leaving would take the party below its campaign minimum."
+            : null;
+    }
+
     /// <summary>
     /// Takes <paramref name="character"/> out of their party and leaves them standing where it is now. The others go on
     /// with the stash; the last to leave ends the party. Returns why not, or null.
@@ -102,26 +136,32 @@ internal sealed class Parties(CampaignRunner runner)
             return $"{character.Name} is in no party.";
         }
 
-        CharacterPosition? here = PositionOf(party, character);
-        if (PutOut(party, character, facts) is string kept)
+        if (WhyNotFree([character]) is string kept)
         {
             return kept;
         }
 
-        Whereabouts.Set(runner, character, here);
+        PartWith(party, character, facts);
         return null;
+    }
+
+    private void PartWith(CharacterParty party, Character character, List<PlayFact> facts)
+    {
+        CharacterPosition? here = PositionOf(party, character);
+        PutOut(party, character, facts);
+        Whereabouts.Set(runner, character, here);
     }
 
     /// <summary>
     /// After <paramref name="character"/> died: a party that leaves its dead leaves them lying where they fell. It keeps
     /// them when nobody else in it stands, since then the whole party has fallen and lies there together. In a fight on
-    /// a separate screen this waits for its end.
+    /// a separate screen this waits for its end. The campaign's minimum is for those who choose to go, not for the dead.
     /// </summary>
     public void LeaveIfDead(Character character, DiceRoller dice, List<PlayFact> facts)
     {
-        if (State.PendingCombat is null && character.Durable.Dead && character.Party is { LeavesFallen: true } party && Stands(party)
-            && Leave(character, facts) is null)
+        if (State.PendingCombat is null && character.Durable.Dead && character.Party is { LeavesFallen: true } party && Stands(party))
         {
+            PartWith(party, character, facts);
             Tactics.TacticalWorld.LeaveBehind(new CampaignContext(runner, dice, facts), character, pays: !IsPlayers(party));
         }
     }
@@ -180,20 +220,12 @@ internal sealed class Parties(CampaignRunner runner)
         return new CharacterPosition(State.Area, State.X, State.Y, State.Facing, ContinuousAreaConfig.IsContinuous(State.Area) ? new SpatialVec3(at.X, at.Y, at.Z) : null);
     }
 
-    private string? PutOut(CharacterParty party, Character character, List<PlayFact> facts)
+    private void PutOut(CharacterParty party, Character character, List<PlayFact> facts)
     {
-        if (IsPlayers(party))
+        if (IsPlayers(party) && ReferenceEquals(State.ViewedCharacter, character))
         {
-            if (State.Party.Count <= PartyDomain.SizeOf(State.Campaign).Min)
-            {
-                return "leaving would take the party below its campaign minimum.";
-            }
-
-            if (ReferenceEquals(State.ViewedCharacter, character))
-            {
-                State.ViewedCharacter = null;
-                State.Picture = null;
-            }
+            State.ViewedCharacter = null;
+            State.Picture = null;
         }
 
         CharacterPosition? here = PositionOf(party, character);
@@ -209,8 +241,6 @@ internal sealed class Parties(CampaignRunner runner)
         {
             Disband(party, character, here);
         }
-
-        return null;
     }
 
     /// <summary>Ends a party whose <paramref name="last"/> member has left it at <paramref name="here"/>: its stash is put down there, or goes to them when they are on no map.</summary>

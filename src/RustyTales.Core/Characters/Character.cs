@@ -298,6 +298,9 @@ public sealed class Character
     /// <summary>The class and level whose tables it uses, when it has taken no levels of its own.</summary>
     public ActingLevel? ActsAs { get; set; }
 
+    /// <summary>The level it acts at: its own, or without levels the one its definition gives it.</summary>
+    internal int LevelNow => Levels.Count == 0 ? ActsAs?.Level ?? Level : Level;
+
     /// <summary>The current expedition perception result, when one was resolved.</summary>
     public PerceptionState? Perception { get; set; }
 
@@ -410,7 +413,7 @@ public sealed class Character
         creature.CharacterId = Id;
         creature.Template = Template;
         creature.Race = Race;
-        creature.Level = Levels.Count == 0 ? ActsAs?.Level ?? Level : Level;
+        creature.Level = LevelNow;
         creature.Age = Age;
         creature.LevelsTaken.Clear();
         creature.ClassLevels.Clear();
