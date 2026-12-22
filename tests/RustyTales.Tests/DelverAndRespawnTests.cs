@@ -752,10 +752,10 @@ public sealed class DelverAndRespawnTests
 
             // Change the spawned body, so a reload that rebuilt it from its spawn record would show.
             TacticalBody spawned = runner.State.Domains.Get(TacticsDomain.Section).Areas["spn-camp:cavern"]["ambusher"];
-            BodyMember goblin = spawned.Members.Values.Single();
+            Character goblin = runner.State.Member(spawned);
             Definition stunned = set.Rules!.Find(DefinitionTypes.Condition, "spn-rules:stunned", out _)!;
-            goblin.State.Tracks.Values.Single().Current = 7;
-            goblin.State.ActiveConditions.Apply(stunned, ConditionExpiry.GameMs(90_000));
+            goblin.Tracks.Values.Single().Current = 7;
+            goblin.ActiveConditions.Apply(stunned, ConditionExpiry.GameMs(90_000));
             spawned.SetWorldPose(6.25, 5.5, 0, 90);
 
             // Save/load round-trip preserves dynamically spawned body!
@@ -767,10 +767,10 @@ public sealed class DelverAndRespawnTests
             Assert.True(tacticsState.DynamicBodies.TryGetValue("spn-camp:cavern", out SortedDictionary<string, DynamicBodyRecord>? dynBodies));
             Assert.True(dynBodies!.ContainsKey("ambusher"));
             TacticalBody loaded = tacticsState.Areas["spn-camp:cavern"]["ambusher"];
-            BodyMember loadedGoblin = loaded.Members.Values.Single();
+            Character loadedGoblin = reloaded.Member(loaded);
             Assert.Equal((6.25, 5.5), (loaded.WorldX, loaded.WorldY));
-            Assert.Equal(7, loadedGoblin.State.Tracks.Values.Single().Current);
-            Assert.Equal(ConditionExpiry.GameMs(90_000), loadedGoblin.State.ActiveConditions.Find(stunned)!.Expiry);
+            Assert.Equal(7, loadedGoblin.Tracks.Values.Single().Current);
+            Assert.Equal(ConditionExpiry.GameMs(90_000), loadedGoblin.ActiveConditions.Find(stunned)!.Expiry);
 
             // Verify generated tales.d.ts includes spawn_body, light_at, and enriched TacticsMember tracks/conditions + pos/yaw.
             DomainRegistry registry = DomainRegistry.Build(TalesDomains.BuiltIn);

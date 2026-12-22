@@ -343,6 +343,8 @@ public sealed class TacticsArea
 {
     private readonly IDefinitionLookup _definitions;
 
+    private readonly Dictionary<string, BodyPlacement> _placementsById = new(StringComparer.Ordinal);
+
     private TacticsArea(
         IDefinitionLookup definitions,
         IDefinition definition,
@@ -361,6 +363,11 @@ public sealed class TacticsArea
         Definition = definition;
         Area = area;
         Placements = placements;
+        foreach (BodyPlacement placement in placements)
+        {
+            _placementsById.TryAdd(placement.Id, placement);
+        }
+
         Factions = factions;
         ProvocationRadius = provocationRadius;
         CorpseTtlMs = corpseTtlMs;
@@ -407,7 +414,7 @@ public sealed class TacticsArea
 
     public BodyPlacement? Party => Placements.FirstOrDefault(placement => placement.Party);
 
-    public BodyPlacement? Placement(string id) => Placements.FirstOrDefault(placement => placement.Id == id);
+    public BodyPlacement? Placement(string id) => _placementsById.GetValueOrDefault(id);
 
     /// <summary>
     /// Computes the party-relative disposition (<c>"friendly"</c>, <c>"neutral"</c>, or <c>"hostile"</c>)

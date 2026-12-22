@@ -242,14 +242,6 @@ public sealed class Creature
         return false;
     }
 
-    /// <summary>Makes this creature the monster: its class and level, if it names them, count as one class level.</summary>
-    public static Creature OfMonster(RuleSet rules, Definition monster, string name, Combat.DurableCombatantState state)
-    {
-        Creature creature = new(name, state);
-        creature.Become(rules, monster);
-        return creature;
-    }
-
     public void Become(RuleSet rules, Definition monster, int? levelOverride = null)
     {
         Monster = monster;

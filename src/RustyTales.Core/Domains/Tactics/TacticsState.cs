@@ -5,21 +5,6 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains.Tactics;
 
-/// <summary>One member of a tactical body that isn't the party: its name and its lasting state.</summary>
-public sealed class BodyMember
-{
-    public required string Name { get; init; }
-
-    /// <summary>Its tracks, conditions, timers and casts left, which the tactics domain acts on directly.</summary>
-    public DurableCombatantState State { get; init; } = new();
-
-    public bool Defeated
-    {
-        get => State.Defeated;
-        set => State.Defeated = value;
-    }
-}
-
 /// <summary>A body's motion in progress: it still stands at its source cell, and holds <see cref="Slots"/> in the destination until it commits.</summary>
 /// <param name="Kind"><c>step</c>, <c>dodge</c> or <c>turn</c>.</param>
 public sealed record BodyMotion(string Kind, int X, int Y, Facing Facing, IReadOnlyList<string> Slots, long StartMs, long EndMs);
@@ -217,15 +202,15 @@ public sealed class TacticalBody(string id)
     /// <summary>What it remembers when it runs a behavior; null until it first thinks.</summary>
     public BehaviorMind? Mind { get; set; }
 
-    /// <summary>The lasting state of its members (a body that isn't the party), by member ID: tracks, conditions, casts and whether each is down.</summary>
-    public SortedDictionary<string, BodyMember> Members { get; } = new(StringComparer.Ordinal);
+    /// <summary>The character IDs of its members (a body that isn't the party), by the ID each has in its placement.</summary>
+    public SortedDictionary<string, string> Members { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>For a body whose placement names a formation: the position each member holds, by member ID.</summary>
+    /// <summary>For a body whose placement names a formation: the position each member holds, by character ID.</summary>
     public SortedDictionary<string, string> Places { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// Its actors' timelines: by character ID for the party body, by the
-    /// body's own ID for any other body. An actor appears once it has acted.
+    /// Its actors' timelines: by character ID, or by the body's own ID for
+    /// one with no members. An actor appears once it has acted.
     /// </summary>
     public SortedDictionary<string, ActorState> Actors { get; } = new(StringComparer.Ordinal);
 
@@ -246,6 +231,26 @@ public sealed partial class TacticsState
     public long VisualVersion { get; internal set; }
     /// <summary>Bodies by area qualified ID, then body ID. An area appears once its bodies have been placed.</summary>
     public SortedDictionary<string, SortedDictionary<string, TacticalBody>> Areas { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Where the character <paramref name="id"/> is a member of a placed body other than the party's: the area, the body and their ID in it.</summary>
+    public (string Area, TacticalBody Body, string Member)? WhereIs(string id)
+    {
+        foreach ((string area, SortedDictionary<string, TacticalBody> bodies) in Areas)
+        {
+            foreach (TacticalBody body in bodies.Values)
+            {
+                foreach ((string member, string character) in body.Members)
+                {
+                    if (character == id)
+                    {
+                        return (area, body, member);
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>The next waiting body's place in the queue.</summary>
     public long NextWait { get; set; }
@@ -283,7 +288,7 @@ public sealed partial class TacticsState
 
 /// <summary>
 /// <c>{ "areas": { "&lt;area&gt;": { "&lt;body&gt;": { "at": [x, y], "facing", "slots": [...],
-/// "route_next"?, "wait"?, "members"?: { "&lt;member&gt;": { tracks, conditions, ... } }, "places"?: { "&lt;member&gt;": position }, "actors"?: { "&lt;actor&gt;": { "action"?: { "id", "phase", "phase_start_ms",
+/// "route_next"?, "wait"?, "members"?: { "&lt;member&gt;": character ID }, "places"?: { "&lt;character&gt;": position }, "actors"?: { "&lt;actor&gt;": { "action"?: { "id", "phase", "phase_start_ms",
 /// "durations_ms": [4], "item_slot"?, "follow_up"?, "target"? }, "cooldowns"?: { "&lt;action&gt;": ms }, "ready_ms"? } }, "motion"?: { "kind", "to": [x, y], "facing", "slots", "start_ms", "end_ms" } } } },
 /// "next_wait"?, "defeated"?: { "&lt;area&gt;": [ body IDs ] }, "projectiles"?: [ see <see cref="Projectile"/> ], "next_projectile"? }</c>.
 /// </summary>
@@ -293,7 +298,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
 
     public override string Id => "tactics";
 
-    public override int Version => 3;
+    public override int Version => 4;
 
     public override TacticsState Create() => new();
 

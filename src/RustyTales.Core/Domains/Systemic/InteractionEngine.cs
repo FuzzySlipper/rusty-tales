@@ -809,7 +809,7 @@ public static class InteractionEngine
                 }
             }
 
-            if (matchingRules.Any(r => string.Equals(r.Target.Kind, "party", StringComparison.OrdinalIgnoreCase)))
+            if (matchingRules.Any(r => string.Equals(r.Target.Kind, CharacterTargetProvider.Kind, StringComparison.OrdinalIgnoreCase)))
             {
                 reachableTargets.Add("self");
             }
@@ -2483,7 +2483,7 @@ public static class InteractionEngine
         }
 
         // Exact opaque place key owned by any registered IWorldTargetProvider (e.g. worn:tale.ada:light:0,
-        // stash:party.1:0, vault:0, object:area@id, tile:area@x,y, actor:area@id, bodymember:area@b:m, beacon:mod:id).
+        // stash:party.1:0, vault:0, object:area@id, tile:area@x,y, actor:area@id, beacon:mod:id).
         // Never falls back to name/alias matching so selecting one copy/target never silently mutates another.
         if (EntityPlace.TryParse(token, out EntityPlace? parsedPlace) && parsedPlace is not null)
         {
@@ -2521,7 +2521,7 @@ public static class InteractionEngine
 
         // Unified spatial lookup across all registered IWorldTargetProviders in the active area:
         // objects, live actors (including moved/visiting), tactical bodies/members, floor items, and SDK targets (e.g. beacons).
-        // Precedence: object > party member > actor/bodymember/body/other > floor item; within each group exact ID wins immediately,
+        // Precedence: object > character (the party first, being nearest) > actor > body > other > floor item; within each group exact ID wins immediately,
         // and shared names/aliases break ties by nearest distance to the party.
         Definition area = runner.State.Area;
         bool continuous = ContinuousWorldDomain.IsActive(runner.State);
@@ -2557,9 +2557,8 @@ public static class InteractionEngine
         static int KindPriority(string kind) => kind switch
         {
             "object" => 0,
-            "party" => 1,
+            CharacterTargetProvider.Kind => 1,
             "actor" => 2,
-            "bodymember" => 3,
             "body" => 4,
             "item" => 6,
             _ => 5,

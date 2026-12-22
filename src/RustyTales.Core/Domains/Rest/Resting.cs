@@ -345,7 +345,7 @@ public sealed class Resting(CampaignRunner runner)
                 continue;
             }
 
-            if (placement.Members.Count > 0 && body.Members.Values.All(m => m.Defeated))
+            if (placement.Members.Count > 0 && body.Members.Values.All(id => State.Characters.AllCharacters.Find(id) is not Character member || Combat.DefeatedRule.Holds(Rules, member)))
             {
                 continue;
             }

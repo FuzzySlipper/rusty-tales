@@ -83,7 +83,7 @@ public static class SystemicDefinitions
     private static readonly ObjectKind EntityMatcherFieldKind = new(
     [
         new("id", new TextKind(), false, "Exact definition ID or local object/actor ID."),
-        new("kind", new TextKind(), false, "Entity holder kind (built-in: item, object, actor, tile, party, body, bodymember; or any SDK-registered WorldTarget kind such as beacon)."),
+        new("kind", new TextKind(), false, "Entity holder kind (built-in: item, object, actor, tile, character, body; or any SDK-registered WorldTarget kind such as beacon)."),
         new("tags", new ListKind(new TextKind()), false, "All listed static tags must be present on the matched entity."),
         new("condition", new ReferenceKind("condition"), false, "Matched entity must currently hold this active condition."),
         new("not_condition", new ReferenceKind("condition"), false, "Matched entity must NOT currently hold this active condition."),

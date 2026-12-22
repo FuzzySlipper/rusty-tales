@@ -1069,6 +1069,7 @@ internal sealed partial class TacticalWorld
         }
 
         _bodies.Remove(body.Id);
+        Disband(body);
         _context.Emit(new TextFact($"{placement.Name} is crowded out of the area."));
     }
 

@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.Json;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Conditions;
@@ -150,8 +151,8 @@ public sealed class ClockJumpDeathTests
             runner = Reload(set, runner);
         }
 
-        (string area, SortedDictionary<string, TacticalBody> bodies) = Assert.Single(runner.State.Domains.Get(TacticsDomain.Section).Areas);
-        string dummy = $"bodymember:{area}@dummy:{Assert.Single(bodies["dummy"].Members).Key}";
+        (_, SortedDictionary<string, TacticalBody> bodies) = Assert.Single(runner.State.Domains.Get(TacticsDomain.Section).Areas);
+        string dummy = $"character:{Assert.Single(bodies["dummy"].Members).Value}";
         List<PlayFact> facts = SystemicDomain.DeliverStimulusDebug(runner, "heat", 50m, dummy, DeterministicRandom.Shared);
 
         Assert.Equal(3_500, Assert.Single(facts.OfType<MemberDownFact>()).AtMs);
@@ -578,7 +579,7 @@ public sealed class ClockJumpDeathTests
         (ModuleSet set, CampaignRunner runner) = Start(scratch, every: "\"every_seconds\": 3000");
         Definition burn = set.Rules!.Find(DefinitionTypes.Condition, "jr-rules:burn", out _)!;
         TacticsState tactics = runner.State.Domains.Get(TacticsDomain.Section);
-        DurableCombatantState dummy = tactics.Areas["jr-camp:room"]["dummy"].Members.Values.Single().State;
+        Character dummy = runner.State.Member(tactics.Areas["jr-camp:room"]["dummy"]);
         dummy.ActiveConditions.Apply(burn, values: new Dictionary<string, decimal> { ["amount"] = 4 });
         runner.State.Party[0].ActiveConditions.Apply(burn, values: new Dictionary<string, decimal> { ["amount"] = 3 });
         SystemicDomain.RebuildIndex(runner);

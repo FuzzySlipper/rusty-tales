@@ -467,7 +467,7 @@ public static class WorldInteraction
                 {
                     if (runner.State.Party.Count == 0)
                     {
-                        runner.Operations.ApplyToCreature(area, $"{path}.operations", opsEl, new Creature("campaign"), dice, facts);
+                        runner.Operations.ApplyWithoutParty(area, $"{path}.operations", opsEl, dice, facts);
                     }
                     else
                     {
@@ -1448,7 +1448,7 @@ public static class WorldInteraction
     /// <summary>Place prefixes <see cref="CollectCandidates"/> turns into candidates itself, or leaves out on purpose.</summary>
     private static readonly HashSet<string> KnownPrefixes = new(
         [
-            "interactable", "door", "place_door", "place_switch", "corpse", "corpseitem", "body", "bodymember", "tactics",
+            "interactable", "door", "place_door", "place_switch", "corpse", "corpseitem", "body", "tactics",
             "actor", "object", "pickup", "floor", "character", "tile",
         ],
         StringComparer.OrdinalIgnoreCase);

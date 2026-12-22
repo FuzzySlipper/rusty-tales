@@ -327,6 +327,7 @@ public static class SaveFile
             {
                 (int min, int max) = PartyDomain.SizeOf(state.Campaign);
                 bool allowEmpty = domains.Find(TavernDomain.Section)?.Open is not null || party.Stranded.Count > 0;
+                Domains.Tactics.TacticsMembers.DropMissing(domains, party.AllCharacters, (at, message) => warnings.Add(new ModuleDiagnostic("save.dropped", message, File: path, JsonPath: $"$.sections.tactics.state{at}")));
                 if ((!allowEmpty && party.Members.Count < min) || party.Members.Count > max)
                 {
                     Error("$.sections.party.state.members", $"{state.Campaign.Name} takes a party of {min} to {max}; the save has {party.Members.Count}.");

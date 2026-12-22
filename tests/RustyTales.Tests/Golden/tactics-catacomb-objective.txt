@@ -15,10 +15,10 @@ seed 1
   Members at 0 ms:
   Ada (tactics-crawler.ada) of The lantern crew: hp 20/20
   Brom (tactics-crawler.brom) of The lantern crew: hp 20/20
-  Ghoul (ghoul) of Ghoul: hp 6/6
-  Tomb rat 1 (rats.1) of Rat pack: hp 2/2
-  Tomb rat 2 (rats.2) of Rat pack: hp 2/2
-  Tomb rat 3 (rats.3) of Rat pack: hp 2/2
+  Ghoul (tactics-crawler.catacomb.ghoul) of Ghoul: hp 6/6
+  Tomb rat 1 (tactics-crawler.catacomb.rats.1) of Rat pack: hp 2/2
+  Tomb rat 2 (tactics-crawler.catacomb.rats.2) of Rat pack: hp 2/2
+  Tomb rat 3 (tactics-crawler.catacomb.rats.3) of Rat pack: hp 2/2
 > act javelin 1
   Ada's Javelin: windup (0-300 ms).
   Ada's Javelin aims at Ghoul.
@@ -52,7 +52,7 @@ seed 1
   Shot 3 (Ada) strikes Ghoul at [4, 0] at 1700 ms.
   Ghoul loses 2 hit points (0 left).
   Ghoul is down at 1700 ms.
-  Objective: Ada fells ghoul of ghoul at 1700 ms (1 felled).
+  Objective: Ada fells tactics-crawler.catacomb.ghoul of ghoul at 1700 ms (1 felled).
   Ghoul is defeated at [4, 0] at 1700 ms.
   Experience: Ada 7, Brom 7.
   The ghoul crumbles into the grave dirt.
@@ -61,9 +61,9 @@ seed 1
   Members at 2000 ms:
   Ada (tactics-crawler.ada) of The lantern crew: hp 20/20
   Brom (tactics-crawler.brom) of The lantern crew: hp 20/20
-  Tomb rat 1 (rats.1) of Rat pack: hp 2/2
-  Tomb rat 2 (rats.2) of Rat pack: hp 2/2
-  Tomb rat 3 (rats.3) of Rat pack: hp 2/2
+  Tomb rat 1 (tactics-crawler.catacomb.rats.1) of Rat pack: hp 2/2
+  Tomb rat 2 (tactics-crawler.catacomb.rats.2) of Rat pack: hp 2/2
+  Tomb rat 3 (tactics-crawler.catacomb.rats.3) of Rat pack: hp 2/2
   defeated here: ghoul
 > forward
   The lantern crew steps from [0, 0] to [1, 0] (2000-2400 ms).
@@ -108,9 +108,9 @@ seed 1
   Members at 4500 ms:
   Ada (tactics-crawler.ada) of The lantern crew: hp 17/20
   Brom (tactics-crawler.brom) of The lantern crew: hp 20/20
-  Tomb rat 1 (rats.1) of Rat pack: hp 2/2
-  Tomb rat 2 (rats.2) of Rat pack: hp 2/2
-  Tomb rat 3 (rats.3) of Rat pack: hp 2/2
+  Tomb rat 1 (tactics-crawler.catacomb.rats.1) of Rat pack: hp 2/2
+  Tomb rat 2 (tactics-crawler.catacomb.rats.2) of Rat pack: hp 2/2
+  Tomb rat 3 (tactics-crawler.catacomb.rats.3) of Rat pack: hp 2/2
   defeated here: ghoul
 > act spear 2
   Brom's Spear: windup (4500-4700 ms).
@@ -123,7 +123,7 @@ seed 1
   Tomb rat 1 loses 2 hit points (0 left).
   Tomb rat 1's Gnaw is cut short in its recovery at 4700 ms (down).
   Tomb rat 1 of Rat pack is down at 4700 ms.
-  Objective: Brom fells rats.1 of rats at 4700 ms (2 felled).
+  Objective: Brom fells tactics-crawler.catacomb.rats.1 of rats at 4700 ms (2 felled).
   Brom's Spear: recovery (4750-5000 ms).
   Tomb rat 2 finishes Gnaw at 4850 ms.
   Tomb rat 2's Gnaw: windup (4900-5100 ms).
@@ -132,9 +132,9 @@ seed 1
   Members at 4950 ms:
   Ada (tactics-crawler.ada) of The lantern crew: hp 17/20
   Brom (tactics-crawler.brom) of The lantern crew: hp 20/20
-  Tomb rat 1 (rats.1) of Rat pack: hp 0/2; down
-  Tomb rat 2 (rats.2) of Rat pack: hp 2/2
-  Tomb rat 3 (rats.3) of Rat pack: hp 2/2
+  Tomb rat 1 (tactics-crawler.catacomb.rats.1) of Rat pack: hp 0/2; down
+  Tomb rat 2 (tactics-crawler.catacomb.rats.2) of Rat pack: hp 2/2
+  Tomb rat 3 (tactics-crawler.catacomb.rats.3) of Rat pack: hp 2/2
   defeated here: ghoul
 > act spear 1
   Ada's Spear: windup (4950-5150 ms).
@@ -154,7 +154,7 @@ seed 1
   Tomb rat 2 loses 2 hit points (0 left).
   Tomb rat 2's Gnaw is cut short in its effect at 5150 ms (down).
   Tomb rat 2 of Rat pack is down at 5150 ms.
-  Objective: Ada fells rats.2 of rats at 5150 ms (3 felled).
+  Objective: Ada fells tactics-crawler.catacomb.rats.2 of rats at 5150 ms (3 felled).
   Ada's Spear: recovery (5200-5450 ms).
   Tomb rat 3's Gnaw: commit (5200-5200 ms).
   Tomb rat 3's Gnaw: effect (5200-5250 ms).
@@ -175,7 +175,7 @@ seed 1
   Tomb rat 3 loses 2 hit points (0 left).
   Tomb rat 3's Gnaw is cut short in its windup at 5750 ms (down).
   Tomb rat 3 of Rat pack is down at 5750 ms.
-  Objective: Brom fells rats.3 of rats at 5750 ms (4 felled).
+  Objective: Brom fells tactics-crawler.catacomb.rats.3 of rats at 5750 ms (4 felled).
   Rat pack is defeated at [3, 0] at 5750 ms.
   Experience: Ada 3, Brom 3.
   Objective: rats is beaten (3 members), 2 of 2.

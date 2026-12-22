@@ -199,6 +199,11 @@ public sealed class PartySection : StateSection<CampaignParty>
 
     private static void CheckIdentity(string id, CharacterIds ids, StateReadContext context, string at)
     {
+        if (ids.Named.ContainsKey(id))
+        {
+            return;
+        }
+
         int dot = id.LastIndexOf('.');
         if (dot >= 0 && long.TryParse(id.AsSpan(dot + 1), NumberStyles.None, CultureInfo.InvariantCulture, out long number))
         {
@@ -207,7 +212,7 @@ public sealed class PartySection : StateSection<CampaignParty>
                 context.Error("$.next_character_number", $"The next character number must be greater than the number in '{id}'.");
             }
         }
-        else if (!ids.Named.ContainsKey(id))
+        else
         {
             context.Error($"{at}.id", $"The written or keyed character ID '{id}' is missing from used_character_ids.");
         }

@@ -535,8 +535,8 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
             SortedDictionary<string, TacticalBody> bodies = tactics.Areas.Values.Single();
             TacticalBody ally = bodies["squad_1"];
             TacticalBody foe = bodies["imp_1"];
-            Assert.Equal(20m, ally.Members.Values.Single().State.Tracks["hp"].Current);
-            Assert.Equal(13m, foe.Members.Values.Single().State.Tracks["hp"].Current);
+            Assert.Equal(20m, state.Member(ally).Tracks["hp"].Current);
+            Assert.Equal(13m, state.Member(foe).Tracks["hp"].Current);
         });
     }
 }

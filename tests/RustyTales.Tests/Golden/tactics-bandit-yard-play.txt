@@ -9,10 +9,10 @@ seed 1
   The party is in Bandit yard at [0, 1], facing east.
 > members
   Members at 0 ms:
-  Bandit (bandit) of Bandit: hp 4/4
-  Brigand 1 (brigands.1) of Brigands at 0,-1: hp 2/2
-  Brigand 2 (brigands.2) of Brigands at -1,0: hp 2/2
-  Brigand 3 (brigands.3) of Brigands at 1,0: hp 2/2
+  Bandit (tactics-skirmish.bandit_yard.bandit) of Bandit: hp 4/4
+  Brigand 1 (tactics-skirmish.bandit_yard.brigands.1) of Brigands at 0,-1: hp 2/2
+  Brigand 2 (tactics-skirmish.bandit_yard.brigands.2) of Brigands at -1,0: hp 2/2
+  Brigand 3 (tactics-skirmish.bandit_yard.brigands.3) of Brigands at 1,0: hp 2/2
   Hale (tactics-skirmish.hale) of The spear line: hp 20/20
   Pike (tactics-skirmish.pike) of The spear line: hp 20/20
   Rook (tactics-skirmish.rook) of The spear line: hp 20/20
@@ -43,9 +43,9 @@ seed 1
   Pike finishes Javelin at 650 ms.
 > members
   Members at 1000 ms:
-  Brigand 1 (brigands.1) of Brigands at 0,-1: hp 2/2
-  Brigand 2 (brigands.2) of Brigands at -1,0: hp 2/2
-  Brigand 3 (brigands.3) of Brigands at 1,0: hp 2/2
+  Brigand 1 (tactics-skirmish.bandit_yard.brigands.1) of Brigands at 0,-1: hp 2/2
+  Brigand 2 (tactics-skirmish.bandit_yard.brigands.2) of Brigands at -1,0: hp 2/2
+  Brigand 3 (tactics-skirmish.bandit_yard.brigands.3) of Brigands at 1,0: hp 2/2
   Hale (tactics-skirmish.hale) of The spear line: hp 20/20
   Pike (tactics-skirmish.pike) of The spear line: hp 20/20
   Rook (tactics-skirmish.rook) of The spear line: hp 20/20
@@ -77,9 +77,9 @@ seed 1
   Brigands reaches [5, 1] at 4300 ms.
 > members
   Members at 4300 ms:
-  Brigand 1 (brigands.1) of Brigands at 0,-1: hp 2/2
-  Brigand 2 (brigands.2) of Brigands at -1,0: hp 2/2
-  Brigand 3 (brigands.3) of Brigands at 1,0: hp 2/2
+  Brigand 1 (tactics-skirmish.bandit_yard.brigands.1) of Brigands at 0,-1: hp 2/2
+  Brigand 2 (tactics-skirmish.bandit_yard.brigands.2) of Brigands at -1,0: hp 2/2
+  Brigand 3 (tactics-skirmish.bandit_yard.brigands.3) of Brigands at 1,0: hp 2/2
   Hale (tactics-skirmish.hale) of The spear line: hp 20/20
   Pike (tactics-skirmish.pike) of The spear line: hp 20/20
   Rook (tactics-skirmish.rook) of The spear line: hp 20/20
@@ -113,9 +113,9 @@ seed 1
   Hale loses 1 hit points (19 left).
 > members
   Members at 4950 ms:
-  Brigand 1 (brigands.1) of Brigands at 0,-1: hp 0/2; down
-  Brigand 2 (brigands.2) of Brigands at -1,0: hp 2/2
-  Brigand 3 (brigands.3) of Brigands at 1,0: hp 2/2
+  Brigand 1 (tactics-skirmish.bandit_yard.brigands.1) of Brigands at 0,-1: hp 0/2; down
+  Brigand 2 (tactics-skirmish.bandit_yard.brigands.2) of Brigands at -1,0: hp 2/2
+  Brigand 3 (tactics-skirmish.bandit_yard.brigands.3) of Brigands at 1,0: hp 2/2
   Hale (tactics-skirmish.hale) of The spear line: hp 19/20
   Pike (tactics-skirmish.pike) of The spear line: hp 19/20
   Rook (tactics-skirmish.rook) of The spear line: hp 20/20

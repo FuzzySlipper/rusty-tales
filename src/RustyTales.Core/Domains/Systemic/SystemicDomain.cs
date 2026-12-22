@@ -379,7 +379,7 @@ public sealed class SystemicDomain : ITalesDomain
         Find(state.Domains)?.ClockIndex.MarkDirty();
 
     /// <summary>Schedules a character's committed timed conditions under its permanent ID.</summary>
-    internal static void SyncPartyMemberClockIndex(CampaignState state, Character character)
+    internal static void SyncClockIndex(CampaignState state, Character character)
     {
         if (Find(state.Domains) is not SystemicRuntimeState runtime)
         {
@@ -390,36 +390,6 @@ public sealed class SystemicDomain : ITalesDomain
         {
             runtime.ClockIndex.ScheduleTurns(character.ActiveConditions, state.Time.GameMs, state.IsFighting(character));
             runtime.ClockIndex.Update(EntityPlace.PartyMember(character.Id).Key, character.ActiveConditions);
-        }
-    }
-
-    /// <summary>Schedules any committed systemic timed conditions on <paramref name="member"/> under its canonical <c>bodymember:</c> place (#12015).</summary>
-    internal static void SyncBodyMemberClockIndex(CampaignState state, Tactics.BodyMember member) =>
-        SyncDurableClockIndex(state, member.State);
-
-    /// <summary>Schedules any committed systemic timed conditions on a tactical monster's <see cref="Combat.DurableCombatantState"/> under its canonical <c>bodymember:</c> place (#12015).</summary>
-    internal static void SyncDurableClockIndex(CampaignState state, Combat.DurableCombatantState durable)
-    {
-        if (Find(state.Domains) is not SystemicRuntimeState runtime
-            || Tactics.TacticsDomain.Find(state.Domains) is not Tactics.TacticsState tactics)
-        {
-            return;
-        }
-
-        foreach ((string areaId, SortedDictionary<string, Tactics.TacticalBody> bodies) in tactics.Areas)
-        {
-            foreach ((string bodyId, Tactics.TacticalBody body) in bodies)
-            {
-                foreach ((string memberId, Tactics.BodyMember candidate) in body.Members)
-                {
-                    if (ReferenceEquals(candidate.State, durable))
-                    {
-                        runtime.ClockIndex.ScheduleTurns(candidate.State.ActiveConditions, state.Time.GameMs, fighting: false);
-                        runtime.ClockIndex.Update(Tactics.TacticsTargetProvider.MemberPlace(areaId, bodyId, memberId), candidate.State.ActiveConditions);
-                        return;
-                    }
-                }
-            }
         }
     }
 

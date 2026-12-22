@@ -11,8 +11,8 @@ namespace RustyTales.Core.Domains.Tactics;
 
 /// <summary>
 /// A body's members: who a hit lands on, who falls, and when a body is defeated. The party
-/// body's members are the party; another body's are the monsters its placement names, each
-/// with lasting state saved with the body. A body with no members acts as itself.
+/// body's members are the party; another body's are the characters made for the members its
+/// placement names. A body with no members acts as itself.
 /// </summary>
 internal sealed partial class TacticalWorld
 {
@@ -20,62 +20,119 @@ internal sealed partial class TacticalWorld
     private bool Defeated(string id) => _state.Defeated.TryGetValue(Area.QualifiedId, out SortedSet<string>? defeated) && defeated.Contains(id);
 
     /// <summary>
-    /// Gives each placed body's members that have no state yet (just placed, or newly named
-    /// by its placement) a fresh start from their monster: tracks rolled from a stream keyed
-    /// by area, body and member, so a member is the same however it came to be mustered.
-    /// With a formation, a member without a position takes the first free one in its fill order.
+    /// Gives each placed body's members that have no character yet (just placed, or newly named
+    /// by its placement) one. Someone written in the area's tactics is made once and stays the
+    /// same character; the members of a spawned body are made with it. With a formation, a member
+    /// without a position takes the first free one in its fill order.
     /// </summary>
     private void Muster()
     {
         foreach (TacticalBody body in _bodies.Values)
         {
-            foreach (MemberPlacement member in PlacementOf(body).Members.Where(member => !body.Members.ContainsKey(member.Id)))
+            BodyPlacement placement = PlacementOf(body);
+            foreach (MemberPlacement member in placement.Members.Where(member => MemberOf(body, member) is null))
             {
-                DiceRoller dice = _context.Dice.Keyed(Campaign.Seed, $"tactics.member:{Area.QualifiedId}:{body.Id}:{member.Id}");
-                Character built = CharacterMaker.Make(_context.Rules, (Definition)member.Monster, member.Name, new Evaluator(_context.Rules, dice));
-                body.Members[member.Id] = new BodyMember { Name = member.Name, State = built.Durable };
+                body.Members[member.Id] = Enlist(body, member).Id;
             }
 
-            if (PlacementOf(body).Formation is IDefinition formation)
+            if (placement.Formation is IDefinition formation)
             {
                 List<string> free = FormationShape.Read(_context.Definitions, formation).Fill.Where(position => !body.Places.ContainsValue(position)).ToList();
-                foreach (MemberPlacement member in PlacementOf(body).Members.Where(member => !body.Places.ContainsKey(member.Id) && free.Count > 0))
+                foreach (string member in placement.Members.Select(member => body.Members[member.Id]).Where(member => !body.Places.ContainsKey(member)).Take(free.Count).ToList())
                 {
-                    body.Places[member.Id] = free[0];
+                    body.Places[member] = free[0];
                     free.RemoveAt(0);
                 }
             }
         }
     }
 
-    /// <summary>
-    /// The creature <paramref name="actor"/>'s expressions read as self: a party member's, a
-    /// monster member's own (over its saved state), or none for a body acting as itself.
-    /// </summary>
-    internal Creature? SelfOf(Actor actor)
+    /// <summary>The character who is <paramref name="body"/>'s member <paramref name="member"/>, or null before there is one.</summary>
+    private Character? MemberOf(TacticalBody body, MemberPlacement member) =>
+        body.Members.TryGetValue(member.Id, out string? id) ? Characters.Find(id) : null;
+
+    private CharacterCollection Characters => Campaign.Characters.AllCharacters;
+
+    /// <summary>The character for a member that has none yet: the one its place in the area's tactics already made, else a new one.</summary>
+    private Character Enlist(TacticalBody body, MemberPlacement member)
     {
-        if (actor.Member is not null)
+        if (Setup.Placement(body.Id) is null)
         {
-            return actor.Member.ToLiveCreature();
+            Character spawned = Rolled(body.Id, member);
+            Characters.AddNumbered(spawned);
+            return spawned;
         }
 
-        if (actor.Fighter is not BodyMember fighter)
+        CharacterSource source = TacticsMembers.SourceOf(Setup.Area, body.Id, member.Id);
+        if (Characters.Ids.Conflict(source) is null && Characters.Find(source.Id) is Character known)
         {
-            return null;
+            return known;
         }
 
-        MemberPlacement named = PlacementOf(actor.Body).Members.First(entry => entry.Id == actor.Id);
-        return Creature.OfMonster(_context.Rules, (Definition)named.Monster, fighter.Name, fighter.State);
+        Character written = Rolled(body.Id, member);
+        return Characters.AddWritten(written, source, out string problem) ? written : throw new InvalidOperationException(problem);
     }
+
+    /// <summary>A new character for a member, its tracks rolled from a stream keyed by area, body and member, so a member is the same however it came to be mustered.</summary>
+    private Character Rolled(string body, MemberPlacement member)
+    {
+        DiceRoller dice = _context.Dice.Keyed(Campaign.Seed, $"tactics.member:{Area.QualifiedId}:{body}:{member.Id}");
+        return CharacterMaker.Make(_context.Rules, (Definition)member.Monster, member.Name, new Evaluator(_context.Rules, dice));
+    }
+
+    /// <summary>The area respawns: everyone written here is as they started, though still who they were.</summary>
+    private void RenewMembers()
+    {
+        foreach (BodyPlacement placement in Setup.Placements)
+        {
+            foreach (MemberPlacement member in placement.Members)
+            {
+                if (Characters.Find(TacticsMembers.SourceOf(Setup.Area, placement.Id, member.Id).Id) is not Character known || Campaign.Party.Contains(known))
+                {
+                    continue;
+                }
+
+                Character start = Rolled(placement.Id, member);
+                start.Durable.CopyInto(known.Durable);
+                known.ActsAs = start.ActsAs;
+            }
+        }
+
+        Systemic.SystemicDomain.MarkClockIndexDirty(Campaign);
+    }
+
+    /// <summary>Takes the members of a spawned body that is gone out of the campaign; those written in the area's tactics stay.</summary>
+    private void Disband(TacticalBody body)
+    {
+        if (Setup.Placement(body.Id) is not null)
+        {
+            return;
+        }
+
+        foreach (Character member in body.Members.Values.Select(Characters.Find).OfType<Character>().Where(member => !Campaign.Party.Contains(member)).ToList())
+        {
+            Characters.Remove(member);
+        }
+
+        Systemic.SystemicDomain.MarkClockIndexDirty(Campaign);
+    }
+
+    /// <summary>The creature <paramref name="actor"/>'s expressions read as self, over its own state, or none for a body acting as itself.</summary>
+    internal static Creature? SelfOf(Actor actor) => actor.Member?.ToLiveCreature(actor.Name);
+
+    /// <summary>Whether <paramref name="actor"/> is one of the player's party.</summary>
+    private bool InParty(Actor actor) => actor.Member is Character member && Campaign.Party.Contains(member);
+
+    /// <summary>The definition a member that isn't in the party was made from, for the hooks; empty for a party member.</summary>
+    private string MadeFrom(Actor actor) => InParty(actor) ? "" : actor.Member?.Template?.QualifiedId ?? "";
 
     /// <summary>The creature the actor <paramref name="creature"/> names reads as self, or null when none here has one.</summary>
     internal Creature? SelfOf(string creature) => ActorById(creature) is Actor actor ? SelfOf(actor) : null;
 
     /// <summary>
     /// Runs <paramref name="operations"/>' operations at <paramref name="path"/> on the member <paramref name="creature"/>
-    /// names, for a native domain or a script (<see cref="DomainContext.RunOperations"/>): a party
-    /// member, or a monster member by ID. One they leave down falls, as a hit's would. Returns
-    /// why they can't run, or null when they ran.
+    /// names by ID, for a native domain or a script (<see cref="DomainContext.RunOperations"/>).
+    /// One they leave down falls, as a hit's would. Returns why they can't run, or null when they ran.
     /// </summary>
     public string? Operate(string creature, Definition operations, string path = "$.operations")
     {
@@ -84,22 +141,12 @@ internal sealed partial class TacticalWorld
             return NoActor(creature);
         }
 
-        bool down;
-        if (actor.Member is Character member)
-        {
-            down = _context.RunOperations(operations, path, member, null);
-        }
-        else if (actor.Fighter is BodyMember fighter)
-        {
-            MemberPlacement named = PlacementOf(actor.Body).Members.First(entry => entry.Id == actor.Id);
-            down = _context.RunOperations(operations, path, (Definition)named.Monster, fighter);
-        }
-        else
+        if (actor.Member is not Character member)
         {
             return $"{actor.Name} acts as a body, with no member to run operations on.";
         }
 
-        if (down)
+        if (_context.RunOperations(operations, path, member, null))
         {
             Fall(actor, null);
         }
@@ -114,7 +161,7 @@ internal sealed partial class TacticalWorld
     /// comes from the world point <paramref name="from"/> (<see cref="BlowFrom"/>). The member
     /// struck is the blow's cast through the body's formation board
     /// (<see cref="StruckMember(TacticalBody, BoardPoint)"/>); without one, its first standing
-    /// member, in the order the body lists them. A monster member the hit leaves down falls,
+    /// member, in the order the body lists them. A member the hit leaves down falls,
     /// and when the last falls the body is defeated.
     /// </summary>
     private void Hit(TacticalBody struck, Definition source, Actor? by, long? projectile, BoardPoint from) =>
@@ -127,7 +174,7 @@ internal sealed partial class TacticalWorld
     /// <summary>Strikes every standing member of <paramref name="struck"/> (a blast, a splash), then runs <c>on_hit</c> once for the body.</summary>
     private void HitArea(TacticalBody struck, Definition source, Actor? by)
     {
-        List<Actor?> standing = [.. ActorsOf(struck).Where(actor => (actor.Member is not null || actor.Fighter is not null) && !Down(actor))];
+        List<Actor?> standing = [.. ActorsOf(struck).Where(actor => actor.Member is not null && !Down(actor))];
         HitMembers(struck, standing.Count > 0 ? standing : [null], source, by, projectile: null);
     }
 
@@ -147,8 +194,8 @@ internal sealed partial class TacticalWorld
             }
 
             Actor? hitActor = members[index];
-            string? memberName = hitActor?.Member?.Name ?? (hitActor?.Fighter is not null && placement.Members.Count > 1 ? hitActor.Name : null);
-            string? memberId = hitActor is { Member: not null } or { Fighter: not null } ? hitActor.Id : null;
+            string? memberName = hitActor?.Member is not null && (placement.Members.Count != 1) ? hitActor.Name : null;
+            string? memberId = hitActor?.Member?.Id;
             _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, memberName, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, projectile, struck.X, struck.Y, NowMs, memberId));
             if (index == 0)
             {
@@ -188,20 +235,12 @@ internal sealed partial class TacticalWorld
         decimal damageDealt = 0m;
         if (source.Json.TryGetProperty("combat_action", out _))
         {
-            (fell, damageDealt) = ResolveCombatActionHit(struck, placement, hitActor, source, by);
+            (fell, damageDealt) = ResolveCombatActionHit(hitActor, source, by);
         }
         else if (source.Json.TryGetProperty("hit", out _))
         {
             decimal hpBefore = CurrentPrimaryTrack(hitActor);
-            if (hitActor.Member is Character member)
-            {
-                fell = _context.RunOperations(source, "$.hit", member, null);
-            }
-            else if (hitActor.Fighter is BodyMember fighter)
-            {
-                MemberPlacement named = placement.Members.First(entry => entry.Id == hitActor.Id);
-                fell = _context.RunOperations(source, "$.hit", (Definition)named.Monster, fighter);
-            }
+            fell = hitActor.Member is Character member && _context.RunOperations(source, "$.hit", member, null);
 
             damageDealt = Math.Max(0m, hpBefore - CurrentPrimaryTrack(hitActor));
         }
@@ -216,39 +255,20 @@ internal sealed partial class TacticalWorld
         }
     }
 
-    private (bool Down, decimal DamageDealt) ResolveCombatActionHit(TacticalBody struck, BodyPlacement placement, Actor hitActor, Definition source, Actor? by)
+    private (bool Down, decimal DamageDealt) ResolveCombatActionHit(Actor hitActor, Definition source, Actor? by)
     {
-        Definition combatAction = (Definition)_context.Definitions.Reference(source, "$.combat_action");
-        Creature? attackerCreature = by is not null ? SelfOf(by) : null;
-        if (attackerCreature is null && by is not null)
-        {
-            // Body acting as itself: fall back to its first standing member if it has any.
-            Actor? firstMember = ActorsOf(by.Body).FirstOrDefault(a => (a.Member is not null || a.Fighter is not null) && !Down(a));
-            if (firstMember is not null)
-            {
-                attackerCreature = SelfOf(firstMember);
-            }
-        }
-
-        // If still no creature (e.g. trap projectile), use defender as attacker fallback so expressions never throw null.
-        attackerCreature ??= SelfOf(hitActor);
-        if (attackerCreature is null)
+        if (hitActor.Member is not Character defender)
         {
             return (false, 0m);
         }
 
-        ItemCopy? weapon = ResolveWeaponCopy(by, source);
-        Character? defenderChar = hitActor.Member;
-        Definition? defenderMonster = null;
-        BodyMember? defenderFighter = null;
-        if (hitActor.Fighter is BodyMember bm)
-        {
-            MemberPlacement named = placement.Members.First(entry => entry.Id == hitActor.Id);
-            defenderMonster = (Definition)named.Monster;
-            defenderFighter = bm;
-        }
-
-        return _context.RunCombatAction(combatAction, attackerCreature, by?.Member, weapon, defenderChar, defenderMonster, defenderFighter);
+        // A body acting as itself strikes as its first standing member. When no one strikes (a trap's
+        // projectile), the attacker's expressions read the defender.
+        Character attacker = by?.Member
+            ?? (by is null ? null : ActorsOf(by.Body).FirstOrDefault(actor => actor.Member is not null && !Down(actor))?.Member)
+            ?? defender;
+        Definition combatAction = (Definition)_context.Definitions.Reference(source, "$.combat_action");
+        return _context.RunCombatAction(combatAction, attacker, ResolveWeaponCopy(by, source), defender);
     }
 
     private ItemCopy? ResolveWeaponCopy(Actor? by, Definition source)
@@ -312,8 +332,7 @@ internal sealed partial class TacticalWorld
             StateOf(hitActor).LastHitMs = NowMs;
         }
 
-        string monster = hitActor.Member is null ? placement.Members.First(entry => entry.Id == hitActor.Id).Monster.QualifiedId : "";
-        _context.Raise(TacticsHooks.MemberDamaged, new MemberDamagedRaised(Area.QualifiedId, struck.Id, hitActor.Id, hitActor.Member is not null, monster, by?.Body.Id ?? "", by?.Id ?? "", damageDealt, NowMs));
+        _context.Raise(TacticsHooks.MemberDamaged, new MemberDamagedRaised(Area.QualifiedId, struck.Id, hitActor.Id, InParty(hitActor), MadeFrom(hitActor), by?.Body.Id ?? "", by?.Id ?? "", damageDealt, NowMs));
 
         if (placement.Pain is BodyPainRule pain && pain.Chance > 0)
         {
@@ -332,9 +351,8 @@ internal sealed partial class TacticalWorld
                     }
                 }
 
-                if (pain.Condition is Definition painCond)
+                if (pain.Condition is Definition painCond && hitActor.Member is Character pained)
                 {
-                    DurableCombatantState durable = hitActor.Member?.Durable ?? hitActor.Fighter!.State;
                     long? painEmitIv = Systemic.SystemicDefinitions.EmitIntervalMsOf(painCond);
                     bool hasPainEmit = painEmitIv is long piv && piv > 0 && Systemic.SystemicDefinitions.EmitsOf(painCond).Count > 0;
                     long? painDefaultDur = Systemic.SystemicDefinitions.DefaultDurationMsOf(painCond);
@@ -350,17 +368,10 @@ internal sealed partial class TacticalWorld
                             ? Conditions.ConditionExpiry.SystemicGameMs(checked(systemicNow + defDur))
                             : null);
                     long? painNextEmit = hasPainEmit ? checked(systemicNow + painEmitIv!.Value) : null;
-                    durable.ActiveConditions.Apply(painCond, painExpiry, nextEmitGameMs: painNextEmit, replaceExpiry: painExpiry is not null);
+                    pained.ActiveConditions.Apply(painCond, painExpiry, nextEmitGameMs: painNextEmit, replaceExpiry: painExpiry is not null);
                     if (isSystemicPain)
                     {
-                        if (hitActor.Member is Characters.Character painChar)
-                        {
-                            Systemic.SystemicDomain.SyncPartyMemberClockIndex(Campaign, painChar);
-                        }
-                        else if (hitActor.Fighter is BodyMember painFighter)
-                        {
-                            Systemic.SystemicDomain.SyncBodyMemberClockIndex(Campaign, painFighter);
-                        }
+                        Systemic.SystemicDomain.SyncClockIndex(Campaign, pained);
                     }
                 }
             }
@@ -384,8 +395,8 @@ internal sealed partial class TacticalWorld
     /// <summary>
     /// <paramref name="actor"/>, a member, is down, struck by <paramref name="by"/> (null when no
     /// body struck): what it was doing is cut short, and tactics.member_down is raised. If it was
-    /// the last of its body standing, a monster body is defeated, and the party is defeated (the
-    /// campaign's wipe policy, else the game ends).
+    /// the last of its body standing, the body is defeated; for the party's body that is the party's
+    /// defeat (the campaign's wipe policy, else the game ends).
     /// </summary>
     private void Fall(Actor actor, Actor? by)
     {
@@ -397,8 +408,7 @@ internal sealed partial class TacticalWorld
         }
 
         _context.Emit(new MemberDownFact(Area.QualifiedId, body.Id, placement.Name, actor.Id, actor.Name, NowMs));
-        string monster = actor.Member is null ? placement.Members.First(entry => entry.Id == actor.Id).Monster.QualifiedId : "";
-        _context.Raise(TacticsHooks.MemberDown, new MemberDownRaised(Area.QualifiedId, body.Id, actor.Id, actor.Member is not null, monster, by?.Body.Id ?? "", by?.Id ?? "", NowMs));
+        _context.Raise(TacticsHooks.MemberDown, new MemberDownRaised(Area.QualifiedId, body.Id, actor.Id, InParty(actor), MadeFrom(actor), by?.Body.Id ?? "", by?.Id ?? "", NowMs));
         bool isCompanion = placement.CompanionId is not null;
         bool vitalDown = (placement.Party || isCompanion)
             && actor.Member is Character fallen
@@ -447,88 +457,15 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>
-    /// Applies floored systemic stimulus track damage directly to one living non-party tactical
-    /// member through Tactics' own state, facts, pain/damaged reactions, member-down, and defeat pipeline.
-    /// Safe for both the active area and already-persisted offscreen areas.
+    /// Applies floored systemic stimulus track damage to one member still standing, through the same facts,
+    /// pain reactions, member-down and defeat as a hit's. Works in the area the party is in and in one it has left.
     /// </summary>
-    internal bool ApplyStimulusTrackDamage(string bodyId, string memberId, Definition track, decimal flooredAmount, string stimulusId)
+    internal bool ApplyStimulusTrackDamage(Character member, Definition track, decimal flooredAmount, string stimulusId)
     {
-        if (flooredAmount <= 0m || !_bodies.TryGetValue(bodyId, out TacticalBody? body))
-        {
-            return false;
-        }
-
-        BodyPlacement placement = PlacementOf(body);
-        if (placement.Party || !body.Members.TryGetValue(memberId, out BodyMember? fighter))
-        {
-            return false;
-        }
-
-        MemberPlacement? named = placement.Members.FirstOrDefault(entry => string.Equals(entry.Id, memberId, StringComparison.Ordinal));
-        if (named is null)
-        {
-            return false;
-        }
-
-        if (fighter.Defeated)
-        {
-            return false;
-        }
-
-        Evaluator evaluator = new(_context.Rules, _context.Dice);
-        Creature creature = Creature.OfMonster(_context.Rules, (Definition)named.Monster, fighter.Name, fighter.State);
-        TrackOperations.Damage(evaluator, creature, track, flooredAmount);
-        decimal remaining = creature.Track(track.Id).Current ?? 0m;
-        _context.Emit(new SceneDamageFact(0, fighter.Name, track, flooredAmount, remaining, stimulusId));
-
-        Actor hitActor = new(body, memberId, fighter.Name, null, fighter);
-        Definition? combat = Combat.DefeatedRule.DefaultCombat(_context.Rules);
-        bool fell = combat is not null
-            ? CampaignRunner.Located(combat, "$.defeated", () => evaluator.Evaluate(_context.Rules.Expression(combat, "$.defeated"), creature, null).Boolean)
-            : remaining <= 0m;
-        if (fell)
-        {
-            fighter.Defeated = true;
-            Fall(hitActor, null);
-        }
-        else if (!Campaign.Ended && _bodies.ContainsKey(body.Id))
-        {
-            HandleMemberDamaged(body, placement, hitActor, null, flooredAmount);
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// Applies floored systemic stimulus track damage directly to one living party member
-    /// through Tactics' own state, facts, pain/damaged reactions, member-down, and party-defeat pipeline.
-    /// </summary>
-    internal bool ApplyPartyStimulusTrackDamage(Character member, Definition track, decimal flooredAmount, string stimulusId)
-    {
-        if (flooredAmount <= 0m || Over || DefeatedRule.Holds(_context.Rules, member))
-        {
-            return false;
-        }
-
-        Actor? hitActor = null;
-        foreach (TacticalBody body in _bodies.Values)
-        {
-            foreach (Actor candidate in ActorsOf(body))
-            {
-                if (ReferenceEquals(candidate.Member, member))
-                {
-                    hitActor = candidate;
-                    break;
-                }
-            }
-
-            if (hitActor is not null)
-            {
-                break;
-            }
-        }
-
-        if (hitActor is null)
+        if (flooredAmount <= 0m
+            || (Over && Campaign.Party.Contains(member))
+            || DefeatedRule.Holds(_context.Rules, member)
+            || _bodies.Values.SelectMany(ActorsOf).FirstOrDefault(actor => actor.Member == member) is not Actor hitActor)
         {
             return false;
         }
@@ -537,15 +474,12 @@ internal sealed partial class TacticalWorld
         Creature creature = member.ToLiveCreature(member.Name);
         TrackOperations.Damage(evaluator, creature, track, flooredAmount);
         decimal remaining = creature.Track(track.Id).Current ?? 0m;
-        int memberNumber = Campaign.Party.IndexOf(member) + 1;
-        _context.Emit(new SceneDamageFact(memberNumber, member.Name, track, flooredAmount, remaining, stimulusId));
-
-        bool fell = DefeatedRule.Holds(_context.Rules, member);
-        if (fell)
+        _context.Emit(new SceneDamageFact(Campaign.Party.IndexOf(member) + 1, member.Name, track, flooredAmount, remaining, stimulusId));
+        if (DefeatedRule.Holds(_context.Rules, member))
         {
             Fall(hitActor, null);
         }
-        else if (!Over && _bodies.ContainsKey(hitActor.Body.Id))
+        else if (!Campaign.Ended && _bodies.ContainsKey(hitActor.Body.Id))
         {
             HandleMemberDamaged(hitActor.Body, PlacementOf(hitActor.Body), hitActor, null, flooredAmount);
         }
@@ -556,8 +490,8 @@ internal sealed partial class TacticalWorld
     /// <summary>
     /// Every member of <paramref name="body"/> is down: it leaves the area for good (its
     /// motion, actions and what it remembered go with it, and it is never placed again), the
-    /// party is paid its members' monsters' xp and loot, then its placement's on_defeat event runs,
-    /// and last tactics.body_defeated is raised.
+    /// party is paid its members' xp and loot, then its placement's on_defeat event runs,
+    /// tactics.body_defeated is raised, and last a spawned body's members leave the campaign.
     /// </summary>
     private void Defeat(TacticalBody body)
     {
@@ -648,6 +582,7 @@ internal sealed partial class TacticalWorld
             defeatedPos.Z,
             body.X,
             body.Y));
+        Disband(body);
     }
 
     /// <summary>The <c>members</c> command: each body's members, their tracks and whether they are down.</summary>
@@ -657,9 +592,13 @@ internal sealed partial class TacticalWorld
         foreach (TacticalBody body in _bodies.Values)
         {
             BodyPlacement placement = PlacementOf(body);
-            foreach (Actor actor in ActorsOf(body).Where(actor => actor.Member is not null || actor.Fighter is not null))
+            foreach (Actor actor in ActorsOf(body))
             {
-                DurableCombatantState state = actor.Member?.Durable ?? actor.Fighter!.State;
+                if (actor.Member?.Durable is not DurableCombatantState state)
+                {
+                    continue;
+                }
+
                 List<MembersFact.Track> tracks = state.Tracks
                     .OrderBy(entry => entry.Key, StringComparer.Ordinal)
                     .Select(entry => new MembersFact.Track(entry.Key, entry.Value.Current, entry.Value.Max))

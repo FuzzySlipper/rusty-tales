@@ -20,12 +20,12 @@ internal sealed partial class TacticalWorld
 
     /// <summary>
     /// Where <paramref name="actor"/> stands on its body's formation board, in local
-    /// coordinates: a party member's committed position, a monster member's place in its
+    /// coordinates: a party member's committed position, another member's place in its
     /// group's; 0, 0 for an actor on no board.
     /// </summary>
     internal BoardPoint PositionOf(Actor actor)
     {
-        if (actor.Member is Character member)
+        if (actor.Member is Character member && InParty(actor))
         {
             return PartyFormation.PositionOf(_context.Runner, member)?.Point ?? new BoardPoint(0, 0);
         }
@@ -41,7 +41,7 @@ internal sealed partial class TacticalWorld
     /// </summary>
     internal int DepthOf(Actor actor)
     {
-        if (actor.Member is Character member)
+        if (actor.Member is Character member && InParty(actor))
         {
             return PartyFormation.DepthOf(_context.Runner, member) ?? 0;
         }
@@ -267,7 +267,7 @@ internal sealed partial class TacticalWorld
     /// <summary>Members of <paramref name="actor"/>'s own body that an ally-targeted action can affect.</summary>
     private List<Actor> EligibleAllies(Actor actor, TargetShape shape) =>
         ActorsOf(actor.Body)
-            .Where(ally => (ally.Member is not null || ally.Fighter is not null) && (!shape.Foes || !Down(ally)))
+            .Where(ally => ally.Member is not null && (!shape.Foes || !Down(ally)))
             .ToList();
 
     /// <summary>Picks the default ally target: the eligible member missing the most of the first track, else the actor itself or first eligible.</summary>
@@ -338,7 +338,7 @@ internal sealed partial class TacticalWorld
                 return DefaultAlly(actor, allies) is Actor chosen ? (chosen.Id, null) : (null, "no ally in reach");
             }
 
-            List<Actor> allMembers = ActorsOf(actor.Body).Where(member => member.Member is not null || member.Fighter is not null).ToList();
+            List<Actor> allMembers = ActorsOf(actor.Body).Where(member => member.Member is not null).ToList();
             Actor? named;
             if (int.TryParse(at, out int number))
             {
@@ -346,7 +346,7 @@ internal sealed partial class TacticalWorld
             }
             else
             {
-                named = allMembers.FirstOrDefault(member => member.Id.Equals(at, StringComparison.OrdinalIgnoreCase));
+                named = allMembers.FirstOrDefault(member => member.Id.Equals(at, StringComparison.OrdinalIgnoreCase) || at.Equals(member.Local, StringComparison.OrdinalIgnoreCase));
                 if (named is null)
                 {
                     List<Actor> matches = allMembers.Where(member => member.Name.Equals(at, StringComparison.OrdinalIgnoreCase)).ToList();

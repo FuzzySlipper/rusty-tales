@@ -1,6 +1,13 @@
+using System.Text;
 using System.Text.Json;
 using RustyTales.Cli;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Tests;
 
@@ -63,7 +70,6 @@ public sealed class TacticsMemberTests
         TacticsMovementTests.Play(scratch, "--campaign", campaign, "--seed", "1", "--script", "first.script", "--save", "half.json");
         string half = File.ReadAllText(Path.Combine(scratch.Root, "half.json"));
         Assert.Contains("\"members\"", half, StringComparison.Ordinal);
-        Assert.Contains("\"defeated\": true", half, StringComparison.Ordinal);
         JsonElement resumed = TacticsMovementTests.Play(scratch, "--campaign", campaign, "--load", "half.json", "--script", "second.script", "--save", "resumed.json");
 
         List<string> resumedSteps = TacticsMovementTests.Steps(resumed);
@@ -124,7 +130,7 @@ public sealed class TacticsMemberTests
         string transcript = CliTranscript.Run(modules.Root, ["play", "--campaign", campaign, "--modules", modules.Root, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--load", "save.json", "--script", script]);
         Assert.Contains("'rats' has no member 'rats.3' any more", transcript, StringComparison.Ordinal);
         Assert.DoesNotContain("Tomb rat 3", transcript, StringComparison.Ordinal);
-        Assert.Contains("Tomb rat 2 (rats.2)", transcript, StringComparison.Ordinal);
+        Assert.Contains("Tomb rat 2 (tactics-crawler.catacomb.rats.2)", transcript, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -163,10 +169,136 @@ public sealed class TacticsMemberTests
         Assert.Contains("\"places\": {", save, StringComparison.Ordinal);
         File.WriteAllLines(Path.Combine(scratch.Root, "members.script"), ["members"]);
         string transcript = CliTranscript.Run(scratch.Root, ["play", "--campaign", Skirmish, "--modules", Fixtures, "--load", "save.json", "--script", "members.script"]);
-        foreach (string held in new[] { "Brigand 1 (brigands.1) of Brigands at 0,-1", "Brigand 2 (brigands.2) of Brigands at -1,0", "Brigand 3 (brigands.3) of Brigands at 1,0" })
+        foreach (string held in new[] { "Brigand 1 (tactics-skirmish.bandit_yard.brigands.1) of Brigands at 0,-1", "Brigand 2 (tactics-skirmish.bandit_yard.brigands.2) of Brigands at -1,0", "Brigand 3 (tactics-skirmish.bandit_yard.brigands.3) of Brigands at 1,0" })
         {
             Assert.Contains(held, transcript, StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>Someone written in the area's tactics is one character: through a save, their defeat and the area's respawn.</summary>
+    [Fact]
+    public void AWrittenMemberIsOneCharacterThroughASaveDefeatAndRespawn()
+    {
+        const string Id = "tactics-skirmish.bandit_yard.bandit";
+        using TempModules modules = new();
+        (ModuleSet set, CampaignRunner runner) = StartInTheBanditYard(modules, "\"area\": \"bandit_yard\",\n    \"bodies\"", "\"area\": \"bandit_yard\",\n    \"respawn_days\": 2,\n    \"bodies\"");
+        Assert.Equal(Id, Assert.Single(Bodies(runner)["bandit"].Members).Value);
+        runner.State.Characters.AllCharacters.Find(Id)!.Tracks["hp"].Current = 3;
+        runner = Reload(set, runner);
+        Character bandit = runner.State.Member(Bodies(runner)["bandit"]);
+        Assert.Equal((Id, 3), (bandit.Id, bandit.Tracks["hp"].Current));
+
+        runner.Execute("act javelin hale", DeterministicRandom.Shared);
+        List<PlayFact> facts = [.. runner.Execute("act javelin pike", DeterministicRandom.Shared), .. runner.Execute("wait 1s", DeterministicRandom.Shared)];
+        Assert.Equal(Id, Assert.Single(facts.OfType<MemberDownFact>()).Member);
+        Assert.False(Bodies(runner).ContainsKey("bandit"));
+        runner = Reload(set, runner);
+        bandit = runner.State.Characters.AllCharacters.Find(Id)!;
+        Assert.True(bandit.Tracks["hp"].Current <= 0);
+
+        runner.State.ElapsedDays = 3m;
+        runner.SyncTactics(DeterministicRandom.Shared);
+        Assert.Same(bandit, runner.State.Member(Bodies(runner)["bandit"]));
+        Assert.Equal(4, bandit.Tracks["hp"].Current);
+    }
+
+    [Fact]
+    public void ADownedMemberStandsWhenHealed()
+    {
+        using TempModules modules = new();
+        (_, CampaignRunner runner) = StartInTheBanditYard(modules);
+        Character brigand = runner.State.Member(Bodies(runner)["brigands"], "brigands.2");
+        brigand.Tracks["hp"].Current = 0;
+        Assert.True(Member(runner, brigand.Id).Down);
+        brigand.Tracks["hp"].Current = 1;
+        Assert.False(Member(runner, brigand.Id).Down);
+    }
+
+    [Fact]
+    public void AMemberPaysWhatItsActionCosts()
+    {
+        using TempModules modules = new();
+        (_, CampaignRunner runner) = StartInTheBanditYard(
+            modules,
+            "\"at\": [7, 1]",
+            "\"at\": [1, 1]",
+            actions: text => text.Replace("\"name\": \"Cudgel\",", "\"name\": \"Cudgel\", \"commit\": [ { \"op\": \"damage\", \"amount\": \"1\", \"track\": \"hp\", \"to\": \"self\" } ],", StringComparison.Ordinal));
+        ActionPhaseFact? started = null;
+        for (int i = 0; i < 40 && started is null; i++)
+        {
+            started = runner.Execute("wait 50ms", DeterministicRandom.Shared).OfType<ActionPhaseFact>().FirstOrDefault(fact => fact.Body == "brigands");
+        }
+
+        Character brigand = runner.State.Characters.AllCharacters.Find(started!.Actor)!;
+        Assert.Equal(2, brigand.Tracks["hp"].Current);
+        runner.Execute("wait 400ms", DeterministicRandom.Shared);
+        Assert.Equal(1, brigand.Tracks["hp"].Current);
+    }
+
+    /// <summary>A player may type a member's short ID or name; both reach the one character.</summary>
+    [Theory]
+    [InlineData("brigands.2")]
+    [InlineData("Brigand 2")]
+    [InlineData("tactics-skirmish.bandit_yard.brigands.2")]
+    public void AMemberIsNamedByItsIdItsShortIdOrItsName(string typed)
+    {
+        using TempModules modules = new();
+        (_, CampaignRunner runner) = StartInTheBanditYard(modules);
+        ReadinessFact ready = Assert.Single(runner.Execute($"ready \"{typed}\"", DeterministicRandom.Shared).OfType<ReadinessFact>());
+        Assert.Equal("tactics-skirmish.bandit_yard.brigands.2", Assert.Single(ready.Actors).Id);
+    }
+
+    [Fact]
+    public void AMemberIdThatCantBePartOfACharacterIdIsRefused()
+    {
+        using TempModules modules = new();
+        TacticsMovementTests.CopyFixtures(modules);
+        string yard = Path.Combine(modules.Root, "tactics-skirmish", "bandit_yard.json");
+        File.WriteAllText(yard, File.ReadAllText(yard).Replace("{ \"monster\": \"tactics-rules:bandit\" }", "{ \"monster\": \"tactics-rules:bandit\", \"id\": \"Old Tom\" }", StringComparison.Ordinal));
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tactics-skirmish"), [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleDiagnostic problem = Assert.Single(set.Diagnostics, d => d.Rule == "tactics.member_id");
+        Assert.Contains("'bandit.Old Tom' can't be part of a character ID", problem.Message, StringComparison.Ordinal);
+        Assert.EndsWith("bodies[1].members", problem.JsonPath, StringComparison.Ordinal);
+    }
+
+    private static SortedDictionary<string, TacticalBody> Bodies(CampaignRunner runner) =>
+        TacticsDomain.StateOf(runner.State.Domains).Areas["tactics-skirmish:bandit_yard"];
+
+    private static MembersFact.Entry Member(CampaignRunner runner, string id) =>
+        Assert.Single(runner.Execute("members", DeterministicRandom.Shared).OfType<MembersFact>()).Members.Single(member => member.Member == id);
+
+    private static CampaignRunner Reload(ModuleSet set, CampaignRunner runner)
+    {
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "members.json", set, problems);
+        Assert.Empty(problems);
+        return new CampaignRunner(set.Rules!, loaded!);
+    }
+
+    /// <summary>The skirmish started in its bandit yard, with one change to the yard and one to the members' rules.</summary>
+    private static (ModuleSet Set, CampaignRunner Runner) StartInTheBanditYard(TempModules modules, string? find = null, string? replace = null, Func<string, string>? actions = null)
+    {
+        TacticsMovementTests.CopyFixtures(modules);
+        string skirmish = Path.Combine(modules.Root, "tactics-skirmish");
+        TacticsFormationTests.StartInTheYard(skirmish, "bandit_yard");
+        string yard = Path.Combine(skirmish, "bandit_yard.json");
+        if (find is not null)
+        {
+            string text = File.ReadAllText(yard);
+            Assert.Contains(find, text, StringComparison.Ordinal);
+            File.WriteAllText(yard, text.Replace(find, replace, StringComparison.Ordinal));
+        }
+
+        if (actions is not null)
+        {
+            string rules = Path.Combine(modules.Root, "tactics-rules", "members.json");
+            string before = File.ReadAllText(rules);
+            string after = actions(before);
+            Assert.NotEqual(before, after);
+            File.WriteAllText(rules, after);
+        }
+
+        return TacticsMovementTests.Start(skirmish, modules.Root);
     }
 
     [Fact]

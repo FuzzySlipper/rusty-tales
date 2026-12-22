@@ -326,7 +326,10 @@ public sealed class Continuous3DTacticsTests
                 r.Begin(DeterministicRandom.Shared);
                 string areaId = st.Area.QualifiedId;
                 TacticsState ts = TacticsDomain.StateOf(st.Domains);
+                string[] before = Wolves();
+                Assert.All(before, id => Assert.Matches(@"\.\d+$", id));
                 string firstWolf = ts.Areas[areaId].Keys.First(k => k.StartsWith("wolves_", StringComparison.Ordinal));
+                string gone = Assert.Single(ts.Areas[areaId][firstWolf].Members).Value;
                 ts.Areas[areaId].Remove(firstWolf);
                 ts.Defeated[areaId] = [firstWolf];
 
@@ -342,6 +345,12 @@ public sealed class Continuous3DTacticsTests
                 Assert.Equal(1, ts.Respawn[areaId].Generation);
                 Assert.False(ts.Defeated.ContainsKey(areaId));
                 Assert.True(ts.Areas[areaId].Values.Count(b => b.SpawnerId == "wolves") >= 2);
+
+                // The new wolves are new characters; the ones whose bodies the respawn cleared are gone.
+                Assert.Empty(Wolves().Intersect(before));
+                Assert.All(before.Where(id => id != gone), id => Assert.Null(st.Characters.AllCharacters.Find(id)));
+
+                string[] Wolves() => ts.Areas[areaId].Values.Where(b => b.SpawnerId == "wolves").SelectMany(b => b.Members.Values).ToArray();
             }
             finally
             {

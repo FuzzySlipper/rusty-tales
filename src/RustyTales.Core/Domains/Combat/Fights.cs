@@ -237,7 +237,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
         foreach (Combatant member in fight.Sides.SelectMany(side => side.Members))
         {
-            Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, member.Character);
+            Systemic.SystemicDomain.SyncClockIndex(State, member.Character);
         }
 
         Playing = true;
@@ -809,7 +809,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         // The fight's turns ran the party's conditions; from here the clock does.
         foreach (Character character in State.Party)
         {
-            Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, character);
+            Systemic.SystemicDomain.SyncClockIndex(State, character);
         }
 
         List<string> allMonsters = enemies.Select(enemy => enemy.Monster.QualifiedId).ToList();
@@ -954,7 +954,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         foreach ((Character live, Character saved) in characters)
         {
             saved.CopyInto(live);
-            Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, live);
+            Systemic.SystemicDomain.SyncClockIndex(State, live);
         }
 
         State.Inventory.Replace(shared);

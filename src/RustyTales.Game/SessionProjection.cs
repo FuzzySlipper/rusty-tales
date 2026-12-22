@@ -587,7 +587,7 @@ internal static partial class SessionProjection
                     }
 
                     int standingCount = placement.Members.Count > 0
-                        ? body.Members.Values.Count(m => !m.Defeated)
+                        ? body.Members.Values.Count(id => state.Characters.AllCharacters.Find(id) is Character member && !DefeatedRule.Holds(runner.Rules, member))
                         : 1;
                     string displayName = placement.Members.Count > 1
                         ? $"{placement.Name} ({standingCount})"

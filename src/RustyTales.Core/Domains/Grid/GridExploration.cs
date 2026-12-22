@@ -730,7 +730,7 @@ public sealed class GridExploration(CampaignRunner runner)
             {
                 if (State.Party.Count == 0)
                 {
-                    runner.Operations.ApplyToCreature(tilesetDef, $"{overrideStepPath}.operations", operations, new Creature("campaign"), dice, facts);
+                    runner.Operations.ApplyWithoutParty(tilesetDef, $"{overrideStepPath}.operations", operations, dice, facts);
                 }
                 else
                 {
@@ -801,7 +801,7 @@ public sealed class GridExploration(CampaignRunner runner)
 
             if (State.Party.Count == 0)
             {
-                runner.Operations.ApplyToCreature(tilesetDef, $"{onStepPath}.operations", operations, new Creature("campaign"), dice, facts);
+                runner.Operations.ApplyWithoutParty(tilesetDef, $"{onStepPath}.operations", operations, dice, facts);
                 continue;
             }
 

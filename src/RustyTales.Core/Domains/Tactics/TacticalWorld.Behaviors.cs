@@ -1,4 +1,6 @@
 using RustyTales.Kernel.Definitions;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Expressions;
@@ -184,6 +186,11 @@ internal sealed partial class TacticalWorld
             return [];
         }
 
+        if (IsAwayFighting(body) || IsBodyDown(body))
+        {
+            return [];
+        }
+
         if (IsContinuous)
         {
             SpatialVec3 selfPos = WorldPosOf(body);
@@ -193,12 +200,6 @@ internal sealed partial class TacticalWorld
             List<(BehaviorFoe Foe, double Dist)> found = [];
             foreach (TacticalBody other in _bodies.Values)
             {
-                if (!IsHostile(body, other))
-                {
-                    continue;
-                }
-
-                BodyPlacement placement = PlacementOf(other);
                 SpatialVec3 otherPos = WorldPosOf(other);
                 double dx = otherPos.X - selfPos.X;
                 double dy = otherPos.Y - selfPos.Y;
@@ -207,11 +208,10 @@ internal sealed partial class TacticalWorld
                 double ahead = (dx * fwdX) + (dy * fwdY);
 
                 bool heard = (behavior.Hearing > 0 && dist <= behavior.Hearing) || body.Provoked;
-                bool seen = dist <= behavior.Sight
-                    && (behavior.Around || ahead >= 0)
-                    && SeesContinuous(body, other).Seen;
-                if (seen || heard)
+                bool inView = dist <= behavior.Sight && (behavior.Around || ahead >= 0);
+                if ((heard || inView) && IsFoe(other) && (heard || SeesContinuous(body, other).Seen))
                 {
+                    BodyPlacement placement = PlacementOf(other);
                     found.Add((new BehaviorFoe(other.Id, placement.Name, placement.Faction, other.X, other.Y, Math.Max(0, (int)Math.Round(dist))), dist));
                 }
             }
@@ -225,19 +225,13 @@ internal sealed partial class TacticalWorld
         List<BehaviorFoe> foes = [];
         foreach (TacticalBody other in _bodies.Values)
         {
-            BodyPlacement placement = PlacementOf(other);
             int distance = Steps(body, (other.X, other.Y));
-            if (!IsHostile(body, other))
-            {
-                continue;
-            }
-
             bool heard = (behavior.Hearing > 0 && distance <= behavior.Hearing) || body.Provoked;
-            bool seen = distance <= behavior.Sight
-                && (behavior.Around || (other.X - body.X) * aheadX + (other.Y - body.Y) * aheadY >= 0)
-                && Sees(body, other).Seen;
-            if (seen || heard)
+            bool inView = distance <= behavior.Sight
+                && (behavior.Around || (other.X - body.X) * aheadX + (other.Y - body.Y) * aheadY >= 0);
+            if ((heard || inView) && IsFoe(other) && (heard || Sees(body, other).Seen))
             {
+                BodyPlacement placement = PlacementOf(other);
                 foes.Add(new BehaviorFoe(other.Id, placement.Name, placement.Faction, other.X, other.Y, distance));
             }
         }
@@ -245,6 +239,9 @@ internal sealed partial class TacticalWorld
         List<BehaviorFoe> gridOrdered = foes.OrderBy(foe => foe.Distance).ThenBy(foe => foe.Body, StringComparer.Ordinal).ToList();
         PrioritizeSquadFocus(body, gridOrdered);
         return gridOrdered;
+
+        // IsHostile, without asking about the one looking each time.
+        bool IsFoe(TacticalBody other) => other != body && AreOpposed(body, other) && !IsAwayFighting(other) && !IsBodyDown(other);
     }
 
     private void PrioritizeSquadFocus(TacticalBody body, List<BehaviorFoe> foes)
@@ -633,6 +630,25 @@ internal sealed partial class TacticalWorld
     /// <summary>Whether every member of <paramref name="body"/> is down (used for downed companion bodies lingering in play).</summary>
     internal bool IsBodyDown(TacticalBody body)
     {
+        if (PlacementOf(body) is { Party: false, CompanionId: null, Members.Count: > 0 } placement)
+        {
+            // Asked of every body in view each time one looks around, so it stops at the first member standing.
+            bool anyone = false;
+            foreach (MemberPlacement place in placement.Members)
+            {
+                if (MemberOf(body, place) is Character member)
+                {
+                    anyone = true;
+                    if (!DefeatedRule.Holds(_context.Rules, member))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return anyone;
+        }
+
         IReadOnlyList<Actor> actors = ActorsOf(body);
         return actors.Count > 0 && actors.All(Down);
     }
@@ -662,7 +678,7 @@ internal sealed partial class TacticalWorld
 
             // Party-backed companions without an explicit ready state.act automatically fire the timed_action
             // matching their real equipped weapon (so each squadmate fights with their own loadout).
-            if (actor.Member is Characters.Character companion && available.Count > 0)
+            if (actor.Member is Character companion && InParty(actor) && available.Count > 0)
             {
                 foreach (TimedAction weaponAct in ResolveCompanionActions(companion, available))
                 {

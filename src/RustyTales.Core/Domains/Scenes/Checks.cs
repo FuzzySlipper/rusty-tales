@@ -242,7 +242,7 @@ public sealed class SceneEvents(CampaignRunner runner)
         JsonElement operations = evt.Json.GetProperty("operations");
         if (State.Party.Count == 0 && !evt.Json.TryGetProperty("member", out _))
         {
-            runner.Operations.ApplyToCreature(evt, "$.operations", operations, new Creature("campaign"), dice, facts);
+            runner.Operations.ApplyWithoutParty(evt, "$.operations", operations, dice, facts);
         }
         else
         {

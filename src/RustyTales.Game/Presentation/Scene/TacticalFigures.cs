@@ -381,7 +381,7 @@ public sealed class TacticalFigures : IDisposable
             }
             else
             {
-                IEnumerable<Definition> bodyConditions = body.Members.Values.SelectMany(m => m.State.Conditions);
+                IEnumerable<Definition> bodyConditions = body.Members.Values.Select(runner.State.Characters.AllCharacters.Find).OfType<Character>().SelectMany(member => member.Conditions);
                 string bodyKey = PresentationCues.BodyFigureKey(areaId, body.Id);
                 ResolveFigureOverrides(drawn.Sheet, bodyConditions, runner.State.Features, bodyKey, out Dictionary<string, string> bodyClips, out HashSet<string> bodyParts);
                 drawn.Figure.SetClipOverrides(bodyClips);
@@ -519,8 +519,8 @@ public sealed class TacticalFigures : IDisposable
 
             bool acting = body.Actors.Values.Any(actor => actor.Action is not null);
             bool pained = nowMs < drawn.PainUntilMs
-                || (body.Members is not null && body.Members.Values.Any(m =>
-                    m.State.Conditions.Any(c => c.Id is "pained" or "pain")));
+                || body.Members.Values.Select(runner.State.Characters.AllCharacters.Find).OfType<Character>().Any(member =>
+                    member.Conditions.Any(condition => condition.Id is "pained" or "pain"));
             if (pained && !acting && !drawn.Dead)
             {
                 string? painClip = drawn.Figure.HasAnimation("pain") ? "pain"

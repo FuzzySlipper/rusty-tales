@@ -50,13 +50,13 @@ public sealed record WorldTargetCondition(
 /// </summary>
 public sealed class WorldTarget
 {
-    /// <summary>Canonical opaque place key (for example <c>character:tale.ada</c>, <c>worn:tale.ada:light:0</c>, <c>bodymember:area@goblin:m1</c>, <c>beacon:hill</c>).</summary>
+    /// <summary>Canonical opaque place key (for example <c>character:tale.ada</c>, <c>worn:tale.ada:light:0</c>, <c>beacon:hill</c>).</summary>
     public required string Place { get; init; }
 
     /// <summary>Human-readable display name.</summary>
     public required string Name { get; init; }
 
-    /// <summary>Logical target kind (for example <c>party</c>, <c>item</c>, <c>object</c>, <c>actor</c>, <c>tile</c>, <c>body</c>, <c>bodymember</c>, <c>beacon</c>).</summary>
+    /// <summary>Logical target kind (for example <c>character</c>, <c>item</c>, <c>object</c>, <c>actor</c>, <c>tile</c>, <c>body</c>, <c>beacon</c>).</summary>
     public required string Kind { get; init; }
 
     /// <summary>Optional display token emitted on <c>stimulus.delivered.target</c> (defaults to <see cref="LocalId"/> or <see cref="Name"/>).</summary>
@@ -99,7 +99,7 @@ public sealed class WorldTarget
     /// <summary>
     /// Whether this target is itself an eligible recipient of spatial emissions (cell/adjacent/radius).
     /// Set <see langword="false"/> for container-only spatial rows (such as a multi-member tactical body
-    /// whose living <c>bodymember</c> targets receive spatial stimuli instead).
+    /// whose living members' <c>character</c> targets receive spatial stimuli instead).
     /// </summary>
     public bool ReceiveSpatialStimulus { get; init; } = true;
 
@@ -133,7 +133,7 @@ public interface IWorldTargetProvider
     /// <summary>Unique provider ID (for example <c>party.targets</c>, <c>tactics.bodies</c>, <c>beacons.targets</c>).</summary>
     string Id { get; }
 
-    /// <summary>Canonical opaque place prefixes owned exclusively by this provider (for example <c>["party"]</c>, <c>["body", "bodymember"]</c>).</summary>
+    /// <summary>Canonical opaque place prefixes owned exclusively by this provider (for example <c>["character"]</c>, <c>["body", "corpse"]</c>).</summary>
     IReadOnlyList<string> Prefixes { get; }
 
     /// <summary>Resolves an exact canonical opaque place key owned by this provider, or <see langword="null"/> if absent.</summary>

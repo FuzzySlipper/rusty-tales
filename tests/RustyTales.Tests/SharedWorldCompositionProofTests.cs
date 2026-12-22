@@ -910,7 +910,7 @@ public sealed class SharedWorldCompositionProofTests
         TacticsState tactics = TacticsDomain.StateOf(runner.State.Domains);
         var scout = tactics.Areas["underworlds-sim:abyss_anteroom"]["goblin_scout"];
         string scoutMemberId = scout.Members.Keys.Single();
-        decimal scoutHpStart = scout.Members[scoutMemberId].State.Tracks["hp"].Current!.Value;
+        decimal scoutHpStart = runner.State.Member(scout, scoutMemberId).Tracks["hp"].Current!.Value;
         Assert.Equal(10m, scoutHpStart);
 
         runner.Execute("light flint_tinder on dry_crate", DeterministicRandom.Shared);
@@ -923,7 +923,7 @@ public sealed class SharedWorldCompositionProofTests
         // Advance 3s while in `lower_vault` -> dry_crate's REAL `burning` emission in offscreen `abyss_anteroom`
         // pulses fire (amount=2, to=adjacent) and damages goblin_scout at [4, 3] by 2 HP (10 -> 8)!
         runner.Execute("wait 3s", DeterministicRandom.Shared);
-        Assert.Equal(scoutHpStart - 2m, scout.Members[scoutMemberId].State.Tracks["hp"].Current!.Value);
+        Assert.Equal(scoutHpStart - 2m, runner.State.Member(scout, scoutMemberId).Tracks["hp"].Current!.Value);
 
         // Case 4 (Offscreen lethal kill & local corpse drop):
         // Advance +12s more (total 15s = 5 pulses * 2 fire = 10 HP) while party stays in `lower_vault`!
@@ -941,11 +941,11 @@ public sealed class SharedWorldCompositionProofTests
         //   - Negative recipient: `mire_ooze` at [6, 4] in `underworlds-sim:abyss_anteroom` stays completely UNTOUCHED!
         var vaultGoblin = tactics.Areas["underworlds-sim:lower_vault"]["vault_goblin"];
         string vaultGoblinMemberId = vaultGoblin.Members.Keys.Single();
-        decimal vaultHpBefore = vaultGoblin.Members[vaultGoblinMemberId].State.Tracks["hp"].Current!.Value;
+        decimal vaultHpBefore = runner.State.Member(vaultGoblin, vaultGoblinMemberId).Tracks["hp"].Current!.Value;
 
         var slime = tactics.Areas["underworlds-sim:abyss_anteroom"]["mire_ooze"];
         string slimeMemberId = slime.Members.Keys.Single();
-        decimal slimeHpBefore = slime.Members[slimeMemberId].State.Tracks["hp"].Current!.Value;
+        decimal slimeHpBefore = runner.State.Member(slime, slimeMemberId).Tracks["hp"].Current!.Value;
         Assert.Equal(6, slime.X);
         Assert.Equal(4, slime.Y);
 
@@ -975,8 +975,8 @@ public sealed class SharedWorldCompositionProofTests
             StimulusEngine.DeliverStimulus(runner, fireStim, 5m, rec, vaultTileSource.Place, nowMs, dice, clockIndex, []);
         }
 
-        Assert.Equal(vaultHpBefore - 5m, vaultGoblin.Members[vaultGoblinMemberId].State.Tracks["hp"].Current!.Value);
-        Assert.Equal(slimeHpBefore, slime.Members[slimeMemberId].State.Tracks["hp"].Current!.Value);
+        Assert.Equal(vaultHpBefore - 5m, runner.State.Member(vaultGoblin, vaultGoblinMemberId).Tracks["hp"].Current!.Value);
+        Assert.Equal(slimeHpBefore, runner.State.Member(slime, slimeMemberId).Tracks["hp"].Current!.Value);
     }
 
     [OptionalSiblingRepoFact("tales-ultima", "modules/u4-unified/module.json")]

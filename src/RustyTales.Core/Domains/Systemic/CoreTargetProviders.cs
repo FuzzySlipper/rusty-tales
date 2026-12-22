@@ -4,6 +4,8 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains.Systemic;
@@ -209,10 +211,16 @@ internal static class CoreTargetHelpers
     }
 }
 
-/// <summary>Registered by <see cref="PartyDomain"/> for canonical <c>character:&lt;id&gt;</c> targets.</summary>
-internal sealed class PartyTargetProvider : IWorldTargetProvider
+/// <summary>
+/// Registered by <see cref="PartyDomain"/> for canonical <c>character:&lt;id&gt;</c> targets: anyone in the campaign,
+/// where they are (a party member where the party is, a body's member where the body is, else nowhere).
+/// </summary>
+internal sealed class CharacterTargetProvider : IWorldTargetProvider
 {
-    public string Id => "party.members";
+    /// <summary>The kind every character is as a target, whoever they are with.</summary>
+    public const string Kind = "character";
+
+    public string Id => "characters";
 
     public IReadOnlyList<string> Prefixes => ["character"];
 
@@ -232,6 +240,10 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
         }
 
         int memberIndex = state.Party.IndexOf(member);
+        if (memberIndex < 0 && Tactics.TacticsTargetProvider.MemberTarget(campaign, member) is WorldTarget onMap)
+        {
+            return onMap;
+        }
 
         // On a journey the party is on no map: its own conditions go on, and what burns where it set out can't reach it.
         bool here = memberIndex >= 0 && !runner.PartyAway;
@@ -246,7 +258,7 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
         {
             Place = parsed,
             Name = name,
-            Kind = "party",
+            Kind = Kind,
             DisplayToken = name,
             LocalId = memberIndex >= 0 ? (memberIndex + 1).ToString() : member.Id,
             Character = member,
@@ -261,13 +273,7 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
             WorldZ = here ? wz : null,
             ApplyTrackDamage = memberIndex >= 0 && state.PendingCombat is null
                 && Tactics.TacticsArea.Find(runner.Rules, state.Area.QualifiedId) is Tactics.TacticsArea { Party: not null }
-                ? (r, track, flooredAmount, stimulusId, dice, facts) =>
-                {
-                    CampaignContext damageCtx = new(r, dice, facts);
-                    long nowMs = Tactics.TacticsDomain.Find(r.State.Domains)?.Now(r.State.Clock) ?? r.State.Clock.PresentMs;
-                    Tactics.TacticalWorld? world = Tactics.TacticalWorld.Open(damageCtx, nowMs);
-                    return world?.ApplyPartyStimulusTrackDamage(member, track, flooredAmount, stimulusId) == true;
-                }
+                ? TrackDamageIn(state.Area.QualifiedId, member)
                 : null,
         };
         (double HalfX, double HalfY, double Height)? partyExtents = null;
@@ -279,6 +285,15 @@ internal sealed class PartyTargetProvider : IWorldTargetProvider
 
         return CoreTargetHelpers.WrapResolved(resolved, extents: partyExtents);
     }
+
+    /// <summary>Damages <paramref name="member"/> where it stands in the tactical area <paramref name="areaId"/>, as a hit there would.</summary>
+    public static Func<CampaignRunner, Definition, decimal, string, DiceRoller, List<PlayFact>, bool> TrackDamageIn(string areaId, Character member) =>
+        (runner, track, flooredAmount, stimulusId, dice, facts) =>
+        {
+            CampaignContext context = new(runner, dice, facts);
+            long nowMs = Tactics.TacticsDomain.Find(runner.State.Domains)?.Now(runner.State.Clock) ?? runner.State.Clock.PresentMs;
+            return Tactics.TacticalWorld.OpenForArea(context, areaId, nowMs)?.ApplyStimulusTrackDamage(member, track, flooredAmount, stimulusId) == true;
+        };
 
     public IEnumerable<WorldTarget> EnumerateSpatial(DomainContext context, string areaId)
     {

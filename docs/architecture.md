@@ -534,17 +534,16 @@ There is one on-map combat system: the tactics domain's bodies, in a
 real-time or stepped area. What a creature carries between fights and
 through saves is `Combat/DurableCombatantState.cs`: its tracks, conditions
 with their bound values, round, step, day and clock-millisecond timers,
-casts left and defeat, with one codec. A party member keeps one on its
-`Character` (`Character.Durable`, written by `CharacterFile`), a tactics
-body's member on its `BodyMember`, saved in the `tactics` section. The
-tactics domain builds `Combatant`s over these states
-(`Combatant.FromCharacter(..., live: true)`,
-`Creature.OfMonster(..., state)`), so a hit changes the saved state
-directly, as an encounter `CombatRunner` fight does. The party domain's `party.expire` scheduled work (Effects
-phase) ends party members' conditions whose clock-millisecond timer
-(`apply_condition`'s `duration_ms`, set in `Campaigns/SceneOperations.cs`)
-the game clock reaches; the tactics domain's `tactics.expire` does the same
-for its bodies' members (`member_condition_ended`).
+and casts left, with one codec. Every `Character` keeps one
+(`Character.Durable`, written by `CharacterFile`), whoever they are with. The
+tactics domain reads creatures over these states
+(`Character.ToLiveCreature`), so a hit changes the saved state directly, as
+an encounter `CombatRunner` fight does. The party domain's
+`characters.expire` scheduled work (Effects phase) ends every character's
+conditions whose clock-millisecond timer (`apply_condition`'s `duration_ms`,
+set in `Campaigns/SceneOperations.cs`) the game clock reaches, and
+`StimulusEngine.ConditionEnded` says so: a scene condition for a party
+member, `member_condition_ended` on the map.
 
 `FeaturesDomain` (`Domains/Features/FeaturesDomain.cs`) is the grid's world
 features: what the party found, opened, dropped and explored, in the
@@ -637,9 +636,9 @@ call (`runner.Fights`: `ObserveCombat`, `SubmitCombat`,
 `SetCombatController`, `StepCombatAutomatically`, `ProjectedBattlefieldFor`),
 restores a saved one and finishes it (`CompleteCombat`: outcomes, loot,
 experience, the party's tracks). The domain registers the `combat` event kind
-and its `event.combat` check, and saves the `combat` section (
-`sequence`, how many fights the campaign has started, each drawing from its
-own random scope, and `pending`, the waiting fight with its continuation).
+and its `event.combat` check, and saves the `combat` section (`sequence`,
+how many fights the campaign has started, each drawing from its own random
+scope, and `pending`, the waiting fight with its continuation).
 `FightSave` reads that section and refuses a save whose fight would not
 resume; `SaveFile` keeps the checks against the party and the other waits.
 The fight itself, its boards, rows and depth, is `Combat/`'s. Without the domain a
@@ -934,7 +933,7 @@ and `TacticalWorld.Projectiles.cs`).
   `tactics.fly` (Movement phase, after `tactics.move`) moves them, so a save
   with a shot in flight continues exactly.
 - A hit runs the action's `hit` operations on the struck member (a party
-  member, or another body's monster member), then
+  member, or a member of another body), then
   its `on_hit` event, where the body ID `target` names the body struck (so
   no body may be called `target`).
 - A body other than the party weighs down a weighted plate it stands on
@@ -1070,17 +1069,20 @@ Bodies have members (`TacticsMembers.cs`, `TacticalWorld.Members.cs`).
 - The party body's members are the party. Another body's placement names
   them in `members`: each a monster (`count` for several), with an ID and a
   name worked out from the list. A body without `members` acts as itself.
-- Each member is a `BodyMember` (a name and a
-  `DurableCombatantState`), mustered from its monster with dice keyed by
-  area, body and member, and saved with the body under `members`. Each is its
-  own actor (`TacticalWorld.Actor.Fighter`).
+- Each member is a character of the campaign, mustered from its monster with
+  dice keyed by area, body and member. The body saves only its character ID
+  under `members`. Someone written in the area's tactics is
+  `<module>.<area>.<body>[.<member>]` (`TacticsMembers.SourceOf`) and stays in
+  the campaign: a respawn restores that same character. Members of a spawned
+  body get numbered IDs and are removed with it (`TacticalWorld.Disband`).
+  Each is its own actor (`TacticalWorld.Actor`), whose `Id` is the character
+  ID and whose `Local` is the short ID a player may type.
 - A hit lands on the member the body's board says (the party's formation, or
-  a group's placement formation), else on the body's first standing member. Its `hit` operations run on that member's creature
-  (`CampaignRunner.ApplyCreatureOperations`, the scene operations with no
-  character; a party member's through `CampaignRunner.TacticalOperations`),
-  then the combat's defeated rule decides whether it is down. A party member
-  has no saved flag: it is out of the fight while the rule holds for it,
-  read live (`Combat/DefeatedRule.cs`, the ruleset's first combat, else the
+  a group's placement formation), else on the body's first standing member.
+  Its `hit` operations run on that member's character
+  (`CampaignRunner.TacticalOperations`), then the combat's defeated rule
+  decides whether it is down. Nobody has a saved flag: a member is out of the
+  fight while the rule holds for it, read live (`Combat/DefeatedRule.cs`, the ruleset's first combat, else the
   first track at 0), as every fight reads it and a turn-based fight
   re-evaluates it, so a heal anywhere stands it up.
 - A member that falls has its action cut short (`down`). When every member

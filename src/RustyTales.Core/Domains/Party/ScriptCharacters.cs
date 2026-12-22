@@ -342,7 +342,7 @@ internal sealed class ScriptCharacters : ICharacterDirectory
         Character character = campaign.Rules.Npcs[definition].Copy();
         character.Perception = null;
         CharacterSource source = new(definition.QualifiedId, KeyedBy: module, Key: json.GetProperty("key").GetString());
-        if (!campaign.Campaign.Characters.AllCharacters.AddKeyed(character, source, out string problem))
+        if (!campaign.Campaign.Characters.AllCharacters.AddNamed(character, source, out string problem))
         {
             throw new ScriptRefusedException(problem);
         }

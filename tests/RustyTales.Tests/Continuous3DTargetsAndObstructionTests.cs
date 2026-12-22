@@ -74,25 +74,25 @@ public sealed class Continuous3DTargetsAndObstructionTests
             SortedDictionary<string, TacticalBody> bodies = tactics.Areas["c3d-camp:keep"];
 
             // lower_goblin (same floor, unobstructed) takes fire damage (10 -> 8) AND hears sound (alerted).
-            Assert.Equal(8m, bodies["lower_goblin"].Members["m1"].State.Tracks["hp"].Current);
-            Assert.Contains(bodies["lower_goblin"].Members["m1"].State.ActiveConditions.Entries, c => c.Condition.QualifiedId == "c3d-rules:alerted");
+            Assert.Equal(8m, runner.State.Member(bodies["lower_goblin"], "m1").Tracks["hp"].Current);
+            Assert.Contains(runner.State.Member(bodies["lower_goblin"], "m1").ActiveConditions.Entries, c => c.Condition.QualifiedId == "c3d-rules:alerted");
 
             // upper_goblin (same XY, Z=3.5 above solid floor) is BLOCKED from flame (stays 10 HP)
             // while sound (no barrier) STILL reaches it (alerted) — authored propagation difference preserved!
-            Assert.Equal(10m, bodies["upper_goblin"].Members["m1"].State.Tracks["hp"].Current);
-            Assert.Contains(bodies["upper_goblin"].Members["m1"].State.ActiveConditions.Entries, c => c.Condition.QualifiedId == "c3d-rules:alerted");
+            Assert.Equal(10m, runner.State.Member(bodies["upper_goblin"], "m1").Tracks["hp"].Current);
+            Assert.Contains(runner.State.Member(bodies["upper_goblin"], "m1").ActiveConditions.Entries, c => c.Condition.QualifiedId == "c3d-rules:alerted");
 
             // 2. Open shaft (same XY [15.0, 4.0] at Z=0 crate, Z=2.8 near target, Z=7.8 far target):
             runner.Execute("ignite-shaft", DeterministicRandom.Shared);
             runner.Execute("wait 3s", DeterministicRandom.Shared);
-            Assert.Equal(8m, bodies["shaft_near"].Members["m1"].State.Tracks["hp"].Current);
-            Assert.Equal(10m, bodies["shaft_far"].Members["m1"].State.Tracks["hp"].Current);
+            Assert.Equal(8m, runner.State.Member(bodies["shaft_near"], "m1").Tracks["hp"].Current);
+            Assert.Equal(10m, runner.State.Member(bodies["shaft_far"], "m1").Tracks["hp"].Current);
 
             // 3. Obstructing door (door_crate at [5.2, 8.5, 0] vs behind_door_goblin at [7.2, 8.5, 0], iron_gate at x=6.0..6.4, y=7.5..9.5):
             runner.Execute("ignite-door-crate", DeterministicRandom.Shared);
             runner.Execute("wait 3s", DeterministicRandom.Shared);
             // Closed iron_gate blocks flame completely!
-            Assert.Equal(10m, bodies["behind_door_goblin"].Members["m1"].State.Tracks["hp"].Current);
+            Assert.Equal(10m, runner.State.Member(bodies["behind_door_goblin"], "m1").Tracks["hp"].Current);
 
             // Step in front of iron_gate and open it via CLI/reticle action (syncs Engine collision residency!), then wait next pulse:
             ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
@@ -102,14 +102,14 @@ public sealed class Continuous3DTargetsAndObstructionTests
             runner.Execute("open iron_gate", DeterministicRandom.Shared);
             runner.Execute("wait 3s", DeterministicRandom.Shared);
             // Open iron_gate now admits flame!
-            Assert.Equal(8m, bodies["behind_door_goblin"].Members["m1"].State.Tracks["hp"].Current);
+            Assert.Equal(8m, runner.State.Member(bodies["behind_door_goblin"], "m1").Tracks["hp"].Current);
 
             // 4. Moving body: mover_goblin starts out of range at [15.0, 10.5, 0.0] (6.5u from shaft_crate -> unharmed),
             //    then moves to [15.0, 5.5, 0.0] (1.5u from shaft_crate) and takes fire damage on the next 3s pulse!
-            Assert.Equal(10m, bodies["mover_goblin"].Members["m1"].State.Tracks["hp"].Current);
+            Assert.Equal(10m, runner.State.Member(bodies["mover_goblin"], "m1").Tracks["hp"].Current);
             bodies["mover_goblin"].SetWorldPose(15.0, 5.5, 0.0, 0.0);
             runner.Execute("wait 3s", DeterministicRandom.Shared);
-            Assert.Equal(8m, bodies["mover_goblin"].Members["m1"].State.Tracks["hp"].Current);
+            Assert.Equal(8m, runner.State.Member(bodies["mover_goblin"], "m1").Tracks["hp"].Current);
 
             // 5. Ultima-like switch & NPC interactions on lower floor vs blocked upper floor at the SAME XY:
             //    Return player to [2.0, 2.0, 0.0] facing east.
@@ -181,17 +181,17 @@ public sealed class Continuous3DTargetsAndObstructionTests
             SortedDictionary<string, TacticalBody> bRt = TacticsDomain.StateOf(rt.State.Domains).Areas["c3d-camp:keep"];
             SortedDictionary<string, TacticalBody> bSt = TacticsDomain.StateOf(st.State.Domains).Areas["c3d-camp:keep"];
 
-            Assert.Equal(6m, bRt["lower_goblin"].Members["m1"].State.Tracks["hp"].Current);
-            Assert.Equal(bRt["lower_goblin"].Members["m1"].State.Tracks["hp"].Current, bSt["lower_goblin"].Members["m1"].State.Tracks["hp"].Current);
+            Assert.Equal(6m, rt.State.Member(bRt["lower_goblin"], "m1").Tracks["hp"].Current);
+            Assert.Equal(rt.State.Member(bRt["lower_goblin"], "m1").Tracks["hp"].Current, st.State.Member(bSt["lower_goblin"], "m1").Tracks["hp"].Current);
 
-            Assert.Equal(10m, bRt["upper_goblin"].Members["m1"].State.Tracks["hp"].Current);
-            Assert.Equal(bRt["upper_goblin"].Members["m1"].State.Tracks["hp"].Current, bSt["upper_goblin"].Members["m1"].State.Tracks["hp"].Current);
+            Assert.Equal(10m, rt.State.Member(bRt["upper_goblin"], "m1").Tracks["hp"].Current);
+            Assert.Equal(rt.State.Member(bRt["upper_goblin"], "m1").Tracks["hp"].Current, st.State.Member(bSt["upper_goblin"], "m1").Tracks["hp"].Current);
 
-            Assert.Equal(6m, bRt["shaft_near"].Members["m1"].State.Tracks["hp"].Current);
-            Assert.Equal(bRt["shaft_near"].Members["m1"].State.Tracks["hp"].Current, bSt["shaft_near"].Members["m1"].State.Tracks["hp"].Current);
+            Assert.Equal(6m, rt.State.Member(bRt["shaft_near"], "m1").Tracks["hp"].Current);
+            Assert.Equal(rt.State.Member(bRt["shaft_near"], "m1").Tracks["hp"].Current, st.State.Member(bSt["shaft_near"], "m1").Tracks["hp"].Current);
 
-            Assert.Equal(10m, bRt["shaft_far"].Members["m1"].State.Tracks["hp"].Current);
-            Assert.Equal(bRt["shaft_far"].Members["m1"].State.Tracks["hp"].Current, bSt["shaft_far"].Members["m1"].State.Tracks["hp"].Current);
+            Assert.Equal(10m, rt.State.Member(bRt["shaft_far"], "m1").Tracks["hp"].Current);
+            Assert.Equal(rt.State.Member(bRt["shaft_far"], "m1").Tracks["hp"].Current, st.State.Member(bSt["shaft_far"], "m1").Tracks["hp"].Current);
         });
     }
 

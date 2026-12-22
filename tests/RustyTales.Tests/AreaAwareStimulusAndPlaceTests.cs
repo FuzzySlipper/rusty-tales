@@ -58,7 +58,7 @@ public sealed class AreaAwareStimulusAndPlaceTests
 
             // Native #11995 fire delivery hits scout_a once (10 -> 8 HP) with bridge.ts acting purely as an observer.
             string membersOut = string.Join("\n", runner.Execute("members", DeterministicRandom.Shared).Select(f => f.Describe()));
-            Assert.Contains("Goblin Scout (scout_a) of Goblin Scout: hp 8/10", membersOut, StringComparison.Ordinal);
+            Assert.Contains("Goblin Scout (uw-camp.floor_a.scout_a) of Goblin Scout: hp 8/10", membersOut, StringComparison.Ordinal);
         }
 
         // 2. Cross-floor + save/reload: ignite crate on floor_a, move to floor_b before first pulse,
@@ -73,7 +73,7 @@ public sealed class AreaAwareStimulusAndPlaceTests
             string pulse1 = string.Join("\n", runner.Execute("wait 3s", DeterministicRandom.Shared).Select(f => f.Describe()));
             Assert.Contains("evt=uw-camp:floor_a|tile:uw-camp:floor_a@4,3|object:uw-camp:floor_a@crate|4,3,0|same=false", pulse1, StringComparison.Ordinal);
             string members1 = string.Join("\n", runner.Execute("members", DeterministicRandom.Shared).Select(f => f.Describe()));
-            Assert.Contains("Goblin Scout (scout_b) of Floor B Scout: hp 10/10", members1, StringComparison.Ordinal);
+            Assert.Contains("Goblin Scout (uw-camp.floor_b.scout_b) of Floor B Scout: hp 10/10", members1, StringComparison.Ordinal);
 
             // Save and reload via SaveFile!
             string savedJson = SaveFile.ToJson(runner.State, set);
@@ -86,7 +86,7 @@ public sealed class AreaAwareStimulusAndPlaceTests
             string pulse2 = string.Join("\n", resumed.Execute("wait 3s", DeterministicRandom.Shared).Select(f => f.Describe()));
             Assert.Contains("evt=uw-camp:floor_a|tile:uw-camp:floor_a@4,3|object:uw-camp:floor_a@crate|4,3,0|same=false", pulse2, StringComparison.Ordinal);
             string members2 = string.Join("\n", resumed.Execute("members", DeterministicRandom.Shared).Select(f => f.Describe()));
-            Assert.Contains("Goblin Scout (scout_b) of Floor B Scout: hp 10/10", members2, StringComparison.Ordinal);
+            Assert.Contains("Goblin Scout (uw-camp.floor_b.scout_b) of Floor B Scout: hp 10/10", members2, StringComparison.Ordinal);
         }
     }
 

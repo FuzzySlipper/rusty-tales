@@ -15,10 +15,10 @@ seed 1
   Members at 0 ms:
   Ada (tactics-crawler.ada) of The lantern crew: hp 20/20
   Brom (tactics-crawler.brom) of The lantern crew: hp 20/20
-  Ghoul (ghoul) of Ghoul: hp 6/6
-  Tomb rat 1 (rats.1) of Rat pack: hp 2/2
-  Tomb rat 2 (rats.2) of Rat pack: hp 2/2
-  Tomb rat 3 (rats.3) of Rat pack: hp 2/2
+  Ghoul (tactics-crawler.catacomb.ghoul) of Ghoul: hp 6/6
+  Tomb rat 1 (tactics-crawler.catacomb.rats.1) of Rat pack: hp 2/2
+  Tomb rat 2 (tactics-crawler.catacomb.rats.2) of Rat pack: hp 2/2
+  Tomb rat 3 (tactics-crawler.catacomb.rats.3) of Rat pack: hp 2/2
 > loose
   Ada's Javelin: windup (0-300 ms).
   Ada's Javelin aims at Ghoul.
@@ -61,9 +61,9 @@ seed 1
   Members at 2000 ms:
   Ada (tactics-crawler.ada) of The lantern crew: hp 19/20; Chilled
   Brom (tactics-crawler.brom) of The lantern crew: hp 20/20
-  Tomb rat 1 (rats.1) of Rat pack: hp 2/2
-  Tomb rat 2 (rats.2) of Rat pack: hp 2/2
-  Tomb rat 3 (rats.3) of Rat pack: hp 2/2
+  Tomb rat 1 (tactics-crawler.catacomb.rats.1) of Rat pack: hp 2/2
+  Tomb rat 2 (tactics-crawler.catacomb.rats.2) of Rat pack: hp 2/2
+  Tomb rat 3 (tactics-crawler.catacomb.rats.3) of Rat pack: hp 2/2
   defeated here: ghoul
 [exit 0]
 
@@ -75,9 +75,9 @@ seed 1
   Members at 4000 ms:
   Ada (tactics-crawler.ada) of The lantern crew: hp 19/20
   Brom (tactics-crawler.brom) of The lantern crew: hp 20/20
-  Tomb rat 1 (rats.1) of Rat pack: hp 2/2
-  Tomb rat 2 (rats.2) of Rat pack: hp 2/2
-  Tomb rat 3 (rats.3) of Rat pack: hp 2/2
+  Tomb rat 1 (tactics-crawler.catacomb.rats.1) of Rat pack: hp 2/2
+  Tomb rat 2 (tactics-crawler.catacomb.rats.2) of Rat pack: hp 2/2
+  Tomb rat 3 (tactics-crawler.catacomb.rats.3) of Rat pack: hp 2/2
   defeated here: ghoul
 > loose
   tactics-orders's op start_action was refused: Ada can't Javelin: nothing in reach.

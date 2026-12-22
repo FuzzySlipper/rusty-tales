@@ -471,7 +471,7 @@ public sealed class TacticsFormationTests
         FormationShape.Read(runner.Rules, runner.Rules.Reference(runner.State.Campaign, "$.formation"));
 
     /// <summary>Starts <paramref name="campaign"/> (a copy) in <paramref name="area"/>, at its gate.</summary>
-    private static void StartInTheYard(string campaign, string area = "yard")
+    internal static void StartInTheYard(string campaign, string area = "yard")
     {
         string file = Path.Combine(campaign, "campaign.json");
         JsonArray definitions = JsonNode.Parse(File.ReadAllText(file))!.AsArray();

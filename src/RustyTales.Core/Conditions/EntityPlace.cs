@@ -139,7 +139,7 @@ public sealed record EntityPlace : IComparable<EntityPlace>
         new(EntityPlaceKind.CorpseItem, $"corpseitem:{areaId}@{corpseId}:{itemIndex}{FormatPath(containerPath)}",
             areaId: areaId, targetId: corpseId, index: itemIndex, containerPath: containerPath);
 
-    /// <summary>Wraps any domain-registered opaque place key (for example <c>body:...</c>, <c>bodymember:...</c>, <c>beacon:...</c>).</summary>
+    /// <summary>Wraps any domain-registered opaque place key (for example <c>body:...</c>, <c>beacon:...</c>).</summary>
     public static EntityPlace Custom(string key, string? areaId = null, string? targetId = null, int x = 0, int y = 0) =>
         new(EntityPlaceKind.Custom, key, areaId: areaId, targetId: targetId, x: x, y: y);
 

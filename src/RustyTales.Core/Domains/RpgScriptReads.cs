@@ -994,23 +994,7 @@ internal static class RpgScriptReads
         return bodies.GetValueOrDefault(partyPlacement.Id);
     }
 
-    internal static bool IsMemberDown(CampaignContext campaign, Character member)
-    {
-        if (member.Durable.Defeated)
-        {
-            return true;
-        }
-
-        Definition? combat = campaign.Rules.OfType(DefinitionTypes.Combat).FirstOrDefault();
-        if (combat is not null && combat.Json.TryGetProperty("defeated", out _))
-        {
-            return new Evaluator(campaign.Rules, null).Evaluate(
-                campaign.Rules.Expression(combat, "$.defeated"),
-                campaign.Runner.Operations.Scope(member.ToCreature())).Boolean;
-        }
-
-        return false;
-    }
+    internal static bool IsMemberDown(CampaignContext campaign, Character member) => DefeatedRule.Holds(campaign.Rules, member);
 
     internal static string QuoteExpressionText(string text)
     {

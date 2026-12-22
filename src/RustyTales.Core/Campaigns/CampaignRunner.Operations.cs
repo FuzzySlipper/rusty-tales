@@ -23,9 +23,4 @@ public sealed partial class CampaignRunner
     {
         Operations.Apply(owner, operationsPath, operations, character, member, dice, facts, durationDays, item: item);
     }
-
-    private void ApplyCreatureOperations(Definition owner, string operationsPath, JsonElement operations, Creature creature, DiceRoller dice, List<PlayFact> facts)
-    {
-        Operations.ApplyToCreature(owner, operationsPath, operations, creature, dice, facts);
-    }
 }

@@ -1370,16 +1370,18 @@ request waits for its end.
 
 In a tactical area every body that fights has members, and a hit lands on one
 of them. The party body's members are the party. Any other body names its
-members in its placement (`members`): each is a monster, with the tracks,
-conditions and casts a party member has (a `BodyMember`), saved with the body
-in the tactics section. A
-lone monster is a body of one member; a group that moves and fights as one is
-a body of several, each its own actor with its own timeline, and a body with
-no members (a thicket, a cart) acts as itself and has nothing a hit can hurt.
-A member is down when the combat's defeated rule holds for it after a hit.
-A party member has one out-of-the-fight state, that rule read live from its
-tracks: every fight reads it the same way, and a potion or rest anywhere that
-lifts it stands the member up. When
+members in its placement (`members`). Each is a character of the campaign, as
+a party member is, made from its monster, and the body holds its ID. Someone
+written in the area's tactics is one character for good: who they are survives
+a save, their defeat and the area's respawn, which puts them back as they
+started. A spawned body's members are made with it and leave the campaign when
+it is gone. A lone monster is a body of one member; a group that moves and
+fights as one is a body of several, each its own actor with its own timeline,
+and a body with no members (a thicket, a cart) acts as itself and has nothing
+a hit can hurt.
+Everyone has one out-of-the-fight state, the combat's defeated rule read live
+from their tracks: every fight reads it the same way, and a potion, a spell or
+rest that lifts it stands them up. When
 the last is down the body is defeated: it leaves the area for good, the party
 is paid each member's monster's `xp` (shared among the members standing, as a
 won fight's is) and its `loot_table` (rolled once per member), and its

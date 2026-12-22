@@ -81,7 +81,7 @@ public sealed class TacticsScriptTests
         string transcript = CliTranscript.Run(scratch.Root,
             ["module", "validate", "tactics-wits", "--modules", ".", "--modules", Art],
             ["play", "--campaign", "tactics-crawler", "--modules", ".", "--modules", Art, "--extension", "tactics-wits", "--seed", "1", "--script", CampaignTests.Script("tactics-catacomb.script"), "--save", "clear.json"]);
-        Assert.Contains("Objective: Ada fells ghoul of ghoul at 1700 ms (1 felled).", transcript, StringComparison.Ordinal);
+        Assert.Contains("Objective: Ada fells tactics-crawler.catacomb.ghoul of ghoul at 1700 ms (1 felled).", transcript, StringComparison.Ordinal);
         Assert.Contains("Objective met at 5750 ms: the catacomb is clear, 4 felled.", transcript, StringComparison.Ordinal);
         Assert.Contains("\"clear\": true", File.ReadAllText(Path.Combine(scratch.Root, "clear.json")), StringComparison.Ordinal);
         Golden.Verify("tactics-catacomb-objective.txt", transcript);

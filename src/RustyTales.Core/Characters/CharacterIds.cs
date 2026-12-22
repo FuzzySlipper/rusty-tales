@@ -25,7 +25,7 @@ public sealed record CharacterSource(string Definition, string? Inside = null, s
 
     /// <summary>What is wrong with the name it was given, or null. A name starts with a letter, so no numbered character has it.</summary>
     public string? Problem => (Inside ?? Key) is not string name || (name.Length > 0 && name[0] is >= 'a' and <= 'z'
-        && name.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_' or '-'))
+        && name.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_' or '-' || (c == '.' && Inside is not null)))
         ? null
         : $"'{name}' can't be part of a character ID: use lowercase letters, digits, underscores and hyphens, starting with a letter.";
 

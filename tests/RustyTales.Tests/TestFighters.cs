@@ -2,6 +2,7 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Random;
 
@@ -24,6 +25,10 @@ internal static class TestFighters
     /// <summary>The ID of one of the fighters in the campaign's waiting fight, by the side they came on and their place in it, both from 1.</summary>
     public static string At(CampaignRunner runner, int side, int place) =>
         runner.State.PendingCombat!.Participants.Where(fighter => fighter.Side == side - 1).ElementAt(place - 1).Id;
+
+    /// <summary>Who <paramref name="body"/>'s member <paramref name="member"/> is; without one, its only member.</summary>
+    public static Character Member(this CampaignState state, TacticalBody body, string? member = null) =>
+        state.Characters.AllCharacters.Find(member is null ? body.Members.Values.Single() : body.Members[member])!;
 
     /// <summary>Leaves <paramref name="fighter"/> nothing to do but <paramref name="uses"/>, once their fight has been made.</summary>
     public static void Only(Combatant fighter, params UseOption[] uses)

@@ -32,7 +32,7 @@ public sealed class ConsumerGapsFollowupTests
         CampaignRunner runner = StartRunner(set);
         TacticsState tactics = TacticsDomain.StateOf(runner.State.Domains);
         TacticalBody foe = tactics.Areas["gap-camp:arena"]["foe"];
-        decimal hpBefore = foe.Members["foe"].State.Tracks["hp"].Current!.Value;
+        decimal hpBefore = runner.State.Member(foe, "foe").Tracks["hp"].Current!.Value;
 
         // Start charged swing (hold_windup: true, full_charge_ms: 1000, hit damage: 4 + round(8 * action.charge))
         List<PlayFact> startFacts = runner.Execute("act power_swing at foe", DeterministicRandom.Shared);
@@ -46,7 +46,7 @@ public sealed class ConsumerGapsFollowupTests
         Assert.NotNull(holding);
         Assert.True(holding!.Holding);
         Assert.Equal("windup", holding.PhaseName);
-        Assert.Equal(hpBefore, foe.Members["foe"].State.Tracks["hp"].Current!.Value);
+        Assert.Equal(hpBefore, runner.State.Member(foe, "foe").Tracks["hp"].Current!.Value);
 
         // Save and reload while holding windup!
         CampaignRunner resumed = SaveAndReload(runner, set);
@@ -64,7 +64,7 @@ public sealed class ConsumerGapsFollowupTests
 
         // Step through commit (100 ms) + effect (100 ms) + recovery (100 ms)
         resumed.Advance(400, DeterministicRandom.Shared);
-        decimal hpAfterHalf = resumedTactics.Areas["gap-camp:arena"]["foe"].Members["foe"].State.Tracks["hp"].Current!.Value;
+        decimal hpAfterHalf = resumed.State.Member(resumedTactics.Areas["gap-camp:arena"]["foe"], "foe").Tracks["hp"].Current!.Value;
         Assert.Equal(hpBefore - 8m, hpAfterHalf);
 
         // Now hold 1200 ms (> full_charge_ms 1000) -> charge clamps at 1.0 -> deals 4 + 8 = 12 damage!
@@ -75,7 +75,7 @@ public sealed class ConsumerGapsFollowupTests
         Assert.Equal(1200, fullReleased.HeldMs);
         Assert.Equal(1m, fullReleased.Charge);
         resumed.Advance(400, DeterministicRandom.Shared);
-        decimal hpAfterFull = resumedTactics.Areas["gap-camp:arena"]["foe"].Members["foe"].State.Tracks["hp"].Current!.Value;
+        decimal hpAfterFull = resumed.State.Member(resumedTactics.Areas["gap-camp:arena"]["foe"], "foe").Tracks["hp"].Current!.Value;
         Assert.Equal(hpAfterHalf - 12m, hpAfterFull);
     }
 
@@ -89,7 +89,7 @@ public sealed class ConsumerGapsFollowupTests
 
         CampaignRunner runner = StartRunner(set);
         TacticsState tactics = TacticsDomain.StateOf(runner.State.Domains);
-        decimal hpBefore = tactics.Areas["gap-camp:arena"]["foe"].Members["foe"].State.Tracks["hp"].Current!.Value;
+        decimal hpBefore = runner.State.Member(tactics.Areas["gap-camp:arena"]["foe"], "foe").Tracks["hp"].Current!.Value;
 
         // charged_bow has hold_windup: true, full_charge_ms: 1000, max_hold_ms: 500, cell_ms: 200, hit damage: 2 + round(10 * action.charge)
         runner.Execute("act charged_bow at foe", DeterministicRandom.Shared);
@@ -104,7 +104,7 @@ public sealed class ConsumerGapsFollowupTests
         CampaignRunner resumed = SaveAndReload(runner, set);
         resumed.Advance(300, DeterministicRandom.Shared);
         TacticsState resumedTactics = TacticsDomain.StateOf(resumed.State.Domains);
-        decimal hpAfterShot = resumedTactics.Areas["gap-camp:arena"]["foe"].Members["foe"].State.Tracks["hp"].Current!.Value;
+        decimal hpAfterShot = resumed.State.Member(resumedTactics.Areas["gap-camp:arena"]["foe"], "foe").Tracks["hp"].Current!.Value;
         Assert.Equal(hpBefore - 7m, hpAfterShot); // 2 + round(10 * 0.5) = 7
     }
 

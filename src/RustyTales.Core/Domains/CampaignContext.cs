@@ -64,9 +64,9 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
     public bool StepParty(Facing direction) => runner.StepParty(direction, Dice, FactList);
 
     /// <summary>
-    /// Runs the operations at <paramref name="path"/> of <paramref name="owner"/> on a party member,
+    /// Runs the operations at <paramref name="path"/> of <paramref name="owner"/> on a character,
     /// with item the copy in its equipment slot <paramref name="itemSlot"/>; returns whether that
-    /// newly leaves it down, by the combat's defeated rule (marking it so).
+    /// newly leaves it down, by the combat's defeated rule.
     /// </summary>
     public bool RunOperations(Definition owner, string path, Character member, int? itemSlot) => runner.TacticalOperations(owner, path, member, itemSlot, Dice, FactList);
 
@@ -76,24 +76,9 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
     /// <summary>The whole party is down: the campaign's wipe policy strands it and sends it on, else the game ends.</summary>
     public void DefeatParty() => runner.PartyStatus.Defeat(Dice, FactList);
 
-    /// <summary>
-    /// Runs <paramref name="owner"/>'s operations at <paramref name="path"/> on a monster member
-    /// (<paramref name="monster"/>, with <paramref name="member"/>'s lasting state); returns
-    /// whether that leaves it down, by the combat's defeated rule (marking it so).
-    /// </summary>
-    public bool RunOperations(Definition owner, string path, Definition monster, BodyMember member) =>
-        runner.TacticalMemberOperations(owner, path, monster, member, Dice, FactList);
-
-    /// <summary>Runs a full ruleset <c>action</c> for a tactical hit with attacker, defender, and weapon.</summary>
-    public (bool Down, decimal DamageDealt) RunCombatAction(
-        Definition combatAction,
-        Creature attacker,
-        Character? attackerChar,
-        ItemCopy? weapon,
-        Character? defenderChar,
-        Definition? defenderMonster,
-        BodyMember? defenderBodyMember) =>
-        runner.TacticalCombatAction(combatAction, attacker, attackerChar, weapon, defenderChar, defenderMonster, defenderBodyMember, Dice, FactList);
+    /// <summary>Runs a full ruleset <c>action</c> for a tactical hit with attacker, weapon and defender.</summary>
+    public (bool Down, decimal DamageDealt) RunCombatAction(Definition combatAction, Character attacker, ItemCopy? weapon, Character defender) =>
+        runner.TacticalCombatAction(combatAction, attacker, weapon, defender, Dice, FactList);
 
     public Definition PrimaryTrack => runner.DefaultPrimaryTrack();
 

@@ -183,7 +183,7 @@ public sealed class PartyDomain : ITalesDomain
     {
         domain.StateSection(Section);
         ScriptCharacters.Register(domain);
-        domain.TargetProvider(new Systemic.PartyTargetProvider());
+        domain.TargetProvider(new Systemic.CharacterTargetProvider());
         domain.Kind(new DefinitionKind("event", Join, RunChange));
         domain.Kind(new DefinitionKind("event", Dismiss, RunChange));
         domain.Kind(new DefinitionKind("event", Experience, RunExperience));
@@ -203,7 +203,7 @@ public sealed class PartyDomain : ITalesDomain
         domain.Fact("view", "What a member perceives of the current event's view.");
         domain.Fact("experience", "Experience shared out to the party.");
         domain.Fact("level", "A member gains a level, or has the experience for one that waits on choices.");
-        domain.ClockWork(new ClockWork("party.expire", ClockPhase.Effects, NextExpiry, context => Expire(CampaignContext.Of(context), context.NowMs)));
+        domain.ClockWork(new ClockWork("characters.expire", ClockPhase.Effects, NextExpiry, context => Expire(CampaignContext.Of(context), context.NowMs)));
         domain.ScriptOperation(new ScriptOperation(SetCharacterTraitOp, ApplySetCharacterTrait));
         domain.ScriptOperation(new ScriptOperation(ManageRosterOp, ApplyManageRoster));
         domain.ScriptQuery(new ScriptQuery(
@@ -720,11 +720,9 @@ public sealed class PartyDomain : ITalesDomain
     private static ClockDeadline? NextExpiry(DomainContext context)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        Func<Conditions.ActiveCondition, bool>? filter = Systemic.SystemicDomain.Find(context.State) is not null
-            ? static entry => !Systemic.StimulusEngine.IsSystemicTimed(entry)
-            : null;
+        Func<Conditions.ActiveCondition, bool>? filter = OwnTimers(context);
         long? earliest = null;
-        foreach (Character character in campaign.Campaign.Party)
+        foreach (Character character in campaign.Campaign.Characters.AllCharacters.All)
         {
             if (character.ActiveConditions.NextExpiryMs(filter) is long at)
             {
@@ -735,22 +733,26 @@ public sealed class PartyDomain : ITalesDomain
         return earliest is long due ? new ClockDeadline(ClockTimeBasis.Simulation, due) : null;
     }
 
-    /// <summary>Ends every party member's non-systemic conditions whose clock-millisecond timer is at or before <paramref name="nowMs"/> (systemic timed conditions are owned exclusively by <see cref="Systemic.StimulusEngine.AdvanceClock"/>).</summary>
+    /// <summary>
+    /// Ends every character's non-systemic conditions whose clock-millisecond timer is at or before <paramref name="nowMs"/>,
+    /// wherever they are: the party in its order, then the others by ID.
+    /// </summary>
     private static void Expire(CampaignContext context, long nowMs)
     {
         CampaignState campaign = context.Campaign;
-        Func<Conditions.ActiveCondition, bool>? filter = Systemic.SystemicDomain.Find(context.State) is not null
-            ? static entry => !Systemic.StimulusEngine.IsSystemicTimed(entry)
-            : null;
-        for (int index = 0; index < campaign.Party.Count; index++)
+        Func<Conditions.ActiveCondition, bool>? filter = OwnTimers(context);
+        foreach (Character character in campaign.Party.Concat(campaign.Characters.AllCharacters.All.Where(character => !campaign.Party.Contains(character))).ToList())
         {
-            Character character = campaign.Party[index];
             foreach (Definition condition in character.Durable.ExpireAt(nowMs, filter))
             {
-                context.Emit(new SceneConditionFact(index + 1, character.Name, condition.Name, false));
+                Systemic.StimulusEngine.ConditionEnded(context.Runner, character, condition, nowMs, context.FactSink);
             }
         }
     }
+
+    /// <summary>The timers this domain runs: all of them, or in a ruleset with systemic conditions those <see cref="Systemic.StimulusEngine.AdvanceClock"/> doesn't.</summary>
+    private static Func<Conditions.ActiveCondition, bool>? OwnTimers(DomainContext context) =>
+        Systemic.SystemicDomain.Find(context.State) is not null ? static entry => !Systemic.StimulusEngine.IsSystemicTimed(entry) : null;
 
     private static IDefinition? RunChange(DomainContext context, IDefinition evt)
     {

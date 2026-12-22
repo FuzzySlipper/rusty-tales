@@ -48,7 +48,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         "Runs an operations definition on a creature: a party member by character ID, or a member of a body in the tactical area by ID (rats.1).",
         [
             new("operations", new ReferenceKind("operations"), true, "The operations definition (module:id)."),
-            new("creature", new TextKind(), true, "The character ID or tactical member ID they run on."),
+            new("creature", new TextKind(), true, "The character ID they run on."),
         ],
         """{ "op": "run_operations", "operations": "crypt:scald", "creature": "ada.1" }""");
 
@@ -95,7 +95,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         "apply",
         "Runs one inline OperationTypes entry (\"do\") or a list (\"operations\") directly against a party member (defaults to the first one) or tactical creature, without pre-authoring an operations definition.",
         [
-            new("creature", new TextKind(), false, "Optional character ID of a party member, or tactical body member ID (defaults to the first party member)."),
+            new("creature", new TextKind(), false, "Optional character ID (defaults to the first party member)."),
             new("do", new TypeNameKind("InlineOp", "one inline campaign-safe operation"), false, "A single inline operation object."),
             new("operations", new ListKind(new TypeNameKind("InlineOp", "inline campaign-safe operation")), false, "An array of inline operation objects run in order."),
         ],
@@ -601,11 +601,10 @@ public sealed class RpgScriptsDomain : ITalesDomain
             : campaign.Campaign.Party.FirstOrDefault()?.Id;
         if (creature is null)
         {
-            campaign.Runner.Operations.ApplyToCreature(
+            campaign.Runner.Operations.ApplyWithoutParty(
                 synthetic,
                 "$.operations",
                 synthetic.Json.GetProperty("operations"),
-                new Rules.Creature("campaign"),
                 campaign.Dice,
                 campaign.FactSink);
             return;

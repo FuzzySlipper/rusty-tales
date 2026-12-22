@@ -116,6 +116,7 @@ public sealed partial class CampaignRunner
 
         bool wasDown = DefeatedRule.Holds(_rules, member);
         int index = _state.Party.IndexOf(member) + 1;
+        bool inParty = index > 0;
         HeldItem? held = null;
         if (itemSlot is int slot && slot < member.Equipment.Count)
         {
@@ -127,7 +128,7 @@ public sealed partial class CampaignRunner
         }
 
         ApplySceneOperations(owner, path, operations, member, index, dice, facts, null, item: held);
-        return _state.Party.Contains(member) && !wasDown && DefeatedRule.Holds(_rules, member);
+        return NewlyDown(member, wasDown, inParty);
     }
 
     /// <summary>
@@ -217,91 +218,35 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>
-    /// Runs <paramref name="owner"/>'s operations at <paramref name="path"/> on a tactical body's
-    /// monster member, acting on its lasting state; returns whether that newly leaves it down.
-    /// A member is down when the combat definition's defeated rule holds for it (the ruleset's
-    /// first combat), else when its first track is 0 or less.
-    /// </summary>
-    internal bool TacticalMemberOperations(Definition owner, string path, Definition monster, BodyMember member, DiceRoller dice, List<PlayFact> facts)
-    {
-        if (!owner.Json.TryGetProperty(path[2..], out System.Text.Json.JsonElement operations) || member.Defeated)
-        {
-            return false;
-        }
-
-        Creature creature = Creature.OfMonster(_rules, monster, member.Name, member.State);
-        ApplyCreatureOperations(owner, path, operations, creature, dice, facts);
-        Domains.Systemic.SystemicDomain.SyncBodyMemberClockIndex(_state, member);
-        Definition? combat = DefeatedRule.DefaultCombat(_rules);
-        Evaluator evaluator = new(_rules, dice);
-        bool down = combat is not null
-            ? Located(combat, "$.defeated", () => evaluator.Evaluate(_rules.Expression(combat, "$.defeated"), creature, null).Boolean)
-            : evaluator.TrackCurrent(creature, _rules.Tracks.Values.First()) <= 0;
-        member.Defeated = down;
-        return down;
-    }
-
-    /// <summary>
     /// Runs a full ruleset <c>action</c> from a tactical hit with attacker as <c>self</c>,
     /// defender as <c>target</c>, and acting weapon as <c>item</c>/<c>use</c>.
     /// Returns whether the defender newly fell and how much primary-track damage was dealt.
     /// </summary>
-    internal (bool Down, decimal DamageDealt) TacticalCombatAction(
-        Definition combatAction,
-        Creature attacker,
-        Character? attackerChar,
-        ItemCopy? weapon,
-        Character? defenderChar,
-        Definition? defenderMonster,
-        BodyMember? defenderBodyMember,
-        DiceRoller dice,
-        List<PlayFact> facts)
+    internal (bool Down, decimal DamageDealt) TacticalCombatAction(Definition combatAction, Character attacker, ItemCopy? weapon, Character defender, DiceRoller dice, List<PlayFact> facts)
     {
-        int attackerMember = attackerChar is not null ? _state.Party.IndexOf(attackerChar) + 1 : 0;
+        bool wasDown = DefeatedRule.Holds(_rules, defender);
+        bool inParty = _state.Party.Contains(defender);
         Definition primaryTrack = DefaultPrimaryTrack();
-        if (defenderChar is not null)
-        {
-            bool wasDown = DefeatedRule.Holds(_rules, defenderChar);
-            Creature defenderCreature = defenderChar.ToLiveCreature();
-            decimal hpBefore = new Evaluator(_rules, null).TrackCurrent(defenderCreature, primaryTrack);
-            int defenderMember = _state.Party.IndexOf(defenderChar) + 1;
-            Operations.ApplyCombatAction(combatAction, attacker, attackerChar, attackerMember, weapon, defenderCreature, defenderChar, defenderMember, dice, facts);
-            if (attackerChar is null)
-            {
-                Domains.Systemic.SystemicDomain.SyncDurableClockIndex(_state, attacker.Durable);
-            }
-            decimal hpAfter = new Evaluator(_rules, null).TrackCurrent(defenderCreature, primaryTrack);
-            bool down = _state.Party.Contains(defenderChar) && !wasDown && DefeatedRule.Holds(_rules, defenderChar);
-            return (down, Math.Max(0m, hpBefore - hpAfter));
-        }
-
-        if (defenderMonster is not null && defenderBodyMember is not null)
-        {
-            if (defenderBodyMember.Defeated)
-            {
-                return (false, 0m);
-            }
-
-            Creature defenderCreature = Creature.OfMonster(_rules, defenderMonster, defenderBodyMember.Name, defenderBodyMember.State);
-            decimal hpBefore = new Evaluator(_rules, null).TrackCurrent(defenderCreature, primaryTrack);
-            Operations.ApplyCombatAction(combatAction, attacker, attackerChar, attackerMember, weapon, defenderCreature, null, 0, dice, facts);
-            Domains.Systemic.SystemicDomain.SyncBodyMemberClockIndex(_state, defenderBodyMember);
-            if (attackerChar is null)
-            {
-                Domains.Systemic.SystemicDomain.SyncDurableClockIndex(_state, attacker.Durable);
-            }
-            Evaluator eval = new(_rules, dice);
-            decimal hpAfter = eval.TrackCurrent(defenderCreature, primaryTrack);
-            Definition? combat = DefeatedRule.DefaultCombat(_rules);
-            bool down = combat is not null
-                ? Located(combat, "$.defeated", () => eval.Evaluate(_rules.Expression(combat, "$.defeated"), defenderCreature, null).Boolean)
-                : hpAfter <= 0;
-            defenderBodyMember.Defeated = down;
-            return (down, Math.Max(0m, hpBefore - hpAfter));
-        }
-
-        return (false, 0m);
+        Creature struck = defender.ToLiveCreature(defender.Name);
+        decimal hpBefore = new Evaluator(_rules, null).TrackCurrent(struck, primaryTrack);
+        Operations.ApplyCombatAction(
+            combatAction,
+            attacker.ToLiveCreature(attacker.Name),
+            attacker,
+            _state.Party.IndexOf(attacker) + 1,
+            weapon,
+            struck,
+            defender,
+            _state.Party.IndexOf(defender) + 1,
+            dice,
+            facts);
+        decimal hpAfter = new Evaluator(_rules, null).TrackCurrent(struck, primaryTrack);
+        return (NewlyDown(defender, wasDown, inParty), Math.Max(0m, hpBefore - hpAfter));
     }
+
+    /// <summary>Whether <paramref name="character"/> has just gone down; a party member who has left the party meanwhile falls nowhere.</summary>
+    private bool NewlyDown(Character character, bool wasDown, bool wasInParty) =>
+        !wasDown && (!wasInParty || _state.Party.Contains(character)) && DefeatedRule.Holds(_rules, character);
 
     internal Definition DefaultPrimaryTrack()
     {

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
@@ -42,15 +43,15 @@ public sealed class TacticsDomain : ITalesDomain
         ],
         """{ "op": "step_body", "body": "party", "direction": "forward", "speed_ms": 150 }""");
 
-    /// <summary><c>{ "op": "interrupt_action", "actor": "Ada" }</c>.</summary>
+    /// <summary><c>{ "op": "interrupt_action", "actor": "tale.ada" }</c>.</summary>
     public static DefinitionType InterruptActionOp { get; } = new(
         "interrupt_action",
         "Interrupts an actor's (or a whole body's) interruptible timed action in the current tactical area, as an order.",
         [
-            new("actor", new TextKind(), false, "Party member name or body/member ID to interrupt."),
+            new("actor", new TextKind(), false, "Who to interrupt: a character ID, or the ID of a body acting as itself."),
             new("body", new TextKind(), false, "Tactical body ID whose actors should be interrupted when actor is omitted."),
         ],
-        """{ "op": "interrupt_action", "actor": "Ada" }""");
+        """{ "op": "interrupt_action", "actor": "tale.ada" }""");
 
     /// <summary><c>{ "op": "set_tactics_pacing", "mode": "turn" }</c>.</summary>
     public static DefinitionType SetPacingOp { get; } = new(
@@ -825,7 +826,7 @@ public sealed class TacticsDomain : ITalesDomain
                     entry["yawDelta"] = Math.Round(deltaYaw, 1);
                 }
 
-                (decimal curVital, decimal maxVital) = SumBodyVital(body, vitalTrackIds);
+                (decimal curVital, decimal maxVital) = SumBodyVital(CampaignContext.Of(context), body, vitalTrackIds);
                 if (maxVital > 0m)
                 {
                     entry["vital"] = curVital;
@@ -1154,13 +1155,13 @@ public sealed class TacticsDomain : ITalesDomain
         return right >= 0 ? "right" : "left";
     }
 
-    private static (decimal Current, decimal Max) SumBodyVital(TacticalBody body, HashSet<string> vitalTrackIds)
+    private static (decimal Current, decimal Max) SumBodyVital(CampaignContext context, TacticalBody body, HashSet<string> vitalTrackIds)
     {
         decimal cur = 0m;
         decimal max = 0m;
-        foreach (BodyMember member in body.Members.Values)
+        foreach (Character member in body.Members.Values.Select(context.Campaign.Characters.AllCharacters.Find).OfType<Character>())
         {
-            if (member.Defeated)
+            if (DefeatedRule.Holds(context.Rules, member))
             {
                 continue;
             }
@@ -1168,7 +1169,7 @@ public sealed class TacticsDomain : ITalesDomain
             bool matched = false;
             foreach (string trackId in vitalTrackIds)
             {
-                if (member.State.Tracks.TryGetValue(trackId, out TrackValue? tv) && tv.Max is decimal m && m > 0m)
+                if (member.Tracks.TryGetValue(trackId, out TrackValue? tv) && tv.Max is decimal m && m > 0m)
                 {
                     cur += tv.Current ?? 0m;
                     max += m;
@@ -1177,9 +1178,9 @@ public sealed class TacticsDomain : ITalesDomain
                 }
             }
 
-            if (!matched && vitalTrackIds.Count == 0 && member.State.Tracks.Count > 0)
+            if (!matched && vitalTrackIds.Count == 0 && member.Tracks.Count > 0)
             {
-                TrackValue first = member.State.Tracks.Values.First();
+                TrackValue first = member.Tracks.Values.First();
                 if (first.Max is decimal m && m > 0m)
                 {
                     cur += first.Current ?? 0m;
@@ -1253,7 +1254,7 @@ public sealed class TacticsDomain : ITalesDomain
         return campaign.Next((Definition)evt, "$.next");
     }
 
-    /// <summary>A body that isn't the party acts with no party member: its actions use no item and run no operations.</summary>
+    /// <summary>A body with no members acts as itself: it has no one to use an item or run operations on.</summary>
     private static void CheckActions(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
     {
         foreach (IDefinition tactics in definitions.OfType(TacticsTypes.Tactics.Name))
@@ -1262,7 +1263,7 @@ public sealed class TacticsDomain : ITalesDomain
             for (int index = 0; index < setup.Placements.Count; index++)
             {
                 BodyPlacement placement = setup.Placements[index];
-                if (placement.Party)
+                if (placement.Party || placement.Members.Count > 0)
                 {
                     continue;
                 }
@@ -1272,7 +1273,7 @@ public sealed class TacticsDomain : ITalesDomain
                     (string module, string file, string jsonPath) = tactics.DiagnosticLocation($"$.bodies[{index}].body");
                     report(new ModuleDiagnostic(
                         "tactics.actions",
-                        $"'{placement.Name}' isn't the party, so it acts with no party member, but its body lists '{action.Id}', which {(action.Uses is not null ? $"uses a {action.Uses}" : "runs commit or effect operations")}. Give a body that isn't the party actions without uses, commit or effect (an event can carry the effect).",
+                        $"'{placement.Name}' has no members, so it acts as itself, but its body lists '{action.Id}', which {(action.Uses is not null ? $"uses a {action.Uses}" : "runs commit or effect operations")}. Give the body members, or actions without uses, commit or effect (an event can carry the effect).",
                         module,
                         file,
                         jsonPath));

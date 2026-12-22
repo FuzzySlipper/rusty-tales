@@ -15,6 +15,9 @@ old forms below, then play it. A script that still uses a name is refused, and t
 | An NPC definition | `<module>.<id>` | `tale.guide` |
 | Made by a player, or imported | `<name>.<number>` | `kara.3` |
 | An enemy or a summons in a fight on its own screen | `<module>.<id>.<number>` | `tale.goblin.17` |
+| The only member of a body written in an area's tactics | `<module>.<area>.<body>` | `tale.cave.ogre` |
+| One of several members of such a body | `<module>.<area>.<body>.<member>` | `tale.cave.rats.2` |
+| A member of a spawned body (`spawns`, `spawn_body`) | `<module>.<id>.<number>` | `tale.wolf.21` |
 
 Take an ID from what the game gives you, and don't build one for a player's character: `party().members[i].id`,
 `roster_members()[i].id`, or `character_id`, `actor_id` and `caster_id` in hooks and events. To
@@ -38,14 +41,49 @@ A keyed map or bitset in the `character` or `auto` scope belongs to whoever acts
 party leader's. It now reaches the enemy's own, and `auto` then tries the area and the campaign. Write
 `"scope": "campaign"`, or `character:<id>`, for one that the party keeps.
 
+## On the map
+
+The members of a tactics body are characters of the campaign, like the party's. Their old IDs (`ogre`, `rats.2`) are
+now only what a player may type, in `act`, `ready` and the other commands. Data, facts, hooks and scripts use the
+character ID:
+
+- `actor` and `by_actor` in the `tactics.*` hooks and events, `member` in `tactics.member_down` and formations, the
+  `id` of a member in `tactics()`, and `actor` and `member` in facts, are character IDs. A body with no
+  members still acts under its body ID.
+- `run_operations`, `apply`, `start_action`, `interrupt_action` and `expr(text, member)` take the character ID. Body IDs
+  haven't changed, so a script that passed a lone member's body ID as `actor` or `creature` needs the new one.
+- `character(id)` reads a member.
+
+```ts
+// Before
+op({ op: "start_action", actor: "ogre", action: "tale:slam" });
+// After
+op({ op: "start_action", actor: "tale.cave.ogre", action: "tale:slam" });
+```
+
+A member written in the area's tactics stays the same person through a save, their defeat and the area's respawn.
+A spawned body's members leave the campaign when the body is gone, and their IDs aren't used again.
+
+**Down is read from the tracks.** A downed member whose body still stands gets up when something heals them, as party
+members do. Before, they stayed down.
+
+**`commit` and `effect` operations run for any member**, not only the party's, so an enemy can spend its own tracks on
+an action. Only a body with no members refuses them.
+
+**Damage that names a `damage_type` stimulus delivers that stimulus to whoever is hurt**, party member or not.
+
+**Targets have one kind for people.** `character` replaces the target kinds `party` and `bodymember`. Change them in
+`world.nearby`'s `kinds`, a verb's or an emission's `kinds`, and scripts that compare `target_kind` or `kind`. It
+includes the party, so leave out `party().members` where you want only the others.
+
 ## Script operations and reads
 
 These fields take a character ID only. Those marked * also take what they took before other than a member.
 
 | Operation or read | Field |
 | --- | --- |
-| `apply`, `run_operations` | `creature` * (a body's member by its ID) |
-| `start_action`, `interrupt_action` | `actor` * (a body's member by its ID) |
+| `apply`, `run_operations` | `creature` * |
+| `start_action`, `interrupt_action` | `actor` * (or the ID of a body with no members) |
 | `set_combat_order`, `schedule_slot`, `adjust_slot` | `actor` (anyone in the fight) |
 | `equip_item`, `unequip_item`, `use_item`, `identify_item`, `recharge_item` | `member`, and `target` * of `use_item` |
 | `cast_spell`, `memorise_spells`, `learn_spell`, `forget_spell`, `inscribe_spell`, `set_pool`, `restore_pools` | `member`, and `target` * of `cast_spell` |
@@ -83,6 +121,7 @@ op({ op: "apply", creature: member.id, do: { op: "damage", track: "rules:hp", am
 | Before | Now |
 | --- | --- |
 | `party:<n>` | `character:<id>` |
+| `bodymember:<area>@<body>:<member>` | `character:<id>` |
 | `worn:<n>:<slot>:<i>` | `worn:<id>:<slot>:<i>` |
 | `pack:<n>:<cell>` | `pack:<id>:<cell>` |
 | `pack:-1:<cell>`, the shared pack | `stash:<party id>:<cell>` |

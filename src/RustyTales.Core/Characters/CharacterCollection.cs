@@ -7,19 +7,20 @@ namespace RustyTales.Core.Characters;
 public sealed class CharacterCollection
 {
     private readonly SortedDictionary<string, Character> _characters = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Character> _byId = new(StringComparer.Ordinal);
 
     public CharacterIds Ids { get; } = new();
 
     /// <summary>Characters in deterministic ID order, including those outside the party.</summary>
     public IEnumerable<Character> All => _characters.Values;
 
-    public Character? Find(string id) => _characters.GetValueOrDefault(id);
+    public Character? Find(string id) => _byId.GetValueOrDefault(id);
 
-    internal bool AddLoaded(Character character) => !string.IsNullOrWhiteSpace(character.Id) && _characters.TryAdd(character.Id, character);
+    internal bool AddLoaded(Character character) => !string.IsNullOrWhiteSpace(character.Id) && Store(character);
 
     internal void Add(Character character)
     {
-        if (_characters.TryGetValue(character.Id, out Character? existing) && ReferenceEquals(existing, character))
+        if (_byId.TryGetValue(character.Id, out Character? existing) && ReferenceEquals(existing, character))
         {
             return;
         }
@@ -35,7 +36,7 @@ public sealed class CharacterCollection
     internal bool AddNew(Character character, out string problem)
     {
         problem = "";
-        if (_characters.TryGetValue(character.Id, out Character? existing) && ReferenceEquals(existing, character))
+        if (_byId.TryGetValue(character.Id, out Character? existing) && ReferenceEquals(existing, character))
         {
             problem = $"{character.Name} is already in this campaign as '{character.Id}'.";
             return false;
@@ -58,12 +59,12 @@ public sealed class CharacterCollection
             Ids.Player(character);
         }
 
-        _characters.Add(character.Id, character);
+        Store(character);
         return true;
     }
 
-    /// <summary>Stores a new character under the ID a script's key gives it, or says why it can't.</summary>
-    internal bool AddKeyed(Character character, CharacterSource source, out string problem)
+    /// <summary>Stores a new character under the ID its <paramref name="source"/> gives it, or says why it can't.</summary>
+    internal bool AddNamed(Character character, CharacterSource source, out string problem)
     {
         if (!Ids.TryClaim(source, out problem))
         {
@@ -71,19 +72,36 @@ public sealed class CharacterCollection
         }
 
         character.Id = source.Id;
-        _characters.Add(character.Id, character);
+        Store(character);
         return true;
+    }
+
+    /// <summary>
+    /// Stores a character written inside a definition under the ID its <paramref name="source"/> gives it, or says why it can't.
+    /// The place keeps its ID, so someone made for it again (a save whose modules had lost their definition) has the same one.
+    /// </summary>
+    internal bool AddWritten(Character character, CharacterSource source, out string problem)
+    {
+        if (!Ids.TryClaim(source, out problem) && (source.Problem is not null || Ids.Conflict(source) is not null))
+        {
+            return false;
+        }
+
+        character.Id = source.Id;
+        return Store(character);
     }
 
     /// <summary>Stores a new character, one of any number made from its definition, under the next number.</summary>
     internal void AddNumbered(Character character)
     {
         character.Id = Ids.Numbered(character.Template!);
-        _characters.Add(character.Id, character);
+        Store(character);
     }
 
     /// <summary>Removes the character but keeps its issued identity reserved.</summary>
-    public bool Remove(Character character) => _characters.Remove(character.Id);
+    public bool Remove(Character character) => _characters.Remove(character.Id) && _byId.Remove(character.Id);
+
+    private bool Store(Character character) => _characters.TryAdd(character.Id, character) && _byId.TryAdd(character.Id, character);
 }
 
 /// <summary>An ordered list of character IDs, presented to runtime callers as their current characters.</summary>

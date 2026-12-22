@@ -80,7 +80,7 @@ internal sealed partial class TacticalWorld
     /// <summary><paramref name="actor"/>'s <paramref name="action"/> reached its effect: if it is a mover's change, it is in place, and the last one in commits the new formation.</summary>
     private void FormationEffect(Actor actor, TimedAction action)
     {
-        if (actor.Member is null || PartyFormation.Of(_context) is not PartyFormation formation || formation.State.Change is not FormationChange change
+        if (!InParty(actor) || PartyFormation.Of(_context) is not PartyFormation formation || formation.State.Change is not FormationChange change
             || change.Action != action.Id || !change.Moves.Any(move => move.Member == actor.Id))
         {
             return;
@@ -98,7 +98,7 @@ internal sealed partial class TacticalWorld
     /// <summary><paramref name="actor"/>'s <paramref name="action"/> was cut short: if it is a mover's change before its effect, the re-forming is off.</summary>
     private void FormationCutShort(Actor actor, TimedAction action)
     {
-        if (actor.Member is null || PartyFormation.Of(_context) is not PartyFormation formation || formation.State.Change is not FormationChange change
+        if (!InParty(actor) || PartyFormation.Of(_context) is not PartyFormation formation || formation.State.Change is not FormationChange change
             || change.Action != action.Id || change.Arrived.Contains(actor.Id) || !change.Moves.Any(move => move.Member == actor.Id))
         {
             return;
@@ -182,7 +182,7 @@ internal sealed partial class TacticalWorld
     /// The member a hit on <paramref name="body"/> coming from the world point
     /// <paramref name="from"/> strikes (<see cref="BlowFrom"/>): the blow's cast through the body's formation board, standing in its
     /// cell and facing its way (asking tactics.screen); the party's board is the campaign's
-    /// formation, a monster group's its placement's. Without a board, the first member
+    /// formation, another group's its placement's. Without a board, the first member
     /// standing, in the order the body lists them; none for a body that acts as itself.
     /// </summary>
     internal Actor? StruckMember(TacticalBody body, BoardPoint from)
@@ -201,6 +201,6 @@ internal sealed partial class TacticalWorld
             return id is null ? null : actors.FirstOrDefault(actor => actor.Id == id);
         }
 
-        return actors.FirstOrDefault(actor => (actor.Member is not null || actor.Fighter is not null) && !Down(actor));
+        return actors.FirstOrDefault(actor => actor.Member is not null && !Down(actor));
     }
 }

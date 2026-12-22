@@ -40,8 +40,8 @@ public static class TacticsActionTypes
             new("noise", new ExpressionKind(ExprType.Number, Reads), false, "Sound radius in steps emitted when the effect starts, alerting non-allied bodies with a tactical_behavior within noise (or their hearing) steps regardless of walls or facing (default 0: silent)."),
             new("interruptible", new ListKind(new EnumKind(["windup", "commit", "effect", "recovery"])), false, "The phases in which it can be cut short (default [\"windup\"])."),
             new("interrupts", new ListKind(new ReferenceKind("timed_action")), false, "Actions in progress this action cuts short when the same actor starts it, if they are in an interruptible phase; otherwise the actor is busy."),
-            new("commit", new ListKind(new OperationKind(Reads, Operations)), false, "Operations run on the actor as the commit starts: its costs (spend a round with set_item_state, tire with alter_stat). Party members only."),
-            new("effect", new ListKind(new OperationKind(Reads, Operations)), false, "Operations run on the actor as the effect starts. Party members only."),
+            new("commit", new ListKind(new OperationKind(Reads, Operations)), false, "Operations run on the actor as the commit starts: its costs (spend a round with set_item_state, tire with alter_stat). Not for a body with no members."),
+            new("effect", new ListKind(new OperationKind(Reads, Operations)), false, "Operations run on the actor as the effect starts. Not for a body with no members."),
             new("event", new ReferenceKind("event"), false, "An event run as the effect starts, after the effect operations (narration, a knockback)."),
             new("follow_ups", new ListKind(new ObjectKind(
             [
@@ -61,7 +61,7 @@ public static class TacticsActionTypes
         "Cuts short the actions of a body in the current tactical area (a shout, a blow, a tremor), each only if it is in a phase its action lists as interruptible (a hook may decide otherwise).",
         [
             new("body", new TextKind(), true, "The body's ID in the area's tactics."),
-            new("actor", new TextKind(), false, "One actor of it: a party character ID or body member ID (default: every actor of the body)."),
+            new("actor", new TextKind(), false, "One actor of it: a character ID (default: every actor of the body)."),
             new("text", new TextKind(), false, "Narration first."),
             EventTypes.Next,
         ],

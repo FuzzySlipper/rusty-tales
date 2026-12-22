@@ -319,7 +319,7 @@ public sealed class FightersAreCharactersTests
         Character bo = runner.State.Party[1];
         Definition action = runner.Rules.Find(DefinitionTypes.Action, "fc-rules:dud", out _)!;
         CampaignContext context = new(runner, new DiceRoller(DeterministicRandom.Shared, 3, "map"), []);
-        Assert.Throws<RuleFailure>(() => context.RunCombatAction(action, ann.ToLiveCreature(), ann, null, bo, null, null));
+        Assert.Throws<RuleFailure>(() => context.RunCombatAction(action, ann, null, bo));
         Assert.Equal(20, bo.Tracks["hp"].Current);
     }
 

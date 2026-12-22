@@ -154,7 +154,7 @@ interface FormationStep {
     readonly world: BoardPoint;
     /** The position's label, or "" when it has none. No rule reads it. */
     readonly label: string;
-    /** Holder ID (a party character ID or a body member ID), or "" when nobody holds it. */
+    /** The holder's character ID, or "" when nobody holds it. */
     readonly member: string;
     /** Whether its holder can be struck: never for an empty position or a member out of the fight, else the formation's strikeable. */
     readonly strikeable: boolean;
@@ -260,9 +260,9 @@ interface WorldRay {
 
 /** Something near a point. */
 interface WorldThing {
-    /** Target kind: object, actor, body, bodymember, party, item, door, light, or a domain-registered target kind. */
+    /** Target kind: object, actor, body, character, item, door, light, or a domain-registered target kind. */
     readonly kind: string;
-    /** Its ID: a board object, actor, tactical body/member ID, a map door's edge key ("x,y,facing"), a continuous door's ID, a light ID, or a registered target ID. */
+    /** Its ID: a board object, actor, tactical body ID, character ID, a map door's edge key ("x,y,facing"), a continuous door's ID, a light ID, or a registered target ID. */
     readonly id: string;
     /** Display name. */
     readonly name: string;
@@ -608,7 +608,7 @@ interface TacticalBodyInfo {
 
 /** One member of a tactical body and its current vitality, tracks, conditions, and action status. */
 interface TacticalMember {
-    /** Member ID (party character ID for the party body, monster member ID otherwise). */
+    /** The member's character ID. */
     readonly id: string;
     /** Display name. */
     readonly name: string;
@@ -2052,6 +2052,6 @@ declare namespace world {
     function raycast(from: readonly number[], to: readonly number[], area?: string | null): WorldRay;
     /** Whether point b can be seen from point a through the spatial world: nothing that blocks sight lies between them. Points are [x, y] or [x, y, z]; area defaults to the party's. Example: `if (world.in_sight([1, 1], [4, 1])) say("seen");` */
     function in_sight(a: readonly number[], b: readonly number[], area?: string | null): boolean;
-    /** Lists live spatial targets from registered domain providers (objects, actors, tactical bodies/members, custom domain targets), doors and lights (where they are now) within radius of a point (using 3D target bounds distance in continuous areas and straight-line distance on grids), sorted by (distance, kind, id). filter: kinds (default: object, actor, body, door, light, plus custom domain kinds; pass explicit kinds to also query bodymember, party, or item), in_sight (only those in line of sight), area (default the party's). Example: `for (const t of world.nearby([2, 2], 3, { kinds: ["object", "actor"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);` */
+    /** Lists live spatial targets from registered domain providers (objects, actors, tactical bodies, characters, custom domain targets), doors and lights (where they are now) within radius of a point (using 3D target bounds distance in continuous areas and straight-line distance on grids), sorted by (distance, kind, id). filter: kinds (default: object, actor, body, door, light, plus custom domain kinds; pass explicit kinds to also query character or item), in_sight (only those in line of sight), area (default the party's). Example: `for (const t of world.nearby([2, 2], 3, { kinds: ["object", "actor"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);` */
     function nearby(pos: readonly number[], radius: number, filter?: { readonly kinds?: readonly string[] | null; readonly in_sight?: boolean | null; readonly area?: string | null; } | null): readonly (WorldThing)[];
 }

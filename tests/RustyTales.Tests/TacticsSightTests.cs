@@ -49,15 +49,15 @@ public sealed class TacticsSightTests
         using TempModules scratch = new();
         CampaignRunner runner = Start(scratch.Root, members: """[ { "monster": "phased-rules:archer", "count": 2 } ]""");
         runner.Execute("wait 20ms", DeterministicRandom.Shared);
-        TacticalBodyMembers(runner)["skel_archer.1"].Defeated = true;
+        runner.State.Member(Archers(runner), "skel_archer.1").Tracks["hp"].Current = 0;
 
         LookFact look = Assert.Single(runner.Execute("look", DeterministicRandom.Shared).OfType<LookFact>());
         Assert.Contains(look.Sides, side => side.StartsWith("Bodies: Skeleton Archer [skel_archer] (dead, east, 3)", StringComparison.Ordinal));
 
         TextFact cell = Assert.Single(runner.Execute("inspect 3 0", DeterministicRandom.Shared).OfType<TextFact>());
-        Assert.Equal("[3, 0] (3 tiles east, 1 occupant): Skeleton Archer [skel_archer] (tactical body, dead; Skeleton Archer 1 hp 12/12, mp 0/0, down; Skeleton Archer 2 hp 12/12, mp 0/0).", cell.Text);
+        Assert.Equal("[3, 0] (3 tiles east, 1 occupant): Skeleton Archer [skel_archer] (tactical body, dead; Skeleton Archer 1 hp 0/12, mp 0/0, down; Skeleton Archer 2 hp 12/12, mp 0/0).", cell.Text);
     }
 
-    private static SortedDictionary<string, BodyMember> TacticalBodyMembers(CampaignRunner runner) =>
-        RustyTales.Core.Domains.Tactics.TacticsDomain.StateOf(runner.State.Domains).Areas[runner.State.Area.QualifiedId]["skel_archer"].Members;
+    private static RustyTales.Core.Domains.Tactics.TacticalBody Archers(CampaignRunner runner) =>
+        RustyTales.Core.Domains.Tactics.TacticsDomain.StateOf(runner.State.Domains).Areas[runner.State.Area.QualifiedId]["skel_archer"];
 }

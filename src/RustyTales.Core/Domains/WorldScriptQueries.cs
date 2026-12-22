@@ -88,8 +88,8 @@ internal static class WorldScriptQueries
         "WorldThing",
         "Something near a point.",
         [
-            new("kind", ExprType.Text, "Target kind: object, actor, body, bodymember, party, item, door, light, or a domain-registered target kind."),
-            new("id", ExprType.Text, "Its ID: a board object, actor, tactical body/member ID, a map door's edge key (\"x,y,facing\"), a continuous door's ID, a light ID, or a registered target ID."),
+            new("kind", ExprType.Text, "Target kind: object, actor, body, character, item, door, light, or a domain-registered target kind."),
+            new("id", ExprType.Text, "Its ID: a board object, actor, tactical body ID, character ID, a map door's edge key (\"x,y,facing\"), a continuous door's ID, a light ID, or a registered target ID."),
             new("name", ExprType.Text, "Display name."),
             new("place", ExprType.Text, "Canonical opaque EntityPlace handle when addressable by systemic/item operations, or null.", Nullable: true),
             new("x", ExprType.Number, "X (a cell on a grid, world units in a continuous area)."),
@@ -166,7 +166,7 @@ internal static class WorldScriptQueries
         domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
             Namespace,
             "nearby",
-            "Lists live spatial targets from registered domain providers (objects, actors, tactical bodies/members, custom domain targets), doors and lights (where they are now) within radius of a point (using 3D target bounds distance in continuous areas and straight-line distance on grids), sorted by (distance, kind, id). filter: kinds (default: object, actor, body, door, light, plus custom domain kinds; pass explicit kinds to also query bodymember, party, or item), in_sight (only those in line of sight), area (default the party's).",
+            "Lists live spatial targets from registered domain providers (objects, actors, tactical bodies, characters, custom domain targets), doors and lights (where they are now) within radius of a point (using 3D target bounds distance in continuous areas and straight-line distance on grids), sorted by (distance, kind, id). filter: kinds (default: object, actor, body, door, light, plus custom domain kinds; pass explicit kinds to also query character or item), in_sight (only those in line of sight), area (default the party's).",
             "for (const t of world.nearby([2, 2], 3, { kinds: [\"object\", \"actor\"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);",
             [
                 new("pos", PointType),
@@ -343,9 +343,9 @@ internal static class WorldScriptQueries
         bool Wants(string kind) => kinds is null || kinds.Contains(kind);
         bool WantsSpatialTarget(string kind) => kinds is not null
             ? kinds.Contains(kind)
-            : kind is not ("party" or "item" or "bodymember");
+            : kind is not (Systemic.CharacterTargetProvider.Kind or "item");
 
-        // Shared spatial lookup across every registered IWorldTargetProvider (objects, live actors, tactical bodies/members,
+        // Shared spatial lookup across every registered IWorldTargetProvider (objects, live actors, tactical bodies, characters,
         // continuous interactables, door surfaces, dropped pickups, and custom SDK targets like beacons).
         foreach (WorldTarget spatialTarget in runner.Rules.Domains.EnumerateSpatialTargets(campaign, area.QualifiedId))
         {

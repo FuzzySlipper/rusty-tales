@@ -56,20 +56,20 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
         Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
 
         // 1. Same-area native delivery (no bridge script at all!): scout drops 10 -> 8 HP once,
-        // and world.nearby agrees on the exact emitted bodymember place.
+        // and world.nearby agrees on the exact emitted character place.
         {
             CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
             runner.Begin(DeterministicRandom.Shared);
 
             string nearOut = string.Join("\n", runner.Execute("probe-nearby", DeterministicRandom.Shared).Select(f => f.Describe()));
-            Assert.Contains("near=bodymember:uw-camp:floor_a@scout_a:scout_a", nearOut, StringComparison.Ordinal);
+            Assert.Contains("near=character:uw-camp.hero,character:uw-camp.floor_a.scout_a", nearOut, StringComparison.Ordinal);
 
             runner.Execute("light crate", DeterministicRandom.Shared);
             string waitOut = string.Join("\n", runner.Execute("wait 3s", DeterministicRandom.Shared).Select(f => f.Describe()));
-            Assert.Contains("hit=bodymember:uw-camp:floor_a@scout_a:scout_a|uw-camp:floor_a", waitOut, StringComparison.Ordinal);
+            Assert.Contains("hit=character:uw-camp.floor_a.scout_a|uw-camp:floor_a", waitOut, StringComparison.Ordinal);
 
             string members = string.Join("\n", runner.Execute("members", DeterministicRandom.Shared).Select(f => f.Describe()));
-            Assert.Contains("Goblin Scout (scout_a) of Goblin Scout: hp 8/10", members, StringComparison.Ordinal);
+            Assert.Contains("Goblin Scout (uw-camp.floor_a.scout_a) of Goblin Scout: hp 8/10", members, StringComparison.Ordinal);
         }
 
         // 2. Cross-floor isolation across reload: ignite on floor_a, move to floor_b, wait 3s, save, reload, wait 3s.
@@ -83,7 +83,7 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
 
             runner.Execute("wait 3s", DeterministicRandom.Shared);
             string m1 = string.Join("\n", runner.Execute("members", DeterministicRandom.Shared).Select(f => f.Describe()));
-            Assert.Contains("Goblin Scout (scout_b) of Floor B Scout: hp 10/10", m1, StringComparison.Ordinal);
+            Assert.Contains("Goblin Scout (uw-camp.floor_b.scout_b) of Floor B Scout: hp 10/10", m1, StringComparison.Ordinal);
 
             string savedJson = SaveFile.ToJson(runner.State, set);
             List<RustyTales.Kernel.Modules.ModuleDiagnostic> problems = [];
@@ -94,11 +94,11 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
             CampaignRunner resumed = new(rules, loaded!);
             resumed.Execute("wait 3s", DeterministicRandom.Shared);
             string m2 = string.Join("\n", resumed.Execute("members", DeterministicRandom.Shared).Select(f => f.Describe()));
-            Assert.Contains("Goblin Scout (scout_b) of Floor B Scout: hp 10/10", m2, StringComparison.Ordinal);
+            Assert.Contains("Goblin Scout (uw-camp.floor_b.scout_b) of Floor B Scout: hp 10/10", m2, StringComparison.Ordinal);
 
             // Floor A scout took the 2 offscreen pulses in its own area (10 - 2 - 2 = 6 HP).
             TacticsState tactics = TacticsDomain.StateOf(resumed.State.Domains);
-            Assert.Equal(6m, tactics.Areas["uw-camp:floor_a"]["scout_a"].Members["scout_a"].State.Tracks["hp"].Current);
+            Assert.Equal(6m, resumed.State.Member(tactics.Areas["uw-camp:floor_a"]["scout_a"], "scout_a").Tracks["hp"].Current);
         }
     }
 
@@ -143,7 +143,7 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
         Assert.Contains(tactics.Corpses, c => c.Area == "uw-camp:floor_a" && c.SourceBodyId == "scout_a");
 
         // Floor B scout untouched; party on floor_b did NOT get remote XP or floor_a's on_defeat flag!
-        Assert.Equal(4m, tactics.Areas["uw-camp:floor_b"]["scout_b"].Members["scout_b"].State.Tracks["hp"].Current);
+        Assert.Equal(4m, runner.State.Member(tactics.Areas["uw-camp:floor_b"]["scout_b"], "scout_b").Tracks["hp"].Current);
         Assert.Equal(startXp, runner.State.Party[0].Experience);
         Assert.False(runner.State.Variables.TryGetValue("floor_a_defeat_ran", out var flag) && flag.Boolean);
     }
@@ -185,20 +185,20 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
         runner.Execute("ignite crate", DeterministicRandom.Shared);
         IReadOnlyList<PlayFact> pulse1 = runner.Execute("wait 3s", DeterministicRandom.Shared);
         List<StimulusDeliveredFact> p1Deliveries = pulse1.OfType<StimulusDeliveredFact>().ToList();
-        Assert.Single(p1Deliveries, d => d.TargetPlace == "bodymember:uw-camp:floor_a@squad_a:bandit_1");
-        Assert.Single(p1Deliveries, d => d.TargetPlace == "bodymember:uw-camp:floor_a@squad_a:bandit_2");
+        Assert.Single(p1Deliveries, d => d.TargetPlace == "character:uw-camp.floor_a.squad_a.bandit_1");
+        Assert.Single(p1Deliveries, d => d.TargetPlace == "character:uw-camp.floor_a.squad_a.bandit_2");
         Assert.DoesNotContain(p1Deliveries, d => d.TargetPlace == "body:uw-camp:floor_a@squad_a");
         Assert.Empty(pulse1.OfType<MemberDownFact>());
 
         // Pulse 2 (lethal, remaining 2 HP -> 0 HP): BOTH named members fall, 1 body defeat, exact XP (30) + non-empty loot!
         IReadOnlyList<PlayFact> pulse2 = runner.Execute("wait 3s", DeterministicRandom.Shared);
         List<StimulusDeliveredFact> p2Deliveries = pulse2.OfType<StimulusDeliveredFact>().ToList();
-        Assert.Single(p2Deliveries, d => d.TargetPlace == "bodymember:uw-camp:floor_a@squad_a:bandit_1");
-        Assert.Single(p2Deliveries, d => d.TargetPlace == "bodymember:uw-camp:floor_a@squad_a:bandit_2");
+        Assert.Single(p2Deliveries, d => d.TargetPlace == "character:uw-camp.floor_a.squad_a.bandit_1");
+        Assert.Single(p2Deliveries, d => d.TargetPlace == "character:uw-camp.floor_a.squad_a.bandit_2");
         List<MemberDownFact> downs = pulse2.OfType<MemberDownFact>().ToList();
         Assert.Equal(2, downs.Count);
-        Assert.Contains(downs, d => d.Member == "bandit_1");
-        Assert.Contains(downs, d => d.Member == "bandit_2");
+        Assert.Contains(downs, d => d.Member == "uw-camp.floor_a.squad_a.bandit_1");
+        Assert.Contains(downs, d => d.Member == "uw-camp.floor_a.squad_a.bandit_2");
         Assert.Single(pulse2.OfType<BodyDefeatedFact>(), b => b.Body == "squad_a");
         Assert.Equal(30m, runner.State.Party[0].Experience);
         int lootCoins = runner.State.Inventory.Copies.Count(i => i.Item.Id == "iron_coin")
@@ -955,10 +955,10 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
 
         scratch.Write(Path.Combine("uw-camp", "scripts", "probes.ts"), $$"""
             on("stimulus.delivered", (e) => {
-              if (e.target_kind === "bodymember") {
+              if (e.target_kind === "character") {
                 say("hit=" + e.target_place + "|" + e.target_area);
               }
-              if (e.target_kind === "party") {
+              if (e.target_kind === "character") {
                 const p = e.pos ? (e.pos.x + "," + e.pos.y + "," + e.pos.z) : "null";
                 say("party_hit=" + e.target_place + "|" + p);
               }
@@ -969,7 +969,7 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
             });
 
             command("probe-nearby", () => {
-              const found = world.nearby([3, 3], 1.5, { kinds: ["bodymember"] });
+              const found = world.nearby([3, 3], 1.5, { kinds: ["character"] });
               say("near=" + found.map(x => x.place).join(","));
             }, { costs_time: false });
 
@@ -998,7 +998,7 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
 
             command("probe-companion-cell", () => {
               const bodies = world.nearby([5.5, 3.5, 0], 0.5, { kinds: ["body"] });
-              const party = world.nearby([5.5, 3.5, 0], 0.5, { kinds: ["party"] });
+              const party = world.nearby([5.5, 3.5, 0], 0.5, { kinds: ["character"] });
               say("comp_bodies=" + bodies.map(x => x.place).join(",") + "|comp_party=" + party.map(x => x.place).join(",") + "|");
             }, { costs_time: false });
 

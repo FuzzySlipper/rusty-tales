@@ -18,17 +18,17 @@ namespace RustyTales.Core.Domains.Tactics;
 internal sealed partial class TacticalWorld
 {
     /// <summary>
-    /// One actor: a party member of the party body (<see cref="Member"/>), a monster member of
-    /// another body (<see cref="Fighter"/>), or a body with no members acting as itself.
+    /// One actor: a body's member, or a body with no members acting as itself (<see cref="Member"/> is null).
     /// </summary>
-    internal sealed record Actor(TacticalBody Body, string Id, string Name, Character? Member, BodyMember? Fighter = null);
+    /// <param name="Id">The member's character ID, or the body's ID.</param>
+    /// <param name="Local">The short ID a player may type for it here, or null for a party member.</param>
+    internal sealed record Actor(TacticalBody Body, string Id, string Name, Character? Member, string? Local);
 
     /// <summary>
-    /// Whether <paramref name="actor"/> is a member out of the fight: a party member when the
-    /// combat's defeated rule holds for it (<see cref="DefeatedRule"/>), a monster member when it fell.
+    /// Whether <paramref name="actor"/> is a member out of the fight: the combat's defeated rule
+    /// holds for it now (<see cref="DefeatedRule"/>).
     /// </summary>
-    private bool Down(Actor actor) =>
-        actor.Member is Character member ? DefeatedRule.Holds(_context.Rules, member) : actor.Fighter?.Defeated ?? false;
+    private bool Down(Actor actor) => actor.Member is Character member && DefeatedRule.Holds(_context.Rules, member);
 
     internal bool IsActorDown(Actor actor) => Down(actor);
 
@@ -41,26 +41,27 @@ internal sealed partial class TacticalWorld
             if (CompanionsActive && Campaign.Party.Count > 0)
             {
                 Character leader = Campaign.Party[ActiveLeaderIndex];
-                return [new Actor(body, leader.Id, leader.Name, leader)];
+                return [new Actor(body, leader.Id, leader.Name, leader, null)];
             }
 
-            return Campaign.Party.Select(member => new Actor(body, member.Id, member.Name, member)).ToList();
+            return Campaign.Party.Select(member => new Actor(body, member.Id, member.Name, member, null)).ToList();
         }
 
         if (placement.CompanionId is string companionId && Campaign.Party.FirstOrDefault(member => member.Id == companionId) is Character comp)
         {
-            return [new Actor(body, comp.Id, comp.Name, comp)];
+            return [new Actor(body, comp.Id, comp.Name, comp, null)];
         }
 
         if (placement.Members.Count > 0)
         {
             return placement.Members
-                .Where(member => body.Members.ContainsKey(member.Id))
-                .Select(member => new Actor(body, member.Id, member.Name, null, body.Members[member.Id]))
+                .Select(member => (member.Id, Character: MemberOf(body, member)))
+                .Where(member => member.Character is not null)
+                .Select(member => new Actor(body, member.Character!.Id, member.Character.Name, member.Character, member.Id))
                 .ToList();
         }
 
-        return [new Actor(body, body.Id, placement.Name, null)];
+        return [new Actor(body, body.Id, placement.Name, null, body.Id)];
     }
 
     /// <summary>The actions <paramref name="body"/>'s actors may take.</summary>
@@ -77,14 +78,14 @@ internal sealed partial class TacticalWorld
         return state;
     }
 
-    /// <summary>The actor with this exact ID: a character's, a body member's, or a body that acts as itself.</summary>
+    /// <summary>The actor with this exact ID: a character's, or a body's that acts as itself.</summary>
     internal Actor? ActorById(string id) => Bodies.SelectMany(ActorsOf).FirstOrDefault(actor => actor.Id == id);
 
     private string NoActor(string id) => $"no one here has the ID '{id}'; here are: {string.Join(", ", Bodies.SelectMany(ActorsOf).Select(actor => actor.Id))}.";
 
     /// <summary>
-    /// The actor <paramref name="word"/> names: a party member by number or name, or a body
-    /// by ID; with no word, the only actor the player may order. Returns why none when
+    /// The actor <paramref name="word"/> names: a party member by number or name, or anyone here by character
+    /// ID, by the ID they have in this area or by a name only they have; with no word, the only actor the player may order. Returns why none when
     /// there is no such actor (or, with <paramref name="ordered"/>, the player may not order it).
     /// </summary>
     internal (Actor? Actor, string? Why) FindActor(string? word, bool ordered)
@@ -104,11 +105,11 @@ internal sealed partial class TacticalWorld
 
             return orderable.Count == 1
                 ? (orderable[0], null)
-                : (null, "name who acts: " + string.Join(", ", orderable.Select(actor => actor.Member is null ? actor.Id : actor.Name)) + ".");
+                : (null, "name who acts: " + string.Join(", ", orderable.Select(actor => actor.Local ?? actor.Name)) + ".");
         }
 
         List<Actor> members = actors
-            .Where(actor => actor.Member is not null)
+            .Where(InParty)
             .OrderBy(actor => Campaign.Party.IndexOf(actor.Member!))
             .ToList();
         Character[] partyMembers = members.Select(actor => actor.Member!).ToArray();
@@ -118,20 +119,32 @@ internal sealed partial class TacticalWorld
             return (null, $"more than one character is called '{word}'; use a character ID or party number.");
         }
 
-        Actor? found = matched
-            ? members[number - 1]
-            : actors.FirstOrDefault(actor => actor.Member is null && actor.Id.Equals(word, StringComparison.OrdinalIgnoreCase));
-        if (found is null)
+        List<Actor> found = matched ? [members[number - 1]] : Called(actor => actor.Id);
+        if (found.Count == 0)
         {
-            return (null, $"there is no one here called '{word}'.");
+            found = Called(actor => actor.Local);
         }
 
-        if (ordered && !PlacementOf(found.Body).Player)
+        if (found.Count == 0)
         {
-            return (null, $"{found.Name} isn't yours to order.");
+            found = Called(actor => actor.Name);
         }
 
-        return (found, null);
+        if (found.Count != 1)
+        {
+            return (null, found.Count == 0
+                ? $"there is no one here called '{word}'."
+                : $"more than one here is called '{word}'; use an ID: {string.Join(", ", found.Select(actor => actor.Id))}.");
+        }
+
+        if (ordered && !PlacementOf(found[0].Body).Player)
+        {
+            return (null, $"{found[0].Name} isn't yours to order.");
+        }
+
+        return (found[0], null);
+
+        List<Actor> Called(Func<Actor, string?> by) => actors.Where(actor => word.Equals(by(actor), StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
     /// <summary>The timed action <paramref name="word"/> names (its ID, with or without the module), if any body in the area lists it.</summary>

@@ -1,3 +1,5 @@
+using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Campaigns;
 using RustyTales.Sdk;
 
@@ -35,7 +37,7 @@ internal static class TacticsSights
         IEnumerable<string> listed = seen.Select(entry =>
         {
             Seen body = entry.Body;
-            int standing = body.Members?.Values.Count(member => !member.Defeated) ?? body.Placement.Members.Count;
+            int standing = body.Members?.Values.Count(member => !DefeatedRule.Holds(context.Rules, member)) ?? body.Placement.Members.Count;
             string count = standing > 1 ? $" x{standing}" : "";
             string faction = string.IsNullOrEmpty(body.Placement.Faction) ? "" : $"{body.Placement.Faction}, ";
             string where = entry.Distance == 0 ? "here" : $"{Facings.Name(Bearing(campaign, body.X, body.Y))}, {entry.Distance}";
@@ -55,15 +57,15 @@ internal static class TacticsSights
             List<string> members = placement.Members
                 .Select(member =>
                 {
-                    if (body.Members?.GetValueOrDefault(member.Id) is not BodyMember state)
+                    if (body.Members?.GetValueOrDefault(member.Id) is not Character state)
                     {
                         return alone ? "" : member.Name;
                     }
 
-                    string tracks = string.Join(", ", state.State.Tracks
+                    string tracks = string.Join(", ", state.Tracks
                         .OrderBy(entry => entry.Key, StringComparer.Ordinal)
                         .Select(entry => $"{entry.Key} {entry.Value.Current?.ToString() ?? "-"}{(entry.Value.Max is decimal max ? $"/{max}" : "")}"));
-                    string down = state.Defeated ? ", down" : "";
+                    string down = DefeatedRule.Holds(context.Rules, state) ? ", down" : "";
                     return alone ? $"{tracks}{down}" : $"{member.Name} {tracks}{down}";
                 })
                 .Where(line => line.Length > 0)
@@ -76,8 +78,8 @@ internal static class TacticsSights
         return lines;
     }
 
-    /// <summary>A body other than the party's, where it stands, and its members' state (null until the clock or a command places it).</summary>
-    private sealed record Seen(string Id, int X, int Y, BodyPlacement Placement, IReadOnlyDictionary<string, BodyMember>? Members);
+    /// <summary>A body other than the party's, where it stands, and its members by their IDs in it (null until the clock or a command places it).</summary>
+    private sealed record Seen(string Id, int X, int Y, BodyPlacement Placement, IReadOnlyDictionary<string, Character>? Members);
 
     /// <summary>
     /// The bodies of the party's area other than the party's own, in ID order: those placed,
@@ -98,7 +100,11 @@ internal static class TacticsSights
         {
             if (bodies?.GetValueOrDefault(placement.Id) is TacticalBody body)
             {
-                yield return new Seen(body.Id, body.X, body.Y, placement, body.Members);
+                Dictionary<string, Character> members = body.Members
+                    .Select(member => (member.Key, Character: context.Campaign.Characters.AllCharacters.Find(member.Value)))
+                    .Where(member => member.Character is not null)
+                    .ToDictionary(member => member.Key, member => member.Character!, StringComparer.Ordinal);
+                yield return new Seen(body.Id, body.X, body.Y, placement, members);
             }
             else if (defeated?.Contains(placement.Id) != true && placement.At is (int X, int Y))
             {

@@ -15,10 +15,10 @@ seed 1
   Members at 0 ms:
   Ada (tactics-crawler.ada) of The lantern crew: hp 20/20
   Brom (tactics-crawler.brom) of The lantern crew: hp 20/20
-  Ghoul (ghoul) of Ghoul: hp 6/6
-  Tomb rat 1 (rats.1) of Rat pack: hp 2/2
-  Tomb rat 2 (rats.2) of Rat pack: hp 2/2
-  Tomb rat 3 (rats.3) of Rat pack: hp 2/2
+  Ghoul (tactics-crawler.catacomb.ghoul) of Ghoul: hp 6/6
+  Tomb rat 1 (tactics-crawler.catacomb.rats.1) of Rat pack: hp 2/2
+  Tomb rat 2 (tactics-crawler.catacomb.rats.2) of Rat pack: hp 2/2
+  Tomb rat 3 (tactics-crawler.catacomb.rats.3) of Rat pack: hp 2/2
 > act javelin 1
   Ada's Javelin: windup (0-300 ms).
   Ada's Javelin aims at Ghoul.
@@ -59,9 +59,9 @@ seed 1
   Members at 2000 ms:
   Ada (tactics-crawler.ada) of The lantern crew: hp 20/20
   Brom (tactics-crawler.brom) of The lantern crew: hp 20/20
-  Tomb rat 1 (rats.1) of Rat pack: hp 2/2
-  Tomb rat 2 (rats.2) of Rat pack: hp 2/2
-  Tomb rat 3 (rats.3) of Rat pack: hp 2/2
+  Tomb rat 1 (tactics-crawler.catacomb.rats.1) of Rat pack: hp 2/2
+  Tomb rat 2 (tactics-crawler.catacomb.rats.2) of Rat pack: hp 2/2
+  Tomb rat 3 (tactics-crawler.catacomb.rats.3) of Rat pack: hp 2/2
   defeated here: ghoul
 > forward
   The lantern crew steps from [0, 0] to [1, 0] (2000-2400 ms).
@@ -106,9 +106,9 @@ seed 1
   Members at 4500 ms:
   Ada (tactics-crawler.ada) of The lantern crew: hp 17/20
   Brom (tactics-crawler.brom) of The lantern crew: hp 20/20
-  Tomb rat 1 (rats.1) of Rat pack: hp 2/2
-  Tomb rat 2 (rats.2) of Rat pack: hp 2/2
-  Tomb rat 3 (rats.3) of Rat pack: hp 2/2
+  Tomb rat 1 (tactics-crawler.catacomb.rats.1) of Rat pack: hp 2/2
+  Tomb rat 2 (tactics-crawler.catacomb.rats.2) of Rat pack: hp 2/2
+  Tomb rat 3 (tactics-crawler.catacomb.rats.3) of Rat pack: hp 2/2
   defeated here: ghoul
 > act spear 2
   Brom's Spear: windup (4500-4700 ms).
@@ -129,9 +129,9 @@ seed 1
   Members at 4950 ms:
   Ada (tactics-crawler.ada) of The lantern crew: hp 17/20
   Brom (tactics-crawler.brom) of The lantern crew: hp 20/20
-  Tomb rat 1 (rats.1) of Rat pack: hp 0/2; down
-  Tomb rat 2 (rats.2) of Rat pack: hp 2/2
-  Tomb rat 3 (rats.3) of Rat pack: hp 2/2
+  Tomb rat 1 (tactics-crawler.catacomb.rats.1) of Rat pack: hp 0/2; down
+  Tomb rat 2 (tactics-crawler.catacomb.rats.2) of Rat pack: hp 2/2
+  Tomb rat 3 (tactics-crawler.catacomb.rats.3) of Rat pack: hp 2/2
   defeated here: ghoul
 > act spear 1
   Ada's Spear: windup (4950-5150 ms).

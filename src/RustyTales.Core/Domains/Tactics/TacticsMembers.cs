@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
@@ -9,7 +10,7 @@ namespace RustyTales.Core.Domains.Tactics;
 /// <summary>
 /// A tactical body's members. The party body's members are the campaign's party. Any other
 /// body names its members with <c>members</c>: each a monster, so it has tracks, conditions
-/// and casts (a <see cref="BodyMember"/>), acts as its own actor, and can fall. A body with no members (a thicket, a
+/// and casts (it is a <see cref="Character"/>), acts as its own actor, and can fall. A body with no members (a thicket, a
 /// cart) acts as itself and a hit on it has no operations to run. When every member of a
 /// body is down the body is defeated: it leaves the area for good, and its placement's
 /// <c>on_defeat</c> event runs.
@@ -21,7 +22,7 @@ internal static class TacticsMembers
         new ListKind(new ObjectKind(
         [
             new("monster", new ReferenceKind("monster"), true, "What the member is: its tracks, conditions and casts come from this monster."),
-            new("id", new TextKind(), false, "The member's ID, which commands use to name it (default the body's ID for a body's only member, else <body>.<n> counting from 1 down the list). Only with count 1."),
+            new("id", new TextKind(), false, "The member's ID in its body, which a player may type in commands; its character ID is <module>.<area>.<body>.<id>, or <module>.<area>.<body> for a body's only member (default the body's ID for a body's only member, else <body>.<n> counting from 1 down the list). Only with count 1."),
             new("name", new TextKind(), false, "Its name in facts (default the monster's; members sharing a name are numbered)."),
             new("count", new IntegerKind(), false, "How many of this monster (default 1)."),
         ])),
@@ -44,6 +45,7 @@ internal static class TacticsMembers
     {
         domain.ReadCheck(TacticsTypes.Tactics.Name, null, "tactics.members", CheckPlacements);
         domain.SetCheck("tactics.member_formation", CheckFormations);
+        domain.SetCheck("tactics.member_id", CheckCharacterIds);
         domain.Fact("member_down", "A member of a tactical body falls at at_ms: the combat's defeated rule holds for it after a hit.");
         domain.Fact("body_defeated", "Every member of a tactical body is down at at_ms: it leaves the area for good, and its on_defeat event runs.");
         domain.Fact("members", "Each body's members: their tracks and whether they are down (the members command).");
@@ -51,62 +53,6 @@ internal static class TacticsMembers
         domain.EventPoint(TacticsHooks.MemberDown);
         domain.EventPoint(TacticsHooks.BodyDefeated);
         domain.Command(new TacticsCommands.MembersCommand());
-        domain.ClockWork(new ClockWork("tactics.expire", ClockPhase.Effects, NextExpiry, context => Expire(CampaignContext.Of(context), context.NowMs)));
-    }
-
-    private static ClockDeadline? NextExpiry(DomainContext context)
-    {
-        TacticsState? tactics = TacticsDomain.Find(context.State);
-        if (tactics is null)
-        {
-            return null;
-        }
-
-        Func<Conditions.ActiveCondition, bool>? filter = Systemic.SystemicDomain.Find(context.State) is not null
-            ? static entry => !Systemic.StimulusEngine.IsSystemicTimed(entry)
-            : null;
-        long? earliest = null;
-        foreach (SortedDictionary<string, TacticalBody> bodies in tactics.Areas.Values)
-        {
-            foreach (TacticalBody body in bodies.Values)
-            {
-                foreach (BodyMember member in body.Members.Values)
-                {
-                    if (member.State.ActiveConditions.NextExpiryMs(filter) is long at)
-                    {
-                        earliest = earliest is null ? at : Math.Min(earliest.Value, at);
-                    }
-                }
-            }
-        }
-
-        return earliest is long due ? new ClockDeadline(ClockTimeBasis.Simulation, due) : null;
-    }
-
-    /// <summary>
-    /// Ends the conditions of every tactical body's members, in every area, whose clock-millisecond
-    /// timer is at or before <paramref name="nowMs"/>, as <c>party.expire</c> does the party's.
-    /// </summary>
-    private static void Expire(CampaignContext context, long nowMs)
-    {
-        Func<Conditions.ActiveCondition, bool>? filter = Systemic.SystemicDomain.Find(context.State) is not null
-            ? static entry => !Systemic.StimulusEngine.IsSystemicTimed(entry)
-            : null;
-        foreach ((string areaId, SortedDictionary<string, TacticalBody> bodies) in TacticsDomain.StateOf(context.State).Areas)
-        {
-            TacticsArea? setup = TacticsArea.Find(context.Definitions, areaId);
-            foreach (TacticalBody body in bodies.Values)
-            {
-                string bodyName = setup?.Placement(body.Id)?.Name ?? body.Id;
-                foreach ((string memberId, BodyMember member) in body.Members)
-                {
-                    foreach (Definition condition in member.State.ExpireAt(nowMs, filter))
-                    {
-                        context.Emit(new MemberConditionEndedFact(areaId, body.Id, bodyName, memberId, member.Name, condition.Name, nowMs));
-                    }
-                }
-            }
-        }
     }
 
     private static void CheckPlacements(IDefinition tactics, Action<string, string> report)
@@ -204,6 +150,57 @@ internal static class TacticsMembers
             .ToList();
     }
 
+    /// <summary>What gives someone written in an area's tactics their character ID: <c>&lt;module&gt;.&lt;area&gt;.&lt;body&gt;</c>, and <c>.&lt;member&gt;</c> for one of several.</summary>
+    public static CharacterSource SourceOf(IDefinition area, string body, string member) =>
+        new(area.QualifiedId, Inside: member == body || member.StartsWith($"{body}.", StringComparison.Ordinal) ? member : $"{body}.{member}");
+
+    /// <summary>Everyone written in an area's tactics gets a character ID of their own.</summary>
+    private static void CheckCharacterIds(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        Dictionary<string, string> given = new(StringComparer.Ordinal);
+        foreach (IDefinition tactics in definitions.OfType(TacticsTypes.Tactics.Name))
+        {
+            TacticsArea setup = TacticsArea.Read(definitions, tactics, definitions.Reference(tactics, "$.area"));
+            for (int index = 0; index < setup.Placements.Count; index++)
+            {
+                BodyPlacement placement = setup.Placements[index];
+                foreach (MemberPlacement member in placement.Members)
+                {
+                    CharacterSource source = SourceOf(setup.Area, placement.Id, member.Id);
+                    string? problem = source.Problem
+                        ?? (given.TryAdd(source.Id, placement.Id) ? null : $"The character ID '{source.Id}' would name members of both '{given[source.Id]}' and '{placement.Id}'. Rename one of them.");
+                    if (problem is not null)
+                    {
+                        (string module, string file, string jsonPath) = tactics.DiagnosticLocation($"$.bodies[{index}].members");
+                        report(new ModuleDiagnostic("tactics.member_id", problem, module, file, jsonPath));
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>Leaves out the members whose character a save doesn't have, with a warning; their places get someone new.</summary>
+    public static void DropMissing(DomainState domains, CharacterCollection characters, Action<string, string> dropped)
+    {
+        if (TacticsDomain.Find(domains) is not TacticsState tactics)
+        {
+            return;
+        }
+
+        foreach ((string area, SortedDictionary<string, TacticalBody> bodies) in tactics.Areas)
+        {
+            foreach (TacticalBody body in bodies.Values)
+            {
+                foreach ((string member, string character) in body.Members.Where(member => characters.Find(member.Value) is null).ToList())
+                {
+                    body.Members.Remove(member);
+                    body.Places.Remove(character);
+                    dropped($".areas.{area}.{body.Id}.members.{member}", $"The save has no character '{character}'; '{body.Id}' gets someone new in their place.");
+                }
+            }
+        }
+    }
+
     /// <summary>Every body's formation has a position for each of its members.</summary>
     private static void CheckFormations(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
     {
@@ -288,21 +285,17 @@ public sealed partial class TacticsSection
         }
 
         writer.WriteStartObject("members");
-        foreach ((string id, BodyMember member) in body.Members)
+        foreach ((string id, string character) in body.Members)
         {
-            writer.WriteStartObject(id);
-            member.State.WriteTracks(writer);
-            member.State.WriteConditions(writer);
-            writer.WriteEndObject();
+            writer.WriteString(id, character);
         }
 
         writer.WriteEndObject();
     }
 
-    /// <summary>Reads a body's members; a member its placement no longer names is left out with a warning (the world gives a newly named one a fresh start).</summary>
+    /// <summary>Reads who a body's members are; a member its placement no longer names is left out with a warning.</summary>
     private static void ReadMembers(TacticalBody body, JsonElement json, BodyPlacement placement, string path, StateReadContext context)
     {
-        ReadPlaces(body, json, placement, path, context);
         if (!json.TryGetProperty("members", out JsonElement members))
         {
             return;
@@ -310,29 +303,29 @@ public sealed partial class TacticsSection
 
         if (members.ValueKind != JsonValueKind.Object)
         {
-            context.Error($"{path}.members", "members is an object of each member's state by member ID.");
+            context.Error($"{path}.members", "members is an object of each member's character ID by member ID.");
             return;
         }
 
-        Core.Rules.RuleSet rules = CampaignContext.RulesOf(context.Definitions);
         foreach (JsonProperty entry in members.EnumerateObject())
         {
             string memberPath = $"{path}.members.{entry.Name}";
-            if (placement.Members.FirstOrDefault(member => member.Id == entry.Name) is not MemberPlacement named)
+            if (placement.Members.FirstOrDefault(member => member.Id == entry.Name) is null)
             {
-                context.Dropped(memberPath, $"'{body.Id}' has no member '{entry.Name}' any more; its state is left out.");
+                context.Dropped(memberPath, $"'{body.Id}' has no member '{entry.Name}' any more; the body goes on without them.");
                 continue;
             }
 
-            if (entry.Value.ValueKind != JsonValueKind.Object)
+            if (entry.Value.ValueKind != JsonValueKind.String)
             {
-                context.Error(memberPath, "A member's state is an object of its tracks and conditions.");
+                context.Error(memberPath, "A member is a character ID.");
                 continue;
             }
 
-            Combat.DurableCombatantState state = Combat.DurableCombatantState.Read(entry.Value, memberPath, rules, context.Error, context.Dropped);
-            body.Members[named.Id] = new BodyMember { Name = named.Name, State = state };
+            body.Members[entry.Name] = entry.Value.GetString()!;
         }
+
+        ReadPlaces(body, json, placement, path, context);
     }
 
     /// <summary>Reads where a body's members stand in its formation; a place for a member it no longer has, or a position its formation no longer has, is left out with a warning (the member takes a free one).</summary>
@@ -345,7 +338,7 @@ public sealed partial class TacticsSection
 
         if (places.ValueKind != JsonValueKind.Object || places.EnumerateObject().Any(place => place.Value.ValueKind != JsonValueKind.String))
         {
-            context.Error($"{path}.places", "places is an object of each member's position ID by member ID.");
+            context.Error($"{path}.places", "places is an object of each member's position ID by character ID.");
             return;
         }
 
@@ -355,7 +348,7 @@ public sealed partial class TacticsSection
         foreach (JsonProperty place in places.EnumerateObject())
         {
             string position = place.Value.GetString()!;
-            if (!placement.Members.Any(member => member.Id == place.Name) || !positions.Contains(position) || body.Places.ContainsValue(position))
+            if (!body.Members.ContainsValue(place.Name) || !positions.Contains(position) || body.Places.ContainsValue(position))
             {
                 context.Dropped($"{path}.places.{place.Name}", $"'{body.Id}' has no member '{place.Name}' at a free position '{position}' of its formation any more; it takes a free position.");
                 continue;

@@ -16,13 +16,10 @@ public sealed class ResourcePoolValue
 /// <summary>
 /// What a creature carries from one fight into the next and through saves: its
 /// tracks, named resource pools, active conditions (with their bound values,
-/// single-unit expiry, slot, and periodic emission tick), the casts it has left
-/// and, for a monster member, whether it fell (a party member is out of the fight
-/// by <see cref="DefeatedRule"/>, read live from its tracks, and stores no flag).
-/// A party member keeps one on its <see cref="Characters.Character"/>, a tactics
-/// body's member on its <see cref="Domains.Tactics.BodyMember"/>. The tactics
-/// domain acts on it directly; a fight's own turn state (budgets, the action
-/// timeline) is not here.
+/// single-unit expiry, slot, and periodic emission tick) and the casts it has
+/// left. Whether it is down is read live from its tracks (<see cref="DefeatedRule"/>).
+/// Each <see cref="Characters.Character"/> keeps one. The tactics domain acts on it
+/// directly; a fight's own turn state (budgets, the action timeline) is not here.
 /// </summary>
 public sealed class DurableCombatantState
 {
@@ -41,13 +38,10 @@ public sealed class DurableCombatantState
     /// <summary>Casts left of the spells it has a number of times a day.</summary>
     public Dictionary<Definition, int> CastsLeft { get; } = [];
 
-    /// <summary>A monster member's fall by the combat's defeated rule; never set for a party member (see <see cref="DefeatedRule"/>).</summary>
-    public bool Defeated { get; set; }
-
     /// <summary>A separate copy, for a fight that changes it only when it ends.</summary>
     public DurableCombatantState Copy()
     {
-        DurableCombatantState copy = new() { Defeated = Defeated };
+        DurableCombatantState copy = new();
         CopyInto(copy);
         return copy;
     }
@@ -69,7 +63,6 @@ public sealed class DurableCombatantState
 
         ActiveConditions.CopyInto(into.ActiveConditions);
         Replace(into.CastsLeft, CastsLeft);
-        into.Defeated = Defeated;
     }
 
     /// <summary>Ends the conditions whose clock-millisecond timer is at or before <paramref name="nowMs"/> (optionally filtered by <paramref name="predicate"/>), and returns them.</summary>
@@ -115,23 +108,19 @@ public sealed class DurableCombatantState
     /// Writes <c>"conditions"</c> and, where it has them, <c>condition_values</c>,
     /// <c>condition_expiry_steps</c>,
     /// <c>condition_expiry_days</c>, <c>condition_expiry_ms</c>,
-    /// <c>condition_next_emit_ms</c>, <c>condition_next_turn_ms</c>, <c>casts_left</c> and <c>"defeated": true</c>.
+    /// <c>condition_next_emit_ms</c>, <c>condition_next_turn_ms</c> and <c>casts_left</c>.
     /// </summary>
     public void WriteConditions(Utf8JsonWriter writer)
     {
         ActiveConditions.WriteFields(writer);
         WriteMap(writer, "casts_left", CastsLeft, (name, value) => writer.WriteNumber(name, value));
-        if (Defeated)
-        {
-            writer.WriteBoolean("defeated", true);
-        }
     }
 
     /// <summary>The fields <see cref="WriteTracks"/> and <see cref="WriteConditions"/> write.</summary>
     public static IReadOnlyList<string> Fields { get; } =
     [
         "tracks", "pools", "conditions", "condition_values", "condition_expiry_steps",
-        "condition_expiry_days", "condition_expiry_ms", "condition_expiry_game_ms", "condition_next_emit_ms", "condition_next_turn_ms", "casts_left", "defeated",
+        "condition_expiry_days", "condition_expiry_ms", "condition_expiry_game_ms", "condition_next_emit_ms", "condition_next_turn_ms", "casts_left",
     ];
 
     /// <summary>
@@ -301,18 +290,6 @@ public sealed class DurableCombatantState
                         CastsLeft[spell] = left;
                     }
                 }
-            }
-        }
-
-        if (json.TryGetProperty("defeated", out JsonElement defeated))
-        {
-            if (defeated.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-            {
-                error($"{at}.defeated", "defeated must be true or false.");
-            }
-            else
-            {
-                Defeated = defeated.GetBoolean();
             }
         }
     }

@@ -238,20 +238,15 @@ public static class StimulusEngine
     {
         CampaignContext context = new(runner, dice, facts);
         bool downedToo = Combat.DefeatedRule.DownedConditions(runner.Rules);
-        if (Tactics.TacticsTargetProvider.TryParseMemberPlace(holder.Place.Key, out string areaId, out _, out string memberId))
-        {
-            Tactics.TacticalWorld? there = Tactics.TacticalWorld.OpenForArea(context, areaId, Tactics.TacticsDomain.Find(runner.State.Domains)!.Now(runner.State.Clock));
-            there?.Operate(memberId, condition, path);
-            return;
-        }
-
         if (holder.Character is not Characters.Character character || (!downedToo && Combat.DefeatedRule.Holds(runner.Rules, character)))
         {
             return;
         }
 
-        if (runner.State.Party.Contains(character)
-            && Tactics.TacticalWorld.Open(context, Tactics.TacticsDomain.Find(runner.State.Domains)?.Now(runner.State.Clock) ?? 0) is Tactics.TacticalWorld world
+        Tactics.TacticsState? tactics = Tactics.TacticsDomain.Find(runner.State.Domains);
+        string? areaId = runner.State.Party.Contains(character) ? runner.State.Area.QualifiedId : tactics?.WhereIs(character.Id)?.Area;
+        if (areaId is not null
+            && Tactics.TacticalWorld.OpenForArea(context, areaId, tactics?.Now(runner.State.Clock) ?? 0) is Tactics.TacticalWorld world
             && world.ActorById(character.Id) is not null)
         {
             world.Operate(character.Id, condition, path);
@@ -922,7 +917,10 @@ public static class StimulusEngine
                 if (expired)
                 {
                     holder.Conditions.Remove(entry.Condition);
-                    EmitCreatureConditionEndedFact(runner, holder, entry.Condition, dueSim, facts);
+                    if (holder.Character is Character held)
+                    {
+                        ConditionEnded(runner, held, entry.Condition, dueSim, facts);
+                    }
                     ConditionExpireSpec? onExpire = SystemicDefinitions.OnExpireOf(entry.Condition);
                     if (onExpire?.Text is not null)
                     {
@@ -1044,30 +1042,22 @@ public static class StimulusEngine
         }
     }
 
-    private static void EmitCreatureConditionEndedFact(
-        CampaignRunner runner,
-        ResolvedEntity holder,
-        Definition condition,
-        long atMs,
-        List<PlayFact> facts)
+    /// <summary>Says that <paramref name="character"/>'s condition ended, as those who can tell learn it: in the party, on the map or in the fight they are in.</summary>
+    internal static void ConditionEnded(CampaignRunner runner, Character character, Definition condition, long atMs, List<PlayFact> facts)
     {
-        if (holder.Place.Kind == EntityPlaceKind.PartyMember
-            && holder.Character is Character character
-            && runner.State.Party.IndexOf(character) is int memberIndex
-            && memberIndex >= 0
-            && memberIndex < runner.State.Party.Count)
+        int member = runner.State.Party.IndexOf(character) + 1;
+        if (member > 0)
         {
-            facts.Add(new SceneConditionFact(memberIndex + 1, runner.State.Party[memberIndex].Name, condition.Name, false));
+            facts.Add(new SceneConditionFact(member, character.Name, condition.Name, false));
         }
-        else if (holder.Character is Character other)
+        else if (Tactics.TacticsDomain.Find(runner.State.Domains)?.WhereIs(character.Id) is (string area, Tactics.TacticalBody body, _))
         {
-            runner.Fights.ConditionEnded(other, condition);
+            string bodyName = Tactics.TacticsArea.Find(runner.Rules, area)?.Placement(body.Id)?.Name ?? body.Id;
+            facts.Add(new Tactics.MemberConditionEndedFact(area, body.Id, bodyName, character.Id, character.Name, condition.Name, atMs));
         }
-        else if (holder.Kind == "bodymember"
-            && Tactics.TacticsTargetProvider.TryParseMemberPlace(holder.Place.Key, out string areaId, out string bodyId, out string memberId))
+        else
         {
-            string bodyName = Tactics.TacticsArea.Find(runner.Rules, areaId)?.Placement(bodyId)?.Name ?? bodyId;
-            facts.Add(new Tactics.MemberConditionEndedFact(areaId, bodyId, bodyName, memberId, holder.Name, condition.Name, atMs));
+            runner.Fights.ConditionEnded(character, condition);
         }
     }
 

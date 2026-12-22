@@ -471,12 +471,12 @@ public sealed class SharedWorldSimulationFollowUpTests
                 if (ev.target_place !== "object:tc-camp:arena@sensor") return;
                 if (ev.source_place === "object:tc-camp:arena@crate") set("pulses_from_crate", state.pulses_from_crate + 1);
                 if (ev.source_place === `character:${party().members[0]?.id ?? ""}`) set("pulses_from_party", state.pulses_from_party + 1);
-                if (ev.source_place === "bodymember:tc-camp:arena@gob:gob") set("pulses_from_goblin", state.pulses_from_goblin + 1);
+                if (ev.source_place === "character:tc-camp.arena.gob") set("pulses_from_goblin", state.pulses_from_goblin + 1);
             });
             project("parity", (state) => {
                 const cObj = systemic_conditions("object:tc-camp:arena@crate").map(c => c.id).join(",");
                 const cParty = systemic_conditions(`character:${party().members[0]?.id ?? ""}`).map(c => c.id).join(",");
-                const cGob = systemic_conditions("bodymember:tc-camp:arena@gob:gob").map(c => c.id).join(",");
+                const cGob = systemic_conditions("character:tc-camp.arena.gob").map(c => c.id).join(",");
                 return `p=${state.pulses_from_crate},${state.pulses_from_party},${state.pulses_from_goblin}|obj=${cObj}|party=${cParty}|gob=${cGob}`;
             });
             """);
@@ -506,7 +506,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             r.Begin(DeterministicRandom.Shared);
             r.Execute($"apply-cond object:tc-camp:arena@crate {conditionId}", DeterministicRandom.Shared);
             r.Execute($"apply-cond character:{r.State.Party[0].Id} {conditionId}", DeterministicRandom.Shared);
-            r.Execute($"apply-cond bodymember:tc-camp:arena@gob:gob {conditionId}", DeterministicRandom.Shared);
+            r.Execute($"apply-cond character:tc-camp.arena.gob {conditionId}", DeterministicRandom.Shared);
             return r;
         }
 
@@ -808,18 +808,18 @@ public sealed class SharedWorldSimulationFollowUpTests
                 op({ op: "manage_roster", action: "deactivate", member: "tc2-camp.hero" });
             });
             command("gob-hit", () => {
-                op({ op: "start_action", actor: "gob", action: "tc2-rules:gob_poke" });
+                op({ op: "start_action", actor: "tc2-camp.arena.gob", action: "tc2-rules:gob_poke" });
             });
             on("stimulus.delivered", (ev, state) => {
                 if (ev.target_place !== "object:tc2-camp:arena@sensor") return;
                 if (ev.source_place === `character:${party().members[0]?.id ?? ""}`) set("pulses_party0", state.pulses_party0 + 1);
                 if (ev.source_place === `character:${party().members[1]?.id ?? ""}`) set("pulses_party1", state.pulses_party1 + 1);
-                if (ev.source_place === "bodymember:tc2-camp:arena@gob:gob") set("pulses_goblin", state.pulses_goblin + 1);
+                if (ev.source_place === "character:tc2-camp.arena.gob") set("pulses_goblin", state.pulses_goblin + 1);
             });
             project("diag", (state) => {
                 const p0 = systemic_conditions(`character:${party().members[0]?.id ?? ""}`).map(c => c.id).join(",");
                 const p1 = systemic_conditions(`character:${party().members[1]?.id ?? ""}`).map(c => c.id).join(",");
-                const gob = systemic_conditions("bodymember:tc2-camp:arena@gob:gob").map(c => c.id).join(",");
+                const gob = systemic_conditions("character:tc2-camp.arena.gob").map(c => c.id).join(",");
                 return `p=${state.pulses_party0},${state.pulses_party1},${state.pulses_goblin}|p0=${p0}|p1=${p1}|gob=${gob}`;
             });
             """);
@@ -923,7 +923,7 @@ public sealed class SharedWorldSimulationFollowUpTests
             CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 4));
             r.Begin(DeterministicRandom.Shared);
             r.Execute("op-on tc2-camp:apply_siren_default tc2-camp.hero", DeterministicRandom.Shared);
-            r.Execute("op-on tc2-camp:apply_siren_default gob", DeterministicRandom.Shared);
+            r.Execute("op-on tc2-camp:apply_siren_default tc2-camp.arena.gob", DeterministicRandom.Shared);
 
             List<PlayFact> w = r.Execute("wait 1s", DeterministicRandom.Shared); // 60000 game ms > 2000ms -> both pulses & expiry on both!
             Assert.Contains("p=2,0,2|p0=tc2-rules:charred|p1=|gob=tc2-rules:charred", Diag(r), StringComparison.Ordinal);
@@ -1735,7 +1735,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                 Assert.Empty(nonlethal.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>());
 
                 // Monster control: lethal fire kills goblin via Tactics:
-                List<PlayFact> gobHit = r.Execute($"fire bodymember:{campId}:floor_a@gob:gob 2", DeterministicRandom.Shared);
+                List<PlayFact> gobHit = r.Execute($"fire character:{campId}.floor_a.gob 2", DeterministicRandom.Shared);
                 Assert.Single(gobHit.OfType<RustyTales.Core.Domains.Tactics.MemberDownFact>(), f => f.Name == "Goblin");
                 Assert.Equal(25, r.State.Party[0].Experience);
                 Assert.False(r.State.Ended);
@@ -1778,9 +1778,9 @@ public sealed class SharedWorldSimulationFollowUpTests
                 r.Execute("wait 1s", DeterministicRandom.Shared);
                 Assert.Contains("down=0|def=0|out=|dmg=1", Diag(r, toughCampId), StringComparison.Ordinal);
                 RustyTales.Core.Domains.Tactics.TacticsState tactics = RustyTales.Core.Domains.Tactics.TacticsDomain.StateOf(r.State.Domains);
-                RustyTales.Core.Domains.Tactics.BodyMember gob = tactics.Areas[$"{toughCampId}:floor_a"]["gob"].Members["gob"];
-                Assert.Equal(8m, gob.State.Tracks["hp"].Current);
-                Assert.Contains(gob.State.ActiveConditions.Entries, e => e.Condition.QualifiedId == "pd-rules:pained");
+                Character gob = r.State.Member(tactics.Areas[$"{toughCampId}:floor_a"]["gob"]);
+                Assert.Equal(8m, gob.Tracks["hp"].Current);
+                Assert.Contains(gob.ActiveConditions.Entries, e => e.Condition.QualifiedId == "pd-rules:pained");
             }
 
             // 6d. R12012-3: Continuous tactical area with physical companions — pointman (2 HP) falls first and triggers SwapLeader;

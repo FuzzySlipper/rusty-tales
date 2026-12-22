@@ -1,6 +1,7 @@
 using System.Numerics;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
@@ -70,13 +71,13 @@ internal sealed partial class TacticalWorld
     /// Faction hostility check supporting data-driven <c>tactics.factions</c> matrices and runtime provocation.
     /// Falls back to classic <c>fA != fB &amp;&amp; fA != "neutral" &amp;&amp; fB != "neutral"</c> when no matrix is declared.
     /// </summary>
-    internal bool IsHostile(TacticalBody from, TacticalBody to)
-    {
-        if (from == to || IsBodyDown(from) || IsBodyDown(to) || IsAwayFighting(from) || IsAwayFighting(to))
-        {
-            return false;
-        }
+    internal bool IsHostile(TacticalBody from, TacticalBody to) =>
+        // Whether anyone still stands is read from their tracks, so it is asked last.
+        from != to && AreOpposed(from, to) && !IsAwayFighting(from) && !IsAwayFighting(to) && !IsBodyDown(from) && !IsBodyDown(to);
 
+    /// <summary>Whether the two bodies' factions, or a provocation, set them against each other.</summary>
+    private bool AreOpposed(TacticalBody from, TacticalBody to)
+    {
         string fa = PlacementOf(from).Faction;
         string fb = PlacementOf(to).Faction;
         if (string.Equals(fa, fb, StringComparison.Ordinal))
@@ -787,7 +788,7 @@ internal sealed partial class TacticalWorld
             BodyPlacement placement = PlacementOf(body);
             double scale = linearFalloff ? Math.Clamp(1.0 - (dist / radius), 0.0, 1.0) : 1.0;
 
-            foreach (Actor hitActor in ActorsOf(body).Where(a => (a.Member is not null || a.Fighter is not null) && !Down(a)).ToList())
+            foreach (Actor hitActor in ActorsOf(body).Where(a => !Down(a)).ToList())
             {
                 if (Over || !_bodies.ContainsKey(body.Id))
                 {
@@ -796,6 +797,11 @@ internal sealed partial class TacticalWorld
 
                 bool fell = false;
                 decimal dealt = 0m;
+                if (hitActor.Member is not Character struck)
+                {
+                    continue;
+                }
+
                 if (hasDamage && SelfOf(hitActor) is Rules.Creature creature)
                 {
                     decimal raw = CampaignRunner.Located(evt, "$.damage", () =>
@@ -809,7 +815,7 @@ internal sealed partial class TacticalWorld
                     if (scaled > 0)
                     {
                         Rules.TrackOperations.TrackDamageResult dmg = Rules.TrackOperations.DamageWithAbsorption(_context.Rules, evaluator, creature, track, scaled, damageType);
-                        int memberIdx = hitActor.Member is not null ? Campaign.Party.IndexOf(hitActor.Member) + 1 : 0;
+                        int memberIdx = Campaign.Party.IndexOf(struck) + 1;
                         foreach ((Definition shieldTrack, decimal absorbed, decimal shieldRem) in dmg.Absorbed)
                         {
                             _context.Emit(new SceneDamageFact(memberIdx, hitActor.Name, shieldTrack, absorbed, shieldRem, damageType));
@@ -818,32 +824,13 @@ internal sealed partial class TacticalWorld
                         _context.Emit(new SceneDamageFact(memberIdx, hitActor.Name, track, dmg.PrimaryApplied, dmg.PrimaryRemaining, damageType));
                         dealt = dmg.PrimaryApplied;
 
-                        if (hitActor.Member is Characters.Character ch)
-                        {
-                            fell = Campaign.Party.Contains(ch) && Combat.DefeatedRule.Holds(_context.Rules, ch);
-                        }
-                        else if (hitActor.Fighter is BodyMember bm)
-                        {
-                            Definition? combat = Combat.DefeatedRule.DefaultCombat(_context.Rules);
-                            fell = combat is not null
-                                ? CampaignRunner.Located(combat, "$.defeated", () => evaluator.Evaluate(_context.Rules.Expression(combat, "$.defeated"), creature, null).Boolean)
-                                : dmg.PrimaryRemaining <= 0;
-                            bm.Defeated = fell;
-                        }
+                        fell = Combat.DefeatedRule.Holds(_context.Rules, struck);
                     }
                 }
 
                 if (!fell && hasOps)
                 {
-                    if (hitActor.Member is Characters.Character ch)
-                    {
-                        fell = _context.RunOperations(evt, "$.operations", ch, null);
-                    }
-                    else if (hitActor.Fighter is BodyMember bm)
-                    {
-                        MemberPlacement named = placement.Members.First(entry => entry.Id == hitActor.Id);
-                        fell = _context.RunOperations(evt, "$.operations", (Definition)named.Monster, bm);
-                    }
+                    fell = _context.RunOperations(evt, "$.operations", struck, null);
                 }
 
                 if (fell)
@@ -2089,9 +2076,11 @@ internal sealed partial class TacticalWorld
             // Remove stale non-party bodies so authored and newly-rolled spawned bodies repopulate fresh.
             foreach (string id in _bodies.Keys.Where(id => Setup.Party?.Id != id).ToList())
             {
+                Disband(_bodies[id]);
                 _bodies.Remove(id);
             }
 
+            RenewMembers();
             respawn.Spawned.Clear();
             needRoll = true;
         }

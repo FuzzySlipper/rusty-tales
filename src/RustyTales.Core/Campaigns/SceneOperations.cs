@@ -74,25 +74,24 @@ public sealed class SceneOperations(CampaignRunner runner)
             spellPower: spellPower,
             spellMaxPower: spellMaxPower,
             spell: spell));
-        Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, character);
+        Domains.Systemic.SystemicDomain.SyncClockIndex(State, character);
         if (hasCaster && !sameCharacter)
         {
-            Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, casterCharacter!);
+            Domains.Systemic.SystemicDomain.SyncClockIndex(State, casterCharacter!);
         }
 
         return damagedNonCombat && runner.PartyStatus.CheckNonCombatPartyDefeat(dice, facts);
     }
 
     /// <summary>
-    /// Runs <paramref name="operations"/> on a creature that is no party member (a tactical
-    /// body's monster member): its tracks and conditions are <paramref name="creature"/>'s
-    /// durable state. Operations that need a character (identify, uncurse, alter_stat,
-    /// alter_level) do nothing to it.
+    /// Runs <paramref name="operations"/> for a campaign with no one in the party: those that work on the world do,
+    /// and those that need a character (identify, alter_stat, alter_level) do nothing.
     /// </summary>
-    internal void ApplyToCreature(Definition owner, string operationsPath, JsonElement operations, Creature creature, DiceRoller dice, List<PlayFact> facts)
+    internal void ApplyWithoutParty(Definition owner, string operationsPath, JsonElement operations, DiceRoller dice, List<PlayFact> facts)
     {
         Evaluator evaluator = new(Rules, dice);
-        AllOrNothing([creature], () => ApplySceneOperationList(owner, operationsPath, operations, null, 0, creature, null, 0, creature, null, evaluator, dice, facts, null, null, check: null, outer: null, quietBasic: false));
+        Creature nobody = new("campaign");
+        ApplySceneOperationList(owner, operationsPath, operations, null, 0, nobody, null, 0, nobody, null, evaluator, dice, facts, null, null, check: null, outer: null, quietBasic: false);
     }
 
     // The states operations running now act on, each as it was when they began or time last moved.
@@ -142,11 +141,11 @@ public sealed class SceneOperations(CampaignRunner runner)
     internal void ApplyCombatAction(
         Definition combatAction,
         Creature attacker,
-        Character? attackerChar,
+        Character attackerChar,
         int attackerMember,
         ItemCopy? weapon,
         Creature defender,
-        Character? defenderChar,
+        Character defenderChar,
         int defenderMember,
         DiceRoller dice,
         List<PlayFact> facts)
@@ -154,14 +153,10 @@ public sealed class SceneOperations(CampaignRunner runner)
         bool damagedNonCombat = AllOrNothing(
             [attacker, defender],
             () => ResolveCombatAction(combatAction, attacker, attackerChar, attackerMember, weapon, defender, defenderChar, defenderMember, dice, facts));
-        if (defenderChar is not null)
+        Domains.Systemic.SystemicDomain.SyncClockIndex(State, defenderChar);
+        if (!ReferenceEquals(attackerChar, defenderChar))
         {
-            Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, defenderChar);
-        }
-
-        if (attackerChar is not null && !ReferenceEquals(attackerChar, defenderChar))
-        {
-            Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, attackerChar);
+            Domains.Systemic.SystemicDomain.SyncClockIndex(State, attackerChar);
         }
 
         if (damagedNonCombat)
@@ -173,11 +168,11 @@ public sealed class SceneOperations(CampaignRunner runner)
     private bool ResolveCombatAction(
         Definition combatAction,
         Creature attacker,
-        Character? attackerChar,
+        Character attackerChar,
         int attackerMember,
         ItemCopy? weapon,
         Creature defender,
-        Character? defenderChar,
+        Character defenderChar,
         int defenderMember,
         DiceRoller dice,
         List<PlayFact> facts)
@@ -210,7 +205,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     Scope(attacker, defender) with { Use = useParams, Item = weapon }).Number)
                 : 0m;
             checkResult = CampaignRunner.Located(combatAction, "$.check", () => evaluator.Check(checkDef, attacker, defender, bonus));
-            facts.Add(new SceneCheckFact(attackerMember, attackerChar?.Name ?? attacker.Label, checkDef.Name, checkResult)
+            facts.Add(new SceneCheckFact(attackerMember, attackerChar.Name, checkDef.Name, checkResult)
             {
                 Rolls = dice.Rolls.Skip(before).ToList(),
             });
@@ -365,7 +360,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     });
 
                     // Unify creature damage with systemic stimulus delivery when damage_type names a declared stimulus.
-                    if (damageType is not null && rawAmount > 0 && affectedCharacter is not null && affectedMember >= 1
+                    if (damageType is not null && rawAmount > 0 && affectedCharacter is not null
                         && Rules.Find(Domains.Systemic.SystemicDefinitions.Stimulus, damageType, out _) is Definition stimDef
                         && Domains.Systemic.SystemicDomain.Find(State.Domains) is Domains.Systemic.SystemicRuntimeState systemicRuntime)
                     {
@@ -576,16 +571,12 @@ public sealed class SceneOperations(CampaignRunner runner)
                         // Timers that earlier operations of this list set are due in the jump too.
                         if (character is not null)
                         {
-                            Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, character);
-                        }
-                        else
-                        {
-                            Domains.Systemic.SystemicDomain.SyncDurableClockIndex(State, creature.Durable);
+                            Domains.Systemic.SystemicDomain.SyncClockIndex(State, character);
                         }
 
                         if (selfCharacter is not null && !ReferenceEquals(selfCharacter, character))
                         {
-                            Domains.Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, selfCharacter);
+                            Domains.Systemic.SystemicDomain.SyncClockIndex(State, selfCharacter);
                         }
 
                         Settle();
@@ -1357,10 +1348,6 @@ public sealed class SceneOperations(CampaignRunner runner)
                                 Rolls = dice.Rolls.Skip(before).ToList(),
                             });
                         }
-                    }
-                    else if (affectedCharacter is null)
-                    {
-                        CharacterMutations.ApplySetStatToCreature(Rules, affectedCreature, stat, targetValue);
                     }
 
                     break;

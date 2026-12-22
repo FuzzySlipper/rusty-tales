@@ -11,21 +11,18 @@ namespace RustyTales.Core.Domains.Tactics;
 
 /// <summary>
 /// Registered <see cref="IWorldTargetProvider"/> owned by <see cref="TacticsDomain"/>.
-/// Exposes non-party tactical bodies (<c>body:&lt;area&gt;@&lt;bodyId&gt;</c>) and living tactical
-/// monster members (<c>bodymember:&lt;area&gt;@&lt;bodyId&gt;:&lt;memberId&gt;</c>) strictly from
-/// persisted <see cref="TacticsState.Areas"/> state for the requested area, routing track damage
-/// and defeat back through <see cref="TacticalWorld.OpenForArea"/>.
-/// Party members stay on their canonical <c>party:&lt;idx&gt;</c> place so dual lookup never double-hits.
+/// Exposes non-party tactical bodies (<c>body:&lt;area&gt;@&lt;bodyId&gt;</c>) and their members still
+/// standing (<c>character:&lt;id&gt;</c>, which <see cref="CharacterTargetProvider"/> resolves) strictly from
+/// persisted <see cref="TacticsState.Areas"/> state for the requested area.
+/// The party's own bodies are left to that provider, so nobody is found twice.
 /// </summary>
 internal sealed class TacticsTargetProvider : IWorldTargetProvider
 {
     public string Id => "tactics.bodies";
 
-    public IReadOnlyList<string> Prefixes => ["body", "bodymember", "corpse", "corpseitem"];
+    public IReadOnlyList<string> Prefixes => ["body", "corpse", "corpseitem"];
 
     public static string BodyPlace(string areaId, string bodyId) => $"body:{areaId}@{bodyId}";
-
-    public static string MemberPlace(string areaId, string bodyId, string memberId) => $"bodymember:{areaId}@{bodyId}:{memberId}";
 
     public static string CorpsePlace(string areaId, string corpseId) => $"corpse:{areaId}@{corpseId}";
 
@@ -35,16 +32,6 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
         if (TacticsDomain.Find(campaign.State) is not TacticsState tactics)
         {
             return null;
-        }
-
-        if (place.StartsWith("bodymember:", StringComparison.Ordinal))
-        {
-            if (!TryParseMemberPlace(place, out string areaId, out string bodyId, out string memberId))
-            {
-                return null;
-            }
-
-            return ResolveMember(campaign, tactics, areaId, bodyId, memberId);
         }
 
         if (place.StartsWith("body:", StringComparison.Ordinal))
@@ -104,7 +91,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
                 BodyPlacement? placement = world.Setup.ResolvePlacement(body.Id, tactics, campaign.Campaign.Party);
                 if (placement is null || placement.Party || placement.CompanionId is not null)
                 {
-                    // Party members and enabled physical companions are owned exclusively by PartyTargetProvider at canonical party:<idx>.
+                    // Party members and enabled physical companions are CharacterTargetProvider's.
                     continue;
                 }
 
@@ -114,25 +101,15 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
                     continue;
                 }
 
-                List<WorldTarget> livingMembers = [];
-                foreach (MemberPlacement mp in placement.Members)
-                {
-                    if (!body.Members.TryGetValue(mp.Id, out BodyMember? fighter))
-                    {
-                        continue;
-                    }
-
-                    WorldTarget? memberTarget = BuildMemberTarget(campaign, world, body, placement, mp, fighter, areaId);
-                    if (memberTarget is not null)
-                    {
-                        livingMembers.Add(memberTarget);
-                    }
-                }
+                List<WorldTarget> livingMembers = world.ActorsOf(body)
+                    .Where(actor => actor.Member is not null && !world.IsActorDown(actor))
+                    .Select(actor => MemberTarget(world, placement, actor, areaId))
+                    .ToList();
 
                 if (livingMembers.Count > 0)
                 {
                     // Emit one container-level body target for spatial queries (kinds: ["body"]) that does NOT
-                    // double-receive spatial stimuli alongside its living bodymember targets.
+                    // double-receive spatial stimuli alongside its members still standing.
                     yield return BuildBodyTarget(campaign, world, body, placement, areaId, receiveSpatialStimulus: false);
                     foreach (WorldTarget memberTarget in livingMembers)
                     {
@@ -208,20 +185,6 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
         CampaignContext campaign = CampaignContext.Of(context);
         if (TacticsDomain.Find(campaign.State) is TacticsState tactics)
         {
-            foreach ((string areaId, SortedDictionary<string, TacticalBody> bodies) in tactics.Areas)
-            {
-                foreach ((string bodyId, TacticalBody body) in bodies)
-                {
-                    foreach ((string memberId, BodyMember fighter) in body.Members)
-                    {
-                        if (fighter.State.ActiveConditions.Count > 0)
-                        {
-                            yield return MemberPlace(areaId, bodyId, memberId);
-                        }
-                    }
-                }
-            }
-
             foreach (TacticalCorpse corpse in tactics.Corpses)
             {
                 for (int idx = 0; idx < corpse.Items.Count; idx++)
@@ -247,22 +210,19 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
         }
     }
 
-    private static WorldTarget? ResolveMember(CampaignContext campaign, TacticsState tactics, string areaId, string bodyId, string memberId)
+    /// <summary>The target a character on a body other than the party's is, or null for anyone else.</summary>
+    internal static WorldTarget? MemberTarget(CampaignContext campaign, Character character)
     {
-        TacticalWorld? world = TacticalWorld.OpenReadOnlyForArea(campaign, areaId, tactics.Now(campaign.Campaign.Clock));
-        if (world is null || world.Body(bodyId) is not TacticalBody body)
+        if (TacticsDomain.Find(campaign.State) is not TacticsState tactics
+            || tactics.WhereIs(character.Id) is not (string areaId, TacticalBody body, _)
+            || TacticalWorld.OpenReadOnlyForArea(campaign, areaId, tactics.Now(campaign.Campaign.Clock)) is not TacticalWorld world
+            || world.Setup.ResolvePlacement(body.Id, tactics, campaign.Campaign.Party) is not BodyPlacement placement
+            || world.ActorsOf(body).FirstOrDefault(actor => actor.Member == character) is not TacticalWorld.Actor actor)
         {
             return null;
         }
 
-        BodyPlacement? placement = world.Setup.ResolvePlacement(body.Id, tactics, campaign.Campaign.Party);
-        if (placement is null || placement.Party || !body.Members.TryGetValue(memberId, out BodyMember? fighter))
-        {
-            return null;
-        }
-
-        MemberPlacement? mp = placement.Members.FirstOrDefault(m => string.Equals(m.Id, memberId, StringComparison.Ordinal));
-        return mp is null ? null : BuildMemberTarget(campaign, world, body, placement, mp, fighter, areaId);
+        return MemberTarget(world, placement, actor, areaId);
     }
 
     private static WorldTarget? ResolveBody(CampaignContext campaign, TacticsState tactics, string areaId, string bodyId)
@@ -279,106 +239,60 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
             return null;
         }
 
-        // For a single-member body addressed as body:<area>@<id>, resolve to its single standing member if present.
-        if (placement.Members.Count == 1)
+        // For a single-member body addressed as body:<area>@<id>, resolve to its single member if present.
+        if (placement.Members.Count == 1 && world.ActorsOf(body) is [{ Member: not null } only])
         {
-            MemberPlacement only = placement.Members[0];
-            if (body.Members.TryGetValue(only.Id, out BodyMember? fighter))
-            {
-                return BuildMemberTarget(campaign, world, body, placement, only, fighter, areaId);
-            }
+            return world.IsActorDown(only) ? null : MemberTarget(world, placement, only, areaId);
         }
 
         return BuildBodyTarget(campaign, world, body, placement, areaId, receiveSpatialStimulus: placement.Members.Count == 0);
     }
 
-    private static WorldTarget? BuildMemberTarget(
-        CampaignContext campaign,
-        TacticalWorld world,
-        TacticalBody body,
-        BodyPlacement placement,
-        MemberPlacement mp,
-        BodyMember fighter,
-        string areaId)
+    private static WorldTarget MemberTarget(TacticalWorld world, BodyPlacement placement, TacticalWorld.Actor actor, string areaId)
     {
-        if (fighter.Defeated)
-        {
-            return null;
-        }
-
-        Definition monsterDef = (Definition)mp.Monster;
-        Creature creature = Creature.OfMonster(campaign.Rules, monsterDef, fighter.Name, fighter.State);
-
+        TacticalBody body = actor.Body;
+        Character member = actor.Member!;
+        Creature creature = member.ToLiveCreature(member.Name);
         SpatialVec3 pos = world.WorldPosOf(body);
-        double wx = world.IsContinuous ? pos.X : body.X;
-        double wy = world.IsContinuous ? pos.Y : body.Y;
-        double wz = world.IsContinuous ? pos.Z : 0.0;
-        int cellX = world.IsContinuous ? (int)Math.Floor(pos.X) : body.X;
-        int cellY = world.IsContinuous ? (int)Math.Floor(pos.Y) : body.Y;
-
-        HashSet<string> tags = StimulusEngine.CollectCreatureTags(creature);
-        string placeKey = MemberPlace(areaId, body.Id, mp.Id);
         List<string> aliases = [];
         if (placement.Members.Count == 1)
         {
-            if (!string.Equals(body.Id, mp.Id, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(body.Id, actor.Local, StringComparison.OrdinalIgnoreCase))
             {
                 aliases.Add(body.Id);
             }
 
-            if (!string.Equals(placement.Name, fighter.Name, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(placement.Name, member.Name, StringComparison.OrdinalIgnoreCase))
             {
                 aliases.Add(placement.Name);
             }
         }
 
-        EntityPlace ep = EntityPlace.Custom(placeKey, areaId: areaId, targetId: mp.Id, x: cellX, y: cellY);
         ResolvedEntity resolved = new()
         {
-            Place = ep,
-            Name = fighter.Name,
-            Kind = "bodymember",
-            DisplayToken = mp.Id,
-            DefinitionId = monsterDef.QualifiedId,
-            LocalId = mp.Id,
-            Definition = monsterDef,
+            Place = EntityPlace.PartyMember(member.Id),
+            Name = member.Name,
+            Kind = CharacterTargetProvider.Kind,
+            DisplayToken = actor.Local,
+            DefinitionId = member.Template?.QualifiedId,
+            LocalId = actor.Local,
+            Definition = member.Template,
+            Character = member,
             Creature = creature,
-            Tags = tags,
-            Conditions = fighter.State.ActiveConditions,
+            Tags = StimulusEngine.CollectCreatureTags(creature),
+            Conditions = member.ActiveConditions,
             AreaId = areaId,
-            X = cellX,
-            Y = cellY,
-            WorldX = wx,
-            WorldY = wy,
-            WorldZ = wz,
-            ApplyTrackDamage = (runner, track, flooredAmount, stimulusId, dice, facts) =>
-            {
-                CampaignContext damageCtx = new(runner, dice, facts);
-                long nowMs = TacticsDomain.Find(runner.State.Domains)?.Now(runner.State.Clock) ?? runner.State.Clock.PresentMs;
-                TacticalWorld? liveWorld = TacticalWorld.OpenForArea(damageCtx, areaId, nowMs);
-                return liveWorld?.ApplyStimulusTrackDamage(body.Id, mp.Id, track, flooredAmount, stimulusId) == true;
-            },
+            X = world.IsContinuous ? (int)Math.Floor(pos.X) : body.X,
+            Y = world.IsContinuous ? (int)Math.Floor(pos.Y) : body.Y,
+            WorldX = world.IsContinuous ? pos.X : body.X,
+            WorldY = world.IsContinuous ? pos.Y : body.Y,
+            WorldZ = world.IsContinuous ? pos.Z : 0.0,
+            ApplyTrackDamage = CharacterTargetProvider.TrackDamageIn(areaId, member),
         };
-
         (double HalfX, double HalfY, double Height)? extents = world.IsContinuous
             ? (Math.Max(0.25, placement.Radius), Math.Max(0.25, placement.Radius), Math.Max(0.25, placement.Height))
             : null;
-
-        return new WorldTarget
-        {
-            Place = placeKey,
-            Name = fighter.Name,
-            Kind = "bodymember",
-            DisplayToken = mp.Id,
-            LocalId = mp.Id,
-            Aliases = aliases,
-            DefinitionId = monsterDef.QualifiedId,
-            AreaId = areaId,
-            Position = new WorldPoint(areaId, wx, wy, wz),
-            Extents = extents,
-            Tags = tags,
-            OwnerPayload = resolved,
-        };
+        return CoreTargetHelpers.WrapResolved(resolved, aliases, extents: extents);
     }
 
     private static WorldTarget BuildBodyTarget(
@@ -603,30 +517,6 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
 
         areaId = rest[..at];
         bodyId = rest[(at + 1)..];
-        return true;
-    }
-
-    internal static bool TryParseMemberPlace(string place, out string areaId, out string bodyId, out string memberId)
-    {
-        areaId = "";
-        bodyId = "";
-        memberId = "";
-        if (!place.StartsWith("bodymember:", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        string rest = place[11..];
-        int at = rest.IndexOf('@', StringComparison.Ordinal);
-        int lastColon = rest.LastIndexOf(':');
-        if (at <= 0 || lastColon <= at + 1 || lastColon >= rest.Length - 1)
-        {
-            return false;
-        }
-
-        areaId = rest[..at];
-        bodyId = rest[(at + 1)..lastColon];
-        memberId = rest[(lastColon + 1)..];
         return true;
     }
 }

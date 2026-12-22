@@ -68,7 +68,7 @@ internal static class TacticsScriptQueries
         "TacticalMember",
         "One member of a tactical body and its current vitality, tracks, conditions, and action status.",
         [
-            new("id", ExprType.Text, "Member ID (party character ID for the party body, monster member ID otherwise)."),
+            new("id", ExprType.Text, "The member's character ID."),
             new("name", ExprType.Text, "Display name."),
             new("alive", ExprType.Boolean, "True while standing (not defeated/down)."),
             new("busy", ExprType.Boolean, "True while running a timed_action."),
@@ -243,63 +243,31 @@ internal static class TacticsScriptQueries
 
             List<IReadOnlyList<(string Name, ScriptArg Value)>> members = [];
             int standing = 0;
-            if (placement.Party)
+            IEnumerable<Character> people = placement.Party
+                ? campaign.Campaign.Party
+                : body.Members.Values.Select(campaign.Campaign.Characters.AllCharacters.Find).OfType<Character>();
+            foreach (Character member in people)
             {
-                foreach (Character member in campaign.Campaign.Party)
+                bool alive = !RpgScriptReads.IsMemberDown(campaign, member);
+                if (alive)
                 {
-                    bool alive = !RpgScriptReads.IsMemberDown(campaign, member);
-                    if (alive)
-                    {
-                        standing++;
-                    }
-
-                    RunningAction? running = body.Actors.TryGetValue(member.Id, out ActorState? actorState)
-                        ? actorState.Action
-                        : null;
-                    Creature creature = member.ToCreature();
-                    List<IReadOnlyList<(string Name, ScriptArg Value)>> tracks = ReadTracks(campaign.Rules, evaluator, creature);
-                    List<string> conditions = member.Conditions.Select(c => c.Id).ToList();
-                    members.Add(
-                    [
-                        ("id", ScriptArg.Of(member.Id)),
-                        ("name", ScriptArg.Of(member.Name)),
-                        ("alive", ScriptArg.Of(alive)),
-                        ("busy", ScriptArg.Of(running is not null)),
-                        ("action", running is not null ? ScriptArg.Of(running.Action) : ScriptArg.Null),
-                        ("phase", running is not null ? ScriptArg.Of(running.PhaseName) : ScriptArg.Null),
-                        ("tracks", ScriptArg.Records(tracks)),
-                        ("conditions", ScriptArg.List(conditions)),
-                    ]);
+                    standing++;
                 }
-            }
-            else
-            {
-                foreach ((string memberId, BodyMember member) in body.Members)
-                {
-                    bool alive = !member.Defeated;
-                    if (alive)
-                    {
-                        standing++;
-                    }
 
-                    RunningAction? running = body.Actors.TryGetValue(memberId, out ActorState? actorState)
-                        ? actorState.Action
-                        : null;
-                    MemberPlacement? mp = placement.Members.FirstOrDefault(m => m.Id == memberId);
-                    List<IReadOnlyList<(string Name, ScriptArg Value)>> tracks = ReadBodyMemberTracks(campaign.Rules, evaluator, member, mp);
-                    List<string> conditions = member.State.Conditions.Select(c => c.Id).ToList();
-                    members.Add(
-                    [
-                        ("id", ScriptArg.Of(memberId)),
-                        ("name", ScriptArg.Of(member.Name)),
-                        ("alive", ScriptArg.Of(alive)),
-                        ("busy", ScriptArg.Of(running is not null)),
-                        ("action", running is not null ? ScriptArg.Of(running.Action) : ScriptArg.Null),
-                        ("phase", running is not null ? ScriptArg.Of(running.PhaseName) : ScriptArg.Null),
-                        ("tracks", ScriptArg.Records(tracks)),
-                        ("conditions", ScriptArg.List(conditions)),
-                    ]);
-                }
+                RunningAction? running = body.Actors.TryGetValue(member.Id, out ActorState? actorState)
+                    ? actorState.Action
+                    : null;
+                members.Add(
+                [
+                    ("id", ScriptArg.Of(member.Id)),
+                    ("name", ScriptArg.Of(member.Name)),
+                    ("alive", ScriptArg.Of(alive)),
+                    ("busy", ScriptArg.Of(running is not null)),
+                    ("action", running is not null ? ScriptArg.Of(running.Action) : ScriptArg.Null),
+                    ("phase", running is not null ? ScriptArg.Of(running.PhaseName) : ScriptArg.Null),
+                    ("tracks", ScriptArg.Records(ReadTracks(campaign.Rules, evaluator, member.ToLiveCreature()))),
+                    ("conditions", ScriptArg.List(member.Conditions.Select(condition => condition.Id).ToList())),
+                ]);
             }
 
             bodies.Add(
@@ -534,49 +502,6 @@ internal static class TacticsScriptQueries
                 ("current", ScriptArg.Of(current)),
                 ("max", ScriptArg.Of(max)),
             ]);
-        }
-
-        return list;
-    }
-
-    private static List<IReadOnlyList<(string Name, ScriptArg Value)>> ReadBodyMemberTracks(
-        RuleSet rules,
-        Evaluator evaluator,
-        BodyMember member,
-        MemberPlacement? placement)
-    {
-        Creature? creature = null;
-        if (placement is not null)
-        {
-            creature = new Creature(member.Name, member.State);
-            creature.Become(rules, (Definition)placement.Monster);
-        }
-
-        List<IReadOnlyList<(string Name, ScriptArg Value)>> list = [];
-        foreach (Definition track in rules.Tracks.Values)
-        {
-            if (member.State.Tracks.TryGetValue(track.Id, out TrackValue? tv))
-            {
-                decimal max = tv.Max ?? (creature is not null ? evaluator.KnownTrackMax(creature, track) ?? 0m : 0m);
-                decimal current = tv.Current ?? max;
-                list.Add(
-                [
-                    ("id", ScriptArg.Of(track.Id)),
-                    ("name", ScriptArg.Of(track.Name)),
-                    ("current", ScriptArg.Of(current)),
-                    ("max", ScriptArg.Of(max)),
-                ]);
-            }
-            else if (creature is not null && evaluator.KnownTrackMax(creature, track) is decimal knownMax)
-            {
-                list.Add(
-                [
-                    ("id", ScriptArg.Of(track.Id)),
-                    ("name", ScriptArg.Of(track.Name)),
-                    ("current", ScriptArg.Of(knownMax)),
-                    ("max", ScriptArg.Of(knownMax)),
-                ]);
-            }
         }
 
         return list;

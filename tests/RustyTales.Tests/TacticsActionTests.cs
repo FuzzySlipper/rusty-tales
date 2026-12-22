@@ -211,7 +211,7 @@ public sealed class TacticsActionTests
         ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tactics-skirmish"), [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
         string report = TacticsMovementTests.Report(set);
         Assert.Contains("tactics.actions", report, StringComparison.Ordinal);
-        Assert.Contains("'Raider' isn't the party", report, StringComparison.Ordinal);
+        Assert.Contains("'Raider' has no members", report, StringComparison.Ordinal);
         Assert.Contains("uses a musket", report, StringComparison.Ordinal);
     }
 

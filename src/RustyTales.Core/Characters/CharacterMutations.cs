@@ -51,10 +51,6 @@ public static class CharacterMutations
     public static bool ApplySetStat(RuleSet rules, Character character, string stat, decimal value, out decimal delta, out decimal after) =>
         ChangeStat(rules, StatHolder.Of(character), stat, value, 0, out delta, out after);
 
-    /// <summary>Applies <c>set_stat</c> immediately to an in-combat/tactical <see cref="Creature"/>.</summary>
-    public static bool ApplySetStatToCreature(RuleSet rules, Creature creature, string stat, decimal value) =>
-        ChangeStat(rules, StatHolder.Of(creature), stat, value, 0, out _, out _);
-
     /// <summary>
     /// Applies <c>alter_stat</c> immediately to an in-combat <see cref="Creature"/>
     /// so subsequent checks and damage rolls reflect the change during the fight,
