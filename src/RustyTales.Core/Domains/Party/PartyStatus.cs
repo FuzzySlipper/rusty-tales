@@ -82,7 +82,7 @@ public sealed class PartyStatus(CampaignRunner runner)
         string entryName = restore[(slash + 1)..];
         if (Rules.Find(DefinitionTypes.Area, areaRef, out _) is not Definition targetArea
             || !targetArea.Json.TryGetProperty("entries", out JsonElement entries)
-            || !entries.TryGetProperty(entryName, out JsonElement entryJson))
+            || !entries.TryGetProperty(entryName, out _))
         {
             return false;
         }
@@ -109,12 +109,7 @@ public sealed class PartyStatus(CampaignRunner runner)
 
         Systemic.SystemicDomain.MarkClockIndexDirty(State);
 
-        runner.ClearPresentation();
-        GridExploration.PlaceAt(State, targetArea, entryJson);
-        runner.Actors.SnapScheduled(State.Area);
-        runner.SyncTactics(dice, facts);
-        facts.Add(new ArrivedFact(targetArea.Name, State.X, State.Y, State.Facing));
-        runner.RaiseAreaEntered(fallenArea.QualifiedId, entryName, dice, facts);
+        runner.MovePartyToArea(targetArea, entryName, dice, facts, carry: false);
         RaiseDefeated(fallenArea, "respawned", dice, facts);
         return true;
     }
@@ -163,12 +158,7 @@ public sealed class PartyStatus(CampaignRunner runner)
 
         Definition hubArea = Rules.Reference(State.Campaign, "$.wipe.area");
         string hubEntry = wipe.GetProperty("entry").GetString()!;
-        runner.ClearPresentation();
-        GridExploration.PlaceAt(State, hubArea, hubArea.Json.GetProperty("entries").GetProperty(hubEntry));
-        runner.Actors.SnapScheduled(State.Area);
-        runner.SyncTactics(dice, facts);
-        facts.Add(new ArrivedFact(hubArea.Name, State.X, State.Y, State.Facing));
-        runner.RaiseAreaEntered(strandedArea.QualifiedId, hubEntry, dice, facts);
+        runner.MovePartyToArea(hubArea, hubEntry, dice, facts, carry: false);
         if (wipe.TryGetProperty("event", out _))
         {
             runner.Chain.Run(Rules.Reference(State.Campaign, "$.wipe.event"), dice, facts);

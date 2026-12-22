@@ -1049,6 +1049,11 @@ public sealed class SceneOperations(CampaignRunner runner)
                         break;
                     }
 
+                    Facing? facing = operation.TryGetProperty("facing", out JsonElement facingEl)
+                        && facingEl.ValueKind == JsonValueKind.String
+                        && Facings.TryParse(facingEl.GetString()!, out Facing parsedFacing)
+                            ? parsedFacing
+                            : null;
                     Definition targetArea = State.Area;
                     string? areaToken = operation.TryGetProperty("area_expr", out _)
                         ? CampaignRunner.Located(owner, $"{path}.area_expr", () => evaluator.Evaluate(
@@ -1089,37 +1094,13 @@ public sealed class SceneOperations(CampaignRunner runner)
                             break;
                         }
 
-                        runner.MovePartyToArea(targetArea, entryName, dice, facts);
-                        if (operation.TryGetProperty("facing", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String
-                            && Facings.TryParse(fEl.GetString()!, out Facing parsedFacing))
-                        {
-                            State.Facing = parsedFacing;
-                        }
-
+                        runner.MovePartyToArea(targetArea, entryName, dice, facts, facing);
                         break;
                     }
 
                     if (operation.TryGetProperty("at", out JsonElement tpAtEl) && tpAtEl.ValueKind == JsonValueKind.Array && tpAtEl.GetArrayLength() >= 2)
                     {
-                        Definition previousArea = State.Area;
-                        int tx = tpAtEl[0].GetInt32();
-                        int ty = tpAtEl[1].GetInt32();
-                        State.Area = targetArea;
-                        State.X = tx;
-                        State.Y = ty;
-                        if (operation.TryGetProperty("facing", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String
-                            && Facings.TryParse(fEl.GetString()!, out Facing parsedFacing))
-                        {
-                            State.Facing = parsedFacing;
-                        }
-
-                        facts.Add(new ArrivedFact(targetArea.Name, State.X, State.Y, State.Facing));
-                        runner.SyncTactics(dice, facts);
-                        if (targetArea != previousArea)
-                        {
-                            runner.RaiseAreaEntered(previousArea.QualifiedId, "", dice, facts);
-                        }
-
+                        runner.MovePartyToCell(targetArea, tpAtEl[0].GetInt32(), tpAtEl[1].GetInt32(), facing ?? State.Facing, dice, facts);
                         break;
                     }
 

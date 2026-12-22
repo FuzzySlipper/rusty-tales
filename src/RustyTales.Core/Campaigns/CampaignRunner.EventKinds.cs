@@ -62,22 +62,53 @@ public sealed partial class CampaignRunner
         }
     }
 
-    internal void MovePartyToArea(Definition area, string entryName, DiceRoller dice, List<PlayFact> facts)
+    /// <summary>
+    /// Moves the party to a named entry. <paramref name="facing"/> overrides the entry's own; without
+    /// <paramref name="carry"/> (a wiped or respawned party) whatever it had attached stays behind.
+    /// </summary>
+    internal void MovePartyToArea(
+        Definition area,
+        string entryName,
+        DiceRoller dice,
+        List<PlayFact> facts,
+        Facing? facing = null,
+        bool carry = true)
     {
         Definition previousArea = _state.Area;
-        ClearPresentation();
         GridExploration.PlaceAt(_state, area, area.Json.GetProperty("entries").GetProperty(entryName));
-        Board.HandleAreaTransition(previousArea, area, _state.X, _state.Y, facts);
-        Actors.SnapScheduled(_state.Area);
-        Domains.Systemic.SystemicDomain.InitializeCurrentArea(this);
-        if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "spinner"))
+        if (facing is Facing turned)
         {
-            _state.Facing = (Facing)(dice.Roll(1, 4) - 1);
+            GridExploration.Face(_state, turned);
+        }
+
+        ArriveFrom(previousArea, entryName, carry, dice, facts);
+    }
+
+    /// <summary>Moves the party to a cell with no entry of its own: a teleport's or a pit's landing, or across a sector's edge.</summary>
+    internal void MovePartyToCell(Definition area, int x, int y, Facing facing, DiceRoller dice, List<PlayFact> facts)
+    {
+        Definition previousArea = _state.Area;
+        GridExploration.PlaceAt(_state, area, x, y, facing);
+        ArriveFrom(previousArea, "", carry: true, dice, facts);
+    }
+
+    /// <summary>Everything that follows from the party standing somewhere it didn't walk to, whichever way it got there.</summary>
+    private void ArriveFrom(Definition previousArea, string entryName, bool carry, DiceRoller dice, List<PlayFact> facts)
+    {
+        Definition area = _state.Area;
+        ClearPresentation();
+        Board.HandleRelocation(previousArea, area, _state.X, _state.Y, carry, facts);
+        Actors.SnapScheduled(area);
+        Domains.Systemic.SystemicDomain.InitializeCurrentArea(this);
+        if (Grid.CellFlag(area, _state.X, _state.Y, "spinner"))
+        {
+            GridExploration.Face(_state, (Facing)(dice.Roll(1, 4) - 1));
         }
 
         facts.Add(new ArrivedFact(area.Name, _state.X, _state.Y, _state.Facing));
         SyncTactics(dice, facts);
-        if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "antimagic"))
+        Lighting.RecordExploredCells();
+        if (Grid.CellFlag(area, _state.X, _state.Y, "antimagic"))
         {
             Upkeep.DispelAntiMagicConditions(facts);
         }
@@ -88,6 +119,9 @@ public sealed partial class CampaignRunner
             Puzzles.SyncWeightedTriggers(_state.Area, dice, facts);
         }
 
-        RaiseAreaEntered(previousArea.QualifiedId, entryName, dice, facts);
+        if (area != previousArea || entryName.Length > 0)
+        {
+            RaiseAreaEntered(previousArea.QualifiedId, entryName, dice, facts);
+        }
     }
 }

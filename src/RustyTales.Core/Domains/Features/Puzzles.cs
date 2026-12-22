@@ -1632,36 +1632,13 @@ public sealed class Puzzles(CampaignRunner runner)
             return true;
         }
 
-        State.Area = pit.TargetArea;
-        State.X = pit.DestX;
-        State.Y = pit.DestY;
-        string pitEntryName = "";
         if (pitJson.TryGetProperty("to_entry", out JsonElement entryEl))
         {
-            pitEntryName = entryEl.GetString()!;
-            if (pit.TargetArea.Json.TryGetProperty("entries", out JsonElement entries)
-                && entries.TryGetProperty(pitEntryName, out JsonElement entryObj)
-                && entryObj.TryGetProperty("facing", out JsonElement facingEl)
-                && Facings.TryParse(facingEl.GetString()!, out Facing parsedFacing))
-            {
-                State.Facing = parsedFacing;
-            }
+            runner.MovePartyToArea(pit.TargetArea, entryEl.GetString()!, dice, facts);
         }
-
-        if (pit.TargetArea != sourceArea)
+        else
         {
-            runner.Actors.SnapScheduled(State.Area);
-        }
-
-        runner.ClearPresentation();
-        runner.SyncTactics(dice, facts);
-        runner.Lighting.RecordExploredCells();
-        facts.Add(new MovedFact(State.X, State.Y, State.Facing));
-        SyncWeightedTriggers(sourceArea, dice, facts);
-        if (pit.TargetArea != sourceArea)
-        {
-            SyncWeightedTriggers(pit.TargetArea, dice, facts);
-            runner.RaiseAreaEntered(sourceArea.QualifiedId, pitEntryName, dice, facts);
+            runner.MovePartyToCell(pit.TargetArea, pit.DestX, pit.DestY, State.Facing, dice, facts);
         }
 
         return true;

@@ -71,7 +71,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         Find(state.Domains) is { Active: true } pose && pose.Area == state.Area ? pose.Pose : null;
 
     /// <summary>Initializes or updates continuous pose whenever the party starts in or teleports to an area.</summary>
-    public static void SyncOnPlace(CampaignState state, Definition area, JsonElement entry)
+    public static void SyncOnPlace(CampaignState state, Definition area, Func<ContinuousAreaConfig, WorldPose> arrival)
     {
         if (Find(state.Domains) is not ContinuousPoseState poseState)
         {
@@ -84,9 +84,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             return;
         }
 
-        ContinuousAreaConfig config = ContinuousAreaConfig.Read(area);
-        WorldPose entryPose = config.EntryPose(area, entry);
-        poseState.Place(area, entryPose);
+        poseState.Place(area, arrival(ContinuousAreaConfig.Read(area)));
         SyncGridPosition(state, area, poseState);
     }
 

@@ -751,6 +751,14 @@ keeps between commands is `EventsDomain`'s `events` save section (version 1:
 `view_event` the latest events left); a queued event, asset or view event
 that is gone or no longer fits is dropped with a warning.
 
+Whatever puts the party somewhere it did not walk to (a teleport event or operation, a
+pit, a sector exit, a portal, a travel service, a respawn, a wipe) calls
+`MovePartyToArea` for a named entry or `MovePartyToCell` for a bare cell, in the same
+file. Both place the party, with its pose in a continuous area, then do everything that
+follows from arriving: attached objects, scheduled actors, area conditions, spinner,
+antimagic, the weighted plates at both ends and `area.entered`, which is raised for a
+new area or a named entry.
+
 An event chain's choices are `ChoicesDomain` in `Domains/Events/`. `Choices`
 opens the `menu` event kind and answers `choose <n>`: a menu's option, or the
 member who makes a check or pays when the event's member is "choose"

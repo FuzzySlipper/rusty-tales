@@ -456,36 +456,15 @@ public sealed record ContinuousAreaConfig(
     /// <summary>Resolves a continuous arrival <see cref="WorldPose"/> from an area's named entry.</summary>
     public WorldPose EntryPose(Definition area, JsonElement entry)
     {
-        double x;
-        double y;
-        double z;
+        WorldPoint point;
         if (entry.TryGetProperty("pos", out JsonElement posEl))
         {
-            x = posEl[0].GetDouble();
-            y = posEl[1].GetDouble();
-            z = posEl[2].GetDouble();
+            point = new WorldPoint(area.QualifiedId, posEl[0].GetDouble(), posEl[1].GetDouble(), posEl[2].GetDouble());
         }
         else
         {
             JsonElement at = entry.GetProperty("at");
-            x = at[0].GetInt32() + 0.5;
-            y = at[1].GetInt32() + 0.5;
-            if (Geometry?.FloorZ is double gz)
-            {
-                z = gz;
-            }
-            else if (area.Json.TryGetProperty("voxels", out _)
-                && area.Json.TryGetProperty("map", out JsonElement mapEl)
-                && mapEl.ValueKind == JsonValueKind.Array
-                && AreaMap.Parse(mapEl.EnumerateArray().Select(r => r.GetString()!).ToList(), []) is AreaMap map)
-            {
-                AreaVoxels voxels = AreaVoxels.Read(area, "", map.Width, map.Height);
-                z = voxels.GroundAt((float)x, (float)y);
-            }
-            else
-            {
-                z = 0.0;
-            }
+            point = CellPoint(area, at[0].GetInt32(), at[1].GetInt32());
         }
 
         double yaw;
@@ -503,7 +482,28 @@ public sealed record ContinuousAreaConfig(
             ? Math.Clamp(pitchEl.GetDouble(), PitchMin, PitchMax)
             : 0.0;
 
-        return new WorldPose(new WorldPoint(area.QualifiedId, x, y, z), yaw, pitch);
+        return new WorldPose(point, yaw, pitch);
+    }
+
+    /// <summary>The middle of a cell, at the height of its floor.</summary>
+    public WorldPoint CellPoint(Definition area, int cellX, int cellY)
+    {
+        double x = cellX + 0.5;
+        double y = cellY + 0.5;
+        double z = 0.0;
+        if (Geometry?.FloorZ is double floor)
+        {
+            z = floor;
+        }
+        else if (area.Json.TryGetProperty("voxels", out _)
+            && area.Json.TryGetProperty("map", out JsonElement mapEl)
+            && mapEl.ValueKind == JsonValueKind.Array
+            && AreaMap.Parse(mapEl.EnumerateArray().Select(r => r.GetString()!).ToList(), []) is AreaMap map)
+        {
+            z = AreaVoxels.Read(area, "", map.Width, map.Height).GroundAt((float)x, (float)y);
+        }
+
+        return new WorldPoint(area.QualifiedId, x, y, z);
     }
 
     /// <summary>Classifies the surface at a ground point (in Tales axes: X east, Y south, Z up) and/or collision part surface ID.</summary>

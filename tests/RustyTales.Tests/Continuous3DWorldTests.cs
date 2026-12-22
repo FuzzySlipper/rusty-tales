@@ -166,7 +166,7 @@ public sealed class Continuous3DWorldTests
                 // 8. Indoor flight restriction: move into indoor cellar and verify flight is refused even with can_fly == true.
                 state.Variables["can_fly"] = Value.Of(true);
                 Definition cellar = rules.OfType(DefinitionTypes.Area).Single(a => a.Id == "cellar");
-                ContinuousWorldDomain.SyncOnPlace(state, cellar, cellar.Json.GetProperty("entries").GetProperty("in"));
+                ContinuousWorldDomain.SyncOnPlace(state, cellar, config => config.EntryPose(cellar, cellar.Json.GetProperty("entries").GetProperty("in")));
                 List<PlayFact> indoorFly = runner.Execute("fly up", DeterministicRandom.Shared);
                 Assert.Contains(indoorFly.OfType<RefusedFact>(), r => r.Reason.Contains("indoors", StringComparison.OrdinalIgnoreCase));
             }

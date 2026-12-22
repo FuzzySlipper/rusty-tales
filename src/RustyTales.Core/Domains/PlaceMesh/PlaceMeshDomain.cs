@@ -1159,14 +1159,8 @@ public sealed class PlaceMeshDomain : ITalesDomain
             facts.Add(new TextFact(text));
         }
 
-        runner.ClearPresentation();
-        JsonElement entryJson = destArea.Json.GetProperty("entries").GetProperty(entryName);
-        GridExploration.PlaceAt(state, destArea, entryJson);
-        runner.Actors.SnapScheduled(state.Area);
         facts.Add(new PlaceTravelFact(previousArea.QualifiedId, destArea.QualifiedId, entryName, days, currency, cost));
-        facts.Add(new ArrivedFact(destArea.Name, state.X, state.Y, state.Facing));
-        runner.SyncTactics(dice, facts);
-        runner.RaiseAreaEntered(previousArea.QualifiedId, entryName, dice, facts);
+        runner.MovePartyToArea(destArea, entryName, dice, facts);
         return true;
     }
 

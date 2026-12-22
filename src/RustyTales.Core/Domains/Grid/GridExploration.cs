@@ -1907,6 +1907,27 @@ public sealed class GridExploration(CampaignRunner runner)
         state.Y = entry.GetProperty("at")[1].GetInt32();
         Facings.TryParse(entry.GetProperty("facing").GetString()!, out Facing facing);
         state.Facing = facing;
-        ContinuousWorldDomain.SyncOnPlace(state, area, entry);
+        ContinuousWorldDomain.SyncOnPlace(state, area, config => config.EntryPose(area, entry));
+    }
+
+    /// <summary>Stands the party on a cell, or in the middle of it at ground level in a continuous area.</summary>
+    internal static void PlaceAt(CampaignState state, Definition area, int x, int y, Facing facing)
+    {
+        state.PendingLootTables.Clear();
+        state.Area = area;
+        state.X = x;
+        state.Y = y;
+        state.Facing = facing;
+        ContinuousWorldDomain.SyncOnPlace(state, area, config => new WorldPose(config.CellPoint(area, x, y), (int)facing * 90.0));
+    }
+
+    /// <summary>Turns the party, and its pose with it in a continuous area.</summary>
+    internal static void Face(CampaignState state, Facing facing)
+    {
+        state.Facing = facing;
+        if (ContinuousWorldDomain.IsActive(state))
+        {
+            ContinuousWorldDomain.StateOf(state.Domains).Yaw = (int)facing * 90.0;
+        }
     }
 }

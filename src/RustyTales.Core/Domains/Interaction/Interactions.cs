@@ -465,24 +465,16 @@ public sealed class Interactions(CampaignRunner runner)
         string sourceAreaId = area.QualifiedId;
         int sourceX = State.X;
         int sourceY = State.Y;
-        State.Area = targetArea;
-        State.X = destX;
-        State.Y = destY;
-        State.Facing = destFacing;
-        runner.Board.HandleAreaTransition(area, targetArea, destX, destY, facts);
         State.ElapsedSteps++;
-        State.PendingLootTables.Clear();
-        runner.ClearPresentation();
-        runner.Actors.SnapScheduled(targetArea);
-
-        if (runner.Grid.CellFlag(targetArea, destX, destY, "spinner"))
+        if (targetEntryName.Length > 0)
         {
-            State.Facing = (Facing)(dice.Roll(1, 4) - 1);
+            runner.MovePartyToArea(targetArea, targetEntryName, dice, facts);
+        }
+        else
+        {
+            runner.MovePartyToCell(targetArea, destX, destY, destFacing, dice, facts);
         }
 
-        facts.Add(new ArrivedFact(targetArea.Name, destX, destY, State.Facing));
-        runner.SyncTactics(dice, facts);
-        runner.RaiseAreaEntered(area.QualifiedId, targetEntryName, dice, facts);
         runner.Grid.CompleteMovementStep(dice, facts, sourceX, sourceY, cause: "sector_exit", sourceAreaId: sourceAreaId);
         return true;
     }

@@ -1121,15 +1121,24 @@ public sealed class BoardObjects(CampaignRunner runner)
         }
     }
 
-    /// <summary>Relocates party-attached pieces when the party moves between areas (if <c>carry_across_areas</c> allows it; otherwise detaches them cleanly).</summary>
-    public void HandleAreaTransition(Definition fromArea, Definition toArea, int destPartyX, int destPartyY, List<PlayFact>? facts = null)
+    /// <summary>
+    /// Brings party-attached pieces along when the party lands somewhere it didn't walk to. A piece that doesn't fit there is
+    /// left behind, and all of them are without <paramref name="carry"/> or when <c>carry_across_areas</c> is off for either area.
+    /// </summary>
+    internal void HandleRelocation(Definition fromArea, Definition toArea, int destPartyX, int destPartyY, bool carry, List<PlayFact> facts)
     {
-        if (State.Features.AttachedObjects.Count == 0 || fromArea == toArea)
+        if (State.Features.AttachedObjects.Count == 0)
         {
             return;
         }
 
-        if (!CarryAcrossAreas(fromArea) || !CarryAcrossAreas(toArea))
+        if (carry && fromArea == toArea)
+        {
+            MoveAttachmentsWithin(toArea, destPartyX, destPartyY);
+            return;
+        }
+
+        if (!carry || !CarryAcrossAreas(fromArea) || !CarryAcrossAreas(toArea))
         {
             State.Features.AttachedObjects.RemoveAll(a => string.Equals(a.AreaId, fromArea.QualifiedId, StringComparison.Ordinal));
             return;
@@ -1207,6 +1216,24 @@ public sealed class BoardObjects(CampaignRunner runner)
                 State.Features.DynamicObjects[KeyOf(toArea.QualifiedId, migrated.Id)] = migrated;
                 att.AreaId = toArea.QualifiedId;
                 MoveBehaviors(fromArea.QualifiedId, toArea.QualifiedId, migrated.Id, facts);
+            }
+        }
+    }
+
+    private void MoveAttachmentsWithin(Definition area, int partyX, int partyY)
+    {
+        HashSet<string> attachedIds = AttachedIdsIn(area);
+        foreach (AttachedBoardObject att in State.Features.AttachedObjects.Where(a => a.AreaId == area.QualifiedId).ToList())
+        {
+            (int x, int y) = (partyX + att.Dx, partyY + att.Dy);
+            if (Find(area, att.Id) is BoardObject held
+                && IsFootprintClear(area, x, y, held.Width, held.Height, attachedIds, checkParty: true, out _, out _))
+            {
+                SetObjectPositionInternal(area, att.Id, x, y);
+            }
+            else
+            {
+                State.Features.AttachedObjects.Remove(att);
             }
         }
     }
