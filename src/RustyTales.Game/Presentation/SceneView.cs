@@ -45,6 +45,7 @@ internal sealed class SceneView : IDisposable
 
     private readonly IEngineContext _engine;
     private readonly ModuleLibrary _library;
+    private ModuleSet? _previewSet;
     private readonly SceneIds _ids = new();
     private readonly SceneArt _art;
     private readonly SceneRenderers _renderers;
@@ -386,6 +387,9 @@ internal sealed class SceneView : IDisposable
 
     /// <summary>The decal images currently placed in the view (rusty-engine #11971).</summary>
     internal DecalImage Decals => _fx.Decals;
+
+    /// <summary>The module an FX preview takes its pictures from, loaded with what it requires, whether or not a campaign is open; null when the product doesn't have it.</summary>
+    internal ModuleSet? PreviewSetFor(string module) => _previewSet = _library.Newest(module, _previewSet);
 
     internal RenderResource? PreviewTextureFor(ModuleSet set, Definition asset) => _art.TextureFor(set, asset);
 
@@ -913,7 +917,7 @@ internal sealed class SceneView : IDisposable
     {
         if (_fxPreview.IsActive)
         {
-            if (_fxPreview.Tick(_frames, _presentSeconds))
+            if (_fxPreview.Tick(_presentSeconds))
             {
                 ShowFxPreview();
             }

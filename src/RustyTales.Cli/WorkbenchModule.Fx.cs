@@ -234,7 +234,8 @@ internal sealed partial class WorkbenchModule
                     detail.Fx.ToJsonString(),
                     Str(body, "stage"),
                     OptNum(body, "bloomIntensity"),
-                    OptNum(body, "bloomThreshold"));
+                    OptNum(body, "bloomThreshold"),
+                    target.Id);
                 PlaytestSession.CommandResult cmdRes = _playtest.ExecuteCommand(cmd);
                 previewPushed = cmdRes.Ok;
                 previewOutput = cmdRes.Ok ? cmdRes.Output : cmdRes.Error;
@@ -318,7 +319,8 @@ internal sealed partial class WorkbenchModule
             fxJsonText,
             Str(body, "stage"),
             OptNum(body, "bloomIntensity"),
-            OptNum(body, "bloomThreshold"));
+            OptNum(body, "bloomThreshold"),
+            ResolveFxModule(moduleId, fxId)?.Id);
         PlaytestSession.CommandResult cmdRes = _playtest.ExecuteCommand(cmd);
         if (!cmdRes.Ok)
         {
@@ -503,13 +505,14 @@ internal sealed partial class WorkbenchModule
         response.OutputStream.Write(bytes, 0, bytes.Length);
     }
 
-    private static string BuildPreviewCommand(string fxJson, string? stage, double? bloomIntensity, double? bloomThreshold)
+    /// <summary>The command that previews <paramref name="fxJson"/> with <paramref name="module"/>'s pictures.</summary>
+    internal static string BuildPreviewCommand(string fxJson, string? stage, double? bloomIntensity, double? bloomThreshold, string? module)
     {
         string b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(fxJson));
         string stageArg = string.IsNullOrWhiteSpace(stage) ? "dungeon_cell" : stage.Trim();
         string biArg = (bloomIntensity ?? 0.45).ToString(CultureInfo.InvariantCulture);
         string btArg = (bloomThreshold ?? 0.95).ToString(CultureInfo.InvariantCulture);
-        return $"tales.fx.preview b64:{b64} {stageArg} {biArg} {btArg}";
+        return $"tales.fx.preview b64:{b64} {stageArg} {biArg} {btArg} {module ?? "-"}";
     }
 
     private List<FxModuleTarget> WritableFxModules()

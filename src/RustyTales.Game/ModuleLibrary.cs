@@ -141,6 +141,32 @@ internal sealed class ModuleLibrary(Func<List<string>, List<ProductContentBundle
         return set!;
     }
 
+    /// <summary>
+    /// The newest version of module <paramref name="id"/> with what it requires, or null without one.
+    /// <paramref name="known"/>, an earlier answer, comes back while every module in it is still there unchanged.
+    /// </summary>
+    public ModuleSet? Newest(string id, ModuleSet? known)
+    {
+        ModuleSet? set = null;
+        WithBundles([], sources =>
+        {
+            BundleModuleSource? root = sources
+                .Select(source => (Source: source, Manifest: ManifestReader.Read(source, [])))
+                .Where(entry => entry.Manifest?.Id == id)
+                .MaxBy(entry => entry.Manifest!.Version).Source;
+            if (root is null)
+            {
+                return;
+            }
+
+            HashSet<string> present = sources.Select(source => source.Identity).ToHashSet(StringComparer.Ordinal);
+            set = known?.Root?.Source.Identity == root.Identity && known.LoadOrder.All(loaded => present.Contains(loaded.Manifest.Source.Identity!))
+                ? known
+                : ModuleLoader.Load(root, sources, sources.Select(source => source.Location).ToList(), HowToAdd, domains: Domains);
+        });
+        return set;
+    }
+
     /// <summary>Every module the product has (its bundles and the module library), as (id, version).</summary>
     public List<(string Id, ModuleVersion Version)> Present()
     {

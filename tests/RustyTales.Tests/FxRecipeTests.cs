@@ -160,6 +160,87 @@ public sealed class FxRecipeTests
         });
     }
 
+    /// <summary>
+    /// FX Studio's preview starts the Game at its title screen: the recipe's pictures come from the module it
+    /// names, a strip without a frame_count plays every frame, and its sprites follow the preview's own clock.
+    /// </summary>
+    [Fact]
+    public void AFreshPreviewShowsItsModulesPicturesAtThePreviewsSpeed()
+    {
+        using TempModules modules = new();
+        string artDir = modules.Module("art", "assets");
+        File.WriteAllBytes(Path.Combine(artDir, "strip.png"), TestFiles.SolidPng(32, 16, 240, 160, 40));
+        modules.Write("art/assets.json", """
+            [
+              { "type": "asset", "id": "strip", "media": "sheet", "file": "strip.png", "frame_size": [16, 16], "animations": { "burn": { "frames": [0, 1], "fps": 10 } } },
+              { "type": "asset", "id": "sigil", "media": "image", "file": "strip.png" }
+            ]
+            """);
+        string rpak = Path.Combine(modules.Root, "art.rpak");
+        Assert.Null(ContentPacker.Pack(artDir, rpak));
+        const string fxJson = """
+            {
+              "id": "everything", "name": "Everything",
+              "particles": [{ "sprite": "strip", "flipbook_fps": 8 }],
+              "sprites": [{ "asset": "art:strip" }],
+              "lights": [{ "color": "#ffaa44" }],
+              "decals": [{ "asset": "sigil" }]
+            }
+            """;
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => [ProductContentBundle.OpenContainer(engine.Content, rpak)]);
+            GameSession session = new(library);
+            session.Refresh();
+            Assert.Null(session.Set);
+            using SceneView view = new(engine, library);
+            TalesDebugModule debug = new(session, engine, () => view.Show(session), view);
+            string payload = "b64:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(fxJson));
+
+            JsonNode bare = JsonNode.Parse(debug.FxPreview(payload, null, null, null, "-").Message)!;
+            Assert.Equal(["strip", "art:strip", "sigil"], bare["missing"]!.AsArray().Select(name => name!.GetValue<string>()));
+            Assert.False(debug.FxPreview(payload, null, null, null, "nowhere").Succeeded);
+
+            DebugCommandResult shown = debug.FxPreview(payload, null, null, null, "art");
+            Assert.True(shown.Succeeded, shown.Message);
+            Assert.Empty(JsonNode.Parse(shown.Message)!["missing"]!.AsArray());
+            AssertEveryLayer(debug);
+            Assert.Equal(2, Assert.Single(view.FxPreview.Recipe!.Particles).FrameCount);
+
+            // At 10 frames a second, the second frame comes after 100 ms: six of the Game's frames, or 24 at a quarter speed.
+            void Play(int updates)
+            {
+                for (int update = 0; update < updates; update++)
+                {
+                    view.Advance((ulong)update, 1, 1.0 / 60.0, 1.0 / 60.0);
+                    view.Tick();
+                }
+            }
+
+            Assert.Equal([0], view.FxPreview.SpriteFrames);
+            Play(7);
+            Assert.Equal([1], view.FxPreview.SpriteFrames);
+            debug.FxTrigger();
+            debug.FxTimeScale("0.25");
+            Play(20);
+            Assert.Equal([0], view.FxPreview.SpriteFrames);
+            Play(8);
+            Assert.Equal([1], view.FxPreview.SpriteFrames);
+
+            // Paused, only stepping moves it.
+            debug.FxTimeScale("0");
+            debug.FxTrigger();
+            Play(60);
+            Assert.Equal([0], view.FxPreview.SpriteFrames);
+            debug.FxStep("20");
+            Assert.Equal([0], view.FxPreview.SpriteFrames);
+            debug.FxStep("8");
+            Assert.Equal([1], view.FxPreview.SpriteFrames);
+        });
+    }
+
     private static void AssertEveryLayer(TalesDebugModule debug)
     {
         JsonNode status = JsonNode.Parse(debug.FxStatus().Message)!;
@@ -171,6 +252,6 @@ public sealed class FxRecipeTests
     private static FxRecipe Parse(string json)
     {
         using JsonDocument document = JsonDocument.Parse(json);
-        return FxRecipe.Parse("test", document.RootElement, (_, _) => null);
+        return FxRecipe.Parse("test", document.RootElement, null, (_, _) => null);
     }
 }

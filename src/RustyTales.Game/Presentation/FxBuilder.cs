@@ -164,17 +164,17 @@ internal sealed class FxBuilder(IEngineContext engine, DecalImage decals) : IDis
             material));
         handles.Add(appearance);
 
-        SpritePlayback? playback = Playback(layer.Animation, picture, appearance, atlas);
-        if (playback is not null)
+        FxSpriteAnimation? animation = Animation(layer.Animation, picture, appearance, atlas);
+        if (animation is not null)
         {
-            handles.Add(playback);
+            handles.Add(animation.Playback);
         }
 
-        return new FxSprite(objectId, appearance, playback, layer.Offset);
+        return new FxSprite(objectId, appearance, animation, layer.Offset);
     }
 
     /// <summary>Starts the sheet's <paramref name="animation"/>, or its first one; null for a still picture.</summary>
-    private SpritePlayback? Playback(string? animation, Definition picture, Appearance appearance, SpriteAtlas atlas)
+    private FxSpriteAnimation? Animation(string? animation, Definition picture, Appearance appearance, SpriteAtlas atlas)
     {
         if (!picture.Json.TryGetProperty("animations", out JsonElement animations))
         {
@@ -191,9 +191,9 @@ internal sealed class FxBuilder(IEngineContext engine, DecalImage decals) : IDis
             return null;
         }
 
-        double seconds = 1.0 / chosen.GetProperty("fps").GetDouble();
+        double fps = chosen.GetProperty("fps").GetDouble();
         SpritePlaybackFrame[] played = chosen.GetProperty("frames").EnumerateArray()
-            .Select(frame => new SpritePlaybackFrame((uint)frame.GetInt32(), seconds))
+            .Select(frame => new SpritePlaybackFrame((uint)frame.GetInt32(), 1.0 / fps))
             .ToArray();
         bool loop = !chosen.TryGetProperty("loop", out JsonElement repeats) || repeats.GetBoolean();
         SpritePlayback playback = engine.Graphics.CreateSpritePlayback(new SpritePlaybackCreateRequest(
@@ -204,7 +204,7 @@ internal sealed class FxBuilder(IEngineContext engine, DecalImage decals) : IDis
             loop ? SpritePlaybackLoopMode.Loop : SpritePlaybackLoopMode.OneShot,
             1));
         engine.Graphics.ControlSpritePlayback(new SpritePlaybackControlRequest(playback, SpritePlaybackControl.Start));
-        return playback;
+        return new FxSpriteAnimation(engine.Graphics, playback, played.Length, fps, loop);
     }
 
     private static byte[] SoftDotPng(int size)

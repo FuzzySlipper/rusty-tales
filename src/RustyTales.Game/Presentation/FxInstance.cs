@@ -57,10 +57,22 @@ internal sealed class FxInstance(Vector3 anchor, bool visible)
         bool changed = false;
         foreach (FxSprite sprite in Sprites)
         {
-            if (frames is not null && sprite.Playback is SpritePlayback playback)
+            if (frames is not null && sprite.Animation is FxSpriteAnimation animation)
             {
-                changed |= frames.Advance(playback);
+                changed |= frames.Advance(animation.Playback);
             }
+        }
+
+        return changed;
+    }
+
+    /// <summary>Shows animated sprites as they are <paramref name="seconds"/> after they started, for a caller with its own clock; true when one changed.</summary>
+    public bool ShowSpritesAt(double seconds)
+    {
+        bool changed = false;
+        foreach (FxSprite sprite in Sprites)
+        {
+            changed |= sprite.Animation?.ShowAt(seconds) ?? false;
         }
 
         return changed;
@@ -186,7 +198,44 @@ internal sealed class FxEmitter : IDisposable
 }
 
 /// <summary>One sprite layer: its appearance, and its place from the fx's anchor.</summary>
-internal sealed record FxSprite(ulong ObjectId, Appearance Appearance, SpritePlayback? Playback, Vector3 Offset);
+internal sealed record FxSprite(ulong ObjectId, Appearance Appearance, FxSpriteAnimation? Animation, Vector3 Offset);
+
+/// <summary>A sprite layer's playing sheet animation, and the frame of it a caller that keeps its own clock chose last.</summary>
+internal sealed class FxSpriteAnimation(IGraphicsService graphics, SpritePlayback playback, int frames, double framesPerSecond, bool loop)
+{
+    private int? _chosen;
+
+    public SpritePlayback Playback => playback;
+
+    /// <summary>The place in the animation <see cref="ShowAt"/> chose last; null while the Engine plays it.</summary>
+    public int? Chosen => _chosen;
+
+    /// <summary>The place in the animation shown at <paramref name="seconds"/> after it started.</summary>
+    private int FrameAt(double seconds)
+    {
+        long passed = (long)Math.Floor((seconds * framesPerSecond) + 1e-6);
+        return (int)(loop ? passed % frames : Math.Min(passed, frames - 1));
+    }
+
+    /// <summary>Stops the Engine's own playing and shows the frame at <paramref name="seconds"/>; true when that is another frame.</summary>
+    public bool ShowAt(double seconds)
+    {
+        int frame = FrameAt(seconds);
+        if (_chosen == frame)
+        {
+            return false;
+        }
+
+        if (_chosen is null)
+        {
+            graphics.ControlSpritePlayback(new SpritePlaybackControlRequest(playback, SpritePlaybackControl.Pause));
+        }
+
+        _chosen = frame;
+        graphics.SelectSpritePlaybackFrame(new SpritePlaybackFrameSelectionRequest(playback, (uint)frame));
+        return true;
+    }
+}
 
 /// <summary>One point light, flickering as its layer says.</summary>
 internal sealed class FxLight : IDisposable

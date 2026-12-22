@@ -9,6 +9,7 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Modules;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Rules;
@@ -74,7 +75,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             "tales.seat-play <name> <command>       Run a console/play/combat command as a seated external agent",
             "tales.heal                             Restore every party member's tracks and clear conditions",
             "tales.deliver <stim> <amount> <target> Dev/debug: deliver a systemic stimulus directly to an entity or tile (`tile:x,y`)",
-            "tales.fx.preview <b64|json> [stage] [bloom] [threshold]  Preview a live FX recipe on the Engine FX Preview Stage",
+            "tales.fx.preview <b64|json> <stage> <bloom> <threshold> <module>  Preview a live FX recipe on the Engine FX Preview Stage, with <module>'s pictures (- for the open campaign's)",
             "tales.fx.stage <dungeon_cell|first_person|side_view|tactical>  Switch the FX Preview Stage backdrop and camera",
             "tales.fx.timescale <scale>             Set FX Preview timescale (1.0 normal, 0.25 slow-mo, 0 pause)",
             "tales.fx.bloom <intensity> [threshold] Set FX Preview post-process bloom",
@@ -1640,7 +1641,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
     }
 
     [DebugCommand("tales.fx.preview", Description = "Preview an editable FX JSON recipe (raw JSON or b64:<base64>) on the live Engine FX Preview Stage.")]
-    public DebugCommandResult FxPreview(string payload, string? stage = null, string? bloomIntensity = null, string? bloomThreshold = null)
+    public DebugCommandResult FxPreview(string payload, string? stage = null, string? bloomIntensity = null, string? bloomThreshold = null, string? module = null)
     {
         if (_view is null)
         {
@@ -1687,13 +1688,21 @@ public sealed class TalesDebugModule : IDebugCommandModule
 
         try
         {
+            ModuleSet? pictures = _session.Set;
+            string? from = string.IsNullOrWhiteSpace(module) || module == "-" ? null : module;
+            if (from is not null && (pictures = _view.PreviewSetFor(from)) is null)
+            {
+                return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"There is no module '{from}' here to take the fx's pictures from.");
+            }
+
             _view.FxPreview.SetPreview(
                 json,
                 stage,
                 bloom,
                 threshold,
-                _session.Set,
-                _view.PreviewTextureFor);
+                pictures,
+                _view.PreviewTextureFor,
+                from);
             _publish();
             return DebugCommandResult.Success(_view.FxPreview.Readout().ToJsonString());
         }

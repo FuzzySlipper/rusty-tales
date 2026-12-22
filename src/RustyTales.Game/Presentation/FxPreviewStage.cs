@@ -63,6 +63,7 @@ public sealed class FxPreviewStage : IDisposable
     private Light? _stageRimLight;
 
     private FxRecipe? _recipe;
+    private List<string> _missing = [];
     private RuleSet? _rules;
     private Func<Definition, RenderResource?> _textureFor = _ => null;
     private FxInstance? _shown;
@@ -112,14 +113,18 @@ public sealed class FxPreviewStage : IDisposable
     public int ActiveSpriteCount => _shown?.Sprites.Count ?? 0;
     public int ActiveDecalCount => _decals.Count;
 
-    /// <summary>Loads or hot-reloads an editable FX JSON recipe onto the live Engine preview stage.</summary>
+    /// <summary>
+    /// Loads or hot-reloads an editable FX JSON recipe onto the live Engine preview stage. Its pictures come
+    /// from <paramref name="activeSet"/>; an ID without a module is one of <paramref name="module"/>'s, when given.
+    /// </summary>
     public void SetPreview(
         string fxJson,
         string? stageMode = null,
         float? bloomIntensity = null,
         float? bloomThreshold = null,
         ModuleSet? activeSet = null,
-        Func<ModuleSet, Definition, RenderResource?>? textureFor = null)
+        Func<ModuleSet, Definition, RenderResource?>? textureFor = null,
+        string? module = null)
     {
         using JsonDocument doc = JsonDocument.Parse(fxJson);
         if (doc.RootElement.ValueKind != JsonValueKind.Object)
@@ -130,10 +135,22 @@ public sealed class FxPreviewStage : IDisposable
         JsonElement root = doc.RootElement;
         string id = root.TryGetProperty("id", out JsonElement idEl) ? idEl.GetString()! : "preview_fx";
         RuleSet? rules = activeSet?.Rules;
+        List<string> missing = [];
         FxRecipe recipe = FxRecipe.Parse(
             id,
             root,
-            (path, text) => rules is not null && rules.Find(DefinitionTypes.Asset, text, out _) is Definition asset ? rules.PictureStill(asset) : null);
+            rules,
+            (path, text) =>
+            {
+                string asset = module is null || text.Contains(':') ? text : $"{module}:{text}";
+                Definition? picture = rules is not null && rules.Find(DefinitionTypes.Asset, asset, out _) is Definition found ? rules.PictureStill(found) : null;
+                if (picture is null)
+                {
+                    missing.Add(text);
+                }
+
+                return picture;
+            });
         if (!string.IsNullOrWhiteSpace(stageMode))
         {
             _stageMode = NormalizeStage(stageMode);
@@ -150,6 +167,7 @@ public sealed class FxPreviewStage : IDisposable
         }
 
         _recipe = recipe;
+        _missing = missing;
         _rules = rules;
         _textureFor = activeSet is not null && textureFor is not null ? asset => textureFor(activeSet, asset) : _ => null;
         _fxName = root.TryGetProperty("name", out JsonElement nameEl) ? nameEl.GetString() : id;
@@ -227,6 +245,13 @@ public sealed class FxPreviewStage : IDisposable
         AdvanceInternal(dt);
     }
 
+    /// <summary>The place in its animation each animated sprite shows now.</summary>
+    internal IReadOnlyList<int> SpriteFrames =>
+        _shown?.Sprites.Select(sprite => sprite.Animation?.Chosen).OfType<int>().ToList() ?? [];
+
+    /// <summary>The recipe on show, with its pictures and frame counts resolved.</summary>
+    internal FxRecipe? Recipe => _recipe;
+
     /// <summary>Leaves FX preview mode and disposes all preview emitters/lights/decals.</summary>
     public void Clear()
     {
@@ -237,6 +262,7 @@ public sealed class FxPreviewStage : IDisposable
 
         IsActive = false;
         _recipe = null;
+        _missing = [];
         _rules = null;
         _textureFor = _ => null;
         _fxName = null;
@@ -379,21 +405,8 @@ public sealed class FxPreviewStage : IDisposable
     }
 
     /// <summary>Advances lights, sprites, burst auto-replay and projectile motion; true when the scene must be shown again.</summary>
-    public bool Tick(PlaybackFrames frames, double deltaSeconds)
-    {
-        if (!IsActive)
-        {
-            return false;
-        }
-
-        if (_timeScale <= 0.001f)
-        {
-            return false;
-        }
-
-        bool changed = AdvanceInternal(deltaSeconds * _timeScale);
-        return (_shown?.Tick(frames, _elapsedSeconds) ?? false) || changed;
-    }
+    public bool Tick(double deltaSeconds) =>
+        IsActive && _timeScale > 0.001f && AdvanceInternal(deltaSeconds * _timeScale);
 
     public void ReleaseRetired()
     {
@@ -422,6 +435,7 @@ public sealed class FxPreviewStage : IDisposable
             ["lights"] = ActiveLightCount,
             ["decals"] = ActiveDecalCount,
             ["isBurst"] = _hasBurstLayer,
+            ["missing"] = new JsonArray(_missing.Select(text => (JsonNode)text).ToArray()),
         };
     }
 
@@ -451,7 +465,7 @@ public sealed class FxPreviewStage : IDisposable
         _gridMat?.Dispose();
     }
 
-    /// <summary>Moves the preview on; true when its sprites were replaced or moved.</summary>
+    /// <summary>Moves the preview on; true when its sprites were replaced, moved or turned to another frame.</summary>
     private bool AdvanceInternal(double dt)
     {
         _elapsedSeconds += dt;
@@ -468,7 +482,8 @@ public sealed class FxPreviewStage : IDisposable
         }
 
         PlaceShown();
-        return ActiveSpriteCount > 0 && (replayed || Flies);
+        bool turned = _shown?.ShowSpritesAt(_cycleElapsed) ?? false;
+        return turned || (ActiveSpriteCount > 0 && (replayed || Flies));
     }
 
     /// <summary>Whether the fx flies from the caster to the target on this stage.</summary>
@@ -518,6 +533,7 @@ public sealed class FxPreviewStage : IDisposable
         Vector3 anchor = CurrentFxAnchor();
         FxRecipe played = recipe with { Particles = [.. recipe.Particles.Select(layer => AtSpeed(layer, _timeScale))] };
         _shown = _fx.Builder.Build(played, _rules, _textureFor, _previewIds, anchor, visible: true, pivot, spriteOrder: 10);
+        _shown.ShowSpritesAt(_cycleElapsed);
         _decals = _shown.TakeDecals();
         foreach (FxDecal decal in _decals)
         {

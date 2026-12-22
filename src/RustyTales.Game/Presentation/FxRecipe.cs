@@ -23,18 +23,19 @@ internal sealed record FxRecipe(
     public static FxRecipe Of(RuleSet rules, Definition fx) => Parse(
         fx.Id,
         fx.Json,
+        rules,
         (path, _) => rules.TryReference(fx, path) is Definition asset ? rules.PictureStill(asset) : null);
 
     /// <summary>
-    /// The recipe in <paramref name="json"/>. <paramref name="pictureFor"/> gives the drawable picture a
+    /// The recipe in <paramref name="json"/>, with <paramref name="rules"/> for the pictures' sizes. <paramref name="pictureFor"/> gives the drawable picture a
     /// reference names (its JSON path, then its text), or null when there is none to draw.
     /// </summary>
-    public static FxRecipe Parse(string id, JsonElement json, Func<string, string, Definition?> pictureFor)
+    public static FxRecipe Parse(string id, JsonElement json, RuleSet? rules, Func<string, string, Definition?> pictureFor)
     {
         return new FxRecipe(
             id,
             json.TryGetProperty("duration", out JsonElement duration) ? (float)duration.GetDouble() : null,
-            Layers(json, "particles", (layer, path) => Particle(layer, Picture(layer, path, "sprite"))),
+            Layers(json, "particles", (layer, path) => Particle(layer, rules, Picture(layer, path, "sprite"))),
             Layers(json, "sprites", (layer, path) => Sprite(layer, Picture(layer, path, "asset"))),
             Layers(json, "lights", (layer, _) => Light(layer)),
             Layers(json, "decals", (layer, path) => Decal(layer, Picture(layer, path, "asset"))));
@@ -57,11 +58,11 @@ internal sealed record FxRecipe(
         return layers;
     }
 
-    private static FxParticleLayer Particle(JsonElement json, Definition? sprite)
+    private static FxParticleLayer Particle(JsonElement json, RuleSet? rules, Definition? sprite)
     {
         bool burst = Is(json, "mode", "burst");
         int frames = json.TryGetProperty("frame_count", out JsonElement declared) ? declared.GetInt32()
-            : sprite is not null && sprite.Json.TryGetProperty("frame_count", out JsonElement sheetFrames) ? sheetFrames.GetInt32()
+            : sprite is not null && rules is not null ? StripFrames(rules, sprite)
             : 1;
         (float lifeMin, float lifeMax) = json.TryGetProperty("lifetime", out JsonElement life)
             ? ((float)life[0].GetDouble(), (float)life[1].GetDouble())
@@ -90,6 +91,19 @@ internal sealed record FxRecipe(
             SizeCurve = SizeCurve(json),
             ColorCurve = ColorCurve(json),
         };
+    }
+
+    /// <summary>How many frames a particle's picture has across: the count its sheet gives, else as many as fit its image.</summary>
+    private static int StripFrames(RuleSet rules, Definition picture)
+    {
+        if (picture.Json.TryGetProperty("frame_count", out JsonElement declared))
+        {
+            return declared.GetInt32();
+        }
+
+        return Media.MediaOf(picture) == "sheet" && rules.ImageSizes.TryGetValue(picture, out (int Width, int Height) size)
+            ? size.Width / picture.Json.GetProperty("frame_size")[0].GetInt32()
+            : 1;
     }
 
     private static FxSpriteLayer Sprite(JsonElement json, Definition? picture)
