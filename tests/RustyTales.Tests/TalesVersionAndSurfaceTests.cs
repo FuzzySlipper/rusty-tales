@@ -21,9 +21,9 @@ public sealed class TalesVersionAndSurfaceTests
     [Fact]
     public void Tales_version_and_cli_flag_report_canonical_version_and_release_tag()
     {
-        Assert.Equal(new ModuleVersion(0, 1, 0), TalesVersion.Current);
-        Assert.Equal("0.1.0", TalesVersion.Text);
-        Assert.Equal("tales-v0.1.0", TalesVersion.ReleaseTag);
+        Assert.Equal(new ModuleVersion(0, 1, 1), TalesVersion.Current);
+        Assert.Equal("0.1.1", TalesVersion.Text);
+        Assert.Equal("tales-v0.1.1", TalesVersion.ReleaseTag);
         Assert.False(string.IsNullOrWhiteSpace(TalesVersion.EngineVersion));
 
         StringWriter textOut = new();

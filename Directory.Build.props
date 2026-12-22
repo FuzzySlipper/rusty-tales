@@ -10,7 +10,7 @@
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <!-- Canonical Rusty Tales release version (MAJOR.MINOR.PATCH).
          Release tags use tales-v$(TalesVersion), distinct from module release tags (<id>-v<version>). -->
-    <TalesVersion>0.1.0</TalesVersion>
+    <TalesVersion>0.1.1</TalesVersion>
     <Version>$(TalesVersion)</Version>
   </PropertyGroup>
   <PropertyGroup>
