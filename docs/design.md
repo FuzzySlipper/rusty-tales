@@ -766,6 +766,34 @@ with native modules records the Tales commit it builds against in its
 
 #### Scripts
 
+`module.json` may declare reusable shapes under top-level `schemas`, even in
+a data-only module. Each name is local to its declaring module; within that
+module, use `{ "ref": "Background" }` wherever a script schema is accepted.
+The owning module and name together identify the shape. Forward references are
+allowed; cycles are not. An inherited or patched data schema resolves names in
+the module that authored that schema field. A data definition's `schema`, script state, behavior
+config and exported contracts all use the same reader and value checks.
+
+```json
+"schemas": {
+  "Background": { "record": { "home": "string", "note": "string?" } },
+  "Notice": { "tagged": { "tag": "kind", "variants": {
+    "sale": { "item": "string", "price": "number" },
+    "closure": { "reason": "string" }
+  } } }
+}
+```
+
+A `Notice` value includes `kind: "sale"` or `kind: "closure"`; its other
+fields must match that variant. TypeScript narrows the generated union by
+`kind`, and scripts may name it `ModuleSchemas["Notice"]`. Nullable record
+fields may be omitted and are normalized to null; other fields are required.
+A schema declares a type, not a default or an attachment. A state field
+explicitly supplies its own default. An absent attachment is distinct from an
+attached value initialized with such a default; consumers decide when to attach
+one. Inline schemas and the existing per-value bounds apply equally to named
+shapes.
+
 A module lists TypeScript files and the state they keep in `module.json`
 (`"scripts": { "files": [...], "state": { field: start } }`). A script
 registers handlers at its top level and acts only inside them:

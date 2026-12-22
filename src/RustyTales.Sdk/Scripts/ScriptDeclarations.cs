@@ -62,6 +62,15 @@ public static class ScriptDeclarations
 
         text.AppendLine("}");
         text.AppendLine();
+        text.AppendLine("/** Reusable schemas declared by this module: ModuleSchemas[\"Name\"]. A declaration alone creates no attached value. */");
+        text.AppendLine("interface ModuleSchemas {");
+        foreach ((string name, ScriptSchemaType schema) in module.SchemasOrEmpty.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        {
+            text.Append("    readonly ").Append(Quote(name)).Append(": ").Append(schema.ToTypeScript()).AppendLine(";");
+        }
+
+        text.AppendLine("}");
+        text.AppendLine();
         HashSet<string> types = definitionList.Select(entry => entry.Type).ToHashSet(StringComparer.Ordinal);
         IReadOnlyList<ScriptStateField> state = module.Scripts?.State ?? [];
         text.AppendLine("/** This module's saved state: read it here, change it with set(). */");

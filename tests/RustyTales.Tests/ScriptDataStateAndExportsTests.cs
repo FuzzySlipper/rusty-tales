@@ -13,6 +13,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Kernel.Scripts;
 using RustyTales.Presentation;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
@@ -1240,5 +1241,182 @@ public sealed class ScriptDataStateAndExportsTests
 
         IReadOnlyList<PlayFact> facts = runner.Execute("inspect-data", DeterministicRandom.Shared);
         Assert.Equal("total=16 cfg=Market@0.1", Assert.Single(facts.OfType<ScriptSaidFact>()).Text);
+    }
+
+    [Fact]
+    public void Named_schemas_work_in_data_and_scripts_with_narrowed_tagged_variants()
+    {
+        using TempModules scratch = new();
+        (string rulesDir, string campDir) = CreateMinimalRulesetAndCampaign(scratch, "shape-rules", "shape-camp");
+        JsonObject rulesManifest = JsonNode.Parse(File.ReadAllText(Path.Combine(rulesDir, "module.json")))!.AsObject();
+        rulesManifest["schemas"] = JsonNode.Parse("""
+            {
+              "Notice": { "tagged": { "tag": "kind", "variants": {
+                "sale": { "item": "string", "price": "number" },
+                "closure": { "reason": "string" }
+              } } }
+            }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), rulesManifest.ToJsonString());
+        scratch.Write(Path.Combine("shape-rules", "notices.json"), """
+            [
+              { "type": "data", "id": "notices", "schema": { "ref": "Notice" },
+                "rows": [{ "kind": "sale", "item": "lantern", "price": 4 }, { "kind": "closure", "reason": "holiday" }] },
+              { "type": "data", "id": "patch_target", "schema": "string", "value": "before" }
+            ]
+            """);
+
+        JsonObject campManifest = JsonNode.Parse(File.ReadAllText(Path.Combine(campDir, "module.json")))!.AsObject();
+        campManifest["schemas"] = JsonNode.Parse("""
+            {
+              "FloorMessage": { "tagged": { "tag": "kind", "variants": {
+                "stop": { "journey": "string", "leg": "number" },
+                "depart": { "crew": "string[]", "cargo": { "map": "number" } }
+              } } },
+              "OddTag": { "tagged": { "tag": "kind", "variants": { "line\nend": {} } } },
+              "Person": { "record": { "household": "string", "note": "string?" } }
+            }
+            """);
+        campManifest["scripts"] = JsonNode.Parse("""
+            { "files": ["scripts/shapes.ts"], "state": {
+              "first": { "type": { "ref": "Person" }, "default": { "household": "north" } },
+              "second": { "type": { "ref": "Person" }, "default": { "household": "south", "note": "guard" } },
+              "message": { "type": { "ref": "FloorMessage" }, "default": { "kind": "stop", "journey": "f7/1", "leg": 0 } }
+            } }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), campManifest.ToJsonString());
+        scratch.Write(Path.Combine("shape-camp", "composed.json"), """
+            [
+              { "type": "data", "id": "inherited", "extends": "shape-rules:notices",
+                "rows": [{ "kind": "sale", "item": "rope", "price": 2 }] },
+              { "type": "patch", "id": "patch_schema", "target_type": "data", "target": "shape-rules:patch_target",
+                "set": { "schema": { "ref": "FloorMessage" }, "value": { "kind": "stop", "journey": "patched", "leg": 2 } } }
+            ]
+            """);
+        scratch.Write(Path.Combine("shape-camp", "scripts", "shapes.ts"), """
+            command("shapes", (_words, state) => {
+                const odd: ModuleSchemas["OddTag"] = { kind: "line\nend" };
+                const m: ModuleSchemas["FloorMessage"] = state.message;
+                if (m.kind === "stop") {
+                    const leg: number = m.leg;
+                    // @ts-expect-error stop messages do not have crew
+                    const wrong = m.crew;
+                    say(`${m.journey}:${leg}:${state.first.note}:${state.second.household}`);
+                } else {
+                    const crew: readonly string[] = m.crew;
+                    // @ts-expect-error departures do not have a leg
+                    const wrong = m.leg;
+                    say(`${crew.length}:${m.cargo["iron"]}`);
+                }
+                const notices = def("data", "shape-rules:notices").rows;
+                const inherited = def("data", "shape-camp:inherited").rows[0];
+                if (inherited?.kind === "sale") { const price: number = inherited.price; }
+                const patched = def("data", "shape-rules:patch_target").value;
+                if (patched.kind === "stop") { const leg: number = patched.leg; }
+                for (const notice of notices) {
+                    if (notice.kind === "sale") say(`${notice.item}:${notice.price}`);
+                    else say(notice.reason);
+                }
+                set("message", { kind: "depart", crew: ["porter"], cargo: { iron: 3 } });
+            });
+            command("bad-shape", () => {
+                set("message", { kind: "stop", journey: "f7/1", leg: "wrong" } as unknown as State["message"]);
+            });
+            """);
+
+        (int dataCode, string dataOutput) = RunCli(scratch, BuiltIn, "module", "validate", rulesDir);
+        Assert.True(dataCode == TalesCli.Ok, dataOutput);
+        (int code, string output) = RunCli(scratch, BuiltIn, "module", "validate", campDir);
+        Assert.True(code == TalesCli.Ok, output);
+        string declarations = File.ReadAllText(Path.Combine(campDir, "scripts", "out", "tales.d.ts"));
+        Assert.Contains("interface ModuleSchemas", declarations, StringComparison.Ordinal);
+        Assert.Contains("readonly \"FloorMessage\"", declarations, StringComparison.Ordinal);
+        (int schemaCode, string schemaOutput) = RunCli(scratch, BuiltIn, "schema", "scripts");
+        Assert.Equal(TalesCli.Ok, schemaCode);
+        Assert.Contains("\"tagged\"", schemaOutput, StringComparison.Ordinal);
+        (int jsonSchemaCode, string jsonSchemaOutput) = RunCli(scratch, BuiltIn, "schema", "scripts", "--json");
+        Assert.Equal(TalesCli.Ok, jsonSchemaCode);
+        Assert.Contains("Notice", jsonSchemaOutput, StringComparison.Ordinal);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: BuiltIn);
+        Assert.Empty(set.Diagnostics);
+        CampaignRunner runner = StartCampaign(set, "shape-rules", "shape-camp");
+        IReadOnlyList<PlayFact> facts = runner.Execute("shapes", DeterministicRandom.Shared);
+        Assert.Equal(["f7/1:0:null:south", "lantern:4", "holiday"], facts.OfType<ScriptSaidFact>().Select(f => f.Text));
+        ScriptFailedFact failed = Assert.Single(runner.Execute("bad-shape", DeterministicRandom.Shared).OfType<ScriptFailedFact>());
+        Assert.Contains("message.leg", failed.Reason, StringComparison.Ordinal);
+
+        scratch.Write(Path.Combine("shape-rules", "notices.json"), """
+            { "type": "data", "id": "notices", "schema": { "ref": "Notice" },
+              "rows": [{ "kind": "sale", "item": "lantern", "price": "wrong" }] }
+            """);
+        ModuleSet invalid = ModuleLoader.Load(rulesDir, [scratch.Root], domains: BuiltIn);
+        Assert.Contains(invalid.Diagnostics, d => d.Rule == "data.row" && d.Module == "shape-rules"
+            && d.File!.EndsWith("notices.json", StringComparison.Ordinal) && d.JsonPath == "$.rows[0].price");
+
+        scratch.Write(Path.Combine("shape-rules", "notices.json"), """
+            { "type": "data", "id": "notices", "schema": { "ref": "Missing" }, "value": {} }
+            """);
+        ModuleSet unknown = ModuleLoader.Load(rulesDir, [scratch.Root], domains: BuiltIn);
+        Assert.Contains(unknown.Diagnostics, d => d.Module == "shape-rules" && d.File!.EndsWith("notices.json", StringComparison.Ordinal)
+            && d.JsonPath == "$.schema.ref" && d.Message.Contains("Missing", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Named_variants_validate_json_and_script_values_equally_and_keep_bounds()
+    {
+        using JsonDocument declaration = JsonDocument.Parse("""
+            { "Alias": { "ref": "Message" }, "Message": { "tagged": { "tag": "kind", "variants": {
+              "stop": { "journey": "string", "leg": "number", "note": "string?" },
+              "depart": { "crew": "string[]" }
+            } } } }
+            """);
+        List<string> problems = [];
+        IReadOnlyDictionary<string, ScriptSchemaType> schemas = ScriptSchema.ParseDeclarations(declaration.RootElement, "$.schemas", (_, at, message) => problems.Add($"{at}: {message}"));
+        Assert.Empty(problems);
+        ScriptSchemaType schema = schemas["Alias"];
+        using JsonDocument json = JsonDocument.Parse("""{ "kind": "stop", "journey": "f7/1", "leg": 1.23456789 }""");
+        JsonElement normalized = ScriptSchema.NormalizeJson(json.RootElement, schema, "$.value", (at, message) => problems.Add($"{at}: {message}"))!.Value;
+        Jint.Engine engine = new();
+        JsonElement fromScript = ScriptSchema.FromScript(engine.Evaluate("({kind: 'stop', journey: 'f7/1', leg: 1.23456789})"), schema, "$.value");
+        Assert.Equal(normalized.GetRawText(), fromScript.GetRawText());
+        Assert.Equal(JsonValueKind.Null, normalized.GetProperty("note").ValueKind);
+
+        using JsonDocument invalid = JsonDocument.Parse("""{ "kind": "stop", "journey": "f7/1", "leg": "wrong" }""");
+        Assert.Null(ScriptSchema.NormalizeJson(invalid.RootElement, schema, "$.value", (at, message) => problems.Add($"{at}: {message}")));
+        Assert.Contains(problems, p => p.StartsWith("$.value.leg:", StringComparison.Ordinal));
+        ScriptValueException jsError = Assert.Throws<ScriptValueException>(() => ScriptSchema.FromScript(engine.Evaluate("({kind: 'stop', journey: 'f7/1', leg: 'wrong'})"), schema, "$.value"));
+        Assert.Contains("$.value.leg", jsError.Message, StringComparison.Ordinal);
+
+        problems.Clear();
+        using JsonDocument missing = JsonDocument.Parse("""{ "kind": "stop", "journey": "f7/1" }""");
+        Assert.Null(ScriptSchema.NormalizeJson(missing.RootElement, schema, "$.value", (at, message) => problems.Add($"{at}: {message}")));
+        Assert.Contains(problems, p => p.StartsWith("$.value.leg:", StringComparison.Ordinal));
+        problems.Clear();
+        using JsonDocument unknownTag = JsonDocument.Parse("""{ "kind": "unknown" }""");
+        Assert.Null(ScriptSchema.NormalizeJson(unknownTag.RootElement, schema, "$.value", (at, message) => problems.Add($"{at}: {message}")));
+        Assert.Contains(problems, p => p.StartsWith("$.value.kind:", StringComparison.Ordinal));
+        ScriptValueException tagError = Assert.Throws<ScriptValueException>(() => ScriptSchema.FromScript(engine.Evaluate("({kind: 'unknown'})"), schema, "$.value"));
+        Assert.Contains("$.value.kind", tagError.Message, StringComparison.Ordinal);
+
+        using JsonDocument nullableRef = JsonDocument.Parse("""{ "ref": "Message", "nullable": true }""");
+        ScriptSchemaType optional = ScriptSchema.Parse(nullableRef.RootElement, "$.type", (_, at, message) => problems.Add($"{at}: {message}"), declarations: schemas)!;
+        Assert.True(optional.Nullable);
+        using JsonDocument nullValue = JsonDocument.Parse("null");
+        Assert.Equal(JsonValueKind.Null, ScriptSchema.NormalizeJson(nullValue.RootElement, optional, "$.value", (at, message) => problems.Add($"{at}: {message}"))!.Value.ValueKind);
+
+        string many = "[" + string.Join(",", Enumerable.Repeat("\"person\"", ScriptSchema.MaxNodes)) + "]";
+        using JsonDocument huge = JsonDocument.Parse($$"""{ "kind": "depart", "crew": {{many}} }""");
+        List<string> bounds = [];
+        Assert.Null(ScriptSchema.NormalizeJson(huge.RootElement, schema, "$.value", (at, message) => bounds.Add(message)));
+        Assert.Contains(bounds, message => message.Contains("limit", StringComparison.Ordinal));
+        ScriptValueException boundError = Assert.Throws<ScriptValueException>(() =>
+            ScriptSchema.FromScript(engine.Evaluate($"({{kind: 'depart', crew: {many}}})"), schema, "$.value"));
+        Assert.Contains("limit", boundError.Message, StringComparison.Ordinal);
+
+        using JsonDocument cyclic = JsonDocument.Parse("""{ "One": { "ref": "Two" }, "Two": { "ref": "One" } }""");
+        List<string> cycles = [];
+        ScriptSchema.ParseDeclarations(cyclic.RootElement, "$.schemas", (_, at, message) => cycles.Add($"{at}: {message}"));
+        Assert.Contains(cycles, message => message.Contains("circular", StringComparison.Ordinal));
     }
 }

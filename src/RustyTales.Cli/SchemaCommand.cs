@@ -1026,9 +1026,13 @@ internal static class SchemaCommand
             "",
             "  files (required): TypeScript under scripts/, run in this order. Each file is a plain script: no import or export.",
             "  state (optional): scalar defaults (number, boolean, string) OR structured fields { \"type\": <schema>, \"default\": <value> }.",
-            "                    Schema types: \"number\", \"boolean\", \"string\" (with optional \"?\" nullable or \"[]\" list suffix),",
-            "                    { \"list\": <type> }, { \"map\": <type> }, { \"record\": { \"<field>\": <type> } }, or { \"enum\": [\"a\", ...] } (each with optional \"nullable\": true).",
+            $"                    Schema syntax: {ScriptSchema.FormatDescription}.",
             "                    Save evolution: if an older save has a state field that no longer matches its declared schema, Tales resets that field to its declared default with a warning instead of refusing the save.",
+            "  schemas (optional, at module.json's top level): named local types, also available in data-only modules. Reference one with { \"ref\": \"Name\" }.",
+            "                    A tagged schema declares a tag and field maps by tag value; the tag is supplied by the variant name.",
+            "                    Example: \"schemas\": { \"Notice\": { \"tagged\": { \"tag\": \"kind\", \"variants\": { \"sale\": { \"price\": \"number\" }, \"closure\": { \"reason\": \"string\" } } } } }.",
+            "                    Nullable record fields may be omitted and normalize to null. Schemas have no defaults and attach nothing by themselves;",
+            "                    a state field has its own explicit default. TypeScript can name a shape as ModuleSchemas[\"Name\"].",
             "  exports (optional): typed cross-module contract shipped inside module.json (including inside .ts-stripped packed .rpak modules):",
             "                    queries ({ params?, returns, description? }), actions ({ params?, description? }), events ({ payload?, description? }).",
             "                    Inspect any loose or packed module's exports with `tales module inspect <path> exports [--json]`.",
@@ -1309,12 +1313,20 @@ internal static class SchemaCommand
 
     private const string ScriptsExample = """
         {
+          "schemas": {
+            "Background": { "record": { "home": "string", "note": "string?" } },
+            "Notice": { "tagged": { "tag": "kind", "variants": {
+              "sale": { "item": "string", "price": "number" },
+              "closure": { "reason": "string" }
+            } } }
+          },
           "scripts": {
             "files": ["scripts/drill.ts"],
             "state": {
               "smoke": false,
               "volleys": 0,
-              "history": { "type": { "list": { "record": { "shot": "number", "note": "string?" } } }, "default": [] }
+              "history": { "type": { "list": { "record": { "shot": "number", "note": "string?" } } }, "default": [] },
+              "notice": { "type": { "ref": "Notice" }, "default": { "kind": "closure", "reason": "restocking" } }
             },
             "exports": {
               "queries": { "status": { "params": {}, "returns": { "record": { "smoke": "boolean", "volleys": "number" } } } },

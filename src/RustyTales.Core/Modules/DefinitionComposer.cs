@@ -101,10 +101,13 @@ internal static class DefinitionComposer
                 continue;
             }
 
+            string schemaModule = draft.Origins is not null && draft.Origins.TryGetValue("schema", out FieldOrigin? schemaOrigin)
+                ? schemaOrigin.Module
+                : draft.Raw.Module;
             Definition? definition;
             if (draft.Json is null)
             {
-                definition = DefinitionReader.Read(draft.Raw.Json, draft.Raw.Module, draft.Raw.File, diagnostics, domains, draft.Raw.RootPath);
+                definition = DefinitionReader.Read(draft.Raw.Json, draft.Raw.Module, draft.Raw.File, diagnostics, domains, draft.Raw.RootPath, schemas: manifests[schemaModule].SchemasOrEmpty);
             }
             else
             {
@@ -117,7 +120,8 @@ internal static class DefinitionComposer
                     domains,
                     draft.Raw.RootPath,
                     draft.Origins,
-                    draft.Removed);
+                    draft.Removed,
+                    manifests[schemaModule].SchemasOrEmpty);
             }
 
             if (definition is not null)

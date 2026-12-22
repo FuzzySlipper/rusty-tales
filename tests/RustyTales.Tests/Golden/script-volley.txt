@@ -61,9 +61,13 @@ Declare the files, saved state, and optional cross-module exports in module.json
 
   files (required): TypeScript under scripts/, run in this order. Each file is a plain script: no import or export.
   state (optional): scalar defaults (number, boolean, string) OR structured fields { "type": <schema>, "default": <value> }.
-                    Schema types: "number", "boolean", "string" (with optional "?" nullable or "[]" list suffix),
-                    { "list": <type> }, { "map": <type> }, { "record": { "<field>": <type> } }, or { "enum": ["a", ...] } (each with optional "nullable": true).
+                    Schema syntax: "number", "boolean", "string" (optionally suffixed with "?" for nullable or "[]" for lists), or an object { "list": <type> }, { "map": <type> }, { "record": { "<field>": <type> } }, { "enum": ["a", ...] }, { "ref": "<local schema>" }, or { "tagged": { "tag": "kind", "variants": { "<tag>": { "<field>": <type> } } } } (each with optional "nullable": true).
                     Save evolution: if an older save has a state field that no longer matches its declared schema, Tales resets that field to its declared default with a warning instead of refusing the save.
+  schemas (optional, at module.json's top level): named local types, also available in data-only modules. Reference one with { "ref": "Name" }.
+                    A tagged schema declares a tag and field maps by tag value; the tag is supplied by the variant name.
+                    Example: "schemas": { "Notice": { "tagged": { "tag": "kind", "variants": { "sale": { "price": "number" }, "closure": { "reason": "string" } } } } }.
+                    Nullable record fields may be omitted and normalize to null. Schemas have no defaults and attach nothing by themselves;
+                    a state field has its own explicit default. TypeScript can name a shape as ModuleSchemas["Name"].
   exports (optional): typed cross-module contract shipped inside module.json (including inside .ts-stripped packed .rpak modules):
                     queries ({ params?, returns, description? }), actions ({ params?, description? }), events ({ payload?, description? }).
                     Inspect any loose or packed module's exports with `tales module inspect <path> exports [--json]`.

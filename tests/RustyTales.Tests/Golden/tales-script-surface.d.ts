@@ -20,6 +20,10 @@ interface Ids {
     "variable": "surface-sample:gate_open";
 }
 
+/** Reusable schemas declared by this module: ModuleSchemas["Name"]. A declaration alone creates no attached value. */
+interface ModuleSchemas {
+}
+
 /** This module's saved state: read it here, change it with set(). */
 interface State {
     readonly counter: number;

@@ -1,3 +1,5 @@
+using RustyTales.Kernel.Scripts;
+
 namespace RustyTales.Kernel.Modules;
 
 /// <summary>One entry of a manifest's <c>requires</c> list.</summary>
@@ -21,7 +23,13 @@ public sealed record ModuleManifest(
     ModuleNative? Native = null,
     ModuleScripts? Scripts = null,
     IReadOnlyList<ModuleOption>? Options = null,
-    ModuleVersion? Tales = null)
+    ModuleVersion? Tales = null,
+    IReadOnlyDictionary<string, ScriptSchemaType>? Schemas = null)
 {
     public string ManifestPath => Source.ManifestPath;
+
+    /// <summary>Local reusable shapes declared by this module, whether or not it has scripts.</summary>
+    public IReadOnlyDictionary<string, ScriptSchemaType> SchemasOrEmpty => Schemas ?? EmptySchemas;
+
+    private static IReadOnlyDictionary<string, ScriptSchemaType> EmptySchemas { get; } = new Dictionary<string, ScriptSchemaType>();
 }
