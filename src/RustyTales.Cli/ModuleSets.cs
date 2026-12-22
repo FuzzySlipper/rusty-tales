@@ -22,6 +22,10 @@ internal static class ModuleSets
         return host.Call(engine => ModuleLoader.Load(path, searchDirectories, new EngineContainerOpener(engine.Content), extensions, saved, domains));
     }
 
+    /// <summary>The given <c>--modules</c> directories and the one <paramref name="path"/> is in, for a command that always searches beside its module.</summary>
+    public static List<string> WithSiblings(string path, IReadOnlyList<string> searchDirectories) =>
+        Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path)) is string parent ? [.. searchDirectories, parent] : [.. searchDirectories];
+
     /// <summary>
     /// Loads a module set and gives it to <paramref name="use"/> with its
     /// containers still open, so <paramref name="use"/> can read the modules'

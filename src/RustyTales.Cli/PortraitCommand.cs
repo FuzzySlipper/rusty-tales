@@ -295,7 +295,7 @@ internal static class PortraitCommand
         }
 
         (Definition? asset, string sourcePath, PngRgba? frame, string? problem) = ModuleSets.With(
-            modulePath, searchDirs, domains, extensions, set => ReadFrame(set, modulePath, assetId, frameIndex));
+            modulePath, ModuleSets.WithSiblings(modulePath, searchDirs), domains, extensions, set => ReadFrame(set, modulePath, assetId, frameIndex));
         if (asset is null || frame is null)
         {
             return Fail(output, problem!);

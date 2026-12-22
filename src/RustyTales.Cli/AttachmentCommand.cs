@@ -57,7 +57,7 @@ internal static class AttachmentCommand
             return TalesCli.Usage;
         }
 
-        ModuleSet set = ModuleSets.Load(moduleArg, searchDirs, domains, extensions);
+        ModuleSet set = ModuleSets.Load(moduleArg, ModuleSets.WithSiblings(moduleArg, searchDirs), domains, extensions);
         if (set.Rules is not RuleSet rules)
         {
             output.WriteDiagnostics(set.Diagnostics);
@@ -101,7 +101,7 @@ internal static class AttachmentCommand
             return TalesCli.Usage;
         }
 
-        ModuleSet set = ModuleSets.Load(moduleArg, searchDirs, domains, extensions);
+        ModuleSet set = ModuleSets.Load(moduleArg, ModuleSets.WithSiblings(moduleArg, searchDirs), domains, extensions);
         if (set.Rules is not RuleSet rules)
         {
             output.WriteDiagnostics(set.Diagnostics);
@@ -256,7 +256,7 @@ internal static class AttachmentCommand
             return TalesCli.Usage;
         }
 
-        ModuleSet set = ModuleSets.Load(moduleArg, searchDirs, domains, extensions);
+        ModuleSet set = ModuleSets.Load(moduleArg, ModuleSets.WithSiblings(moduleArg, searchDirs), domains, extensions);
         if (set.Rules is not RuleSet rules)
         {
             output.WriteDiagnostics(set.Diagnostics);
@@ -277,7 +277,7 @@ internal static class AttachmentCommand
             return TalesCli.Invalid;
         }
 
-        ModuleSet reloaded = ModuleSets.Load(moduleArg, searchDirs, domains, extensions);
+        ModuleSet reloaded = ModuleSets.Load(moduleArg, ModuleSets.WithSiblings(moduleArg, searchDirs), domains, extensions);
         Definition? updated = reloaded.Rules is RuleSet r ? FindAttachment(r, att.QualifiedId) : null;
         if (output.Json)
         {

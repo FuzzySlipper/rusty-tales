@@ -143,6 +143,32 @@ public sealed class SchemaTopicsAndHelpTests
         Assert.Equal(portrait.Pixels, PngRgba.Load(root).Pixels);
     }
 
+    /// <summary>One requirement beside the module, one in the directory <c>--modules</c> gives: both are searched, as before the shared loader.</summary>
+    [Fact]
+    public void AttachmentAndPortraitCommandsSearchBesideTheModuleAndInTheGivenDirectories()
+    {
+        using TempModules modules = new();
+        string shared = modules.Module("far-art", "assets", directory: "shared/far-art");
+        string near = modules.Module("near-art", "assets", directory: "local/near-art");
+        string root = modules.Module("root-art", "assets", requires: $"{TempModules.Require("far-art", "*")}, {TempModules.Require("near-art", "*")}", directory: "local/root-art");
+        File.WriteAllBytes(Path.Combine(shared, "blade.png"), TestFiles.SolidPng(16, 16, 200, 200, 200));
+        File.WriteAllBytes(Path.Combine(near, "knight.png"), TestFiles.SolidPng(32, 32, 40, 200, 40));
+        modules.Write("shared/far-art/art.json", """[{ "type": "asset", "id": "blade", "media": "image", "file": "blade.png" }]""");
+        modules.Write("local/near-art/art.json", """[{ "type": "asset", "id": "knight", "media": "sheet", "file": "knight.png", "frame_size": [16, 32] }]""");
+        modules.Write("local/root-art/art.json", """[{ "type": "attachment", "id": "sword", "socket": "hand_r", "sprite": "far-art:blade" }]""");
+        string[] given = ["--modules", Path.Combine(modules.Root, "shared")];
+
+        Assert.Contains("root-art:sword", Ok(modules, ["attachment", "list", root, .. given]), StringComparison.Ordinal);
+        Assert.Contains("root-art:sword", Ok(modules, ["attachment", "inspect", root, "sword", .. given]), StringComparison.Ordinal);
+        Ok(modules, ["attachment", "nudge", root, "sword", "--scale", "1.5", .. given]);
+        Ok(modules, ["portrait", "sync", root, "--asset", "near-art:knight", "--out", Path.Combine(modules.Root, "knight.png"), .. given]);
+
+        // A workspace that lists only the other directory doesn't hide the module's neighbours either.
+        modules.Write("tales.json", """{ "modules": ["shared"] }""");
+        Assert.Contains("root-art:sword", Ok(modules, ["attachment", "list", root]), StringComparison.Ordinal);
+        Ok(modules, ["portrait", "sync", root, "--asset", "near-art:knight", "--out", Path.Combine(modules.Root, "again.png")]);
+    }
+
     private static string Ok(TempModules modules, params string[] args)
     {
         (int code, string output) = CampaignTests.Run(modules, args);
