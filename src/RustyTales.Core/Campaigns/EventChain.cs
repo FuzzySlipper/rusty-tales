@@ -35,7 +35,7 @@ public sealed class EventChain(CampaignRunner runner)
         {
             Definition next = State.PendingEvents[0];
             State.PendingEvents.RemoveAt(0);
-            Run(next, dice, facts);
+            runner.Separately(() => Run(next, dice, facts));
         }
     }
 

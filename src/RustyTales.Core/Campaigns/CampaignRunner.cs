@@ -167,7 +167,7 @@ public sealed partial class CampaignRunner
         _rules = rules.ModuleRules.With(Generation.GeneratedAreas.DefinitionsOf(state.Generated));
         _state = state;
         _clockArea = state.Area;
-        SuperhotMode = EvaluateClock(state.Area).IsSuperhot;
+        _areaSuperhot = EvaluateClock(state.Area).IsSuperhot;
         int stepMs = StepMsOf(state.Campaign);
         if (state.Clock.StepMs != stepMs)
         {

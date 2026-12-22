@@ -36,7 +36,7 @@ public sealed class ScriptsDomain : ITalesDomain
             "scripts.timers",
             ClockPhase.Events,
             context => context.Scripts?.NextTimerMs(context) is long at ? new ClockDeadline(ClockTimeBasis.Simulation, at) : null,
-            context => context.Scripts?.RunTimers(context, context.NowMs)));
+            context => context.Scripts?.RunTimers(context, context.NowMs, CampaignContext.Of(context).Runner.Separate)));
     }
 
     /// <summary>Evaluates every module's registered <c>project()</c> views, keyed by <c>module:view</c>, for panels (<c>"source": "view:&lt;name&gt;"</c>).</summary>

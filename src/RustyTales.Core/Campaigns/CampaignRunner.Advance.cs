@@ -71,7 +71,20 @@ public sealed partial class CampaignRunner
         return result;
     }
 
-    private void Owe(OwedTime time) => _state.Time.Owed.Add(time with { Within = WithinNow });
+    private void Owe(OwedTime time)
+    {
+        _state.Time.Owed.Add(time with { Within = WithinNow });
+        KeepInput();
+    }
+
+    /// <summary>Keeps how the player had set the clock, for the time that is owed. Later changes, or a save and load, don't change what was begun.</summary>
+    private void KeepInput() => (_state.Time.OwedPaused, _state.Time.OwedHeld) = (Paused, [.. _held.Order(StringComparer.Ordinal)]);
+
+    private void Hold(IReadOnlyCollection<string> inputs)
+    {
+        _held.Clear();
+        _held.UnionWith(inputs);
+    }
 
     private OwedWithin WithinNow => Fights.Playing ? OwedWithin.Fight : ClockIsMoving ? OwedWithin.Advance : OwedWithin.Nothing;
 
@@ -85,11 +98,14 @@ public sealed partial class CampaignRunner
         DiceRoller dice = new(random, _state.Seed, "tales.clock.advance");
         List<OwedTime> owed = [.. _state.Time.Owed];
         _state.Time.Owed.Clear();
-        bool paused = Paused;
+        (bool paused, List<string> held) = (Paused, [.. _held]);
+        bool pausedThen = _state.Time.OwedPaused;
         bool explicitWait = _inExplicitWait;
         bool mayInterrupt = _mayInterrupt;
         bool mayPause = _mayPause;
-        Paused = false;
+        Paused = pausedThen;
+        Hold(_state.Time.OwedHeld);
+        (_state.Time.OwedPaused, _state.Time.OwedHeld) = (false, []);
         _inExplicitWait = true;
         _mayInterrupt = owed.Any(time => time is { Within: OwedWithin.Nothing, Steps.Interruptible: true } or { Within: OwedWithin.Nothing, Jump.Interruptible: true });
         _mayPause = WorkPerTurn is not null;
@@ -106,8 +122,10 @@ public sealed partial class CampaignRunner
             }
 
             List<OwedTime> inFight = [];
-            foreach (OwedTime time in owed)
+            while (owed.Count > 0)
             {
+                OwedTime time = owed[0];
+                owed.RemoveAt(0);
                 if (IsJourney(time))
                 {
                     away--;
@@ -131,13 +149,19 @@ public sealed partial class CampaignRunner
                 {
                     _finishMoment = partway && Moves(time);
                     partway = time.Within == OwedWithin.Advance;
+                    bool suspended = false;
                     if (partway)
                     {
-                        WithinAnAdvance(() => Pass(time, dice, facts));
+                        WithinAnAdvance(() => suspended = Pass(time, dice, facts));
                     }
                     else
                     {
-                        Pass(time, dice, facts);
+                        suspended = Pass(time, dice, facts);
+                    }
+
+                    if (suspended)
+                    {
+                        KeepWithSuspended(owed, time.Within);
                     }
                 }
             }
@@ -149,7 +173,14 @@ public sealed partial class CampaignRunner
             _owedInFight = null;
             _finishMoment = false;
             _travelling -= away;
-            Paused |= paused;
+            if (_state.Time.Owed.Count > 0)
+            {
+                KeepInput();
+            }
+
+            // What the player has set since stands; otherwise what the time itself did, such as entering an area that starts paused.
+            Paused = paused == pausedThen ? Paused : paused;
+            Hold(held);
             _inExplicitWait = explicitWait;
             _mayInterrupt = mayInterrupt;
             _mayPause = mayPause;
@@ -158,7 +189,8 @@ public sealed partial class CampaignRunner
         static bool Moves(OwedTime time) => time.Way is Passing.Steps or Passing.Turns or Passing.Calendar or Passing.Jump;
     }
 
-    private void Pass(OwedTime time, DiceRoller dice, List<PlayFact> facts)
+    /// <summary>Passes one piece of owed time; returns whether it ended in an activity that was interrupted and waits for <c>continue</c>.</summary>
+    private bool Pass(OwedTime time, DiceRoller dice, List<PlayFact> facts)
     {
         switch (time.Way)
         {
@@ -175,9 +207,10 @@ public sealed partial class CampaignRunner
                 FinishCommand(time.Command!, dice.Random, facts);
                 break;
             default:
-                RunBegun([time], dice.Random, facts);
-                break;
+                return RunBegun([time], dice.Random, facts);
         }
+
+        return false;
     }
 
     /// <summary>Runs <paramref name="work"/> as part of an advance that has not finished, so that a fight it begins waits for the end.</summary>
@@ -571,7 +604,7 @@ public sealed partial class CampaignRunner
             else
             {
                 // What it begins waits for the clock step it is part of.
-                dueWork.Run(scheduled);
+                Separately(() => dueWork.Run(scheduled));
             }
         }
     }

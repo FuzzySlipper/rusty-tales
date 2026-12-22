@@ -736,7 +736,7 @@ load `SaveFile` builds the `KernelClock` with it and restores it
 (`ClockDomain.Restore`), refusing time that isn't whole steps at
 `$.sections.clock.state.elapsed_ms` or `.remainder_ms`. The clock's step and
 its commands (`wait`, `tick`, `pause`, `resume`, `hold`, `release`) stay in
-`CampaignRunner.Clock.cs` (11560); pausing and held inputs aren't saved.
+`CampaignRunner.Clock.cs` (11560); pausing and held inputs are saved only for owed time.
 
 A campaign's generated areas are the generation domain's `generated`
 section (version 1: `areas`, each a generator, instance and params, in the
@@ -1288,7 +1288,10 @@ An activity can pause wherever it was begun, because nothing is left half done i
 and `RunBegun` then passes the time of what it began, in order. Until then a journey holds the clock and
 events, as an open menu does (`SettingOut`). Events that come after an activity (`EventChain`, `AfterActivity`) and a
 conversation or prompt that opens again after it (`ReopenAfterActivity`) queue behind it as `OwedTime` and are saved with
-it. A command's queued events and exploration turn come before the activity, its `exploration.pass` and the time the
+it. A journey or lesson that is interrupted keeps the events and activities that its own beginner put after it
+(`SuspendedActivity.Later`): `continue` puts them behind it again, and `abandon` drops them. What something else began at the
+same moment (`Separate`: another timer, the command's queued events or its turn) goes on where the party is. Only one
+activity waits for `continue`, so a journey or lesson that begins meanwhile passes to its end. A command's queued events and exploration turn come before the activity, its `exploration.pass` and the time the
 action takes after it (`CommandRest`, owed as `Passing.Command`). Two things don't pause. The time that one action
 takes is short. An action table goes on after its event with a place that no save holds, so what the event begins runs
 whole (`RunWhole`). A failed wake still leaves the rest owed.
@@ -1307,7 +1310,8 @@ Commands keep their own dice (`tales.play.<command count>`); the clock's
 commands (`wait`, `pause`, `resume`, `hold`, `release`) pass time or change input without counting as commands, so the
 Game advancing time on its own and a replay's `wait` leave the same command
 count. `pause` and held inputs belong to the session, not the game: saves keep
-neither. `hold <input>` names a continuous input every step sees in
+neither, except that owed time passes with them as they were when it stopped (`owed_paused`, `owed_held`). `superhot on` or `off`
+is the game's: a save keeps the choice until the party enters another area. `hold <input>` names a continuous input every step sees in
 `ClockTick.Held` until `release`.
 
 The Game turns the Engine's admitted steps (`AdmittedStepCount ×

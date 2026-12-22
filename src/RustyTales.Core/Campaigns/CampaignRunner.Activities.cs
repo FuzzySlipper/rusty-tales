@@ -238,6 +238,7 @@ public sealed partial class CampaignRunner
     private List<OwedTime>? _begun;
 
     private int _scopes;
+    private bool _separate;
 
     /// <summary>Whether something begins once the body under way is done.</summary>
     internal bool HasBegun => _begun is not null;
@@ -248,8 +249,8 @@ public sealed partial class CampaignRunner
     /// <summary>Runs <paramref name="body"/> and gives what it began, which has not started yet.</summary>
     private List<OwedTime> Collect(Action body)
     {
-        List<OwedTime>? outer = _begun;
-        _begun = null;
+        (List<OwedTime>? outer, bool separate) = (_begun, _separate);
+        (_begun, _separate) = (null, false);
         _scopes++;
         try
         {
@@ -259,8 +260,45 @@ public sealed partial class CampaignRunner
         finally
         {
             _scopes--;
-            _begun = outer;
+            (_begun, _separate) = (outer, separate);
         }
+    }
+
+    private void Begin(OwedTime time)
+    {
+        (_begun ??= []).Add(time with { Separate = _separate });
+        _separate = false;
+    }
+
+    /// <summary>
+    /// Says that what comes now has nothing to do with what has begun, though it may have to wait for it: a
+    /// journey that is interrupted keeps only the events that its own beginner put after it.
+    /// </summary>
+    internal void Separate() => _separate = true;
+
+    /// <summary>Runs <paramref name="body"/> as <see cref="Separate"/> says.</summary>
+    internal void Separately(Action body)
+    {
+        Separate();
+        body();
+        _separate = false;
+    }
+
+    /// <summary>
+    /// Gives a journey or lesson that was just interrupted what comes after it: it happens when the activity has
+    /// ended, and not at all when that is given up. Returns whether that was all of <paramref name="later"/>, so
+    /// that what follows it may belong to the activity too.
+    /// </summary>
+    private bool KeepWithSuspended(List<OwedTime> later, OwedWithin within)
+    {
+        int end = later.FindIndex(time => time.Separate || time.Within != within || time.Way is not (Passing.Activity or Passing.Event or Passing.Reopen));
+        List<OwedTime> own = later.GetRange(0, end < 0 ? later.Count : end);
+        later.RemoveRange(0, own.Count);
+
+        // A conversation doesn't wait for the journey: it opens again if the party still stands there, or closes.
+        later.InsertRange(0, own.Where(time => time.Way == Passing.Reopen));
+        _state.Time.Suspended!.Later.AddRange(own.Where(time => time.Way != Passing.Reopen).Select(time => time with { Within = OwedWithin.Nothing }));
+        return end < 0;
     }
 
     /// <summary>Runs <paramref name="body"/> and then what it began.</summary>
@@ -274,29 +312,46 @@ public sealed partial class CampaignRunner
 
     /// <summary>
     /// Runs what a body began, each with everything it begins itself before the next. Where time stops, the
-    /// rest is owed in the same order.
+    /// rest is owed in the same order. Returns whether one was interrupted and waits for <c>continue</c>, with
+    /// everything that came after it here.
     /// </summary>
-    private void RunBegun(List<OwedTime> begun, ITalesRandom random, List<PlayFact> facts, bool paced = true)
+    private bool RunBegun(List<OwedTime> begun, ITalesRandom random, List<PlayFact> facts, bool paced = true)
     {
+        bool interrupted = false;
         while (begun.Count > 0 && !_state.Ended)
         {
             if (Halted)
             {
-                _state.Time.Owed.AddRange(begun.Select(time => time with { Within = WithinNow }));
-                return;
+                foreach (OwedTime time in begun)
+                {
+                    Owe(time);
+                }
+
+                break;
             }
 
             OwedTime next = begun[0];
             begun.RemoveAt(0);
-            begun.InsertRange(0, Collect(() => Start(next, new DiceRoller(random, _state.Seed, "tales.clock.advance"), facts, paced)));
+            bool suspended = false;
+            List<OwedTime> first = Collect(() => suspended = Start(next, new DiceRoller(random, _state.Seed, "tales.clock.advance"), facts, paced));
+            if (suspended)
+            {
+                interrupted = KeepWithSuspended(begun, OwedWithin.Nothing);
+            }
+
+            begun.InsertRange(0, first);
             Domains.Tactics.PartyFormation.Settle(_rules, _state);
             Lighting.RecordExploredCells();
             AutomapDomain.SweepExplored(this);
         }
+
+        return interrupted;
     }
 
-    private void Start(OwedTime time, DiceRoller dice, List<PlayFact> facts, bool paced)
+    /// <summary>Runs one of them, and returns whether it is an activity that was interrupted and waits for <c>continue</c>.</summary>
+    private bool Start(OwedTime time, DiceRoller dice, List<PlayFact> facts, bool paced)
     {
+        bool suspended = false;
         switch (time.Way)
         {
             case Passing.Activity:
@@ -320,11 +375,15 @@ public sealed partial class CampaignRunner
                 break;
         }
 
+        return suspended;
+
         void End(JumpEnd end, Activity? ended)
         {
             if (!end.Owed && ended is not null)
             {
+                SuspendedActivity? before = _state.Time.Suspended;
                 Conclude(ended, end.LeftGameMs, ActivityDice(ended, dice), facts);
+                suspended = _state.Time.Suspended is not null && !ReferenceEquals(before, _state.Time.Suspended);
             }
         }
     }
@@ -346,14 +405,18 @@ public sealed partial class CampaignRunner
         }
         else
         {
-            (_begun ??= []).Add(new OwedTime(Math.Max(0, gameMs), Passing.Activity, Next: activity));
+            Begin(new OwedTime(Math.Max(0, gameMs), Passing.Activity, Next: activity));
         }
     }
 
     /// <summary>Puts an event off until after the activity that has begun; false when none has, so it runs now.</summary>
     internal bool AfterActivity(Definition evt)
     {
-        _begun?.Add(new OwedTime(0, Passing.Event, Event: evt));
+        if (HasBegun)
+        {
+            Begin(new OwedTime(0, Passing.Event, Event: evt));
+        }
+
         return HasBegun;
     }
 
@@ -368,7 +431,7 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        _begun!.Add(new OwedTime(0, Passing.Reopen, Event: talk, Area: _state.Area));
+        Begin(new OwedTime(0, Passing.Reopen, Event: talk, Area: _state.Area));
         InteractionDomain.StateOf(_state.Domains).Reopens = talk.Json.GetProperty("kind").GetString() == "ask";
         return true;
     }
@@ -387,7 +450,8 @@ public sealed partial class CampaignRunner
             checked((long)decimal.Ceiling(gameMs)),
             activity.Kind,
             EmitFact: false,
-            Interruptible: activity.Interruptible && CanStopForPlayer(),
+            // Only one can wait for `continue`, so while one does, another goes through to its end.
+            Interruptible: activity.Interruptible && CanStopForPlayer() && (activity is RestPeriod || _state.Time.Suspended is null),
             activity);
         return Jump(gameMs, jump, dice, facts, paced: paced);
     }
@@ -450,6 +514,10 @@ public sealed partial class CampaignRunner
         _state.Time.Suspended = null;
         facts.Add(new TextFact($"{suspended.Activity.Name} goes on, with {DurationText(suspended.LeftGameMs)} left."));
         Undertake(suspended.Activity, suspended.LeftGameMs, dice, facts);
+        foreach (OwedTime later in suspended.Later)
+        {
+            Begin(later);
+        }
     }
 
     internal void AbandonActivity(List<PlayFact> facts)
@@ -478,7 +546,7 @@ public sealed partial class CampaignRunner
         {
             // Account for the spent exploration action even when movement triggered combat (R12005-9).
             rest.Turned = true;
-            AdvanceExplorationTurn(verb, null, 1, dice, facts, allowDuringPendingCombat: true);
+            Separately(() => AdvanceExplorationTurn(verb, null, 1, dice, facts, allowDuringPendingCombat: true));
         }
 
         if (!rest.Passed && !HasBegun)

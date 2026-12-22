@@ -200,7 +200,11 @@ internal sealed record RestPeriod(Definition Event, int Period, long StartedMs) 
 
 /// <summary>An activity that an interruption cut short, until <c>continue</c> or <c>abandon</c>.</summary>
 /// <param name="Area">Where it was cut short, and so where it can go on from.</param>
-internal sealed record SuspendedActivity(Activity Activity, decimal LeftGameMs, Definition Area);
+internal sealed record SuspendedActivity(Activity Activity, decimal LeftGameMs, Definition Area)
+{
+    /// <summary>What was to come after it, which goes on after it and is given up with it.</summary>
+    public List<OwedTime> Later { get; } = [];
+}
 
 /// <summary>A request for the player (the <c>interrupt</c> operation) that has not been answered yet.</summary>
 internal sealed class Interruption(string reason, Definition? evt, long number)

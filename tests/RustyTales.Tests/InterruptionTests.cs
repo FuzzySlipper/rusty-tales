@@ -212,9 +212,10 @@ public sealed class InterruptionTests
             return all;
         }
 
-        private void Reload()
+        private void Reload() => Load(Save);
+
+        public void Load(string save)
         {
-            string save = Save;
             List<ModuleDiagnostic> problems = [];
             CampaignState? state = SaveFile.Read(Encoding.UTF8.GetBytes(save), "save", _set, problems, []);
             Assert.Empty(problems);
@@ -561,6 +562,93 @@ public sealed class InterruptionTests
         Assert.Equal(("isle", 1m, 5m), (play.Area, play.Var("arrived"), play.Var("tally")));
         Assert.Contains($"arrived at {2 * Day}", Told(facts));
         Assert.Contains($"after sail: {2 * Day} in road:isle", Told(facts));
+    }
+
+    /// <summary>
+    /// A script's journey is cut short at the camp. What the script put after it waits for the arrival, and is
+    /// given up with the journey. What only happened at the same time happens at the camp.
+    /// </summary>
+    [Theory]
+    [InlineData(null, "sail")]
+    [InlineData(1, "sail")]
+    [InlineData(null, "tide", "wait 3h")]
+    [InlineData(1, "tide", "wait 3h")]
+    public void What_comes_after_an_interrupted_journey_waits_with_it(int? work, params string[] commands)
+    {
+        using TempModules scratch = new();
+        Play play = new(scratch, Write(scratch, script: """
+            const sail = () => {
+                op({ op: "travel", area: "road:isle", entry: "quay", days: 2, interrupted_at: { area: "road:camp", entry: "fire" } });
+                op({ op: "run_event", event: "road:arrived" });
+                op({ op: "run_event", event: "road:sleep" });
+            };
+            command("sail", sail);
+            timer("sail", sail);
+            timer("noise", () => op({ op: "run_event", event: "road:untaught" }));
+            command("tide", () => { after(1000, "sail"); after(1000, "noise"); });
+            on("turn.after", (e) => { if (e.verb === "sail") op({ op: "run_event", event: "road:untaught" }); });
+            """), work);
+        play.Do("rider 60 call", "rider 180 call again", "crowd 60 4");
+        play.Do(commands);
+        bool begunInWait = commands.Length > 1;
+        if (begunInWait)
+        {
+            // A journey that begins while a wait passes is part of the wait, and stops where it does.
+            Assert.Equal("camp", play.Area);
+        }
+
+        Assert.Equal(("camp", true, 0m, 0m, 1m), (play.Area, play.Suspended, play.Var("arrived"), play.Var("rested"), play.Var("untaught")));
+        play.Do("reload", "continue", "reload");
+        Assert.Equal(("camp", true, 0m, 0m), (play.Area, play.Suspended, play.Var("arrived"), play.Var("rested")));
+        string stopped = play.Save;
+        play.Do("continue");
+        Assert.Equal(("isle", false, 1m, 1m), (play.Area, play.Suspended, play.Var("arrived"), play.Var("rested")));
+
+        play.Load(stopped);
+        play.Do("abandon", "wait 3d");
+        Assert.Equal(("camp", false, 0m, 0m, 1m), (play.Area, play.Suspended, play.Var("arrived"), play.Var("rested"), play.Var("untaught")));
+    }
+
+    /// <summary>How the player has set the clock holds for the whole command, also when the game is saved and loaded halfway.</summary>
+    [Theory]
+    [InlineData(true, "superhot off", 0)]
+    [InlineData(false, "superhot on", 500)]
+    [InlineData(true, "pause", 0)]
+    [InlineData(true, "hold pass_time", 0)]
+    [InlineData(true, "hold sprint", 500)]
+    public void A_pause_keeps_how_the_player_set_the_clock(bool superhot, string setting, int actionMs)
+    {
+        using TempModules scratch = new();
+        string directory = Write(scratch, $"\"clock\": {{ \"mode\": \"real_time\", \"superhot\": {(superhot ? "true" : "false")}, \"superhot_action_ms\": 500 }},", """
+            command("camp-out", () => { op({ op: "event", event: { kind: "rest", text: "Under the stars.", resting: "tiny-rules:sleep", periods: 3, tracks: [], next: "road:rested" } }); });
+            """);
+        Play whole = new(scratch, directory);
+        Play paused = new(scratch, directory, work: 1);
+        foreach (string command in new[] { "crowd 60 5", setting, "camp-out" })
+        {
+            string told = Told(whole.Do(command));
+            Assert.Equal(told, Told(paused.Do(command)));
+            Assert.Equal(whole.Save, paused.Save);
+        }
+
+        long before = superhot ? 500 : 0;
+        Assert.Equal(before + (3 * Hour) + actionMs, whole.Now);
+        Assert.True(paused.Pauses >= 4, $"{paused.Pauses} pauses");
+    }
+
+    /// <summary>The choice of Superhot or not is part of the game, and lasts until the party enters another area.</summary>
+    [Fact]
+    public void A_save_keeps_the_choice_of_superhot()
+    {
+        using TempModules scratch = new();
+        Play play = new(scratch, Write(scratch, "\"clock\": { \"mode\": \"real_time\", \"superhot\": true, \"superhot_action_ms\": 500 },"));
+        play.Do("superhot off", "reload");
+        Assert.False(play.Runner.SuperhotMode);
+        play.Do("superhot on", "reload");
+        Assert.True(play.Runner.SuperhotMode);
+        play.Do("superhot off", "run voyage", "reload");
+        Assert.False(play.Runner.SuperhotMode);
+        Assert.DoesNotContain("\"superhot\"", play.Save, StringComparison.Ordinal);
     }
 
     /// <summary>A conversation, or a prompt that may be tried again, is open again after the rest that it led to.</summary>

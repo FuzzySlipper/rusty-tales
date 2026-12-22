@@ -23,7 +23,7 @@ public sealed class Journeys(CampaignRunner runner)
         [
             new("area", new ReferenceKind("area"), true, "Area where the party is when the journey is interrupted."),
             new("entry", new TextKind(), true, "Entry in that area."),
-        ]), false, "Lets what asks for the player (the interrupt operation) stop the journey partway, and says where that happens. `continue` goes on from there with the time left and no second fare; `abandon` gives the journey up. Without it, a request for the player waits until the journey ends."),
+        ]), false, "Lets what asks for the player (the interrupt operation) stop the journey partway, and says where that happens. `continue` goes on from there with the time left and no second fare; `abandon` gives the journey up. Events put after the journey run when it has ended, and not when it is given up. Without it, a request for the player waits until the journey ends."),
         new("arrive_when", EventTypes.Guard, false, "Condition for getting in. Checked before the fare is paid, and again at the end of the journey."),
         new("closed_event", new ReferenceKind("event"), false, "Event run instead of the arrival when arrive_when no longer holds. Without it, the party is back where it set out."),
     ];

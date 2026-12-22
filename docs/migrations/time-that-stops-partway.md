@@ -21,7 +21,9 @@ a trigger's `travel` and the `travel` operation:
 **To let a lesson be interrupted,** set `"interruptible": true` on the training event. `unfinished_event` runs when the
 trainee can't take the level at the end.
 
-The party goes on with `continue`, or gives up with `abandon`. If your module has a command with either name, rename it.
+The party goes on with `continue`, or gives up with `abandon`. Events that your event or script put after the journey or lesson
+wait for its real end: they run once it is over, and not at all when it is abandoned. One journey or lesson waits at a time, so
+another that begins meanwhile isn't interrupted. If your module has a command with either name, rename it.
 
 What changed without you asking for it:
 
@@ -39,6 +41,7 @@ What changed without you asking for it:
   itself opens again with everything it knew.
 - **In a Superhot or stepped area, a request for the player waits until the action has finished.**
 - **A Superhot area is still Superhot after a save is loaded.** Before, its time ran freely until the party left and came back.
+  A choice made with `superhot on` or `superhot off` is saved too, and lasts until the party enters another area.
 - **Rest rolls its own dice** for each period, so a seeded game can meet other wandering monsters than before.
 - **`rest.completed`** has `reason`, and its `hours` count part of a period. **`clock.jumped`** has `left_game_ms`.
 

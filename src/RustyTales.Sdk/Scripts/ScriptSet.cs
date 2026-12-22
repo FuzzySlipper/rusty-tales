@@ -1522,7 +1522,8 @@ public sealed partial class ScriptSet
     /// firing. This call takes one snapshot; the clock asks again after the pass so newly
     /// scheduled work that is still within the advance runs at its own due time.
     /// </summary>
-    public void RunTimers(DomainContext context, long untilMs)
+    /// <param name="beginning">Called before each timer, so that what one begins isn't taken for part of another.</param>
+    public void RunTimers(DomainContext context, long untilMs, Action? beginning = null)
     {
         ScriptState all = context.State.Get(ScriptsSection.Instance);
         List<DueTimer> due = [];
@@ -1573,6 +1574,7 @@ public sealed partial class ScriptSet
         foreach (DueTimer entry in due.OrderBy(entry => entry.Timer.AtMs).ToList())
         {
             DomainContext scheduled = context.ForScheduledWork(entry.Identity);
+            beginning?.Invoke();
             if (entry.Instance is BehaviorInstanceState instance)
             {
                 RunBehaviorTimer(scheduled, all, instance, entry.Timer);

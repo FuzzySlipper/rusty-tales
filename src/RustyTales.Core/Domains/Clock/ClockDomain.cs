@@ -26,6 +26,7 @@ namespace RustyTales.Core.Domains;
 /// <param name="Next">For <see cref="Passing.Activity"/>, the activity that begins.</param>
 /// <param name="Event">For <see cref="Passing.Event"/>, the event; for <see cref="Passing.Reopen"/>, the conversation or prompt.</param>
 /// <param name="Area">For <see cref="Passing.Reopen"/>, where the party must still be.</param>
+/// <param name="Separate">Whether something else began it than what comes before it (<see cref="CampaignRunner.Separate"/>).</param>
 internal sealed record OwedTime(
     decimal GameMs,
     Passing Way,
@@ -35,9 +36,10 @@ internal sealed record OwedTime(
     OwedSteps? Steps = null,
     Activity? Next = null,
     Definition? Event = null,
-    Definition? Area = null)
+    Definition? Area = null,
+    bool Separate = false)
 {
-    private const string Shape = "Owed time is { \"game_ms\": n, \"way\": \"steps\", \"turns\", \"calendar\", \"jump\", \"fight\", \"command\", \"activity\", \"event\" or \"reopen\", \"within\"?: \"advance\" or \"fight\" }, with a command's text and flags, an activity's activity, an event's event, a wait's wait_game_ms, and a jump's from_ms, from_game_ms, total_game_ms, reason, report, interruptible and activity.";
+    private const string Shape = "Owed time is { \"game_ms\": n, \"way\": \"steps\", \"turns\", \"calendar\", \"jump\", \"fight\", \"command\", \"activity\", \"event\" or \"reopen\", \"within\"?: \"advance\" or \"fight\" }, with \"separate\"? for an activity, event or reopen, and with a command's text and flags, an activity's activity, an event's event, a wait's wait_game_ms, and a jump's from_ms, from_game_ms, total_game_ms, reason, report, interruptible and activity.";
 
     public void Write(Utf8JsonWriter writer)
     {
@@ -47,6 +49,11 @@ internal sealed record OwedTime(
         if (Within != OwedWithin.Nothing)
         {
             writer.WriteString("within", Within.ToString().ToLowerInvariant());
+        }
+
+        if (Separate)
+        {
+            writer.WriteBoolean("separate", true);
         }
 
         if (Jump is not null)
@@ -92,7 +99,7 @@ internal sealed record OwedTime(
 
     public static OwedTime? Read(JsonElement json, string at, StateReadContext context)
     {
-        string[] fields = ["game_ms", "way", "within", "from_ms", "from_game_ms", "total_game_ms", "reason", "report", "interruptible", "activity", "event", "area", "wait_game_ms", .. CommandRest.Fields];
+        string[] fields = ["game_ms", "way", "within", "from_ms", "from_game_ms", "total_game_ms", "reason", "report", "interruptible", "activity", "event", "area", "separate", "wait_game_ms", .. CommandRest.Fields];
         if (json.ValueKind != JsonValueKind.Object
             || json.EnumerateObject().Any(property => !fields.Contains(property.Name))
             || !json.TryGetProperty("game_ms", out JsonElement gameMs) || gameMs.ValueKind != JsonValueKind.Number || !gameMs.TryGetDecimal(out decimal owed) || owed < 0
@@ -122,12 +129,13 @@ internal sealed record OwedTime(
         }
 
         bool interruptible = json.TryGetProperty("interruptible", out JsonElement stops) && stops.ValueKind == JsonValueKind.True;
+        bool separate = json.TryGetProperty("separate", out JsonElement apart) && apart.ValueKind == JsonValueKind.True;
         if (way == Passing.Activity)
         {
             if (json.TryGetProperty("activity", out JsonElement next))
             {
                 // One that the modules no longer have is left out, with a warning.
-                return Activity.Read(next, $"{at}.activity", context) is Activity begins ? new OwedTime(owed, way, Within: within, Next: begins) : null;
+                return Activity.Read(next, $"{at}.activity", context) is Activity begins ? new OwedTime(owed, way, Within: within, Next: begins, Separate: separate) : null;
             }
 
             context.Error(at, "An owed activity needs activity.");
@@ -145,7 +153,7 @@ internal sealed record OwedTime(
                 return null;
             }
 
-            return new OwedTime(owed, way, Within: within, Event: evt, Area: area);
+            return new OwedTime(owed, way, Within: within, Event: evt, Area: area, Separate: separate);
         }
 
         if (way == Passing.Steps)
@@ -299,6 +307,15 @@ public sealed class CampaignTime
     /// After a pause for too much work it is what <see cref="CampaignRunner.ContinuePassing"/> goes on with.
     /// </summary>
     internal List<OwedTime> Owed { get; } = [];
+
+    /// <summary>Whether the player had paused the clock when time stopped with some <see cref="Owed"/>, which goes on as it was.</summary>
+    internal bool OwedPaused { get; set; }
+
+    /// <summary>The inputs held then.</summary>
+    internal List<string> OwedHeld { get; set; } = [];
+
+    /// <summary>Superhot mode, where the player has chosen otherwise than the area.</summary>
+    internal bool? Superhot { get; set; }
 
     /// <summary>What has asked for the player and isn't answered yet, first come first.</summary>
     internal List<Interruption> Interruptions { get; } = [];
@@ -707,7 +724,41 @@ public sealed class ClockDomain : ITalesDomain
     /// <summary>The clock section stores elapsed time, the fixed-step remainder, timeline origin, fractional calendar time and history.</summary>
     private sealed class ClockSection : StateSection<CampaignTime>
     {
-        private static readonly string[] Fields = ["days", "steps", "turns", "passes", "elapsed_ms", "remainder_ms", "jump_ms", "game_ms", "game_fraction_ms", "last_periodic_tick", "owed", "interruptions", "interruptions_asked", "suspended", "history"];
+        private static readonly string[] Fields = ["days", "steps", "turns", "passes", "elapsed_ms", "remainder_ms", "jump_ms", "game_ms", "game_fraction_ms", "last_periodic_tick", "owed", "owed_paused", "owed_held", "superhot", "interruptions", "interruptions_asked", "suspended", "history"];
+
+        private static void WriteOwed(Utf8JsonWriter writer, string name, List<OwedTime> owed)
+        {
+            writer.WriteStartArray(name);
+            foreach (OwedTime time in owed)
+            {
+                time.Write(writer);
+            }
+
+            writer.WriteEndArray();
+        }
+
+        private static void ReadOwed(JsonElement json, string name, string at, List<OwedTime> owed, StateReadContext context)
+        {
+            if (!json.TryGetProperty(name, out JsonElement list))
+            {
+                return;
+            }
+
+            if (list.ValueKind != JsonValueKind.Array)
+            {
+                context.Error(at, $"{name} must be an array of what time still has to do.");
+                return;
+            }
+
+            int index = 0;
+            foreach (JsonElement entry in list.EnumerateArray())
+            {
+                if (OwedTime.Read(entry, $"{at}[{index++}]", context) is OwedTime time)
+                {
+                    owed.Add(time);
+                }
+            }
+        }
 
         public override string Id => "clock";
 
@@ -760,13 +811,27 @@ public sealed class ClockDomain : ITalesDomain
 
             if (state.Owed.Count > 0)
             {
-                writer.WriteStartArray("owed");
-                foreach (OwedTime owed in state.Owed)
+                WriteOwed(writer, "owed", state.Owed);
+                if (state.OwedPaused)
                 {
-                    owed.Write(writer);
+                    writer.WriteBoolean("owed_paused", true);
                 }
 
-                writer.WriteEndArray();
+                if (state.OwedHeld.Count > 0)
+                {
+                    writer.WriteStartArray("owed_held");
+                    foreach (string input in state.OwedHeld)
+                    {
+                        writer.WriteStringValue(input);
+                    }
+
+                    writer.WriteEndArray();
+                }
+            }
+
+            if (state.Superhot is bool superhot)
+            {
+                writer.WriteBoolean("superhot", superhot);
             }
 
             if (state.Interruptions.Count > 0)
@@ -801,6 +866,11 @@ public sealed class ClockDomain : ITalesDomain
                 writer.WriteString("area", suspended.Area.QualifiedId);
                 writer.WritePropertyName("activity");
                 suspended.Activity.Write(writer);
+                if (suspended.Later.Count > 0)
+                {
+                    WriteOwed(writer, "later", suspended.Later);
+                }
+
                 writer.WriteEndObject();
             }
 
@@ -954,23 +1024,35 @@ public sealed class ClockDomain : ITalesDomain
                 }
             }
 
-            if (json.TryGetProperty("owed", out JsonElement owedEl))
+            ReadOwed(json, "owed", "$.owed", time.Owed, context);
+            time.OwedPaused = ReadFlag("owed_paused") ?? false;
+            time.Superhot = ReadFlag("superhot");
+            if (json.TryGetProperty("owed_held", out JsonElement heldEl))
             {
-                if (owedEl.ValueKind != JsonValueKind.Array)
+                if (heldEl.ValueKind == JsonValueKind.Array && heldEl.EnumerateArray().All(input => input.ValueKind == JsonValueKind.String))
                 {
-                    context.Error("$.owed", "owed must be an array of the time a failed wake kept from passing.");
+                    time.OwedHeld = [.. heldEl.EnumerateArray().Select(input => input.GetString()!)];
                 }
                 else
                 {
-                    int index = 0;
-                    foreach (JsonElement entry in owedEl.EnumerateArray())
-                    {
-                        if (OwedTime.Read(entry, $"$.owed[{index++}]", context) is OwedTime owed)
-                        {
-                            time.Owed.Add(owed);
-                        }
-                    }
+                    context.Error("$.owed_held", "owed_held must be an array of input names.");
                 }
+            }
+
+            bool? ReadFlag(string name)
+            {
+                if (!json.TryGetProperty(name, out JsonElement flag))
+                {
+                    return null;
+                }
+
+                if (flag.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    return flag.GetBoolean();
+                }
+
+                context.Error($"$.{name}", $"{name} must be true or false.");
+                return null;
             }
 
             if (json.TryGetProperty("interruptions", out JsonElement interruptionsEl))
@@ -1002,6 +1084,7 @@ public sealed class ClockDomain : ITalesDomain
                 else if (Activity.Read(suspendedEl.GetProperty("activity"), "$.suspended.activity", context) is Activity activity)
                 {
                     time.Suspended = new SuspendedActivity(activity, left, area!);
+                    ReadOwed(suspendedEl, "later", "$.suspended.later", time.Suspended.Later, context);
                 }
             }
 

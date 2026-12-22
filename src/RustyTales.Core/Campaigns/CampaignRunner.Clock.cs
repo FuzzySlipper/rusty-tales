@@ -98,9 +98,16 @@ public sealed partial class CampaignRunner
     /// <summary>
     /// Whether Superhot (active-time) mode is enabled: in real-time/superhot areas,
     /// time advances only while the player moves, acts/animates, or holds <c>pass_time</c>/<c>wait</c>
-    /// (or issues an explicit <c>wait</c> command), freezing automatically while thinking.
+    /// (or issues an explicit <c>wait</c> command), freezing automatically while thinking. The area says so
+    /// until the player chooses otherwise there (<c>superhot off</c>), which saves keep.
     /// </summary>
-    public bool SuperhotMode { get; set; }
+    public bool SuperhotMode
+    {
+        get => _state.Time.Superhot ?? _areaSuperhot;
+        set => _state.Time.Superhot = value == _areaSuperhot ? null : value;
+    }
+
+    private bool _areaSuperhot;
 
     /// <summary>
     /// Evaluates the centralized clock status for the current area, incorporating
@@ -193,7 +200,7 @@ public sealed partial class CampaignRunner
         return false;
     }
 
-    /// <summary>The continuous inputs held now (<c>hold forward</c>); clock steps see them. Saves don't keep them.</summary>
+    /// <summary>The continuous inputs held now (<c>hold forward</c>); clock steps see them. Saves don't keep them, except for time that was already passing.</summary>
     public IReadOnlySet<string> HeldInputs => _held;
 
     /// <summary>The clock step a command taken now applies at: how many steps have run.</summary>
@@ -438,7 +445,8 @@ public sealed partial class CampaignRunner
         _clockArea = _state.Area;
         AreaClock clock = EvaluateClock(_state.Area);
         Paused = clock.IsRealTime && clock.StartPaused;
-        SuperhotMode = clock.IsSuperhot;
+        _areaSuperhot = clock.IsSuperhot;
+        _state.Time.Superhot = null;
     }
 
     /// <summary>
@@ -566,7 +574,7 @@ public sealed partial class CampaignRunner
                 break;
             }
 
-            step.Run(context, tick);
+            Separately(() => step.Run(context, tick));
         }
 
         RecordExploredCells();
