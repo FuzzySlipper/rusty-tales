@@ -75,34 +75,6 @@ public static class ModuleLoader
     }
 
     /// <summary>
-    /// <paramref name="available"/> without the other versions or copies of
-    /// any module <paramref name="saved"/> names, when the exact one it was
-    /// made under is there, so resolving picks it rather than the newest
-    /// installed version. When it isn't there, every copy stays, and reading
-    /// the save names what differs.
-    /// </summary>
-    public static List<ModuleSource> AsSaved(IEnumerable<ModuleSource> available, IReadOnlyList<SavedModule>? saved)
-    {
-        List<(ModuleSource Source, ModuleManifest? Manifest)> sources = available.Select(source => (source, ManifestReader.Read(source, []))).ToList();
-        if (saved is null || saved.Count == 0)
-        {
-            return sources.Select(entry => entry.Source).ToList();
-        }
-
-        bool Exact((ModuleSource Source, ModuleManifest? Manifest) entry, SavedModule module) =>
-            entry.Manifest is ModuleManifest manifest && manifest.Id == module.Id && manifest.Version.ToString() == module.Version
-            && (module.Identity is null || entry.Source.Identity == module.Identity);
-        Dictionary<string, SavedModule> pinned = saved
-            .Where(module => sources.Any(entry => Exact(entry, module)))
-            .GroupBy(module => module.Id)
-            .ToDictionary(group => group.Key, group => group.First());
-        return sources
-            .Where(entry => entry.Manifest is not ModuleManifest manifest || !pinned.TryGetValue(manifest.Id, out SavedModule? module) || Exact(entry, module))
-            .Select(entry => entry.Source)
-            .ToList();
-    }
-
-    /// <summary>
     /// How a loaded set differs from a recorded one, for a use that needs the
     /// same content, such as showing a host's view: each recorded module with
     /// no loaded copy at its version and (where recorded) identity, and each

@@ -2606,41 +2606,6 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    private bool TryAreaDimensions(Definition area, out int width, out int height)
-    {
-        if (area.Json.TryGetProperty("map", out JsonElement mapEl)
-            && Campaigns.AreaMap.Parse(mapEl.EnumerateArray().Select(row => row.GetString()!).ToList(), []) is Campaigns.AreaMap map)
-        {
-            width = map.Width;
-            height = map.Height;
-            return true;
-        }
-
-        if (_rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
-        {
-            width = tilemap.Width;
-            height = tilemap.Height;
-            return true;
-        }
-
-        if (area.Json.TryGetProperty("continuous", out JsonElement continuous))
-        {
-            (width, height) = Domains.ContinuousAreaConfig.GridExtentOf(continuous);
-            return true;
-        }
-
-        if (area.Json.TryGetProperty("place_mesh", out _))
-        {
-            width = 32;
-            height = 32;
-            return true;
-        }
-
-        width = 0;
-        height = 0;
-        return false;
-    }
-
     private void CheckConditionStepOps(Definition definition)
     {
         if (definition.Json.TryGetProperty("each_step", out JsonElement stepOps))

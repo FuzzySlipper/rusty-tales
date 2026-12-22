@@ -82,8 +82,6 @@ internal sealed class PlaytestSession : IDisposable
 
     public string? GameProject => _gameProject;
 
-    public string? WorkspaceRoot => _workspaceRoot;
-
     public object GetStatus(bool probeLiveState, out string? liveStateJson)
     {
         liveStateJson = null;

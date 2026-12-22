@@ -119,12 +119,6 @@ public static partial class DefinitionReader
     private static string HostileActorMessage(string field) =>
         $"Area actors are NPCs and don't fight, so an actor has no \"{field}\". Make the creature a body of the area's tactics definition instead: a \"bodies\" entry with \"id\", \"body\" and \"at\", its monsters in \"members\" and \"on_defeat\" there (run `tales schema tactics`), with the area's clock {{ \"mode\": \"stepped\" }} to fight turn by turn, or \"real_time\".";
 
-    private static readonly IReadOnlyList<Field> ItemEntryFields =
-    [
-        new("item", new ReferenceKind("item"), true, "The item reference."),
-        new("state", new MapKind(new TextKind(), new TextKind()), false, "The copy's state where it differs from the item's start: keys the item carries (identified, cursed, charges, its declared item_state) and JSON values of their types."),
-    ];
-
     private static string TypeList(DomainRegistry domains) => string.Join(", ", AllTypes(domains).Select(type => type.Name));
 
     private sealed class Reader(

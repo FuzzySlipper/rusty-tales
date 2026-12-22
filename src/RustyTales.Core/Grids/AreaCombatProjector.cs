@@ -23,7 +23,6 @@ public sealed record ProjectedBattlefield(
 /// </summary>
 public static class AreaCombatProjector
 {
-    public const string OpenLayout = "open";
     public const string FromAreaLayout = "from_area";
 
     /// <summary>

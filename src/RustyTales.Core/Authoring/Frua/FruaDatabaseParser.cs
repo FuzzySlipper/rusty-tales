@@ -111,7 +111,6 @@ public static class FruaDatabaseParser
     public const int ItemInstanceRecordSize = 18;
     public const int MaxItemInstances = 254;
     public const int MonsterRecordSize = 398;
-    public const int GameSettingsSize = 388;
 
     /// <summary>
     /// Standard FRUA <c>ITEM.DAT</c> vocabulary table (indices 1..125), matching the

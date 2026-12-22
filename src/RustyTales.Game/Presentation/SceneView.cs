@@ -378,8 +378,6 @@ internal sealed class SceneView : IDisposable
         }
     }
 
-    internal FormationViewFigures FormationView => _formationView;
-
     internal PrefabRenderer Prefabs => _prefabs;
 
     internal VignettePlayer Vignette => _vignette;

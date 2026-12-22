@@ -102,9 +102,6 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     /// <summary>Number of runtime signed-density brushes currently applied to the spatial session.</summary>
     internal int AppliedDensityBrushCount => _appliedDensityBrushes.Count;
 
-    /// <summary>True when a solid voxel currently occupies Engine voxel coordinate (<paramref name="x"/>, <paramref name="y"/>, <paramref name="z"/>).</summary>
-    internal bool HasVoxelAt(int x, int y, int z) => _built.ContainsKey((x, y, z));
-
     /// <summary>Reads the live Engine density sample at (<paramref name="x"/>, <paramref name="y"/>, <paramref name="z"/>) from the active spatial session.</summary>
     internal VoxelDensitySample? ReadDensityAt(int x, int y, int z)
     {

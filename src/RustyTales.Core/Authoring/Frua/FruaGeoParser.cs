@@ -87,27 +87,6 @@ public enum FruaWallSlotKind
 /// </summary>
 public static class FruaWallSetMetadata
 {
-    /// <summary>Standard FRUA wall-set display names (indices 0..16).</summary>
-    public static readonly string[] StandardWallSetNames =
-    [
-        "none",
-        "Rock A",
-        "Rock B",
-        "Adobe",
-        "Webs",
-        "Brick",
-        "Cave",
-        "Wood A",
-        "Wood B",
-        "Wasteland",
-        "Marble",
-        "Tree A",
-        "Tree B",
-        "Coral A",
-        "Coral B",
-        "Lava",
-        "Fire Brick",
-    ];
 
     /// <summary>
     /// Exact 5-slot metadata per FRUA wall-set ID (indices 0..16; sub-slots 1..5 at offsets 0..4),
@@ -241,7 +220,6 @@ public static class FruaWallSetMetadata
 public static class FruaGeoParser
 {
     public const int StandardFileSize = 12962;
-    public const int HeaderSize = 314;
     public const int MapCellSize = 6;
     public const int MaxMapCells = 576;
     public const int MapSectionPayloadSize = MaxMapCells * MapCellSize; // 3456

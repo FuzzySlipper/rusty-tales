@@ -41,9 +41,6 @@ public sealed class FormationViewFigures : IDisposable
         _attachmentHost = attachmentHost;
     }
 
-    /// <summary>Names of party members currently rendered in the first-person formation view.</summary>
-    public IReadOnlyCollection<string> VisibleMembers => _slots.Keys;
-
     /// <summary>The figure currently rendered for <paramref name="memberName"/>, if visible.</summary>
     public IFigure? FigureOf(string memberName) => _slots.TryGetValue(memberName, out SlotFigure? slot) ? slot.Figure : null;
 

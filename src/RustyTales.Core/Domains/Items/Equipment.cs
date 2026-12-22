@@ -1845,14 +1845,6 @@ public sealed class Equipment(CampaignRunner runner)
 
     private static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
-    /// <summary>Whether a found or bought item has a free space to go to.</summary>
-    internal bool HasRoom()
-    {
-        return runner.Packs.Shared || State.Party.Count == 0
-            ? State.Inventory.FreeCell(runner.Packs.Spaces) >= 0
-            : State.Party.Any(member => member.Pack.FreeCell(runner.Packs.Spaces) >= 0);
-    }
-
     internal string RoomGuidance()
     {
         return runner.Packs.Shared

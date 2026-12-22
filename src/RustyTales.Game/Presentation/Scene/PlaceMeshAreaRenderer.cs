@@ -24,7 +24,6 @@ public sealed class PlaceMeshOverlay : IDisposable
     private string? _areaKey;
     private CompiledPlaceMesh? _compiled;
     private SectorManifest? _sectorManifest;
-    private (int Sx, int Sy)? _focusSector;
     private readonly List<Material> _materials = [];
     private readonly List<DrawnPart> _parts = [];
     private readonly Dictionary<(int Sx, int Sy), LoadedSector> _sectors = [];
@@ -47,8 +46,6 @@ public sealed class PlaceMeshOverlay : IDisposable
     public int ResidentSectorCount => _sectors.Count;
 
     public int TotalSectorCount => _sectorManifest?.Sectors.Count ?? 0;
-
-    public (int Sx, int Sy)? FocusSector => _focusSector;
 
     public void Show(AreaScene scene, SceneFacts facts)
     {
@@ -119,7 +116,6 @@ public sealed class PlaceMeshOverlay : IDisposable
         _materials.Clear();
         _compiled = null;
         _sectorManifest = null;
-        _focusSector = null;
         _areaKey = null;
         _nextSectorObjectOffset = 0;
     }
@@ -179,7 +175,6 @@ public sealed class PlaceMeshOverlay : IDisposable
         }
 
         (int focusSx, int focusSy) = ResolveFocusSector(ctx, manifest);
-        _focusSector = (focusSx, focusSy);
 
         // 1. Evict any resident sectors outside the hysteresis ring to prevent boundary thrashing.
         List<(int Sx, int Sy)> toEvict = [];

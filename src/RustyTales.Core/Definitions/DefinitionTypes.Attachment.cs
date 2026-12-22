@@ -4,8 +4,6 @@ namespace RustyTales.Core.Definitions;
 
 public static partial class DefinitionTypes
 {
-    /// <summary>Standard character socket names mapped onto VDTM skeletons and 2D sprite figure anchors.</summary>
-    public static IReadOnlyList<string> StandardSockets { get; } = ["hand_r", "hand_l", "back", "head", "waist", "offhand", "weapon_r", "weapon_l"];
 
     /// <summary>VDTM hand pose overrides when a character holds an attachment.</summary>
     public static IReadOnlyList<string> AttachmentHandPoses { get; } = ["auto", "fist", "open", "hidden"];

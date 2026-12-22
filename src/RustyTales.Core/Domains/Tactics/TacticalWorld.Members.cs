@@ -48,9 +48,6 @@ internal sealed partial class TacticalWorld
         }
     }
 
-    /// <summary>The position each member of <paramref name="body"/> holds in the formation its placement names, by member ID; empty when it names none.</summary>
-    internal IReadOnlyDictionary<string, string> PlacesOf(TacticalBody body) => body.Places;
-
     /// <summary>
     /// The creature <paramref name="actor"/>'s expressions read as self: a party member's, a
     /// monster member's own (over its saved state), or none for a body acting as itself.

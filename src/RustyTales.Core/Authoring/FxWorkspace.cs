@@ -112,7 +112,6 @@ public sealed record FxExportResult(
 public static class FxWorkspace
 {
     public const int CurrentFormat = 1;
-    public const string RelativeRoot = "source/fx";
     public const string DefaultTargetFile = "fx.json";
 
     public static IReadOnlyList<string> Templates { get; } = ["embers", "impact", "projectile", "aura", "beam"];

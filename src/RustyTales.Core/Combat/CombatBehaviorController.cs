@@ -101,7 +101,6 @@ public sealed record CombatBehaviorProposal(
     string? Reason,
     bool MovementOnly = false)
 {
-    public bool EndsTurn => Fallback == CombatBehaviorFallback.EndTurn;
 
     public bool Flees => Fallback == CombatBehaviorFallback.Flee;
 

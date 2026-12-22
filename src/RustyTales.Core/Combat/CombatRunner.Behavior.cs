@@ -57,9 +57,6 @@ public sealed partial class CombatRunner
     /// <summary>The controller attached to this live combat.</summary>
     public CombatBehaviorController BehaviorController => EnsureBehaviorController();
 
-    /// <summary>The most recent authored proposal, when one was made.</summary>
-    public CombatBehaviorTrace? LastBehaviorTrace => _lastBehaviorTrace;
-
     /// <summary>Whether actual authored proposals are retained for inspection.</summary>
     public bool CollectBehaviorTraces { get; set; }
 

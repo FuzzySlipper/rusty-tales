@@ -9,9 +9,6 @@ internal sealed record ModuleOffer(string Id, string Version, string Kind, strin
 /// <summary>A newer version of a fetched module, from where it was fetched.</summary>
 internal sealed record ModuleUpdateOffer(string Id, string Installed, string Available, string Source);
 
-/// <summary>An installed module the player may remove.</summary>
-internal sealed record InstalledModule(string Id, string Version, string? Source);
-
 /// <summary>
 /// Previews, installs, updates and removes modules in the module library
 /// from where they are published, over Engine <c>Http</c>. The rules are

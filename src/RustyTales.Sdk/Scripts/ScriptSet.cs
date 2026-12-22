@@ -124,10 +124,6 @@ public sealed class ScriptSet
     public (string Module, ScriptBehavior Behavior)? FindBehavior(string qualifiedId) =>
         _behaviors.TryGetValue(qualifiedId, out (string Module, ScriptBehavior Behavior) found) ? found : null;
 
-    /// <summary>Every declared behavior, by qualified ID, in module load order.</summary>
-    public IEnumerable<(string QualifiedId, string Module, ScriptBehavior Behavior)> DeclaredBehaviors =>
-        _behaviors.Select(entry => (entry.Key, entry.Value.Module, entry.Value.Behavior));
-
     /// <summary>The behaviors <paramref name="modules"/> declare, by qualified ID.</summary>
     public static Dictionary<string, (string Module, ScriptBehavior Behavior)> BehaviorCatalog(IEnumerable<ModuleManifest> modules)
     {

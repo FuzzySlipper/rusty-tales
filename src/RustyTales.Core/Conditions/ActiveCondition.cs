@@ -249,23 +249,6 @@ public sealed class ConditionSet
         return evicted;
     }
 
-    /// <summary>Sets the single expiry unit on <paramref name="condition"/> (adding it if not yet held).</summary>
-    public ActiveCondition SetExpiry(Definition condition, ConditionExpiry expiry)
-    {
-        ActiveCondition? existing = Find(condition);
-        if (existing is null)
-        {
-            Apply(condition, expiry);
-            existing = Find(condition)!;
-        }
-        else
-        {
-            existing.Expiry = expiry;
-        }
-
-        return existing;
-    }
-
     /// <summary>Clears any expiry on <paramref name="condition"/>, leaving it permanent if held.</summary>
     public void ClearExpiry(Definition condition, ConditionExpiryKind? onlyKind = null)
     {
@@ -273,21 +256,6 @@ public sealed class ConditionSet
         if (existing is not null && (onlyKind is null || existing.Expiry.Kind == onlyKind.Value))
         {
             existing.Expiry = ConditionExpiry.Permanent;
-        }
-    }
-
-    /// <summary>Sets explicit numeric values on <paramref name="condition"/> (adding it if not yet held).</summary>
-    public void SetValues(Definition condition, IReadOnlyDictionary<string, decimal> values)
-    {
-        Apply(condition, values: values, replaceValues: true);
-    }
-
-    /// <summary>Clears explicit numeric values on <paramref name="condition"/> if held.</summary>
-    public void ClearValues(Definition condition)
-    {
-        if (Find(condition) is ActiveCondition existing)
-        {
-            existing.Values.Clear();
         }
     }
 

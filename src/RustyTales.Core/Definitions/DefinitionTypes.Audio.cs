@@ -14,9 +14,6 @@ public static partial class DefinitionTypes
     /// <summary>Spatial acoustics modes mapped to Engine <c>AudioAcoustics</c>.</summary>
     public static IReadOnlyList<string> AudioAcousticsModes { get; } = ["world", "dry"];
 
-    /// <summary>UI cue names a skin may bind in its <c>sounds</c> object.</summary>
-    public static IReadOnlyList<string> SkinSoundCues { get; } = ["click", "menu_open", "menu_close", "buy", "sell", "page_turn", "refuse"];
-
     /// <summary>Gameplay/combat cue slots a <c>sound_cue</c> definition may bind.</summary>
     public static IReadOnlyList<string> SoundCueSlots { get; } =
         ["play", "swing", "cast", "impact", "hit", "miss", "crit", "heal", "defeat", "victory", "flee", "apply", "end", "equip", "unequip", "use", "footstep", "door"];

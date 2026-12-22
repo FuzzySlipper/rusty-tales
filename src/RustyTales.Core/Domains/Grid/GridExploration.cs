@@ -519,10 +519,6 @@ public sealed class GridExploration(CampaignRunner runner)
         return cells;
     }
 
-    /// <summary>Traces integer cells entered along a continuous 2D segment in exact traversal order (excluding the starting cell).</summary>
-    internal static List<(int X, int Y)> TraceCrossedCells(double x0, double y0, double x1, double y1)
-        => TraceCrossedCellsWithT(x0, y0, x1, y1).Select(c => (c.X, c.Y)).ToList();
-
     internal bool IsTilemapCellConditional(Definition area, int x, int y)
     {
         if (!Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)

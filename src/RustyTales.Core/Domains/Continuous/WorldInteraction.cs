@@ -2246,13 +2246,6 @@ public static class WorldInteraction
             Place: c.Target?.Place);
     }
 
-    /// <summary>Whether <paramref name="eye"/> sees candidate <paramref name="c"/> of <paramref name="area"/> as targeting does: up to its own surface (a door's slab doesn't hide it).</summary>
-    internal static bool InSightOf(CampaignRunner runner, Definition area, SpatialVec3 eye, Candidate c)
-    {
-        WorldTarget effectiveTarget = c.Target ?? FallbackTargetOf(area.QualifiedId, c);
-        return ContinuousSpatialTargeting.HasSight(runner, area, eye, effectiveTarget);
-    }
-
     private static bool IsSpent(Candidate c) =>
         c.Opened && (c.Once || c.Kind is "chest" or "container");
 

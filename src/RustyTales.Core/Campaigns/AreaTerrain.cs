@@ -163,12 +163,6 @@ public sealed class AreaTerrain
     /// <summary>Number of ground-map pages currently resident in the LRU cache (0 for single-image terrains).</summary>
     public int LoadedGroundPageCount => _pagedGrounds?.LoadedPageCount ?? 0;
 
-    /// <summary>Total height pages decoded since this terrain opened (0 for single-image terrains).</summary>
-    public int HeightPageLoads => _pagedHeights?.TotalLoads ?? 0;
-
-    /// <summary>Total ground-map pages decoded since this terrain opened (0 for single-image terrains).</summary>
-    public int GroundPageLoads => _pagedGrounds?.TotalLoads ?? 0;
-
     private bool HasGroundMap => (_groundMap is not null && GroundsX > 0 && GroundsZ > 0) || _pagedGrounds is not null;
 
     /// <summary>
@@ -675,7 +669,6 @@ public sealed class AreaTerrain
         private readonly ConcurrentDictionary<(int Px, int Py), PageEntry> _pages = new();
         private readonly Lock _loadLock = new();
         private long _clock;
-        private int _totalLoads;
 
         public PagedTerrainGrid(
             ModuleSource source,
@@ -702,8 +695,6 @@ public sealed class AreaTerrain
         public int TotalHeight => _gridY * _tileSize;
 
         public int LoadedPageCount => _pages.Count;
-
-        public int TotalLoads => Volatile.Read(ref _totalLoads);
 
         public T Sample(int x, int z)
         {
@@ -747,7 +738,6 @@ public sealed class AreaTerrain
                 int offsetY = _apron > 0 && png.Height >= _tileSize + (2 * _apron) ? _apron : 0;
                 PageEntry created = new(data, png.Width, png.Height, offsetX, offsetY, Interlocked.Increment(ref _clock));
                 _pages[key] = created;
-                Interlocked.Increment(ref _totalLoads);
 
                 while (_pages.Count > _maxPages)
                 {

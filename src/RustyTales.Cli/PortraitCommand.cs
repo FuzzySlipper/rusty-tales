@@ -14,7 +14,6 @@ namespace RustyTales.Cli;
 /// </summary>
 internal static class PortraitCommand
 {
-    public static readonly string[] KnownStates = ["normal", "hurt", "critical", "dead", "poisoned", "guarding", "speaking"];
 
     public static int Run(IEnumerable<string> rawArgs, Output output, string workingDirectory, DomainRegistry domains)
     {

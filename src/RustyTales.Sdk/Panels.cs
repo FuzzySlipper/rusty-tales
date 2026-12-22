@@ -207,21 +207,6 @@ public static partial class Panels
         return first.Length == 0 || first.Contains('{') ? null : first.ToLowerInvariant();
     }
 
-    /// <summary>The names a panel's picks, choices and inputs hold values under.</summary>
-    public static IEnumerable<string> HeldNames(JsonElement panel)
-    {
-        foreach (JsonElement control in AllControls(panel))
-        {
-            foreach (string field in (string[])["pick", "name"])
-            {
-                if (control.TryGetProperty(field, out JsonElement name) && name.ValueKind == JsonValueKind.String)
-                {
-                    yield return name.GetString()!;
-                }
-            }
-        }
-    }
-
     [GeneratedRegex(@"\{([^{}]*)\}")]
     public static partial Regex Binding();
 

@@ -115,9 +115,6 @@ public sealed class RagdollController : IDisposable
     /// <summary>Number of live Engine severed figure pieces currently simulating.</summary>
     public int ActiveSeveredPartCount => _severed.Values.Sum(list => list.Count);
 
-    /// <summary>Number of ragdoll requests waiting for their figure's first Engine pose publish.</summary>
-    public int PendingRagdollCount => _pendingRagdolls.Count;
-
     /// <summary>Whether any severed-part sequence for <paramref name="key"/> has not yet been spawned (#12001).</summary>
     public bool HasUnappliedSeveredParts(string key, IEnumerable<ulong> sequences)
     {

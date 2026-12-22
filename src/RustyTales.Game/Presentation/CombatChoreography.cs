@@ -100,34 +100,6 @@ public sealed class CombatChoreography : IDisposable
         && _phase is BeatPhase.Cast or BeatPhase.Travel or BeatPhase.Impact
         && _active.CasterId == combatantId;
 
-    public string? ActiveAnimationOverride(string combatantId)
-    {
-        if (_active is null)
-        {
-            return null;
-        }
-
-        if (_phase is BeatPhase.Cast or BeatPhase.Travel && _active.CasterId == combatantId)
-        {
-            return "attack";
-        }
-
-        if (_phase == BeatPhase.Impact)
-        {
-            if (_active.DamagedTargetIds.Contains(combatantId))
-            {
-                return "hit";
-            }
-
-            if (_active.CasterId == combatantId && _phaseElapsed <= _active.HitStop)
-            {
-                return "attack";
-            }
-        }
-
-        return null;
-    }
-
     /// <summary>Resets queue, transients, auras, and decals when entering a new fight or leaving combat.</summary>
     public void Reset(string? nextFightKey = null)
     {
@@ -1118,27 +1090,6 @@ public sealed class CombatChoreography : IDisposable
             ? BeamTransform(start, end, 1f)
             : new Transform(start, Quaternion.Identity, Vector3.One);
         return new ActiveTravel(objId, appearance, handles, riderFx, start, end, travel.ArcHeight, isBeam, initialTx);
-    }
-
-    private MeshResource CreateOctahedronMesh(Material mat, float r)
-    {
-        Vector3[] v =
-        [
-            new(0, r, 0), new(r, 0, 0), new(0, 0, r),
-            new(-r, 0, 0), new(0, 0, -r), new(0, -r, 0),
-        ];
-        uint[] idx =
-        [
-            0, 2, 1,  0, 3, 2,  0, 4, 3,  0, 1, 4,
-            5, 1, 2,  5, 2, 3,  5, 3, 4,  5, 4, 1,
-        ];
-        Vector3[] norms = v.Select(p => Vector3.Normalize(p)).ToArray();
-        Vector2[] uvs = new Vector2[v.Length];
-        Color[] cols = Enumerable.Repeat(new Color(1f, 1f, 1f, 1f), v.Length).ToArray();
-        return _engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(
-            v, norms, uvs, cols, idx,
-            new[] { new MeshGroup(0, 0, (uint)idx.Length) },
-            new[] { new MeshMaterialBinding(0, mat) }));
     }
 
     private MeshResource CreateUnitBeamMesh(Material mat, float r)

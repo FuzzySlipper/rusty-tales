@@ -202,8 +202,6 @@ public sealed class VdtmVariant : IDisposable
 
     public bool HasDistinctHeadSlot => HeadSlot != BodySlot;
 
-    public bool HasFaceFusion => HeadMaterial is not null;
-
     public Material ResolveHeadMaterial(bool stickyFaceMode) =>
         stickyFaceMode ? (StickyHeadMaterial ?? HeadMaterial ?? Material) : (HeadMaterial ?? Material);
 
@@ -253,9 +251,6 @@ public sealed class VdtmArt : IDisposable
 
     /// <summary>Uniform positive world scale that sizes the figure to <paramref name="height"/> cells tall.</summary>
     public float ScaleFor(float height) => height / MathF.Max(_base.HeightM, 1e-4f);
-
-    /// <summary>Vertical lift placing the proxy's soles flush on <c>y = 0</c>.</summary>
-    public float FloorLiftFor(float height) => -_base.FloorY * ScaleFor(height);
 
     /// <summary>World transform for a VDTM figure standing at <paramref name="ground"/> facing <paramref name="yawRadians"/> (0 = +Z).</summary>
     public Transform PlacementFor(Vector3 ground, float height, float yawRadians)
@@ -747,8 +742,6 @@ public sealed class VdtmFigure
     public ulong PrimaryObjectId => _objectId;
 
     public AnimationInstance? PrimaryInstance => _primaryInstance;
-
-    public VdtmVariant? BodyVariant => _bodyVariant;
 
     /// <summary>
     /// Resolves a logical socket name (for example <c>hand_r</c>, <c>hand_l</c>, <c>back</c>)

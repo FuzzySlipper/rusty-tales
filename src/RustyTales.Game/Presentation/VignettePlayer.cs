@@ -51,8 +51,6 @@ public sealed class VignettePlayer : IDisposable
 
     public Definition? ActiveVignette => _activeVignette;
 
-    public double ElapsedSeconds => _elapsed;
-
     /// <summary>
     /// Ensures <paramref name="vignette"/> is loaded and emits all active layer and
     /// foreground FX particle <see cref="AppearanceFact"/>s into <paramref name="facts"/>.

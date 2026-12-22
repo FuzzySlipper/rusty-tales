@@ -86,17 +86,6 @@ public sealed class LlamaServerSidecar : IDisposable
         }
     }
 
-    public int RestartCount
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _restartCount;
-            }
-        }
-    }
-
     /// <summary>Builds the exact argv list passed to <c>llama-server</c> (no shell interpolation).</summary>
     public static List<string> BuildArguments(
         BundledSidecarConfig config,

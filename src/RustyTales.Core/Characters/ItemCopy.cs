@@ -309,8 +309,6 @@ public sealed record ItemCopy
 
     public ItemCopy WithCount(int count) => With(ItemStates.Count, Value.Of(Math.Max(1, count)));
 
-    public ItemCopy WithLevel(int level) => With(ItemStates.Level, Value.Of(level));
-
     /// <summary>A copy in its item's start state, unidentified when <paramref name="identified"/> is false and the item has an unknown_name.</summary>
     public static ItemCopy Default(Definition item, bool identified = true)
     {
@@ -1057,12 +1055,6 @@ public static class ItemProperties
     public static bool HasCombatUse(Definition item) =>
         (item.Json.TryGetProperty("combat_use", out JsonElement value) && value.ValueKind == JsonValueKind.Object)
         || DeviceSpellAllowsContext(item, "combat");
-
-    /// <summary>
-    /// Whether <paramref name="copy"/> matches the plain default state for its
-    /// definition and can serialize as a bare item ID string.
-    /// </summary>
-    public static bool HasDefaultState(ItemCopy copy) => copy.IsDefault;
 
     /// <summary>
     /// Applies one use to <paramref name="copy"/>: decrements charges if tracked,

@@ -2307,17 +2307,6 @@ public sealed partial class CombatRunner
         return changed;
     }
 
-    private static CombatCheckState ToCheckState(Definition check, CheckResult result) => new(
-        check.QualifiedId,
-        result.Roll,
-        result.Bonus,
-        result.Modifier,
-        result.Total,
-        result.Target,
-        result.Margin,
-        result.Success,
-        result.Tier);
-
     private bool TakeResumedInitiative(out Combatant? actor)
     {
         actor = _resumedInitiative;

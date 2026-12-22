@@ -50,25 +50,6 @@ public sealed class ContinuousWorldDomain : ITalesDomain
 
     private static readonly ContinuousPositionSection Section = new();
 
-    public static IReadOnlyList<string> HeldInputNames { get; } =
-    [
-        "forward",
-        "back",
-        "strafe_left",
-        "strafe-left",
-        "strafe_right",
-        "strafe-right",
-        "turn_left",
-        "turn_right",
-        "look_up",
-        "look_down",
-        "jump",
-        "fly_up",
-        "fly_down",
-        "sprint",
-        "pass_time",
-    ];
-
     public string Id => "continuous";
 
     public string Description => "Continuous 3D spatial world over Engine ISpatialService: smooth pose movement, slopes, collision, gravity, falling, surfaces, flight, and free-look camera.";
@@ -1202,24 +1183,6 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 Problem("$.continuous.step_distance", "continuous.step_distance must be > 0.");
             }
         }
-    }
-
-    private static int ParseStepCount(string? durationToken, int stepMs, int defaultMs = 200)
-    {
-        int ms = defaultMs;
-        if (durationToken is not null)
-        {
-            if (CampaignRunner.ParseDuration(durationToken) is int parsedMs)
-            {
-                ms = parsedMs;
-            }
-            else if (double.TryParse(durationToken, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) && seconds > 0)
-            {
-                ms = (int)Math.Round(seconds * 1000.0);
-            }
-        }
-
-        return Math.Max(1, (int)Math.Ceiling((double)ms / Math.Max(1, stepMs)));
     }
 
     private static bool TryParseDurationArg(string text, out int ms)

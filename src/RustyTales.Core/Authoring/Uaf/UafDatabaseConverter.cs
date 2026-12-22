@@ -72,8 +72,6 @@ internal sealed class UafRulesetProfile
     public required Dictionary<string, UafConvertedSpellInfo> BaseSpellsByKey { get; init; }
 
     public string QualifyInContent(string localId) => $"{ContentModuleId}:{localId}";
-
-    public string QualifyInRuleset(string localId) => $"{RulesetId}:{localId}";
 }
 
 internal sealed record UafConvertedSpellInfo(

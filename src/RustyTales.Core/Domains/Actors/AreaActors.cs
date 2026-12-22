@@ -783,28 +783,6 @@ public sealed partial class AreaActors(CampaignRunner runner)
         return runner.Chain.Next(evt, "$.next");
     }
 
-    /// <summary>Emits a <see cref="FaultFact"/> for an automatic world fault (theft, pickpocketing, attack/kill) and runs any witnessing actors' <c>on_witness</c> chains.</summary>
-    internal void EmitAutomaticFault(string faultKind, Definition area, int x, int y, string owner, string? subjectActorId, List<PlayFact> facts, DiceRoller? dice = null)
-    {
-        IReadOnlyList<ActiveActor> witnesses = WitnessesAt(area, x, y, radius: 8, requireLos: true);
-        List<string> witnessIds = witnesses.Select(w => w.Id).ToList();
-        facts.Add(new FaultFact(faultKind, area.QualifiedId, x, y, owner, subjectActorId, witnessIds));
-        if (witnesses.Count > 0)
-        {
-            Places.Faults.Add(new FaultRecord(faultKind, area.QualifiedId, x, y, owner, subjectActorId, witnessIds));
-            if (dice is not null)
-            {
-                foreach (ActiveActor witness in witnesses)
-                {
-                    if (witness.OnWitness is not null)
-                    {
-                        runner.Chain.Run(witness.OnWitness, dice, facts);
-                    }
-                }
-            }
-        }
-    }
-
     /// <summary>The actors in (<paramref name="x"/>, <paramref name="y"/>) of <paramref name="area"/>, in authored order.</summary>
     public IReadOnlyList<ActiveActor> At(Definition area, int x, int y) => [.. InArea(area).Where(actor => actor.X == x && actor.Y == y)];
 

@@ -34,9 +34,6 @@ public static class Media
     /// <summary>The fields only a sheet has.</summary>
     public static IReadOnlyList<string> SheetFields { get; } = ["frame_size", "frame_count", "animations", "faces", "anchor", "height", "puppet", "vdtm", "wardrobe", "normal", "lit", "roughness", "normal_scale", "alpha_mode", "alpha_cutoff"];
 
-    /// <summary>The fields only a model has.</summary>
-    public static IReadOnlyList<string> ModelFields { get; } = ["figure"];
-
     /// <summary>The regions a wall set draws an area with; the first two are required.</summary>
     public static IReadOnlyList<string> WallRegions { get; } = ["wall", "door", "floor", "ceiling"];
 

@@ -988,8 +988,7 @@ public sealed partial class CombatRunner
         IReadOnlyList<DiceRoll>? committedRolls = null,
         int? committedPortions = null,
         IReadOnlyDictionary<string, decimal>? committedSpellCosts = null,
-        IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = null,
-        bool itemAlreadyPaid = false)
+        IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = null)
     {
         Definition action = use.Action;
         if (selectedTargets is not null)
@@ -1041,9 +1040,9 @@ public sealed partial class CombatRunner
 
         if (!alreadyPaid)
         {
-            PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts, payItem: !itemAlreadyPaid);
+            PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts);
         }
-        else if (!itemAlreadyPaid)
+        else
         {
             PayItemUse(actor, use);
         }
@@ -2953,20 +2952,6 @@ public sealed partial class CombatRunner
             entry => entry.Name,
             entry => Number(spell, $"$.cost.{entry.Name}", new Scope(caster.Creature, null, SpellPower: power, SpellMaxPower: maxPower, Spell: spell)),
             StringComparer.Ordinal);
-    }
-
-    /// <summary>
-    /// Reads a spell's price through the no-dice evaluator. A null result
-    /// means at least one price depends on a value that cannot be previewed;
-    /// the selected action must commit that price later through
-    /// <see cref="SpellCostValuesAt"/>.
-    /// </summary>
-    private IReadOnlyDictionary<string, decimal>? PreviewSpellCostValues(Combatant caster, Definition spell)
-    {
-        RustyTales.Core.Domains.SpellPowerBounds bounds = RustyTales.Core.Domains.SpellPower.ResolveBounds(_rules, caster.Creature, spell, null);
-        int power = _activeSpell == spell ? _activeSpellPower : bounds.Default;
-        int maxPower = _activeSpell == spell ? _activeSpellMaxPower : bounds.Max;
-        return PreviewSpellCostValuesAt(caster, spell, power, maxPower);
     }
 
     private IReadOnlyDictionary<string, decimal>? PreviewSpellCostValuesAt(Combatant caster, Definition spell, int power, int maxPower)

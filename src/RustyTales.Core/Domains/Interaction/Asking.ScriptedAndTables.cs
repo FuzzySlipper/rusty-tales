@@ -1237,27 +1237,6 @@ public sealed partial class Asking
         return obj;
     }
 
-    private static Dictionary<string, object?> ScalarMapToPlainObject(IReadOnlyDictionary<string, Value>? map)
-    {
-        Dictionary<string, object?> dict = new(StringComparer.Ordinal);
-        if (map is null)
-        {
-            return dict;
-        }
-
-        foreach ((string k, Value v) in map.OrderBy(e => e.Key, StringComparer.Ordinal))
-        {
-            dict[k] = v.Type switch
-            {
-                ExprType.Boolean => v.Boolean,
-                ExprType.Number => (double)v.Number,
-                _ => v.Text,
-            };
-        }
-
-        return dict;
-    }
-
     private static void ApplyScalarPatch(JsonElement obj, Dictionary<string, Value> target)
     {
         foreach (JsonProperty prop in obj.EnumerateObject())

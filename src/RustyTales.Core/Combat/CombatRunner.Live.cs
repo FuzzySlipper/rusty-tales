@@ -22,7 +22,6 @@ public sealed partial class CombatRunner
     private Combatant? _activeActor;
     private IReadOnlyList<Cell>? _requestedPath;
     private bool _requestedPathConsumed;
-    private IReadOnlyList<Combatant>? _requestedTargets;
     private UseOption? _pendingTargetUse;
     private Combatant? _pendingTargetActor;
     private List<Combatant> _pendingTargetCandidates = [];
@@ -1852,32 +1851,6 @@ public sealed partial class CombatRunner
             : null;
     }
 
-    private bool PreviewSpellAffordable(Combatant caster, Definition spell)
-    {
-        if (RustyTales.Core.Domains.SpellAccess.LevelProblem(_rules, caster.Name, caster.Creature, spell) is not null)
-        {
-            return false;
-        }
-
-        if (!RustyTales.Core.Domains.SpellItemCosts.CanPayCombat(_rules, caster, _sides[caster.Side].Members, spell, out _))
-        {
-            return false;
-        }
-
-        if (!spell.Json.TryGetProperty("cost", out JsonElement cost))
-        {
-            return true;
-        }
-
-        return cost.EnumerateObject().All(entry =>
-        {
-            Definition track = _rules.Reference(spell, $"$.cost.{entry.Name}");
-            decimal? amount = PreviewNumber(spell, $"$.cost.{entry.Name}", new Scope(caster.Creature, null));
-            decimal current = caster.Creature.Tracks.TryGetValue(track.Id, out TrackValue? value) && value.Current is decimal present ? present : 0;
-            return amount is null || current >= amount.Value;
-        });
-    }
-
     private decimal? PreviewNumber(Definition owner, string path, Scope scope)
     {
         try
@@ -1990,8 +1963,6 @@ public sealed partial class CombatRunner
     private bool IsActiveActor(string actorId) => _pendingDecision?.ActorId == actorId && _activeActor?.Id == actorId;
 
     private Combatant? Find(string id) => Everyone.FirstOrDefault(member => member.Id == id);
-
-    private Combatant FindUseActor(string id) => Find(id) ?? throw new InvalidOperationException($"Unknown combatant '{id}'.");
 
     private void BeginRound()
     {
@@ -2292,7 +2263,6 @@ public sealed partial class CombatRunner
 
         _requestedPath = path;
         _requestedPathConsumed = false;
-        _requestedTargets = targets;
         try
         {
             Act(
@@ -2312,7 +2282,6 @@ public sealed partial class CombatRunner
         {
             _requestedPath = null;
             _requestedPathConsumed = false;
-            _requestedTargets = null;
         }
     }
 
