@@ -439,19 +439,10 @@ internal static class GameCommands
         }
 
         int partyBefore = session.Party.Count;
-        List<Character> membersBefore = [.. session.Party];
         scriptLinesOverride = Dispatch(session, engine, payload, action);
         if ((action is "roll" or "stable-import" or "stable-import-json") && session.Party.Count > partyBefore)
         {
             table.Claim(member, session.Party.Count - 1);
-        }
-        else if (action == "stable-load-active" && !membersBefore.SequenceEqual(session.Party))
-        {
-            // The roster replaced everyone: no seat's characters are here any more.
-            for (int index = partyBefore - 1; index >= 0; index--)
-            {
-                table.Dropped(index);
-            }
         }
         else if (action == "drop" && session.Party.Count < partyBefore)
         {

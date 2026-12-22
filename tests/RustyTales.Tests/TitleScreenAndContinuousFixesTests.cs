@@ -312,6 +312,66 @@ public sealed class TitleScreenAndContinuousFixesTests
         });
     }
 
+    /// <summary>A hosted game back at its title screen (#12067): a guest who joins there sees it, and the next party starts without the old one's claims.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AHostedCampaignTitleReachesAFreshGuestAndANewGameDropsTheOldClaims(bool external)
+    {
+        using TempModules scratch = new();
+        (string rulesDir, string artDir, string campDir) = WriteTitleScreenFixture(scratch);
+        List<string> packs = new[] { rulesDir, artDir, campDir }.Select(dir => EngineContentTests.Pack(dir, scratch)).ToList();
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "persistence") });
+        host.Call(engine =>
+        {
+            ModuleLibrary Library() => new(_ => packs.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(Library());
+            session.Refresh();
+            string bundle = Assert.Single(session.Campaigns).Bundle;
+            RunCommand(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "42", skipTitle = true }));
+            RunCommand(session, engine, """{ "action": "begin" }""");
+            Assert.Equal(Screen.Play, session.Screen);
+
+            Seat ann;
+            if (external)
+            {
+                ann = session.ExternalSeatJoin(engine, "ann", [0], out string? refused)!;
+                Assert.Null(refused);
+            }
+            else
+            {
+                session.Table = new PartyTable();
+                session.Table.Join(PartyTable.HostMember, "host-key", "Hana");
+                ann = session.Table.Join(2, "ann-key", "Ann");
+                session.Table.Claim(ann.Member, 0);
+            }
+
+            Assert.Equal(ann.Member, session.Table!.OwnerOf(0));
+            RunCommand(session, engine, """{ "action": "campaign-title" }""");
+            Assert.Equal(Screen.CampaignTitle, session.Screen);
+            Assert.Empty(ann.Characters);
+
+            GameSession guest = new(Library());
+            using (JsonDocument view = JsonDocument.Parse(GameView.Of(session).ToJsonString()))
+            {
+                guest.ShowView(engine, view.RootElement);
+            }
+
+            Assert.Empty(guest.Notes);
+            JsonObject shown = SessionProjection.Build(guest);
+            Assert.Equal("campaigntitle", shown["screen"]!.GetValue<string>());
+            Assert.Equal("The Crimson Spire", shown["titleScreen"]!["title"]!.GetValue<string>());
+
+            RunCommand(session, engine, """{ "action": "campaign-new-game", "partyMode": "default" }""");
+            Assert.Equal(Screen.Play, session.Screen);
+            Assert.Same(ann, session.Table.SeatOf(ann.Member));
+            Assert.True(ann.Connected);
+            Assert.Empty(ann.Characters);
+            Assert.Equal(PartyTable.HostMember, session.Table.OwnerOf(0));
+            Assert.DoesNotContain(ann, session.Table.Voters);
+        });
+    }
+
     [Fact]
     public void CampaignTitleScreen_ValidationRejectsInvalidPartyModeAndUnknownVariables()
     {

@@ -14,7 +14,7 @@ namespace RustyTales.Game;
 /// <remarks>
 /// <c>{ "screen", "log", "table"?, "sources"?, "campaign"?, "party"?, "save"?, "finished"? }</c>
 /// (notes are feedback for whoever acted and go back to them alone):
-/// <c>campaign</c> and <c>party</c> on the party screen (the campaign's module
+/// <c>campaign</c> and <c>party</c> on the campaign's title and party screens (its module
 /// identity and the characters made so far, as character files); <c>save</c>
 /// once play has begun; <c>finished</c> while a fight that just ended is on
 /// screen (the save with that fight still in it, finalized).
@@ -45,7 +45,7 @@ internal static class GameView
             .Where(source => source.Releases is not null)
             .Select(source => KeyValuePair.Create(source.Id, (JsonNode?)source.Releases)));
 
-        if (session.Screen == Screen.Party)
+        if (session.Screen is Screen.Party or Screen.CampaignTitle)
         {
             view["campaign"] = new JsonObject
             {

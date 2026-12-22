@@ -189,6 +189,19 @@ internal sealed class PartyTable
         }
     }
 
+    /// <summary>The whole party was replaced: every seat stays, without characters, and what was decided or voted for the old party is over.</summary>
+    public void PartyReplaced()
+    {
+        foreach (Seat seat in Seats)
+        {
+            seat.Characters.Clear();
+        }
+
+        Covered.Clear();
+        VoteClosed();
+        _decision = null;
+    }
+
     public void Swapped(int from, int to)
     {
         if (from == to)

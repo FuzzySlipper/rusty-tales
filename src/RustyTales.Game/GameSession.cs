@@ -1454,13 +1454,7 @@ internal sealed class GameSession(ModuleLibrary library)
         _draftCreationId = null;
         _draftScores = null;
         NewGameOptionValues.Clear();
-        Party.Clear();
-        _pendingReserves.Clear();
-        LastCreationMetadata = null;
-        if (CampaignRunner.StartingParty(set.Rules!, Campaign) is List<Character> fixedParty)
-        {
-            Party.AddRange(fixedParty);
-        }
+        ReplaceParty(CampaignRunner.StartingParty(set.Rules!, Campaign) ?? []);
 
         Runner?.DisposeSpatial();
         Runner = null;
@@ -1519,16 +1513,9 @@ internal sealed class GameSession(ModuleLibrary library)
             _ => !HasFixedStartingParty && !IsPartyFree,
         };
 
-        Party.Clear();
-        _pendingReserves.Clear();
-        LastCreationMetadata = null;
+        ReplaceParty(usePartyForge ? [] : CampaignRunner.StartingParty(rules, campaign) ?? []);
         if (!usePartyForge)
         {
-            if (CampaignRunner.StartingParty(rules, campaign) is List<Character> fixedParty)
-            {
-                Party.AddRange(fixedParty);
-            }
-
             Screen = Screen.Party;
             Begin(engine);
             return;
@@ -1564,13 +1551,7 @@ internal sealed class GameSession(ModuleLibrary library)
         SetOverlayOpen(false);
         Runner?.DisposeSpatial();
         Runner = null;
-        Party.Clear();
-        _pendingReserves.Clear();
-        LastCreationMetadata = null;
-        if (CampaignRunner.StartingParty(Rules, Campaign) is List<Character> fixedParty)
-        {
-            Party.AddRange(fixedParty);
-        }
+        ReplaceParty(CampaignRunner.StartingParty(Rules, Campaign) ?? []);
 
         Log.Clear();
         TableChat.Clear();
@@ -1707,6 +1688,26 @@ internal sealed class GameSession(ModuleLibrary library)
             : $"Moved {updated!.Name} to roster reserve.");
     }
 
+    /// <summary>
+    /// Starts the party over with <paramref name="members"/>. Seats stay at the table, but no player's
+    /// characters are here any more; away from a hosted game the new ones are the host's, as when a seat first joins.
+    /// </summary>
+    private void ReplaceParty(IReadOnlyList<Character> members)
+    {
+        Party.Clear();
+        Party.AddRange(members);
+        _pendingReserves.Clear();
+        LastCreationMetadata = null;
+        Table?.PartyReplaced();
+        if (!Hosting.Active)
+        {
+            for (int index = 0; index < members.Count; index++)
+            {
+                Table?.Claim(PartyTable.HostMember, index);
+            }
+        }
+    }
+
     /// <summary>Loads the persisted active roster selection into the starting party and puts remaining compatible stable entries into reserves (R12007-2, R12007-16).</summary>
     public void LoadActiveRoster()
     {
@@ -1726,8 +1727,7 @@ internal sealed class GameSession(ModuleLibrary library)
             return;
         }
 
-        Party.Clear();
-        Party.AddRange(activeParty);
+        ReplaceParty(activeParty);
         foreach (Character member in activeParty)
         {
             if (stableIds.TryGetValue(member, out string? stableId))
@@ -1736,7 +1736,6 @@ internal sealed class GameSession(ModuleLibrary library)
             }
         }
 
-        _pendingReserves.Clear();
         _pendingReserves.AddRange(reserves);
         Notes.Add($"Loaded {activeParty.Count} active party member{(activeParty.Count == 1 ? "" : "s")} and {reserves.Count} reserve{(reserves.Count == 1 ? "" : "s")} from the character roster.");
         foreach (string line in importLog)
@@ -2958,9 +2957,7 @@ internal sealed class GameSession(ModuleLibrary library)
         CampaignBundle = null;
         Campaign = null;
         NewGameOptionValues.Clear();
-        Party.Clear();
-        _pendingReserves.Clear();
-        LastCreationMetadata = null;
+        ReplaceParty([]);
         Log.Clear();
         TableChat.Clear();
         _sounds.Clear();
