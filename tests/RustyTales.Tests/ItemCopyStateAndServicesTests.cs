@@ -849,6 +849,7 @@ public sealed class ItemCopyStateAndServicesTests
 
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
             [
+              { "type": "variable", "id": "last_use", "value_type": "text", "initial": "\"\"" },
               {
                 "type": "area",
                 "id": "hall",
@@ -926,8 +927,12 @@ public sealed class ItemCopyStateAndServicesTests
             });
 
             hook("item.use", {
-                when: (q) => q.context === "combat" && (q.item === "r3-rules:heal_salve" || q.item === "r3-rules:reusable_bell"),
+                when: (q) => q.item === "r3-rules:heal_salve" || q.item === "r3-rules:reusable_bell",
                 run: (q) => {
+                    op({ op: "set_variable", variable: "r3-camp:last_use", value: `${q.context} target ${party().find(member => member.id === q.target)?.id ?? "unknown"} place ${q.place}` });
+                    if (q.context !== "combat") {
+                        return true as const;
+                    }
                     if (q.item === "r3-rules:heal_salve") {
                         // Target recipient (Bob!) while passing q.place (Alice's pack:0) AND repeating after depletion:
                         op({
@@ -975,6 +980,25 @@ public sealed class ItemCopyStateAndServicesTests
         state.Party[0].Pack.Put(1, ItemCopy.Default(bellDef));
         state.Party[1].Pack.Put(0, ItemCopy.Default(salveDef));
 
+        // R12106-2: using a cell of someone else's pack names the pack it is in, whatever order the party is in.
+        Character bob = state.Party[1];
+        bob.Pack.Put(2, ItemCopy.Default(bellDef));
+        void AssertUsesBobsBell(string command)
+        {
+            string place = EntityPlace.PackItem(bob.Id, 2).Key;
+            runner.Execute(command, DeterministicRandom.Shared);
+            Assert.Equal($"field target {bob.Id} place {place}", state.Variables["last_use"].Text);
+            Assert.True(EntityPlace.TryParse(place, out EntityPlace? parsed));
+            Assert.Same(bellDef, runner.Packs.PackOf(state, state.Party.Single(member => member.Id == parsed!.CharacterId)).CopyAt(parsed!.Index)?.Item);
+        }
+
+        AssertUsesBobsBell("use 1 2/pack/3 2");
+        runner.Execute("reorder 2 1", DeterministicRandom.Shared);
+        Assert.Same(bob, state.Party[0]);
+        AssertUsesBobsBell("use 2 1/pack/3 1");
+        runner.Execute("reorder 2 1", DeterministicRandom.Shared);
+        bob.Pack.RemoveAt(2);
+
         runner.Execute("start-pair", DeterministicRandom.Shared);
         CombatObservation? obs1 = runner.Fights.ObserveCombat(DeterministicRandom.Shared);
         Assert.NotNull(obs1);
@@ -987,6 +1011,9 @@ public sealed class ItemCopyStateAndServicesTests
             new CombatCommand.UseAction(aliceId, salveChoice.Id, [bobId], null),
             DeterministicRandom.Shared);
         Assert.True(salveRes.Accepted, salveRes.Reason ?? "salve failed");
+        // R12106-1: in a fight the hook names a party member by the ID it has outside one.
+        Assert.NotEqual(bob.Id, bobId);
+        Assert.StartsWith($"combat target {bob.Id} place combat:", state.Variables["last_use"].Text, StringComparison.Ordinal);
         Assert.Equal(30m, salveRes.Observation.Combatants.Single(c => c.Id == bobId).Tracks["hp"]);
 
         // Now it is Bob's turn -> Bob MUST still have his Heal Salve available!

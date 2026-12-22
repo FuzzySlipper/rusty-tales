@@ -102,9 +102,7 @@ public sealed class ItemUse(CampaignRunner runner)
             ? Conditions.ItemPlaceResolver.EnumerateEquipment(Rules, character)
                 .FirstOrDefault(e => e.EquipmentIndex == equipmentIndex)?.Place.Key
                 ?? Conditions.EntityPlace.WornItem(character.Id, Conditions.ItemPlaceResolver.SlotOfItem(Rules, item), 0).Key
-            : runner.Packs.Shared
-                ? Conditions.EntityPlace.StashItem(State.Characters.Id, inventoryIndex).Key
-                : Conditions.EntityPlace.PackItem(character.Id, inventoryIndex).Key;
+            : runner.Equipment.PackKey(pack, inventoryIndex, itemId);
 
         string target = targetMember is int tm && tm >= 1 && tm <= State.Party.Count
             ? State.Party[tm - 1].Id

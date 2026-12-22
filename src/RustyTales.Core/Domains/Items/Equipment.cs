@@ -1537,7 +1537,8 @@ public sealed class Equipment(CampaignRunner runner)
         return State.Party.FirstOrDefault(member => member.Id == place.CharacterId)?.Pack;
     }
 
-    private string PackKey(Pack pack, int cell, string fallback)
+    /// <summary>The place key of a pack's cell, named by whoever carries that pack, which need not be the member using it.</summary>
+    internal string PackKey(Pack pack, int cell, string fallback)
     {
         if (ReferenceEquals(pack, State.Inventory))
         {

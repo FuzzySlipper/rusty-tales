@@ -1086,7 +1086,7 @@ public static class RpgHooks
             new("context", ExprType.Text, "Use context name (\"field\", \"combat\", \"menu\", \"npc\", or custom)."),
             new("actor", ExprType.Text, "Display name of the character using the item."),
             new("actor_id", ExprType.Text, "Stable character or combatant ID of the user."),
-            new("target", ExprType.Text, "Character ID of the party member it targets, the other target as it was typed, or \"\"."),
+            new("target", ExprType.Text, "Character ID of the party member it targets, in a fight or out of one. For another target, its combatant ID in a fight, or the target as it was typed; \"\" with no target."),
             new("item", ExprType.Text, "Qualified item definition ID (module:id).", "item"),
             new("place", ExprType.Text, "Canonical item copy place handle (or combat item key)."),
             new("charges", ExprType.Number, "Remaining charges on this copy (-1 when untracked)."),

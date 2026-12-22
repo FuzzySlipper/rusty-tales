@@ -1073,6 +1073,7 @@ public sealed partial class CombatRunner
             ? actor.Items.FirstOrDefault(i => i.Key == itemKey)
             : null;
         ItemCopy? itemStateCopy = combatCopy?.Copy ?? use.ItemCopy;
+        Combatant? target = targets.FirstOrDefault();
         List<RustyTales.Kernel.Facts.PlayFact> hookFacts = [];
         Sdk.DomainContext hookCtx = _hookContext(hookFacts);
         bool useClaimed = _rules.Domains.TryAsk(
@@ -1082,7 +1083,7 @@ public sealed partial class CombatRunner
                 "combat",
                 actor.DisplayName,
                 actor.Character?.Id ?? actor.Id,
-                targets.FirstOrDefault()?.Id ?? string.Empty,
+                target?.Character?.Id ?? target?.Id ?? string.Empty,
                 usedItem.QualifiedId,
                 use.ItemKey is string rawItemKey ? $"combat:{actor.Id}:{rawItemKey}" : string.Empty,
                 itemStateCopy?.Charges ?? -1,
