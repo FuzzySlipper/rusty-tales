@@ -241,6 +241,50 @@ public sealed class FxRecipeTests
         });
     }
 
+    /// <summary>A picture may be a vignette, which fx draw as its still: the same one in the preview as in play.</summary>
+    [Fact]
+    public void APreviewDrawsAVignettesStillAsPlayDoes()
+    {
+        using TempModules modules = new();
+        string artDir = modules.Module("art", "assets");
+        File.WriteAllBytes(Path.Combine(artDir, "still.png"), TestFiles.SolidPng(16, 16, 240, 160, 40));
+        const string layers = """
+            "particles": [{ "sprite": "scene" }], "sprites": [{ "asset": "scene" }], "lights": [{ "color": "#ffaa44" }], "decals": [{ "asset": "still" }]
+            """;
+        modules.Write("art/assets.json", $$"""
+            [
+              { "type": "asset", "id": "still", "media": "image", "file": "still.png" },
+              { "type": "asset", "id": "layer", "media": "image", "file": "still.png" },
+              { "type": "vignette", "id": "scene", "name": "Scene", "duration": 2, "fallback": "still", "layers": [{ "asset": "layer" }] },
+              { "type": "fx", "id": "glimpse", "name": "Glimpse", {{layers}} }
+            ]
+            """);
+        ModuleSet set = ModuleLoader.Load(artDir, [modules.Root]);
+        Assert.Empty(set.Diagnostics);
+        Definition fx = set.Rules!.Find(DefinitionTypes.Fx, "art:glimpse", out _)!;
+        string rpak = Path.Combine(modules.Root, "art.rpak");
+        Assert.Null(ContentPacker.Pack(artDir, rpak));
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => [ProductContentBundle.OpenContainer(engine.Content, rpak)]);
+            GameSession session = new(library);
+            session.Refresh();
+            using SceneView view = new(engine, library);
+            TalesDebugModule debug = new(session, engine, () => view.Show(session), view);
+            string payload = "b64:" + Convert.ToBase64String(Encoding.UTF8.GetBytes($$"""{ "id": "glimpse", "name": "Glimpse", {{layers}} }"""));
+            DebugCommandResult shown = debug.FxPreview(payload, null, null, null, "art");
+            Assert.True(shown.Succeeded, shown.Message);
+            Assert.Empty(JsonNode.Parse(shown.Message)!["missing"]!.AsArray());
+            AssertEveryLayer(debug);
+            Assert.Equal(Pictures(FxRecipe.Of(set.Rules, fx)), Pictures(view.FxPreview.Recipe!));
+        });
+
+        static List<string?> Pictures(FxRecipe recipe) =>
+            [recipe.Particles[0].Sprite?.QualifiedId, recipe.Sprites[0].Picture?.QualifiedId, recipe.Decals[0].Picture?.QualifiedId];
+    }
+
     private static void AssertEveryLayer(TalesDebugModule debug)
     {
         JsonNode status = JsonNode.Parse(debug.FxStatus().Message)!;

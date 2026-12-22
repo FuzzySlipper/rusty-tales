@@ -142,8 +142,10 @@ public sealed class FxPreviewStage : IDisposable
             rules,
             (path, text) =>
             {
-                string asset = module is null || text.Contains(':') ? text : $"{module}:{text}";
-                Definition? picture = rules is not null && rules.Find(DefinitionTypes.Asset, asset, out _) is Definition found ? rules.PictureStill(found) : null;
+                // A picture is an asset or, when there is none by that ID, a vignette, as a loaded recipe's references are.
+                string qualified = module is null || text.Contains(':') ? text : $"{module}:{text}";
+                Definition? named = rules?.Find(DefinitionTypes.Asset, qualified, out _) ?? rules?.Find(DefinitionTypes.Vignette, qualified, out _);
+                Definition? picture = named is null ? null : rules!.PictureStill(named);
                 if (picture is null)
                 {
                     missing.Add(text);
