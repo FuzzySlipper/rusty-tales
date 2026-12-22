@@ -237,7 +237,7 @@ public sealed class Crafting(CampaignRunner runner)
     internal List<ItemSource> SuppliesOf(Character crafter) =>
         Supplies(crafter, State.Party.Contains(crafter) ? ["pack", .. State.Party.Select(member => $"character:{member.Id}")] : [$"character:{crafter.Id}"], out _)!;
 
-    /// <summary>The places <paramref name="from"/> names, each once, or null and why one of them isn't there.</summary>
+    /// <summary>The places <paramref name="from"/> names, each once whatever it is called, or null and why one of them isn't there.</summary>
     internal List<ItemSource>? Supplies(Character crafter, IEnumerable<string> from, out string? problem)
     {
         // "pack" is the player's packs, which can also be named one by one.
@@ -246,7 +246,7 @@ public sealed class Crafting(CampaignRunner runner)
             : State.Party.Select(member => $"character:{member.Id}"));
         Definition area = AreaOf(crafter);
         List<ItemSource> supplies = [];
-        foreach (string place in places.Distinct(StringComparer.Ordinal))
+        foreach (string place in places)
         {
             List<PlayFact> refused = [];
             if (!ItemPlaces.TryFindSource(runner, area, null, place, refused, out ItemSource source))
@@ -255,7 +255,10 @@ public sealed class Crafting(CampaignRunner runner)
                 return null;
             }
 
-            supplies.Add(source);
+            if (!supplies.Any(known => known.Holder.Equals(source.Holder)))
+            {
+                supplies.Add(source);
+            }
         }
 
         problem = null;
@@ -473,7 +476,7 @@ public sealed class Crafting(CampaignRunner runner)
 
         List<PlayFact> refused = [];
         if (!ItemPlaces.TryFindDestination(runner, AreaOf(crafter), null, to, refused, out ItemDestination place)
-            || !made.All(copy => place.CanAccept(copy, refused)))
+            || !place.CanAccept(made, refused))
         {
             return Reason(refused);
         }

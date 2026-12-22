@@ -8,7 +8,9 @@ using RustyTales.Kernel.Random;
 namespace RustyTales.Core.Domains;
 
 /// <summary>A place items can be taken from: whose they are, what is there now, and how a copy is taken out and put back.</summary>
+/// <param name="Holder">What holds the items: equal for two names of one place.</param>
 internal readonly record struct ItemSource(
+    object Holder,
     string Kind,
     string Id,
     string Label,
@@ -25,9 +27,10 @@ internal readonly record struct ItemSource(
 }
 
 /// <summary>A place items can be put.</summary>
+/// <param name="CanAccept">Whether all of the items fit there together, or a refusal; changes nothing.</param>
 internal readonly record struct ItemDestination(
     string Label,
-    Func<ItemCopy, List<PlayFact>, bool> CanAccept,
+    Func<IReadOnlyList<ItemCopy>, List<PlayFact>, bool> CanAccept,
     Func<ItemCopy, List<PlayFact>, bool> TryAdd,
     Definition? FloorArea = null);
 
@@ -67,6 +70,7 @@ internal static class ItemPlaces
         if (string.Equals(fromSpec, "pack", StringComparison.OrdinalIgnoreCase))
         {
             source = new ItemSource(
+                runner.State.Inventory,
                 "pack", "pack", "pack",
                 () => PackCopies(runner),
                 copy => TakePackItem(runner, copy),
@@ -77,6 +81,7 @@ internal static class ItemPlaces
         if (string.Equals(fromSpec, "vault", StringComparison.OrdinalIgnoreCase))
         {
             source = new ItemSource(
+                "vault",
                 "vault", "vault", "vault",
                 () => runner.State.Domains.Find(VaultDomain.Section)?.Stored.Copies ?? [],
                 copy => TakeVaultItem(runner, copy),
@@ -95,6 +100,7 @@ internal static class ItemPlaces
             }
 
             source = new ItemSource(
+                container.Contents,
                 "object", objId, container.Label,
                 () => container.Contents,
                 container.Contents.Remove,
@@ -113,6 +119,7 @@ internal static class ItemPlaces
             }
 
             source = new ItemSource(
+                carrier.Pack,
                 "character", carrier.Id, carrier.Name,
                 () => carrier.Pack.Copies,
                 copy => RemoveCopyFromPack(carrier.Pack, copy),
@@ -131,6 +138,7 @@ internal static class ItemPlaces
             }
 
             source = new ItemSource(
+                stash,
                 "party", id, party.Name,
                 () => stash.Copies,
                 copy => RemoveCopyFromPack(stash, copy),
@@ -150,6 +158,7 @@ internal static class ItemPlaces
             List<FloorItem> floor = runner.State.Features.FloorItems;
             FloorItem? Lying(ItemCopy copy) => floor.Find(item => item.Area == area && (item.X, item.Y) == (fx, fy) && item.Copy.Equals(copy));
             source = new ItemSource(
+                (area, fx, fy),
                 "floor", fromSpec, $"floor ({fx},{fy})",
                 () => floor.Where(item => item.Area == area && (item.X, item.Y) == (fx, fy)).SelectMany(item => Enumerable.Repeat(item.Copy, item.Count)).ToList(),
                 copy =>
@@ -175,82 +184,79 @@ internal static class ItemPlaces
         return false;
     }
 
-    private static bool TryFindPackPlacement(
-        CampaignRunner runner,
-        Character? specificMember,
-        ItemCopy item,
-        out Pack targetPack,
-        out int freeCell,
-        out string refusal)
+    /// <summary>A pack items may go into: whose it is (null for the shared one), and the weight already meant for it.</summary>
+    private sealed record PackRoom(Character? Carrier, Pack Pack)
     {
-        targetPack = null!;
-        freeCell = -1;
-        refusal = "";
-        (int w, int h) = PackRules.ItemSize(item.Item);
-
-        if (runner.Packs.Shared)
-        {
-            int free = runner.State.Inventory.FindFreeRect(w, h, runner.Packs.Columns, runner.Packs.Spaces);
-            if (free < 0)
-            {
-                refusal = $"there is no room in the pack for {item.DisplayName}.";
-                return false;
-            }
-
-            if (runner.Packs.WeightRefusal(runner, null, item.TotalWeight) is string sharedOverweight)
-            {
-                refusal = sharedOverweight;
-                return false;
-            }
-
-            targetPack = runner.State.Inventory;
-            freeCell = free;
-            return true;
-        }
-
-        if (specificMember is not null)
-        {
-            int free = specificMember.Pack.FindFreeRect(w, h, runner.Packs.Columns, runner.Packs.Spaces);
-            if (free < 0)
-            {
-                refusal = $"there is no room in {specificMember.Name}'s pack for {item.DisplayName}.";
-                return false;
-            }
-
-            if (runner.Packs.WeightRefusal(runner, specificMember, item.TotalWeight) is string memberOverweight)
-            {
-                refusal = memberOverweight;
-                return false;
-            }
-
-            targetPack = specificMember.Pack;
-            freeCell = free;
-            return true;
-        }
-
-        string? weightRefusal = null;
-        foreach (Character member in runner.State.Party)
-        {
-            int free = member.Pack.FindFreeRect(w, h, runner.Packs.Columns, runner.Packs.Spaces);
-            if (free < 0)
-            {
-                continue;
-            }
-
-            if (runner.Packs.WeightRefusal(runner, member, item.TotalWeight) is string overweight)
-            {
-                weightRefusal ??= overweight;
-                continue;
-            }
-
-            targetPack = member.Pack;
-            freeCell = free;
-            return true;
-        }
-
-        refusal = weightRefusal ?? $"there is no room in the pack for {item.DisplayName}.";
-        return false;
+        public decimal Promised { get; set; }
     }
+
+    /// <summary>The packs something for the player's party may go into: the shared one, <paramref name="member"/>'s, or everyone's in turn.</summary>
+    private static List<PackRoom> PacksFor(CampaignRunner runner, Character? member) =>
+        runner.Packs.Shared ? [new PackRoom(null, runner.State.Inventory)]
+        : member is not null ? [new PackRoom(member, member.Pack)]
+        : [.. runner.State.Party.Select(carrier => new PackRoom(carrier, carrier.Pack))];
+
+    /// <summary>The first of <paramref name="packs"/> with room for <paramref name="item"/>, and where in it; or null and why there is none.</summary>
+    private static (PackRoom Room, int Cell)? FindRoom(CampaignRunner runner, List<PackRoom> packs, Character? member, ItemCopy item, out string refusal)
+    {
+        (int w, int h) = PackRules.ItemSize(item.Item);
+        string? tooHeavy = null;
+        foreach (PackRoom room in packs)
+        {
+            int free = room.Pack.FindFreeRect(w, h, runner.Packs.Columns, runner.Packs.Spaces);
+            if (free < 0)
+            {
+                continue;
+            }
+
+            if (runner.Packs.WeightRefusal(runner, room.Carrier, room.Promised + item.TotalWeight) is string overweight)
+            {
+                tooHeavy ??= overweight;
+                continue;
+            }
+
+            refusal = "";
+            return (room, free);
+        }
+
+        refusal = tooHeavy ?? $"there is no room in {(member is null || runner.Packs.Shared ? "the" : $"{member.Name}'s")} pack for {item.DisplayName}.";
+        return null;
+    }
+
+    /// <summary>The player's packs, or <paramref name="member"/>'s, as somewhere to put items.</summary>
+    private static ItemDestination IntoPacks(CampaignRunner runner, string label, Character? member) => new(
+        label,
+        (items, sink) =>
+        {
+            List<PackRoom> packs = [.. PacksFor(runner, member).Select(room => room with { Pack = items.Count > 1 ? room.Pack.Duplicate() : room.Pack })];
+            foreach (ItemCopy item in items)
+            {
+                if (FindRoom(runner, packs, member, item, out string refusal) is not (PackRoom room, int cell))
+                {
+                    sink.Add(new RefusedFact(refusal));
+                    return false;
+                }
+
+                if (items.Count > 1)
+                {
+                    room.Pack.Put(cell, item);
+                    room.Promised += item.TotalWeight;
+                }
+            }
+
+            return true;
+        },
+        (item, sink) =>
+        {
+            if (FindRoom(runner, PacksFor(runner, member), member, item, out string refusal) is not (PackRoom room, int cell))
+            {
+                sink.Add(new RefusedFact(refusal));
+                return false;
+            }
+
+            room.Pack.Put(cell, item);
+            return true;
+        });
 
     /// <summary>The place <paramref name="toSpec"/> names, or a refusal in <paramref name="facts"/>.</summary>
     internal static bool TryFindDestination(
@@ -264,29 +270,7 @@ internal static class ItemPlaces
         dest = default;
         if (string.Equals(toSpec, "pack", StringComparison.OrdinalIgnoreCase) || string.Equals(toSpec, $"party:{runner.State.Characters.Id}", StringComparison.OrdinalIgnoreCase))
         {
-            dest = new ItemDestination(
-                "pack",
-                (item, sink) =>
-                {
-                    if (!TryFindPackPlacement(runner, null, item, out _, out _, out string refusal))
-                    {
-                        sink.Add(new RefusedFact(refusal));
-                        return false;
-                    }
-
-                    return true;
-                },
-                (item, sink) =>
-                {
-                    if (!TryFindPackPlacement(runner, null, item, out Pack targetPack, out int freeCell, out string refusal))
-                    {
-                        sink.Add(new RefusedFact(refusal));
-                        return false;
-                    }
-
-                    targetPack.Put(freeCell, item);
-                    return true;
-                });
+            dest = IntoPacks(runner, "pack", null);
             return true;
         }
 
@@ -300,29 +284,7 @@ internal static class ItemPlaces
             }
 
             Character member = runner.State.Party[memberOneBased - 1];
-            dest = new ItemDestination(
-                $"{member.Name}'s pack",
-                (item, sink) =>
-                {
-                    if (!TryFindPackPlacement(runner, member, item, out _, out _, out string refusal))
-                    {
-                        sink.Add(new RefusedFact(refusal));
-                        return false;
-                    }
-
-                    return true;
-                },
-                (item, sink) =>
-                {
-                    if (!TryFindPackPlacement(runner, member, item, out Pack targetPack, out int freeCell, out string refusal))
-                    {
-                        sink.Add(new RefusedFact(refusal));
-                        return false;
-                    }
-
-                    targetPack.Put(freeCell, item);
-                    return true;
-                });
+            dest = IntoPacks(runner, $"{member.Name}'s pack", member);
             return true;
         }
 
@@ -407,15 +369,15 @@ internal static class ItemPlaces
             string destLabel = dstContainer.Value.Label;
             dest = new ItemDestination(
                 destLabel,
-                (item, sink) =>
+                (items, sink) =>
                 {
-                    if (destList.Count >= destSpaces)
+                    if (destList.Count + items.Count > destSpaces)
                     {
-                        sink.Add(new RefusedFact($"{destLabel} is full ({destSpaces} spaces)."));
+                        sink.Add(new RefusedFact($"{destLabel} {(destList.Count >= destSpaces ? "is full" : "hasn't room for all of it")} ({destSpaces} spaces)."));
                         return false;
                     }
 
-                    if (destMaxWeight is decimal limit && destList.Sum(c => c.TotalWeight) + item.TotalWeight > limit)
+                    if (destMaxWeight is decimal limit && destList.Concat(items).Sum(copy => copy.TotalWeight) > limit)
                     {
                         sink.Add(new RefusedFact($"{destLabel} cannot hold that much weight (limit {limit})."));
                         return false;

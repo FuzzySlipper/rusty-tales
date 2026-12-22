@@ -336,16 +336,7 @@ public sealed record PackRules(
             return pack.FindFreeRect(w, h, columns, spaces) >= 0 ? 1 : 0;
         }
 
-        Pack probe = new();
-        IReadOnlyList<ItemCopy?> cells = pack.CopyCells;
-        for (int cell = 0; cell < cells.Count; cell++)
-        {
-            if (cells[cell] is ItemCopy existing)
-            {
-                probe.Put(cell, existing);
-            }
-        }
-
+        Pack probe = pack.Duplicate();
         int placed = 0;
         for (int i = 0; i < maxNeeded; i++)
         {

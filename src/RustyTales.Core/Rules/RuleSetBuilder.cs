@@ -828,7 +828,7 @@ public sealed partial class RuleSetBuilder
     }
 
     /// <summary>The element at a path this builder recorded, such as <c>$.actions[0]</c>.</summary>
-    private static JsonElement JsonAt(JsonElement root, string path)
+    internal static JsonElement JsonAt(JsonElement root, string path)
     {
         JsonElement current = root;
         int i = 1;

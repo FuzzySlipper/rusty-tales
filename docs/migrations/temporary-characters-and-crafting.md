@@ -12,6 +12,11 @@ Anyone can work at a recipe, from the places a module names. Saves are still rea
 - **Summons in a fight raise `character.removed`** when they leave with it. One given `lasts_ms` outlives the fight and stands
   beside its summoner afterwards. When its summoner escapes, it escapes too.
 - **Someone who is down can't craft.** The `craft` and `mix` commands refuse them.
+- **Everyone who may take levels without a player needs a plan.** `tales module validate` reports `character.plan` for a
+  definition with `progression` whose levels offer a choice, when it stands somewhere, belongs to a party, an encounter or
+  a tactical body, is someone's `partner`, or is named by a `summon` or `spawn_body` operation. Add `progression.plan`.
+  Someone a script calls up can't be seen there; they wait at the choice, and a line says why.
+- **What a recipe makes has to fit `to` all together**, before anything is used up.
 - **A recipe's check gives practice** when it names a `skill`, as an event's check does.
 
 ## Summon and send away

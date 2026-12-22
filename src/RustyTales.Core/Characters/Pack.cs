@@ -311,6 +311,21 @@ public sealed class Pack : IEnumerable<Definition>
         return Add(copy);
     }
 
+    /// <summary>Another pack with the same items in the same cells, to try something out in.</summary>
+    internal Pack Duplicate()
+    {
+        Pack copy = new();
+        for (int cell = 0; cell < _cells.Count; cell++)
+        {
+            if (_cells[cell] is ItemCopy held)
+            {
+                copy.Put(cell, held);
+            }
+        }
+
+        return copy;
+    }
+
     /// <summary>Total grid cells occupied by all items in this pack (counting each item's width × height footprint).</summary>
     public int OccupiedCellCount()
     {

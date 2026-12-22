@@ -107,7 +107,7 @@ public sealed class CraftingDomain : ITalesDomain
             new("character", new TextKind(), true, "ID of whoever makes it."),
             new("recipe", new ReferenceKind("recipe"), true, "The recipe."),
             new("from", new ListKind(new TextKind()), false, $"The places its items may come from, tried in this order: {Places}. Without it, what they carry, and for one of the player's characters what the party carries too."),
-            new("to", new TextKind(), false, "The place what is made goes to, named like those in from. Without it, their own pack, or the shared one for the player's party."),
+            new("to", new TextKind(), false, "The place what is made goes to, named like those in from. Without it, their own pack, or the shared one for the player's party. There must be room for all of it before anything is used up."),
         ],
         """{ "op": "craft", "character": "tale.forge.smith", "recipe": "tale:hinge", "from": ["character:tale.forge.smith", "party:tale.crew"] }""");
 

@@ -887,7 +887,7 @@ internal static class WorldSpellOperations
                 : string.IsNullOrEmpty(candidate.Owner) && AreaObjects.IsOwnedByOther(source.Owner)
                     ? candidate.WithOwner(source.Owner)
                     : candidate;
-            if (!dest.CanAccept(outgoing, facts) || !source.Take(candidate))
+            if (!dest.CanAccept([outgoing], facts) || !source.Take(candidate))
             {
                 break;
             }
@@ -977,7 +977,7 @@ internal static class WorldSpellOperations
         ItemCopy outgoing = setOwner is not null
             ? resolved.Copy.WithOwner(string.Equals(setOwner, "none", StringComparison.OrdinalIgnoreCase) ? null : setOwner)
             : resolved.Copy;
-        if (!dest.CanAccept(outgoing, facts))
+        if (!dest.CanAccept([outgoing], facts))
         {
             return;
         }

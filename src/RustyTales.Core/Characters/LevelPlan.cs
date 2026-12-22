@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
@@ -160,8 +161,9 @@ internal static class LevelPlan
     }
 
     /// <summary>
-    /// Checks that whoever goes about by themselves, or in a party that isn't the player's, has a plan for every level
-    /// that gives a choice, by taking the levels one after another.
+    /// Checks that whoever goes about by themselves, belongs to a party, an encounter or a body, or is called up, has a
+    /// plan for every level that gives a choice, by taking the levels one after another. The player's own characters
+    /// are the player's to choose for.
     /// </summary>
     public static void Check(RuleSet rules, IEnumerable<Definition> definitions, List<ModuleDiagnostic> problems)
     {
@@ -172,8 +174,9 @@ internal static class LevelPlan
 
         HashSet<Definition> members =
         [
-            .. rules.OfType(DefinitionTypes.Party).SelectMany(party => Listed(rules, party, "members")),
-            .. rules.OfType(DefinitionTypes.Encounter).SelectMany(encounter => Listed(rules, encounter, "members")),
+            .. rules.References
+                .Where(reference => reference.Value.Type == DefinitionTypes.Character && IsMadeThere(reference.Key.Definition, reference.Key.Path))
+                .Select(reference => reference.Value),
         ];
         foreach (Definition definition in definitions.Where(definition => definition.Type == DefinitionTypes.Character))
         {
@@ -191,16 +194,24 @@ internal static class LevelPlan
         }
     }
 
-    private static IEnumerable<Definition> Listed(RuleSet rules, Definition owner, string field)
+    /// <summary>
+    /// Whether the character a definition names at <paramref name="path"/> comes into play there without being the
+    /// player's: as a member of a party, an encounter or a body, as another's follow-on partner, or summoned or
+    /// spawned by an operation.
+    /// </summary>
+    private static bool IsMadeThere(Definition owner, string path)
     {
-        int count = owner.TryGet(field, out JsonElement list) ? list.GetArrayLength() : 0;
-        for (int index = 0; index < count; index++)
+        const string Field = ".character";
+        if (!path.EndsWith(Field, StringComparison.Ordinal))
         {
-            if (rules.TryReference(owner, $"$.{field}[{index}].character") is Definition character)
-            {
-                yield return character;
-            }
+            return false;
         }
+
+        string holder = path[..^Field.Length];
+        string list = holder.EndsWith(']') ? holder[..holder.LastIndexOf('[')] : holder;
+        return list.EndsWith(".members", StringComparison.Ordinal)
+            || list.EndsWith(".partner", StringComparison.Ordinal)
+            || RuleSetBuilder.JsonAt(owner.Json, holder).OptionalText("op") is "summon" or "spawn_body";
     }
 
     private static void CheckLevels(RuleSet rules, Definition definition, List<ModuleDiagnostic> problems)

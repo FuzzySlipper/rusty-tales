@@ -99,6 +99,47 @@ public sealed class CraftingTests
         Assert.Contains("is down", Say(runner, $"work {Smith}"), StringComparison.Ordinal);
     }
 
+    /// <summary>One place is one place, whatever it is called: its iron isn't counted twice.</summary>
+    [Fact]
+    public void APlaceNamedTwoWaysIsCountedOnce()
+    {
+        using TempModules scratch = new();
+        (_, CampaignRunner runner) = Start(scratch);
+        Do(runner, "hand object:cr-town:forge@chest iron");
+        const string TwoNames = "object:chest object:cr-town:forge@chest";
+        Assert.Contains("have 1", Say(runner, $"plan {Smith} {TwoNames}"), StringComparison.Ordinal);
+        Assert.Contains("have 1", Say(runner, $"work {Smith} {TwoNames}"), StringComparison.Ordinal);
+        Do(runner, "hand floor:2,0 iron");
+        Assert.Contains("have 1", Say(runner, $"work {Smith} floor:2,0 FLOOR:2,0"), StringComparison.Ordinal);
+        Assert.Single(runner.AreaObjects.ContainerOf(runner.State.Area, "chest")!.Value.Contents);
+    }
+
+    /// <summary>All of what is made has to fit where it is sent, or nothing is used up.</summary>
+    [Theory]
+    [InlineData("object:box", "Box hasn't room for all of it (1 spaces).")]
+    [InlineData("pack", "there is no room in the pack for Hinge.")]
+    [InlineData("pack:1", "there is no room in the pack for Hinge.")]
+    public void WhatIsMadeFitsTogetherOrNothingIsUsedUp(string to, string refusal)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, spaces: 2);
+        Do(runner, "hand pack iron");
+        Do(runner, $"hand character:{Smith} iron");
+        Do(runner, $"hand character:{Smith} iron");
+        Assert.Contains($"false {refusal}", Say(runner, $"pair plan {to}"), StringComparison.Ordinal);
+        string before = Saved(set, runner);
+        Assert.Contains(refusal, Say(runner, $"pair make {to}"), StringComparison.Ordinal);
+        Assert.Equal(before, Saved(set, runner));
+
+        // One space more, and both go in.
+        Do(runner, "scrap");
+        if (to != "object:box")
+        {
+            Do(runner, $"pair make {to}");
+            Assert.Equal(["hinge_item", "hinge_item"], runner.State.Inventory.Copies.Select(copy => copy.Item.Id));
+        }
+    }
+
     /// <summary>The player's craft command is the same operation: it raises the same event and gives the same practice.</summary>
     [Fact]
     public void ThePlayersCraftCommandIsTheSameWork()
@@ -145,7 +186,7 @@ public sealed class CraftingTests
         return new CampaignRunner(set.Rules!, state!);
     }
 
-    private static (ModuleSet Set, CampaignRunner Runner) Start(TempModules scratch)
+    private static (ModuleSet Set, CampaignRunner Runner) Start(TempModules scratch, int spaces = 24)
     {
         scratch.Module("cr-art", "assets");
         scratch.Module("cr-rules", "ruleset");
@@ -166,6 +207,7 @@ public sealed class CraftingTests
                 "type": "recipe", "id": "hinge", "name": "Hinge", "requires": "self.smithing >= 30", "requires_text": "This takes a trained smith.", "tools": ["hammer"], "check": "forge",
                 "inputs": [{ "item": "iron", "count": 2 }, { "track": "stamina", "amount": "3" }], "outputs": [{ "item": "hinge_item" }]
               },
+              { "type": "recipe", "id": "pair", "name": "Pair", "inputs": [{ "item": "iron", "count": 2 }], "outputs": [{ "item": "hinge_item", "count": 2 }] },
               { "type": "recipe", "id": "botch", "name": "Botch", "check": "hopeless", "inputs": [{ "item": "iron", "count": 2 }], "outputs": [{ "item": "hinge_item" }] },
               { "type": "recipe", "id": "careful_botch", "name": "Careful Botch", "check": "hopeless", "refund_on_failure": true, "inputs": [{ "item": "iron", "count": 2 }], "outputs": [{ "item": "hinge_item" }] },
               {
@@ -194,6 +236,13 @@ public sealed class CraftingTests
             });
             command("work", (words) => op({ op: "craft", ...job(words) }));
             command("deliver", (words) => op({ op: "craft", character: words[1], recipe: "cr-rules:hinge", from: [words[2], "object:chest"], to: words[3] }));
+            command("pair", (words) => {
+              const job = { character: smith, recipe: "cr-rules:pair", to: words[2] };
+              if (words[1] === "make") return op({ op: "craft", ...job });
+              const plan = can_craft(job);
+              say(`${plan.possible} ${plan.reason}`);
+            });
+            command("scrap", () => op({ op: "apply", creature: "cr-town.hero", do: { op: "take_item", item: "cr-rules:iron" } }));
             command("make", (words) => op({ op: "craft", character: smith, recipe: `cr-rules:${words[1]}` }));
             command("tire", (words) => op({ op: "apply", creature: words[1], do: { op: "damage", track: "cr-rules:hp", amount: "50" } }));
             command("plan", (words) => {
@@ -202,7 +251,7 @@ public sealed class CraftingTests
             });
             on("craft.finished", (done) => say(`${done.character} ${done.recipe} ${done.success} spent ${amounts(done.items_spent)} ${amounts(done.tracks_spent)} made ${amounts(done.items_made)}`));
             """);
-        scratch.Write("cr-town/town.json", """
+        scratch.Write("cr-town/town.json", $$"""
             [
               { "type": "character", "id": "hero", "name": "Hero", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "stamina": { "current": 10, "max": 10 } } }, "stats": { "smithing": 50 } },
               { "type": "character", "id": "smith", "name": "Smith", "vitals": { "tracks": { "hp": "10", "stamina": "10" } }, "stats": { "smithing": 60 }, "belongings": { "equipment": ["cr-rules:hammer"] } },
@@ -210,9 +259,9 @@ public sealed class CraftingTests
               { "type": "party", "id": "crew", "name": "Crew", "position": { "area": "forge", "at": [1, 0] }, "members": [{ "character": "smith" }, { "character": "helper" }] },
               {
                 "type": "area", "id": "forge", "name": "Forge", "map": ["+--+--+--+--+", "|           |", "+--+--+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } },
-                "objects": [{ "id": "chest", "at": [3, 0], "name": "Chest", "container": { "spaces": 4 } }]
+                "objects": [{ "id": "chest", "at": [3, 0], "name": "Chest", "container": { "spaces": 4 } }, { "id": "box", "at": [2, 0], "name": "Box", "container": { "spaces": 1 } }]
               },
-              { "type": "campaign", "id": "town", "name": "Town", "start": { "area": "forge", "entry": "start" }, "party": { "min": 1, "max": 3 }, "starting_party": ["hero"] }
+              { "type": "campaign", "id": "town", "name": "Town", "start": { "area": "forge", "entry": "start" }, "party": { "min": 1, "max": 3 }, "inventory": { "columns": 1, "spaces": {{spaces}} }, "starting_party": ["hero"] }
             ]
             """);
         ModuleSet set = ModuleLoader.Load(path, [scratch.Root]);

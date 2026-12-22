@@ -112,6 +112,22 @@ public sealed class GrowthTests
         Assert.Contains("keen_nose", problem.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>So is one whose wolf only ever comes into play by being called up, or as a member of a body.</summary>
+    [Theory]
+    [InlineData("""{ "type": "event", "id": "call", "kind": "effect", "member": 1, "operations": [{ "op": "summon", "character": "cub" }] }""", true)]
+    [InlineData("""{ "type": "event", "id": "call", "kind": "join", "character": "cub" }""", false)]
+    [InlineData("""{ "type": "area", "id": "den", "name": "Den", "clock": { "mode": "real_time" }, "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } }, { "type": "tactics", "id": "den_tactics", "area": "den", "factions": { "wild": {}, "party": {} }, "bodies": [{ "id": "party", "body": "hero_body", "party": true }, { "id": "lair", "body": "hunter", "at": [1, 0], "facing": "west", "members": [{ "character": "cub" }] }] }""", true)]
+    public void SoMustWhoeverIsCalledUpOrStandsInABody(string use, bool needsPlan)
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch, """, "plan": [{ "level": 3, "features": ["gr-rules:keen_nose"] }]""", more: $$"""
+            { "type": "character", "id": "cub", "name": "Cub", "progression": { "levels": [{ "class": "gr-rules:beast", "gain": 6 }] }, "vitals": { "tracks": { "hp": { "current": 6, "max": 6 } } }, "stats": { "wit": 6 }, "faction": { "id": "wild" } },
+            {{use}},
+            """);
+        Assert.Equal(needsPlan ? ["character.plan"] : [], set.Diagnostics.Select(problem => problem.Rule));
+        Assert.All(set.Diagnostics, problem => Assert.Contains("cub", problem.Message + problem.JsonPath + problem.File, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>Walkthrough 1 where characters have no levels: a milestone does the same job for someone who isn't the player's.</summary>
     [Fact]
     public void AMilestoneChangesSomeoneWhoIsntThePlayers()
@@ -175,7 +191,7 @@ public sealed class GrowthTests
         return (set, runner);
     }
 
-    private static ModuleSet Load(TempModules scratch, string plan, string keep = "")
+    private static ModuleSet Load(TempModules scratch, string plan, string keep = "", string more = "")
     {
         scratch.Module("gr-rules", "ruleset");
         scratch.Write("gr-rules/rules.json", """
@@ -215,6 +231,7 @@ public sealed class GrowthTests
               { "type": "tactical_behavior", "id": "hunt", "name": "Hunt", "sight": 9, "view": "around", "start": "chase", "states": { "chase": { "do": "chase", "act": "bite" } } },
               { "type": "body", "id": "hunter", "name": "Hunter", "faction": "wild", "step_ms": 300, "turn_ms": 100, "actions": ["bite"] },
               { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 300, "turn_ms": 100 },
+              {{more}}
               { "type": "character", "id": "hero", "name": "Hero", "progression": { "levels": [{ "class": "gr-rules:beast", "gain": 6 }] }, "vitals": { "tracks": { "hp": { "current": 6, "max": 6 } } }, "stats": { "wit": 9 } },
               { "type": "character", "id": "wolf", "name": "Wolf", "progression": { "levels": [{ "class": "gr-rules:beast", "gain": 6 }]{{plan}} }, "vitals": { "tracks": { "hp": { "current": 6, "max": 6 } } }, "stats": { "wit": 6 }, "faction": { "id": "wild" }, {{hunter}} },
               { "type": "character", "id": "goblin", "name": "Goblin", {{keep}}"vitals": { "tracks": { "hp": "2" } }, "stats": { "wit": 5 }, "faction": { "id": "goblins" }, {{hunter}}, "combat": { "acts_as": { "level": 1 }, "xp": 30 } },
