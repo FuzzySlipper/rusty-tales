@@ -411,9 +411,26 @@ function* fences(text) {
   }
 }
 
+/** Reports each pair of factions whose hostility or alliance is written in one direction only: attitudes go one way now. */
+function oneWay(definitions, path, report) {
+  for (const [index, definition] of (Array.isArray(definitions) ? definitions : [definitions]).entries()) {
+    if (definition?.type !== "tactics" || !definition.factions) continue;
+    const at = Array.isArray(definitions) ? `$[${index}]` : "$";
+    for (const [faction, rule] of Object.entries(definition.factions)) {
+      for (const [field, says] of [["hostile_to", "hostile"], ["allies", "friendly"]]) {
+        for (const other of rule[field] ?? []) {
+          if (!definition.factions[other]?.[field]?.includes(faction)) {
+            report.look.push(`${path}: ${at}.factions.${faction}.${field}: ${faction} is ${says} to ${other}, but ${other} isn't to ${faction}; if it goes both ways, add "${faction}" to factions.${other}.${field}`);
+          }
+        }
+      }
+    }
+  }
+}
+
 function convertFile(path) {
   const text = readFileSync(path, "utf8");
-  if (!/monster|npc|\bdefeated\\?"/.test(text)) return null;
+  if (!/monster|npc|\bdefeated\\?"|"hostile_to"|"allies"/.test(text)) return null;
   const report = { file: path, converted: [], look: [], changes: 0 };
   const kind = extname(path);
   const spans = kind === ".json" ? [[0, text.length, false, 0]]
@@ -432,7 +449,7 @@ function convertFile(path) {
   out += text.slice(at);
   delete report.lineAt;
   if (kind === ".json") {
-    JSON.parse(out);
+    oneWay(JSON.parse(out), path, report);
   }
   const leftover = kind === ".json" || kind === ".md" ? DATA_NAMES : SCRIPT_NAMES;
   if (moduleOf(path) !== null) out.split("\n").forEach((line, index) => {

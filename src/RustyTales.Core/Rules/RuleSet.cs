@@ -16,6 +16,7 @@ namespace RustyTales.Core.Rules;
 public sealed class RuleSet : IDefinitionLookup
 {
     private Definition? _firstCombat;
+    private bool _soughtCombat;
 
     internal RuleSet()
     {
@@ -561,7 +562,20 @@ public sealed class RuleSet : IDefinitionLookup
     public IEnumerable<Definition> OfType(DefinitionType type) => Definitions.Where(definition => definition.Type == type);
 
     /// <summary>The first combat definition, or null. Whether someone is down is read from it, many times a step on a crowded map.</summary>
-    public Definition? FirstCombat => _firstCombat ??= OfType(DefinitionTypes.Combat).FirstOrDefault();
+    public Definition? FirstCombat
+    {
+        get
+        {
+            // A ruleset with no combat is asked just as often.
+            if (!_soughtCombat)
+            {
+                _firstCombat = OfType(DefinitionTypes.Combat).FirstOrDefault();
+                _soughtCombat = true;
+            }
+
+            return _firstCombat;
+        }
+    }
 
     /// <summary>
     /// Finds a definition by "module:id", or by bare ID when exactly one

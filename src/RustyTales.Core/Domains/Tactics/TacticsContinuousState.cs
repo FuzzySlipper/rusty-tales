@@ -135,9 +135,6 @@ public sealed partial class TacticsState
     /// <summary>Per-area deterministic spawning &amp; multi-day respawn state.</summary>
     public SortedDictionary<string, AreaRespawnState> Respawn { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Per-area provoked faction pairs ("attackerFaction->victimFaction").</summary>
-    public SortedDictionary<string, SortedSet<string>> ProvokedFactions { get; } = new(StringComparer.Ordinal);
-
     /// <summary>Per-area runtime-spawned tactical bodies (<c>spawn_body</c>).</summary>
     public SortedDictionary<string, SortedDictionary<string, DynamicBodyRecord>> DynamicBodies { get; } = new(StringComparer.Ordinal);
 
@@ -281,24 +278,6 @@ public sealed partial class TacticsSection
             writer.WriteEndObject();
         }
 
-        if (state.ProvokedFactions.Count > 0)
-        {
-            writer.WriteStartObject("provoked_factions");
-            foreach ((string areaId, SortedSet<string> pairs) in state.ProvokedFactions)
-            {
-                if (pairs.Count == 0) continue;
-                writer.WriteStartArray(areaId);
-                foreach (string pair in pairs)
-                {
-                    writer.WriteStringValue(pair);
-                }
-
-                writer.WriteEndArray();
-            }
-
-            writer.WriteEndObject();
-        }
-
         if (state.DynamicBodies.Count > 0)
         {
             writer.WriteStartObject("dynamic_bodies");
@@ -416,26 +395,6 @@ public sealed partial class TacticsSection
             ReadStringSet(pEl, "skipped", p.SkippedThisRound);
             ReadStringSet(pEl, "waiting", p.WaitingThisRound);
             ReadStringSet(pEl, "waited", p.WaitedThisRound);
-        }
-
-        if (json.TryGetProperty("provoked_factions", out JsonElement pfEl) && pfEl.ValueKind == JsonValueKind.Object)
-        {
-            foreach (JsonProperty ap in pfEl.EnumerateObject())
-            {
-                SortedSet<string> set = new(StringComparer.Ordinal);
-                if (ap.Value.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (JsonElement item in ap.Value.EnumerateArray())
-                    {
-                        if (item.ValueKind == JsonValueKind.String) set.Add(item.GetString()!);
-                    }
-                }
-
-                if (set.Count > 0)
-                {
-                    state.ProvokedFactions[ap.Name] = set;
-                }
-            }
         }
 
         if (json.TryGetProperty("next_dynamic_body", out JsonElement ndbEl) && ndbEl.TryGetInt64(out long ndb) && ndb >= 1)

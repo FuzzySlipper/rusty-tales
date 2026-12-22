@@ -28,7 +28,7 @@ public static class TacticsTargeting
 
     private const Roots Reads = Roots.Self | Roots.Item | Roots.Campaign | Roots.Area | Roots.Action;
 
-    private static readonly string[] Operations = ["damage", "heal", "kill", "revive", "apply_condition", "remove_condition", "alter_stat", "check", "if"];
+    private static readonly string[] Operations = ["damage", "heal", "kill", "revive", "set_attitude", "apply_condition", "remove_condition", "alter_stat", "check", "if"];
 
     private static readonly ListKind CellKind = new(new IntegerKind(), 2);
 
@@ -46,7 +46,7 @@ public static class TacticsTargeting
             new("radius", new NumberKind(), false, "For sphere AoE or splash projectiles: 3D blast radius in world units (defaults to range for sphere, 0 otherwise)."),
             new("elevation_tolerance", new NumberKind(), false, "For continuous 3D targeting: vertical elevation pitch tolerance in degrees (default 45)."),
             new("depth", new IntegerKind(), false, "How deep in its group's formation an actor may stand and still use it: the most members who can be struck that may stand straight ahead of it on its board (toward lower y; default: any). 0 needs nobody standing ahead, as for a short blade; 1 reaches past one, as a pike does. A member behind a fallen one reaches as if nobody stood there."),
-            new("hits", new EnumKind(["foes", "any"]), false, "Which targets it aims at: for spatial shapes, foes (another faction; default) or any body but the actor's own; for ally, standing members (default) or any member including downed ones (\"any\")."),
+            new("hits", new EnumKind(["foes", "any"]), false, "Which targets it aims at: for spatial shapes, foes (whom the actor is hostile to; default) or any body but the actor's own; for ally, standing members (default) or any member including downed ones (\"any\")."),
             new("sight", new BooleanKind(), false, "Whether the actor must see the body it aims at (default true): no wall and no body that blocks sight between them."),
             new("select", new EnumKind(Policies), false, "Which reachable body it aims at when no actor is named: nearest (fewest steps, then nearest straight ahead; default), farthest, or centre (nearest straight ahead, then fewest steps). Ties go to the body ID. The tactics.select_target hook may pick another."),
             new("cell_ms", new IntegerKind(), false, "A travelling shot (a bolt, an arrow): it leaves at the effect and crosses one cell every cell_ms milliseconds, striking the first body that blocks shots in the cell it enters. Without it (and without units_per_sec) the shot is hitscan: it strikes at once."),

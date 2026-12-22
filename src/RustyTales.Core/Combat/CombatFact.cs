@@ -1,3 +1,4 @@
+using RustyTales.Core.Characters;
 using System.Globalization;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
@@ -262,6 +263,14 @@ public sealed record DeathFact(string Who, bool Revived) : CombatFact
     public override string Kind => Revived ? "revived" : "died";
 
     public override string Describe() => Revived ? $"{Who} is alive again." : $"{Who} dies.";
+}
+
+/// <summary>A fighter's own attitude to someone was set, or forgotten when <paramref name="Attitude"/> is <c>none</c>.</summary>
+public sealed record AttitudeFact(string Who, string Toward, string Attitude, string? Reason) : CombatFact
+{
+    public override string Kind => "attitude_set";
+
+    public override string Describe() => Attitudes.Describe(Who, Toward, Attitude, Reason);
 }
 
 public sealed record ReturnedFact(string Who) : CombatFact

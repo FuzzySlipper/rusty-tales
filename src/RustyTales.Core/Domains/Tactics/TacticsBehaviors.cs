@@ -23,11 +23,11 @@ internal static class TacticsBehaviors
     public static readonly string[] Kinds = ["patrol", "wander", "alert", "chase", "search", "retreat", "hold_range", "return_home", "follow_party"];
 
     /// <summary>What a body knows as it thinks, read by guards and scores as behavior.&lt;name&gt;.</summary>
-    public static readonly string[] Values = ["foes_seen", "distance", "home_distance", "dist_to_leader", "squad_stance", "state_ms", "since_seen_ms", "at_last_seen", "heard", "since_heard_ms"];
+    public static readonly string[] Values = ["foes_seen", "threats_seen", "distance", "home_distance", "dist_to_leader", "squad_stance", "state_ms", "since_seen_ms", "at_last_seen", "heard", "since_heard_ms"];
 
     private const Roots Reads = Roots.Behavior | Roots.Campaign | Roots.Area;
 
-    private const string WhatItKnows = "behavior.foes_seen (how many foes it sees), behavior.distance (steps to the foe it is after, or to where it last saw or heard one; -1: none), behavior.home_distance (distance in world units or steps from its spawn position), behavior.dist_to_leader (distance in world units or steps from the active party leader; -1: none), behavior.squad_stance (text: current squad stance 'follow', 'hold', 'engage', or 'focus'), behavior.state_ms (how long it has been in this state), behavior.since_seen_ms (since it last saw or heard a foe; -1: never), behavior.at_last_seen (1 when it stands where it last saw or heard one), behavior.heard (1 when a loud timed_action was heard since its last think, else 0), behavior.since_heard_ms (since it last heard a loud timed_action; -1: never) and its parameters";
+    private const string WhatItKnows = "behavior.foes_seen (how many it sees that it is hostile to), behavior.threats_seen (how many it sees that are hostile to it; retreat backs away from them), behavior.distance (steps to the foe it is after, or to where it last saw or heard one; -1: none), behavior.home_distance (distance in world units or steps from its spawn position), behavior.dist_to_leader (distance in world units or steps from the active party leader; -1: none), behavior.squad_stance (text: current squad stance 'follow', 'hold', 'engage', or 'focus'), behavior.state_ms (how long it has been in this state), behavior.since_seen_ms (since it last saw or heard a foe; -1: never), behavior.at_last_seen (1 when it stands where it last saw or heard one), behavior.heard (1 when a loud timed_action was heard since its last think, else 0), behavior.since_heard_ms (since it last heard a loud timed_action; -1: never) and its parameters";
 
     public static DefinitionType Type { get; } = new(
         "tactical_behavior",

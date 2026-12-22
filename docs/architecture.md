@@ -289,6 +289,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Kernel/Random/TalesRandom.cs` and `DiceRoller.cs` | Pure-.NET deterministic RNG (`ITalesRandom`, `DeterministicRandom.Shared`) and dice roller with roll records; scoped streams for continuous commands and keyed draws for persisted live battles |
 | `src/RustyTales.Core/Characters/Character.cs` | A character's state, including the persisted term-career ledger, authored perception scope/mode and absolute campaign-day condition expiries, and the creature view expressions read |
 | `src/RustyTales.Core/Characters/CharacterDefinitions.cs` | The blocks of a `character` definition and the character data each field holds: reading one into the character everyone made from it starts as (`RuleSet.Prototypes`), checking it, and writing a character out as a definition |
+| `src/RustyTales.Core/Characters/Attitudes.cs` | A character's own attitudes to other characters, the party and factions, which of them applies to someone, and setting one |
 | `src/RustyTales.Core/Characters/CharacterMaker.cs` | Making a character from its definition and working out what the definition leaves to expressions and dice; for someone who joins, on dice scoped by campaign seed and character ID |
 | `src/RustyTales.Core/Characters/CharacterIds.cs` | Campaign-local character ID allocation: one saved counter for numbered characters, and what each named ID was given to (`CharacterSource`: a definition, a place inside one, or a script's key), including removed residents, so a clash can name both |
 | `src/RustyTales.Core/Characters/CharacterCollection.cs` and `CharacterSelector.cs` | The campaign's ID-keyed character collection and ordered membership lists, stranded locations referring to those characters, and shared ID/number/unambiguous-name resolution for player commands |
@@ -1040,9 +1041,9 @@ Bodies act on their own with behaviors (`TacticsBehaviors.cs`,
   - `retreat` backs away to `distance` steps;
   - `hold_range` keeps its target `min` to `max` steps away and uses `act`.
 - Each state lists its transitions (`to`), with a `when` guard and a `score`.
-  Both are expressions that read `behavior.<name>`: `foes_seen`, `distance`,
-  `state_ms`, `since_seen_ms`, `at_last_seen` and the behavior's
-  `parameters` (the `Behavior` root, which combat behaviors also use).
+  Both are expressions that read `behavior.<name>`: `foes_seen` (whom it is
+  hostile to), `threats_seen` (who is hostile to it), `distance`, `state_ms`,
+  `since_seen_ms`, `at_last_seen` and the behavior's `parameters` (the `Behavior` root, which combat behaviors also use).
 - They are also the `tactics.behavior_guard` and `tactics.behavior_score`
   hook points: read-only queries whose `foes` field is a list of
   `TacticalFoe` records, answered by a module's script, then C# hooks, then
@@ -1050,9 +1051,10 @@ Bodies act on their own with behaviors (`TacticsBehaviors.cs`,
 - A body with a behavior on its placement (`behavior` in an area's
   `tactics`; never the party) thinks every `think_ms` of game time, in ID
   order, on `tactics.think`:
-  - it looks for foes (other factions, not neutral, within `sight`, in view
-    and seen past walls and sight-blocking bodies, or within its optional
-    `hearing` radius regardless of walls and facing);
+  - it looks for foes and threats (`TacticalWorld.Attitudes.cs`) within
+    `sight`, in view and seen past walls and sight-blocking bodies, or within
+    its optional `hearing` radius regardless of walls and facing. It backs away
+    from or watches one that only threatens it, and never goes after it;
   - it takes the transition whose guard holds with the highest score (the
     first listed on a tie);
   - it does its state's thing: a step, a turn or its action.
@@ -1131,9 +1133,17 @@ over `ISpatialSession`:
 - **3D navigation AI, factions & provocation:** Ground bodies steer through
   Engine `ISpatialSession.BuildNavigation` / `EvaluateNavigationStep`
   (`EngineSpatialBackend.cs`) while `flying: true` bodies steer in 3D space.
-  `tactics.factions` declares data-driven hostility/ally matrices, and
-  attacking a body provokes nearby faction allies within `provocation_radius`
-  / `aggro_radius` (`body_provoked`).
+- **Attitudes** (`Characters/Attitudes.cs`, `TacticalWorld.Attitudes.cs`):
+  hostility goes one way and is asked of characters (`TacticsArea.Feels`): the
+  character's own attitude, else its party, else its faction in
+  `tactics.factions`. A body is hostile to another when anyone standing in it
+  is, and only those members act. An attack gives everyone standing in the body
+  struck, and in allied bodies within `provocation_radius` / `aggro_radius`
+  (`body_provoked`), a personal attitude to the attacker (`character.provoked`),
+  which goes when the body gives up and is home again. `AttitudeScripts` has
+  `attitude`, `threats` and `set_attitude`; in a turn-based fight an automatic
+  fighter spares whom it has its own attitude to that isn't hostile
+  (`CombatRunner.Spares`).
 - **Searchable corpses & multi-day area respawn** (`TacticalWorld.Fallen.cs`):
   When `corpse_ttl_ms > 0`, a defeated body moves from the area's bodies to the
   section's `fallen` list and lies where it fell, with its members

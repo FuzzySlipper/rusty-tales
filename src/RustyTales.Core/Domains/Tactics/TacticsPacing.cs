@@ -484,7 +484,7 @@ internal static class TacticsPacing
                 continue;
             }
 
-            if (partyBody is not null && !world.IsHostile(partyBody, body))
+            if (partyBody is not null && !world.IsHostile(partyBody, body) && !world.IsHostile(body, partyBody))
             {
                 continue;
             }

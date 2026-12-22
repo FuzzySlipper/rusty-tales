@@ -568,7 +568,7 @@ internal static partial class SessionProjection
                         continue;
                     }
 
-                    string disposition = tacticsSetup.DispositionRelativeToParty(placement.Faction, body.Provoked, tacticsState);
+                    string disposition = Attitudes.Name(tacticsSetup.TowardParty(body, placement, state));
                     Definition? iconAsset = null;
                     if (placement.Body is Definition bodyDef)
                     {

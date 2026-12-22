@@ -715,6 +715,9 @@ public static partial class DefinitionReader
                 case UseKind:
                     ReadUse(value, path);
                     break;
+                case Characters.AttitudeTowardKind:
+                    // Its shape is all there is to check.
+                    break;
                 default:
                     throw new InvalidOperationException($"Unhandled field kind {kind}.");
             }

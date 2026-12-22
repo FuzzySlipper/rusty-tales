@@ -46,7 +46,8 @@ public sealed class CharacterImportFieldsTests
           "condition_expiry_days": { "all-fields:tired": 40 }, "condition_expiry_steps": { "all-fields:lit": 200 },
           "condition_next_turn_ms": { "all-fields:dazed": 12000 }, "condition_expiry_ms": { "all-fields:warm": 5000 },
           "condition_expiry_game_ms": { "all-fields:wet": 6000 },
-          "casts_left": { "classic:sleep": 1 }, "dead": true, "fall_raised": "down", "spoils_paid": true, "portrait": "art:face",
+          "casts_left": { "classic:sleep": 1 }, "dead": true, "fall_raised": "down", "spoils_paid": true, "faction": "watch",
+          "attitudes": [ { "toward": "party", "attitude": "neutral", "reason": "freed" } ], "portrait": "art:face",
           "look": { "sprite": "art:body", "choices": { "head": "braided" }, "palette": { "primary": "#5f6e44" } },
           "perception": { "scope": "crypt", "mode": "keen" }, "retained_spells": true, "forfeits_experience": true,
           "combat_control": "manual", "tags": ["scout"], "traits": { "gender": "female" }, "story_flags": { "met_king": true },
@@ -68,6 +69,8 @@ public sealed class CharacterImportFieldsTests
         ["casts_left"] = (null, "Cleared the casts left in the previous fight."),
         ["prepared"] = (null, "Refreshed prepared spells to the full memorised list."),
         ["perception"] = (null, "Cleared previous campaign's perception state."),
+        ["faction"] = (null, "Left the previous campaign's faction."),
+        ["attitudes"] = (null, "Cleared attitudes to people of the previous campaign."),
         ["forfeits_experience"] = (null, "Cleared the previous adventure's forfeited experience."),
     };
 

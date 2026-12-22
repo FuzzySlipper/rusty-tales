@@ -177,7 +177,11 @@ internal sealed partial class TacticalWorld
         }
     }
 
-    /// <summary>The foes <paramref name="body"/> sees or hears: bodies of another faction (not neutral) within sight and view (unobstructed) or within hearing radius (ignoring walls and facing); nearest first, then by ID.</summary>
+    /// <summary>
+    /// Whom <paramref name="body"/> sees or hears that it is hostile to, or that is hostile to it (a threat): within sight
+    /// and view (unobstructed), or within hearing radius (ignoring walls and facing). Its foes come first, then the
+    /// nearest, then by ID.
+    /// </summary>
     private List<BehaviorFoe> Look(TacticalBody body, TacticalBehavior behavior)
     {
         if (body.Mind is BehaviorMind mind
@@ -191,6 +195,9 @@ internal sealed partial class TacticalWorld
             return [];
         }
 
+        BodyPlacement self = PlacementOf(body);
+        bool own = HasOwnFeelings(body, self);
+        List<Character?>? standing = null;
         if (IsContinuous)
         {
             SpatialVec3 selfPos = WorldPosOf(body);
@@ -207,16 +214,16 @@ internal sealed partial class TacticalWorld
                 double dist = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
                 double ahead = (dx * fwdX) + (dy * fwdY);
 
-                bool heard = (behavior.Hearing > 0 && dist <= behavior.Hearing) || body.Provoked;
+                bool heard = Hears(body, behavior, dist);
                 bool inView = dist <= behavior.Sight && (behavior.Around || ahead >= 0);
-                if ((heard || inView) && IsFoe(other) && (heard || SeesContinuous(body, other).Seen))
+                if ((heard || inView) && Opposes(other) is (bool foe, bool threat) && (heard || SeesContinuous(body, other).Seen))
                 {
                     BodyPlacement placement = PlacementOf(other);
-                    found.Add((new BehaviorFoe(other.Id, placement.Name, placement.Faction, other.X, other.Y, Math.Max(0, (int)Math.Round(dist))), dist));
+                    found.Add((new BehaviorFoe(other.Id, placement.Name, placement.Faction, other.X, other.Y, Math.Max(0, (int)Math.Round(dist)), foe, threat), dist));
                 }
             }
 
-            List<BehaviorFoe> ordered = found.OrderBy(f => f.Dist).ThenBy(f => f.Foe.Body, StringComparer.Ordinal).Select(f => f.Foe).ToList();
+            List<BehaviorFoe> ordered = found.OrderBy(f => !f.Foe.Foe).ThenBy(f => f.Dist).ThenBy(f => f.Foe.Body, StringComparer.Ordinal).Select(f => f.Foe).ToList();
             PrioritizeSquadFocus(body, ordered);
             return ordered;
         }
@@ -226,22 +233,61 @@ internal sealed partial class TacticalWorld
         foreach (TacticalBody other in _bodies.Values)
         {
             int distance = Steps(body, (other.X, other.Y));
-            bool heard = (behavior.Hearing > 0 && distance <= behavior.Hearing) || body.Provoked;
+            bool heard = Hears(body, behavior, distance);
             bool inView = distance <= behavior.Sight
                 && (behavior.Around || (other.X - body.X) * aheadX + (other.Y - body.Y) * aheadY >= 0);
-            if ((heard || inView) && IsFoe(other) && (heard || Sees(body, other).Seen))
+            if ((heard || inView) && Opposes(other) is (bool foe, bool threat) && (heard || Sees(body, other).Seen))
             {
                 BodyPlacement placement = PlacementOf(other);
-                foes.Add(new BehaviorFoe(other.Id, placement.Name, placement.Faction, other.X, other.Y, distance));
+                foes.Add(new BehaviorFoe(other.Id, placement.Name, placement.Faction, other.X, other.Y, distance, foe, threat));
             }
         }
 
-        List<BehaviorFoe> gridOrdered = foes.OrderBy(foe => foe.Distance).ThenBy(foe => foe.Body, StringComparer.Ordinal).ToList();
+        List<BehaviorFoe> gridOrdered = foes.OrderBy(foe => !foe.Foe).ThenBy(foe => foe.Distance).ThenBy(foe => foe.Body, StringComparer.Ordinal).ToList();
         PrioritizeSquadFocus(body, gridOrdered);
         return gridOrdered;
 
-        // IsHostile, without asking about the one looking each time.
-        bool IsFoe(TacticalBody other) => other != body && AreOpposed(body, other) && !IsAwayFighting(other) && !IsBodyDown(other);
+        // IsHostile both ways, without asking about the one looking each time.
+        (bool Foe, bool Threat)? Opposes(TacticalBody other)
+        {
+            if (other == body)
+            {
+                return null;
+            }
+
+            // Asked of everyone in view each time one looks around, and most have only their faction's feelings.
+            BodyPlacement placement = PlacementOf(other);
+            (bool foe, bool threat) = own || HasOwnFeelings(other, placement)
+                ? OpposeOfTheirOwn(body, self, standing ??= [.. Within(body, self).Where(member => !DownAmongOthers(member, body, self))], other, placement)
+                : placement.Faction == self.Faction ? (false, false)
+                : (Setup.FactionAttitude(self.Faction, placement.Faction) == Attitude.Hostile, Setup.FactionAttitude(placement.Faction, self.Faction) == Attitude.Hostile);
+            return (foe || threat) && !IsAwayFighting(other) && !IsBodyDown(other) ? (foe, threat) : null;
+        }
+    }
+
+    /// <summary>Whether <paramref name="body"/> knows of something that far off without seeing it: it hears that far, or is roused.</summary>
+    private static bool Hears(TacticalBody body, TacticalBehavior behavior, double distance) =>
+        (behavior.Hearing > 0 && distance <= behavior.Hearing) || body.Provoked;
+
+    /// <summary>Whether <paramref name="body"/> hears or sees <paramref name="other"/> as its behavior says.</summary>
+    private bool Notices(TacticalBody body, TacticalBehavior behavior, TacticalBody other)
+    {
+        double distance = IsContinuous ? Distance3D(body, other) : Steps(body, (other.X, other.Y));
+        if (Hears(body, behavior, distance))
+        {
+            return true;
+        }
+
+        (double x, double y) = (other.X - body.X, other.Y - body.Y);
+        (double aheadX, double aheadY) = Facings.Step(body.Facing);
+        if (IsContinuous)
+        {
+            (SpatialVec3 from, SpatialVec3 to) = (WorldPosOf(body), WorldPosOf(other));
+            double yaw = YawOf(body) * (Math.PI / 180.0);
+            (x, y, aheadX, aheadY) = (to.X - from.X, to.Y - from.Y, Math.Sin(yaw), -Math.Cos(yaw));
+        }
+
+        return distance <= behavior.Sight && (behavior.Around || (x * aheadX) + (y * aheadY) >= 0) && Sees(body, other).Seen;
     }
 
     private void PrioritizeSquadFocus(TacticalBody body, List<BehaviorFoe> foes)
@@ -296,7 +342,7 @@ internal sealed partial class TacticalWorld
                 (long)values["since_seen_ms"].Number,
                 (int)values["distance"].Number,
                 mind.Target,
-                foes,
+                foes.Where(foe => foe.Foe).ToList(),
                 mind.Heard,
                 (long)values["since_heard_ms"].Number);
             bool byWhen = !transition.HasWhen || _context.Runner.BehaviorValue(behavior.Definition, $"{path}.when", values, _context.Dice).Boolean;
@@ -379,7 +425,8 @@ internal sealed partial class TacticalWorld
 
         Dictionary<string, Value> values = new(StringComparer.Ordinal)
         {
-            ["foes_seen"] = Value.Of(foes.Count),
+            ["foes_seen"] = Value.Of(foes.Count(foe => foe.Foe)),
+            ["threats_seen"] = Value.Of(foes.Count(foe => foe.Threat)),
             ["distance"] = Value.Of(distValue),
             ["home_distance"] = Value.Of((decimal)Math.Round(HomeDistance(body), 3)),
             ["dist_to_leader"] = Value.Of((decimal)Math.Round(LeaderDistance(body), 3)),
@@ -450,7 +497,7 @@ internal sealed partial class TacticalWorld
             return false;
         }
 
-        body.Provoked = false;
+        Calm(body);
         mind.Target = null;
         mind.Seen = null;
         mind.Searched = false;
@@ -485,7 +532,7 @@ internal sealed partial class TacticalWorld
         (int X, int Y) home = placement.At ?? (body.X, body.Y);
         if ((body.X, body.Y) == home)
         {
-            body.Provoked = false;
+            Calm(body);
             mind.Target = null;
             mind.Seen = null;
             mind.Searched = false;
@@ -503,7 +550,14 @@ internal sealed partial class TacticalWorld
     private void Do(TacticalBody body, TacticalBehavior behavior, BehaviorState state, BehaviorMind mind, List<BehaviorFoe> foes)
     {
         (int X, int Y)? goal = Goal(mind, foes);
-        TacticalBody? target = foes.Any(foe => foe.Body == mind.Target) ? Body(mind.Target!) : null;
+        BehaviorFoe? after = foes.FirstOrDefault(foe => foe.Body == mind.Target);
+        TacticalBody? target = after is null ? null : Body(after.Body);
+        if (after is { Foe: false } && state.Do is not ("retreat" or "alert"))
+        {
+            // It watches or backs away from what only threatens it, but doesn't go after it.
+            (target, goal) = (null, null);
+        }
+
         if (IsContinuous)
         {
             DoContinuous(body, behavior, state, mind, target, goal);
@@ -666,10 +720,10 @@ internal sealed partial class TacticalWorld
             ? available.FirstOrDefault(action => action.Id == act)
             : null;
 
-        // Its standing members not already acting, in the order its placement lists them, each
+        // Its standing members hostile to the target and not already acting, in the order its placement lists them, each
         // try in turn until one starts (one cooling down lets the next act); with formations as boards, only
         // those the reach cast allows.
-        foreach (Actor actor in ActorsOf(body).Where(actor => !Down(actor) && body.Actors.GetValueOrDefault(actor.Id)?.Action is null))
+        foreach (Actor actor in ActorsOf(body).Where(actor => !Down(actor) && body.Actors.GetValueOrDefault(actor.Id)?.Action is null && IsHostile(actor, target)))
         {
             if (explicitAction is not null && StartAction(actor, explicitAction, at: target.Id) is null)
             {

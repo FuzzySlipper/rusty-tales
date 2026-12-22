@@ -120,6 +120,12 @@ public sealed class Character
     /// <summary>First-class persisted character traits (for example <c>gender</c>, <c>alignment</c>), readable via <c>self.trait.&lt;id&gt;</c> and script queries.</summary>
     public SortedDictionary<string, string> Traits { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>The faction it belongs to wherever it is, or null: then it has the faction of the body it is in.</summary>
+    public string? Faction { get; set; }
+
+    /// <summary>The attitudes it has of its own, by whom they are toward (see <see cref="Characters.Attitudes"/>).</summary>
+    public SortedList<string, PersonalAttitude> Attitudes { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Optional imported campaign story flags carried from pre-game legacy import to campaign start.</summary>
     public SortedDictionary<string, Value> StoryFlags { get; } = new(StringComparer.Ordinal);
 
@@ -304,6 +310,7 @@ public sealed class Character
         into.Template = Template;
         into.ActsAs = ActsAs;
         into.Perception = Perception;
+        into.Faction = Faction;
         into.RetainedSpells = RetainedSpells;
         into.UsesFormerClasses = UsesFormerClasses;
         into.ForfeitsExperience = ForfeitsExperience;
@@ -336,6 +343,7 @@ public sealed class Character
         Replace(into.SkillMarks, SkillMarks);
         Replace(into.RankedSkills, RankedSkills);
         Replace(into.Traits, Traits);
+        Replace(into.Attitudes, Attitudes);
         Replace(into.StoryFlags, StoryFlags);
         Replace(into.Maps, Maps.Select(map => KeyValuePair.Create(map.Key, new SortedDictionary<string, decimal>(map.Value, StringComparer.Ordinal))));
         Replace(into.Bitsets, Bitsets.Select(bits => KeyValuePair.Create(bits.Key, new SortedSet<int>(bits.Value))));

@@ -460,7 +460,9 @@ public sealed record FollowUpAnswer(string? Action);
 
 /// <summary>A foe a body with a behavior sees.</summary>
 /// <param name="Distance">Steps from the behaving body's cell.</param>
-public sealed record BehaviorFoe(string Body, string Name, string Faction, int X, int Y, int Distance);
+/// <param name="Foe">Whether the body that noticed it is hostile to it.</param>
+/// <param name="Threat">Whether it is hostile to the body that noticed it.</param>
+public sealed record BehaviorFoe(string Body, string Name, string Faction, int X, int Y, int Distance, bool Foe = true, bool Threat = true);
 
 /// <summary>
 /// <paramref name="Body"/>, running <paramref name="Behavior"/> in <paramref name="State"/>,

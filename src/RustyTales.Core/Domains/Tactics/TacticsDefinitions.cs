@@ -1,3 +1,4 @@
+using RustyTales.Core.Characters;
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
@@ -18,8 +19,8 @@ public static class TacticsTypes
 
     private static readonly ObjectKind FactionMatrixEntryKind = new(
     [
-        new("hostile_to", new ListKind(new TextKind()), false, "Factions this faction treats as hostile on sight."),
-        new("allies", new ListKind(new TextKind()), false, "Allied factions that answer proximity provocation when this faction is attacked."),
+        new("hostile_to", new ListKind(new TextKind()), false, "Factions this faction is hostile to on sight. It goes one way: for two factions to fight, each names the other."),
+        new("allies", new ListKind(new TextKind()), false, "Factions this faction is friendly to; they answer proximity provocation when this faction is attacked."),
     ]);
 
     /// <summary>Schema for <c>tactics.companions</c> and <c>area.continuous.companions</c>.</summary>
@@ -137,7 +138,7 @@ public static class TacticsTypes
                 TacticsMembers.PlacementOnDefeat,
                 TacticsMembers.PlacementFormation,
             ])), true, "The bodies, in the order they are placed."),
-            new("factions", new MapKind(new TextKind(), FactionMatrixEntryKind), false, "Optional data-driven faction hostility & ally matrix (faction -> { hostile_to, allies })."),
+            new("factions", new MapKind(new TextKind(), FactionMatrixEntryKind), false, "How each faction feels about the others: faction -> { hostile_to, allies }, and neutral to the rest. It goes one way, and a character's own attitudes come first (character.faction, set_attitude). Without it, every faction but \"neutral\" is hostile to every other."),
             new("provocation_radius", new NumberKind(), false, "Optional default world-unit radius for proximity faction provocation when a body is attacked (default 0)."),
             new("corpse_ttl_ms", new IntegerKind(), false, "Optional default searchable corpse lifetime in ms when character bodies are defeated (0 = immediate spoils)."),
             new("unlooted", new EnumKind(["vanish", "drop"]), false, "What becomes of what a defeated body still carries when corpse_ttl_ms is up: vanish (default), or drop: its gear and pack land on the ground (coins are gone)."),
@@ -422,51 +423,84 @@ public sealed class TacticsArea
 
     public BodyPlacement? Placement(string id) => _placementsById.GetValueOrDefault(id);
 
-    /// <summary>
-    /// Computes the party-relative disposition (<c>"friendly"</c>, <c>"neutral"</c>, or <c>"hostile"</c>)
-    /// for a tactical body of <paramref name="faction"/>, respecting <see cref="Factions"/> allies/hostilities
-    /// and runtime provocation.
-    /// </summary>
-    public string DispositionRelativeToParty(string faction, bool provoked, TacticsState? state)
+    /// <summary>How faction <paramref name="from"/> feels about faction <paramref name="to"/> here.</summary>
+    public Attitude FactionAttitude(string from, string to)
     {
-        string partyFaction = Party?.Faction ?? "party";
-        if (string.Equals(faction, partyFaction, StringComparison.Ordinal))
+        if (string.Equals(from, to, StringComparison.Ordinal))
         {
-            return "friendly";
-        }
-
-        if (provoked)
-        {
-            return "hostile";
-        }
-
-        if (state is not null
-            && state.ProvokedFactions.TryGetValue(Area.QualifiedId, out SortedSet<string>? provokedPairs)
-            && (provokedPairs.Contains($"{partyFaction}->{faction}") || provokedPairs.Contains($"{faction}->{partyFaction}")))
-        {
-            return "hostile";
+            return Attitude.Friendly;
         }
 
         if (Factions.Count > 0)
         {
-            bool partyHates = Factions.TryGetValue(partyFaction, out FactionRule? partyRule) && partyRule.HostileTo.Contains(faction);
-            bool otherHates = Factions.TryGetValue(faction, out FactionRule? otherRule) && otherRule.HostileTo.Contains(partyFaction);
-            if (partyHates || otherHates)
-            {
-                return "hostile";
-            }
-
-            bool partyAllies = partyRule is not null && partyRule.Allies.Contains(faction);
-            bool otherAllies = otherRule is not null && otherRule.Allies.Contains(partyFaction);
-            if (partyAllies || otherAllies)
-            {
-                return "friendly";
-            }
-
-            return "neutral";
+            return !Factions.TryGetValue(from, out FactionRule? rule) ? Attitude.Neutral
+                : rule.HostileTo.Contains(to) ? Attitude.Hostile
+                : rule.Allies.Contains(to) ? Attitude.Friendly
+                : Attitude.Neutral;
         }
 
-        return string.Equals(faction, "neutral", StringComparison.Ordinal) ? "neutral" : "hostile";
+        return from == "neutral" || to == "neutral" ? Attitude.Neutral : Attitude.Hostile;
+    }
+
+    /// <summary>
+    /// How <paramref name="who"/> in the body placed by <paramref name="from"/> feels about <paramref name="about"/> in
+    /// the one placed by <paramref name="to"/>: its own attitude, else friendly in one party, else what its faction says.
+    /// A body acting as itself (null) has only its faction, and is hostile to the party's side while <paramref name="provoked"/>.
+    /// </summary>
+    internal Attitude Feels(Character? who, BodyPlacement from, bool provoked, Character? about, BodyPlacement to, IReadOnlyList<Character> party)
+    {
+        bool toParty = about is null ? to.Party : party.Contains(about);
+        string toFaction = about?.Faction ?? to.Faction;
+        if (who is null)
+        {
+            if (provoked && (toParty || toFaction == (Party?.Faction ?? Attitudes.PartyFaction)))
+            {
+                return Attitude.Hostile;
+            }
+        }
+        else if (Attitudes.Personal(who, about?.Id, toParty, toFaction) is Attitude own)
+        {
+            return own;
+        }
+        else if (toParty && party.Contains(who))
+        {
+            return Attitude.Friendly;
+        }
+
+        return FactionAttitude(who?.Faction ?? from.Faction, toFaction);
+    }
+
+    /// <summary>
+    /// How <paramref name="body"/> feels about the player's party: hostile when anyone in it is to anyone in the party,
+    /// friendly when they all are, else neutral.
+    /// </summary>
+    public Attitude TowardParty(TacticalBody body, BodyPlacement placement, CampaignState campaign)
+    {
+        if (placement.Party || placement.CompanionId is not null)
+        {
+            return Attitude.Friendly;
+        }
+
+        IReadOnlyList<Character> party = campaign.Party;
+        List<Character?> feeling = [.. body.Members.Values.Select(campaign.Characters.AllCharacters.Find).Where(member => member is not null)];
+        List<Character?> about = [.. party];
+        if (feeling.Count == 0)
+        {
+            feeling.Add(null);
+        }
+
+        if (about.Count == 0)
+        {
+            about.Add(null);
+        }
+
+        BodyPlacement? to = Party;
+        List<Attitude> all = [.. feeling.SelectMany(who => about.Select(other => to is null
+            ? FactionAttitude(who?.Faction ?? placement.Faction, Attitudes.PartyFaction)
+            : Feels(who, placement, body.Provoked, other, to, party)))];
+        return all.Contains(Attitude.Hostile) ? Attitude.Hostile
+            : all.All(attitude => attitude == Attitude.Friendly) ? Attitude.Friendly
+            : Attitude.Neutral;
     }
 
     /// <summary>Resolves an authored, companion, spawner-rolled, or runtime <c>spawn_body</c> placement for <paramref name="bodyId"/>.</summary>

@@ -337,6 +337,7 @@ they have. Only `name` is required. Identity is at the top (`race`, `age`,
 | `stats` | attributes and derived values, as numbers or expressions | the ruleset's defaults |
 | `progression` | creation, levels, experience, skills | doesn't advance |
 | `belongings` | `equipment`, `pack`, `balances` | carries nothing |
+| `faction` | `id`, whose side it is on wherever it goes; `attitudes` of its own | has the faction of the body it is in, or the party's |
 | `spells` | known, memorised, prepared | knows no spells |
 | `combat` | `acts_as` (the class and level whose tables it uses), `actions`, `reactions`, `spells`, `behavior`, `control`, `partner`, `loot_table`, `xp` | has only the actions its class and gear give |
 
@@ -354,6 +355,17 @@ nothing until a `revive` operation. Every combat says when someone is dead, or
 `"never"`. `character.down` and `character.died` are raised once for each fall,
 with the character's ID; a turn-based fight raises them as the turn ends
 ([migrations/down-and-dead.md](migrations/down-and-dead.md)).
+
+How one character feels about another is an **attitude**: `hostile`, `neutral`
+or `friendly`. It goes one way, so a wolf can hunt a porter who isn't its enemy.
+The first of these decides: the character's own attitude to the other, to the
+party the other is in, or to their faction; friendly, within one party; what its
+faction says of theirs (`tactics.factions`). `set_attitude` gives it one of its
+own, saved with it. An attitude decides whom a creature that chooses for itself
+goes after, on the map and in a turn-based fight, and whom its foes-only actions
+hit. A player can still attack anyone. An attack on the map makes the victim
+hostile to the attacker, unless it has an attitude of its own to them
+([migrations/attitudes.md](migrations/attitudes.md)).
 
 A corpse is the character. What it carried, and what its `loot_table` gives, is
 in its own pack, gear and purse, so looting moves the real item and someone

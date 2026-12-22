@@ -58,6 +58,17 @@ public static class OperationTypes
         ],
         """{ "op": "revive", "amount": "self.level" }""");
 
+    public static DefinitionType SetAttitude { get; } = new(
+        "set_attitude",
+        "Gives a creature an attitude of its own toward someone, which comes before what its party and faction say. It goes one way, is saved with the creature, and decides whom it goes after and whom its foes-only actions hit. For example, a charm makes its target friendly \"toward\": \"self\".",
+        [
+            new("toward", new Characters.AttitudeTowardKind(Self: true), true, "Whom it is toward."),
+            new("attitude", new EnumKind([.. Characters.Attitudes.Names, Characters.Attitudes.None]), true, "How it feels now; none forgets the attitude of its own, so its party and faction decide again."),
+            new("reason", new TextKind(), false, "Why, for scripts and people to read."),
+            To,
+        ],
+        """{ "op": "set_attitude", "toward": "party", "attitude": "neutral", "reason": "they paid the toll" }""");
+
     public static DefinitionType SetTrack { get; } = new(
         "set_track",
         "Sets a track (hit points unless it names another) directly to an expression value, clamped to the track's floor and restore cap.",
@@ -922,6 +933,7 @@ public static class OperationTypes
         (Heal, OperationScope.Creature),
         (Kill, OperationScope.Creature),
         (Revive, OperationScope.Creature),
+        (SetAttitude, OperationScope.Creature),
         (SetTrack, OperationScope.Creature),
         (ApplyCondition, OperationScope.Creature),
         (RemoveCondition, OperationScope.Creature),

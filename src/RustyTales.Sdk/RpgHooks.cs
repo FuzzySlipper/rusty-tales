@@ -69,6 +69,26 @@ public static class RpgHooks
         FellFields,
         Fell);
 
+    /// <summary>Raised when an attack on the map makes a character hostile.</summary>
+    public static EventPoint<CharacterProvokedRaised> CharacterProvoked { get; } = new(
+        "character.provoked",
+        "Someone attacked this character, or an ally near it, on the map, and it is now hostile to them. It has an attitude of its own, \"character:<by>\", which goes when it gives up the chase and is home again; set_attitude changes it at once. Not raised for one who was hostile already or has an attitude of its own to the attacker.",
+        [
+            new("character", ExprType.Text, "The character's ID."),
+            new("by", ExprType.Text, "ID of the character who attacked, or null for a body that has none.", Nullable: true),
+            new("by_body", ExprType.Text, "The attacker's tactical body."),
+            new("area", ExprType.Text, "Qualified area ID."),
+            new("now_ms", ExprType.Number, "The game time, in milliseconds."),
+        ],
+        raised =>
+        [
+            ("character", ScriptArg.Of(raised.Character)),
+            ("by", raised.By is string by ? ScriptArg.Of(by) : ScriptArg.Null),
+            ("by_body", ScriptArg.Of(raised.ByBody)),
+            ("area", ScriptArg.Of(raised.Area)),
+            ("now_ms", ScriptArg.Of(raised.NowMs)),
+        ]);
+
     private static IReadOnlyList<(string, ScriptArg)> Fell(CharacterFellRaised raised) =>
     [
         ("character", ScriptArg.Of(raised.Character)),
@@ -1615,6 +1635,9 @@ public sealed record PartyDefeatQuery(string Area, long NowMs);
 
 /// <summary>Optional "<c>area/entry</c>" to restore and respawn the party there instead of wiping.</summary>
 public sealed record PartyDefeatAnswer(string? Restore);
+
+/// <summary>An attack in <paramref name="Area"/> by <paramref name="By"/> (null for a body with no character) made <paramref name="Character"/> hostile to it at <paramref name="NowMs"/>.</summary>
+public sealed record CharacterProvokedRaised(string Character, string? By, string ByBody, string Area, long NowMs);
 
 /// <summary>The character with ID <paramref name="Character"/> went down or died at <paramref name="NowMs"/>.</summary>
 public sealed record CharacterFellRaised(string Character, string Definition, bool InParty, long NowMs);

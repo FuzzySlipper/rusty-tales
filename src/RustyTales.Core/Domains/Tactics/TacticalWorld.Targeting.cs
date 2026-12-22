@@ -241,7 +241,7 @@ internal sealed partial class TacticalWorld
                 continue;
             }
 
-            if (shape.Foes && !IsHostile(self, body))
+            if (shape.Foes && !IsHostile(actor, body))
             {
                 continue;
             }

@@ -15,7 +15,7 @@ public static class TacticsActionTypes
 
     private const Roots Reads = Roots.Self | Roots.Item | Roots.Campaign | Roots.Area | Roots.Action;
 
-    private static readonly string[] Operations = ["damage", "heal", "kill", "revive", "apply_condition", "remove_condition", "set_item_state", "alter_stat", "check", "if"];
+    private static readonly string[] Operations = ["damage", "heal", "kill", "revive", "set_attitude", "apply_condition", "remove_condition", "set_item_state", "alter_stat", "check", "if"];
 
     private static ExpressionKind Duration => new(ExprType.Number, Reads);
 

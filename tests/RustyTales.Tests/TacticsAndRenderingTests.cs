@@ -1,3 +1,4 @@
+using RustyTales.Core.Characters;
 using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
@@ -169,9 +170,13 @@ public sealed class TacticsAndRenderingTests
         // #11778 part 1: Allied faction 'townsfolk' resolves to "friendly" (not "hostile"), and 'monsters' resolves to "hostile".
         TacticsArea setup = TacticsArea.Find(rules, runner.State.Area.QualifiedId)!;
         TacticsState tacticsState = TacticsDomain.Find(runner.State.Domains)!;
-        Assert.Equal("friendly", setup.DispositionRelativeToParty("townsfolk", false, tacticsState));
-        Assert.Equal("hostile", setup.DispositionRelativeToParty("townsfolk", true, tacticsState));
-        Assert.Equal("hostile", setup.DispositionRelativeToParty("monsters", false, tacticsState));
+        Attitude TowardParty(string id) => setup.TowardParty(tacticsState.Areas[runner.State.Area.QualifiedId][id], setup.Placement(id)!, runner.State);
+        Assert.Equal(Attitude.Friendly, TowardParty("town_guard"));
+        Assert.Equal(Attitude.Hostile, TowardParty("bug_1"));
+        TacticalBody townGuard = tacticsState.Areas[runner.State.Area.QualifiedId]["town_guard"];
+        townGuard.Provoked = true;
+        Assert.Equal(Attitude.Hostile, TowardParty("town_guard"));
+        townGuard.Provoked = false;
 
         // Check projected tactics slice: town_guard is friendly/non-hostile; Roderick's actor.actions excludes fire_bolt while Zoltan's includes it!
         CampaignContext sliceCtx = new(runner, null, []);
@@ -355,10 +360,14 @@ public sealed class TacticsAndRenderingTests
         // hound breaks off, clears Provoked, enters go_home, and walks all the way back to [5, 0] and settles into watch!
         hound.X = 2;
         hound.Provoked = true;
+        Character animal = runner.State.Characters.AllCharacters.Find(hound.Members.Values.Single())!;
+        animal.Attitudes["party"] = new PersonalAttitude(Attitude.Hostile, UntilCalm: true);
+        animal.Attitudes["faction:cats"] = new PersonalAttitude(Attitude.Hostile);
         hound.Motion = null;
         runner.Execute("wait 200ms", DeterministicRandom.Shared);
         Assert.Equal("go_home", hound.Mind?.State);
         Assert.False(hound.Provoked);
+        Assert.Equal(["faction:cats"], animal.Attitudes.Keys);
 
         // Wait enough ticks for hound to walk back to [5, 0] and settle back into watch (move party away after breaking leash so it doesn't re-aggro at home).
         runner.State.X = 7;

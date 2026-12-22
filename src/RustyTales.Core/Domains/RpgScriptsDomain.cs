@@ -416,6 +416,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.EventPoint(RpgHooks.PartyDefeated);
         domain.EventPoint(RpgHooks.CharacterDown);
         domain.EventPoint(RpgHooks.CharacterDied);
+        domain.EventPoint(RpgHooks.CharacterProvoked);
         domain.HookPoint(RpgHooks.CombatGuard);
         domain.HookPoint(RpgHooks.CombatRank);
         domain.HookPoint(RpgHooks.ShopTheft);

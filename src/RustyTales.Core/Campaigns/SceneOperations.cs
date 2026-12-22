@@ -506,6 +506,17 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                     break;
                 }
+                case "set_attitude":
+                {
+                    (Character? affectedCharacter, _, Creature affectedCreature) = ResolveRecipient(operation);
+                    if ((affectedCharacter ?? State.Characters.AllCharacters.Find(affectedCreature.CharacterId ?? "")) is Character feeling
+                        && Attitudes.Set(feeling, operation, self.CharacterId, id => State.Characters.AllCharacters.Find(id)?.Name) is AttitudeSetFact set)
+                    {
+                        facts.Add(set);
+                    }
+
+                    break;
+                }
                 case "set_track":
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);

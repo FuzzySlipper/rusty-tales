@@ -155,6 +155,14 @@ public static class CharacterFile
         new("id", new RustyTales.Kernel.Definitions.TextKind(), false, "Stable deterministic character identifier persisted across saves, party reorders, tavern swaps, and area transitions."),
         new("maps", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.NumberKind())), false, "Persistent character-scoped keyed numeric maps (signed numbers keyed by string or integer key)."),
         new("bitsets", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.IntegerKind())), false, "Persistent character-scoped integer-indexed bitsets (sorted non-negative set bit indices)."),
+        new("faction", new RustyTales.Kernel.Definitions.TextKind(), false, "The faction they belong to wherever they are. Without it, they have the faction of the tactics body they are in, and a party member has the party's."),
+        new("attitudes", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ObjectKind(
+        [
+            new("toward", new AttitudeTowardKind(), true, "Whom it is toward. The first of these that they have for someone wins."),
+            new("attitude", new RustyTales.Kernel.Definitions.EnumKind(Characters.Attitudes.Names), true, "How they feel."),
+            new("reason", new RustyTales.Kernel.Definitions.TextKind(), false, "Why, for scripts and people to read."),
+            new("until_calm", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Whether it goes once they have given up a chase and are home again."),
+        ])), false, "Attitudes of their own, which come before what their party and faction say."),
         new("pools", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.ObjectKind([new("current", new RustyTales.Kernel.Definitions.NumberKind(), false, "Current pool value."), new("max", new RustyTales.Kernel.Definitions.NumberKind(), false, "Maximum pool value.")])), false, "Persistent character-scoped named resource pools (for example per-realm spell point pools)."),
     ];
 
@@ -296,6 +304,35 @@ public static class CharacterFile
                 }
 
                 writer.WriteEndObject();
+            }
+
+            if (character.Faction is string faction)
+            {
+                writer.WriteString("faction", faction);
+            }
+
+            if (character.Attitudes.Count > 0)
+            {
+                writer.WriteStartArray("attitudes");
+                foreach ((string toward, PersonalAttitude own) in character.Attitudes)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("toward", toward);
+                    writer.WriteString("attitude", Characters.Attitudes.Name(own.Attitude));
+                    if (own.Reason is string reason)
+                    {
+                        writer.WriteString("reason", reason);
+                    }
+
+                    if (own.UntilCalm)
+                    {
+                        writer.WriteBoolean("until_calm", true);
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
             }
 
             if (character.Bitsets.Count > 0)
@@ -1068,6 +1105,7 @@ public static class CharacterFile
                 }
             }
 
+            ReadAttitudes(root, character);
             if (root.TryGetProperty("bitsets", out JsonElement bitsetsEl))
             {
                 if (bitsetsEl.ValueKind != JsonValueKind.Object)
@@ -1985,6 +2023,53 @@ public static class CharacterFile
                 }
 
                 character.StatBonuses[entry.Name] = bonus;
+            }
+        }
+
+        private void ReadAttitudes(JsonElement root, Character character)
+        {
+            if (root.TryGetProperty("faction", out JsonElement faction))
+            {
+                if (faction.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(faction.GetString()))
+                {
+                    Error("$.faction", "\"faction\" must be a faction's ID.");
+                }
+                else
+                {
+                    character.Faction = faction.GetString();
+                }
+            }
+
+            if (!root.TryGetProperty("attitudes", out JsonElement list))
+            {
+                return;
+            }
+
+            if (list.ValueKind != JsonValueKind.Array)
+            {
+                Error("$.attitudes", "\"attitudes\" must be a list of { toward, attitude, reason }.");
+                return;
+            }
+
+            int index = 0;
+            foreach (JsonElement entry in list.EnumerateArray())
+            {
+                string at = $"$.attitudes[{index++}]";
+                string? Text(string field) => entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty(field, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+                string? toward = Text("toward");
+                if (!Characters.Attitudes.IsToward(toward))
+                {
+                    Error($"{at}.toward", $"\"toward\" must be {Characters.Attitudes.TowardForms}.");
+                }
+                else if (Characters.Attitudes.Named(Text("attitude")) is not Attitude attitude)
+                {
+                    Error($"{at}.attitude", $"\"attitude\" must be one of {string.Join(", ", Characters.Attitudes.Names)}.");
+                }
+                else
+                {
+                    bool untilCalm = entry.TryGetProperty("until_calm", out JsonElement calm) && calm.ValueKind == JsonValueKind.True;
+                    character.Attitudes[toward!] = new PersonalAttitude(attitude, Text("reason"), untilCalm);
+                }
             }
         }
 

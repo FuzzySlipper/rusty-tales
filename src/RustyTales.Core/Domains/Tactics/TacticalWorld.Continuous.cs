@@ -67,136 +67,6 @@ internal sealed partial class TacticalWorld
         return new WorldPoint(Area.QualifiedId, p.X, p.Y, p.Z + (h * 0.5));
     }
 
-    /// <summary>
-    /// Faction hostility check supporting data-driven <c>tactics.factions</c> matrices and runtime provocation.
-    /// Falls back to classic <c>fA != fB &amp;&amp; fA != "neutral" &amp;&amp; fB != "neutral"</c> when no matrix is declared.
-    /// </summary>
-    internal bool IsHostile(TacticalBody from, TacticalBody to) =>
-        // Whether anyone still stands is read from their tracks, so it is asked last.
-        from != to && AreOpposed(from, to) && !IsAwayFighting(from) && !IsAwayFighting(to) && !IsBodyDown(from) && !IsBodyDown(to);
-
-    /// <summary>Whether the two bodies' factions, or a provocation, set them against each other.</summary>
-    private bool AreOpposed(TacticalBody from, TacticalBody to)
-    {
-        string fa = PlacementOf(from).Faction;
-        string fb = PlacementOf(to).Faction;
-        if (string.Equals(fa, fb, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        // Provoked individual bodies or provoked faction pairs are hostile to the other side.
-        if (from.Provoked || to.Provoked)
-        {
-            if (IsPartyAllied(from) || IsPartyAllied(to))
-            {
-                return true;
-            }
-        }
-
-        if (_state.ProvokedFactions.TryGetValue(Area.QualifiedId, out SortedSet<string>? provoked)
-            && (provoked.Contains($"{fa}->{fb}") || provoked.Contains($"{fb}->{fa}")))
-        {
-            return true;
-        }
-
-        if (Setup.Factions.Count > 0)
-        {
-            bool aHatesB = Setup.Factions.TryGetValue(fa, out FactionRule? ruleA) && ruleA.HostileTo.Contains(fb);
-            bool bHatesA = Setup.Factions.TryGetValue(fb, out FactionRule? ruleB) && ruleB.HostileTo.Contains(fa);
-            return aHatesB || bHatesA;
-        }
-
-        return !string.Equals(fa, "neutral", StringComparison.Ordinal)
-            && !string.Equals(fb, "neutral", StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// Marks <paramref name="struck"/> provoked against <paramref name="attacker"/> and wakes nearby
-    /// same-faction or allied bodies within <c>aggro_radius</c> / <c>provocation_radius</c>.
-    /// </summary>
-    internal void ProvokeAround(TacticalBody struck, Actor? attacker)
-    {
-        if (attacker is null || attacker.Body == struck)
-        {
-            return;
-        }
-
-        BodyPlacement struckPlacement = PlacementOf(struck);
-        if (struckPlacement.Party || struckPlacement.CompanionId is not null)
-        {
-            return;
-        }
-
-        TacticalBody attackerBody = attacker.Body;
-        string struckFaction = struckPlacement.Faction;
-        string attackerFaction = PlacementOf(attackerBody).Faction;
-        if (string.Equals(struckFaction, attackerFaction, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        struck.Provoked = true;
-        if (struck.Mind is BehaviorMind struckMind)
-        {
-            struckMind.ReturningHome = false;
-        }
-
-        WakeBodyToward(struck, attackerBody);
-
-        if (!IsHostile(struck, attackerBody))
-        {
-            if (!_state.ProvokedFactions.TryGetValue(Area.QualifiedId, out SortedSet<string>? set))
-            {
-                set = new SortedSet<string>(StringComparer.Ordinal);
-                _state.ProvokedFactions[Area.QualifiedId] = set;
-            }
-
-            set.Add($"{attackerFaction}->{struckFaction}");
-        }
-
-        double radius = Math.Max(struckPlacement.AggroRadius, Setup.ProvocationRadius);
-        if (radius <= 0)
-        {
-            return;
-        }
-
-        FactionRule? factionRule = Setup.Factions.GetValueOrDefault(struckFaction);
-        foreach (TacticalBody ally in _bodies.Values)
-        {
-            if (ally == struck || ally == attackerBody)
-            {
-                continue;
-            }
-
-            BodyPlacement allyPlacement = PlacementOf(ally);
-            if (allyPlacement.Party || allyPlacement.CompanionId is not null)
-            {
-                continue;
-            }
-
-            bool sameOrAllied = string.Equals(allyPlacement.Faction, struckFaction, StringComparison.Ordinal)
-                || (factionRule is not null && factionRule.Allies.Contains(allyPlacement.Faction));
-            if (!sameOrAllied)
-            {
-                continue;
-            }
-
-            if (Distance3D(struck, ally) > radius)
-            {
-                continue;
-            }
-
-            bool newlyProvoked = !ally.Provoked;
-            ally.Provoked = true;
-            WakeBodyToward(ally, attackerBody);
-            if (newlyProvoked)
-            {
-                _context.Emit(new BodyProvokedFact(Area.QualifiedId, ally.Id, allyPlacement.Name, allyPlacement.Faction, attackerBody.Id, NowMs));
-            }
-        }
-    }
-
     private void WakeBodyToward(TacticalBody body, TacticalBody target)
     {
         if (BehaviorOf(body) is not TacticalBehavior behavior)
@@ -252,7 +122,7 @@ internal sealed partial class TacticalWorld
             }
 
             BodyPlacement placement = PlacementOf(body);
-            if (shape.Foes && !IsHostile(self, body))
+            if (shape.Foes && !IsHostile(actor, body))
             {
                 continue;
             }
@@ -409,7 +279,7 @@ internal sealed partial class TacticalWorld
         // Classic FPS vertical auto-aim assist: snap pitch onto a shootable body along the yaw ray within ±vertical_assist_deg.
         if (shape.VerticalAssistDeg > 0)
         {
-            if (FindVerticalAssistPitch(self, eye, baseYaw, basePitch, shape) is double assistedPitch)
+            if (FindVerticalAssistPitch(actor, eye, baseYaw, basePitch, shape) is double assistedPitch)
             {
                 basePitch = assistedPitch;
             }
@@ -464,7 +334,7 @@ internal sealed partial class TacticalWorld
                     continue;
                 }
 
-                if (shape.Foes && !IsHostile(self, candidate))
+                if (shape.Foes && !IsHostile(actor, candidate))
                 {
                     continue;
                 }
@@ -539,8 +409,9 @@ internal sealed partial class TacticalWorld
         }
     }
 
-    private double? FindVerticalAssistPitch(TacticalBody self, WorldPoint eye, double yawDeg, double pitchDeg, TargetShape shape)
+    private double? FindVerticalAssistPitch(Actor actor, WorldPoint eye, double yawDeg, double pitchDeg, TargetShape shape)
     {
+        TacticalBody self = actor.Body;
         double yawRad = yawDeg * (Math.PI / 180.0);
         double fwdX = Math.Sin(yawRad);
         double fwdY = -Math.Cos(yawRad);
@@ -556,7 +427,7 @@ internal sealed partial class TacticalWorld
                 continue;
             }
 
-            if (shape.Foes && !IsHostile(self, candidate))
+            if (shape.Foes && !IsHostile(actor, candidate))
             {
                 continue;
             }
@@ -974,7 +845,7 @@ internal sealed partial class TacticalWorld
                 + ((endPoint.Z - prev.Z) * (endPoint.Z - prev.Z)));
 
             // 2. Check closest non-shooter body intersected along segment [prev -> endPoint].
-            TacticalBody? shooterBody = shot.Body is string sbId ? Body(sbId) : null;
+            Actor? firer = ShooterOf(shot.Body, shot.Actor);
             TacticalBody? struck = null;
             double bestT = double.PositiveInfinity;
             WorldPoint impactPoint = endPoint;
@@ -986,7 +857,7 @@ internal sealed partial class TacticalWorld
                     continue;
                 }
 
-                if (shot.FoesOnly && shooterBody is not null && !IsHostile(shooterBody, candidate))
+                if (shot.FoesOnly && firer is not null && !IsHostile(firer, candidate))
                 {
                     continue;
                 }
@@ -1145,12 +1016,24 @@ internal sealed partial class TacticalWorld
         }
     }
 
+    /// <summary>Who fired a shot: the actor with that ID in the body, or anyone standing in it.</summary>
+    private Actor? ShooterOf(string? body, string? actor)
+    {
+        if (body is null || Body(body) is not TacticalBody from)
+        {
+            return null;
+        }
+
+        IReadOnlyList<Actor> actors = ActorsOf(from);
+        return actors.FirstOrDefault(found => found.Id == actor) ?? actors.FirstOrDefault(found => !Down(found)) ?? actors.FirstOrDefault();
+    }
+
     private int ApplySplashHit(WorldPoint center, double radius, string? shooterBodyId, Definition source, Actor? by, long projectileId, bool foesOnly = false)
     {
-        TacticalBody? shooterBody = shooterBodyId is not null ? Body(shooterBodyId) : null;
+        Actor? shooter = by ?? ShooterOf(shooterBodyId, null);
         List<TacticalBody> victims = _bodies.Values
             .Where(b => b.Id != shooterBodyId)
-            .Where(b => !foesOnly || shooterBody is null || IsHostile(shooterBody, b))
+            .Where(b => !foesOnly || shooter is null || IsHostile(shooter, b))
             .Where(b =>
             {
                 WorldPoint bc = CenterPointOf(b);
@@ -1891,7 +1774,7 @@ internal sealed partial class TacticalWorld
         double arrivalRadius = Math.Max(1.2, placement.Radius + 0.5);
         if (dist <= arrivalRadius)
         {
-            body.Provoked = false;
+            Calm(body);
             mind.Target = null;
             mind.Seen = null;
             mind.Searched = false;
@@ -2071,7 +1954,6 @@ internal sealed partial class TacticalWorld
             respawn.Generation++;
             respawn.LastVisitedDay = Campaign.ElapsedDays;
             _state.Defeated.Remove(areaId);
-            _state.ProvokedFactions.Remove(areaId);
             foreach (FallenBody fallen in _state.Fallen.Where(fallen => fallen.Area == areaId).ToList())
             {
                 Disband(fallen.Body);

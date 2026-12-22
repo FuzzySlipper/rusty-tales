@@ -32,6 +32,8 @@ public static class CharacterDefinitions
             "keyed_modifiers", "skill_allocations", "skill_point_options", "skill_points_committed", "skill_marks", "skill_points", "ranked_skills",
             "promotions", "milestone_features", "uses_former_classes", "forfeits_experience"),
         .. In("belongings", "equipment", "pack", "balances"),
+        new("faction", "id", "faction"),
+        new("faction", "attitudes", "attitudes"),
         new("spells", "known", "spells"),
         .. In("spells", "memorised", "prepared"),
         new("spells", "retained", "retained_spells"),

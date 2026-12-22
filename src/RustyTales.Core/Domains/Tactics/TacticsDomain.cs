@@ -417,6 +417,7 @@ public sealed class TacticsDomain : ITalesDomain
         TacticsMembers.Register(domain);
         TacticsSights.Register(domain);
         TacticsScriptQueries.Register(domain);
+        AttitudeScripts.Register(domain);
         domain.CharacterView(new CharacterView("combat", "CharacterCombat", "The timed action it is running in a tactical area.",
         [
             new(new("busy", ExprType.Boolean, "Whether it is running a timed action."), (context, id) => ScriptArg.Of(ActionOf(context, id) is not null)),
@@ -777,7 +778,7 @@ public sealed class TacticsDomain : ITalesDomain
         {
             BodyPlacement? placement = setup.ResolvePlacement(body.Id, tacticsState);
             if (placement is null) continue;
-            string disposition = setup.DispositionRelativeToParty(placement.Faction, body.Provoked, tacticsState);
+            string disposition = Attitudes.Name(setup.TowardParty(body, placement, context.Campaign));
             JsonObject entry = new()
             {
                 ["id"] = body.Id,
@@ -1027,8 +1028,9 @@ public sealed class TacticsDomain : ITalesDomain
                 bool hostileProj = proj.FromEvent;
                 if (proj.Body is string srcBodyId && setup.ResolvePlacement(srcBodyId, tacticsState) is BodyPlacement srcPlacement)
                 {
-                    bool srcProvoked = bodies.TryGetValue(srcBodyId, out TacticalBody? srcBody) && srcBody.Provoked;
-                    hostileProj = !srcPlacement.Party && setup.DispositionRelativeToParty(srcPlacement.Faction, srcProvoked, tacticsState) == "hostile";
+                    hostileProj = bodies.TryGetValue(srcBodyId, out TacticalBody? srcBody)
+                        ? setup.TowardParty(srcBody, srcPlacement, context.Campaign) == Attitude.Hostile
+                        : setup.FactionAttitude(srcPlacement.Faction, setup.Party?.Faction ?? Attitudes.PartyFaction) == Attitude.Hostile;
                 }
 
                 double dist = 0.0;

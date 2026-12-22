@@ -320,6 +320,9 @@ public sealed partial class CombatRunner
         return new CombatRunner(rules, combat, sides, dice, encounter, setup, initialize: true, projected);
     }
 
+    /// <summary>Everyone in the fight, on every side.</summary>
+    internal IEnumerable<Combatant> Fighters => Everyone;
+
     private IEnumerable<Combatant> Everyone => _sides.SelectMany(side => side.Members);
 
     private CombatResult Fight(int maxRounds)
@@ -785,6 +788,18 @@ public sealed partial class CombatRunner
     }
 
     /// <summary>
+    /// Whether <paramref name="actor"/>, choosing for itself, leaves <paramref name="other"/> on another side alone: it has
+    /// an attitude of its own to them that isn't hostile. A player's fighter attacks whom the player says.
+    /// </summary>
+    private bool Spares(Combatant actor, Combatant other) =>
+        actor.Controller == CombatControlMode.Automatic
+        && Attitudes.Personal(
+            actor.Character,
+            other.Character.Id,
+            World.InParty(other.Character),
+            other.Character.Faction ?? (World.InParty(other.Character) ? Attitudes.PartyFaction : null)) is Attitude.Neutral or Attitude.Friendly;
+
+    /// <summary>
     /// Who a use would target now: the candidates of the action's target kind
     /// that its valid_target accepts, then for a single target the one its
     /// prefer ranks highest (the first on a tie), or without prefer the enemy
@@ -795,7 +810,7 @@ public sealed partial class CombatRunner
     {
         Definition action = use.Action;
         string kind = action.Json.GetProperty("target").GetString()!;
-        List<Combatant> enemies = Everyone.Where(member => !member.Defeated && member.Side != actor.Side).ToList();
+        List<Combatant> enemies = Everyone.Where(member => !member.Defeated && member.Side != actor.Side && !Spares(actor, member)).ToList();
         List<Combatant> allies = Everyone.Where(member => !member.Defeated && member.Side == actor.Side).ToList();
         List<Combatant> candidates = kind switch
         {
@@ -1488,6 +1503,16 @@ public sealed partial class CombatRunner
                 if (TrackOperations.Revive(_evaluator, who.Creature, track, amount))
                 {
                     Record(new DeathFact(who.DisplayName, Revived: true), before, actor, [who]);
+                }
+
+                break;
+            }
+
+            case "set_attitude":
+            {
+                if (Attitudes.Set(who.Character, operation, actor.Character.Id, id => CombatantById(id)?.DisplayName) is AttitudeSetFact set)
+                {
+                    Record(new AttitudeFact(who.DisplayName, set.TowardName, set.Attitude, set.Reason), subject: actor, targets: [who]);
                 }
 
                 break;

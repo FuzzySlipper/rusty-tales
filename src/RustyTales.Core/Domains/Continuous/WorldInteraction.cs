@@ -1692,7 +1692,9 @@ public static class WorldInteraction
                 continue;
             }
 
-            bool hostile = setup.Factions.TryGetValue(placement.Faction, out FactionRule? rule) && rule.HostileTo.Contains(partyFaction);
+            // Where no factions are declared, everyone is an enemy by default, but may still have something to say.
+            bool hostile = setup.TowardParty(body, placement, runner.State) == Attitude.Hostile
+                && (setup.Factions.Count > 0 || body.Members.Values.Any(id => runner.State.Characters.AllCharacters.Find(id)?.Attitudes.Count > 0));
             if (placement.InteractEvent is null || body.Provoked || hostile || !byBody.TryGetValue(body.Id, out WorldTarget? target))
             {
                 continue;

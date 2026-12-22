@@ -338,7 +338,7 @@ public sealed class Resting(CampaignRunner runner)
                 continue;
             }
 
-            if (setup.DispositionRelativeToParty(placement.Faction, body.Provoked, tacticsState) != "hostile")
+            if (setup.TowardParty(body, placement, State) != Characters.Attitude.Hostile)
             {
                 continue;
             }
