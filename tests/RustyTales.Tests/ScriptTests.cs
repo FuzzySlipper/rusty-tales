@@ -1016,6 +1016,20 @@ public sealed class ScriptTests
         Assert.True(File.Exists(Path.Combine(authoredTale, "scripts", "out", "drill.js")));
     }
 
+    [Theory]
+    [InlineData("slice(1)", "b,c,d")]
+    [InlineData("slice(-2)", "c,d")]
+    [InlineData("slice(1, 3)", "b,c")]
+    [InlineData("slice(0, 2)", "a,b")]
+    [InlineData("slice(4)", "")]
+    public void AListTheHostHandsAScriptIsCutLikeAnyOther(string cut, string expected)
+    {
+        Engine engine = ScriptProgram.Open();
+        Assert.Equal(expected, engine.Evaluate($"Object.freeze(['a', 'b', 'c', 'd']).{cut}.join()").AsString());
+        Assert.Equal(expected, engine.Evaluate($"['a', 'b', 'c', 'd'].{cut}.join()").AsString());
+        Assert.Equal("d", engine.Evaluate("Array.prototype.slice.call({ length: 2, 0: 'c', 1: 'd' }, 1).join()").AsString());
+    }
+
     /// <summary>A volley copy whose campaign module carries <paramref name="javascript"/> as its compiled script, with no TypeScript.</summary>
     private static string Probe(TempModules scratch, string javascript)
     {

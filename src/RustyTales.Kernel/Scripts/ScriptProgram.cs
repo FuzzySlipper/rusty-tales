@@ -3,7 +3,10 @@ using Acornima;
 using Acornima.Ast;
 using Jint;
 using Jint.Native;
+using Jint.Native.Object;
 using Jint.Runtime;
+using Jint.Runtime.Descriptors;
+using Jint.Runtime.Interop;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
 
@@ -80,7 +83,25 @@ public sealed class ScriptProgram
         engine.Global.RemoveOwnProperty("Temporal");
         engine.Global.RemoveOwnProperty("Intl");
         engine.Global.Get("Math").AsObject().RemoveOwnProperty("random");
+        SliceFrozenArrays(engine);
         return engine;
+    }
+
+    /// <summary>
+    /// Jint 4.18.2's <c>slice</c> returns wrong elements when a frozen array
+    /// is cut anywhere but at its start, and every list a script is handed is
+    /// frozen. This one cuts a copy.
+    /// </summary>
+    private static void SliceFrozenArrays(Engine engine)
+    {
+        ObjectInstance prototype = engine.Intrinsics.Array.PrototypeObject;
+        JsValue slice = prototype.Get("slice");
+        ClrFunction fixedSlice = new(engine, "slice", (self, arguments) =>
+        {
+            JsValue from = self is JsArray { Extensible: false } frozen ? new JsArray(engine, [.. frozen]) : self;
+            return engine.Call(slice, from, arguments);
+        }, 2);
+        prototype.FastSetProperty("slice", new PropertyDescriptor(fixedSlice, writable: true, enumerable: false, configurable: true));
     }
 
     /// <summary>Runs the module's scripts' top level in <paramref name="engine"/>, which registers their handlers.</summary>
