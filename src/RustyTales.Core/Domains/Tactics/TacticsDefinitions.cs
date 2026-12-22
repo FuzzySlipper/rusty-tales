@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Sdk;
 
@@ -654,8 +655,14 @@ public sealed class TacticsArea
                 : false);
     }
 
-    /// <summary>The tactics for the area <paramref name="areaId"/> (qualified), or null.</summary>
+    /// <summary>The tactics for the area <paramref name="areaId"/> (qualified), or null. Read once for each rule set.</summary>
     public static TacticsArea? Find(IDefinitionLookup definitions, string areaId)
+    {
+        RuleSet rules = CampaignContext.RulesOf(definitions);
+        return rules.TacticsAreas.GetOrAdd(areaId, static (id, lookup) => ReadFor(lookup, id), rules);
+    }
+
+    private static TacticsArea? ReadFor(IDefinitionLookup definitions, string areaId)
     {
         foreach (IDefinition tactics in definitions.OfType(TacticsTypes.Tactics.Name))
         {

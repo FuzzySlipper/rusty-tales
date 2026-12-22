@@ -246,6 +246,21 @@ internal sealed class WorldInteractionTargetProvider : IWorldTargetProvider
             return null;
         }
 
+        return InteractableTarget(runner, area, state, item, path);
+    }
+
+    /// <summary>An interactable as a target, whether or not it is spent or shown now.</summary>
+    internal static WorldTarget InteractableTarget(
+        CampaignRunner runner,
+        Definition area,
+        WorldInteractionState state,
+        JsonElement item,
+        string path)
+    {
+        string id = item.GetProperty("id").GetString()!;
+        string kind = item.TryGetProperty("kind", out JsonElement kEl) && kEl.ValueKind == JsonValueKind.String
+            ? kEl.GetString()!
+            : "fixture";
         bool isSecret = item.TryGetProperty("perception", out _);
         bool concealed = isSecret && !state.IsSecretDiscovered(area.QualifiedId, id);
 

@@ -1545,7 +1545,7 @@ public sealed class GridExploration(CampaignRunner runner)
         {
             JsonElement at = door.GetProperty("at");
             Facing doorFacing = Enum.Parse<Facing>(door.GetProperty("facing").GetString()!, ignoreCase: true);
-            if (new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), doorFacing).Canonical.Key == canonical.Key)
+            if (new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), doorFacing).Canonical == canonical.Canonical)
             {
                 return true;
             }

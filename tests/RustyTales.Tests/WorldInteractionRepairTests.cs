@@ -155,6 +155,33 @@ public sealed class WorldInteractionRepairTests
     }
 
     [Fact]
+    public void ANameSeveralThingsShare_MeansTheNearest()
+    {
+        using TempModules scratch = new();
+        CampaignRunner runner = FailedHookTests.Start(scratch, "", """
+            {
+              "type": "area", "id": "arena", "name": "Hall", "clock": { "mode": "real_time" },
+              "continuous": { "bounds": { "min": [0, 0, 0], "max": [20, 10, 4] }, "eye_height": 1.5 },
+              "interactables": [
+                { "id": "far_lever", "name": "Lever", "kind": "lever", "pos": [15, 2, 1], "description": "Far." },
+                { "id": "near_lever", "name": "Lever", "kind": "lever", "pos": [2.5, 2, 1], "description": "Near." }
+              ],
+              "entries": { "start": { "at": [1, 2], "facing": "east" } }
+            }
+            """);
+
+        WorldInteractionFact used = Assert.Single(runner.Execute("use lever", DeterministicRandom.Shared).OfType<WorldInteractionFact>());
+
+        Assert.Equal("near_lever", used.TargetId);
+    }
+
+    [Fact]
+    public void AnAreaEdge_PrintsItsKey()
+    {
+        Assert.Equal("2,4,north", new AreaEdge(2, 3, Facing.South).ToString());
+    }
+
+    [Fact]
     public void AChestsCurrency_CountsAsTreasure()
     {
         using TempModules scratch = new();

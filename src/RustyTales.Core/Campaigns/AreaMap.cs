@@ -111,6 +111,9 @@ public readonly record struct AreaEdge(int X, int Y, Facing Facing)
         }
     }
 
+    /// <summary>Its key: the generated text would print <see cref="Canonical"/>, itself an edge, without end.</summary>
+    public override string ToString() => Key;
+
     public static bool TryParse(string text, out AreaEdge edge)
     {
         edge = default;
@@ -129,9 +132,15 @@ public static class Facings
 
     public static bool TryParse(string text, out Facing facing)
     {
-        int index = Names.ToList().IndexOf(text);
-        facing = (Facing)Math.Max(index, 0);
-        return index >= 0;
+        (facing, bool known) = text switch
+        {
+            "north" => (Facing.North, true),
+            "east" => (Facing.East, true),
+            "south" => (Facing.South, true),
+            "west" => (Facing.West, true),
+            _ => (Facing.North, false),
+        };
+        return known;
     }
 
     public static string Name(Facing facing) => Names[(int)facing];

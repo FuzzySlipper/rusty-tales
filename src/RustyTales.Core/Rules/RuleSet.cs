@@ -86,6 +86,12 @@ public sealed class RuleSet : IDefinitionLookup
         return rules;
     }
 
+    /// <summary>The tactics read for each area asked about (null for an area without any), by qualified area ID.</summary>
+    internal System.Collections.Concurrent.ConcurrentDictionary<string, Core.Domains.Tactics.TacticsArea?> TacticsAreas { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The compiled interaction rules, once something asks for them (<see cref="Core.Domains.Systemic.InteractionEngine.RulesOf"/>).</summary>
+    internal List<Core.Domains.Systemic.CompiledInteractionRule>? InteractionRules { get; set; }
+
     /// <summary>Definitions in module load order, then file order.</summary>
     public List<Definition> Definitions { get; } = [];
 

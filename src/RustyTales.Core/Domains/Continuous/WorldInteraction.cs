@@ -22,28 +22,26 @@ namespace RustyTales.Core.Domains;
 /// </summary>
 public static class WorldInteraction
 {
+    /// <summary>Something the party can look at and use here: a world target with what using it needs.</summary>
     internal sealed record Candidate(
         string Id,
         string Name,
         string Kind,
-        double X,
-        double Y,
-        double Z,
-        double Radius,
         double Reach,
-        bool RequiresSight,
         string Label,
-        string? Description,
-        string? DoorId,
-        string? SwitchId,
-        bool Locked,
-        bool Trapped,
-        bool Opened,
-        bool Once,
-        int? AuthoredIndex,
-        JsonElement Json,
-        bool IsCorpse,
-        bool IsAutoDoor,
+        WorldTarget Target,
+        bool RequiresSight = true,
+        string? Description = null,
+        string? DoorId = null,
+        string? SwitchId = null,
+        bool Locked = false,
+        bool Trapped = false,
+        bool Opened = false,
+        bool Once = false,
+        int? AuthoredIndex = null,
+        JsonElement Json = default,
+        bool IsCorpse = false,
+        bool IsAutoDoor = false,
         bool IsTacticalNpc = false,
         IDefinition? TacticalInteractEvent = null,
         AreaEdge? MapDoorEdge = null,
@@ -51,9 +49,7 @@ public static class WorldInteraction
         FloorItem? FloorPickup = null,
         ActiveActor? AreaActor = null,
         string? AreaObjectId = null,
-        DroppedPickup? DroppedPickup = null,
-        WorldTarget? Target = null,
-        double? Height = null);
+        DroppedPickup? DroppedPickup = null);
 
     public sealed record Evaluation(
         WorldTargetSummary? Focused,
@@ -144,7 +140,7 @@ public static class WorldInteraction
         ContinuousReticleConfig reticle = config.Reticle ?? ContinuousReticleConfig.Default;
         WorldInteractionState state = WorldInteractionDomain.StateOf(runner.State.Domains);
 
-        List<Candidate> all = CollectCandidates(runner, area, config, reticle, state, includeUndiscoveredSecrets: false);
+        List<Candidate> all = CollectCandidates(runner, area, reticle, state, includeUndiscoveredSecrets: false);
         if (all.Count == 0)
         {
             state.PinnedFocusId = null;
@@ -667,12 +663,12 @@ public static class WorldInteraction
         // 1. Canonical owner-resolved target lookup (`door:...`, `object:...`, `actor:...`, `interactable:...`, `pickup:...`, `floor:...`, `body:...`, `party:...`).
         CampaignContext resolveCtx = new(runner, null, []);
         if (runner.Rules.Domains.ResolveTarget(resolveCtx, trimmed) is WorldTarget resolved
-            && all.FirstOrDefault(c => c.Target is not null && string.Equals(c.Target.Place, resolved.Place, StringComparison.OrdinalIgnoreCase)) is Candidate exactResolved)
+            && all.FirstOrDefault(c => string.Equals(c.Target.Place, resolved.Place, StringComparison.OrdinalIgnoreCase)) is Candidate exactResolved)
         {
             return exactResolved;
         }
 
-        if (all.FirstOrDefault(c => c.Target is not null && string.Equals(c.Target.Place, trimmed, StringComparison.OrdinalIgnoreCase)) is Candidate exactPlace)
+        if (all.FirstOrDefault(c => string.Equals(c.Target.Place, trimmed, StringComparison.OrdinalIgnoreCase)) is Candidate exactPlace)
         {
             return exactPlace;
         }
@@ -682,12 +678,12 @@ public static class WorldInteraction
             return exactId;
         }
 
-        if (all.FirstOrDefault(c => c.Target is not null && c.Target.Aliases.Any(a => a.Equals(trimmed, StringComparison.OrdinalIgnoreCase))) is Candidate exactAlias)
+        if (all.FirstOrDefault(c => c.Target.Aliases.Any(a => a.Equals(trimmed, StringComparison.OrdinalIgnoreCase))) is Candidate exactAlias)
         {
             return exactAlias;
         }
 
-        if (all.FirstOrDefault(c => c.Name.Equals(trimmed, StringComparison.OrdinalIgnoreCase)) is Candidate exactName)
+        if (PickNearest(all.Where(c => c.Name.Equals(trimmed, StringComparison.OrdinalIgnoreCase)).ToList()) is Candidate exactName)
         {
             return exactName;
         }
@@ -728,7 +724,7 @@ public static class WorldInteraction
             string nId = AreaObjects.NormalizeNoun(c.Id);
             string nName = AreaObjects.NormalizeNoun(c.Name);
             string nStrippedName = AreaObjects.NormalizeNoun(AreaObjects.StripLeadingArticles(c.Name));
-            bool aliasMatch = c.Target is not null && c.Target.Aliases.Any(a =>
+            bool aliasMatch = c.Target.Aliases.Any(a =>
             {
                 string nAlias = AreaObjects.NormalizeNoun(a);
                 return (normQuery.Length > 0 && nAlias.Equals(normQuery, StringComparison.OrdinalIgnoreCase))
@@ -751,7 +747,7 @@ public static class WorldInteraction
         List<Candidate> partial = all.Where(c =>
             AreaObjects.NormalizeNoun(c.Name).Contains(needle, StringComparison.OrdinalIgnoreCase)
             || AreaObjects.NormalizeNoun(c.Id).Contains(needle, StringComparison.OrdinalIgnoreCase)
-            || (c.Target is not null && c.Target.Aliases.Any(a => AreaObjects.NormalizeNoun(a).Contains(needle, StringComparison.OrdinalIgnoreCase)))).ToList();
+            || (c.Target.Aliases.Any(a => AreaObjects.NormalizeNoun(a).Contains(needle, StringComparison.OrdinalIgnoreCase)))).ToList();
         return PickNearest(partial);
     }
 
@@ -780,7 +776,7 @@ public static class WorldInteraction
         ISpatialSession? session = runner.SpatialBackend is not null ? runner.Continuous.SyncPlaceCollision(area, out _) : null;
         SpatialVec3 eye = new(pose.X, pose.Y, pose.Z + config.EyeHeight);
 
-        List<Candidate> all = CollectCandidates(runner, area, config, reticle, state, includeUndiscoveredSecrets: false);
+        List<Candidate> all = CollectCandidates(runner, area, reticle, state, includeUndiscoveredSecrets: false);
         Candidate? target = null;
         WorldTargetSummary? summary = null;
 
@@ -992,7 +988,6 @@ public static class WorldInteraction
                 }
 
                 target = all.First(c => (!string.IsNullOrWhiteSpace(pick.Place)
-                        && c.Target is not null
                         && string.Equals(c.Target.Place, pick.Place, StringComparison.OrdinalIgnoreCase))
                     || string.Equals(c.Id, pick.Id, StringComparison.Ordinal));
                 summary = pick;
@@ -1450,668 +1445,258 @@ public static class WorldInteraction
         RunEventOrText(runner, area, target, normalizedVerb, dice, facts, emitFact: false);
     }
 
+    /// <summary>Place prefixes <see cref="CollectCandidates"/> turns into candidates itself, or leaves out on purpose.</summary>
+    private static readonly HashSet<string> KnownPrefixes = new(
+        [
+            "interactable", "door", "place_door", "place_switch", "corpse", "corpseitem", "body", "bodymember", "tactics",
+            "actor", "object", "pickup", "floor", "party", "tile",
+        ],
+        StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// What the party could use in <paramref name="area"/>, whatever its distance: the targets the domains list there, with
+    /// the reach, label and state that using each one needs.
+    /// </summary>
     internal static List<Candidate> CollectCandidates(
         CampaignRunner runner,
         Definition area,
-        ContinuousAreaConfig config,
         ContinuousReticleConfig reticle,
         WorldInteractionState state,
         bool includeUndiscoveredSecrets)
     {
+        CampaignContext context = new(runner, null, []);
+        IReadOnlyList<WorldTarget> targets = runner.Rules.Domains.EnumerateSpatialTargets(context, area.QualifiedId);
+        ILookup<string, WorldTarget> byPrefix = targets.ToLookup(target => WorldPlace.PrefixOf(target.Place) ?? "", StringComparer.OrdinalIgnoreCase);
         List<Candidate> result = [];
-        HashSet<string> boundDoors = new(StringComparer.OrdinalIgnoreCase);
-        CampaignContext targetCtx = new(runner, null, []);
-        Dictionary<string, WorldTarget> spatialByPlace = new(StringComparer.OrdinalIgnoreCase);
-        foreach (WorldTarget wt in runner.Rules.Domains.EnumerateSpatialTargets(targetCtx, area.QualifiedId))
-        {
-            spatialByPlace.TryAdd(wt.Place, wt);
-        }
-
-        WorldTarget? LookupTarget(string placeKey) =>
-            spatialByPlace.TryGetValue(placeKey, out WorldTarget? wt)
-                ? wt
-                : runner.Rules.Domains.ResolveTarget(targetCtx, placeKey);
-
-        if (area.Json.TryGetProperty("interactables", out JsonElement listEl))
-        {
-            int idx = 0;
-            foreach (JsonElement item in listEl.EnumerateArray())
-            {
-                string path = $"$.interactables[{idx}]";
-                int currentIdx = idx++;
-
-                // An interactable speaks for the door it names, shown or not: a hidden or locked one mustn't leave the bare door on offer.
-                string? doorId = item.TryGetProperty("door", out JsonElement dEl) ? dEl.GetString() : null;
-                if (!string.IsNullOrWhiteSpace(doorId))
-                {
-                    boundDoors.Add(doorId);
-                }
-
-                if (item.TryGetProperty("when", out _) && !EvalInteractableWhen(runner, area, $"{path}.when"))
-                {
-                    continue;
-                }
-
-                string id = item.GetProperty("id").GetString()!;
-                bool autoCollect = item.TryGetProperty("auto_collect", out JsonElement acEl) && acEl.GetBoolean();
-                bool opened = state.IsOpened(area.QualifiedId, id);
-                if (autoCollect)
-                {
-                    if (opened)
-                    {
-                        continue;
-                    }
-
-                    bool explicitPrompt = item.TryGetProperty("prompt", out JsonElement promptEl) && promptEl.GetBoolean();
-                    if (!explicitPrompt)
-                    {
-                        continue;
-                    }
-                }
-                else if (item.TryGetProperty("prompt", out JsonElement promptEl) && !promptEl.GetBoolean())
-                {
-                    continue;
-                }
-
-                bool isSecret = item.TryGetProperty("perception", out _);
-                if (isSecret && !includeUndiscoveredSecrets && !state.IsSecretDiscovered(area.QualifiedId, id))
-                {
-                    continue;
-                }
-
-                string name = item.GetProperty("name").GetString()!;
-                string kind = item.TryGetProperty("kind", out JsonElement kEl) ? kEl.GetString()! : "fixture";
-                SpatialVec3 pos = ReadPos(item.GetProperty("pos"));
-                double aimZ = pos.Z;
-                if (item.TryGetProperty("sprite", out _) || item.TryGetProperty("height", out _))
-                {
-                    double baseHeight = item.TryGetProperty("height", out JsonElement hEl)
-                        ? hEl.GetDouble()
-                        : item.TryGetProperty("sprite", out _)
-                            && runner.Rules.TryReference(area, $"{path}.sprite") is Definition spriteAsset
-                            && spriteAsset.Json.TryGetProperty("height", out JsonElement ahEl)
-                            ? ahEl.GetDouble()
-                            : 0.75;
-                    double scale = item.TryGetProperty("scale", out JsonElement scEl) ? scEl.GetDouble() : 1.0;
-                    aimZ = pos.Z + (Math.Max(0.05, baseHeight * scale) * 0.5);
-                }
-
-                double radius = item.TryGetProperty("radius", out JsonElement radEl) ? radEl.GetDouble() : 0.5;
-                double reach = item.TryGetProperty("reach", out JsonElement rEl) ? rEl.GetDouble() : reticle.Reach;
-                bool sight = !item.TryGetProperty("sight", out JsonElement sEl) || sEl.GetBoolean();
-                string? switchId = item.TryGetProperty("switch", out JsonElement swEl) ? swEl.GetString() : null;
-                bool authoredLocked = item.TryGetProperty("locked", out JsonElement lEl) && lEl.GetBoolean();
-                bool locked = authoredLocked && !state.IsUnlocked(area.QualifiedId, id);
-                bool hasTrap = item.TryGetProperty("trap", out _);
-                bool trapped = hasTrap && !state.IsTrapDisarmed(area.QualifiedId, id);
-                bool once = item.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean();
-                string label = item.TryGetProperty("label", out JsonElement lblEl) && !string.IsNullOrWhiteSpace(lblEl.GetString())
-                    ? lblEl.GetString()!
-                    : DefaultLabel(kind, name);
-                string? desc = item.TryGetProperty("description", out JsonElement descEl) ? descEl.GetString() : null;
-                WorldTarget? wt = LookupTarget(WorldInteractionTargetProvider.InteractablePlace(area.QualifiedId, id));
-                double targetHeight = wt?.Extents is (_, _, double eh) ? eh : radius * 2.0;
-
-                result.Add(new Candidate(
-                    id, name, kind, pos.X, pos.Y, aimZ, radius, reach, sight,
-                    label, desc, doorId, switchId, locked, trapped, opened, once,
-                    currentIdx, item, IsCorpse: false, IsAutoDoor: false,
-                    Target: wt,
-                    Height: targetHeight));
-            }
-        }
-
-        // Auto-discover place_mesh doors not already bound by an authored interactable.
-        if (PlaceMeshDomain.HasPlaceMesh(area))
-        {
-            CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
-            PlaceMeshAreaState pmArea = PlaceMeshDomain.StateOf(runner.State.Domains).Area(area.QualifiedId);
-            foreach (PlaceDoorDef door in mesh.Doors.Values)
-            {
-                if (boundDoors.Contains(door.Id))
-                {
-                    continue;
-                }
-
-                if (!TryDoorBoundsTales(mesh, door, pmArea, out SpatialVec3 center, out double radius, out _, out _, out double doorHeight))
-                {
-                    continue;
-                }
-
-                WorldTarget? doorTarget = LookupTarget(WorldInteractionTargetProvider.DoorPlace(area.QualifiedId, door.Id));
-                result.Add(new Candidate(
-                    door.Id,
-                    $"Door ({door.Id})",
-                    "door",
-                    center.X, center.Y, center.Z,
-                    Math.Max(0.4, radius),
-                    reticle.Reach,
-                    RequiresSight: true,
-                    Label: $"Open {door.Id}",
-                    Description: null,
-                    DoorId: door.Id,
-                    SwitchId: null,
-                    Locked: false,
-                    Trapped: false,
-                    Opened: false,
-                    Once: false,
-                    AuthoredIndex: null,
-                    Json: default,
-                    IsCorpse: false,
-                    IsAutoDoor: true,
-                    Target: doorTarget,
-                    Height: doorHeight));
-            }
-        }
-
-        // Auto-discover closed area.map edge doors (voxels / edge_walls continuous areas) so the reticle
-        // focuses and labels them directly and occluded targets behind a closed door cannot shadow them.
-        if (area.Json.TryGetProperty("map", out _))
-        {
-            AreaMap map = runner.Grid.Map(area);
-            AreaVoxels? voxels = area.Json.TryGetProperty("voxels", out _)
-                ? AreaVoxels.Read(area, "", map.Width, map.Height)
-                : null;
-            HashSet<AreaEdge> seenEdges = [];
-            for (int cy = 0; cy < map.Height; cy++)
-            {
-                for (int cx = 0; cx < map.Width; cx++)
-                {
-                    Facing[] dirs = (cx == map.Width - 1, cy == map.Height - 1) switch
-                    {
-                        (true, true) => [Facing.North, Facing.West, Facing.South, Facing.East],
-                        (true, false) => [Facing.North, Facing.West, Facing.East],
-                        (false, true) => [Facing.North, Facing.West, Facing.South],
-                        _ => [Facing.North, Facing.West],
-                    };
-                    foreach (Facing dir in dirs)
-                    {
-                        AreaEdge canonical = new AreaEdge(cx, cy, dir).Canonical;
-                        if (!seenEdges.Add(canonical))
-                        {
-                            continue;
-                        }
-
-                        Edge edge = runner.Grid.BaseEdgeFor(area, map, canonical.X, canonical.Y, canonical.Facing);
-                        string edgeKey = runner.State.EdgeKey(area, canonical);
-                        bool isDoor = edge == Edge.Door
-                            || (edge == Edge.Secret && runner.State.FoundSecrets.Contains(edgeKey));
-                        if (!isDoor || runner.State.OpenedDoors.Contains(edgeKey))
-                        {
-                            continue;
-                        }
-
-                        (string? descId, bool doorLocked, bool doorTrapped, string? keyName) = runner.Doors.DescribeEdge(area, canonical);
-                        string id = descId ?? $"map_door_{canonical.X}_{canonical.Y}_{Facings.Name(canonical.Facing)}";
-                        if (boundDoors.Contains(id))
-                        {
-                            continue;
-                        }
-
-                        double floorZ = voxels is not null
-                            ? (double)voxels.At(canonical.X, canonical.Y).Floor / voxels.Resolution
-                            : 0.0;
-                        double doorHeight = voxels is not null
-                            ? (double)voxels.DoorHeight / voxels.Resolution
-                            : 1.8;
-                        double centerZ = floorZ + Math.Min(config.EyeHeight, doorHeight * 0.5);
-                        (double dx, double dy) = canonical.Facing switch
-                        {
-                            Facing.North => (canonical.X + 0.5, (double)canonical.Y),
-                            Facing.South => (canonical.X + 0.5, canonical.Y + 1.0),
-                            Facing.West => ((double)canonical.X, canonical.Y + 0.5),
-                            _ => (canonical.X + 1.0, canonical.Y + 0.5),
-                        };
-
-                        string name = descId is not null ? $"Door ({descId})" : "Door";
-                        string label = doorLocked
-                            ? (keyName is not null ? $"Locked (requires {keyName})" : "Locked")
-                            : (descId is not null ? $"Open {descId}" : "Open Door");
-                        WorldTarget? mapDoorTarget = LookupTarget(WorldInteractionTargetProvider.DoorPlace(area.QualifiedId, id));
-                        result.Add(new Candidate(
-                            id,
-                            name,
-                            "door",
-                            dx, dy, centerZ,
-                            Radius: 0.5,
-                            Reach: reticle.Reach,
-                            RequiresSight: true,
-                            Label: label,
-                            Description: null,
-                            DoorId: descId,
-                            SwitchId: null,
-                            Locked: doorLocked,
-                            Trapped: doorTrapped,
-                            Opened: false,
-                            Once: false,
-                            AuthoredIndex: null,
-                            Json: default,
-                            IsCorpse: false,
-                            IsAutoDoor: true,
-                            MapDoorEdge: canonical,
-                            Target: mapDoorTarget,
-                            Height: doorHeight));
-                    }
-                }
-            }
-        }
-
-        // Auto-discover searchable tactics corpses in this area.
+        AddInteractables(runner, area, reticle, state, byPrefix["interactable"], includeUndiscoveredSecrets, result);
+        AddDoors(runner, area, reticle, byPrefix["door"], result);
         if (runner.State.Domains.Find(TacticsDomain.Section) is TacticsState tactics)
         {
-            foreach (TacticalCorpse corpse in tactics.Corpses)
+            foreach (WorldTarget corpse in byPrefix["corpse"])
             {
-                if (!string.Equals(corpse.Area, area.QualifiedId, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                WorldTarget? corpseTarget = LookupTarget($"corpse:{area.QualifiedId}@{corpse.Id}");
-                result.Add(new Candidate(
-                    corpse.Id,
-                    corpse.Name,
-                    "corpse",
-                    corpse.X, corpse.Y, corpse.Z,
-                    0.6,
-                    reticle.Reach,
-                    RequiresSight: true,
-                    Label: $"Loot {corpse.Name}",
-                    Description: null,
-                    DoorId: null,
-                    SwitchId: null,
-                    Locked: false,
-                    Trapped: false,
-                    Opened: false,
-                    Once: true,
-                    AuthoredIndex: null,
-                    Json: default,
-                    IsCorpse: true,
-                    IsAutoDoor: false,
-                    Target: corpseTarget,
-                    Height: 0.5));
+                result.Add(new Candidate(corpse.LocalId!, corpse.Name, "corpse", reticle.Reach, $"Loot {corpse.Name}", corpse, Once: true, IsCorpse: true));
             }
 
-            // Auto-discover non-hostile interactive tactical bodies (townsfolk / wandering NPCs with scene/event).
-            if (TacticsArea.Find(runner.Rules, area.QualifiedId) is TacticsArea tacticsArea
-                && tactics.Areas.TryGetValue(area.QualifiedId, out SortedDictionary<string, TacticalBody>? areaBodies))
-            {
-                string partyFaction = tacticsArea.Party?.Faction ?? "party";
-                foreach (TacticalBody body in areaBodies.Values)
-                {
-                    if (tacticsArea.ResolvePlacement(body.Id, tactics, runner.State.Party) is not BodyPlacement placement
-                        || placement.Party)
-                    {
-                        continue;
-                    }
-
-                    // Auto-discover downed party-backed 3D companions so the leader can revive them with [E]/use.
-                    if (placement.CompanionPartyIndex is int compIdx
-                        && compIdx >= 0
-                        && compIdx < runner.State.Party.Count
-                        && DefeatedRule.Holds(runner.Rules, runner.State.Party[compIdx]))
-                    {
-                        Character fallen = runner.State.Party[compIdx];
-                        double cx = body.WorldX ?? (body.X + 0.5);
-                        double cy = body.WorldY ?? (body.Y + 0.5);
-                        double cz = (body.WorldZ ?? runner.Grid.GroundAt(area, cx, cy)) + 0.45;
-                        WorldTarget? compTarget = LookupTarget(Conditions.EntityPlace.PartyMember(compIdx).Key);
-                        result.Add(new Candidate(
-                            body.Id,
-                            fallen.Name,
-                            "companion",
-                            cx, cy, cz,
-                            Math.Max(0.45, placement.Radius),
-                            reticle.Reach,
-                            RequiresSight: true,
-                            Label: $"Revive {fallen.Name}",
-                            Description: $"{fallen.Name} is down.",
-                            DoorId: null,
-                            SwitchId: null,
-                            Locked: false,
-                            Trapped: false,
-                            Opened: false,
-                            Once: false,
-                            AuthoredIndex: null,
-                            Json: default,
-                            IsCorpse: false,
-                            IsAutoDoor: false,
-                            DownedCompanionIndex: compIdx,
-                            Target: compTarget,
-                            Height: Math.Max(0.6, placement.Height * 0.5)));
-                        continue;
-                    }
-
-                    if (placement.InteractEvent is null || body.Provoked)
-                    {
-                        continue;
-                    }
-
-                    bool hostileToParty = tacticsArea.Factions.TryGetValue(placement.Faction, out FactionRule? rule)
-                        && rule.HostileTo.Contains(partyFaction);
-                    if (hostileToParty)
-                    {
-                        continue;
-                    }
-
-                    double bx = body.WorldX ?? (body.X + 0.5);
-                    double by = body.WorldY ?? (body.Y + 0.5);
-                    double bz = (body.WorldZ ?? runner.Grid.GroundAt(area, bx, by)) + (placement.Height * 0.5);
-                    string label = !string.IsNullOrWhiteSpace(placement.InteractLabel)
-                        ? placement.InteractLabel!
-                        : $"Talk to {placement.Name}";
-
-                    WorldTarget? bodyTarget = LookupTarget($"body:{area.QualifiedId}@{body.Id}");
-                    result.Add(new Candidate(
-                        body.Id,
-                        placement.Name,
-                        "npc",
-                        bx, by, bz,
-                        Math.Max(0.45, placement.Radius),
-                        placement.InteractReach ?? reticle.Reach,
-                        RequiresSight: true,
-                        Label: label,
-                        Description: null,
-                        DoorId: null,
-                        SwitchId: null,
-                        Locked: false,
-                        Trapped: false,
-                        Opened: false,
-                        Once: false,
-                        AuthoredIndex: null,
-                        Json: default,
-                        IsCorpse: false,
-                        IsAutoDoor: false,
-                        IsTacticalNpc: true,
-                        TacticalInteractEvent: placement.InteractEvent,
-                        Target: bodyTarget,
-                        Height: placement.Height));
-                }
-            }
+            AddBodies(context, area, reticle, tactics, byPrefix["body"], result);
         }
 
-        // 5b. Standard area.actors NPCs present in this continuous area (so `talk`, `use`, and reticle discovery work).
-        HashSet<string> existingIds = new(result.Select(c => c.Id), StringComparer.OrdinalIgnoreCase);
+        // An interactable, body or door that already has the ID stands for the actor, object or pickup that shares it.
+        HashSet<string> seen = new(result.Select(candidate => candidate.Id), StringComparer.OrdinalIgnoreCase);
         double actorReach = Math.Max(reticle.Reach, 2.75);
-        foreach (ActiveActor actor in runner.Actors.InArea(area))
+        foreach (WorldTarget target in byPrefix["actor"])
         {
-            if (existingIds.Contains(actor.Id))
+            if (!target.Concealed
+                && runner.Actors.InArea(area).FirstOrDefault(actor => actor.Id == target.LocalId) is ActiveActor actor
+                && seen.Add(actor.Id))
             {
-                continue;
-            }
-
-            WorldTarget? actorTarget = LookupTarget(Conditions.EntityPlace.AreaActor(area.QualifiedId, actor.Id).Key);
-            (double ax, double ay, double azBase) = Systemic.CoreTargetHelpers.ResolveActorWorldPose(runner, area, actor.Id, actor.X, actor.Y);
-            double az = azBase + 0.9;
-            result.Add(new Candidate(
-                actor.Id,
-                actor.Name,
-                "npc",
-                ax, ay, az,
-                Radius: 0.45,
-                Reach: actorReach,
-                RequiresSight: true,
-                Label: $"Talk to {actor.Name}",
-                Description: null,
-                DoorId: null,
-                SwitchId: null,
-                Locked: false,
-                Trapped: false,
-                Opened: false,
-                Once: false,
-                AuthoredIndex: null,
-                Json: default,
-                IsCorpse: false,
-                IsAutoDoor: false,
-                AreaActor: actor,
-                Target: actorTarget,
-                Height: 1.8));
-            existingIds.Add(actor.Id);
-        }
-
-        // 5c. Active area.objects in continuous 3D areas (shared with AreaObjectTargetProvider at their real 3D poses).
-        if (area.Json.TryGetProperty("objects", out JsonElement areaObjsEl) && areaObjsEl.ValueKind == JsonValueKind.Array)
-        {
-            int objIdx = 0;
-            foreach (JsonElement obj in areaObjsEl.EnumerateArray())
-            {
-                string objPath = $"$.objects[{objIdx}]";
-                objIdx++;
-                if (obj.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{objPath}.when"))
-                {
-                    continue;
-                }
-
-                string oid = obj.GetProperty("id").GetString()!;
-                if (existingIds.Contains(oid) || runner.AreaObjects.IsObjectConcealed(area, oid, obj))
-                {
-                    continue;
-                }
-
-                string objKey = Systemic.StimulusEngine.ObjectKey(area.QualifiedId, oid);
-                runner.State.Features.ObjectStates.TryGetValue(objKey, out WorldObjectState? objState);
-                if (objState?.Removed == true)
-                {
-                    continue;
-                }
-
-                int ox = objState?.X ?? obj.GetProperty("at")[0].GetInt32();
-                int oy = objState?.Y ?? obj.GetProperty("at")[1].GetInt32();
-                (double wx, double wy, double wz, double rad, double h) = Systemic.CoreTargetHelpers.ResolveObjectWorldPose(runner, area, obj, objState, ox, oy);
-                string oName = obj.GetProperty("name").GetString()!;
-                string oKind = obj.TryGetProperty("kind", out JsonElement okEl) && okEl.ValueKind == JsonValueKind.String
-                    ? okEl.GetString()!
-                    : "object";
-                string? oDesc = obj.TryGetProperty("description", out JsonElement odEl) && odEl.ValueKind == JsonValueKind.String
-                    ? odEl.GetString()
-                    : null;
-                WorldTarget? objTarget = LookupTarget(Conditions.EntityPlace.AreaObject(area.QualifiedId, oid).Key);
-                result.Add(new Candidate(
-                    oid,
-                    oName,
-                    oKind,
-                    wx, wy, wz + (h * 0.5),
-                    Radius: rad,
-                    Reach: reticle.Reach,
-                    RequiresSight: true,
-                    Label: DefaultLabel(oKind, oName),
-                    Description: oDesc,
-                    DoorId: null,
-                    SwitchId: null,
-                    Locked: false,
-                    Trapped: false,
-                    Opened: false,
-                    Once: false,
-                    AuthoredIndex: null,
-                    Json: default,
-                    IsCorpse: false,
-                    IsAutoDoor: false,
-                    AreaObjectId: oid,
-                    Target: objTarget,
-                    Height: h));
-                existingIds.Add(oid);
+                result.Add(new Candidate(actor.Id, actor.Name, "npc", actorReach, $"Talk to {actor.Name}", target, AreaActor: actor));
             }
         }
 
-        foreach (DynamicWorldObject dyn in runner.State.Features.DynamicObjects.Values)
+        foreach (WorldTarget target in byPrefix["object"])
         {
-            if (!string.Equals(dyn.AreaId, area.QualifiedId, StringComparison.Ordinal) || existingIds.Contains(dyn.Id))
+            string id = target.LocalId!;
+            if (target.Concealed || !seen.Add(id))
             {
                 continue;
             }
 
-            double wx = dyn.X + (dyn.Width * 0.5);
-            double wy = dyn.Y + (dyn.Height * 0.5);
-            double wz = runner.World.Ground(new WorldPoint(area.QualifiedId, wx, wy));
-            double rad = Math.Max(0.35, Math.Max(dyn.Width, dyn.Height) * 0.45);
-            WorldTarget? dynTarget = LookupTarget(Conditions.EntityPlace.AreaObject(area.QualifiedId, dyn.Id).Key);
-            result.Add(new Candidate(
-                dyn.Id,
-                dyn.Name,
-                dyn.Kind,
-                wx, wy, wz + 0.45,
-                Radius: rad,
-                Reach: reticle.Reach,
-                RequiresSight: true,
-                Label: DefaultLabel(dyn.Kind, dyn.Name),
-                Description: null,
-                DoorId: null,
-                SwitchId: null,
-                Locked: false,
-                Trapped: false,
-                Opened: false,
-                Once: false,
-                AuthoredIndex: null,
-                Json: default,
-                IsCorpse: false,
-                IsAutoDoor: false,
-                AreaObjectId: dyn.Id,
-                Target: dynTarget,
-                Height: 0.9));
-            existingIds.Add(dyn.Id);
+            JsonElement json = target.OwnerPayload is Systemic.ResolvedEntity { ObjectJson: JsonElement authored } ? authored : default;
+            string kind = runner.State.Features.DynamicObjects.TryGetValue(Systemic.StimulusEngine.ObjectKey(area.QualifiedId, id), out DynamicWorldObject? spawned)
+                ? spawned.Kind
+                : TextOf(json, "kind") ?? "object";
+            result.Add(new Candidate(id, target.Name, kind, reticle.Reach, DefaultLabel(kind, target.Name), target, Description: TextOf(json, "description"), AreaObjectId: id));
         }
 
-        // 5d. Runtime 3D dropped pickups in this area.
-        foreach (DroppedPickup dropped in state.DroppedPickups)
+        foreach (WorldTarget target in byPrefix["pickup"])
         {
-            if (!string.Equals(dropped.AreaId, area.QualifiedId, StringComparison.Ordinal) || existingIds.Contains(dropped.Id))
+            if (state.DroppedPickups.FirstOrDefault(pickup => pickup.AreaId == area.QualifiedId && pickup.Id == target.LocalId) is DroppedPickup dropped
+                && seen.Add(dropped.Id))
             {
-                continue;
+                result.Add(new Candidate(dropped.Id, dropped.Name, "pickup", reticle.Reach, $"Take {dropped.Name}", target, DroppedPickup: dropped));
             }
-
-            WorldTarget? dropTarget = LookupTarget(WorldInteractionTargetProvider.PickupPlace(area.QualifiedId, dropped.Id));
-            result.Add(new Candidate(
-                dropped.Id,
-                dropped.Name,
-                "pickup",
-                dropped.X, dropped.Y, dropped.Z + 0.18,
-                Radius: 0.35,
-                Reach: reticle.Reach,
-                RequiresSight: true,
-                Label: $"Take {dropped.Name}",
-                Description: null,
-                DoorId: null,
-                SwitchId: null,
-                Locked: false,
-                Trapped: false,
-                Opened: false,
-                Once: false,
-                AuthoredIndex: null,
-                Json: default,
-                IsCorpse: false,
-                IsAutoDoor: false,
-                DroppedPickup: dropped,
-                Target: dropTarget,
-                Height: 0.36));
-            existingIds.Add(dropped.Id);
         }
 
-        // 6. Dropped/tossed continuous 3D floor item stacks (#11876).
-        IReadOnlyList<FloorItem> floorItems = runner.Puzzles.FloorItemsInArea(area);
-        Dictionary<(int X, int Y), int> cellFloorCounts = [];
-        for (int fi = 0; fi < floorItems.Count; fi++)
+        // The provider lists the area's floor stacks in the order they are kept.
+        foreach ((FloorItem stack, WorldTarget target, int index) in runner.Puzzles.FloorItemsInArea(area).Zip(byPrefix["floor"], Enumerable.Range(0, int.MaxValue)))
         {
-            FloorItem stack = floorItems[fi];
-            int cellIdx = cellFloorCounts.GetValueOrDefault((stack.X, stack.Y));
-            cellFloorCounts[(stack.X, stack.Y)] = cellIdx + 1;
-            WorldTarget? floorTarget = LookupTarget(Conditions.EntityPlace.FloorItem(area.QualifiedId, stack.X, stack.Y, cellIdx).Key);
-            double fx = stack.WorldX ?? (stack.X + 0.5);
-            double fy = stack.WorldY ?? (stack.Y + 0.5);
-            double fz = (stack.WorldZ ?? runner.Grid.GroundAt(area, fx, fy)) + 0.18;
-            string itemLabel = stack.Count > 1
-                ? $"Take {stack.Copy.DisplayName} x{stack.Count}"
-                : $"Take {stack.Copy.DisplayName}";
-            result.Add(new Candidate(
-                $"floor_item_{fi}",
-                stack.Copy.DisplayName,
-                "pickup",
-                fx, fy, fz,
-                Radius: 0.35,
-                Reach: reticle.Reach,
-                RequiresSight: true,
-                Label: itemLabel,
-                Description: null,
-                DoorId: null,
-                SwitchId: null,
-                Locked: false,
-                Trapped: false,
-                Opened: false,
-                Once: false,
-                AuthoredIndex: null,
-                Json: default,
-                IsCorpse: false,
-                IsAutoDoor: false,
-                FloorPickup: stack,
-                Target: floorTarget,
-                Height: 0.36));
+            string name = stack.Copy.DisplayName;
+            string label = stack.Count > 1 ? $"Take {name} x{stack.Count}" : $"Take {name}";
+            result.Add(new Candidate($"floor_item_{index}", name, "pickup", reticle.Reach, label, target, FloorPickup: stack));
         }
 
-        // 7. Remaining spatial WorldTargets registered by SDK/domain IWorldTargetProviders (for example SDK-only Beacons).
-        HashSet<string> emittedPlaces = new(
-            result.Where(c => c.Target is not null).Select(c => c.Target!.Place),
-            StringComparer.OrdinalIgnoreCase);
-        foreach (WorldTarget wt in spatialByPlace.Values)
+        // Whatever else a domain puts in the world, such as an SDK domain's own beacons.
+        foreach (WorldTarget target in targets)
         {
-            if (wt.Concealed)
+            string id = string.IsNullOrWhiteSpace(target.LocalId) ? target.Place : target.LocalId;
+            if (!target.Concealed && target.Position is not null && !KnownPrefixes.Contains(WorldPlace.PrefixOf(target.Place) ?? "") && seen.Add(id))
             {
-                continue;
+                result.Add(new Candidate(id, target.Name, target.Kind, reticle.Reach, DefaultLabel(target.Kind, target.Name), target));
             }
-
-            string localId = string.IsNullOrWhiteSpace(wt.LocalId) ? wt.Place : wt.LocalId;
-            if (wt.Position is not WorldPoint pos || emittedPlaces.Contains(wt.Place) || existingIds.Contains(localId))
-            {
-                continue;
-            }
-
-            // Steps 1-6 already filter built-in places (including hidden secrets, auto-collect pickups, hostile bodies, and doors);
-            // step 7 surfaces remaining domain/SDK-registered spatial targets (for example SDK-only Beacons).
-            if (string.Equals(wt.Kind, "party", StringComparison.OrdinalIgnoreCase)
-                || wt.Place.StartsWith("interactable:", StringComparison.OrdinalIgnoreCase)
-                || wt.Place.StartsWith("door:", StringComparison.OrdinalIgnoreCase)
-                || wt.Place.StartsWith("place_door:", StringComparison.OrdinalIgnoreCase)
-                || wt.Place.StartsWith("place_switch:", StringComparison.OrdinalIgnoreCase)
-                || wt.Place.StartsWith("actor:", StringComparison.OrdinalIgnoreCase)
-                || wt.Place.StartsWith("tactics:", StringComparison.OrdinalIgnoreCase)
-                || wt.Place.StartsWith("body:", StringComparison.OrdinalIgnoreCase)
-                || wt.Place.StartsWith("bodymember:", StringComparison.OrdinalIgnoreCase)
-                || wt.Place.StartsWith("object:", StringComparison.OrdinalIgnoreCase)
-                || wt.Place.StartsWith("floor:", StringComparison.OrdinalIgnoreCase)
-                || wt.Place.StartsWith("pickup:", StringComparison.OrdinalIgnoreCase)
-                || wt.Place.StartsWith("corpseitem:", StringComparison.OrdinalIgnoreCase)
-                || wt.Place.StartsWith("party:", StringComparison.OrdinalIgnoreCase)
-                || wt.Place.StartsWith("tile:", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            double rad = 0.4;
-            double height = 1.0;
-            result.Add(new Candidate(
-                localId,
-                wt.Name,
-                wt.Kind,
-                pos.X, pos.Y, pos.Z + (height * 0.5),
-                Radius: rad,
-                Reach: reticle.Reach,
-                RequiresSight: true,
-                Label: DefaultLabel(wt.Kind, wt.Name),
-                Description: null,
-                DoorId: null,
-                SwitchId: null,
-                Locked: false,
-                Trapped: false,
-                Opened: false,
-                Once: false,
-                AuthoredIndex: null,
-                Json: default,
-                IsCorpse: false,
-                IsAutoDoor: false,
-                Target: wt,
-                Height: height));
-            emittedPlaces.Add(wt.Place);
-            existingIds.Add(localId);
         }
 
         return result;
+    }
+
+    private static string? TextOf(JsonElement json, string field) =>
+        json.ValueKind == JsonValueKind.Object && json.TryGetProperty(field, out JsonElement value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private static void AddInteractables(
+        CampaignRunner runner,
+        Definition area,
+        ContinuousReticleConfig reticle,
+        WorldInteractionState state,
+        IEnumerable<WorldTarget> targets,
+        bool includeUndiscoveredSecrets,
+        List<Candidate> result)
+    {
+        if (!area.Json.TryGetProperty("interactables", out JsonElement interactables))
+        {
+            return;
+        }
+
+        Dictionary<string, WorldTarget> byPlace = targets.ToDictionary(target => target.Place, StringComparer.Ordinal);
+        int next = 0;
+        foreach (JsonElement item in interactables.EnumerateArray())
+        {
+            int index = next++;
+            string path = $"$.interactables[{index}]";
+            if (item.TryGetProperty("when", out _) && !EvalInteractableWhen(runner, area, $"{path}.when"))
+            {
+                continue;
+            }
+
+            string id = item.GetProperty("id").GetString()!;
+            bool opened = state.IsOpened(area.QualifiedId, id);
+            bool? prompt = item.TryGetProperty("prompt", out JsonElement promptEl) ? promptEl.GetBoolean() : null;
+            bool autoCollect = item.TryGetProperty("auto_collect", out JsonElement acEl) && acEl.GetBoolean();
+            if (prompt == false || (autoCollect && (opened || prompt is null)))
+            {
+                continue;
+            }
+
+            if (item.TryGetProperty("perception", out _) && !includeUndiscoveredSecrets && !state.IsSecretDiscovered(area.QualifiedId, id))
+            {
+                continue;
+            }
+
+            string name = item.GetProperty("name").GetString()!;
+            string kind = TextOf(item, "kind") ?? "fixture";
+            string? label = TextOf(item, "label");
+            result.Add(new Candidate(
+                id,
+                name,
+                kind,
+                item.TryGetProperty("reach", out JsonElement rEl) ? rEl.GetDouble() : reticle.Reach,
+                string.IsNullOrWhiteSpace(label) ? DefaultLabel(kind, name) : label,
+                // The provider leaves out one that is spent, which is still shown as opened.
+                byPlace.GetValueOrDefault(WorldInteractionTargetProvider.InteractablePlace(area.QualifiedId, id))
+                    ?? WorldInteractionTargetProvider.InteractableTarget(runner, area, state, item, path),
+                RequiresSight: !item.TryGetProperty("sight", out JsonElement sEl) || sEl.GetBoolean(),
+                Description: TextOf(item, "description"),
+                DoorId: TextOf(item, "door"),
+                SwitchId: TextOf(item, "switch"),
+                Locked: item.TryGetProperty("locked", out JsonElement lEl) && lEl.GetBoolean() && !state.IsUnlocked(area.QualifiedId, id),
+                Trapped: item.TryGetProperty("trap", out _) && !state.IsTrapDisarmed(area.QualifiedId, id),
+                Opened: opened,
+                Once: item.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean(),
+                AuthoredIndex: index,
+                Json: item));
+        }
+    }
+
+    /// <summary>Doors no interactable speaks for: a place mesh's, and the closed doors on the map's edges.</summary>
+    private static void AddDoors(CampaignRunner runner, Definition area, ContinuousReticleConfig reticle, IEnumerable<WorldTarget> doors, List<Candidate> result)
+    {
+        foreach (WorldTarget door in doors)
+        {
+            string local = door.LocalId!;
+            if (!AreaEdge.TryParse(local, out AreaEdge edge))
+            {
+                result.Add(new Candidate(local, door.Name, "door", reticle.Reach, $"Open {local}", door, DoorId: local, IsAutoDoor: true));
+                continue;
+            }
+
+            (string? doorId, bool locked, bool trapped, string? keyName) = runner.Doors.DescribeEdge(area, edge);
+            string open = doorId is null ? "Open Door" : $"Open {doorId}";
+            string shut = keyName is null ? "Locked" : $"Locked (requires {keyName})";
+            result.Add(new Candidate(
+                doorId ?? $"map_door_{edge.X}_{edge.Y}_{Facings.Name(edge.Facing)}",
+                door.Name,
+                "door",
+                reticle.Reach,
+                locked ? shut : open,
+                door,
+                DoorId: doorId,
+                Locked: locked,
+                Trapped: trapped,
+                IsAutoDoor: true,
+                MapDoorEdge: edge));
+        }
+    }
+
+    /// <summary>The tactical bodies there is something to do with: a downed companion to revive, and anyone not hostile with a scene.</summary>
+    private static void AddBodies(
+        CampaignContext context,
+        Definition area,
+        ContinuousReticleConfig reticle,
+        TacticsState tactics,
+        IEnumerable<WorldTarget> targets,
+        List<Candidate> result)
+    {
+        CampaignRunner runner = context.Runner;
+        if (TacticsArea.Find(runner.Rules, area.QualifiedId) is not TacticsArea setup
+            || !tactics.Areas.TryGetValue(area.QualifiedId, out SortedDictionary<string, TacticalBody>? bodies))
+        {
+            return;
+        }
+
+        Dictionary<string, WorldTarget> byBody = targets.ToDictionary(target => target.LocalId!, StringComparer.Ordinal);
+        string partyFaction = setup.Party?.Faction ?? "party";
+        foreach (TacticalBody body in bodies.Values)
+        {
+            if (setup.ResolvePlacement(body.Id, tactics, runner.State.Party) is not BodyPlacement placement || placement.Party)
+            {
+                continue;
+            }
+
+            if (placement.CompanionPartyIndex is int companion)
+            {
+                if (companion >= 0 && companion < runner.State.Party.Count && DefeatedRule.Holds(runner.Rules, runner.State.Party[companion]))
+                {
+                    string fallen = runner.State.Party[companion].Name;
+                    result.Add(new Candidate(
+                        body.Id,
+                        fallen,
+                        "companion",
+                        reticle.Reach,
+                        $"Revive {fallen}",
+                        runner.Rules.Domains.ResolveTarget(context, Conditions.EntityPlace.PartyMember(companion).Key)!,
+                        Description: $"{fallen} is down.",
+                        DownedCompanionIndex: companion));
+                }
+
+                continue;
+            }
+
+            bool hostile = setup.Factions.TryGetValue(placement.Faction, out FactionRule? rule) && rule.HostileTo.Contains(partyFaction);
+            if (placement.InteractEvent is null || body.Provoked || hostile || !byBody.TryGetValue(body.Id, out WorldTarget? target))
+            {
+                continue;
+            }
+
+            result.Add(new Candidate(
+                body.Id,
+                placement.Name,
+                "npc",
+                placement.InteractReach ?? reticle.Reach,
+                string.IsNullOrWhiteSpace(placement.InteractLabel) ? $"Talk to {placement.Name}" : placement.InteractLabel,
+                target,
+                IsTacticalNpc: true,
+                TacticalInteractEvent: placement.InteractEvent));
+        }
     }
 
     internal static bool TryDoorBoundsTales(
@@ -2177,35 +1762,6 @@ public static class WorldInteraction
         return true;
     }
 
-    private static WorldTarget FallbackTargetOf(string areaId, Candidate c)
-    {
-        double height = c.Height ?? (c.Radius * 2.0);
-        bool hasSurface = c.DoorId is not null
-            || c.MapDoorEdge is not null
-            || c.SwitchId is not null
-            || string.Equals(c.Kind, "door", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(c.Kind, "switch", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(c.Kind, "lever", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(c.Kind, "button", StringComparison.OrdinalIgnoreCase);
-        double? surfaceMargin = hasSurface
-            ? SurfaceMarginFor(c.Kind, hasDoor: c.DoorId is not null || c.MapDoorEdge is not null, hasSwitch: c.SwitchId is not null, c.Radius)
-            : null;
-        return new WorldTarget
-        {
-            Place = c.Id,
-            Name = c.Name,
-            Kind = c.Kind,
-            DisplayToken = c.Id,
-            LocalId = c.Id,
-            AreaId = areaId,
-            Position = new WorldPoint(areaId, c.X, c.Y, c.Z),
-            Extents = (c.Radius, c.Radius, height),
-            PositionIsCenter = true,
-            SurfaceMargin = surfaceMargin,
-            Tags = new HashSet<string>(StringComparer.OrdinalIgnoreCase),
-        };
-    }
-
     private static WorldTargetSummary Measure(
         CampaignRunner runner,
         Definition area,
@@ -2217,7 +1773,7 @@ public static class WorldInteraction
         ISpatialSession? session,
         bool focused)
     {
-        WorldTarget effectiveTarget = c.Target ?? FallbackTargetOf(area.QualifiedId, c);
+        WorldTarget effectiveTarget = c.Target;
         ContinuousSpatialTargeting.TargetBounds bounds = ContinuousSpatialTargeting.BoundsOf(effectiveTarget);
         double effDist = ContinuousSpatialTargeting.DistanceToTarget(eye, effectiveTarget);
 
@@ -2244,7 +1800,7 @@ public static class WorldInteraction
             effDist, c.Reach, yawDelta, pitchDelta,
             inCone, inReach, inSight, acquirable, focused,
             c.Locked, c.Trapped, c.Opened, c.Label,
-            Place: c.Target?.Place);
+            Place: c.Target.Place);
     }
 
     private static bool IsSpent(Candidate c) =>

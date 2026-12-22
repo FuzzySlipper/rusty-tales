@@ -92,6 +92,9 @@ public sealed record InteractionMatrix(
 /// </summary>
 public static class InteractionEngine
 {
+    /// <summary>The rule set's interaction rules, compiled the first time they are asked for.</summary>
+    public static List<CompiledInteractionRule> RulesOf(RuleSet rules) => rules.InteractionRules ??= CompileRules(rules);
+
     /// <summary>Compiles all authored <c>interaction</c> definitions and lowered inline <c>area.objects[].verbs</c> groups.</summary>
     public static List<CompiledInteractionRule> CompileRules(RuleSet rules)
     {
@@ -499,7 +502,7 @@ public static class InteractionEngine
             return null;
         }
 
-        List<CompiledInteractionRule> rules = CompileRules(runner.Rules);
+        List<CompiledInteractionRule> rules = RulesOf(runner.Rules);
         Dictionary<string, CompiledInteractionRule> byId = rules.ToDictionary(r => r.Id, r => r, StringComparer.Ordinal);
         Dictionary<string, HashSet<string>> overrides = BuildOverrideGraph(runner.Rules, rules, byId);
 
@@ -596,7 +599,7 @@ public static class InteractionEngine
             ? null
             : ResolveEntityToken(runner, subjectToken, preferInventory: true, allowDice: false);
 
-        List<CompiledInteractionRule> rules = CompileRules(runner.Rules);
+        List<CompiledInteractionRule> rules = RulesOf(runner.Rules);
         List<(string RuleId, string Verb, string Label)> results = [];
         foreach (CompiledInteractionRule rule in rules)
         {
@@ -636,7 +639,7 @@ public static class InteractionEngine
             return [];
         }
 
-        List<CompiledInteractionRule> rules = CompileRules(runner.Rules);
+        List<CompiledInteractionRule> rules = RulesOf(runner.Rules);
         List<ResolvedEntity>? carriedItems = null;
         List<ActiveObjectVerb> result = [];
         HashSet<string> seenCommands = new(StringComparer.OrdinalIgnoreCase);
@@ -736,7 +739,7 @@ public static class InteractionEngine
         }
 
         string normVerb = verb.Trim().ToLowerInvariant();
-        foreach (CompiledInteractionRule rule in CompileRules(runner.Rules))
+        foreach (CompiledInteractionRule rule in RulesOf(runner.Rules))
         {
             if (rule.IsLoweredInline)
             {
@@ -772,7 +775,7 @@ public static class InteractionEngine
         string normVerb = verb.Trim().ToLowerInvariant();
         string itemId = item.ItemCopy?.Item.Id ?? item.LocalId ?? item.Name;
         List<CompiledInteractionRule> matchingRules = [];
-        foreach (CompiledInteractionRule rule in CompileRules(runner.Rules))
+        foreach (CompiledInteractionRule rule in RulesOf(runner.Rules))
         {
             if (rule.IsLoweredInline || rule.Subject is null)
             {
@@ -845,7 +848,7 @@ public static class InteractionEngine
             return null;
         }
 
-        List<CompiledInteractionRule> verbRules = CompileRules(runner.Rules)
+        List<CompiledInteractionRule> verbRules = RulesOf(runner.Rules)
             .Where(r => !r.IsLoweredInline && MatchesVerb(r, normVerb))
             .ToList();
         if (verbRules.Count == 0)
@@ -1150,7 +1153,7 @@ public static class InteractionEngine
             }
         }
 
-        List<CompiledInteractionRule> all = CompileRules(rules);
+        List<CompiledInteractionRule> all = RulesOf(rules);
         Dictionary<string, CompiledInteractionRule> byId = all.ToDictionary(r => r.Id, r => r, StringComparer.Ordinal);
         Dictionary<string, HashSet<string>> overrides = BuildOverrideGraph(rules, all, byId);
 
@@ -1302,7 +1305,7 @@ public static class InteractionEngine
         // Measure distance and obstruction up front so both matched and excluded results carry accurate spatial diagnostics.
         (double? distance, bool? obstructed) = MeasureLiveSpatial(runner, target);
 
-        List<CompiledInteractionRule> all = CompileRules(rules);
+        List<CompiledInteractionRule> all = RulesOf(rules);
         Dictionary<string, CompiledInteractionRule> byId = all.ToDictionary(r => r.Id, r => r, StringComparer.Ordinal);
         Dictionary<string, HashSet<string>> overrides = BuildOverrideGraph(rules, all, byId);
 
