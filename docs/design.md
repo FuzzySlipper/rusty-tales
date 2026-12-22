@@ -936,7 +936,8 @@ into groups: a floor, a province, a band on the road. Each keeps its own record
 and says when it next matters, and Tales wakes it then, in order with
 everything else that is due, however the time is passed. Groups send each other
 messages, and ask for changes to the world with `group.request`, which answers
-each with one reply. What a group stands for, and every rule about it, is the
+each with one reply. A request can't pass time, since its reply is due at the
+moment it was asked. What a group stands for, and every rule about it, is the
 module's. A wake is kept whole or not at all. One that fails stops time for
 everything, because a world that carried on without it could not be replayed:
 the host retries it, or sets the group aside as a recorded command.

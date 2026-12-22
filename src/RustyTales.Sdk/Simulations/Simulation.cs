@@ -102,7 +102,7 @@ public sealed class GroupWake
 
     /// <summary>
     /// Asks the game to do something once this wake has been kept. The answer comes back in
-    /// <see cref="Replies"/> on the next pass, under <paramref name="name"/>.
+    /// <see cref="Replies"/> on the next pass, under <paramref name="name"/>. It can't pass time.
     /// </summary>
     /// <param name="apply">Does it, and returns why it couldn't, or null.</param>
     public void Request(string name, Func<DomainContext, string?> apply) => Then(Asking(name, apply));
@@ -122,7 +122,9 @@ public sealed class GroupWake
 
         return () =>
         {
+            SimulationsState all = Context.State.Get(SimulationsSection.Instance);
             string? refusal;
+            all.Requesting = true;
             try
             {
                 refusal = apply(Context);
@@ -131,6 +133,10 @@ public sealed class GroupWake
             {
                 Groups.Answer(this, new GroupReply(name, false, "the game stopped with an error while doing it"));
                 throw;
+            }
+            finally
+            {
+                all.Requesting = false;
             }
 
             Groups.Answer(this, new GroupReply(name, refusal is null, refusal));

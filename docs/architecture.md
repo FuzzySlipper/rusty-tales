@@ -1234,7 +1234,8 @@ simulation and ID. That is one pass. What a pass sends for the same moment waits
 next, which starts again from physical effects; `ClockWork.Unfinished` keeps other work
 from running between two groups of a pass. A wake returns its new state and queues its
 effects (`GroupWake.Then`, `Request`), which run only once it is kept, and each request
-puts one reply in the group's inbox. Its dice are keyed by the group and how many wakes
+puts one reply in the group's inbox. While one is carried out, `CampaignRunner.TimeRefusal`
+says why time can't pass, and whatever costs time asks it before anything is paid. Its dice are keyed by the group and how many wakes
 it has had, and `GroupWake.Draw` by a purpose.
 
 Two built-in domains use it. `shop:restock` has a group for each shop with `restock_days`,

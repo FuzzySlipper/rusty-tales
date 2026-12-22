@@ -1132,6 +1132,12 @@ public sealed class PlaceMeshDomain : ITalesDomain
         List<PlayFact> facts)
     {
         CampaignState state = runner.State;
+        if (days > 0 && runner.TimeRefusal is string refusal)
+        {
+            facts.Add(new RefusedFact(refusal));
+            return false;
+        }
+
         if (!string.IsNullOrEmpty(currency) && cost > 0)
         {
             if (!CurrencyLedger.CanPay(state.Party, currency, cost, runner.Rules.CurrencyExchange))
@@ -1450,6 +1456,11 @@ public sealed class PlaceMeshDomain : ITalesDomain
             ?? throw new ScriptValueException($"travel names area \"{areaId}\", which isn't a loaded area.");
         string entry = RequireText(json, "entry");
         decimal days = json.TryGetProperty("days", out JsonElement dEl) && dEl.TryGetDecimal(out decimal d) ? d : 0;
+        if (days > 0 && campaign.Runner.TimeRefusal is string refusal)
+        {
+            throw new ScriptRefusedException(refusal);
+        }
+
         string? currency = json.TryGetProperty("currency", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.String ? cEl.GetString() : null;
         decimal cost = json.TryGetProperty("cost", out JsonElement costEl) && costEl.TryGetDecimal(out decimal cv) ? cv : 0;
         string? text = json.TryGetProperty("text", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() : null;

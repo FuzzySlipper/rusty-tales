@@ -5,6 +5,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Simulations;
 
 namespace RustyTales.Core.Campaigns;
 
@@ -44,6 +45,14 @@ public sealed partial class CampaignRunner
     /// had to pass is owed (<see cref="CampaignTime.Owed"/>) until then.
     /// </summary>
     public bool TimeStopped => SimulationsDomain.FailureIn(_state.Domains) is not null;
+
+    /// <summary>
+    /// Why time can't pass now, or null: a group's request is being carried out, and its answer is due at this
+    /// moment. Whatever costs time asks this first, before it takes a fare or changes anything.
+    /// </summary>
+    internal string? TimeRefusal => _state.Domains.Find(SimulationsSection.Instance) is { Requesting: true }
+        ? "a group's request can't pass time; the group can wake later instead, by returning a later next"
+        : null;
 
     /// <summary>What a fight's turn had set going when a failed wake stopped it, to finish before the turn's own time; null when none did.</summary>
     private List<OwedTime>? _owedInFight;

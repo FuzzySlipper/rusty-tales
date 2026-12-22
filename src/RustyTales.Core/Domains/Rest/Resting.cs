@@ -19,6 +19,12 @@ public sealed class Resting(CampaignRunner runner)
     internal Definition? Rest(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
         JsonElement json = evt.Json;
+        if (json.TryGetProperty("resting", out _) && runner.TimeRefusal is string refusal)
+        {
+            facts.Add(new RefusedFact(refusal));
+            return null;
+        }
+
         if (IsRestBlockedByHostiles(json, out string unsafeReason))
         {
             facts.Add(new RefusedFact(unsafeReason));

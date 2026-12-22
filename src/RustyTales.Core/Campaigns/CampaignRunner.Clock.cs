@@ -246,6 +246,12 @@ public sealed partial class CampaignRunner
             return;
         }
 
+        if (TimeRefusal is string refusal)
+        {
+            facts.Add(new RefusedFact(refusal));
+            return;
+        }
+
         Jump(deltaGameMs, new OwedJump(_state.Clock.PresentMs, _state.Time.GameMs, deltaGameMs, reason, emitFact), dice, facts);
     }
 

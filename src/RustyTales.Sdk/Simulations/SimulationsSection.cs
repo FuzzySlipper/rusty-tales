@@ -66,6 +66,12 @@ public sealed class SimulationsState
     /// <summary>The passes a retry forgave after a moment that never settled.</summary>
     internal int PassesForgiven { get; set; }
 
+    /// <summary>
+    /// Whether a group's request is being carried out. The clock can't move then: the group would hear the
+    /// answer only after whatever that time brought.
+    /// </summary>
+    public bool Requesting { get; internal set; }
+
     /// <summary>Told of each kept wake; not saved.</summary>
     public Action<GroupTrace>? Trace { get; set; }
 

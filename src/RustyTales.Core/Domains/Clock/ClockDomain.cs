@@ -385,6 +385,11 @@ public sealed class ClockDomain : ITalesDomain
             return "advance_time can't turn the clock back: minutes, hours and days must be 0 or more.";
         }
 
+        if (operation.Campaign.Runner.TimeRefusal is string refusal)
+        {
+            return refusal;
+        }
+
         gameMs = checked(
             (long)Math.Round(minutes * calendar.MsPerMinute, MidpointRounding.AwayFromZero)
             + (long)Math.Round(hours * calendar.MsPerHour, MidpointRounding.AwayFromZero)

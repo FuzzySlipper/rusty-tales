@@ -497,6 +497,7 @@ public sealed class SimulationGroupsTests
                 Assert.True(session.Runner!.TimeStopped);
                 Assert.True(session.HoldsWorld);
                 Assert.Equal(12 * 101, session.Runner.State.Time.GameMs);
+                Assert.StartsWith("Time stopped at ", Watched(session, engine).TimeStopped, StringComparison.Ordinal);
                 if (setAside)
                 {
                     PlayCommand(session, engine, "simulation set_aside");
@@ -505,6 +506,7 @@ public sealed class SimulationGroupsTests
                     PlayCommand(session, engine, "seize player");
                     PlayCommand(session, engine, "simulation bring_back far:floors late");
                     Frames(session, engine, 3);
+                    Assert.Null(Watched(session, engine).TimeStopped);
                 }
 
                 session.Recorder.Flush(session);
@@ -520,6 +522,10 @@ public sealed class SimulationGroupsTests
         string replayed = File.ReadAllText(Path.Combine(scratch.Root, "replayed.json"));
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(gameSave)!["sections"], JsonNode.Parse(replayed)!["sections"]), $"{File.ReadAllText(scriptPath)}\ngame:\n{gameSave}\nreplayed:\n{replayed}");
     }
+
+    /// <summary>What <c>tales replay watch</c> sees of the game after a step; it ends with a failure if time is stopped after the last.</summary>
+    private static ReplayCommand.WatchStateSnapshot Watched(GameSession session, IEngineContext engine) =>
+        ReplayCommand.ReadWatchState(new TalesDebugModule(session, engine, () => { }).Observe(ReplayCommand.WatchSections).Message);
 
     private static void PlayCommand(GameSession session, IEngineContext engine, string command) =>
         Input(session, engine, new { action = "play", command });
@@ -673,6 +679,67 @@ public sealed class SimulationGroupsTests
         "state": { "total": 0, "ticks": 1 },
         "exports": { "actions": { "tally": { "params": { "n": "number" } } } },
         """;
+
+    /// <summary>
+    /// Hour 1 asks for two hours and plans hour 2. The clock can't move before the answer comes, so the answer
+    /// is a refusal at hour 1, whichever way the time was asked for, and hour 2 comes after it.
+    /// </summary>
+    [Theory]
+    [InlineData("{ op: \"advance_time\", hours: 2 }", false)]
+    [InlineData("{ op: \"apply\", do: { op: \"advance_time\", hours: \"2\" } }", false)]
+    [InlineData("{ op: \"travel\", area: \"far:hall\", entry: \"start\", days: 1 }", false)]
+    [InlineData("{ action: \"far:doze\", args: {} }", true)]
+    public void A_request_cant_pass_time_before_its_reply_comes(string wanted, bool ok)
+    {
+        using TempModules scratch = new();
+        (string campaign, _) = Write(scratch, $$"""
+            const HOUR = 3600000;
+            exportAction("doze", () => { op({ op: "advance_time", hours: 2 }); });
+            simulation("clerks", { wake(group) {
+                if (group.now === HOUR && group.replies.length === 0) group.request("doze", {{wanted}});
+                return { state: { log: [...group.state.log, `${group.now / HOUR}:${group.replies.map((reply) => reply.ok).join()}`] }, next: group.now < 2 * HOUR ? 2 * HOUR : undefined };
+            } });
+            command("found", () => { op({ op: "start_group", simulation: "clerks", group: "clerk", state: { log: [] }, next: HOUR }); });
+            """, "\"schemas\": {}", "\"simulations\": { \"clerks\": { \"state\": { \"record\": { \"log\": { \"list\": \"string\" } } } } }", "\"exports\": { \"actions\": { \"doze\": {} } },");
+        Play play = new(scratch, campaign);
+        play.Runner.Execute("found", DeterministicRandom.Shared);
+        play.Runner.Execute("wait 3h", DeterministicRandom.Shared);
+        Assert.Equal(3 * Hour, play.Runner.State.Time.GameMs);
+        Assert.Equal(["1:", $"1:{(ok ? "true" : "false")}", "2:"], play.State("clerks", "clerk").GetProperty("log").EnumerateArray().Select(entry => entry.GetString()));
+    }
+
+    /// <summary>A timer due at hour 6 jumps ten hours, over the ends of the pieces a split makes; the day asked for still passes in full.</summary>
+    [Fact]
+    public void Check_splits_passes_the_same_time_when_a_timer_jumps_on_the_way()
+    {
+        const string dozing = """
+            const HOUR = 3600000;
+            timer("doze", () => { op({ op: "advance_time", hours: 10 }); });
+            simulation("clerks", { wake: (group) => ({ state: { n: group.state.n + 1 }, next: group.now + 5 * HOUR }) });
+            command("found", () => {
+                after(6 * HOUR, "doze");
+                op({ op: "start_group", simulation: "clerks", group: "clerk", state: { n: 0 }, next: 5 * HOUR });
+            });
+            """;
+        using TempModules scratch = new();
+        (string campaign, string script) = Write(scratch, dozing, "\"schemas\": {}", "\"simulations\": { \"clerks\": { \"state\": { \"record\": { \"n\": \"number\" } }, \"message\": { \"record\": { \"n\": \"number\" } } } }");
+        scratch.Write("found.txt", "found\n");
+        (int code, string text) = Cli(scratch, "play", "--campaign", campaign, "--script", "found.txt", "--save", "start.json");
+        Assert.True(code == TalesCli.Ok, text);
+        (code, text) = Cli(scratch, "sim", "world", campaign, "--load", "start.json", "--days", "1", "--check-splits");
+        Assert.True(code == TalesCli.Ok, text);
+        Assert.Contains("6 wakes", text);
+
+        // Only shorter waits end at hour 22, twelve hours of waiting in.
+        File.WriteAllText(script, dozing + """
+
+            on("clock.jumped", () => { if (Number(read("campaign.game_ms")) >= 22 * HOUR) send({ simulation: "clerks", group: "clerk", message: { n: 1 } }); });
+            """);
+        Compile(scratch, campaign);
+        (code, text) = Cli(scratch, "sim", "world", campaign, "--load", "start.json", "--days", "1", "--check-splits");
+        Assert.True(code == TalesCli.Invalid, text);
+        Assert.Contains("(79200000 ms), when far:clerks \"clerk\" woke", text);
+    }
 
     [Fact]
     public void Check_splits_passes_thirty_days_and_names_the_first_moment_of_a_planted_difference()

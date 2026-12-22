@@ -77,7 +77,8 @@ internal static class ReplayCommand
         int? Y,
         string? Facing,
         int? CombatRound,
-        bool Ended);
+        bool Ended,
+        string? TimeStopped = null);
 
     internal sealed record WatchFrameRecord(
         int Index,
@@ -800,11 +801,15 @@ internal static class ReplayCommand
                     Encoding.UTF8);
             }
 
+            // A recording that goes on past a failed wake has dealt with it; one that ends there replays to the failure.
+            string? endedBadly = prevState.TimeStopped
+                ?? (prevState.Screen == "unknown" ? "The game's state could not be read after the last step, so whether it replayed is not known." : null);
             if (output.Json)
             {
                 output.WriteJson(new
                 {
-                    ok = true,
+                    ok = endedBadly is null,
+                    error = endedBadly,
                     sessionId = session.Header.SessionId,
                     campaignId = session.Header.CampaignId,
                     seed = session.Header.Seed,
@@ -841,9 +846,14 @@ internal static class ReplayCommand
                 {
                     output.Line($"Host left running at {origin} (instance '{spawnedHost.Instance}'). Stop with: tales playtest stop {spawnedHost.Instance}");
                 }
+
+                if (endedBadly is not null)
+                {
+                    output.Line($"error: {endedBadly}");
+                }
             }
 
-            return TalesCli.Ok;
+            return endedBadly is null ? TalesCli.Ok : TalesCli.Invalid;
         }
         finally
         {
@@ -985,22 +995,26 @@ internal static class ReplayCommand
     {
         (int exitCode, string stdout, _) = PlaytestSession.RunLiveDebug(
             origin,
-            $"tales.observe {LiveCommand.QuoteDebugArg("screen,position,status,fight")}",
+            $"tales.observe {LiveCommand.QuoteDebugArg(WatchSections)}",
             timeoutMs: 10_000);
         if (exitCode != 0)
         {
             return new WatchStateSnapshot("unknown", null, null, null, null, null, false);
         }
 
-        string? jsonSlice = PlaytestSession.ExtractJsonPayload(stdout);
-        if (jsonSlice is null)
-        {
-            return new WatchStateSnapshot("unknown", null, null, null, null, null, false);
-        }
+        return PlaytestSession.ExtractJsonPayload(stdout) is string observed
+            ? ReadWatchState(observed)
+            : new WatchStateSnapshot("unknown", null, null, null, null, null, false);
+    }
 
+    /// <summary>What a watched replay asks <c>tales.observe</c> for after each step.</summary>
+    internal const string WatchSections = "screen,position,status,fight,simulations";
+
+    internal static WatchStateSnapshot ReadWatchState(string observed)
+    {
         try
         {
-            using JsonDocument doc = JsonDocument.Parse(jsonSlice);
+            using JsonDocument doc = JsonDocument.Parse(observed);
             JsonElement root = doc.RootElement;
             string screen = StringOr(root, "screen", "unknown");
             string? area = null;
@@ -1040,7 +1054,13 @@ internal static class ReplayCommand
             bool ended = root.TryGetProperty("status", out JsonElement status) && status.ValueKind == JsonValueKind.Object
                 && status.TryGetProperty("ended", out JsonElement endEl) && endEl.ValueKind == JsonValueKind.True;
 
-            return new WatchStateSnapshot(screen, area, x, y, facing, combatRound, ended);
+            string? timeStopped = root.TryGetProperty("slices", out JsonElement slices)
+                && slices.TryGetProperty("simulations", out JsonElement simulations) && simulations.ValueKind == JsonValueKind.Object
+                && simulations.TryGetProperty("failure", out JsonElement failure) && failure.ValueKind == JsonValueKind.Object
+                    ? $"Time stopped at {StringOr(failure, "date", "")}: {StringOr(failure, "simulation", "")} \"{StringOr(failure, "group", "")}\" failed: {StringOr(failure, "cause", "")}"
+                    : null;
+
+            return new WatchStateSnapshot(screen, area, x, y, facing, combatRound, ended, timeStopped);
         }
         catch
         {

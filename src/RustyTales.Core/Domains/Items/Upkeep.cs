@@ -59,7 +59,7 @@ public sealed class Upkeep(CampaignRunner runner)
         }
 
         ExpireFeatureTimers(facts);
-        if (!runner.EvaluateClock(State.Area).RunsClock)
+        if (!runner.EvaluateClock(State.Area).RunsClock && runner.TimeRefusal is null)
         {
             runner.AdvanceCalendarTime(CampaignRunner.GameMsPerStepOf(State.Campaign), dice, facts);
         }

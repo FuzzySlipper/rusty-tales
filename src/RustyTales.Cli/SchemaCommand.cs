@@ -1093,6 +1093,8 @@ internal static class SchemaCommand
             "                  them there by a rule of the game's, never by the order they came in. A moment that takes more than 100 passes is a failed wake.",
             "  Requests:       op() and action() don't run in a wake. group.request asks for one once the wake is kept, and its reply wakes the group in the",
             "                  next pass: { request, ok, reason }. Count a change only once its reply says it happened. send(...) needs no reply.",
+            "                  An action answers for itself, not for the operations it queues. Nothing a request does can pass time (advance_time, a rest, a journey",
+            "                  with days): that is refused, since the reply is due at this moment. Return a later next instead.",
             "  Reading:        group_state(simulation, group) is the state as of its last wake, group_value(simulation, group, field) converts one field of it,",
             "                  and group_status(simulation, group) gives { now, settled, next, running }, to work out what has changed since.",
             "  A failed wake:  a throw, the budget, a wrong shape or a next that isn't later keeps nothing and stops time for everything. The game can be looked at and",

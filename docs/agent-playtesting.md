@@ -321,6 +321,9 @@ Key flags on `tales replay watch`:
 - `--workspace <dir>`: mount extra workspace(s) when auto-spawning (automatically inferred from `<ws>/modules/<campaign>` when `--campaign` is given).
 - `--keep-alive`: keep the auto-spawned host alive at the final step so you can open its URL in a browser.
 
+It exits with a failure when time is still stopped after the last step, because a
+group's wake failed there and the recording never retried it or set it aside.
+
 ### On-Demand Screenshots During Play (`tales live screenshot` / `tales_screenshot`)
 
 Agents (or shell QA scripts) can capture a live PNG of the rendered game window

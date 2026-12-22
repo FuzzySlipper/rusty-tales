@@ -174,11 +174,12 @@ internal static class SimWorldCommand
         List<GroupTrace> wakes = [];
         List<PlayFact> facts = [];
         string? stopped = null;
-        long from = state.Time.GameMs;
-        foreach ((long target, bool steps) in PiecesOf(split, from, gameMs, StepsEachSide * (long)(state.Clock.StepMs * runner.Calendar.TimeScale)))
+        long left = gameMs;
+        foreach ((long pass, bool steps) in PiecesOf(split, gameMs, StepsEachSide * (long)(state.Clock.StepMs * runner.Calendar.TimeScale), () => state.Time.GameMs))
         {
+            left -= pass;
             state.Domains.Get(SimulationsSection.Instance).Trace = wakes.Add;
-            PlayCommand.Headless(rules, runner, () => runner.PassUnplayed(target - state.Time.GameMs, steps, DeterministicRandom.Shared, facts, until is null ? null : Stop));
+            PlayCommand.Headless(rules, runner, () => runner.PassUnplayed(pass, steps, DeterministicRandom.Shared, facts, until is null ? null : Stop));
             if (runner.TimeStopped)
             {
                 stopped = CampaignRunner.FailedWake;
@@ -187,7 +188,7 @@ internal static class SimWorldCommand
             {
                 stopped = "ended";
             }
-            else if (split.Reload && target < from + gameMs)
+            else if (split.Reload && left > 0)
             {
                 state = Loaded(set, Encoding.UTF8.GetBytes(SaveFile.ToJson(state, set)));
                 runner = new CampaignRunner(rules, state);
@@ -207,41 +208,42 @@ internal static class SimWorldCommand
         }
     }
 
-    /// <summary>Where each piece of a split ends, and whether it passes in clock steps.</summary>
-    private static IEnumerable<(long Target, bool Steps)> PiecesOf(Split split, long from, long gameMs, long margin)
+    /// <summary>
+    /// How long each piece of a split is, and whether it passes in clock steps. The pieces add up to
+    /// <paramref name="gameMs"/> whatever jumps the world itself makes on the way, which come on top.
+    /// </summary>
+    private static IEnumerable<(long Pass, bool Steps)> PiecesOf(Split split, long gameMs, long margin, Func<long> now)
     {
-        long end = from + gameMs;
+        long passed = 0;
         if (split.StepAround is null)
         {
             for (int piece = 1; piece <= split.Pieces; piece++)
             {
                 // Pieces end at the same moments however many there are, with nothing lost to rounding.
-                yield return (from + (long)(gameMs * (decimal)piece / split.Pieces), false);
+                long end = (long)(gameMs * (decimal)piece / split.Pieces);
+                yield return (end - passed, false);
+                passed = end;
             }
 
             yield break;
         }
 
-        long reached = from;
         foreach (long moment in split.StepAround)
         {
-            long until = Math.Min(end, moment + margin);
-            if (until <= reached)
+            foreach ((long until, bool steps) in new[] { (moment - margin, false), (moment + margin, true) })
             {
-                continue;
+                long pass = Math.Min(gameMs - passed, until - now());
+                if (pass > 0)
+                {
+                    passed += pass;
+                    yield return (pass, steps);
+                }
             }
-
-            if (moment - margin > reached)
-            {
-                yield return (moment - margin, false);
-            }
-
-            yield return (reached = until, true);
         }
 
-        if (reached < end)
+        if (passed < gameMs)
         {
-            yield return (end, false);
+            yield return (gameMs - passed, false);
         }
     }
 
@@ -422,7 +424,7 @@ internal static class SimWorldCommand
     private static string? FirstDifference(ModuleSet set, byte[] start, long gameMs, Split split, Ran whole, Ran other, CalendarConfig calendar)
     {
         long from = Loaded(set, start).Time.GameMs;
-        long wakeAt = 0;
+        long beforeWake = 0;
         string? atWake = null;
         for (int index = 0; index < Math.Max(whole.Wakes.Count, other.Wakes.Count) && atWake is null; index++)
         {
@@ -431,7 +433,7 @@ internal static class SimWorldCommand
             if (expected is null || actual is null)
             {
                 GroupTrace extra = (expected ?? actual)!;
-                wakeAt = extra.NowMs;
+                beforeWake = Before(index, extra, expected is null ? split : OneJump);
                 atWake = $"{calendar.DateAt(extra.NowMs).Formatted} ({extra.NowMs} ms): only {(expected is null ? split.Name : "one jump")} woke {extra.Simulation} \"{extra.Group}\" ({extra.Cause})";
                 break;
             }
@@ -440,14 +442,14 @@ internal static class SimWorldCommand
             if (path is not null)
             {
                 GroupTrace first = expected.NowMs <= actual.NowMs ? expected : actual;
-                wakeAt = first.NowMs;
+                beforeWake = Before(index, first, first == expected ? OneJump : split);
                 atWake = $"{calendar.DateAt(first.NowMs).Formatted} ({first.NowMs} ms), when {first.Simulation} \"{first.Group}\" woke: {path} is {before} in one jump and {after} in {split.Name}";
             }
         }
 
         // Unless the worlds already differ just before that wake, it is where they part.
-        long differs = atWake is null ? gameMs : wakeAt - from - 1;
-        if (differs <= 0 || DifferenceAfter(differs) is not string left)
+        long differs = atWake is null ? gameMs : beforeWake;
+        if (differs <= 0 || DifferenceAfter(differs) is not string found)
         {
             return atWake;
         }
@@ -458,7 +460,7 @@ internal static class SimWorldCommand
             long middle = same + ((differs - same) / 2);
             if (DifferenceAfter(middle) is string there)
             {
-                (differs, left) = (middle, there);
+                (differs, found) = (middle, there);
             }
             else
             {
@@ -466,11 +468,41 @@ internal static class SimWorldCommand
             }
         }
 
-        return $"{calendar.DateAt(from + differs).Formatted} ({from + differs} ms): {left}";
+        return found;
 
-        string? DifferenceAfter(long length) => length == gameMs
-            ? WorldDifference(set, whole, other, split)
-            : WorldDifference(set, Pass(set, start, length, OneJump), Pass(set, start, length, split), split);
+        string? DifferenceAfter(long length)
+        {
+            Ran one = length == gameMs ? whole : Pass(set, start, length, OneJump);
+            Ran two = length == gameMs ? other : Pass(set, start, length, split);
+            long at = one.State.Time.GameMs;
+            return WorldDifference(set, one, two, split) is string left ? $"{calendar.DateAt(at).Formatted} ({at} ms): {left}" : null;
+        }
+
+        // How much time to pass to stop just short of a wake: what the clock says, unless the world jumped on the way.
+        long Before(int index, GroupTrace wake, Split run)
+        {
+            if (whole.State.Time.GameMs <= from + gameMs && other.State.Time.GameMs <= from + gameMs)
+            {
+                return wake.NowMs - from - 1;
+            }
+
+            long before = 0;
+            long reaches = gameMs;
+            while (reaches - before > 1)
+            {
+                long middle = before + ((reaches - before) / 2);
+                if (Pass(set, start, middle, run).Wakes.Count > index)
+                {
+                    reaches = middle;
+                }
+                else
+                {
+                    before = middle;
+                }
+            }
+
+            return before;
+        }
     }
 
     private static JsonElement Comparable(GroupTrace wake, CalendarConfig calendar) =>
