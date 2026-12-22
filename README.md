@@ -351,7 +351,7 @@ module authoring & paired-workspace playbook (including ruleset vs. campaign
 boundaries, auto-bridged TS APIs, cross-module panel reads, and Asset Studio
 integration). External C# module baking (`"native"` in `module.json`,
 `tales schema native`) is currently shelved in favor of Data + bounded TS +
-promoting shared mechanisms into Tales C#; existing fixtures still verify with
+promoting shared mechanisms into Tales C#, and a build bakes only when asked to; existing fixtures still verify with
 `dotnet build src/RustyTales.Cli -p:TalesWorkspaces=$PWD/tests/Fixtures/volley-workspace`.
 
 ### 6. Import a Dungeon Craft (UAF) or FRUA (.DSN) design

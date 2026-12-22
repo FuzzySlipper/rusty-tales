@@ -2,10 +2,11 @@
   <!-- Baking native module domains, shared by RustyTales.Baked (TalesBakeHalf
        "domains") and RustyTales.Baked.Game ("game").
 
-       TalesWorkspaces names authoring workspaces (directories holding a
-       tales.json), separated like PATH; it defaults to $(TALES_WORKSPACES),
-       the variable the Game reads their content from, so one name brings a
-       workspace's content and its native code. Every module in a workspace's
+       Baking is shelved, so a build bakes only when asked. TalesWorkspaces
+       names the authoring workspaces to bake (directories holding a
+       tales.json), separated like PATH. TALES_BAKE=1 in the environment sets
+       it to $(TALES_WORKSPACES), the variable the Game reads workspaces'
+       content from, which on its own bakes nothing. Every module in a workspace's
        authoring.modules whose module.json declares "native" is baked: its
        native/ sources (outside native/game/) compile into RustyTales.Baked,
        its native/game/ sources into RustyTales.Baked.Game, and the generated
@@ -13,7 +14,7 @@
        TalesWorkspaces nothing is baked and the Unbaked/ lists, which are
        empty, compile instead. -->
   <PropertyGroup>
-    <TalesWorkspaces Condition="'$(TalesWorkspaces)' == ''">$(TALES_WORKSPACES)</TalesWorkspaces>
+    <TalesWorkspaces Condition="'$(TalesWorkspaces)' == '' and ('$(TALES_BAKE)' == '1' or '$(TALES_BAKE)' == 'true')">$(TALES_WORKSPACES)</TalesWorkspaces>
     <TalesBaking Condition="'$(TalesWorkspaces)' != ''">true</TalesBaking>
   </PropertyGroup>
 

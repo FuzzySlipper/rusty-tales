@@ -39,7 +39,7 @@ public static class NativeDomains
     {
         string? workspaceFile = manifest.Source is DirectoryModuleSource directory ? Workspace.FindManifest(directory.Directory) : null;
         string workspace = workspaceFile is null ? "<workspace>" : Path.GetDirectoryName(workspaceFile)!;
-        return $"Build Tales with the workspace that authors it: in {workspace} run `node tales.mjs build` (Tales at the commit its tales.json records; `node tales.mjs tales ...` runs this command baked), "
-            + $"or in a Tales checkout run `dotnet build src/RustyTales.Cli -p:TalesWorkspaces={workspace}` for `tales` and `TALES_WORKSPACES={workspace} rusty dev` for the Game. `tales schema native` explains baking.";
+        return $"Baking is shelved and off unless asked for. To bake it, build Tales with the workspace that authors it: in {workspace} run `TALES_BAKE=1 node tales.mjs build` (Tales at the commit its tales.json records; `TALES_BAKE=1 node tales.mjs tales ...` runs this command baked), "
+            + $"or in a Tales checkout run `dotnet build src/RustyTales.Cli -p:TalesWorkspaces={workspace}` for `tales` and `TALES_BAKE=1 TALES_WORKSPACES={workspace} rusty dev` for the Game. `tales schema native` explains baking.";
     }
 }

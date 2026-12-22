@@ -744,11 +744,15 @@ script decides, native supplies mechanisms.**
   tactics domain's interrupt and follow-up choices.
   Nothing bypasses Kernel state, saves, commands or facts.
 
+The native tier is **shelved**: new modules use data and TypeScript, and a
+build bakes native domains only when it is asked to.
+
 A native domain is **baked** into Tales at build time, never loaded at run
 time: NativeAOT can't load assemblies, and Tales stays the one host, the one
-`tales` CLI and the one Engine pin. A build names authoring workspaces with
-`TalesWorkspaces` (or `TALES_WORKSPACES`, the variable the Game already reads
-their content from), and every authored module there that declares `native`
+`tales` CLI and the one Engine pin. A build that bakes names authoring
+workspaces with `TalesWorkspaces`, or sets `TALES_BAKE=1` to bake the ones in
+`TALES_WORKSPACES`. That variable alone only tells the Game whose modules to
+serve. Every authored module there that declares `native`
 is compiled in: `native/` against the Sdk into `RustyTales.Baked`, which both
 `tales` and the Game register, and `native/game/` (the Engine renderers for
 the renderer kinds the domain declares) into the Game-only
@@ -762,7 +766,7 @@ identity, so a save notes a changed domain as a changed module, and the
 domain's own save section carries its format version. A consumer repository
 with native modules records the Tales commit it builds against in its
 `tales.json` (`tales workspace pair`) and builds from its own side
-(`node tales.mjs dev`), so a working pair is always written down.
+(`TALES_BAKE=1 node tales.mjs dev`), so a working pair is always written down.
 
 #### Scripts
 

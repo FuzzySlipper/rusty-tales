@@ -404,9 +404,8 @@ carries the ones its campaigns load.
 
 ### A Tales commit (`tales workspace pair`)
 
-A repository whose modules carry native domains (`tales-rifles` and the other
-consumers that bake C#) builds Tales from source with the workspace baked in,
-so it pins the exact `rusty-tales` commit it runs against:
+A repository that builds Tales from source pins the exact `rusty-tales` commit
+it runs against:
 
 ```text
 my-game/
@@ -483,12 +482,17 @@ directly into `RustyTales` C#. Do not add new `native/` C# domains in
 downstream repos unless a concrete requirement proves TS + promoted Tales C#
 cannot carry it.
 
+Baking is off unless a build asks for it: `TalesWorkspaces` names the
+workspaces to bake, or `TALES_BAKE=1` bakes the ones `TALES_WORKSPACES` names.
+`TALES_WORKSPACES` on its own only serves their modules. In a paired
+repository, use `TALES_BAKE=1 node tales.mjs dev`, `build` or `tales`.
+
 Existing fixture domains (`tests/Fixtures/volley-workspace`) remain supported
 and verified by CI:
 
 ```bash
 dotnet build src/RustyTales.Cli -p:TalesWorkspaces=$PWD/tests/Fixtures/volley-workspace
-TALES_WORKSPACES=$PWD/tests/Fixtures/volley-workspace rusty dev
+TALES_BAKE=1 TALES_WORKSPACES=$PWD/tests/Fixtures/volley-workspace rusty dev
 ```
 
 Baked code compiles against `RustyTales.Sdk` and `RustyTales.Kernel` only, is

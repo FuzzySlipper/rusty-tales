@@ -68,7 +68,7 @@ internal static class SchemaCommand
         new("live-combat", "Script commands and JSON observations for a suspended fight.", (output, _) => LiveCombat(output)),
         new("import", "Dungeon Craft (UAF) and binary FRUA (.DSN) module importers.", (output, _) => ImportTopic(output)),
         new("domains", "The registered domains and what each adds: types, kinds, commands, save sections, steps.", (output, domains) => Domains(output, domains)),
-        new("native", "A module's own C# domain (native/), baked into Tales at build time.", (output, domains) => Native(output, domains)),
+        new("native", "Shelved: a module's own C# domain (native/), baked into Tales at build time only when a build asks for it.", (output, domains) => Native(output, domains)),
         new("scripts", "A module's TypeScript: hooks, events, queries, operations and the state it keeps.", (output, domains) => Scripts(output, domains)),
     ];
 
@@ -885,7 +885,7 @@ internal static class SchemaCommand
                         name = "tales",
                         required = false,
                         kind = "object",
-                        description = "The Tales a workspace with native module domains builds against. `tales workspace pair` writes it and the tales.mjs driver; `node tales.mjs dev|build|tales` fetches Tales at the commit and builds it with the workspace's native domains baked in.",
+                        description = "The Tales commit a workspace builds against. `tales workspace pair` writes it and the tales.mjs driver; `node tales.mjs dev|build|tales` fetches Tales at the commit and runs it on the workspace's modules. With TALES_BAKE=1 it also bakes in their native domains (shelved).",
                         fields = new object[]
                         {
                             new { name = "repository", required = true, kind = "git URL or path", description = "The rusty-tales repository to fetch from." },
@@ -915,9 +915,9 @@ internal static class SchemaCommand
         output.Line("    modules (required): explicit module source directories; canon, prompts and art stay outside them.");
         output.Line("    staging (required): generated clean staging directory, commonly .tales/staged.");
         output.Line("    exports (required): generated exported container directory, commonly exports.");
-        output.Line("  tales (optional): { \"repository\", \"commit\" }, the Tales a workspace with native domains builds against.");
+        output.Line("  tales (optional): { \"repository\", \"commit\" }, the Tales commit a workspace builds against.");
         output.Line("    `tales workspace pair [<path>]` records this tales's own commit and writes tales.mjs; `node tales.mjs dev` then");
-        output.Line("    fetches Tales at that commit into .tales/rusty-tales and runs the Game with the workspace baked in (`tales schema native`).");
+        output.Line("    fetches Tales at that commit into .tales/rusty-tales and runs the Game on the workspace's modules.");
         output.Line("Run `tales workspace build` to validate and stage only authoring.modules; run `tales workspace export` to pack each staged module independently, or `tales workspace install` to pack them into the Game's module library; `tales workspace pack --out <page>/workspace` packs the changed ones for a browser playtest page.");
         output.Line("Build reports included runtime files and unresolved dependencies as JSON. A generated root must stay outside module sources and editable roots before it can be cleaned.");
         output.Line();
@@ -934,6 +934,9 @@ internal static class SchemaCommand
         List<ITalesDomain> baked = domains.Domains.Skip(TalesDomains.BuiltIn.Count).ToList();
         string[] text =
         [
+            "SHELVED: write new modules in data and TypeScript (`tales schema scripts`). A build bakes native domains only",
+            "when asked to (see Baking below), and what is baked already keeps working.",
+            "",
             "A module may carry its own C# domain in its native/ folder: rules too heavy or too structural for data",
             "and scripts (procedural generation, tactical or world simulation). Tales bakes it in at build time; nothing",
             "loads code at run time. Declare it in module.json:",
@@ -957,13 +960,13 @@ internal static class SchemaCommand
             "threads and tasks, and System.IO file access in baked code: use the context's dice, the generator layer's Random,",
             "the Kernel clock, and definitions and save sections.",
             "",
-            "Baking: build Tales with TalesWorkspaces (MSBuild) or TALES_WORKSPACES (environment) naming authoring workspaces,",
-            "separated like PATH. Each authored module (tales.json authoring.modules) that declares native is baked, and",
-            "the Game serves the same workspaces' modules:",
+            "Baking is off by default. To turn it on, name the authoring workspaces to bake, separated like PATH, in",
+            "TalesWorkspaces (MSBuild), or set TALES_BAKE=1 to bake the ones TALES_WORKSPACES names. TALES_WORKSPACES on its",
+            "own only serves their modules in the Game. Each authored module (tales.json authoring.modules) that declares native is baked:",
             "  dotnet build src/RustyTales.Cli -p:TalesWorkspaces=<workspace>      a baked tales",
-            "  TALES_WORKSPACES=<workspace> rusty dev                               a baked Game; it rebuilds on native/ edits",
+            "  TALES_BAKE=1 TALES_WORKSPACES=<workspace> rusty dev                  a baked Game; it rebuilds on native/ edits",
             "A consumer repository records the Tales commit it builds against with `tales workspace pair <workspace>` and",
-            "builds from its own side with `node tales.mjs dev | build | tales ...` (`tales schema workspace`).",
+            "builds from its own side with `node tales.mjs dev | build | tales ...` (`tales schema workspace`), baking with TALES_BAKE=1.",
             "A module whose domain this build lacks doesn't load: module validation names it (native.not-baked) and says how to bake it.",
         ];
         if (output.Json)

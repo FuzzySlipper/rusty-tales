@@ -1,13 +1,15 @@
 // Builds and runs this workspace's game on the Tales commit its tales.json
-// records ("tales": { "repository", "commit" }), with the workspace's native
-// module domains baked in and its modules served. Written by
-// `tales workspace pair`; the Tales docs (docs/authoring-workspaces.md) say more.
+// records ("tales": { "repository", "commit" }), with the workspace's modules served.
+// Written by `tales workspace pair`; the Tales docs (docs/authoring-workspaces.md) say more.
 //
 //   node tales.mjs sync              fetch Tales at the recorded commit into .tales/rusty-tales and `rusty install` its Engine pair
-//   node tales.mjs dev [args]        rusty dev on the Tales Game, baked with this workspace (`dev start --label me`, `dev stop`)
+//   node tales.mjs dev [args]        rusty dev on the Tales Game, serving this workspace (`dev start --label me`, `dev stop`)
 //   node tales.mjs build [args]      rusty build on the same (`build --aot`)
-//   node tales.mjs tales [args]      the baked tales CLI (`tales module validate modules/x`, `tales play ...`)
+//   node tales.mjs tales [args]      the tales CLI at that commit (`tales module validate modules/x`, `tales play ...`)
 //   node tales.mjs pin               record the commit TALES_SOURCE is at as the pair
+//
+// TALES_BAKE=1 also bakes in the native C# domains of this workspace's modules
+// (shelved; `tales schema native`).
 //
 // TALES_SOURCE=<rusty-tales checkout> uses that checkout as it is instead of
 // .tales/rusty-tales, for changing Tales and this workspace together; `pin`

@@ -140,8 +140,8 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         {
             writer.WriteLine($"{Display(workspace!.ManifestPath)} now builds against Tales {pairing!.Commit} ({pairing.Repository}).");
             writer.WriteLine($"  {Display(Path.Combine(workspace.RootDirectory, WorkspacePairing.DriverName))} builds and runs it from the workspace:");
-            writer.WriteLine("    node tales.mjs dev        the Game, with the workspace's native domains baked in and its modules served");
-            writer.WriteLine("    node tales.mjs tales ...  the baked tales CLI");
+            writer.WriteLine("    node tales.mjs dev        the Game, serving the workspace's modules");
+            writer.WriteLine("    node tales.mjs tales ...  the tales CLI at that commit");
             writer.WriteLine($"  Tales is fetched into {WorkspacePairing.CheckoutDirectory} (ignored by git); TALES_SOURCE=<checkout> uses one of yours instead.");
         }
         else

@@ -28,8 +28,8 @@ internal enum BakeHalf
 /// Finds the modules to bake in a list of workspaces and writes what the
 /// baked assemblies compile. The modules are each workspace's authored
 /// modules (<c>authoring.modules</c> in its <c>tales.json</c>) that declare
-/// <c>native</c>: the same workspaces <c>TALES_WORKSPACES</c> gives the Game
-/// their content from.
+/// <c>native</c>. With <c>TALES_BAKE=1</c> they are the workspaces
+/// <c>TALES_WORKSPACES</c> gives the Game their content from.
 /// </summary>
 internal static class Baking
 {

@@ -44,7 +44,7 @@
     <ProjectReference Include="../RustyTales.Inference/RustyTales.Inference.csproj" />
     <ProjectReference Include="../RustyTales.Presentation/RustyTales.Presentation.csproj" />
     <!-- The native module domains this build bakes in and their renderers
-         (none unless TalesWorkspaces, or TALES_WORKSPACES, names workspaces). -->
+         (none unless TalesWorkspaces or TALES_BAKE=1 asks for it; see Baking.targets). -->
     <ProjectReference Include="../RustyTales.Baked.Game/RustyTales.Baked.Game.csproj" />
     <InternalsVisibleTo Include="RustyTales.Tests" />
     <!-- A release that rusty build writes ships the tales CLI in tools/RustyTales.Cli/, on its own .NET. -->

@@ -1246,10 +1246,11 @@ step.
 
 A module's own C# domain lives in its `native/` folder and is named by
 `module.json` (`"native": { "domain", "game", "sdk" }`, read into
-`ModuleNative` by the Kernel's `ManifestReader`). A build bakes it in:
+`ModuleNative` by the Kernel's `ManifestReader`). Baking is shelved, so a
+build bakes it in only when asked:
 
 - `src/RustyTales.Baked/Baking.targets` reads `TalesWorkspaces`, which
-  defaults to `$(TALES_WORKSPACES)`. When it is set, a target before
+  `TALES_BAKE=1` sets to `$(TALES_WORKSPACES)`. When it is set, a target before
   `CoreCompile` runs `RustyTales.Bake` (a `ProjectReference` that is built,
   never referenced), which reads each workspace's `tales.json` and authored
   module manifests with the Kernel's own `Workspace` and `ManifestReader`, and

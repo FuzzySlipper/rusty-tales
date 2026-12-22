@@ -92,7 +92,7 @@ public sealed class NativeDomainTests
         Assert.Contains("native.not-baked", text, StringComparison.Ordinal);
         Assert.Contains("Volley.Native.VolleyDomain", text, StringComparison.Ordinal);
         Assert.Contains($"-p:TalesWorkspaces={VolleyWorkspace}", text, StringComparison.Ordinal);
-        Assert.Contains("node tales.mjs build", text, StringComparison.Ordinal);
+        Assert.Contains("TALES_BAKE=1 node tales.mjs build", text, StringComparison.Ordinal);
 
         // It stops there, rather than as every firearm whose type it doesn't know.
         Assert.DoesNotContain("firearm", text, StringComparison.Ordinal);
@@ -200,6 +200,32 @@ public sealed class NativeDomainTests
         Assert.Null(Workspace.Read(scratch.Root, problems)?.Tales);
         Assert.Contains(problems, problem => problem.Rule == "workspace.tales.commit" && problem.JsonPath == "$.tales.commit");
         Assert.Contains(problems, problem => problem.Rule == "workspace.tales.repository");
+    }
+
+    [Theory]
+    [InlineData(null, "", "")]
+    [InlineData("0", "", "")]
+    [InlineData("1", "", "true")]
+    [InlineData(null, "-p:TalesWorkspaces=", "true")]
+    public async Task Naming_a_workspace_to_play_bakes_nothing_unless_asked(string? bake, string option, string baking)
+    {
+        ProcessStartInfo start = new(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet") { RedirectStandardOutput = true };
+        start.ArgumentList.Add("msbuild");
+        start.ArgumentList.Add(Path.Combine(Rules.RepositoryRoot, "src", "RustyTales.Baked", "RustyTales.Baked.csproj"));
+        start.ArgumentList.Add("-nodeReuse:false");
+        start.ArgumentList.Add("-getProperty:TalesBaking");
+        if (option.Length > 0)
+        {
+            start.ArgumentList.Add(option + VolleyWorkspace);
+        }
+
+        start.Environment["TALES_WORKSPACES"] = VolleyWorkspace;
+        start.Environment["TALES_BAKE"] = bake;
+
+        using Process evaluation = Process.Start(start)!;
+        string output = await evaluation.StandardOutput.ReadToEndAsync();
+        await evaluation.WaitForExitAsync();
+        Assert.Equal((0, baking), (evaluation.ExitCode, output.Trim()));
     }
 
     [Fact]
