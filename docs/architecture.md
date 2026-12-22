@@ -952,8 +952,8 @@ avatar, has no board and none of this.
   `PerCell`; by default the board spans its cell) and adds the cell.
   `FormationPosition` is a coordinate (`Key`, x,y, is how commands and saves
   name it) with an optional label no rule reads.
-- `FormationState` and `FormationSection` (the `formation` save section) hold
-  the committed positions (x,y) by member, an open draft and a re-forming in
+- `FormationState` and `FormationSection` (the version 2 `formation` save section) hold
+  the committed positions (x,y) by character ID, an open draft and a re-forming in
   progress (its action, moves and who is in place). Members without a saved
   position take free ones in `fill` order.
 - The `formation` command shows the committed formation; `formation place
@@ -977,7 +977,7 @@ avatar, has no board and none of this.
   `strikeable` false), then the positions off the line, nearest it first.
   The read-only `tactics.screen` hook point (`FormationHooks`) gets where the
   blow came from (local and world) and the cast's path as `FormationStep`
-  records (local and world points, label, member, strikeable, on the line,
+  records (local and world points, label, holder ID, strikeable, on the line,
   roles); its data hook takes the first strikeable holder, and a module's
   script or C# hook may pick another holder on the path or answer null
   (nobody), as the test's "a gap exposes the commander" domain does.

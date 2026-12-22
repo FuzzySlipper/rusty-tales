@@ -126,7 +126,7 @@ public sealed class Continuous3DTacticsTests
                 {
                     string? active = tactics.Pacing.CurrentActor;
                     Assert.NotNull(active);
-                    if (active!.EndsWith(":Ada", StringComparison.Ordinal))
+                    if (active!.EndsWith($":{state.Party[0].Id}", StringComparison.Ordinal))
                     {
                         adaTurnsInRound1++;
                         if (!deferredOnce && adaTurnsInRound1 == 2)

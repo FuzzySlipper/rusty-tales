@@ -77,7 +77,7 @@ public sealed class ScriptReadsTests
                         && item.states.some(s => s.key === "loaded" && s.flag));
                     if (loadedMusket) {
                         shooters.push(m.name);
-                        op({ op: "start_action", actor: m.name, action: "rules:fire", at: foe.id });
+                        op({ op: "start_action", actor: m.id, action: "rules:fire", at: foe.id });
                     }
                 }
 
@@ -134,11 +134,11 @@ public sealed class ScriptReadsTests
         Assert.Contains(transcript.EnumerateArray(), step =>
             step.GetProperty("facts").EnumerateArray().Any(f =>
                 f.GetProperty("kind").GetString() == "action_phase"
-                && f.GetProperty("phase").GetProperty("actor").GetString() == "Ada"));
+                && f.GetProperty("phase").GetProperty("name").GetString() == "Ada"));
         Assert.DoesNotContain(transcript.EnumerateArray(), step =>
             step.GetProperty("facts").EnumerateArray().Any(f =>
                 f.GetProperty("kind").GetString() == "action_phase"
-                && f.GetProperty("phase").GetProperty("actor").GetString() == "Brom"));
+                && f.GetProperty("phase").GetProperty("name").GetString() == "Brom"));
 
         // Save/resume determinism: after resuming, Ada's musket is unloaded (fire set loaded=false), so volley refuses cleanly.
         scratch.Write("again.script", "volley\n");

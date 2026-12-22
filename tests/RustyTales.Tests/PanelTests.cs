@@ -85,7 +85,7 @@ public sealed class PanelTests
     {
         JsonNode formation = runner.Rules.Domains.Slices.Single(slice => slice.Key == "formation").Project(context)!;
         JsonNode position = formation["positions"]!.AsArray().Single(position => position!["roles"]!.AsArray().Any(entry => entry!.GetValue<string>() == role))!;
-        return position["member"]?.GetValue<string>();
+        return position["member_name"]?.GetValue<string>();
     }
 
     /// <summary>The skirmish copied into <paramref name="scratch"/>, its squad standing in the command line.</summary>
@@ -115,9 +115,11 @@ public sealed class PanelTests
         JsonNode formation = runner.Rules.Domains.Slices.Single(slice => slice.Key == "formation").Project(context)!;
         Assert.True(formation["draft"]!.GetValue<bool>());
         JsonNode corner = Assert.Single(formation["positions"]!.AsArray(), position => position!["at"]!.ToJsonString() == "[-1,-1]")!;
-        Assert.Equal("Pike", corner["member"]!.GetValue<string>());
+        string pikeId = runner.State.Party.Single(member => member.Name == "Pike").Id;
+        Assert.Equal(pikeId, corner["member"]!.GetValue<string>());
+        Assert.Equal("Pike", corner["member_name"]!.GetValue<string>());
         Assert.Contains(formation["coverage"]!.AsArray(), approach => approach!["from"]!.ToJsonString() == "[1,-1]" && approach["exposed"]!.GetValue<bool>());
-        Assert.Contains(formation["moves"]!.AsArray(), move => move!["member"]!.GetValue<string>() == "Pike" && move["to"]!.GetValue<string>() == "-1,-1");
+        Assert.Contains(formation["moves"]!.AsArray(), move => move!["member"]!.GetValue<string>() == pikeId && move["member_name"]!.GetValue<string>() == "Pike" && move["to"]!.GetValue<string>() == "-1,-1");
     }
 
     [Fact]

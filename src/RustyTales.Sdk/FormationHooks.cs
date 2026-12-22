@@ -26,7 +26,7 @@ public static class FormationHooks
             ScriptField.RecordOf("at", Point, "Where it stands on the board, in local coordinates."),
             ScriptField.RecordOf("world", Point, "Where that is in the world: the body's cell centre plus the local coordinate turned by the body's facing, times the board's pitch."),
             new("label", ExprType.Text, "The position's label, or \"\" when it has none. No rule reads it."),
-            new("member", ExprType.Text, "Who holds it (a name), or \"\" when nobody does."),
+            new("member", ExprType.Text, "Holder ID (a party character ID or a body member ID), or \"\" when nobody holds it."),
             new("strikeable", ExprType.Boolean, "Whether its holder can be struck: never for an empty position or a member out of the fight, else the formation's strikeable."),
             new("on_line", ExprType.Boolean, "Whether the blow's line crosses it. Positions off the line follow those on it, nearest the line first."),
             new("roles", ExprType.Text, "The position's roles (such as commander).", List: true),

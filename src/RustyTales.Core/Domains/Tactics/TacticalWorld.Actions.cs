@@ -41,16 +41,16 @@ internal sealed partial class TacticalWorld
             if (CompanionsActive && Campaign.Party.Count > 0)
             {
                 Character leader = Campaign.Party[ActiveLeaderIndex];
-                return [new Actor(body, leader.Name, leader.Name, leader)];
+                return [new Actor(body, leader.Id, leader.Name, leader)];
             }
 
-            return Campaign.Party.Select(member => new Actor(body, member.Name, member.Name, member)).ToList();
+            return Campaign.Party.Select(member => new Actor(body, member.Id, member.Name, member)).ToList();
         }
 
         if (placement.CompanionPartyIndex is int compIdx && compIdx >= 0 && compIdx < Campaign.Party.Count)
         {
             Character comp = Campaign.Party[compIdx];
-            return [new Actor(body, comp.Name, comp.Name, comp)];
+            return [new Actor(body, comp.Id, comp.Name, comp)];
         }
 
         if (placement.Members.Count > 0)

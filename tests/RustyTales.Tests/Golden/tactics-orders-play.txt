@@ -13,8 +13,8 @@ seed 1
   The party is in Catacomb at [0, 0], facing east.
 > members
   Members at 0 ms:
-  Ada (Ada) of The lantern crew: hp 20/20
-  Brom (Brom) of The lantern crew: hp 20/20
+  Ada (tactics-crawler.ada) of The lantern crew: hp 20/20
+  Brom (tactics-crawler.brom) of The lantern crew: hp 20/20
   Ghoul (ghoul) of Ghoul: hp 6/6
   Tomb rat 1 (rats.1) of Rat pack: hp 2/2
   Tomb rat 2 (rats.2) of Rat pack: hp 2/2
@@ -59,8 +59,8 @@ seed 1
   A dirge rises from the dark as the dead lie still again.
 > members
   Members at 2000 ms:
-  Ada (Ada) of The lantern crew: hp 19/20; Chilled
-  Brom (Brom) of The lantern crew: hp 20/20
+  Ada (tactics-crawler.ada) of The lantern crew: hp 19/20; Chilled
+  Brom (tactics-crawler.brom) of The lantern crew: hp 20/20
   Tomb rat 1 (rats.1) of Rat pack: hp 2/2
   Tomb rat 2 (rats.2) of Rat pack: hp 2/2
   Tomb rat 3 (rats.3) of Rat pack: hp 2/2
@@ -73,8 +73,8 @@ seed 1
   Ada is no longer Chilled.
 > members
   Members at 4000 ms:
-  Ada (Ada) of The lantern crew: hp 19/20
-  Brom (Brom) of The lantern crew: hp 20/20
+  Ada (tactics-crawler.ada) of The lantern crew: hp 19/20
+  Brom (tactics-crawler.brom) of The lantern crew: hp 20/20
   Tomb rat 1 (rats.1) of Rat pack: hp 2/2
   Tomb rat 2 (rats.2) of Rat pack: hp 2/2
   Tomb rat 3 (rats.3) of Rat pack: hp 2/2
@@ -186,8 +186,8 @@ seed 1
   Brom finishes Spear at 7600 ms.
 > members
   Members at 8100 ms:
-  Ada (Ada) of The lantern crew: hp 13/20; Chilled
-  Brom (Brom) of The lantern crew: hp 19/20; Chilled
+  Ada (tactics-crawler.ada) of The lantern crew: hp 13/20; Chilled
+  Brom (tactics-crawler.brom) of The lantern crew: hp 19/20; Chilled
   defeated here: ghoul, rats
 [exit 0]
 

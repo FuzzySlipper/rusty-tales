@@ -144,7 +144,8 @@ internal sealed partial class TacticalWorld
 
             Actor? hitActor = members[index];
             string? memberName = hitActor?.Member?.Name ?? (hitActor?.Fighter is not null && placement.Members.Count > 1 ? hitActor.Name : null);
-            _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, memberName, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, projectile, struck.X, struck.Y, NowMs));
+            string? memberId = hitActor is { Member: not null } or { Fighter: not null } ? hitActor.Id : null;
+            _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, memberName, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, projectile, struck.X, struck.Y, NowMs, memberId));
             if (index == 0)
             {
                 if (placement.ActorId is string linkedActor && by is not null && PlacementOf(by.Body).Party)

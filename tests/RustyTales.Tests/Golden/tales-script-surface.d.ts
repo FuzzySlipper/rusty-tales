@@ -154,7 +154,7 @@ interface FormationStep {
     readonly world: BoardPoint;
     /** The position's label, or "" when it has none. No rule reads it. */
     readonly label: string;
-    /** Who holds it (a name), or "" when nobody does. */
+    /** Holder ID (a party character ID or a body member ID), or "" when nobody holds it. */
     readonly member: string;
     /** Whether its holder can be struck: never for an empty position or a member out of the fight, else the formation's strikeable. */
     readonly strikeable: boolean;
@@ -538,8 +538,10 @@ interface FormationSlot {
     readonly fixed: boolean;
     /** True when the occupant falling triggers party defeat. */
     readonly vital: boolean;
-    /** Name of the party member holding this position, or null when empty. */
+    /** ID of the character holding this position, or null when empty. */
     readonly member: string | null;
+    /** Display name of the occupant, or null when empty. */
+    readonly member_name: string | null;
     /** True when occupied by a standing party member. */
     readonly alive: boolean;
     /** True when occupied by a member currently running a timed_action. */
@@ -606,7 +608,7 @@ interface TacticalBodyInfo {
 
 /** One member of a tactical body and its current vitality, tracks, conditions, and action status. */
 interface TacticalMember {
-    /** Member ID (party member name for the party body, monster member ID otherwise). */
+    /** Member ID (party character ID for the party body, monster member ID otherwise). */
     readonly id: string;
     /** Display name. */
     readonly name: string;

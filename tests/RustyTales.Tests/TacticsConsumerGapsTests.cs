@@ -128,7 +128,8 @@ public sealed class TacticsConsumerGapsTests
         ada.Tracks["hp"].Current = 10;
         List<PlayFact> aimFacts = runner.Execute("act mend_ally Brom", DeterministicRandom.Shared);
         ActionAimedFact aimed = Assert.Single(aimFacts.OfType<ActionAimedFact>());
-        Assert.Equal("Ada", aimed.Target);
+        Assert.Equal(ada.Id, aimed.Target);
+        Assert.Equal("Ada", aimed.TargetName);
         runner.Execute("wait 200ms", DeterministicRandom.Shared);
         Assert.Equal(15, ada.Tracks["hp"].Current);
 

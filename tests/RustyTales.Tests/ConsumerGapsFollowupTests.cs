@@ -41,7 +41,8 @@ public sealed class ConsumerGapsFollowupTests
         // Advance 500 ms -> MUST stay in windup (never auto-commits)
         runner.Advance(500, DeterministicRandom.Shared);
         Assert.Equal(500, runner.State.Clock.ElapsedMs);
-        RunningAction? holding = tactics.Areas["gap-camp:arena"]["party"].Actors["Hero"].Action;
+        string heroId = runner.State.Party[0].Id;
+        RunningAction? holding = tactics.Areas["gap-camp:arena"]["party"].Actors[heroId].Action;
         Assert.NotNull(holding);
         Assert.True(holding!.Holding);
         Assert.Equal("windup", holding.PhaseName);
@@ -50,7 +51,7 @@ public sealed class ConsumerGapsFollowupTests
         // Save and reload while holding windup!
         CampaignRunner resumed = SaveAndReload(runner, set);
         TacticsState resumedTactics = TacticsDomain.StateOf(resumed.State.Domains);
-        RunningAction? reloadedHold = resumedTactics.Areas["gap-camp:arena"]["party"].Actors["Hero"].Action;
+        RunningAction? reloadedHold = resumedTactics.Areas["gap-camp:arena"]["party"].Actors[heroId].Action;
         Assert.NotNull(reloadedHold);
         Assert.True(reloadedHold!.Holding);
         Assert.Equal(1000, reloadedHold.FullChargeMs);

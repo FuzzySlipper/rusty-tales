@@ -308,7 +308,7 @@ public sealed record FormationShape(IDefinition Definition, string Name, IReadOn
 }
 
 /// <summary>One member's move in a re-forming: from one position to another.</summary>
-public sealed record FormationMove(string Member, string From, string To);
+public sealed record FormationMove(string Member, string From, string To, string? MemberName = null);
 
 /// <summary>A re-forming in progress: the change action each mover runs, and who has reached its effect.</summary>
 public sealed class FormationChange(string action, long startMs, IReadOnlyList<FormationMove> moves)
@@ -325,10 +325,10 @@ public sealed class FormationChange(string action, long startMs, IReadOnlyList<F
 /// <summary>The party formation's saved state: who holds which position, an open draft, and a re-forming in progress.</summary>
 public sealed class FormationState
 {
-    /// <summary>Positions (x,y) by member name, as committed. Members not in it take a free position when asked.</summary>
+    /// <summary>Positions (x,y) by character ID, as committed. Members not in it take a free position when asked.</summary>
     public SortedDictionary<string, string> Committed { get; set; } = new(StringComparer.Ordinal);
 
-    /// <summary>The plan being drafted, by member name; null when no draft is open.</summary>
+    /// <summary>The plan being drafted, by character ID; null when no draft is open.</summary>
     public SortedDictionary<string, string>? Draft { get; set; }
 
     public FormationChange? Change { get; set; }
@@ -342,7 +342,7 @@ public sealed class FormationSection : StateSection<FormationState>
 {
     public override string Id => "formation";
 
-    public override int Version => 1;
+    public override int Version => 2;
 
     public override FormationState Create() => new();
 
@@ -472,7 +472,7 @@ public sealed class FormationSection : StateSection<FormationState>
 /// <summary>
 /// A blow's cast through a group standing on a formation board, and the tactics.screen hooks'
 /// answer to it: the same for the party and for a monster group. Holders are keyed by
-/// position (x,y) and named by their actor ID (a party member's name).
+/// position (x,y) and named by their actor ID (a party character's ID).
 /// </summary>
 internal static class FormationCast
 {
@@ -576,7 +576,7 @@ public sealed class PartyFormation
 
     /// <summary>The position <paramref name="member"/> holds in the campaign's committed formation, or null when it has none.</summary>
     public static FormationPosition? PositionOf(CampaignRunner runner, Character member) =>
-        Of(runner) is PartyFormation formation && formation.Committed().TryGetValue(member.Name, out string? position)
+        Of(runner) is PartyFormation formation && formation.Committed().TryGetValue(member.Id, out string? position)
             ? formation.Shape.Position(position)
             : null;
 
@@ -616,26 +616,26 @@ public sealed class PartyFormation
         HashSet<string> taken = new(StringComparer.Ordinal);
         foreach (Character member in Party)
         {
-            if (saved.TryGetValue(member.Name, out string? position) && Shape.Position(position) is FormationPosition known && taken.Add(known.Key))
+            if (saved.TryGetValue(member.Id, out string? position) && Shape.Position(position) is FormationPosition known && taken.Add(known.Key))
             {
-                assigned[member.Name] = known.Key;
+                assigned[member.Id] = known.Key;
             }
         }
 
-        foreach (Character member in Party.Where(member => !assigned.ContainsKey(member.Name)))
+        foreach (Character member in Party.Where(member => !assigned.ContainsKey(member.Id)))
         {
-            if (fallback is not null && fallback.TryGetValue(member.Name, out string? kept) && Shape.Position(kept) is FormationPosition old && taken.Add(old.Key))
+            if (fallback is not null && fallback.TryGetValue(member.Id, out string? kept) && Shape.Position(kept) is FormationPosition old && taken.Add(old.Key))
             {
-                assigned[member.Name] = old.Key;
+                assigned[member.Id] = old.Key;
             }
         }
 
-        foreach (Character member in Party.Where(member => !assigned.ContainsKey(member.Name)))
+        foreach (Character member in Party.Where(member => !assigned.ContainsKey(member.Id)))
         {
             if (Shape.Fill.FirstOrDefault(key => !taken.Contains(key)) is string free)
             {
                 taken.Add(free);
-                assigned[member.Name] = free;
+                assigned[member.Id] = free;
             }
         }
 
@@ -643,14 +643,9 @@ public sealed class PartyFormation
     }
 
     /// <summary>The member <paramref name="word"/> names: a party number from 1, or a name.</summary>
-    public Character? Member(string word)
+    public Character? Member(string word, out bool ambiguous)
     {
-        if (int.TryParse(word, out int number))
-        {
-            return number >= 1 && number <= Party.Count ? Party[number - 1] : null;
-        }
-
-        return Party.FirstOrDefault(member => member.Name.Equals(word, StringComparison.OrdinalIgnoreCase));
+        return CharacterSelector.Find(Party, Party, word, partyAliases: true, out ambiguous);
     }
 
     /// <summary>
@@ -671,7 +666,7 @@ public sealed class PartyFormation
         }
 
         Dictionary<string, string> draft = new(Drafted(), StringComparer.Ordinal);
-        FormationPosition from = Shape.Position(draft[member.Name])!;
+        FormationPosition from = Shape.Position(draft[member.Id])!;
         if (from.Key == target.Key)
         {
             State.Draft = new SortedDictionary<string, string>(draft, StringComparer.Ordinal);
@@ -693,7 +688,7 @@ public sealed class PartyFormation
             draft[holder] = from.Key;
         }
 
-        draft[member.Name] = target.Key;
+        draft[member.Id] = target.Key;
         State.Draft = new SortedDictionary<string, string>(draft, StringComparer.Ordinal);
         return null;
     }
@@ -703,8 +698,8 @@ public sealed class PartyFormation
     {
         IReadOnlyDictionary<string, string> committed = Committed();
         IReadOnlyDictionary<string, string> drafted = Drafted();
-        return Party.Where(member => committed[member.Name] != drafted[member.Name])
-            .Select(member => new FormationMove(member.Name, committed[member.Name], drafted[member.Name]))
+        return Party.Where(member => committed[member.Id] != drafted[member.Id])
+            .Select(member => new FormationMove(member.Id, committed[member.Id], drafted[member.Id], member.Name))
             .ToList();
     }
 
@@ -728,7 +723,7 @@ public sealed class PartyFormation
 
     /// <summary>The party members holding positions in <paramref name="positions"/>, by position key (x,y): each one's name and whether they can be struck.</summary>
     private Dictionary<string, (string Member, bool Strikeable)> Holders(IReadOnlyDictionary<string, string> positions) =>
-        Party.Where(member => positions.ContainsKey(member.Name)).ToDictionary(member => positions[member.Name], member => (member.Name, Strikeable(member)), StringComparer.Ordinal);
+        Party.Where(member => positions.ContainsKey(member.Id)).ToDictionary(member => positions[member.Id], member => (member.Id, Strikeable(member)), StringComparer.Ordinal);
 
     /// <summary>The party's board where the party stands: its place and facing in its area.</summary>
     public BoardFrame Frame() => Shape.Frame(_campaign.X, _campaign.Y, _campaign.Facing);
@@ -747,7 +742,7 @@ public sealed class PartyFormation
             ScreenQuery query = FormationCast.Query(Shape, frame, body, Holders(positions), new BoardPoint(x * frame.PerCell, y * frame.PerCell));
             string? struck = FormationCast.Struck(context, query);
             ScreenStep? entry = query.Path.FirstOrDefault(step => step.OnLine);
-            coverage.Add(new FormationFact.Approach(x, y, struck, entry is null || !entry.Strikeable));
+            coverage.Add(new FormationFact.Approach(x, y, struck, entry is null || !entry.Strikeable, NameOf(struck)));
         }
 
         return coverage;
@@ -761,7 +756,7 @@ public sealed class PartyFormation
     public Character? Struck(DomainContext context, BoardFrame frame, string? body, BoardPoint from)
     {
         string? struck = FormationCast.Struck(context, FormationCast.Query(Shape, frame, body, Holders(Committed()), frame.ToLocal(from)));
-        return struck is null ? null : Party.First(member => member.Name == struck);
+        return struck is null ? null : Party.First(member => member.Id == struck);
     }
 
     /// <summary>The formation fact: the draft (with its moves) when <paramref name="draft"/>, else the committed formation.</summary>
@@ -770,7 +765,8 @@ public sealed class PartyFormation
         IReadOnlyDictionary<string, string> positions = draft ? Drafted() : Committed();
         Dictionary<string, string> holders = positions.ToDictionary(entry => entry.Value, entry => entry.Key, StringComparer.Ordinal);
         List<FormationFact.Place> places = Shape.Positions
-            .Select(position => new FormationFact.Place(position.X, position.Y, position.Label, position.Roles, position.Fixed, holders.GetValueOrDefault(position.Key)))
+            .Select(position => new FormationFact.Place(position.X, position.Y, position.Label, position.Roles, position.Fixed,
+                holders.GetValueOrDefault(position.Key), NameOf(holders.GetValueOrDefault(position.Key))))
             .ToList();
         return new FormationFact(
             Shape.Id,
@@ -779,8 +775,15 @@ public sealed class PartyFormation
             places,
             Coverage(context, positions),
             draft ? Moves() : [],
-            State.Change is FormationChange change ? new FormationFact.Changing(change.Action, change.StartMs, change.Moves, change.Arrived.ToList()) : null);
+            State.Change is FormationChange change
+                ? new FormationFact.Changing(change.Action, change.StartMs, DescribeMoves(change.Moves), change.Arrived.ToList())
+                : null);
     }
+
+    private string? NameOf(string? id) => id is null ? null : _campaign.Characters.AllCharacters.Find(id)?.Name;
+
+    internal IReadOnlyList<FormationMove> DescribeMoves(IEnumerable<FormationMove> moves) =>
+        moves.Select(move => move with { MemberName = NameOf(move.Member) }).ToList();
 
     /// <summary>
     /// Enriched projection slice for module panels: extends <see cref="FormationFact.Json"/> with
@@ -823,14 +826,14 @@ public sealed class PartyFormation
                 FormationPosition shapePos = Shape.Positions[i];
                 posObj["vital"] = shapePos.Vital;
 
-                string? memberName = posObj["member"] is JsonValue mv && mv.TryGetValue(out string? s) ? s : null;
-                int partyIdx = memberName is null ? -1 : -1;
+                string? memberId = posObj["member"] is JsonValue mv && mv.TryGetValue(out string? s) ? s : null;
+                int partyIdx = -1;
                 Character? member = null;
-                if (memberName is not null)
+                if (memberId is not null)
                 {
                     for (int p = 0; p < Party.Count; p++)
                     {
-                        if (string.Equals(Party[p].Name, memberName, StringComparison.Ordinal))
+                        if (string.Equals(Party[p].Id, memberId, StringComparison.Ordinal))
                         {
                             partyIdx = p;
                             member = Party[p];
@@ -895,7 +898,7 @@ public sealed class PartyFormation
                     condsArr.Add((JsonNode)condObj);
                 }
 
-                ActorState? actorState = partyBody is not null && partyBody.Actors.TryGetValue(member.Name, out ActorState? foundActor)
+                ActorState? actorState = partyBody is not null && partyBody.Actors.TryGetValue(member.Id, out ActorState? foundActor)
                     ? foundActor
                     : null;
                 RunningAction? running = actorState?.Action;
@@ -921,7 +924,7 @@ public sealed class PartyFormation
                 bool hitRecent = actorState?.LastHitMs is long lastHit
                     && nowMs >= lastHit
                     && nowMs - lastHit <= HitRecentWindowMs;
-                bool moving = movingMembers.Contains(member.Name);
+                bool moving = movingMembers.Contains(member.Id);
 
                 ResolvedPortrait? resolvedPortrait = PortraitResolver.Resolve(
                     _rules,
@@ -962,13 +965,13 @@ public sealed record FormationFact(
     /// <summary>A re-forming in progress as it stood when the fact was made.</summary>
     public sealed record Changing(string Action, long StartMs, IReadOnlyList<FormationMove> Moves, IReadOnlyList<string> Arrived);
 
-    public sealed record Place(int X, int Y, string? Label, IReadOnlyList<string> Roles, bool Fixed, string? Member)
+    public sealed record Place(int X, int Y, string? Label, IReadOnlyList<string> Roles, bool Fixed, string? Member, string? MemberName = null)
     {
         public string Key => $"{X},{Y}";
     }
 
     /// <summary>A blow from the neighbouring cell in local direction (<paramref name="X"/>, <paramref name="Y"/>): who it strikes (null: nobody), and whether the first position its line crosses holds nobody who can be struck.</summary>
-    public sealed record Approach(int X, int Y, string? Member, bool Exposed)
+    public sealed record Approach(int X, int Y, string? Member, bool Exposed, string? MemberName = null)
     {
         public string Name => $"{X},{Y}";
     }
@@ -980,18 +983,18 @@ public sealed record FormationFact(
         formation = Formation,
         name = Name,
         draft = Draft,
-        positions = Places.Select(place => new { at = new[] { place.X, place.Y }, label = place.Label, roles = place.Roles, @fixed = place.Fixed, member = place.Member }).ToList(),
-        coverage = Coverage.Select(approach => new { from = new[] { approach.X, approach.Y }, member = approach.Member, exposed = approach.Exposed }).ToList(),
+        positions = Places.Select(place => new { at = new[] { place.X, place.Y }, label = place.Label, roles = place.Roles, @fixed = place.Fixed, member = place.Member, member_name = place.MemberName }).ToList(),
+        coverage = Coverage.Select(approach => new { from = new[] { approach.X, approach.Y }, member = approach.Member, member_name = approach.MemberName, exposed = approach.Exposed }).ToList(),
         exposed = Coverage.Where(approach => approach.Exposed).Select(approach => approach.Name).ToList(),
-        moves = Moves.Select(move => new { member = move.Member, from = move.From, to = move.To }).ToList(),
-        change = Change is null ? null : new { action = Change.Action, start_ms = Change.StartMs, moves = Change.Moves.Select(move => new { member = move.Member, from = move.From, to = move.To }).ToList(), arrived = Change.Arrived.ToList() },
+        moves = Moves.Select(move => new { member = move.Member, member_name = move.MemberName, from = move.From, to = move.To }).ToList(),
+        change = Change is null ? null : new { action = Change.Action, start_ms = Change.StartMs, moves = Change.Moves.Select(move => new { member = move.Member, member_name = move.MemberName, from = move.From, to = move.To }).ToList(), arrived = Change.Arrived.ToList() },
     });
 
     /// <summary>The fact as the formation projection slice: what a formation planner panel reads.</summary>
     public JsonObject Json()
     {
         static JsonArray Moved(IEnumerable<FormationMove> moves) =>
-            new(moves.Select(move => (JsonNode)new JsonObject { ["member"] = move.Member, ["from"] = move.From, ["to"] = move.To }).ToArray());
+            new(moves.Select(move => (JsonNode)new JsonObject { ["member"] = move.Member, ["member_name"] = move.MemberName, ["from"] = move.From, ["to"] = move.To }).ToArray());
 
         JsonObject json = new()
         {
@@ -1005,8 +1008,9 @@ public sealed record FormationFact(
                 ["roles"] = new JsonArray(place.Roles.Select(role => (JsonNode)role).ToArray()),
                 ["fixed"] = place.Fixed,
                 ["member"] = place.Member,
+                ["member_name"] = place.MemberName,
             }).ToArray()),
-            ["coverage"] = new JsonArray(Coverage.Select(approach => (JsonNode)new JsonObject { ["from"] = new JsonArray(approach.X, approach.Y), ["member"] = approach.Member, ["exposed"] = approach.Exposed }).ToArray()),
+            ["coverage"] = new JsonArray(Coverage.Select(approach => (JsonNode)new JsonObject { ["from"] = new JsonArray(approach.X, approach.Y), ["member"] = approach.Member, ["member_name"] = approach.MemberName, ["exposed"] = approach.Exposed }).ToArray()),
             ["moves"] = Moved(Moves),
         };
         if (Change is Changing change)
@@ -1028,20 +1032,20 @@ public sealed record FormationFact(
         List<string> lines = [$"Formation {Name}{(Draft ? ", draft" : "")} (x to the right, y toward the rear):"];
         foreach (IGrouping<int, Place> row in Places.GroupBy(place => place.Y).OrderBy(group => group.Key))
         {
-            lines.Add($"  y {row.Key}: " + string.Join(" | ", row.OrderBy(place => place.X).Select(place => $"{place.Key}{(place.Label is null ? "" : " " + place.Label)}{(place.Fixed ? "*" : "")} {place.Member ?? "-"}")));
+            lines.Add($"  y {row.Key}: " + string.Join(" | ", row.OrderBy(place => place.X).Select(place => $"{place.Key}{(place.Label is null ? "" : " " + place.Label)}{(place.Fixed ? "*" : "")} {place.MemberName ?? "-"}")));
         }
 
-        lines.Add("  a blow from " + string.Join(", ", Coverage.Select(approach => $"{approach.Name} {approach.Member ?? "nobody"}")));
+        lines.Add("  a blow from " + string.Join(", ", Coverage.Select(approach => $"{approach.Name} {approach.MemberName ?? "nobody"}")));
         List<string> exposed = Coverage.Where(approach => approach.Exposed).Select(approach => approach.Name).ToList();
         lines.Add("  exposed from: " + (exposed.Count == 0 ? "none" : string.Join(", ", exposed)));
         if (Draft)
         {
-            lines.Add("  moves: " + (Moves.Count == 0 ? "none" : string.Join(", ", Moves.Select(move => $"{move.Member} {move.From} -> {move.To}"))));
+            lines.Add("  moves: " + (Moves.Count == 0 ? "none" : string.Join(", ", Moves.Select(move => $"{move.MemberName ?? move.Member} {move.From} -> {move.To}"))));
         }
 
         if (Change is Changing change)
         {
-            lines.Add($"  re-forming since {change.StartMs} ms ({change.Arrived.Count}/{change.Moves.Count} in place): " + string.Join(", ", change.Moves.Select(move => $"{move.Member} {move.From} -> {move.To}")));
+            lines.Add($"  re-forming since {change.StartMs} ms ({change.Arrived.Count}/{change.Moves.Count} in place): " + string.Join(", ", change.Moves.Select(move => $"{move.MemberName ?? move.Member} {move.From} -> {move.To}")));
         }
 
         return string.Join("\n", lines);
@@ -1057,13 +1061,13 @@ public sealed record FormationChangeFact(string Formation, string Name, string S
     {
         formation = Formation,
         status = Status,
-        moves = Moves.Select(move => new { member = move.Member, from = move.From, to = move.To }).ToList(),
+        moves = Moves.Select(move => new { member = move.Member, member_name = move.MemberName, from = move.From, to = move.To }).ToList(),
         at_ms = AtMs,
     });
 
     public override string Describe()
     {
-        string moves = string.Join(", ", Moves.Select(move => $"{move.Member} {move.From} -> {move.To}"));
+        string moves = string.Join(", ", Moves.Select(move => $"{move.MemberName ?? move.Member} {move.From} -> {move.To}"));
         return Status switch
         {
             "started" => $"The party starts to re-form ({Name}) at {AtMs} ms: {moves}.",
@@ -1117,7 +1121,7 @@ internal sealed class FormationCommand : Command<string[]>
         else if (formation.State.Change is FormationChange stranded)
         {
             formation.State.Change = null;
-            context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "cancelled", stranded.Moves, campaign.Campaign.Clock.PresentMs));
+            context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "cancelled", formation.DescribeMoves(stranded.Moves), campaign.Campaign.Clock.PresentMs));
         }
         string? why = null;
         switch (payload.Length == 0 ? "" : payload[0])
@@ -1145,9 +1149,11 @@ internal sealed class FormationCommand : Command<string[]>
                 context.Emit(formation.Report(context, draft: false));
                 break;
             case "place":
-                if (formation.Member(payload[1]) is not Character member)
+                if (formation.Member(payload[1], out bool ambiguous) is not Character member)
                 {
-                    why = $"there is no party member '{payload[1]}'.";
+                    why = ambiguous
+                        ? $"more than one party member is called '{payload[1]}'; use a character ID or party number."
+                        : $"there is no party member '{payload[1]}'.";
                     break;
                 }
 

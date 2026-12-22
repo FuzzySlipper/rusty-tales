@@ -50,7 +50,8 @@ internal static class TacticsPacing
 
         if (state.Pacing.Phase == "action")
         {
-            string who = state.Pacing.CurrentActor ?? "the active combatant";
+            string? actorId = state.Pacing.CurrentActor is string current ? DisplayActorKey(current) : null;
+            string who = actorId is null ? "the active combatant" : runner.State.Characters.AllCharacters.Find(actorId)?.Name ?? actorId;
             return $"Turn-based action phase: waiting for {who} to act (or pass/wait-turn; turning is free).";
         }
 
@@ -209,7 +210,8 @@ internal static class TacticsPacing
         string key = ActorKey(actor.Body.Id, actor.Id);
         if (p.CurrentActor is not null && !string.Equals(p.CurrentActor, key, StringComparison.OrdinalIgnoreCase))
         {
-            return $"it is {DisplayActorKey(p.CurrentActor)}'s turn, not {actor.Name}'s.";
+            string who = ResolveActorByKey(world, p.CurrentActor).Actor?.Name ?? DisplayActorKey(p.CurrentActor);
+            return $"it is {who}'s turn, not {actor.Name}'s.";
         }
 
         return null;
@@ -253,7 +255,8 @@ internal static class TacticsPacing
         };
         if (p.CurrentActor is string cur)
         {
-            obj["current_actor"] = DisplayActorKey(cur);
+            obj["current_actor_id"] = DisplayActorKey(cur);
+            obj["current_actor"] = ResolveActorByKey(world, cur).Actor?.Name ?? DisplayActorKey(cur);
         }
 
         JsonArray order = [];
@@ -262,6 +265,7 @@ internal static class TacticsPacing
             order.Add((JsonNode?)new JsonObject
             {
                 ["actor"] = entry.Name,
+                ["actor_id"] = entry.ActorId,
                 ["body"] = entry.BodyId,
                 ["party"] = entry.IsParty,
                 ["remaining_ms"] = entry.RemainingMs,

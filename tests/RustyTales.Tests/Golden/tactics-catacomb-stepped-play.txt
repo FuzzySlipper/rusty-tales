@@ -9,8 +9,8 @@ seed 1
   The party is in Catacomb at [0, 0], facing east.
 > members
   Members at 0 ms:
-  Ada (Ada) of The lantern crew: hp 20/20
-  Brom (Brom) of The lantern crew: hp 20/20
+  Ada (tactics-crawler.ada) of The lantern crew: hp 20/20
+  Brom (tactics-crawler.brom) of The lantern crew: hp 20/20
   Ghoul (ghoul) of Ghoul: hp 6/6
   Tomb rat 1 (rats.1) of Rat pack at 0,-1: hp 2/2
   Tomb rat 2 (rats.2) of Rat pack at -1,0: hp 2/2
@@ -45,8 +45,8 @@ seed 1
   Ada finishes Javelin at 1970 ms.
 > members
   Members at 1980 ms:
-  Ada (Ada) of The lantern crew: hp 20/20
-  Brom (Brom) of The lantern crew: hp 20/20
+  Ada (tactics-crawler.ada) of The lantern crew: hp 20/20
+  Brom (tactics-crawler.brom) of The lantern crew: hp 20/20
   Ghoul (ghoul) of Ghoul: hp 2/6
   Tomb rat 1 (rats.1) of Rat pack at 0,-1: hp 2/2
   Tomb rat 2 (rats.2) of Rat pack at -1,0: hp 2/2
@@ -108,8 +108,8 @@ seed 1
   Tomb rat 2 finishes Gnaw at 4750 ms.
 > members
   Members at 4780 ms:
-  Ada (Ada) of The lantern crew: hp 18/20
-  Brom (Brom) of The lantern crew: hp 19/20
+  Ada (tactics-crawler.ada) of The lantern crew: hp 18/20
+  Brom (tactics-crawler.brom) of The lantern crew: hp 19/20
   Tomb rat 1 (rats.1) of Rat pack at 0,-1: hp 2/2
   Tomb rat 2 (rats.2) of Rat pack at -1,0: hp 2/2
   Tomb rat 3 (rats.3) of Rat pack at 1,0: hp 2/2
@@ -179,8 +179,8 @@ seed 1
   Brom finishes Spear at 6280 ms.
 > members
   Members at 6280 ms:
-  Ada (Ada) of The lantern crew: hp 16/20
-  Brom (Brom) of The lantern crew: hp 17/20
+  Ada (tactics-crawler.ada) of The lantern crew: hp 16/20
+  Brom (tactics-crawler.brom) of The lantern crew: hp 17/20
   defeated here: ghoul, rats
 > ready
   Readiness at 6280 ms:

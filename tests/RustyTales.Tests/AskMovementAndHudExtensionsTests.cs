@@ -589,7 +589,8 @@ public sealed class AskMovementAndHudExtensionsTests
         Assert.Equal(3, positions.Count);
 
         JsonObject front = positions[0]!.AsObject();
-        Assert.Equal("Voss", front["member"]!.GetValue<string>());
+        Assert.Equal(party[0].Id, front["member"]!.GetValue<string>());
+        Assert.Equal("Voss", front["member_name"]!.GetValue<string>());
         Assert.Equal(1, front["member_index"]!.GetValue<int>());
         Assert.True(front["vital"]!.GetValue<bool>());
         Assert.True(front["alive"]!.GetValue<bool>());

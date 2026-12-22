@@ -25,7 +25,8 @@ internal static class TacticsScriptQueries
             new("roles", ExprType.Text, "Named roles carried by this position.", List: true),
             new("fixed", ExprType.Boolean, "True when the occupant cannot be moved by a formation draft."),
             new("vital", ExprType.Boolean, "True when the occupant falling triggers party defeat."),
-            new("member", ExprType.Text, "Name of the party member holding this position, or null when empty.", Nullable: true),
+            new("member", ExprType.Text, "ID of the character holding this position, or null when empty.", Nullable: true),
+            new("member_name", ExprType.Text, "Display name of the occupant, or null when empty.", Nullable: true),
             new("alive", ExprType.Boolean, "True when occupied by a standing party member."),
             new("busy", ExprType.Boolean, "True when occupied by a member currently running a timed_action."),
             new("action", ExprType.Text, "Active timed_action qualified ID on the occupant, or null.", Nullable: true),
@@ -67,7 +68,7 @@ internal static class TacticsScriptQueries
         "TacticalMember",
         "One member of a tactical body and its current vitality, tracks, conditions, and action status.",
         [
-            new("id", ExprType.Text, "Member ID (party member name for the party body, monster member ID otherwise)."),
+            new("id", ExprType.Text, "Member ID (party character ID for the party body, monster member ID otherwise)."),
             new("name", ExprType.Text, "Display name."),
             new("alive", ExprType.Boolean, "True while standing (not defeated/down)."),
             new("busy", ExprType.Boolean, "True while running a timed_action."),
@@ -164,21 +165,21 @@ internal static class TacticsScriptQueries
 
         IReadOnlyDictionary<string, string> committed = formation.Committed();
         Dictionary<string, string> holderByPosition = new(StringComparer.Ordinal);
-        foreach ((string memberName, string posKey) in committed)
+        foreach ((string memberId, string posKey) in committed)
         {
-            holderByPosition[posKey] = memberName;
+            holderByPosition[posKey] = memberId;
         }
 
         TacticalBody? partyBody = RpgScriptReads.FindPartyBody(campaign);
         List<IReadOnlyList<(string Name, ScriptArg Value)>> positions = [];
         foreach (FormationPosition pos in formation.Shape.Positions)
         {
-            string? memberName = holderByPosition.GetValueOrDefault(pos.Key);
-            Character? member = memberName is not null
-                ? campaign.Campaign.Party.FirstOrDefault(m => m.Name == memberName)
+            string? memberId = holderByPosition.GetValueOrDefault(pos.Key);
+            Character? member = memberId is not null
+                ? campaign.Campaign.Characters.AllCharacters.Find(memberId)
                 : null;
             bool alive = member is not null && !RpgScriptReads.IsMemberDown(campaign, member);
-            RunningAction? running = memberName is not null && partyBody is not null && partyBody.Actors.TryGetValue(memberName, out ActorState? actorState)
+            RunningAction? running = memberId is not null && partyBody is not null && partyBody.Actors.TryGetValue(memberId, out ActorState? actorState)
                 ? actorState.Action
                 : null;
 
@@ -189,7 +190,8 @@ internal static class TacticsScriptQueries
                 ("roles", ScriptArg.List(pos.Roles)),
                 ("fixed", ScriptArg.Of(pos.Fixed)),
                 ("vital", ScriptArg.Of(pos.Vital)),
-                ("member", memberName is not null ? ScriptArg.Of(memberName) : ScriptArg.Null),
+                ("member", memberId is not null ? ScriptArg.Of(memberId) : ScriptArg.Null),
+                ("member_name", member is not null ? ScriptArg.Of(member.Name) : ScriptArg.Null),
                 ("alive", ScriptArg.Of(alive)),
                 ("busy", ScriptArg.Of(running is not null)),
                 ("action", running is not null ? ScriptArg.Of(running.Action) : ScriptArg.Null),
@@ -251,7 +253,7 @@ internal static class TacticsScriptQueries
                         standing++;
                     }
 
-                    RunningAction? running = body.Actors.TryGetValue(member.Name, out ActorState? actorState)
+                    RunningAction? running = body.Actors.TryGetValue(member.Id, out ActorState? actorState)
                         ? actorState.Action
                         : null;
                     Creature creature = member.ToCreature();
@@ -259,7 +261,7 @@ internal static class TacticsScriptQueries
                     List<string> conditions = member.Conditions.Select(c => c.Id).ToList();
                     members.Add(
                     [
-                        ("id", ScriptArg.Of(member.Name)),
+                        ("id", ScriptArg.Of(member.Id)),
                         ("name", ScriptArg.Of(member.Name)),
                         ("alive", ScriptArg.Of(alive)),
                         ("busy", ScriptArg.Of(running is not null)),

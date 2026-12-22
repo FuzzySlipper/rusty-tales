@@ -71,11 +71,12 @@ public sealed record ActionMissedFact(
 /// <summary>
 /// A shot or blow from <c>Source</c> (a timed action or a projectile event) struck
 /// <c>Struck</c>, standing at (<c>X</c>, <c>Y</c>), at <c>AtMs</c>. For the party
-/// body, <c>Member</c> is the member struck. <c>ByBody</c> and <c>ByActor</c> are
+/// body, <c>Member</c> is the displayed member name and <c>MemberId</c> is its ID.
+/// <c>ByBody</c> and <c>ByActor</c> are
 /// null for a shot no one loosed (a trap); <c>Projectile</c> is null for a hitscan
 /// shot or a blow.
 /// </summary>
-public sealed record BodyHitFact(string Area, string Struck, string Name, string? Member, string? ByBody, string? ByActor, string? ByName, string Source, long? Projectile, int X, int Y, long AtMs) : PlayFact
+public sealed record BodyHitFact(string Area, string Struck, string Name, string? Member, string? ByBody, string? ByActor, string? ByName, string Source, long? Projectile, int X, int Y, long AtMs, string? MemberId = null) : PlayFact
 {
     public override string Kind => "body_hit";
 
@@ -85,6 +86,7 @@ public sealed record BodyHitFact(string Area, string Struck, string Name, string
         body = Struck,
         name = Name,
         member = Member,
+        member_id = MemberId,
         by_body = ByBody,
         by_actor = ByActor,
         source = Source,

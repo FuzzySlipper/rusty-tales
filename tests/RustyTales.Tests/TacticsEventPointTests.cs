@@ -22,7 +22,7 @@ public sealed class TacticsEventPointTests
         using TempModules scratch = new();
         string transcript = CliTranscript.RunUnder(Domains, scratch.Root,
             ["play", "--campaign", TacticsMovementTests.Crawler, "--modules", TacticsMovementTests.Fixtures, "--seed", "1", "--script", CampaignTests.Script("tactics-catacomb.script")]);
-        Assert.Contains("Seen: member_down ghoul/ghoul party=False monster=tactics-rules:ghoul by=crew/Ada", transcript, StringComparison.Ordinal);
+        Assert.Contains("Seen: member_down ghoul/ghoul party=False monster=tactics-rules:ghoul by=crew/tactics-crawler.ada", transcript, StringComparison.Ordinal);
 
         // The body's event comes after its spoils and its on_defeat event.
         int crumbles = transcript.IndexOf("The ghoul crumbles", StringComparison.Ordinal);
@@ -43,14 +43,15 @@ public sealed class TacticsEventPointTests
             scratch.Root,
             campaignExtra: wipe ? """ "wipe": { "area": "sewer", "entry": "start" } """ : null,
             domains: Domains);
+        string[] ids = runner.State.Party.Select(character => character.Id).ToArray();
         List<PlayFact> facts = runner.Execute("wait 20s", DeterministicRandom.Shared);
         List<string> seen = facts.OfType<SeenFact>().Select(fact => fact.Text).ToList();
         Assert.Equal(
         [
-            "member_down party/Alden party=True monster= by=skel_archer/skel_archer",
-            "member_down party/Bryn party=True monster= by=skel_archer/skel_archer",
-            "member_down party/Cora party=True monster= by=skel_archer/skel_archer",
-            "member_down party/Dax party=True monster= by=skel_archer/skel_archer",
+            $"member_down party/{ids[0]} party=True monster= by=skel_archer/skel_archer",
+            $"member_down party/{ids[1]} party=True monster= by=skel_archer/skel_archer",
+            $"member_down party/{ids[2]} party=True monster= by=skel_archer/skel_archer",
+            $"member_down party/{ids[3]} party=True monster= by=skel_archer/skel_archer",
             $"party_defeated phased-camp:sewer {outcome}",
         ], seen.Select(text => text[..text.LastIndexOf(" at ", StringComparison.Ordinal)]).ToList());
         Assert.EndsWith(" at 860", seen[0], StringComparison.Ordinal);

@@ -101,7 +101,7 @@ public sealed class TacticsDomain : ITalesDomain
     /// <summary>
     /// Binds each running action a save read to the item copy in the equipment slot it
     /// recorded, before anything in play can move that copy. Party actors are keyed by
-    /// member name; an actor with no such member keeps no item.
+    /// character ID; an actor with no such character keeps no item.
     /// </summary>
     internal static void BindItems(CampaignState state)
     {
@@ -116,7 +116,7 @@ public sealed class TacticsDomain : ITalesDomain
             {
                 if (acting.Action?.Item is ItemBinding { Holder: null } binding)
                 {
-                    binding.Bind(state.Party.FirstOrDefault(member => member.Name == actor));
+                    binding.Bind(state.Characters.AllCharacters.Find(actor));
                 }
             }
         }
@@ -248,9 +248,9 @@ public sealed class TacticsDomain : ITalesDomain
         }
 
         RunningAction? holding = null;
-        string? leaderName = ActiveLeader(state)?.Name;
-        if (leaderName is not null
-            && partyBody.Actors.TryGetValue(leaderName, out ActorState? leaderState)
+        string? leaderId = ActiveLeader(state)?.Id;
+        if (leaderId is not null
+            && partyBody.Actors.TryGetValue(leaderId, out ActorState? leaderState)
             && leaderState.Action is { Holding: true, Phase: 0 } leaderHolding)
         {
             holding = leaderHolding;
@@ -314,7 +314,7 @@ public sealed class TacticsDomain : ITalesDomain
             decimal charge = running.FullChargeMs > 0
                 ? Math.Clamp((decimal)heldMs / running.FullChargeMs, 0m, 1m)
                 : 1m;
-            Character? ch = state.Party.FirstOrDefault(m => string.Equals(m.Name, actorName, StringComparison.Ordinal));
+            Character? ch = state.Characters.AllCharacters.Find(actorName);
             Creature? creature = ch?.ToCreature();
             ItemCopy? item = running.Item?.CurrentCopy;
             evaluator ??= new Evaluator(runner.Rules, null);

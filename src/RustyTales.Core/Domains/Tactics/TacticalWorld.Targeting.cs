@@ -339,9 +339,25 @@ internal sealed partial class TacticalWorld
             }
 
             List<Actor> allMembers = ActorsOf(actor.Body).Where(member => member.Member is not null || member.Fighter is not null).ToList();
-            Actor? named = int.TryParse(at, out int number)
-                ? (number >= 1 && number <= allMembers.Count ? allMembers[number - 1] : null)
-                : allMembers.FirstOrDefault(member => member.Id.Equals(at, StringComparison.OrdinalIgnoreCase) || member.Name.Equals(at, StringComparison.OrdinalIgnoreCase));
+            Actor? named;
+            if (int.TryParse(at, out int number))
+            {
+                named = number >= 1 && number <= allMembers.Count ? allMembers[number - 1] : null;
+            }
+            else
+            {
+                named = allMembers.FirstOrDefault(member => member.Id.Equals(at, StringComparison.OrdinalIgnoreCase));
+                if (named is null)
+                {
+                    List<Actor> matches = allMembers.Where(member => member.Name.Equals(at, StringComparison.OrdinalIgnoreCase)).ToList();
+                    if (matches.Count > 1)
+                    {
+                        return (null, $"more than one ally is called '{at}'; use a character ID or party number");
+                    }
+
+                    named = matches.FirstOrDefault();
+                }
+            }
             if (named is null)
             {
                 return (null, $"there is no ally called '{at}' in {PlacementOf(actor.Body).Name}");

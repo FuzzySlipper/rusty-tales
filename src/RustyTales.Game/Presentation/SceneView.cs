@@ -1915,7 +1915,7 @@ internal sealed class SceneView : IDisposable
 
         int leaderIdx = TacticsDomain.ActiveLeaderIndex(state);
         if (leaderIdx >= 0 && leaderIdx < state.Party.Count
-            && partyBody.Actors.TryGetValue(state.Party[leaderIdx].Name, out ActorState? leaderActor)
+            && partyBody.Actors.TryGetValue(state.Party[leaderIdx].Id, out ActorState? leaderActor)
             && leaderActor.Action is not null)
         {
             return true;

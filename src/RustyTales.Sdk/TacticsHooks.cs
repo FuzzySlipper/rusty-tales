@@ -17,7 +17,7 @@ public static class TacticsHooks
         [
             new("area", ExprType.Text, "The area (module:id).", "area"),
             new("body", ExprType.Text, "The member's body."),
-            new("member", ExprType.Text, "The member: a party member's name, or its ID in its body."),
+            new("member", ExprType.Text, "The member: a party character ID, or its ID in its body."),
             new("party", ExprType.Boolean, "Whether it is a party member."),
             new("monster", ExprType.Text, "The member's monster (module:id); empty for a party member.", "monster"),
             new("by", ExprType.Text, "The body whose blow struck it; empty when no body struck."),
@@ -45,11 +45,11 @@ public static class TacticsHooks
         [
             new("area", ExprType.Text, "The area (module:id).", "area"),
             new("body", ExprType.Text, "The member's body (for a party member, the party body)."),
-            new("member", ExprType.Text, "The member: a party member's name, or its ID in its body."),
+            new("member", ExprType.Text, "The member: a party character ID, or its ID in its body."),
             new("party", ExprType.Boolean, "Whether it is a party member."),
             new("monster", ExprType.Text, "The member's monster (module:id); empty for a party member.", "monster"),
             new("by", ExprType.Text, "The body whose blow downed it; empty when no body struck (an event's projectile)."),
-            new("by_actor", ExprType.Text, "Who in that body struck: a party member's name, a member's ID, or the body's ID when it acts as itself; empty with by."),
+            new("by_actor", ExprType.Text, "Who in that body struck: a party character ID, a body member ID, or the body's ID when it acts as itself; empty with by."),
             new("now_ms", ExprType.Number, "The game time, in milliseconds."),
         ],
         raised =>
@@ -165,7 +165,7 @@ public static class TacticsHooks
         [
             new("area", ExprType.Text, "The tactical area.", "area"),
             new("body", ExprType.Text, "The body the actor belongs to."),
-            new("actor", ExprType.Text, "The actor (party member name or body/member ID)."),
+            new("actor", ExprType.Text, "The actor (party character ID or body/member ID)."),
             new("action", ExprType.Text, "The timed action (module:id).", "timed_action"),
             new("outcome", ExprType.Text, "\"completed\" or \"interrupted\"."),
             new("cause", ExprType.Text, "Interruption cause (action, knockback, event, order, item, down), or null when completed.", Nullable: true),
@@ -221,7 +221,7 @@ public static class TacticsHooks
         [
             new("area", ExprType.Text, "The area (module:id).", "area"),
             new("body", ExprType.Text, "The body the actor belongs to (for a party member, the party body)."),
-            new("actor", ExprType.Text, "The actor: a party member's name, or the body's ID."),
+            new("actor", ExprType.Text, "The actor: a party character ID, or the body/member ID."),
             new("action", ExprType.Text, "The running action (module:id).", "timed_action"),
             new("phase", ExprType.Text, "Its phase: windup, commit, effect or recovery."),
             new("phase_start_ms", ExprType.Number, "When the phase began, in game milliseconds."),
@@ -254,7 +254,7 @@ public static class TacticsHooks
         [
             new("area", ExprType.Text, "The area (module:id).", "area"),
             new("body", ExprType.Text, "The body the actor belongs to (for a party member, the party body)."),
-            new("actor", ExprType.Text, "The actor: a party member's name, or the body's ID."),
+            new("actor", ExprType.Text, "The actor: a party character ID, or the body/member ID."),
             new("action", ExprType.Text, "The action that ended (module:id).", "timed_action"),
             new("now_ms", ExprType.Number, "The game time now, in milliseconds."),
             new("ready", ExprType.Text, "Its follow-ups whose conditions hold and that the actor may start now, in the order the action lists them.", "timed_action", List: true),
@@ -295,7 +295,7 @@ public static class TacticsHooks
         [
             new("area", ExprType.Text, "The area (module:id).", "area"),
             new("body", ExprType.Text, "The body the actor belongs to (for a party member, the party body)."),
-            new("actor", ExprType.Text, "The actor: a party member's name, or the body's ID."),
+            new("actor", ExprType.Text, "The actor: a party character ID, or the body/member ID."),
             ScriptField.RecordOf("at", FormationHooks.Point, "Where the actor stands on its body's formation board, in local coordinates (x to the right, y toward the rear); 0, 0 for a body with no board."),
             new("action", ExprType.Text, "The action being aimed (module:id).", "timed_action"),
             new("facing", ExprType.Text, "The way the actor's body faces: north, east, south or west."),
@@ -441,7 +441,7 @@ public sealed record MayMoveAnswer(string? Reason);
 /// (windup, commit, effect or recovery) since <paramref name="PhaseStartMs"/>, is cut short.
 /// </summary>
 /// <param name="Body">The body the actor belongs to (for a party member, the party body).</param>
-/// <param name="Actor">The actor: a party member's name, or the body's ID.</param>
+/// <param name="Actor">The actor: a party character ID, or the body/member ID.</param>
 /// <param name="Cause"><c>action</c> (the actor starts <paramref name="By"/>), <c>knockback</c>, <c>event</c> (<paramref name="By"/> is the event) or <c>order</c>.</param>
 /// <param name="ByData">The data rule's verdict: the phase is one the action lists as interruptible and, for an action, the new action lists this one in its interrupts.</param>
 public sealed record InterruptQuery(string Area, string Body, string Actor, string Action, string Phase, long PhaseStartMs, long NowMs, string Cause, string? By, bool ByData);

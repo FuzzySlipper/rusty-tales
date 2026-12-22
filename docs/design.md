@@ -1374,6 +1374,10 @@ will do. A product's own screening rules sit over the cast in the
 the cast's path as records of local and world coordinates: a rule such as
 "a gap where a blow comes in exposes the commander" is answered from that
 product's own domain, not written into Core.
+Formation positions, drafts and running actions keep character IDs, so two
+characters with the same name can act independently and a rename or reorder
+does not move their saved position. Formation reports include the ID and a
+separate display name.
 
 A turn-based fight stands its sides on boards of the same kind. A combat
 definition's `board_width` is the one thing it says: fights of this kind are

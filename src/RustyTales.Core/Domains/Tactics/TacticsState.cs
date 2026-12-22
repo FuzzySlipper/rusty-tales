@@ -224,7 +224,7 @@ public sealed class TacticalBody(string id)
     public SortedDictionary<string, string> Places { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// Its actors' timelines: by party member name for the party body, by the
+    /// Its actors' timelines: by character ID for the party body, by the
     /// body's own ID for any other body. An actor appears once it has acted.
     /// </summary>
     public SortedDictionary<string, ActorState> Actors { get; } = new(StringComparer.Ordinal);
@@ -293,7 +293,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
 
     public override string Id => "tactics";
 
-    public override int Version => 1;
+    public override int Version => 2;
 
     public override TacticsState Create() => new();
 

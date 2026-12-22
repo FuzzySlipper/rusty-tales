@@ -13,9 +13,9 @@ seed 1
   Brigand 1 (brigands.1) of Brigands at 0,-1: hp 2/2
   Brigand 2 (brigands.2) of Brigands at -1,0: hp 2/2
   Brigand 3 (brigands.3) of Brigands at 1,0: hp 2/2
-  Hale (Hale) of The spear line: hp 20/20
-  Pike (Pike) of The spear line: hp 20/20
-  Rook (Rook) of The spear line: hp 20/20
+  Hale (tactics-skirmish.hale) of The spear line: hp 20/20
+  Pike (tactics-skirmish.pike) of The spear line: hp 20/20
+  Rook (tactics-skirmish.rook) of The spear line: hp 20/20
 > act javelin hale
   Hale's Javelin: windup (0-300 ms).
   Hale's Javelin aims at Bandit.
@@ -46,9 +46,9 @@ seed 1
   Brigand 1 (brigands.1) of Brigands at 0,-1: hp 2/2
   Brigand 2 (brigands.2) of Brigands at -1,0: hp 2/2
   Brigand 3 (brigands.3) of Brigands at 1,0: hp 2/2
-  Hale (Hale) of The spear line: hp 20/20
-  Pike (Pike) of The spear line: hp 20/20
-  Rook (Rook) of The spear line: hp 20/20
+  Hale (tactics-skirmish.hale) of The spear line: hp 20/20
+  Pike (tactics-skirmish.pike) of The spear line: hp 20/20
+  Rook (tactics-skirmish.rook) of The spear line: hp 20/20
   defeated here: bandit
 > forward
   The spear line steps from [0, 1] to [1, 1] (1000-1500 ms).
@@ -80,9 +80,9 @@ seed 1
   Brigand 1 (brigands.1) of Brigands at 0,-1: hp 2/2
   Brigand 2 (brigands.2) of Brigands at -1,0: hp 2/2
   Brigand 3 (brigands.3) of Brigands at 1,0: hp 2/2
-  Hale (Hale) of The spear line: hp 20/20
-  Pike (Pike) of The spear line: hp 20/20
-  Rook (Rook) of The spear line: hp 20/20
+  Hale (tactics-skirmish.hale) of The spear line: hp 20/20
+  Pike (tactics-skirmish.pike) of The spear line: hp 20/20
+  Rook (tactics-skirmish.rook) of The spear line: hp 20/20
   defeated here: bandit
 > act spear hale
   Hale's Spear: windup (4300-4500 ms).
@@ -112,52 +112,52 @@ seed 1
   Brigand 3 strikes Hale of The spear line at [4, 1] at 4900 ms.
   Hale loses 1 hit points (19 left).
 > members
-  Members at 4950 ms:
+  Members at 4940 ms:
   Brigand 1 (brigands.1) of Brigands at 0,-1: hp 0/2; down
   Brigand 2 (brigands.2) of Brigands at -1,0: hp 2/2
   Brigand 3 (brigands.3) of Brigands at 1,0: hp 2/2
-  Hale (Hale) of The spear line: hp 19/20
-  Pike (Pike) of The spear line: hp 19/20
-  Rook (Rook) of The spear line: hp 20/20
+  Hale (tactics-skirmish.hale) of The spear line: hp 19/20
+  Pike (tactics-skirmish.pike) of The spear line: hp 19/20
+  Rook (tactics-skirmish.rook) of The spear line: hp 20/20
   defeated here: bandit
 > act spear pike
-  Pike's Spear: windup (4950-5150 ms).
+  Pike's Spear: windup (4940-5140 ms).
   Pike's Spear aims at Brigands.
 > wait 600ms
   Brigand 3's Cudgel: recovery (4950-5550 ms).
-  Pike's Spear: commit (5150-5150 ms).
-  Pike's Spear: effect (5150-5200 ms).
-  Pike strikes Brigand 2 of Brigands at [5, 1] at 5150 ms.
+  Pike's Spear: commit (5140-5140 ms).
+  Pike's Spear: effect (5140-5190 ms).
+  Pike strikes Brigand 2 of Brigands at [5, 1] at 5140 ms.
   Brigand 2 loses 2 hit points (0 left).
-  Brigand 2's Cudgel is cut short in its recovery at 5150 ms (down).
-  Brigand 2 of Brigands is down at 5150 ms.
-  Pike's Spear: recovery (5200-5450 ms).
-  Pike finishes Spear at 5450 ms.
+  Brigand 2's Cudgel is cut short in its recovery at 5140 ms (down).
+  Brigand 2 of Brigands is down at 5140 ms.
+  Pike's Spear: recovery (5190-5440 ms).
+  Pike finishes Spear at 5440 ms.
 > act spear rook
-  Rook's Spear: windup (5550-5750 ms).
+  Rook's Spear: windup (5540-5740 ms).
   Rook's Spear aims at Brigands.
 > wait 1s
   Brigand 3 finishes Cudgel at 5550 ms.
   Brigand 3's Cudgel: windup (5600-6000 ms).
   Brigand 3's Cudgel aims at The spear line.
-  Rook's Spear: commit (5750-5750 ms).
-  Rook's Spear: effect (5750-5800 ms).
-  Rook strikes Brigand 3 of Brigands at [5, 1] at 5750 ms.
+  Rook's Spear: commit (5740-5740 ms).
+  Rook's Spear: effect (5740-5790 ms).
+  Rook strikes Brigand 3 of Brigands at [5, 1] at 5740 ms.
   Brigand 3 loses 2 hit points (0 left).
-  Brigand 3's Cudgel is cut short in its windup at 5750 ms (down).
-  Brigand 3 of Brigands is down at 5750 ms.
-  Brigands is defeated at [5, 1] at 5750 ms.
+  Brigand 3's Cudgel is cut short in its windup at 5740 ms (down).
+  Brigand 3 of Brigands is down at 5740 ms.
+  Brigands is defeated at [5, 1] at 5740 ms.
   Experience: Hale 5, Pike 5, Rook 5.
-  Rook's Spear: recovery (5800-6050 ms).
-  Rook finishes Spear at 6050 ms.
+  Rook's Spear: recovery (5790-6040 ms).
+  Rook finishes Spear at 6040 ms.
 > members
-  Members at 6550 ms:
-  Hale (Hale) of The spear line: hp 19/20
-  Pike (Pike) of The spear line: hp 19/20
-  Rook (Rook) of The spear line: hp 20/20
+  Members at 6540 ms:
+  Hale (tactics-skirmish.hale) of The spear line: hp 19/20
+  Pike (tactics-skirmish.pike) of The spear line: hp 19/20
+  Rook (tactics-skirmish.rook) of The spear line: hp 20/20
   defeated here: bandit, brigands
 > bodies
-  Bodies at 6550 ms:
+  Bodies at 6540 ms:
   spears (The spear line) at [4, 1] facing east in nw,ne,sw,se: ready
 [exit 0]
 

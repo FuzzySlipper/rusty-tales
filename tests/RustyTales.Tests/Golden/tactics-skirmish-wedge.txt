@@ -6,9 +6,9 @@ seed 1
   Brigand 1 (brigands.1) of Brigands at 0,-1: hp 2/2
   Brigand 2 (brigands.2) of Brigands at -1,0: hp 2/2
   Brigand 3 (brigands.3) of Brigands at 1,0: hp 2/2
-  Hale (Hale) of The spear line: hp 20/20
-  Pike (Pike) of The spear line: hp 20/20
-  Rook (Rook) of The spear line: hp 20/20
+  Hale (tactics-skirmish.hale) of The spear line: hp 20/20
+  Pike (tactics-skirmish.pike) of The spear line: hp 20/20
+  Rook (tactics-skirmish.rook) of The spear line: hp 20/20
 > act spear hale
   Hale's Spear: windup (0-200 ms).
   Hale's Spear aims at Brigands.
@@ -50,9 +50,9 @@ seed 1
   Hale finishes Spear at 1800 ms.
 > members
   Members at 1800 ms:
-  Hale (Hale) of The spear line: hp 20/20
-  Pike (Pike) of The spear line: hp 20/20
-  Rook (Rook) of The spear line: hp 20/20
+  Hale (tactics-skirmish.hale) of The spear line: hp 20/20
+  Pike (tactics-skirmish.pike) of The spear line: hp 20/20
+  Rook (tactics-skirmish.rook) of The spear line: hp 20/20
   defeated here: brigands
 [exit 0]
 

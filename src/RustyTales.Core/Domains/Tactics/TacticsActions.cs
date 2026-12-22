@@ -61,7 +61,7 @@ public static class TacticsActionTypes
         "Cuts short the actions of a body in the current tactical area (a shout, a blow, a tremor), each only if it is in a phase its action lists as interruptible (a hook may decide otherwise).",
         [
             new("body", new TextKind(), true, "The body's ID in the area's tactics."),
-            new("actor", new TextKind(), false, "One actor of it: a party member's name (default: every actor of the body)."),
+            new("actor", new TextKind(), false, "One actor of it: a party character ID or body member ID (default: every actor of the body)."),
             new("text", new TextKind(), false, "Narration first."),
             EventTypes.Next,
         ],

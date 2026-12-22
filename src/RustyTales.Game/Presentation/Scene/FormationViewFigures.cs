@@ -41,8 +41,8 @@ public sealed class FormationViewFigures : IDisposable
         _attachmentHost = attachmentHost;
     }
 
-    /// <summary>The figure currently rendered for <paramref name="memberName"/>, if visible.</summary>
-    public IFigure? FigureOf(string memberName) => _slots.TryGetValue(memberName, out SlotFigure? slot) ? slot.Figure : null;
+    /// <summary>The figure currently rendered for <paramref name="characterId"/>, if visible.</summary>
+    public IFigure? FigureOf(string characterId) => _slots.TryGetValue(characterId, out SlotFigure? slot) ? slot.Figure : null;
 
     /// <summary>
     /// Computes the world-space ground position and figure yaw for a formation position
@@ -85,7 +85,7 @@ public sealed class FormationViewFigures : IDisposable
         Dictionary<string, (Character Member, FormationPosition Position)> active = new(StringComparer.Ordinal);
         foreach (Character member in ctx.Runner.State.Party)
         {
-            if (!committed.TryGetValue(member.Name, out string? coord)
+            if (!committed.TryGetValue(member.Id, out string? coord)
                 || formation.Shape.Position(coord) is not FormationPosition pos
                 || !config.Includes(pos)
                 || !formation.Strikeable(member))
@@ -93,7 +93,7 @@ public sealed class FormationViewFigures : IDisposable
                 continue;
             }
 
-            active[member.Name] = (member, pos);
+            active[member.Id] = (member, pos);
         }
 
         // Retire anyone who was downed or moved out of the visible front-rank positions.

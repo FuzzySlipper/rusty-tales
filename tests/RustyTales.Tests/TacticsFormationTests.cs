@@ -7,6 +7,7 @@ using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
 
@@ -264,13 +265,14 @@ public sealed class TacticsFormationTests
         runner.Execute("act bone_bolt archer", DeterministicRandom.Shared);
         BodyHitFact hit = Assert.Single(runner.Advance(1200, DeterministicRandom.Shared).OfType<BodyHitFact>(), fact => fact.Struck == "party");
         Assert.Equal(struck, hit.Member);
+        Assert.Equal(runner.State.Party.Single(member => member.Name == struck).Id, hit.MemberId);
     }
 
     [Fact]
     public void ReorderingThePartyMovesNobodyInTheFormationDraftOrChange()
     {
         (_, CampaignRunner runner) = TacticsMovementTests.Start(Skirmish);
-        string Places(FormationFact fact) => string.Join(", ", fact.Places.Select(place => $"{place.Label} {place.Member ?? "-"}"));
+        string Places(FormationFact fact) => string.Join(", ", fact.Places.Select(place => $"{place.Label} {place.MemberName ?? "-"}"));
         FormationFact Show(string command) => Assert.Single(runner.Execute(command, DeterministicRandom.Shared).OfType<FormationFact>());
 
         // Before any re-forming: Rook keeps the fixed commander's place, and coverage doesn't change.
@@ -298,6 +300,51 @@ public sealed class TacticsFormationTests
     }
 
     [Fact]
+    public void SameNamedMembersKeepTheirOwnFormationAndTimedActionsAcrossReload()
+    {
+        (ModuleSet set, CampaignRunner runner) = TacticsMovementTests.Start(Skirmish);
+        Character hale = runner.State.Party.Single(member => member.Name == "Hale");
+        Character pike = runner.State.Party.Single(member => member.Name == "Pike");
+        hale.Name = "Twin";
+        pike.Name = "Twin";
+        FormationState formation = runner.State.Domains.Get(TacticsFormations.Section);
+        string haleStart = formation.Committed[hale.Id];
+        string pikeStart = formation.Committed[pike.Id];
+        Assert.NotEqual(haleStart, pikeStart);
+
+        Assert.Contains(runner.Execute("formation place Twin front-right", DeterministicRandom.Shared), fact => fact is RefusedFact refused && refused.Reason.Contains("more than one", StringComparison.Ordinal));
+        Assert.DoesNotContain(runner.Execute($"formation place {hale.Id} front-right", DeterministicRandom.Shared), fact => fact is RefusedFact);
+        runner.Execute("reorder 1 2", DeterministicRandom.Shared);
+        Assert.Equal(haleStart, formation.Committed[hale.Id]);
+        Assert.Equal(pikeStart, formation.Committed[pike.Id]);
+
+        string save = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? loaded = SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(save), "same-name-formation.json", set, problems);
+        Assert.Empty(problems);
+        Assert.NotNull(loaded);
+        CampaignRunner reloaded = new(set.Rules!, loaded);
+        FormationState loadedFormation = loaded.Domains.Get(TacticsFormations.Section);
+        Assert.Equal(haleStart, loadedFormation.Committed[hale.Id]);
+        Assert.Equal(pikeStart, loadedFormation.Committed[pike.Id]);
+        List<PlayFact> started = reloaded.Execute("formation execute", DeterministicRandom.Shared);
+        Assert.DoesNotContain(started, fact => fact is RefusedFact);
+        string[] actors = started.OfType<ActionPhaseFact>().Select(fact => fact.Actor).ToArray();
+        Assert.Contains(hale.Id, actors);
+        Assert.Contains(pike.Id, actors);
+
+        string midChange = SaveFile.ToJson(reloaded.State, set);
+        CampaignState? resumedState = SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(midChange), "same-name-reform.json", set, problems);
+        Assert.Empty(problems);
+        Assert.NotNull(resumedState);
+        CampaignRunner resumed = new(set.Rules!, resumedState);
+        Assert.Contains(resumed.Advance(1000, DeterministicRandom.Shared).OfType<FormationChangeFact>(), fact => fact.Status == "done");
+        FormationState resumedFormation = resumedState.Domains.Get(TacticsFormations.Section);
+        Assert.Equal(pikeStart, resumedFormation.Committed[hale.Id]);
+        Assert.Equal(haleStart, resumedFormation.Committed[pike.Id]);
+    }
+
+    [Fact]
     public void MembersTheIntroRecruitsHaveSavedPositionsBeforeTheFirstCommand()
     {
         // The skirmish starts with Hale alone; its intro recruits Pike, then Rook.
@@ -317,15 +364,18 @@ public sealed class TacticsFormationTests
         // Before any command, every recruit's position is saved, and the projection reads the same.
         Assert.Equal(["Hale", "Pike", "Rook"], runner.State.Party.Select(member => member.Name).ToArray());
         FormationState state = runner.State.Domains.Get(TacticsFormations.Section);
+        string hale = runner.State.Party.Single(member => member.Name == "Hale").Id;
+        string pike = runner.State.Party.Single(member => member.Name == "Pike").Id;
+        string rook = runner.State.Party.Single(member => member.Name == "Rook").Id;
         Assert.Equal(
-            new SortedDictionary<string, string>(StringComparer.Ordinal) { ["Hale"] = "0,-1", ["Pike"] = "1,-1", ["Rook"] = "0,0" },
+            new SortedDictionary<string, string>(StringComparer.Ordinal) { [hale] = "0,-1", [pike] = "1,-1", [rook] = "0,0" },
             state.Committed);
         Assert.Equal(1, runner.FormationRow(runner.State.Party[2]));
 
         // A reorder as the first command moves nobody: Rook keeps the fixed commander's place.
         runner.Execute("reorder 1 3", DeterministicRandom.Shared);
-        Assert.Equal("0,0", state.Committed["Rook"]);
-        Assert.Equal("1,-1", state.Committed["Pike"]);
+        Assert.Equal("0,0", state.Committed[rook]);
+        Assert.Equal("1,-1", state.Committed[pike]);
         Assert.Equal(1, runner.FormationRow(runner.State.Party.Single(member => member.Name == "Rook")));
     }
 
@@ -339,7 +389,7 @@ public sealed class TacticsFormationTests
         FormationFact fact = Assert.Single(runner.Execute("formation", DeterministicRandom.Shared).OfType<FormationFact>());
         FormationFact.Approach ahead = fact.Coverage.Single(approach => approach is { X: 0, Y: -1 });
         Assert.True(ahead.Exposed);
-        Assert.Equal("Ada", ahead.Member);
+        Assert.Equal("Ada", ahead.MemberName);
         FormationFact.Approach diagonal = fact.Coverage.Single(approach => approach is { X: 1, Y: -1 });
         Assert.False(diagonal.Exposed);
     }
@@ -434,7 +484,7 @@ public sealed class TacticsFormationTests
     private static string? StruckFrom(CampaignRunner runner, int x, int y)
     {
         FormationFact fact = Assert.Single(runner.Execute("formation", DeterministicRandom.Shared).OfType<FormationFact>());
-        return fact.Coverage.Single(approach => approach.X == x && approach.Y == y).Member;
+        return fact.Coverage.Single(approach => approach.X == x && approach.Y == y).MemberName;
     }
 
     /// <summary>A copy of the skirmish starting in its yard, with the brute a knight's move off the party: one cell west and two north, facing south.</summary>

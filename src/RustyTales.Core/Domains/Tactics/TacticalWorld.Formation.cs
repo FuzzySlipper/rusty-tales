@@ -50,7 +50,7 @@ internal sealed partial class TacticalWorld
                 if (formation.State.Change is FormationChange started)
                 {
                     formation.State.Change = null;
-                    _context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "cancelled", started.Moves, NowMs));
+                    _context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "cancelled", formation.DescribeMoves(started.Moves), NowMs));
                 }
 
                 CancelFormationMovers(body, change.Id, change, moves);
@@ -73,7 +73,7 @@ internal sealed partial class TacticalWorld
         if (!running && change.Arrived.Count < change.Moves.Count)
         {
             formation.State.Change = null;
-            _context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "cancelled", change.Moves, NowMs));
+            _context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "cancelled", formation.DescribeMoves(change.Moves), NowMs));
         }
     }
 
@@ -91,7 +91,7 @@ internal sealed partial class TacticalWorld
         {
             formation.Apply(change.Moves);
             formation.State.Change = null;
-            _context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "done", change.Moves, NowMs));
+            _context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "done", formation.DescribeMoves(change.Moves), NowMs));
         }
     }
 
@@ -105,7 +105,7 @@ internal sealed partial class TacticalWorld
         }
 
         formation.State.Change = null;
-        _context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "cancelled", change.Moves, NowMs));
+        _context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "cancelled", formation.DescribeMoves(change.Moves), NowMs));
         CancelFormationMovers(actor.Body, change.Action, action, change.Moves);
     }
 

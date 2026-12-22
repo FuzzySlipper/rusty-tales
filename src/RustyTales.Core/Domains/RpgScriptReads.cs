@@ -1206,10 +1206,10 @@ internal static class RpgScriptReads
         {
             Character member = campaign.Campaign.Party[memberIndex];
             bool down = IsMemberDown(campaign, member);
-            RunningAction? running = partyBody is not null && partyBody.Actors.TryGetValue(member.Name, out ActorState? actorState)
+            RunningAction? running = partyBody is not null && partyBody.Actors.TryGetValue(member.Id, out ActorState? actorState)
                 ? actorState.Action
                 : null;
-            FormationPosition? pos = formation is not null && formation.Committed().TryGetValue(member.Name, out string? key)
+            FormationPosition? pos = formation is not null && formation.Committed().TryGetValue(member.Id, out string? key)
                 ? formation.Shape.Position(key)
                 : null;
 

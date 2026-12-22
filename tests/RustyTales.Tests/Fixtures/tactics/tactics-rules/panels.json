@@ -13,17 +13,17 @@
         { "kind": "section", "title": "Positions", "body": [
           { "kind": "grid", "cells": "positions", "row": "at.1", "col": "at.0",
             "rows_label": "y {row}", "cols_label": "x {col}",
-            "label": "{member}", "detail": "{label} {at.0},{at.1}", "tip": "{label} at {at.0},{at.1}", "empty": "",
+            "label": "{member_name}", "detail": "{label} {at.0},{at.1}", "tip": "{label} at {at.0},{at.1}", "empty": "",
             "badges": [ { "text": "fixed", "when": "fixed" }, { "text": "{roles.0}", "tone": "good", "when": "roles" } ],
             "pick": "mover",
-            "place": { "label": "Move {from.member} here", "command": "formation place {from.member} {to.at.0},{to.at.1}", "enabled": "to.at" } }
+            "place": { "label": "Move {from.member_name} here", "command": "formation place {from.member} {to.at.0},{to.at.1}", "enabled": "to.at" } }
         ] },
         { "kind": "section", "title": "A blow from each side strikes", "body": [
-          { "kind": "grid", "cells": "coverage", "row": "from.1", "col": "from.0", "label": "{member}", "empty": "the party",
+          { "kind": "grid", "cells": "coverage", "row": "from.1", "col": "from.0", "label": "{member_name}", "empty": "the party",
             "badges": [ { "text": "exposed", "tone": "bad", "when": "exposed" } ] }
         ] }
       ] },
-      { "kind": "list", "when": "draft", "items": "moves", "label": "{member}", "detail": "{from} to {to}", "empty": "The draft moves nobody yet." },
+      { "kind": "list", "when": "draft", "items": "moves", "label": "{member_name}", "detail": "{from} to {to}", "empty": "The draft moves nobody yet." },
       { "kind": "actions", "actions": [
         { "label": "Preview", "command": "formation preview", "key": "P", "enabled": "draft" },
         { "label": "Execute", "command": "formation execute", "key": "E", "enabled": "draft" },

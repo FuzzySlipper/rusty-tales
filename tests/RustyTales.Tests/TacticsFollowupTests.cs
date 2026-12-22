@@ -251,16 +251,18 @@ public sealed class TacticsFollowupTests
         Assert.DoesNotContain(runner.Execute("formation execute", DeterministicRandom.Shared), f => f is RefusedFact);
 
         TacticalBody partyBody = TacticsDomain.StateOf(runner.State.Domains).Areas[runner.State.Area.QualifiedId]["squad"];
-        Assert.NotNull(partyBody.Actors["Hale"].Action);
-        Assert.NotNull(partyBody.Actors["Pike"].Action);
+        string haleId = runner.State.Party.Single(character => character.Name == "Hale").Id;
+        string pikeId = runner.State.Party.Single(character => character.Name == "Pike").Id;
+        Assert.NotNull(partyBody.Actors[haleId].Action);
+        Assert.NotNull(partyBody.Actors[pikeId].Action);
 
         // Interrupt Hale mid-windup; Pike's sibling change action must also be cut short right away.
         List<PlayFact> cancelFacts = runner.Execute("interrupt Hale", DeterministicRandom.Shared);
         Assert.Contains(cancelFacts.OfType<FormationChangeFact>(), f => f.Status == "cancelled");
-        Assert.Contains(cancelFacts.OfType<ActionInterruptedFact>(), f => f.Actor == "Hale");
-        Assert.Contains(cancelFacts.OfType<ActionInterruptedFact>(), f => f.Actor == "Pike" && f.Cause == "order");
-        Assert.Null(partyBody.Actors["Hale"].Action);
-        Assert.Null(partyBody.Actors["Pike"].Action);
+        Assert.Contains(cancelFacts.OfType<ActionInterruptedFact>(), f => f.Name == "Hale");
+        Assert.Contains(cancelFacts.OfType<ActionInterruptedFact>(), f => f.Name == "Pike" && f.Cause == "order");
+        Assert.Null(partyBody.Actors[haleId].Action);
+        Assert.Null(partyBody.Actors[pikeId].Action);
         Assert.Null(runner.State.Domains.Get(TacticsFormations.Section).Change);
 
         // Part B: partial failure during StartFormationChange (mover 2 fails StartAction after mover 1 started) cancels mover 1 too.
