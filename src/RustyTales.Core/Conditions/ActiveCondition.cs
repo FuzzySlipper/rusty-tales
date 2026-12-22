@@ -44,6 +44,7 @@ public readonly record struct ConditionExpiry(ConditionExpiryKind Kind, decimal 
 
     public static ConditionExpiry SystemicGameMs(long atMs) => new(ConditionExpiryKind.SystemicGameMs, 0m, atMs);
 
+    [System.Text.Json.Serialization.JsonIgnore]
     public bool IsPermanent => Kind == ConditionExpiryKind.Permanent;
 }
 

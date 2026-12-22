@@ -422,11 +422,11 @@ public sealed partial class CombatRunner
 
         foreach (Conditions.ActiveCondition entry in member.ActiveConditions.Entries)
         {
-            decimal? rounds = entry.Expiry.Kind == Conditions.ConditionExpiryKind.Rounds ? entry.Expiry.DecimalValue : null;
             state.Conditions.Add(new CombatConditionState(
                 entry.Condition.QualifiedId,
-                rounds,
-                new Dictionary<string, decimal>(entry.Values, StringComparer.Ordinal)));
+                entry.Expiry,
+                new Dictionary<string, decimal>(entry.Values, StringComparer.Ordinal),
+                entry.NextEmitGameMs));
         }
 
         foreach (CombatItemCopy copy in member.Items)
@@ -544,10 +544,7 @@ public sealed partial class CombatRunner
         foreach (CombatConditionState condition in state.Conditions)
         {
             Definition definition = Resolve(DefinitionTypes.Condition, condition.ConditionId);
-            Conditions.ConditionExpiry expiry = condition.Rounds is decimal rounds
-                ? Conditions.ConditionExpiry.Rounds(rounds)
-                : Conditions.ConditionExpiry.Permanent;
-            member.ActiveConditions.Apply(definition, expiry, condition.Values, replaceValues: true, replaceExpiry: true);
+            member.ActiveConditions.Apply(definition, condition.Expiry, condition.Values, condition.NextEmitGameMs, replaceValues: true, replaceExpiry: true);
         }
 
         member.AppliedThisTurn.Clear();

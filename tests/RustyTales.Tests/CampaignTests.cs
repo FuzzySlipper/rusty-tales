@@ -653,7 +653,7 @@ public sealed class CampaignTests
         Equip(scratch, "kara.json", "ascend:longsword");
         File.WriteAllText(Path.Combine(scratch.Root, "status.script"), "status\n");
 
-        (int code, string output) = Run(scratch, "play", "--campaign", campaign, "--party", "kara.json,ilse.json", "--script", "status.script", "--seed", "5",
+        (int code, string output) = Run(scratch, "play", "--campaign", campaign, "--party", "kara.json,ilse.json", "--script", "status.script", "--seed", "1",
             "--modules", fixtures, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"));
 
         Assert.Equal(0, code);

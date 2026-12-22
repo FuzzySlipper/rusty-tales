@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Combat;
+using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Grids;
 using RustyTales.Core.Rules;
@@ -897,6 +898,24 @@ internal sealed class FightSave(StateReadContext context)
             if (condition.Values is null)
             {
                 Error($"{conditionAt}.Values", "Condition values must be an object.");
+            }
+
+            bool endsSometime = condition.Expiry.Kind switch
+            {
+                ConditionExpiryKind.Permanent => true,
+                ConditionExpiryKind.Rounds => condition.Expiry.DecimalValue > 0,
+                ConditionExpiryKind.Days => condition.Expiry.DecimalValue >= 0,
+                ConditionExpiryKind.Steps or ConditionExpiryKind.GameMs or ConditionExpiryKind.SystemicGameMs => condition.Expiry.LongValue >= 0,
+                _ => false,
+            };
+            if (!endsSometime)
+            {
+                Error($"{conditionAt}.Expiry", "A condition's expiry must be a known kind with rounds above 0, or a step, day or clock time of 0 or more.");
+            }
+
+            if (condition.NextEmitGameMs < 0)
+            {
+                Error($"{conditionAt}.NextEmitGameMs", "A condition's next emission must be a clock time of 0 or more.");
             }
         }
     }

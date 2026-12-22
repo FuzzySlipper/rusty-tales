@@ -180,7 +180,7 @@ public sealed class CombatDomain : ITalesDomain
     {
         public override string Id => "combat";
 
-        public override int Version => 1;
+        public override int Version => 2;
 
         public override CampaignFights Create() => new();
 

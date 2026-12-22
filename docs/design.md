@@ -441,6 +441,11 @@ A condition may declare **values** with defaults (`{ "amount": 5 }`) that
 `apply_condition` sets when it applies the condition ("ongoing 5"); its
 modifiers and its start- and end-of-turn operations read them as
 `condition.amount`, so a save that ends the condition is an end-of-turn check.
+A party member's conditions keep their values and timers when an encounter
+fight ends or the game is saved during it. Nothing counts combat rounds
+outside a fight, so any rounds left run out as game time instead, each the
+combat's `round_seconds` long. A condition applied without `rounds` lasts
+until something removes it.
 A carried item may instead declare a `use` object for campaign-time
 consumption. Its operations use the existing `damage`, `heal`,
 `apply_condition` and `remove_condition` vocabulary, and `duration_days` is an
@@ -1415,7 +1420,8 @@ same version and content and nothing else is loaded; otherwise it names the
 differences and offers to install the first missing one from the host's
 sources.
 
-Save migration is out of scope until a real module release needs it.
+Saves are temporary development data until Tales has players: a format change
+raises the section's version, old saves are refused, and nothing migrates them.
 
 A creature's durable combat state (its tracks, conditions with their bound
 values, timers in combat rounds, exploration steps, campaign days and clock

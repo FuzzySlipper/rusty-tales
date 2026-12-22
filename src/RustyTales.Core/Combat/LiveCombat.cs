@@ -529,11 +529,12 @@ public sealed record CombatCommandResult(
     public static CombatCommandResult AcceptedResult(CombatObservation observation) => new(true, null, observation);
 }
 
-/// <summary>A condition and its explicit continuation values.</summary>
+/// <summary>A condition a combatant holds: when it ends, its values and when it next emits.</summary>
 public sealed record CombatConditionState(
     string ConditionId,
-    decimal? Rounds,
-    IReadOnlyDictionary<string, decimal> Values);
+    Conditions.ConditionExpiry Expiry,
+    IReadOnlyDictionary<string, decimal> Values,
+    long? NextEmitGameMs);
 
 /// <summary>Per-copy item state tracked across a combat continuation.</summary>
 public sealed record CombatItemState(

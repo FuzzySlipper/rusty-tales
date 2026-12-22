@@ -1,13 +1,14 @@
 # Release 0.1.0 replay fixture (rusty-goldbox #11939)
 
-Everything under `modules/`, `saves/` and `transcripts/` was made by the
+Everything under `modules/` and `transcripts/` was made by the
 **unchanged tales-v0.1.0 release** (commit f02a508e, Engine pair
 0.1.0-dev.9e661c4d5a47), installed with `scripts/install-tales.sh` into a
 clean sandbox with no .NET SDK, Node.js, rusty or Tales source.
-`ReleaseReplayTests` plays these packed modules and loads these saves on
-the current build and requires the same transcripts. That is the N → N+1
-check: a module or save made by a released Tales keeps working, without
-recompiling its scripts.
+`ReleaseReplayTests` plays these packed modules on the current build and
+requires the same transcripts. That is the N → N+1 check: a module made by a
+released Tales keeps working, without recompiling its scripts. Saves aren't
+part of it: until Tales has players they may be cut, so the test continues
+from a save the current build makes.
 
 Don't regenerate these files with a newer build. Doing so would turn the
 check into a self-comparison. If an intended behaviour change makes the
@@ -59,7 +60,6 @@ change, and keep the old answer or migrate it.
     refuses with its reason, and its module's state survives a save.
 - `transcripts/<campaign>/`: what v0.1.0 printed for each script. On
   v0.1.0 the Linux and Windows releases printed the same.
-- `saves/<campaign>/`: the saves v0.1.0 wrote at the end of each `.a` script.
 - `source/`: the module sources the packs were made from, for reading only.
   Nothing loads them.
 

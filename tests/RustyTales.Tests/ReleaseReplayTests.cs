@@ -2,10 +2,11 @@ namespace RustyTales.Tests;
 
 /// <summary>
 /// Forward compatibility with the first Tales release (rusty-goldbox #11939): the
-/// modules, saves and transcripts in Fixtures/release-0.1.0-fuse were made by the
+/// modules and transcripts in Fixtures/release-0.1.0-fuse were made by the
 /// unchanged tales-v0.1.0 release in a clean workspace (no .NET, Node or source).
 /// This build must play those packed modules, with the script JavaScript v0.1.0
-/// compiled, and load those saves, and say exactly what v0.1.0 said.
+/// compiled, and say exactly what v0.1.0 said, including across a save made here.
+/// Saves themselves aren't kept compatible while Tales has no players.
 /// </summary>
 public sealed class ReleaseReplayTests
 {
@@ -29,7 +30,7 @@ public sealed class ReleaseReplayTests
 
     [Theory]
     [MemberData(nameof(Scenarios))]
-    public void Release_packed_campaigns_and_saves_replay_unchanged(string campaign, string seed, string scenario)
+    public void Release_packed_campaigns_replay_unchanged(string campaign, string seed, string scenario)
     {
         using TempModules scratch = new();
         string modules = Path.Combine(Fixture, "modules");
@@ -44,17 +45,12 @@ public sealed class ReleaseReplayTests
             return;
         }
 
-        // The first half from a new game, saved here; the second half from the save v0.1.0 wrote.
+        // The first half from a new game, saved here; the second half from that save.
         string first = Play(scratch, "--campaign", packed, "--modules", modules, "--seed", seed, "--script", Path.Combine(scripts, $"{scenario}.a.txt"), "--save", "here.json");
         Assert.Equal(Read(Path.Combine(transcripts, $"{scenario}.a.txt")), first);
 
-        string released = Path.Combine(Fixture, "saves", campaign, $"{scenario}.json");
-        string second = Play(scratch, "--campaign", packed, "--modules", modules, "--load", released, "--script", Path.Combine(scripts, $"{scenario}.b.txt"));
+        string second = Play(scratch, "--campaign", packed, "--modules", modules, "--load", "here.json", "--script", Path.Combine(scripts, $"{scenario}.b.txt"));
         Assert.Equal(Read(Path.Combine(transcripts, $"{scenario}.b.txt")), second);
-
-        // And this build's own save of the same moment continues the same way.
-        string resumed = Play(scratch, "--campaign", packed, "--modules", modules, "--load", "here.json", "--script", Path.Combine(scripts, $"{scenario}.b.txt"));
-        Assert.Equal(second, resumed);
     }
 
     [Fact]

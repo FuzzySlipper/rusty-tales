@@ -475,7 +475,7 @@ public sealed class Fights(CampaignRunner runner)
         }
 
         CombatResult result = _combat.Result();
-        SyncParty(result.Sides[0], pending.Participants);
+        SyncParty(result.Sides[0], pending);
         bool drawFlees = result.Winner is null && pending.Event?.Json.TryGetProperty("flee_on_draw", out JsonElement draw) == true && draw.GetBoolean();
         FightOutcome outcome = result.FledSide is not null || drawFlees
             ? FightOutcome.Fled
@@ -690,10 +690,12 @@ public sealed class Fights(CampaignRunner runner)
         return next;
     }
 
-    private void SyncParty(CombatSide partySide, IReadOnlyList<PendingCombatantSource> sources)
+    private void SyncParty(CombatSide partySide, PendingCombatState pending)
     {
+        decimal roundMs = pending.Combat.Json.GetProperty("round_seconds").GetDecimal() * 1000m;
+        long nowMs = Systemic.StimulusEngine.CurrentGameMs(runner);
         HashSet<string> syncedShared = new(StringComparer.Ordinal);
-        foreach (PendingCombatantSource source in sources.Where(source => source.Side == 0 && source.PartyIndex is int))
+        foreach (PendingCombatantSource source in pending.Participants.Where(source => source.Side == 0 && source.PartyIndex is int))
         {
             Character character = State.Party[source.PartyIndex!.Value];
             Combatant member = partySide.Members.Single(member => member.Id == source.Id);
@@ -710,17 +712,17 @@ public sealed class Fights(CampaignRunner runner)
                 }
             }
 
+            // Nothing counts rounds outside a fight, so the rounds left carry on as game time.
             foreach (Conditions.ActiveCondition entry in member.Creature.ActiveConditions.Entries)
             {
                 if (entry.Expiry.Kind == Conditions.ConditionExpiryKind.Rounds)
                 {
-                    entry.Expiry = Conditions.ConditionExpiry.Permanent;
+                    entry.Expiry = Conditions.ConditionExpiry.SystemicGameMs(checked(nowMs + (long)Math.Ceiling(entry.Expiry.DecimalValue * roundMs)));
                 }
-
-                entry.Values.Clear();
             }
 
             SceneOperations.Sync(character, member.Creature);
+            Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, character);
             character.Prepared = member.Preparing.Count == 0 ? character.Prepared : member.Prepared.ToList();
 
             foreach (CombatItemCopy copy in member.Items.Where(item => item.IsEquipped).OrderByDescending(item => item.SlotIndex))

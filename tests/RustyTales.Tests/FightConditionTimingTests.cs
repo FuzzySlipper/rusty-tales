@@ -1,0 +1,158 @@
+using System.Text;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Combat;
+using RustyTales.Core.Conditions;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
+
+namespace RustyTales.Tests;
+
+/// <summary>
+/// A party member's conditions keep their values and timers through an encounter fight,
+/// whether or not the game is saved during it (#12063, #12086).
+/// </summary>
+public sealed class FightConditionTimingTests
+{
+    [Fact]
+    public void ASaveDuringAFightKeepsEveryTimerValueAndNextEmission()
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner straight) = Start(scratch);
+        ConditionSet held = straight.State.Party[0].ActiveConditions;
+        held.Apply(Condition(set, "by_steps"), ConditionExpiry.Steps(50));
+        held.Apply(Condition(set, "by_days"), ConditionExpiry.Days(2.5m));
+        held.Apply(Condition(set, "by_clock"), ConditionExpiry.GameMs(90_000));
+        held.Apply(Condition(set, "by_game_time"), ConditionExpiry.SystemicGameMs(120_000), nextEmitGameMs: 30_000);
+        held.Apply(Condition(set, "lasting"), values: new Dictionary<string, decimal> { ["amount"] = 7 });
+        StartFight(set, straight);
+
+        CampaignRunner reloaded = Reload(set, straight);
+        Win(straight);
+        Win(reloaded);
+
+        ConditionSet after = straight.State.Party[0].ActiveConditions;
+        Assert.Equal(ConditionExpiry.Steps(50), after.Find(Condition(set, "by_steps"))!.Expiry);
+        Assert.Equal(ConditionExpiry.Days(2.5m), after.Find(Condition(set, "by_days"))!.Expiry);
+        Assert.Equal(ConditionExpiry.GameMs(90_000), after.Find(Condition(set, "by_clock"))!.Expiry);
+        Assert.Equal(ConditionExpiry.SystemicGameMs(120_000), after.Find(Condition(set, "by_game_time"))!.Expiry);
+        Assert.Equal(30_000, after.Find(Condition(set, "by_game_time"))!.NextEmitGameMs);
+        Assert.Equal(7, after.Find(Condition(set, "lasting"))!.Values["amount"]);
+        Assert.Equal(after.Entries, reloaded.State.Party[0].ActiveConditions.Entries);
+    }
+
+    [Fact]
+    public void RoundsLeftWhenAFightEndsRunOutOnTheGameClock()
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch);
+        StartFight(set, runner);
+        Win(runner);
+
+        // The winning blow gives its user 20 rounds of haste. At 6 seconds a round that is
+        // two minutes, and a step in a turn-based area takes one.
+        Definition haste = Condition(set, "haste");
+        ActiveCondition left = runner.State.Party[0].ActiveConditions.Find(haste)!;
+        Assert.Equal(3, left.Values["amount"]);
+        Assert.Equal(ConditionExpiry.SystemicGameMs(120_000), left.Expiry);
+
+        runner = Reload(set, runner);
+        runner.Execute("east", DeterministicRandom.Shared);
+        Assert.NotNull(runner.State.Party[0].ActiveConditions.Find(haste));
+        runner.Execute("east", DeterministicRandom.Shared);
+        Assert.Null(runner.State.Party[0].ActiveConditions.Find(haste));
+    }
+
+    private static Definition Condition(ModuleSet set, string id) => set.Rules!.Find(DefinitionTypes.Condition, $"timing:{id}", out _)!;
+
+    private static void StartFight(ModuleSet set, CampaignRunner runner)
+    {
+        runner.DefaultCombatControl = CombatControlMode.Manual;
+        runner.RunEvent(set.Rules!.Find(DefinitionTypes.Event, "timing-camp:fight", out _)!, DeterministicRandom.Shared);
+        Assert.NotNull(runner.State.PendingCombat);
+    }
+
+    private static CampaignRunner Reload(ModuleSet set, CampaignRunner runner)
+    {
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? state = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "game.json", set, problems);
+        Assert.True(state is not null && problems.Count == 0, string.Join(Environment.NewLine, problems));
+        return new CampaignRunner(set.Rules!, state!) { DefaultCombatControl = CombatControlMode.Manual };
+    }
+
+    private static void Win(CampaignRunner runner)
+    {
+        CombatDecision decision = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
+        CampaignCombatCommandResult result = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(decision.ActorId, decision.Actions[0].Id, ["side-2-member-1"]),
+            DeterministicRandom.Shared);
+        Assert.True(result.Accepted, result.Reason);
+        Assert.Null(runner.State.PendingCombat);
+    }
+
+    private static (ModuleSet Set, CampaignRunner Runner) Start(TempModules scratch)
+    {
+        scratch.Module("timing-art", "assets");
+        scratch.Manifest("timing", """
+            { "format": 1, "id": "timing", "kind": "ruleset", "version": "1.0.0", "title": "Timing", "requires": [], "provenance": "Test." }
+            """);
+        File.WriteAllText(Path.Combine(scratch.Root, "timing", "rules.json"), """
+            [
+              { "type": "attribute", "id": "wit", "name": "Wit", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "Hit points", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "condition", "id": "by_steps", "name": "By steps", "modifiers": [] },
+              { "type": "condition", "id": "by_days", "name": "By days", "modifiers": [] },
+              { "type": "condition", "id": "by_clock", "name": "By clock", "modifiers": [] },
+              { "type": "condition", "id": "by_game_time", "name": "By game time", "modifiers": [] },
+              { "type": "condition", "id": "lasting", "name": "Lasting", "values": { "amount": 1 }, "modifiers": [] },
+              { "type": "condition", "id": "haste", "name": "Haste", "values": { "amount": 1 }, "modifiers": [] },
+              {
+                "type": "action", "id": "strike", "name": "Strike", "cost": { "action": 1 }, "target": "enemy",
+                "always": [
+                  { "op": "apply_condition", "condition": "haste", "rounds": "20", "values": { "amount": "3" }, "to": "self" },
+                  { "op": "damage", "track": "hp", "to": "target", "amount": "5" }
+                ]
+              },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }], "actions": [{ "action": "strike" }] },
+              { "type": "monster", "id": "rat", "name": "Rat", "tracks": { "hp": "1" }, "stats": { "wit": 1 }, "actions": [{ "action": "strike" }], "xp": 1 },
+              {
+                "type": "combat", "id": "standard", "name": "Standard", "track": "hp", "defeated": "self.hp <= 0",
+                "initiative": "self.wit", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
+                "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }]
+              },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["wit"], "attribute_roll": "10", "starting": { "fighter": { "gold": "0" } } }
+            ]
+            """);
+        scratch.Manifest("timing-camp", """
+            { "format": 1, "id": "timing-camp", "kind": "campaign", "version": "1.0.0", "title": "Timing", "requires": [{ "id": "timing", "version": ">=1.0.0" }, { "id": "timing-art", "version": ">=0.1.0" }], "provenance": "Test." }
+            """);
+        File.WriteAllText(Path.Combine(scratch.Root, "timing-camp", "campaign.json"), """
+            [
+              { "type": "campaign", "id": "main", "name": "Main", "start": { "area": "hall", "entry": "start" }, "party": { "min": 1, "max": 1 }, "starting_party": ["ada"] },
+              {
+                "type": "npc", "id": "ada", "control": "manual",
+                "character": {
+                  "id": "ada", "name": "Ada", "race": "timing:human", "creation": "timing:standard",
+                  "levels": [{ "class": "timing:fighter", "gain": 10 }], "experience": 0, "attributes": { "wit": 12 },
+                  "tracks": { "hp": { "current": 10, "max": 10 } }, "spells": [], "balances": { "gold": 0 }, "equipment": [], "conditions": []
+                }
+              },
+              { "type": "encounter", "id": "rat", "name": "Rat", "monsters": [{ "monster": "timing:rat", "count": 1 }] },
+              { "type": "event", "id": "fight", "kind": "combat", "encounter": "rat", "combat": "timing:standard" },
+              { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+--+--+", "|           |", "+--+--+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } }
+            ]
+            """);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "timing-camp"), [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        Definition campaign = set.Rules!.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(set.Rules, CampaignRunner.NewState(set.Rules, campaign, CampaignRunner.StartingParty(set.Rules, campaign)!, seed: 1));
+        runner.Begin(DeterministicRandom.Shared);
+        return (set, runner);
+    }
+}
