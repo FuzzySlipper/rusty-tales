@@ -440,7 +440,9 @@ public sealed class PartyWalkthroughTests
                 case "costly":
                   apply({ op: "apply_condition", condition: "pw-camp:owing" });
                   return { to: "pw-camp:tollhouse/start", tracks: { hp: 2 }, conditions: ["pw-camp:wounded"], pass_ms: 2 * 3600000 };
-                case "plain": return "pw-camp:tollhouse/start";
+                case "plain":
+                  apply({ op: "apply_condition", condition: "pw-camp:owing" });
+                  return "pw-camp:tollhouse/start";
                 case "nowhere": return "pw-camp:moon/start";
                 case "nothing": return { to: "pw-camp:tollhouse/start", tracks: {} };
                 case "typo": return { to: "pw-camp:tollhouse/start", tracks: { vigour: 2 } };

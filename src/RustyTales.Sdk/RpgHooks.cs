@@ -34,7 +34,7 @@ public static class RpgHooks
         ],
         query => [("area", ScriptArg.Of(query.Area)), ("now_ms", ScriptArg.Of(query.NowMs))],
         ExprType.Text,
-        answer => new PartyDefeatAnswer(answer?.Text),
+        answer => new PartyDefeatAnswer(answer?.Text, Whole: true),
         answerMayBeNull: true,
         nullPasses: true,
         answerObject: new ScriptRecordType(
@@ -1638,7 +1638,8 @@ public sealed record PartyDefeatQuery(string Area, long NowMs);
 /// <param name="Tracks">How much each track recovers, by ID; null fills them all.</param>
 /// <param name="Conditions">IDs of the conditions that end; null ends all they fell with.</param>
 /// <param name="PassMs">Game time that goes by before they arrive.</param>
-public sealed record PartyDefeatAnswer(string? Restore, IReadOnlyDictionary<string, decimal>? Tracks = null, IReadOnlyList<string>? Conditions = null, long PassMs = 0)
+/// <param name="Whole">Whether every condition ends, those the handler gave them too: what naming only a place means.</param>
+public sealed record PartyDefeatAnswer(string? Restore, IReadOnlyDictionary<string, decimal>? Tracks = null, IReadOnlyList<string>? Conditions = null, long PassMs = 0, bool Whole = false)
 {
     internal static PartyDefeatAnswer Read(JsonElement answer) => new(
         answer.GetProperty("to").GetString(),

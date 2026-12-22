@@ -172,6 +172,11 @@ public sealed class PartyStatus(CampaignRunner runner)
     private void Recover(Character character, PartyDefeatAnswer answer, IReadOnlyList<Definition> fellWith)
     {
         character.Durable.Dead = false;
+        if (answer.Whole)
+        {
+            character.ActiveConditions.Clear();
+        }
+
         foreach (Definition condition in answer.Conditions?.Select(id => Rules.Find(DefinitionTypes.Condition, id, out _)!) ?? fellWith)
         {
             character.ActiveConditions.Remove(condition);
@@ -180,7 +185,7 @@ public sealed class PartyStatus(CampaignRunner runner)
         Evaluator evaluator = new(Rules, null);
         Creature creature = character.ToCreature();
         IEnumerable<(Definition Track, decimal Amount)> recovering = answer.Tracks is null
-            ? Rules.Tracks.Values.Select(track => (track, (evaluator.KnownTrackMax(creature, track) ?? 0) - (creature.Track(track.Id).Current ?? 0)))
+            ? Rules.Tracks.Values.Select(track => (track, evaluator.KnownTrackMax(creature, track) is decimal max ? max - (creature.Track(track.Id).Current ?? 0) : 0))
             : answer.Tracks.Select(given => (Rules.Find(DefinitionTypes.Track, given.Key, out _)!, given.Value));
         foreach ((Definition track, decimal amount) in recovering.Where(recovery => recovery.Amount > 0).ToList())
         {
