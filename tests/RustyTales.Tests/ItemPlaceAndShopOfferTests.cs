@@ -826,7 +826,7 @@ public sealed class ItemPlaceAndShopOfferTests
         using TempModules scratch = new();
         (_, string campDir) = WriteWandAndShopFixture(scratch, """
             project("check_reads", { reads: ["vault"] }, (_state, reads) => ({
-              party: party(),
+              party: party().members.map(m => ({ items: m.belongings.equipment })),
               vault_items: items_in("vault"),
               vault_slice: reads.vault,
               shop: shop_offers(),
@@ -887,7 +887,7 @@ public sealed class ItemPlaceAndShopOfferTests
         Exec(runner, "open-vault");
         ScriptViewFact vaultView = Assert.Single(Exec(runner, "view check_reads").OfType<ScriptViewFact>());
 
-        // party()[0].items includes member, slot, slot_position (1 and 2), convenience fields, and full state.
+        // belongings.equipment includes member, slot, slot_position (1 and 2), convenience fields, and full state.
         var wornItems = vaultView.Data.GetProperty("party")[0].GetProperty("items");
         Assert.Equal(2, wornItems.GetArrayLength());
         Assert.Equal("Ada", wornItems[0].GetProperty("member").GetString());
@@ -1299,7 +1299,7 @@ public sealed class ItemPlaceAndShopOfferTests
         using TempModules scratch = new();
         (_, string campDir) = WriteWandAndShopFixture(scratch, """
             project("worn_check", () => {
-              const p = party()[0]?.items ?? [];
+              const p = party().members[0]?.belongings.equipment ?? [];
               const at = p.map(e => item_at(e.place));
               const shop = shop_offers();
               return { party_items: p, item_at_items: at, shop_carried: shop ? shop.carried : [] };
@@ -1352,7 +1352,7 @@ public sealed class ItemPlaceAndShopOfferTests
         using TempModules scratch = new();
         (_, string campDir) = WriteWandAndShopFixture(scratch, """
             command("unequip-belt-via-transfer", () => {
-              const belt = (party()[0]?.items ?? []).find(i => i.id === "place-rules:load_belt");
+              const belt = (party().members[0]?.belongings.equipment ?? []).find(i => i.id === "place-rules:load_belt");
               if (!belt) return "no belt";
               op({ op: "apply", do: { op: "transfer_item", place: belt.place, to: "pack" } });
               return undefined;

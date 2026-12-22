@@ -12,7 +12,7 @@ namespace RustyTales.Tests;
 
 /// <summary>
 /// End-to-end verification of economy/progression multiplier hooks, shop/rest lifecycle events,
-/// and enriched <c>slice("party")</c> metadata (<c>classes</c>, <c>age</c>, <c>derived</c>, <c>skills</c>).
+/// and a character handle's <c>progression</c> and <c>stats</c>.
 /// </summary>
 public sealed class EconomyHooksAndSlicesTests
 {
@@ -111,12 +111,11 @@ public sealed class EconomyHooksAndSlicesTests
             });
 
             command("inspect-party", () => {
-              const members = slice("party");
-              const lead = members[0]!;
-              const power = Number(lead.derived["power_rating"]);
-              set("last_class_id", lead.class_id ?? "");
+              const lead = party().members[0]!;
+              const power = Number(lead.stats.derived["power_rating"]);
+              set("last_class_id", lead.progression.class_id ?? "");
               set("last_derived_power", power);
-              say(`class=${lead.class_id} power=${power} age=${lead.age} clsCount=${lead.classes.length}`);
+              say(`class=${lead.progression.class_id} power=${power} age=${lead.stats.age} clsCount=${lead.progression.classes.length}`);
             });
             """);
 

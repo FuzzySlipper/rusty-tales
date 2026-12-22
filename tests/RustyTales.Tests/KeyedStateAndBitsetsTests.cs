@@ -631,7 +631,7 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
             """);
         scratch.Write(Path.Combine("ks-camp", "scripts", "ks.ts"), """
             command("seed-state", () => {
-              const p = party();
+              const p = party().members;
               const first = p[0];
               if (!first) return;
               const c0 = `character:${first.id}`;
@@ -655,7 +655,7 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
             });
 
             command("probe-state", () => {
-              const p = party();
+              const p = party().members;
               const first = p[0];
               if (!first) return;
               const c0 = `character:${first.id}`;

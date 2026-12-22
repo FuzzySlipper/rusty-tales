@@ -61,7 +61,7 @@ public sealed class SystemicDomain : ITalesDomain
         [
             new("stimulus", new ReferenceKind("stimulus"), true, "Declared stimulus ID (module:id)."),
             new("amount", new NumberKind(), true, "Positive raw stimulus amount before AdjustStimulus."),
-            new("target", new TextKind(), true, "Exact opaque EntityPlace handle (returned by slice(\"party\"), slice(\"pack\"), items_in(...), or stimulus.delivered.target_place) or target entity name/ID/`tile:x,y`."),
+            new("target", new TextKind(), true, "Exact opaque EntityPlace handle (returned by character(id).belongings, slice(\"pack\"), items_in(...), or stimulus.delivered.target_place) or target entity name/ID/`tile:x,y`."),
         ],
         """{ "op": "deliver_stimulus", "stimulus": "fire:fire", "amount": 2, "target": "worn:tale.ada:light:0" }""");
 

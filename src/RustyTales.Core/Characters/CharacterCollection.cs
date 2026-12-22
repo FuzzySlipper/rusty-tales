@@ -62,6 +62,19 @@ public sealed class CharacterCollection
         return true;
     }
 
+    /// <summary>Stores a new character under the ID a script's key gives it, or says why it can't.</summary>
+    internal bool AddKeyed(Character character, CharacterSource source, out string problem)
+    {
+        if (!Ids.TryClaim(source, out problem))
+        {
+            return false;
+        }
+
+        character.Id = source.Id;
+        _characters.Add(character.Id, character);
+        return true;
+    }
+
     /// <summary>Removes the character but keeps its issued identity reserved.</summary>
     public bool Remove(Character character) => _characters.Remove(character.Id);
 }

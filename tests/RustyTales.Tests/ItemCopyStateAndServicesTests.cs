@@ -930,7 +930,7 @@ public sealed class ItemCopyStateAndServicesTests
             hook("item.use", {
                 when: (q) => q.item === "r3-rules:heal_salve" || q.item === "r3-rules:reusable_bell",
                 run: (q) => {
-                    op({ op: "set_variable", variable: "r3-camp:last_use", value: `${q.context} target ${party().find(member => member.id === q.target)?.id ?? "unknown"} place ${q.place}` });
+                    op({ op: "set_variable", variable: "r3-camp:last_use", value: `${q.context} target ${party().members.find(member => member.id === q.target)?.id ?? "unknown"} place ${q.place}` });
                     if (q.context !== "combat") {
                         return true as const;
                     }

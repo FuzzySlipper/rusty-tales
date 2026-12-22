@@ -702,7 +702,7 @@ public sealed class ExplorationRestAndRoamingTests
                 if (e.pass <= 4) {
                     op({ op: "advance_time", minutes: 1, reason: "exploration_pass" });
                     if (e.pass % 2 === 0) {
-                        const members = party();
+                        const members = party().members;
                         const idx = ((e.pass / 2) - 1) % members.length;
                         const target = members[idx];
                         if (target) {

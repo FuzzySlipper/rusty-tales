@@ -884,7 +884,7 @@ save section, and a save taken at any step reloads to identical play.
 A module can also declare reusable behaviors in `scripts.behaviors`
 (`{ "<name>": { description?, owners?, config?, state? } }`, in `module.json`
 so a `.ts`-stripped packed module still describes them) and implement each
-with `behavior(name, { verb?, timers? })`. Data attaches a behavior to an
+with `behavior(name, { start?, verb?, timers? })`. Data attaches a behavior to an
 owner with per-placement config, `[{ "id": "module:behavior", "config": {...} }]`
 on an area object, a `spawn_object` operation or a generator's emitted
 object; the attaching module must be the declaring one or require it (for a
@@ -905,6 +905,30 @@ removes or replaces it. A verb aimed at an object, through the object verbs or
 a systemic `interaction` rule, reaches its own behaviors first, in attachment
 order, with the `extendCommand()` pass/take/refuse decision, so two behavior
 modules on different objects never contend for a module-wide hook.
+
+A character is the second kind of owner (`character:<id>`). It gets its
+behaviors from `create_character`, whose `start(self)` handlers run once, and
+its timers run like an object's. Verbs reach only board objects.
+
+Scripts name characters by permanent ID. `character(id)` is a handle that holds
+only that ID: each field is looked up in the running game, and converted, when
+it is read, so the cost of a read doesn't depend on how many characters are
+stored. A character's fields come from its domains: the owner of the characters
+registers the common ones (`ICharacterDirectory`), and any domain adds a part
+with a `CharacterView` or gets one from its `ICharacterCapability`.
+`characters({ area, with, data })` lists handles in ID order and
+`party(id).members` in marching order.
+
+A module may declare typed `character_data` in `module.json` and attach it to
+any character with `set_character_data`. Not attached and attached with the
+declared default are different things: `data(name)` is null for the first, and
+neither reading nor listing attaches anything. Each module sees only its own.
+The `scripts` section keeps the values by name and character ID, so listing who
+has some reads no values, and removing a character removes them.
+
+`create_character` makes a character from a definition and a key, with its data
+and behaviors, all checked before anyone exists. `character_id` gives the same
+ID beforehand, whoever else is created first.
 
 Scripts read the world through read-only `world.*` queries over the owners
 that already answer them, with no spatial state of their own: `world.cell`

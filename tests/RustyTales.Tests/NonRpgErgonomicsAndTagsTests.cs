@@ -28,7 +28,7 @@ namespace RustyTales.Tests;
 /// 3. General-purpose <c>tags</c> on characters, party members, NPCs, and area actors across both non-RPG and classic RPG shapes:
 ///    authored tags, <c>set_character_tag</c>, <c>set_actor_state</c> (<c>add_tag</c>/<c>remove_tag</c>),
 ///    <c>self.tag.&lt;t&gt;</c>, <c>party_count(self.tag.&lt;t&gt;)</c>, <c>actor_has_tag</c>,
-///    <c>party()</c>, <c>slice("party")</c>, <c>area_actors()</c>, <c>slice("board").actors</c>,
+///    <c>party()</c>, <c>character(id)</c>, <c>area_actors()</c>, <c>slice("board").actors</c>,
 ///    <see cref="Core.Conditions.EntityPlace"/> systemic actor tag matching, and save/reload persistence.
 /// </summary>
 public sealed class NonRpgErgonomicsAndTagsTests
@@ -173,7 +173,7 @@ public sealed class NonRpgErgonomicsAndTagsTests
             command("peek", () => {
               const hasAwake = !!expr("actor_has_tag('beacon', 'awake')");
               const hasDormant = !!expr("actor_has_tag('beacon', 'dormant')");
-              const partyCount = party().length;
+              const partyCount = party().members.length;
               const b = area_actors().find(a => a.id === "beacon");
               const sb = slice("board").actors.find(a => a.id === "beacon");
               say("peek:party=" + partyCount + ":awake=" + hasAwake + ":dormant=" + hasDormant + ":tags=" + (b ? b.tags.join(",") : "none") + "|" + (sb ? sb.tags.join(",") : "none"));
@@ -429,8 +429,8 @@ public sealed class NonRpgErgonomicsAndTagsTests
             });
 
             command("status-tags", () => {
-              const p = party()[0]!;
-              const sp = slice("party")[0]!;
+              const p = party().members[0]!;
+              const sp = character(p.id);
               const hasEva = !!expr("self.tag.eva_suit");
               const hasKey = !!expr("self.tag.keyholder");
               const hasCrew = !!expr("self.tag.crew");
@@ -645,7 +645,7 @@ public sealed class NonRpgErgonomicsAndTagsTests
               const mortalCount = Number(expr("party_count(self.tag.mortal)"));
               const scoutSignaled = !!expr("actor_has_tag('scout', 'signaled')");
               const scoutTags = area_actors().find(a => a.id === "scout")!.tags.join(",");
-              const members = party().map(m => m.name + "=" + m.tags.join(",")).join(";");
+              const members = party().members.map(m => m.name + "=" + m.tags.join(",")).join(";");
               say("rpg:" + markedCount + ":" + mortalCount + ":" + scoutSignaled + ":" + scoutTags + ":" + members);
             }, {
               description: "Check character and actor tags.",

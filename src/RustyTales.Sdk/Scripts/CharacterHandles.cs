@@ -1,0 +1,316 @@
+using System.Text.Json;
+using Jint;
+using Jint.Native;
+using Jint.Native.Object;
+using Jint.Runtime;
+using Jint.Runtime.Descriptors;
+using Jint.Runtime.Interop;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Scripts;
+
+namespace RustyTales.Sdk.Scripts;
+
+/// <summary>
+/// The character calls of one script call. A handle holds a character's ID and nothing else: each
+/// field is a getter that looks the character up again and converts that field alone, so holding a
+/// handle costs nothing and one read doesn't depend on how many characters there are.
+/// </summary>
+internal sealed class CharacterHandles
+{
+    /// <summary>The calls this installs, which can't run at a script's top level.</summary>
+    public static readonly IReadOnlyList<string> Names = ["character", "character_exists", "characters", "party", "character_id", "set_character_data", "remove_character_data"];
+
+    /// <summary>The ones that change state.</summary>
+    public static readonly IReadOnlyList<string> EffectNames = ["set_character_data", "remove_character_data"];
+
+    private readonly Engine _engine;
+    private readonly DomainContext _context;
+    private readonly DomainContext _effectContext;
+    private readonly ModuleScriptsLoaded _module;
+    private readonly DomainRegistry _registry;
+    private readonly ICharacterDirectory _directory;
+    private readonly List<Func<bool>> _effects;
+    private readonly Action? _onExternalRead;
+    private readonly Dictionary<string, JsObject> _handles = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, JsObject> _viewShapes = new(StringComparer.Ordinal);
+    private JsObject? _handleShape;
+
+    private CharacterHandles(
+        Engine engine,
+        DomainContext context,
+        DomainContext effectContext,
+        ModuleScriptsLoaded module,
+        DomainRegistry registry,
+        ICharacterDirectory directory,
+        List<Func<bool>> effects,
+        Action? onExternalRead)
+    {
+        _engine = engine;
+        _context = context;
+        _effectContext = effectContext;
+        _module = module;
+        _registry = registry;
+        _directory = directory;
+        _effects = effects;
+        _onExternalRead = onExternalRead;
+    }
+
+    private IReadOnlyList<ScriptStateField> DeclaredData => _module.Declared.CharacterDataOrEmpty;
+
+    private ModuleScriptState ModuleState => _context.State.Get(ScriptsSection.Instance).Of(_module.Id);
+
+    public static void Install(
+        Engine engine,
+        DomainContext context,
+        DomainContext effectContext,
+        ModuleScriptsLoaded module,
+        DomainRegistry registry,
+        List<Func<bool>> effects,
+        Action? onExternalRead)
+    {
+        if (registry.Characters is ICharacterDirectory directory)
+        {
+            new CharacterHandles(engine, context, effectContext, module, registry, directory, effects, onExternalRead).Install();
+        }
+    }
+
+    private void Install()
+    {
+        ScriptSet.Function(_engine, "character", 1, args =>
+        {
+            _onExternalRead?.Invoke();
+            return Handle(ScriptSet.Text(args, 0, "character's ID"));
+        });
+        ScriptSet.Function(_engine, "character_exists", 1, args =>
+        {
+            _onExternalRead?.Invoke();
+            return _directory.Exists(_context, ScriptSet.Text(args, 0, "character_exists's ID")) ? JsBoolean.True : JsBoolean.False;
+        });
+        ScriptSet.Function(_engine, "characters", 0, args =>
+        {
+            _onExternalRead?.Invoke();
+            return Handles(Matching(ScriptSet.Arg(args, 0)));
+        });
+        ScriptSet.Function(_engine, "party", 0, args =>
+        {
+            _onExternalRead?.Invoke();
+            PartyMembership party = _directory.Party(_context, ScriptSet.Arg(args, 0).IsUndefined() ? null : ScriptSet.Text(args, 0, "party's ID"));
+            JsObject result = new(_engine);
+            result.Set("id", party.Id);
+            result.Set("members", Handles(party.Members));
+            ScriptSet.Freeze(_engine, result);
+            return result;
+        });
+        ScriptSet.Function(_engine, "character_id", 2, args =>
+        {
+            _onExternalRead?.Invoke();
+            return new JsString(_directory.KeyedId(
+                _context,
+                _module.Id,
+                ScriptSet.Text(args, 0, "character_id's definition"),
+                ScriptSet.Text(args, 1, "character_id's key")));
+        });
+        ScriptSet.Function(_engine, "set_character_data", 2, args =>
+        {
+            string id = ScriptSet.Text(args, 0, "set_character_data's character ID");
+            ScriptStateField declared = Declared(ScriptSet.Text(args, 1, "set_character_data's name"), "set_character_data");
+            JsValue given = ScriptSet.Arg(args, 2);
+            JsonElement value = given.IsUndefined()
+                ? declared.Default
+                : ScriptSchema.FromScript(given, declared.Type, $"set_character_data(\"{id}\", \"{declared.Name}\") value");
+            _effects.Add(() => SetData(id, declared.Name, value));
+            return JsValue.Undefined;
+        });
+        ScriptSet.Function(_engine, "remove_character_data", 2, args =>
+        {
+            string id = ScriptSet.Text(args, 0, "remove_character_data's character ID");
+            ScriptStateField declared = Declared(ScriptSet.Text(args, 1, "remove_character_data's name"), "remove_character_data");
+            _effects.Add(() =>
+            {
+                if (!ModuleState.RemoveCharacterData(declared.Name, id))
+                {
+                    return false;
+                }
+
+                _effectContext.Emit(new ScriptCharacterDataFact(_module.Id, id, declared.Name, null));
+                return true;
+            });
+            return JsValue.Undefined;
+        });
+    }
+
+    private bool SetData(string id, string name, JsonElement value)
+    {
+        if (!_directory.Exists(_effectContext, id))
+        {
+            _effectContext.Emit(new ScriptRefusedFact(_module.Id, $"set_character_data {name}", $"no character has the ID '{id}'."));
+            return false;
+        }
+
+        ModuleState.SetCharacterData(name, id, value);
+        _effectContext.Emit(new ScriptCharacterDataFact(_module.Id, id, name, value));
+        return true;
+    }
+
+    private ScriptStateField Declared(string name, string call) => DeclaredData.FirstOrDefault(entry => entry.Name == name)
+        ?? throw new ScriptValueException(DeclaredData.Count == 0
+            ? $"{call}: {_module.Id} declares no character data, so \"{name}\" isn't one; declare it in module.json under scripts.character_data"
+            : $"{call}: {_module.Id} declares no character data \"{name}\"; it declares {ScriptSet.Names(DeclaredData.Select(entry => entry.Name))}");
+
+    private JsArray Handles(IEnumerable<string> ids)
+    {
+        JsArray list = new(_engine, ids.Select(id => (JsValue)Handle(id)).ToArray());
+        ScriptSet.Freeze(_engine, list);
+        return list;
+    }
+
+    /// <summary>The IDs <c>characters(filter)</c> asks for, in ID order.</summary>
+    private IEnumerable<string> Matching(JsValue filter)
+    {
+        if (filter.IsUndefined())
+        {
+            return _directory.Ids(_context);
+        }
+
+        if (!filter.IsObject() || filter.IsArray() || filter.IsCallable())
+        {
+            throw new ScriptValueException("characters(filter) takes an object { area?, with?, data? }");
+        }
+
+        ObjectInstance options = filter.AsObject();
+        string? area = null;
+        List<CharacterView> with = [];
+        string? data = null;
+        foreach (JsValue key in options.GetOwnPropertyKeys(Types.String))
+        {
+            JsValue value = options.Get(key);
+            if (value.IsUndefined())
+            {
+                continue;
+            }
+
+            switch (key.AsString())
+            {
+                case "area" when value.IsString():
+                    area = _directory.AreaNamed(_context, value.AsString());
+                    break;
+                case "with" when value.IsArray():
+                    foreach (JsValue entry in value.AsArray())
+                    {
+                        with.Add(ViewNamed(entry, "characters({ with })"));
+                    }
+
+                    break;
+                case "data" when value.IsString():
+                    data = Declared(value.AsString(), "characters({ data })").Name;
+                    break;
+                case "area" or "with" or "data":
+                    throw new ScriptValueException($"characters({{ {key.AsString()} }}) must be {(key.AsString() == "with" ? "a list of capability names" : "a string")}, but the script gave {value}");
+                default:
+                    throw new ScriptValueException($"characters(filter) has no option '{key.AsString()}'; its options are area, with, data");
+            }
+        }
+
+        // The data index names who has it, so nobody else is looked at.
+        IEnumerable<string> ids = data is null
+            ? _directory.Ids(_context)
+            : ModuleState.WithCharacterData(data).Where(id => _directory.Exists(_context, id));
+        return ids.Where(id => (area is null || _directory.AreaOf(_context, id) == area) && with.All(view => view.Has(_context, id)));
+    }
+
+    private CharacterView ViewNamed(JsValue name, string call)
+    {
+        string? id = name.IsString() ? name.AsString() : null;
+        return _registry.CharacterViews.FirstOrDefault(view => view.Id == id)
+            ?? throw new ScriptValueException($"{call} names no capability '{name}'; capabilities: {ScriptSet.Names(_registry.CharacterViews.Select(view => view.Id))}");
+    }
+
+    /// <summary>The handle of <paramref name="id"/>, the same object each time within one call, so handles compare with <c>===</c>.</summary>
+    private JsObject Handle(string id)
+    {
+        if (!_handles.TryGetValue(id, out JsObject? handle))
+        {
+            handle = WithId(id, _handleShape ??= HandleShape());
+            _handles[id] = handle;
+        }
+
+        return handle;
+    }
+
+    private JsObject WithId(string id, JsObject shape)
+    {
+        JsObject result = new(_engine) { Prototype = shape };
+        result.Set("id", id);
+        ScriptSet.Freeze(_engine, result);
+        return result;
+    }
+
+    private JsObject HandleShape()
+    {
+        JsObject shape = new(_engine);
+        foreach (CharacterField field in _directory.Fields)
+        {
+            Getter(shape, field.Shape.Name, id => ScriptSet.ToScript(_engine, field.Read(_context, id)));
+        }
+
+        foreach (CharacterView view in _registry.CharacterViews)
+        {
+            Getter(shape, view.Id, id => WithId(id, ViewShape(view)));
+        }
+
+        Method(shape, "has", (id, args) => ViewNamed(ScriptSet.Arg(args, 0), "has()").Has(_context, id) ? JsBoolean.True : JsBoolean.False);
+        Method(shape, "data", (id, args) =>
+        {
+            ScriptStateField declared = Declared(ScriptSet.Text(args, 0, "data's name"), "data");
+            return ModuleState.CharacterData(declared.Name, id) is JsonElement value ? ScriptSchema.ToScript(_engine, value) : JsValue.Null;
+        });
+        ScriptSet.Freeze(_engine, shape);
+        return shape;
+    }
+
+    private JsObject ViewShape(CharacterView view)
+    {
+        if (_viewShapes.TryGetValue(view.Id, out JsObject? shape))
+        {
+            return shape;
+        }
+
+        shape = new JsObject(_engine);
+        foreach (CharacterField field in view.Fields)
+        {
+            Getter(shape, field.Shape.Name, id => view.Has(_context, id)
+                ? ScriptSet.ToScript(_engine, field.Read(_context, id))
+                : throw new ScriptValueException($"character(\"{id}\").{view.Id}.{field.Shape.Name}: this character has no {view.Id}; check has(\"{view.Id}\") first"));
+        }
+
+        ScriptSet.Freeze(_engine, shape);
+        _viewShapes[view.Id] = shape;
+        return shape;
+    }
+
+    private void Getter(JsObject shape, string name, Func<string, JsValue> read)
+    {
+        ClrFunction get = new(_engine, name, (self, _) => read(Existing(self, name)), 0);
+        shape.FastSetProperty(name, new GetSetPropertyDescriptor(get, JsValue.Undefined, enumerable: true, configurable: false));
+    }
+
+    private void Method(JsObject shape, string name, Func<string, JsValue[], JsValue> body)
+    {
+        shape.Set(name, new ClrFunction(_engine, name, (self, args) => body(Existing(self, name + "()"), args), 1));
+    }
+
+    /// <summary>The ID a handle holds, once it is known that the character is still there.</summary>
+    private string Existing(JsValue self, string member)
+    {
+        JsValue held = self.IsObject() ? self.AsObject().Get("id") : JsValue.Undefined;
+        if (!held.IsString())
+        {
+            throw new ScriptValueException($"{member} is read from a character handle, like character(id).{member}");
+        }
+
+        string id = held.AsString();
+        return _directory.Exists(_context, id)
+            ? id
+            : throw new ScriptValueException($"character(\"{id}\").{member}: no character has the ID '{id}'; it was never created or has been removed. character_exists(id) checks first");
+    }
+}

@@ -143,7 +143,7 @@ public sealed class WorkspaceModulesTests
         // An outside author's workspace (rusty-goldbox #11939): its campaign requires a released
         // ruleset, art and behavior extension it has only as .rpak files in deps/, none installed.
         using TempModules scratch = new();
-        string fixture = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "release-0.1.0-fuse");
+        string fixture = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "packed-powder");
         string workspace = Path.Combine(scratch.Root, "mines");
         CopyDirectory(Path.Combine(fixture, "source", "mines"), Path.Combine(workspace, "modules", "mines"));
         Directory.CreateDirectory(Path.Combine(workspace, "deps"));
@@ -524,7 +524,7 @@ public sealed class WorkspaceModulesTests
     {
         // #11967: the v0.1.0 release's mines workspace, whose campaign's requires exist only as packed deps.
         using TempModules scratch = new();
-        string fixture = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "release-0.1.0-fuse");
+        string fixture = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "packed-powder");
         string workspace = Path.Combine(scratch.Root, "workspace");
         CopyDirectory(Path.Combine(fixture, "source", "mines"), Path.Combine(workspace, "modules", "mines"));
         string deps = Path.Combine(workspace, "deps");
@@ -591,7 +591,7 @@ public sealed class WorkspaceModulesTests
         // #11967: mines packs into a shared folder while its campaign has an error (so it packs nothing
         // of its own), but still carries its deps; a second workspace packing there must not take them.
         using TempModules scratch = new();
-        string fixture = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "release-0.1.0-fuse");
+        string fixture = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "packed-powder");
         string mines = Path.Combine(scratch.Root, "mines");
         CopyDirectory(Path.Combine(fixture, "source", "mines"), Path.Combine(mines, "modules", "mines"));
         Directory.CreateDirectory(Path.Combine(mines, "deps"));

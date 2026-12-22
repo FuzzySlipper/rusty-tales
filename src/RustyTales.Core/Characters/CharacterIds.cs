@@ -48,6 +48,11 @@ public sealed class CharacterIds
     /// <summary>What each named ID was given to, in ID order, including characters since removed.</summary>
     public IReadOnlyDictionary<string, CharacterSource> Named => _named;
 
+    /// <summary>Says who else has the ID <paramref name="source"/> gives, or null when it is free or this very character's.</summary>
+    public string? Conflict(CharacterSource source) => _named.TryGetValue(source.Id, out CharacterSource? earlier) && earlier != source
+        ? $"The character ID '{source.Id}' would name both {earlier} and {source}. Rename one of them."
+        : null;
+
     /// <summary>Takes the ID <paramref name="source"/> gives, or says why it can't be taken.</summary>
     public bool TryClaim(CharacterSource source, out string problem)
     {
@@ -62,10 +67,7 @@ public sealed class CharacterIds
             return true;
         }
 
-        CharacterSource earlier = _named[source.Id];
-        problem = earlier == source
-            ? $"The character ID '{source.Id}' was already used in this campaign for {source}, and an ID is never used again."
-            : $"The character ID '{source.Id}' would name both {earlier} and {source}. Rename one of them.";
+        problem = Conflict(source) ?? $"The character ID '{source.Id}' was already used in this campaign for {source}, and an ID is never used again.";
         return false;
     }
 

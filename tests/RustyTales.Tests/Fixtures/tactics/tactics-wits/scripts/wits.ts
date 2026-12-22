@@ -22,7 +22,7 @@ on("tactics.member_down", (down, state) => {
     }
 
     set("felled", state.felled + 1);
-    const by = down.by_actor === "" ? "something" : party().find(member => member.id === down.by_actor)?.name ?? down.by_actor;
+    const by = down.by_actor === "" ? "something" : party().members.find(member => member.id === down.by_actor)?.name ?? down.by_actor;
     say(`Objective: ${by} fells ${down.member} of ${down.body} at ${down.now_ms} ms (${state.felled + 1} felled).`);
 });
 

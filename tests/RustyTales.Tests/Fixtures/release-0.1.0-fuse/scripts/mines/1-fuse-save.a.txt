@@ -1,6 +1,0 @@
-# Trip the south mine (1.5 s), let 0.5 s pass, then save with 1 s left.
-right
-forward
-left
-trip south mine
-wait 500ms

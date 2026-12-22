@@ -25,6 +25,11 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<ICharacterCapability> CharacterCapabilities => _characterCapabilities;
 
+    public IReadOnlyList<CharacterView> CharacterViews => _characterViews;
+
+    /// <summary>The characters this domain owns, or null when another domain does.</summary>
+    public ICharacterDirectory? Characters { get; private set; }
+
     public IReadOnlyList<ICommand> Commands => _commands;
 
     public IReadOnlyList<CommandGate> Gates => _gates;
@@ -106,6 +111,8 @@ public sealed class DomainRegistration
 
     private readonly List<ICharacterCapability> _characterCapabilities = [];
 
+    private readonly List<CharacterView> _characterViews = [];
+
     private readonly List<ICommand> _commands = [];
 
     private readonly List<CommandGate> _gates = [];
@@ -174,6 +181,12 @@ public sealed class DomainRegistration
 
     /// <summary>A typed, versioned state capability that characters may have.</summary>
     public void CharacterCapability(ICharacterCapability capability) => _characterCapabilities.Add(capability);
+
+    /// <summary>A part of a character scripts read as <c>character(id).&lt;view&gt;</c>. A <see cref="ICharacterCapability"/> gets its view without one.</summary>
+    public void CharacterView(CharacterView view) => _characterViews.Add(view);
+
+    /// <summary>Makes this domain the owner of the characters scripts look up by ID.</summary>
+    public void CharacterDirectory(ICharacterDirectory characters) => Characters = characters;
 
     public void Command(ICommand command) => _commands.Add(command);
 

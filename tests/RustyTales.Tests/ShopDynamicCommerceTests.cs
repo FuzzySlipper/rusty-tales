@@ -185,8 +185,7 @@ public sealed class ShopDynamicCommerceTests
                         || (q.action === "buy" && q.item === "sh-rules:wand")),
                 run: (q, state) => {
                     if (q.action === "buy" && q.item === "sh-rules:wand") {
-                        const m = party().find(p => p.id === q.member_id);
-                        if (m && m.class_id === "sh-rules:fighter") {
+                        if (character(q.member_id).progression.class_id === "sh-rules:fighter") {
                             return JSON.stringify({
                                 allow: false,
                                 reason: "Only mages may purchase guild wands.",

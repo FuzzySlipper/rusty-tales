@@ -190,7 +190,7 @@ public sealed class BoardObjects(CampaignRunner runner)
     }
 
     /// <summary>The modules <paramref name="module"/>'s data and scripts may name: itself and its direct requirements; null (any) for no module.</summary>
-    private static HashSet<string>? VisibleTo(RuleSet rules, string? module)
+    internal static HashSet<string>? VisibleTo(RuleSet rules, string? module)
     {
         if (module is null || rules.Modules.FirstOrDefault(loaded => loaded.Manifest.Id == module) is not LoadedModule loaded)
         {

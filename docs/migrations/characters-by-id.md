@@ -2,7 +2,7 @@
 
 A character gets an ID when it enters a campaign and keeps it. Reordering, renaming, dismissing, leaving a
 character behind and reloading don't change it, and a removed character's ID is never given to someone else.
-Scripts and saved addresses now use that ID. Before, they could also use a name or a party number, which could
+Scripts and saved addresses now use that ID ([characters-in-scripts.md](characters-in-scripts.md) covers reading one). Before, they could also use a name or a party number, which could
 reach the wrong person after a reorder or when two characters shared a name.
 
 `tales module validate` doesn't see most of this, because a name in a script is only text. Search a module for the
@@ -15,12 +15,12 @@ old forms below, then play it. A script that still uses a name is refused, and t
 | An NPC definition | `<module>.<id>` | `tale.guide` |
 | Made by a player, or imported | `<name>.<number>` | `kara.3` |
 
-Take an ID from what the game gives you, and don't build one for a player's character: `party()[i].id`,
-`roster_members()[i].id`, `slice("party")`, or `character_id`, `actor_id` and `caster_id` in hooks and events. To
+Take an ID from what the game gives you, and don't build one for a player's character: `party().members[i].id`,
+`roster_members()[i].id`, or `character_id`, `actor_id` and `caster_id` in hooks and events. To
 write an NPC's ID, use a dot where its definition has a colon: `tale:guide` is `tale.guide`.
 
 **Players still type names and numbers.** `equip 2 sword` and `equip Kara sword` work as before. A command that a
-script registers gets the words as typed, so turn a number into an ID yourself: `party()[Number(words[1]) - 1]?.id`.
+script registers gets the words as typed, so turn a number into an ID yourself: `party().members[Number(words[1]) - 1]?.id`.
 
 ## Script operations and reads
 
@@ -99,8 +99,7 @@ So one recruit named from an area, a schedule and a conversation is written once
 
 ```ts
 // In the conversation, wherever Mira is in the marching order:
-const mira = party().find((member) => member.id === "tale.guide");
-if (mira) { op({ op: "set_character_trait", member: mira.id, trait: "mood", value: "glad" }); }
+if (character_exists("tale.guide")) { op({ op: "set_character_trait", member: "tale.guide", trait: "mood", value: "glad" }); }
 ```
 
 For now the figure standing in the hall is still an area actor (`actor:tale:hall@mira`) and separate from the

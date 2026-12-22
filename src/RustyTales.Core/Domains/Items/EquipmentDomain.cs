@@ -35,7 +35,7 @@ public sealed class EquipmentDomain : ITalesDomain
     /// <summary><c>{ "op": "unequip_item", "place": "worn:ada.1:hand:0" }</c>.</summary>
     public static DefinitionType UnequipItemOp { get; } = new(
         "unequip_item",
-        "Unequips an equipped item copy back into the member's pack by opaque EntityPlace handle (from party()/items_in), slot, or item ID, enforcing curse and pack-capacity rules.",
+        "Unequips an equipped item copy back into the member's pack by opaque EntityPlace handle (from character(id).belongings.equipment or items_in), slot, or item ID, enforcing curse and pack-capacity rules.",
         [
             new("place", new TextKind(), true, "Opaque EntityPlace handle of an equipped copy (for example \"worn:ada.1:hand:0\"), slot (\"hand\", \"ring/2\"), or item ID."),
             new("member", new TextKind(), false, "Character ID of the party member. Optional when place is a worn:<character id>:... EntityPlace handle; required otherwise."),

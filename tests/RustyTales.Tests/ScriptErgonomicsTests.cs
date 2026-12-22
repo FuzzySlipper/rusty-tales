@@ -124,8 +124,8 @@ public sealed class ScriptErgonomicsTests
         using TempModules scratch = new();
         WriteScaffold(scratch, "gear-camp", """
             command("inspect-weapon", (words, state) => {
-                const hero = party()[0];
-                const weapon = hero.items.find(i => i.slot === "weapon");
+                const hero = party().members[0];
+                const weapon = hero.belongings.equipment.find(i => i.slot === "weapon");
                 if (!weapon) { say("no weapon"); return; }
                 say("slot=" + weapon.slot + " wear=" + weapon.state.wear + " prefix=" + weapon.state.prefix);
             });

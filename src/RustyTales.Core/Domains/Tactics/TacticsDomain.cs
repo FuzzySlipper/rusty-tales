@@ -4,6 +4,7 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
@@ -415,7 +416,16 @@ public sealed class TacticsDomain : ITalesDomain
         TacticsMembers.Register(domain);
         TacticsSights.Register(domain);
         TacticsScriptQueries.Register(domain);
+        domain.CharacterView(new CharacterView("combat", "CharacterCombat", "The timed action it is running in a tactical area.",
+        [
+            new(new("busy", ExprType.Boolean, "Whether it is running a timed action."), (context, id) => ScriptArg.Of(ActionOf(context, id) is not null)),
+            new(new("action", ExprType.Text, "Qualified ID of that action, or null.", Nullable: true), (context, id) => ActionOf(context, id) is RunningAction running ? ScriptArg.Of(running.Action) : ScriptArg.Null),
+            new(new("phase", ExprType.Text, "Its phase (windup, commit, effect, recovery), or null.", Nullable: true), (context, id) => ActionOf(context, id) is RunningAction running ? ScriptArg.Of(running.PhaseName) : ScriptArg.Null),
+        ], (_, _) => true));
     }
+
+    private static RunningAction? ActionOf(DomainContext context, string character) =>
+        RpgScriptReads.FindPartyBody(CampaignContext.Of(context)) is TacticalBody body && body.Actors.TryGetValue(character, out ActorState? actor) ? actor.Action : null;
 
     private static ClockDeadline? NextCorpseExpiry(DomainContext context)
     {

@@ -35,6 +35,18 @@ public sealed record ScriptStateFact(string Module, string Field, JsonElement Va
     public override (string Key, object Value)? Details => ("script_state", new { module = Module, field = Field, value = ScriptSchema.FormatValue(Value) });
 }
 
+/// <summary>A module's script set or removed the data it keeps on a character; a null <paramref name="Value"/> means removed.</summary>
+public sealed record ScriptCharacterDataFact(string Module, string Character, string Name, JsonElement? Value) : PlayFact
+{
+    public override string Kind => "script_character_data";
+
+    public override string Describe() => Value is JsonElement value
+        ? $"{Module}: {Name} of {Character} is now {ScriptSchema.FormatValue(value)}."
+        : $"{Module}: {Name} of {Character} is removed.";
+
+    public override (string Key, object Value)? Details => ("script_character_data", new { module = Module, character = Character, name = Name, value = Value is JsonElement value ? ScriptSchema.FormatValue(value) : null });
+}
+
 /// <summary>A module's script set a timer with <c>after(ms, name, options?)</c>, due at <paramref name="AtMs"/> of game time.</summary>
 public sealed record ScriptTimerSetFact(string Module, string Timer, long AtMs, string? Tag = null) : PlayFact
 {

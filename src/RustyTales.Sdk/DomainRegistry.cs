@@ -23,6 +23,10 @@ public sealed class DomainRegistry
         SetChecks = registrations.SelectMany(registration => registration.SetChecks).ToList();
         Sections = registrations.SelectMany(registration => registration.Sections).ToList();
         CharacterCapabilities = registrations.SelectMany(registration => registration.CharacterCapabilities).ToList();
+        Characters = registrations.Select(registration => registration.Characters).FirstOrDefault(characters => characters is not null);
+        CharacterViews = Characters is ICharacterDirectory directory
+            ? [.. registrations.SelectMany(registration => registration.CharacterViews), .. CharacterCapabilities.Select(capability => ViewOf(capability, directory))]
+            : [];
         CommandEntries = registrations
             .SelectMany(registration => registration.Commands.Select(command => (registration.Domain.Id, command)))
             .ToList();
@@ -194,6 +198,26 @@ public sealed class DomainRegistry
     /// <summary>Character capability codecs supplied by domains, in registration order.</summary>
     public IReadOnlyList<ICharacterCapability> CharacterCapabilities { get; }
 
+    /// <summary>The characters scripts look up by ID, or null when no domain owns any.</summary>
+    public ICharacterDirectory? Characters { get; }
+
+    /// <summary>What scripts read of a character besides the directory's own fields: registered views, then one for each capability.</summary>
+    public IReadOnlyList<CharacterView> CharacterViews { get; }
+
+    private static CharacterView ViewOf(ICharacterCapability capability, ICharacterDirectory characters)
+    {
+        ScriptArg Read(DomainContext context, string id, string field) =>
+            characters.Capability(context, id, capability.Id) is { RecordFields: IReadOnlyList<(string Name, ScriptArg Value)> fields }
+                ? fields.First(entry => entry.Name == field).Value
+                : ScriptArg.Null;
+        return new CharacterView(
+            capability.Id,
+            capability.ScriptView.Name,
+            capability.ScriptView.Description,
+            capability.ScriptView.Fields.Select(field => new CharacterField(field, (context, id) => Read(context, id, field.Name))).ToList(),
+            (context, id) => characters.Capability(context, id, capability.Id) is not null);
+    }
+
     public IReadOnlyList<ICommand> Commands { get; }
 
     /// <summary>Every registered command paired with its owning domain ID, in registration order.</summary>
@@ -291,6 +315,10 @@ public sealed class DomainRegistry
         Unique(registrations, registration => registration.Kinds.Select(kind => $"{kind.OfType}/{kind.Shape.Name}"), "definition kind");
         Unique(registrations, registration => registration.Sections.Select(section => section.Id), "state section");
         Unique(registrations, registration => registration.CharacterCapabilities.Select(capability => capability.Id), "character capability");
+        Unique(registrations, registration => registration.CharacterCapabilities.Select(capability => capability.Id)
+            .Concat(registration.CharacterViews.Select(view => view.Id))
+            .Concat(registration.Characters?.Fields.Select(field => field.Shape.Name) ?? []), "character field");
+        Unique(registrations, registration => registration.Characters is null ? [] : ["characters"], "character directory");
         foreach (ICharacterCapability capability in registrations.SelectMany(registration => registration.CharacterCapabilities))
         {
             if (capability.Shape.Name != capability.Id)
@@ -329,7 +357,8 @@ public sealed class DomainRegistry
             registrations.SelectMany(registration => registration.HookPoints),
             registrations.SelectMany(registration => registration.EventPoints),
             registrations.SelectMany(registration => registration.ScriptQueries),
-            registrations.SelectMany(registration => registration.ScriptNamespaceQueries))
+            registrations.SelectMany(registration => registration.ScriptNamespaceQueries),
+            registrations.SelectMany(registration => registration.CharacterViews.SelectMany(view => view.Fields).Concat(registration.Characters?.Fields ?? []).Select(field => field.Shape)))
             .GroupBy(record => record.Name).Where(group => group.Count() > 1))
         {
             throw new InvalidOperationException($"Two different script records are called '{named.Key}'; a record's name is its TypeScript interface, so share one declaration or rename one.");

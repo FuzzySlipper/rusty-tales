@@ -42,7 +42,7 @@ public static class ManifestReader
 
     private static readonly string[] NativeFields = ["domain", "game", "sdk"];
 
-    private static readonly string[] ScriptsFields = ["files", "state", "exports", "behaviors"];
+    private static readonly string[] ScriptsFields = ["files", "state", "exports", "behaviors", "character_data"];
 
     private static readonly string[] BehaviorFields = ["description", "owners", "config", "state"];
 
@@ -563,7 +563,33 @@ public static class ManifestReader
                 }
             }
 
-            return diagnostics.Count > errorsBefore ? null : new ModuleScripts(files, state, exports, behaviors);
+            List<ScriptStateField> characterData = [];
+            if (value.TryGetProperty("character_data", out JsonElement characterDataValue))
+            {
+                if (characterDataValue.ValueKind != JsonValueKind.Object)
+                {
+                    Error("manifest.field-type", "$.scripts.character_data", $"\"character_data\" must be an object mapping names to {{ \"type\": <schema>, \"default\": <value> }}, but it is {JsonFiles.Describe(characterDataValue.ValueKind)}.");
+                }
+                else
+                {
+                    foreach (JsonProperty entry in characterDataValue.EnumerateObject())
+                    {
+                        string at = $"$.scripts.character_data.{entry.Name}";
+                        if (!ModuleScripts.IsFieldName(entry.Name))
+                        {
+                            Error("manifest.scripts.character_data", at, $"'{entry.Name}' isn't a character data name: use a lowercase letter, then lowercase letters, digits and underscores, like \"person\".");
+                            continue;
+                        }
+
+                        if (ReadStateField(entry.Name, entry.Value, at, "manifest.scripts.character_data") is ScriptStateField data)
+                        {
+                            characterData.Add(data);
+                        }
+                    }
+                }
+            }
+
+            return diagnostics.Count > errorsBefore ? null : new ModuleScripts(files, state, exports, behaviors, characterData);
         }
 
         private ScriptBehavior? ReadBehavior(string name, JsonElement value, string at)

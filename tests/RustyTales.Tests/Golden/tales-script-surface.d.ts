@@ -654,118 +654,6 @@ interface OpenCell {
     readonly distance: number;
 }
 
-/** One active party member's live state: stable id, vitality, active timed action, formation slot, tracks, conditions and equipped items. */
-interface PartyMember {
-    /** Stable deterministic character ID persisted across party reorders, roster swaps, and saves. */
-    readonly id: string;
-    /** The member's name. */
-    readonly name: string;
-    /** Qualified ID of the member's primary class, or null for classless characters. */
-    readonly class_id: string | null;
-    /** Qualified ID of the member's race, or null for raceless characters. */
-    readonly race_id: string | null;
-    /** Total character level. */
-    readonly level: number;
-    /** Per-member currency balances keyed by currency ID. */
-    readonly balances: Readonly<Record<string, number | boolean | string>>;
-    /** True while the member is standing (not defeated/down). */
-    readonly alive: boolean;
-    /** True when the member is defeated/down. */
-    readonly down: boolean;
-    /** True while the member is running a timed_action in a tactical area. */
-    readonly busy: boolean;
-    /** Qualified ID of the active timed_action, or null. */
-    readonly action: string | null;
-    /** Active timed_action phase (windup, commit, effect, recovery), or null. */
-    readonly phase: string | null;
-    /** True while the party is currently reforming its formation. */
-    readonly reforming: boolean;
-    /** Committed formation board coordinate [x, y], or null without a formation. */
-    readonly formation_at: BoardPoint | null;
-    /** Roles declared on the member's formation position. */
-    readonly roles: readonly (string)[];
-    /** True when the member's formation position is fixed. */
-    readonly fixed: boolean;
-    /** The member's tracks in ID order. */
-    readonly tracks: readonly (MemberTrack)[];
-    /** Active condition qualified IDs on the member. */
-    readonly conditions: readonly (string)[];
-    /** General-purpose persisted tags carried by this character. */
-    readonly tags: readonly (string)[];
-    /** First-class persisted character traits (for example { gender: "female" }). */
-    readonly traits: Readonly<Record<string, number | boolean | string>>;
-    /** Equipped item copies in slot order, with tags and item_state. */
-    readonly items: readonly (EquippedItem)[];
-}
-
-/** One track of a party member: its ID, current value and maximum. */
-interface MemberTrack {
-    /** Track ID (local ID, such as hit_points). */
-    readonly id: string;
-    /** Current value. */
-    readonly current: number;
-    /** Maximum value. */
-    readonly max: number;
-}
-
-/** One item equipped by a party member, with its opaque place handle, member/slot display location, tags, copy flags, and per-copy item_state values. */
-interface EquippedItem {
-    /** Opaque EntityPlace handle naming this copy's current location (pass unchanged to item operations; re-read after moving). */
-    readonly place: string;
-    /** Wearing party member's name. */
-    readonly member: string;
-    /** Item qualified ID (module:id). */
-    readonly id: string;
-    /** Item local ID. */
-    readonly local_id: string;
-    /** Item display name. */
-    readonly name: string;
-    /** Equipment slot ID holding this item (for example "weapon", "armor"), or null when unslotted. */
-    readonly slot: string | null;
-    /** 1-based position within the equipment slot (distinguishes multiple items in one slot, such as two rings). */
-    readonly slot_position: number;
-    /** Whether this copy is identified. */
-    readonly identified: boolean;
-    /** Whether this copy is cursed. */
-    readonly cursed: boolean;
-    /** Remaining charges when the item carries charges, or null. */
-    readonly charges: number | null;
-    /** Stack count of this copy (1 for non-stackable items). */
-    readonly count: number;
-    /** Per-copy numeric level state, or null when not declared. */
-    readonly level: number | null;
-    /** Owner stamp on this copy, or null. */
-    readonly owner: string | null;
-    /** True when this copy is an item container whose nested copies can be queried with items_in("inside:" + place). */
-    readonly is_container: boolean;
-    /** Number of nested item copies currently inside this container copy (0 for non-containers). */
-    readonly contents_count: number;
-    /** Tags declared on the item. */
-    readonly tags: readonly (string)[];
-    /** Active condition qualified IDs on this copy. */
-    readonly conditions: readonly (string)[];
-    /** Spell qualified IDs inscribed on this copy. */
-    readonly inscribed_spells: readonly (string)[];
-    /** Flat key-value map of per-copy item_state values carried by this copy (boolean, number, or string). */
-    readonly state: Readonly<Record<string, number | boolean | string>>;
-    /** Per-copy item_state entries carried by this copy. */
-    readonly states: readonly (ItemStateEntry)[];
-}
-
-/** One per-copy item_state value carried on an equipped item. */
-interface ItemStateEntry {
-    /** The state key (such as loaded, identified, cursed, charges). */
-    readonly key: string;
-    /** Value type: "boolean", "number" or "text". */
-    readonly type: string;
-    /** Boolean value (false when type is not boolean). */
-    readonly flag: boolean;
-    /** Numeric value (0 when type is not number). */
-    readonly number: number;
-    /** Text representation of the value. */
-    readonly text: string;
-}
-
 /** One deterministic 4-connected component of active board objects in the current area (multi-cell footprints count once). */
 interface BoardGroupInfo {
     /** Matched kind or tag key. */
@@ -934,6 +822,20 @@ interface ItemCopyInfo {
     readonly states: readonly (ItemStateEntry)[];
 }
 
+/** One per-copy item_state value carried on an equipped item. */
+interface ItemStateEntry {
+    /** The state key (such as loaded, identified, cursed, charges). */
+    readonly key: string;
+    /** Value type: "boolean", "number" or "text". */
+    readonly type: string;
+    /** Boolean value (false when type is not boolean). */
+    readonly flag: boolean;
+    /** Numeric value (0 when type is not number). */
+    readonly number: number;
+    /** Text representation of the value. */
+    readonly text: string;
+}
+
 /** Current combat timeline clock state (round, tick, schedule mode, active actor, active slot). */
 interface CombatClockInfo {
     /** True when a turn-based combat is currently active. */
@@ -1095,6 +997,175 @@ interface RoamingPartyInfo {
     /** Arbitrary persisted key-value simulation state. */
     readonly data: Readonly<Record<string, number | boolean | string>>;
 }
+
+/** Where a character is. */
+interface CharacterPosition {
+    /** Qualified area ID. */
+    readonly area: string;
+    /** Cell X coordinate. */
+    readonly x: number;
+    /** Cell Y coordinate. */
+    readonly y: number;
+    /** Facing, or null when it has none. */
+    readonly facing: string | null;
+}
+
+/** A track or pool: its value now and at most. */
+interface CharacterGauge {
+    /** Current value. */
+    readonly current: number;
+    /** Maximum value. */
+    readonly max: number;
+}
+
+/** A ranked skill. */
+interface CharacterSkill {
+    /** Skill level. */
+    readonly level: number;
+    /** Mastery tier (1 is the lowest). */
+    readonly tier: number;
+}
+
+/** One of a character's classes and the level it has in it. */
+interface CharacterClassLevel {
+    /** Qualified class ID. */
+    readonly id: string;
+    /** Class ID without its module. */
+    readonly local_id: string;
+    /** Class name. */
+    readonly name: string;
+    /** Level in this class. */
+    readonly level: number;
+}
+
+/** A spell the character can cast outside combat. */
+interface CharacterFieldSpell {
+    /** Qualified spell ID. */
+    readonly id: string;
+    /** Spell name. */
+    readonly name: string;
+    /** What it targets. */
+    readonly target: string;
+    /** Whether it can be cast now. */
+    readonly can_cast: boolean;
+    /** Why it can't be cast, or null. */
+    readonly reason: string | null;
+}
+
+/** The data this module may attach to any character, from scripts.character_data. Only this module sees it. */
+interface CharacterData {
+}
+
+/** Health, other tracks and pools, and conditions. In a fight these are the fight's current values. */
+interface CharacterVitals {
+    /** Tracks by ID, such as tracks["hp"]?.current. */
+    readonly tracks: Readonly<Record<string, CharacterGauge>>;
+    /** Resource pools by ID. */
+    readonly pools: Readonly<Record<string, CharacterGauge>>;
+    /** Qualified IDs of its active conditions. */
+    readonly conditions: readonly (string)[];
+    /** Whether it is defeated and can't act. */
+    readonly down: boolean;
+}
+
+/** Race, age, attributes, derived values and ranked skills. */
+interface CharacterStats {
+    /** Qualified race ID, or null. */
+    readonly race_id: string | null;
+    /** Age in years, or 0 when the ruleset keeps none. */
+    readonly age: number;
+    /** Attribute scores by ID. */
+    readonly attributes: Readonly<Record<string, number>>;
+    /** The ruleset's derived values by ID. One that needs a fight or dice is left out. */
+    readonly derived: Readonly<Record<string, number | boolean | string>>;
+    /** Ranked skills by ID. */
+    readonly skills: Readonly<Record<string, CharacterSkill>>;
+}
+
+/** Classes, level and experience. */
+interface CharacterProgression {
+    /** Qualified ID of its first class, or null without classes. */
+    readonly class_id: string | null;
+    /** Its classes and levels as people write them, such as "Fighter 3 / Thief 2". */
+    readonly class_text: string;
+    /** Its classes, in the order taken. */
+    readonly classes: readonly (CharacterClassLevel)[];
+    /** Total level. */
+    readonly level: number;
+    /** Experience points. */
+    readonly experience: number;
+}
+
+/** What it wears and carries, and its money. */
+interface CharacterBelongings {
+    /** Worn item copies, in slot order. */
+    readonly equipment: readonly (ItemCopyInfo)[];
+    /** Item copies in its own pack. A pack the party shares is slice("pack"). */
+    readonly pack: readonly (ItemCopyInfo)[];
+    /** Money by currency ID. */
+    readonly balances: Readonly<Record<string, number>>;
+}
+
+/** Known, memorised and prepared spells, by qualified ID. */
+interface CharacterSpells {
+    /** Every spell it can use. */
+    readonly known: readonly (string)[];
+    /** The copies it memorises each day. */
+    readonly memorised: readonly (string)[];
+    /** Whether that plan was chosen, rather than the default. */
+    readonly memorised_chosen: boolean;
+    /** The prepared copies not yet cast. */
+    readonly prepared: readonly (string)[];
+    /** The spells it can cast outside combat. */
+    readonly field: readonly (CharacterFieldSpell)[];
+}
+
+/** The timed action it is running in a tactical area. */
+interface CharacterCombat {
+    /** Whether it is running a timed action. */
+    readonly busy: boolean;
+    /** Qualified ID of that action, or null. */
+    readonly action: string | null;
+    /** Its phase (windup, commit, effect, recovery), or null. */
+    readonly phase: string | null;
+}
+
+type CharacterCapability = "vitals" | "stats" | "progression" | "belongings" | "spells" | "combat";
+/** A character, by its permanent ID. Each field is looked up when it is read. Reading a part the character lacks is an error, so check has() where some may lack it. */
+interface CharacterHandle {
+    readonly id: string;
+    /** Its name now. Names can change or repeat, so keep the ID instead. */
+    readonly name: string;
+    /** Qualified ID of the definition it was made from, or null for one a player made. */
+    readonly definition: string | null;
+    /** Its tags. */
+    readonly tags: readonly (string)[];
+    /** Its traits, such as traits["gender"]. */
+    readonly traits: Readonly<Record<string, string>>;
+    /** ID of the party it is in, or null. */
+    readonly party: string | null;
+    /** Where it is: a party member is where the party is. Null when it is on no map. */
+    readonly position: CharacterPosition | null;
+    /** Health, other tracks and pools, and conditions. In a fight these are the fight's current values. */
+    readonly vitals: CharacterVitals;
+    /** Race, age, attributes, derived values and ranked skills. */
+    readonly stats: CharacterStats;
+    /** Classes, level and experience. */
+    readonly progression: CharacterProgression;
+    /** What it wears and carries, and its money. */
+    readonly belongings: CharacterBelongings;
+    /** Known, memorised and prepared spells, by qualified ID. */
+    readonly spells: CharacterSpells;
+    /** The timed action it is running in a tactical area. */
+    readonly combat: CharacterCombat;
+    /** Whether the character has this part. */
+    has(capability: CharacterCapability): boolean;
+    /** This module's data on the character, or null when none was attached. */
+    data<K extends keyof CharacterData>(name: K): CharacterData[K] | null;
+}
+interface PartyHandle { readonly id: string; readonly members: readonly CharacterHandle[]; }
+/** Which characters characters() lists: those in this area, with all of these parts, with this data of the module's own. */
+interface CharacterFilter { readonly area?: string; readonly with?: readonly CharacterCapability[]; readonly data?: keyof CharacterData; }
 
 /** The decisions domains let a script make: hook(name, (query, state) => answer). */
 interface Hooks {
@@ -1428,6 +1499,7 @@ type Operation = { op: "vault_deposit_coin"; amount: number; currency?: Ids["cur
     | { op: "roster_remove"; member: string; }
     | { op: "roster_swap"; member: string; roster: string; }
     | { op: "recover_stranded"; index?: number; }
+    | { op: "create_character"; definition: never; key: string; data?: Partial<CharacterData>; behaviors?: Array<{ id: string; config?: unknown; }>; }
     | { op: "set_character_trait"; member: string; trait: string; value?: string | null; }
     | { op: "manage_roster"; action: "create" | "delete" | "rename" | "activate" | "deactivate" | "import_legacy"; member?: string; name?: string; active?: boolean; max_slots?: number; max_active?: number; request_json?: string; format?: string; data_base64?: string; source?: string; seed?: string; }
     | { op: "raise_skill"; member: number; skill: string; ranks?: number; }
@@ -1515,7 +1587,7 @@ type Operation = { op: "vault_deposit_coin"; amount: number; currency?: Ids["cur
 type ReadPath = `vars.${string}` | `area_vars.${string}` | "campaign.area" | "campaign.steps" | "campaign.turns" | "campaign.days" | "campaign.now_ms" | "campaign.paused" | "campaign.clock_mode" | "campaign.x" | "campaign.y" | "campaign.facing" | "campaign.transport";
 
 /** Live read-only projection slice keys registered by domains, readable via slice(key). */
-type SliceKey = "vault" | "roaming_parties" | "world_interaction" | "automap" | "board" | "calendar" | "systemic" | "dialogue" | "shop" | "temple" | "training" | "reclassClasses" | "tavern" | "strandedHere" | "travel_service" | "crafting" | "skills" | "hotbar" | "tactics" | "formation" | "place_mesh" | "continuous" | "world_camera" | "scripts" | "views" | "panels" | "party" | "pack" | "balances";
+type SliceKey = "vault" | "roaming_parties" | "world_interaction" | "automap" | "board" | "calendar" | "systemic" | "dialogue" | "shop" | "temple" | "training" | "reclassClasses" | "tavern" | "strandedHere" | "travel_service" | "crafting" | "skills" | "hotbar" | "tactics" | "formation" | "place_mesh" | "continuous" | "world_camera" | "scripts" | "views" | "panels" | "pack" | "balances";
 type VaultSlice = { readonly text: string; readonly stored: readonly ({ readonly number: number; readonly name: string; readonly identified: boolean; readonly cursed: boolean; readonly item_place: string; readonly state: Readonly<Record<string, string | number | boolean>>; })[]; readonly carried: readonly ({ readonly member: number; readonly who: string; readonly place: number; readonly item_place: string; readonly name: string; readonly identified: boolean; readonly cursed: boolean; readonly state: Readonly<Record<string, string | number | boolean>>; })[]; readonly vaultBalances: Readonly<Record<string, number>>; readonly partyBalances: Readonly<Record<string, number>>; } | null;
 type RoamingPartiesSlice = { id: string; name: string; area: string; x: number; y: number; location: string | null; target_location: string | null; activity: string; health: number; route_index: number; wait_remaining: number; state: string; faction: string | null; hostile: boolean; passable: boolean; members: string[]; items: string[]; currency: string | null; currency_amount: number; log: string[] }[];
 type BoardSlice = { area: string; width: number; height: number; turns: number; steps: number; party: { x: number; y: number; facing: string }; objects: Array<{ id: string; kind: string; name: string; x: number; y: number; width: number; height: number; blocking: boolean; movable: boolean; dynamic: boolean; attached: boolean; dx: number | null; dy: number | null; sprite: string | null; tags: string[]; state: Record<string, string> }>; attached: Array<{ id: string; kind: string; name: string; x: number; y: number; width: number; height: number; blocking: boolean; movable: boolean; dynamic: boolean; attached: boolean; dx: number | null; dy: number | null; sprite: string | null; tags: string[]; state: Record<string, string> }>; groups: Array<{ key: string; count: number; ids: string[]; cells: Array<[number, number]>; tags: string[] }>; actors: Array<{ id: string; name: string; x: number; y: number; state: string; movement: string; sprite: string; acts_every_turns: number; turns_until_act: number; passable: boolean; tags: string[] }> };
@@ -1532,7 +1604,6 @@ type HotbarSlice = { active_member: number; slot_count: number; has_bindings: bo
 type PlaceMeshSlice = { area: string; name: string; parts_count: number; triggers_count: number; active_lights_count: number; doors: { id: string; open: boolean; progress: number }[]; switches: { id: string; visible: boolean; solid: boolean; material: string | null }[]; lights: { id: string; on: boolean }[]; triggers: { id: string; kind: string; once: boolean }[] } | null;
 type ContinuousSlice = { area: string; x: number; y: number; z: number; yaw: number; pitch: number; grounded: boolean; flying: boolean; surface: string | null; movement_mode: string } | null;
 type WorldCameraSlice = { preset: string; projection: string; yaw: number; pitch: number; ortho_size: number | null; zoom: number; distance: number; clamp_bounds: boolean; input_mapping: string; follow: string; safe_area_bottom: number | null; active_room: { x: number; y: number; width: number; height: number } | null; pan: [number, number]; target: [number, number, number] | null; selected_cell: [number, number] | null };
-type PartySlice = { index: number; id: string; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; pools: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; tags: string[]; traits: Record<string, string>; spells: string[]; memorised: string[]; memorised_chosen: boolean; prepared: string[]; field_spells: { id: string; name: string; target: string; can_cast: boolean; reason: string | null }[]; equipment: { place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; count: number; level: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }[]; pack: { place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; count: number; level: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }[] }[];
 type PackSlice = { shared: boolean; spaces: number; items: { place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; count: number; level: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }[]; by_member: Record<string, { place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; count: number; level: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }[]> };
 type BalancesSlice = { totals: Record<string, number>; by_member: Record<string, Record<string, number>> };
 
@@ -1562,7 +1633,6 @@ interface ViewSlices {
     "continuous": ContinuousSlice;
     "world_camera": WorldCameraSlice;
     "scripts": unknown;
-    "party": PartySlice;
     "pack": PackSlice;
     "balances": BalancesSlice;
 }
@@ -1755,21 +1825,23 @@ declare function query(name: "surface-sample:summary", args?: { readonly include
 /** Queues an exported cross-module action onto the current handler's effect list (same ordering and refusal semantics as op()). */
 /** Increments the sample counter. */
 declare function action(name: "surface-sample:bump", args: { readonly amount: number; }): void;
-/** Behaviors this module declares in scripts.behaviors; implement each with behavior(name, { verb?, timers? }). */
+/** Behaviors this module declares in scripts.behaviors; implement each with behavior(name, { start?, verb?, timers? }). */
 interface OwnBehaviors {
 }
 
-/** Behaviors this module and its direct requires declare, attachable to board objects in data or spawn_object: { id, config }. */
+/** Behaviors this module and its direct requires declare, attachable to board objects in data or spawn_object, or to characters in create_character: { id, config }. */
 interface Behaviors {
 }
-/** One behavior attachment, as area.objects[].behaviors and spawn_object's behaviors take it. */
+/** One behavior attachment, as area.objects[].behaviors, and the behaviors of spawn_object and create_character, take it. */
 type BehaviorAttachment = { [K in keyof Behaviors]: { readonly id: K; readonly config?: Behaviors[K] } }[keyof Behaviors];
 /** What a behavior sees of the owner it is attached to (a board object). */
 interface BehaviorOwnerInfo { readonly kind: "board_object"; readonly key: string; readonly area: string; readonly object: string; readonly object_kind: string; readonly name: string; readonly x: number; readonly y: number; readonly here: boolean; }
+/** What a behavior sees of the character it is attached to; character(self.owner.character) reads the rest. */
+interface CharacterOwnerInfo { readonly kind: "character"; readonly key: string; readonly character: string; readonly name: string; }
 /** A behavior handler's view of its own attachment: config, per-instance state, and instance-scoped set/after/cancel_timer (tags never reach another owner's instance). */
-interface BehaviorSelf<C, S> {
+interface BehaviorSelf<C, S, O = BehaviorOwnerInfo> {
     readonly behavior: string;
-    readonly owner: BehaviorOwnerInfo;
+    readonly owner: O;
     readonly config: C;
     readonly state: S;
     /** Sets a per-instance state field when the handler returns. */
@@ -1781,9 +1853,10 @@ interface BehaviorSelf<C, S> {
 }
 /** The verb a player aimed at a behavior's owner. */
 type BehaviorVerbQuery = HookQueryOf<Hooks["area.object_verb"]>;
-type BehaviorSelfOf<K extends keyof OwnBehaviors> = BehaviorSelf<OwnBehaviors[K]["config"], OwnBehaviors[K]["state"]>;
-/** Implements a behavior declared in scripts.behaviors. A verb aimed at an owner reaches its attached behaviors first, in attachment order: read-only `decide(query, self)` returns "pass", "take" or { kind: "refuse", reason }; `run(query, self)` runs on "take" and may return a text refusing it. `timers` handle this behavior's self.after() timers. */
+type BehaviorSelfOf<K extends keyof OwnBehaviors> = BehaviorSelf<OwnBehaviors[K]["config"], OwnBehaviors[K]["state"], OwnBehaviors[K]["owner"]>;
+/** Implements a behavior declared in scripts.behaviors. A verb aimed at an owner reaches its attached behaviors first, in attachment order: read-only `decide(query, self)` returns "pass", "take" or { kind: "refuse", reason }; `run(query, self)` runs on "take" and may return a text refusing it. `start(self)` runs once when a character is created with the behavior. `timers` handle this behavior's self.after() timers. */
 declare function behavior<K extends keyof OwnBehaviors>(name: K, implementation: {
+    readonly start?: (self: BehaviorSelfOf<K>) => void;
     readonly verb?: { readonly decide: (query: BehaviorVerbQuery, self: BehaviorSelfOf<K>) => CommandExtensionDecision; readonly run: (query: BehaviorVerbQuery, self: BehaviorSelfOf<K>) => string | void };
     readonly timers?: { readonly [timer: string]: (self: BehaviorSelfOf<K>, payload?: ScriptJsonValue) => void };
 }): void;
@@ -1826,12 +1899,25 @@ declare function slice(key: "hotbar"): HotbarSlice;
 declare function slice(key: "place_mesh"): PlaceMeshSlice;
 declare function slice(key: "continuous"): ContinuousSlice;
 declare function slice(key: "world_camera"): WorldCameraSlice;
-declare function slice(key: "party"): PartySlice;
 declare function slice(key: "pack"): PackSlice;
 declare function slice(key: "balances"): BalancesSlice;
 declare function slice(key: SliceKey): unknown;
 /** Wraps a plain string as a valid Tales expression string literal (using single quotes, double quotes, or '+' concatenation) for expression-typed op/event fields like teleport.instance, give_item.state[*], and set_item_state.value. */
 declare function expr_text(a1: string): string;
+/** A handle on the character with this permanent ID. It holds only the ID: every field is read from the game as it is now, before this handler's own changes. Reading a field of a character that doesn't exist is an error. Example: `character(event.character_id).vitals.tracks["hp"]?.current` */
+declare function character(id: string): CharacterHandle;
+/** Whether a character with this ID exists now. Example: `if (character_exists(state.porter)) say(character(state.porter).name);` */
+declare function character_exists(id: string): boolean;
+/** Every character that fits the filter, in ID order, in and out of the party. data lists the ones this module has attached that data to, without reading any of it. Example: `for (const person of characters({ data: "person" })) say(person.name);` */
+declare function characters(filter?: CharacterFilter): readonly CharacterHandle[];
+/** A party and its members in order; the player's party without an ID. Example: `const leader = party().members[0];` */
+declare function party(id?: string): PartyHandle;
+/** The ID a character this module creates from the definition with this key has, whether or not it exists yet. Example: `const porter = character_id("rules:porter", "reed_house");` */
+declare function character_id(definition: never, key: string): string;
+/** Attaches this module's data (scripts.character_data) to a character, or replaces it, when the handler returns. Without a value it attaches the declared default. The data is saved, and goes when the character is removed. Example: `set_character_data(porter, "person", { household: "reed" });` */
+declare function set_character_data<K extends keyof CharacterData>(id: string, name: K, value?: CharacterData[K]): void;
+/** Takes this module's data off a character when the handler returns. Example: `remove_character_data(porter, "person");` */
+declare function remove_character_data(id: string, name: keyof CharacterData): void;
 /** Reads a signed numeric value from a persistent keyed map (returning default_value or 0 when unset). Accepts string, integer/numeric, or boolean keys. Scope: "campaign", "area", "area:<area_id>", "faction:<faction_id>", "character", "character:<character_id>", or "auto"/"" (resolves character -> current area -> campaign). */
 declare function map_get(scope: string, map: string, key: string | number | boolean, default_value?: number): number;
 /** Returns every entry in a persistent keyed map in deterministic ordinal key order. Scope: "campaign", "area", "area:<area_id>", "faction:<faction_id>", "character", "character:<character_id>", or "auto"/"" (resolves character -> current area -> campaign). */
@@ -1870,8 +1956,6 @@ declare function tactics(): TacticalAreaInfo | null;
 declare function light_at(x: number, y: number): number;
 /** Returns walkable, open cells in the current area whose centers fall within [min_dist, max_dist] of (x, y), sorted deterministically by (distance, cell_y, cell_x). Optionally require out-of-LOS from (x, y) (default false) and exclude cells occupied by standing bodies/actors/blocking objects (default true). */
 declare function find_open_cells(x: number, y: number, min_dist: number, max_dist: number, require_out_of_los?: boolean, exclude_occupied?: boolean): readonly (OpenCell)[];
-/** Returns the active party members in order, with vitality, active timed_action/phase, formation position/roles, tracks, conditions, and equipped items (tags and item_state). */
-declare function party(): readonly (PartyMember)[];
 /** Evaluates any campaign/character expression (including all registered expression functions such as carried, balance, skill_level, actor_present, owner_of, witnesses, fault_count, in_sight, has_condition, has_group, group_count, largest_group, actor_behavior_state). Pass an optional member (character ID) for self.* stats. */
 declare function expr(expression: string, member?: string): number | boolean | string;
 /** Returns deterministic 4-connected groups of active board objects in the current area. Pass optional filter (kind or tag; empty groups by same kind) and optional min_size (default 1). */
@@ -1886,7 +1970,7 @@ declare function doors(area?: string): readonly (DoorInfo)[];
 declare function lights(area?: string): readonly (AreaLightInfo)[];
 /** Returns every existing item copy in a holder with its opaque place handle (re-read after moving), 1-based display cell/member/slot/slot_position, and full per-copy item_state. holder: "pack" (shared or active party packs), "shared", "member:<character id>", "equipment:<character id>", "object:<id>", "actor:<id>", "floor:<x>,<y>", "vault", or "inside:<container_place>" (or a container item copy's opaque place handle directly) for nested bag/container contents. area defaults to the current area. */
 declare function items_in(holder: string, area?: string): readonly (ItemCopyInfo)[];
-/** Inspects one existing item copy by its opaque place handle (returned by pack/party/items_in/shop_offers), or returns null if nothing is currently at that place. */
+/** Inspects one existing item copy by its opaque place handle (returned by items_in, shop_offers, slice("pack") or a character's belongings), or returns null if nothing is currently at that place. */
 declare function item_at(place: string): ItemCopyInfo | null;
 /** Returns the active combat's schedule clock state (round, tick, ticks_per_round, direction, schedule_mode, active_actor, active_slot_id, active_slot_index). */
 declare function combat_clock(): CombatClockInfo;

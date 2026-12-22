@@ -2080,7 +2080,7 @@ public sealed class SharedWorldCompositionProofTests
             });
 
             command("burn-pouch", (args) => {
-              const t = args.find(a => a.startsWith("pack:") || a.startsWith("stash:")) ?? `pack:${party()[0]!.id}:1`;
+              const t = args.find(a => a.startsWith("pack:") || a.startsWith("stash:")) ?? `pack:${party().members[0]!.id}:1`;
               op({ op: "deliver_stimulus", stimulus: "dp-rules:fire", amount: 3, target: t });
             });
 

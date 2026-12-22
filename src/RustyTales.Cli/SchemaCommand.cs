@@ -1051,6 +1051,13 @@ internal static class SchemaCommand
             "  behaviors (optional): reusable behaviors campaigns attach to owners in data, declared in module.json so .ts-stripped packed modules still describe them:",
             $"                    {{ \"<name>\": {ScriptBehavior.FormatDescription} }}.",
             "                    config fields are required unless nullable (\"number?\"), and a nullable one left out is null. Inspect with `tales module inspect <path> behaviors [--json]`.",
+            "  character_data (optional): typed data this module may attach to any character, saved with it and gone when it is removed:",
+            "                    { \"<name>\": { \"type\": <schema>, \"default\": <value> } }, for example \"character_data\": { \"person\": { \"type\": { \"record\": { \"household\": \"string\", \"errands\": \"number\" } }, \"default\": { \"household\": \"\", \"errands\": 0 } } }.",
+            "                    A character has none until set_character_data or create_character attaches it; reading or listing never does. Each module sees only its own.",
+            "",
+            "Characters: a script names a character by its permanent ID, never by name or party position. character(id) is a handle whose fields are",
+            "                  looked up when read, so keep IDs, not handles, in state. Changes go through operations and show once the handler has finished.",
+            "                  The calls, the handle's fields and its parts (vitals, stats, belongings, ...) are listed under Characters below.",
             "",
             "Behaviors: declare once, attach many times with per-placement config (see the behavior example below):",
             "  module.json:    \"behaviors\": { \"timed_explosive\": { \"config\": { \"fuse_ms\": \"number\", \"radius\": \"number\", \"cue\": \"string?\" },",
@@ -1158,6 +1165,12 @@ internal static class SchemaCommand
                 hooks = domains.HookPoints.Select(point => new { name = point.Name, description = point.Description, query = point.Query.Select(ScriptFieldJson), answer = AnswerType(point), readOnly = point.ReadOnly, csharpHooks = domains.Hooks.Where(hook => hook.Point == point).Reverse().Select(hook => hook.Id) }),
                 events = domains.EventPoints.Select(point => new { name = point.Name, description = point.Description, fields = point.Fields.Select(ScriptFieldJson), csharpHandlers = domains.EventHandlers.Where(handler => handler.Point == point).Select(handler => handler.Id) }),
                 records = ScriptDeclarations.Records(domains).Select(record => new { name = record.Name, description = record.Description, fields = record.Fields.Select(ScriptFieldJson) }),
+                characters = domains.Characters is not ICharacterDirectory characters ? null : new
+                {
+                    calls = ScriptDeclarations.CharacterCalls.Select(call => new { signature = CallSignature(call.Signature, characters), description = call.Description, example = call.Example }),
+                    fields = characters.Fields.Select(field => ScriptFieldJson(field.Shape)),
+                    capabilities = domains.CharacterViews.Select(view => new { name = view.Id, type = view.TypeName, description = view.Description, fields = view.Fields.Select(field => ScriptFieldJson(field.Shape)) }),
+                },
                 operations = domains.ScriptOperations.Select(operation => new { name = operation.Shape.Name, description = operation.Shape.Description, example = operation.Shape.Example }),
                 roots = domains.ScriptRoots.Select(root => new { name = root.Name, description = root.Description, members = root.Members }),
                 functions = domains.ScriptFunctions.Select(function => new { name = function.Name, description = function.Description, parameters = function.Parameters.Select(ScriptValues.TypeName), returns = ScriptValues.TypeName(function.Returns) }),
@@ -1264,6 +1277,22 @@ internal static class SchemaCommand
             output.Line($"  function {function.Name}({string.Join(", ", function.Parameters.Select(ScriptValues.TypeName))}) => {ScriptValues.TypeName(function.Returns)}: {function.Description}");
         }
 
+        if (domains.Characters is ICharacterDirectory directory)
+        {
+            output.Line("Characters:");
+            foreach ((string signature, string description, string example) in ScriptDeclarations.CharacterCalls)
+            {
+                output.Line($"  {CallSignature(signature, directory)}: {description}");
+                output.Line($"    example: {example}");
+            }
+
+            output.Line($"  every handle: id: string, {string.Join(", ", directory.Fields.Select(field => ScriptFieldText(field.Shape)))}, has(capability): boolean, data(name)");
+            foreach (CharacterView view in domains.CharacterViews)
+            {
+                output.Line($"  .{view.Id} ({view.TypeName}): {view.Description} {{ {string.Join(", ", view.Fields.Select(field => ScriptFieldText(field.Shape)))} }}");
+            }
+        }
+
         if (domains.ScriptQueries.Count > 0)
         {
             output.Line("Queries:");
@@ -1313,9 +1342,13 @@ internal static class SchemaCommand
 
     private static object ScriptFieldJson(ScriptField field) => new { name = field.Name, type = field.Map ? "map" : field.Record?.Name ?? ScriptValues.TypeName(field.Type), of = field.Of, record = field.Record is not null, list = field.List, map = field.Map, nullable = field.Nullable, description = field.Description };
 
+    private static string CallSignature(string signature, ICharacterDirectory characters) =>
+        signature.Replace("DEFINITION", $"Ids[\"{characters.DefinitionType}\"]", StringComparison.Ordinal);
+
     private static string ScriptTypeText(ScriptField field)
     {
         string type = field.Record is ScriptRecord record ? record.Name : field.Of is string of ? $"Ids[\"{of}\"]" : ScriptValues.TypeName(field.Type);
+        type = field.Map ? $"Record<string, {type}>" : type;
         return $"{type}{(field.List ? "[]" : "")}{(field.Nullable ? " | null" : "")}";
     }
 

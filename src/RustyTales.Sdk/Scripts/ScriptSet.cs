@@ -508,16 +508,26 @@ public sealed class ScriptSet
                 {
                     problems.Add(new ModuleDiagnostic(
                         "script.missing-behavior",
-                        $"Module '{manifest.Id}' declares behavior \"{behavior.Name}\" in module.json, but its scripts never implement it with behavior(\"{behavior.Name}\", {{ verb?, timers? }}).",
+                        $"Module '{manifest.Id}' declares behavior \"{behavior.Name}\" in module.json, but its scripts never implement it with behavior(\"{behavior.Name}\", {{ start?, verb?, timers? }}).",
                         manifest.Id,
                         manifest.ManifestPath,
                         $"$.scripts.behaviors.{behavior.Name}"));
+                }
+                else if (registration.Start is not null && !behavior.Owners.Contains(ScriptBehavior.CharacterOwner))
+                {
+                    problems.Add(new ModuleDiagnostic(
+                        "script.behavior-start",
+                        $"Behavior \"{behavior.Name}\" has a start handler, which runs when a character is created with it, but its owners are {Names(behavior.Owners)}. Add \"{ScriptBehavior.CharacterOwner}\" to its owners, or remove start.",
+                        manifest.Id,
+                        manifest.ManifestPath,
+                        $"$.scripts.behaviors.{behavior.Name}.owners"));
                 }
                 else
                 {
                     module.Behaviors[behavior.Name] = new LoadedBehavior(
                         $"{manifest.Id}:{behavior.Name}",
                         behavior,
+                        registration.Start is not null,
                         registration.Verb is not null,
                         registration.Timers.Keys.ToHashSet(StringComparer.Ordinal));
                 }
@@ -1680,7 +1690,7 @@ public sealed class ScriptSet
 
     private static void InstallReadOnlyRefusals(Engine engine, string reason)
     {
-        InstallRefusing(engine, ["set", "after", "cancel_timer", "say", "op", "emitEvent", "action", "roll"], name => $"{name}() can't run here: {reason}, which may only read its state and input");
+        InstallRefusing(engine, ["set", "after", "cancel_timer", "say", "op", "emitEvent", "action", "roll", .. CharacterHandles.EffectNames], name => $"{name}() can't run here: {reason}, which may only read its state and input");
     }
 
     private static void InstallZeroCostRefusals(Engine engine, string reason)
@@ -1965,6 +1975,7 @@ public sealed class ScriptSet
 
             return JsonNodeToScript(engine, registered.Project(projectionContext));
         });
+        CharacterHandles.Install(engine, context, effectContext, module, _registry, effects, onExternalRead);
         foreach (ScriptFunction function in _registry.ScriptFunctions)
         {
             Function(engine, function.Name, function.Parameters.Count, args =>
@@ -2274,6 +2285,33 @@ public sealed class ScriptSet
         return found.Behaviors.TryGetValue(qualifiedId[(colon + 1)..], out LoadedBehavior? behavior) ? behavior : null;
     }
 
+    /// <summary>Runs <c>start(self)</c> of each behavior attached to the new owner <paramref name="ownerKey"/>, in attachment order.</summary>
+    public void StartBehaviors(DomainContext context, string ownerKey)
+    {
+        (_, string ownerId, BehaviorOwner? ownerKind) = OwnerOf(ownerKey);
+        if (ownerKind?.Find(context, ownerId) is not BehaviorOwnerView view)
+        {
+            return;
+        }
+
+        foreach (BehaviorAttachment attachment in view.Attachments)
+        {
+            if (LoadedBehaviorOf(attachment.Behavior, out ModuleScriptsLoaded? module) is not LoadedBehavior { HasStart: true } behavior || module is null)
+            {
+                continue;
+            }
+
+            ObjectInstance? self = null;
+            string localName = behavior.Declared.Name;
+            Call(context, module, $"behavior {behavior.QualifiedId} on {ownerKey} (start)", handlers => handlers.Behaviors[localName].Start!, (engine, handler, _) =>
+            {
+                engine.Call(handler, JsValue.Undefined, [self!]);
+                return true;
+            }, prepare: (engine, effects, callContext, effectContext) =>
+                self = Self(engine, callContext, effectContext, effects, behavior, ownerKey, view, attachment, null));
+        }
+    }
+
     /// <summary>
     /// Dispatches a verb aimed at <paramref name="ownerKey"/> straight to the behaviors attached to that
     /// owner, in attachment order, instead of through module-wide hooks, so unrelated behavior modules
@@ -2581,7 +2619,7 @@ public sealed class ScriptSet
         IEnumerable<string> names = ["set", "after", "cancel_timer", "say", "op", "emitEvent", "query", "action", "def", "defs", "roll", "read", "slice"];
         if (registry is not null)
         {
-            names = names.Concat(registry.ScriptQueries.Select(query => query.Name));
+            names = names.Concat(registry.ScriptQueries.Select(query => query.Name)).Concat(registry.Characters is null ? [] : CharacterHandles.Names);
         }
 
         InstallRefusing(engine, names, name => $"{name}() runs only inside a hook, event, timer, command, query or action handler, not at a script's top level");
@@ -2703,7 +2741,7 @@ public sealed class ScriptSet
         return JsValue.Null;
     }
 
-    private static JsValue ToScript(Engine engine, ScriptArg value)
+    internal static JsValue ToScript(Engine engine, ScriptArg value)
     {
         if (value.RecordFields is IReadOnlyList<(string Name, ScriptArg Value)> record)
         {
@@ -2727,25 +2765,25 @@ public sealed class ScriptSet
         return value.One is Value one ? ScriptValues.ToScript(one) : JsValue.Null;
     }
 
-    private static void Freeze(Engine engine, ObjectInstance value)
+    internal static void Freeze(Engine engine, ObjectInstance value)
     {
         engine.Call(engine.Global.Get("Object").AsObject().Get("freeze"), JsValue.Undefined, [value]);
     }
 
-    private static void Function(Engine engine, string name, int length, Func<JsValue[], JsValue> body)
+    internal static void Function(Engine engine, string name, int length, Func<JsValue[], JsValue> body)
     {
         engine.SetValue(name, (JsValue)new ClrFunction(engine, name, (_, args) => body(args), length));
     }
 
-    private static JsValue Arg(JsValue[] args, int index) => index < args.Length ? args[index] : JsValue.Undefined;
+    internal static JsValue Arg(JsValue[] args, int index) => index < args.Length ? args[index] : JsValue.Undefined;
 
-    private static string Text(JsValue[] args, int index, string what)
+    internal static string Text(JsValue[] args, int index, string what)
     {
         JsValue value = Arg(args, index);
         return value.IsString() ? value.AsString() : throw new ScriptValueException($"{what} must be a string, but the script gave {value}");
     }
 
-    private static string Names(IEnumerable<string> names)
+    internal static string Names(IEnumerable<string> names)
     {
         List<string> list = names.ToList();
         return list.Count == 0 ? "(none)" : string.Join(", ", list);
@@ -2757,7 +2795,7 @@ public sealed class ScriptSet
 
     private sealed record CommandFormRegistration(string Verb, string Syntax, string Description, string? Gate, JsValue Decide, JsValue Run);
 
-    private sealed record BehaviorRegistration(CommandExtensionRegistration? Verb, Dictionary<string, JsValue> Timers);
+    private sealed record BehaviorRegistration(JsValue? Start, CommandExtensionRegistration? Verb, Dictionary<string, JsValue> Timers);
 
     /// <summary>The handlers a module's scripts registered in one engine.</summary>
     private sealed class Handlers
@@ -2970,10 +3008,11 @@ public sealed class ScriptSet
                 JsValue second = Arg(args, 1);
                 if (!second.IsObject() || second.IsArray() || second.IsCallable())
                 {
-                    throw new ScriptValueException($"behavior(\"{name}\", {{ verb?, timers? }}) needs an object with an optional verb {{ decide, run }} and optional timers {{ <name>: handler }}");
+                    throw new ScriptValueException($"behavior(\"{name}\", {{ start?, verb?, timers? }}) needs an object with an optional verb {{ decide, run }} and optional timers {{ <name>: handler }}");
                 }
 
                 ObjectInstance obj = second.AsObject();
+                JsValue? start = null;
                 CommandExtensionRegistration? verb = null;
                 Dictionary<string, JsValue> timers = new(StringComparer.Ordinal);
                 foreach (JsValue propKey in obj.GetOwnPropertyKeys(Types.String))
@@ -2990,7 +3029,13 @@ public sealed class ScriptSet
                         continue;
                     }
 
-                    if (propName == "verb")
+                    if (propName == "start")
+                    {
+                        start = propValue.IsObject() && propValue.AsObject() is Jint.Native.Function.Function
+                            ? propValue
+                            : throw new ScriptValueException($"behavior(\"{name}\", {{ start }}) needs a function as its start handler");
+                    }
+                    else if (propName == "verb")
                     {
                         if (!propValue.IsObject() || propValue.IsArray() || propValue.IsCallable())
                         {
@@ -3042,11 +3087,11 @@ public sealed class ScriptSet
                     }
                     else
                     {
-                        throw new ScriptValueException($"behavior(\"{name}\", ...) has unknown property '{propName}'; allowed properties: verb, timers");
+                        throw new ScriptValueException($"behavior(\"{name}\", ...) has unknown property '{propName}'; allowed properties: start, verb, timers");
                     }
                 }
 
-                if (!handlers.Behaviors.TryAdd(name, new BehaviorRegistration(verb, timers)))
+                if (!handlers.Behaviors.TryAdd(name, new BehaviorRegistration(start, verb, timers)))
                 {
                     throw new ScriptValueException($"behavior(\"{name}\", ...) is registered twice");
                 }
@@ -3263,12 +3308,15 @@ public sealed class ModuleScriptsLoaded(string id, ScriptProgram program, Module
 }
 
 /// <summary>A behavior a module's scripts implement: its declaration and what its script registered.</summary>
-public sealed class LoadedBehavior(string qualifiedId, ScriptBehavior declared, bool hasVerb, IReadOnlySet<string> timers)
+public sealed class LoadedBehavior(string qualifiedId, ScriptBehavior declared, bool hasStart, bool hasVerb, IReadOnlySet<string> timers)
 {
     /// <summary><c>module:name</c>.</summary>
     public string QualifiedId => qualifiedId;
 
     public ScriptBehavior Declared => declared;
+
+    /// <summary>Whether it registered a <c>start</c> handler, run when a character is created with it.</summary>
+    public bool HasStart => hasStart;
 
     /// <summary>Whether it registered a <c>verb: { decide, run }</c> handler.</summary>
     public bool HasVerb => hasVerb;

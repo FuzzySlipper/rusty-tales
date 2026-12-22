@@ -1,4 +1,0 @@
-# powder-alarm:sound is an exported action of a TypeScript-free pack: once sounded, once refused, then saved.
-drill
-misfire
-tally

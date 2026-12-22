@@ -14,22 +14,13 @@ namespace RustyTales.Core.Domains;
 
 /// <summary>
 /// Built-in read-only script roots (<c>vars.*</c>, <c>area_vars.*</c>,
-/// <c>campaign.*</c>) and structured queries (<c>party()</c>) registered by
+/// <c>campaign.*</c>) and structured queries registered by
 /// <see cref="RpgScriptsDomain"/> so bounded TypeScript can inspect live
-/// variables, active party members, tracks, conditions, equipped item tags
-/// and <c>item_state</c> values, and formation/action status deterministically.
+/// variables, area contents, item copies and fights deterministically.
+/// <see cref="ScriptCharacters"/> reads characters.
 /// </summary>
 internal static class RpgScriptReads
 {
-    public static ScriptRecord MemberTrack { get; } = new(
-        "MemberTrack",
-        "One track of a party member: its ID, current value and maximum.",
-        [
-            new("id", ExprType.Text, "Track ID (local ID, such as hit_points)."),
-            new("current", ExprType.Number, "Current value."),
-            new("max", ExprType.Number, "Maximum value."),
-        ]);
-
     public static ScriptRecord ItemStateEntry { get; } = new(
         "ItemStateEntry",
         "One per-copy item_state value carried on an equipped item.",
@@ -39,32 +30,6 @@ internal static class RpgScriptReads
             new("flag", ExprType.Boolean, "Boolean value (false when type is not boolean)."),
             new("number", ExprType.Number, "Numeric value (0 when type is not number)."),
             new("text", ExprType.Text, "Text representation of the value."),
-        ]);
-
-    public static ScriptRecord EquippedItem { get; } = new(
-        "EquippedItem",
-        "One item equipped by a party member, with its opaque place handle, member/slot display location, tags, copy flags, and per-copy item_state values.",
-        [
-            new("place", ExprType.Text, "Opaque EntityPlace handle naming this copy's current location (pass unchanged to item operations; re-read after moving)."),
-            new("member", ExprType.Text, "Wearing party member's name."),
-            new("id", ExprType.Text, "Item qualified ID (module:id)."),
-            new("local_id", ExprType.Text, "Item local ID."),
-            new("name", ExprType.Text, "Item display name."),
-            new("slot", ExprType.Text, "Equipment slot ID holding this item (for example \"weapon\", \"armor\"), or null when unslotted.", Nullable: true),
-            new("slot_position", ExprType.Number, "1-based position within the equipment slot (distinguishes multiple items in one slot, such as two rings)."),
-            new("identified", ExprType.Boolean, "Whether this copy is identified."),
-            new("cursed", ExprType.Boolean, "Whether this copy is cursed."),
-            new("charges", ExprType.Number, "Remaining charges when the item carries charges, or null.", Nullable: true),
-            new("count", ExprType.Number, "Stack count of this copy (1 for non-stackable items)."),
-            new("level", ExprType.Number, "Per-copy numeric level state, or null when not declared.", Nullable: true),
-            new("owner", ExprType.Text, "Owner stamp on this copy, or null.", Nullable: true),
-            new("is_container", ExprType.Boolean, "True when this copy is an item container whose nested copies can be queried with items_in(\"inside:\" + place)."),
-            new("contents_count", ExprType.Number, "Number of nested item copies currently inside this container copy (0 for non-containers)."),
-            new("tags", ExprType.Text, "Tags declared on the item.", List: true),
-            new("conditions", ExprType.Text, "Active condition qualified IDs on this copy.", List: true),
-            new("inscribed_spells", ExprType.Text, "Spell qualified IDs inscribed on this copy.", List: true),
-            ScriptField.ScalarMap("state", "Flat key-value map of per-copy item_state values carried by this copy (boolean, number, or string)."),
-            ScriptField.RecordOf("states", ItemStateEntry, "Per-copy item_state entries carried by this copy.", list: true),
         ]);
 
     public static ScriptRecord ItemCopyInfo { get; } = new(
@@ -92,32 +57,6 @@ internal static class RpgScriptReads
             new("inscribed_spells", ExprType.Text, "Spell qualified IDs inscribed on this copy.", List: true),
             ScriptField.ScalarMap("state", "Full per-copy item_state map (built-in and declared item_state keys)."),
             ScriptField.RecordOf("states", ItemStateEntry, "Per-copy item_state entries with explicit value types.", list: true),
-        ]);
-
-    public static ScriptRecord PartyMember { get; } = new(
-        "PartyMember",
-        "One active party member's live state: stable id, vitality, active timed action, formation slot, tracks, conditions and equipped items.",
-        [
-            new("id", ExprType.Text, "Stable deterministic character ID persisted across party reorders, roster swaps, and saves."),
-            new("name", ExprType.Text, "The member's name."),
-            new("class_id", ExprType.Text, "Qualified ID of the member's primary class, or null for classless characters.", Nullable: true),
-            new("race_id", ExprType.Text, "Qualified ID of the member's race, or null for raceless characters.", Nullable: true),
-            new("level", ExprType.Number, "Total character level."),
-            ScriptField.ScalarMap("balances", "Per-member currency balances keyed by currency ID."),
-            new("alive", ExprType.Boolean, "True while the member is standing (not defeated/down)."),
-            new("down", ExprType.Boolean, "True when the member is defeated/down."),
-            new("busy", ExprType.Boolean, "True while the member is running a timed_action in a tactical area."),
-            new("action", ExprType.Text, "Qualified ID of the active timed_action, or null.", Nullable: true),
-            new("phase", ExprType.Text, "Active timed_action phase (windup, commit, effect, recovery), or null.", Nullable: true),
-            new("reforming", ExprType.Boolean, "True while the party is currently reforming its formation."),
-            ScriptField.RecordOf("formation_at", FormationHooks.Point, "Committed formation board coordinate [x, y], or null without a formation.", nullable: true),
-            new("roles", ExprType.Text, "Roles declared on the member's formation position.", List: true),
-            new("fixed", ExprType.Boolean, "True when the member's formation position is fixed."),
-            ScriptField.RecordOf("tracks", MemberTrack, "The member's tracks in ID order.", list: true),
-            new("conditions", ExprType.Text, "Active condition qualified IDs on the member.", List: true),
-            new("tags", ExprType.Text, "General-purpose persisted tags carried by this character.", List: true),
-            ScriptField.ScalarMap("traits", "First-class persisted character traits (for example { gender: \"female\" })."),
-            ScriptField.RecordOf("items", EquippedItem, "Equipped item copies in slot order, with tags and item_state.", list: true),
         ]);
 
     public static ScriptRecord AreaActorInfo { get; } = new(
@@ -323,13 +262,6 @@ internal static class RpgScriptReads
             ReadCampaign));
 
         domain.ScriptQuery(new ScriptQuery(
-            "party",
-            "Returns the active party members in order, with vitality, active timed_action/phase, formation position/roles, tracks, conditions, and equipped items (tags and item_state).",
-            [],
-            ScriptField.RecordOf("members", PartyMember, "Active party members.", list: true),
-            (context, _) => QueryParty(CampaignContext.Of(context))));
-
-        domain.ScriptQuery(new ScriptQuery(
             "expr",
             "Evaluates any campaign/character expression (including all registered expression functions such as carried, balance, skill_level, actor_present, owner_of, witnesses, fault_count, in_sight, has_condition, has_group, group_count, largest_group, actor_behavior_state). Pass an optional member (character ID) for self.* stats.",
             [("expression", ExprType.Text), ("member", ExprType.Text)],
@@ -394,7 +326,7 @@ internal static class RpgScriptReads
 
         domain.ScriptQuery(new ScriptQuery(
             "item_at",
-            "Inspects one existing item copy by its opaque place handle (returned by pack/party/items_in/shop_offers), or returns null if nothing is currently at that place.",
+            "Inspects one existing item copy by its opaque place handle (returned by items_in, shop_offers, slice(\"pack\") or a character's belongings), or returns null if nothing is currently at that place.",
             [("place", ExprType.Text)],
             ScriptField.RecordOf("item", ItemCopyInfo, "The item copy at that place, or null.", nullable: true),
             (context, args) => QueryItemAt(CampaignContext.Of(context), args)));
@@ -436,12 +368,9 @@ internal static class RpgScriptReads
             (context, _) => QueryRoamingParties(CampaignContext.Of(context))));
 
         const string itemCopyType = "{ place: string; cell: number | null; member: string | null; slot: string | null; slot_position: number | null; id: string; local_id: string; name: string; identified: boolean; cursed: boolean; charges: number | null; count: number; level: number | null; owner: string | null; is_container: boolean; contents_count: number; tags: string[]; conditions: string[]; inscribed_spells: string[]; state: Record<string, boolean | number | string> }";
-        const string fieldSpellType = "{ id: string; name: string; target: string; can_cast: boolean; reason: string | null }";
-        string partyType = "{ index: number; id: string; name: string; class_id: string | null; class_text: string; classes: { id: string; local_id: string; name: string; level: number }[]; level: number; age: number; experience: number; alive: boolean; down: boolean; tracks: Record<string, { current: number; max: number }>; pools: Record<string, { current: number; max: number }>; attributes: Record<string, number>; derived: Record<string, number | boolean | string | null>; skills: Record<string, { level: number; tier: number }>; balances: Record<string, number>; conditions: string[]; tags: string[]; traits: Record<string, string>; spells: string[]; memorised: string[]; memorised_chosen: boolean; prepared: string[]; field_spells: " + fieldSpellType + "[]; equipment: " + itemCopyType + "[]; pack: " + itemCopyType + "[] }[]";
         string packType = "{ shared: boolean; spaces: number; items: " + itemCopyType + "[]; by_member: Record<string, " + itemCopyType + "[]> }";
         const string balancesType = "{ totals: Record<string, number>; by_member: Record<string, Record<string, number>> }";
 
-        domain.ProjectionSlice(new ProjectionSlice("party", context => ProjectParty(CampaignContext.Of(context)), partyType));
         domain.ProjectionSlice(new ProjectionSlice("pack", context => ProjectPack(CampaignContext.Of(context)), packType));
         domain.ProjectionSlice(new ProjectionSlice("balances", context => ProjectBalances(CampaignContext.Of(context)), balancesType));
     }
@@ -690,141 +619,6 @@ internal static class RpgScriptReads
         return ScriptArg.Records(records);
     }
 
-    private static JsonNode ProjectParty(CampaignContext campaign)
-    {
-        Evaluator evaluator = new(campaign.Rules, null);
-        List<Definition> derivedDefs = campaign.Rules.OfType(DefinitionTypes.Derived).OrderBy(d => d.Id, StringComparer.Ordinal).ToList();
-        JsonArray members = [];
-        for (int index = 0; index < campaign.Campaign.Party.Count; index++)
-        {
-            Character m = campaign.Campaign.Party[index];
-            bool down = IsMemberDown(campaign, m);
-            JsonObject tracks = [];
-            foreach (KeyValuePair<string, TrackValue> t in m.Tracks.OrderBy(e => e.Key, StringComparer.Ordinal))
-            {
-                tracks[t.Key] = new JsonObject { ["current"] = t.Value.Current ?? 0m, ["max"] = t.Value.Max ?? 0m };
-            }
-
-            JsonObject pools = [];
-            foreach (KeyValuePair<string, Combat.ResourcePoolValue> p in m.Pools)
-            {
-                pools[p.Key] = new JsonObject { ["current"] = p.Value.Current, ["max"] = p.Value.Max };
-            }
-
-            JsonObject attrs = [];
-            foreach (KeyValuePair<string, decimal> a in m.Attributes.OrderBy(e => e.Key, StringComparer.Ordinal))
-            {
-                attrs[a.Key] = a.Value;
-            }
-
-            JsonObject derived = [];
-            if (derivedDefs.Count > 0)
-            {
-                Creature creature = m.ToCreature();
-                foreach (Definition def in derivedDefs)
-                {
-                    try
-                    {
-                        Value val = evaluator.Stat(creature, def.Id);
-                        derived[def.Id] = val.Type switch
-                        {
-                            ExprType.Number => JsonValue.Create(val.Number),
-                            ExprType.Boolean => JsonValue.Create(val.Boolean),
-                            ExprType.Text => JsonValue.Create(val.Text),
-                            _ => null,
-                        };
-                    }
-                    catch (ExpressionException)
-                    {
-                        // Derived values that require combat-only context or dice are omitted from read-only projections.
-                    }
-                }
-            }
-
-            JsonObject skills = [];
-            foreach (KeyValuePair<string, RankedSkill> s in m.RankedSkills.OrderBy(e => e.Key, StringComparer.Ordinal))
-            {
-                skills[s.Key] = new JsonObject { ["level"] = s.Value.Level, ["tier"] = s.Value.Tier };
-            }
-
-            JsonArray classes = [];
-            foreach ((Definition cls, int clsLevel) in m.ClassLevels())
-            {
-                classes.Add((JsonNode?)new JsonObject
-                {
-                    ["id"] = cls.QualifiedId,
-                    ["local_id"] = cls.Id,
-                    ["name"] = cls.Name,
-                    ["level"] = clsLevel,
-                });
-            }
-
-            JsonObject bals = [];
-            foreach (KeyValuePair<string, decimal> b in m.Balances.OrderBy(e => e.Key, StringComparer.Ordinal))
-            {
-                bals[b.Key] = b.Value;
-            }
-
-            IReadOnlyList<Definition> effectiveSpells = SpellAccess.EffectiveSpells(campaign.Rules, campaign.Campaign, m);
-            IReadOnlyList<Definition> memorisedPlan = CharacterRules.MemorisedPlan(campaign.Rules, m);
-            IReadOnlyList<Definition> preparedLeft = CharacterRules.PreparedLeft(campaign.Rules, m);
-            IReadOnlyList<FieldSpellOffer> fieldSpells = campaign.Runner.Spells.FieldSpellsOf(m);
-
-            members.Add((JsonNode?)new JsonObject
-            {
-                ["index"] = index + 1,
-                ["id"] = m.Id,
-                ["name"] = m.Name,
-                ["class_id"] = m.Class?.QualifiedId,
-                ["class_text"] = m.ClassText,
-                ["classes"] = classes,
-                ["level"] = m.Level,
-                ["age"] = m.Age,
-                ["experience"] = m.Experience,
-                ["alive"] = !down,
-                ["down"] = down,
-                ["tracks"] = tracks,
-                ["pools"] = pools,
-                ["attributes"] = attrs,
-                ["derived"] = derived,
-                ["skills"] = skills,
-                ["balances"] = bals,
-                ["conditions"] = new JsonArray(m.Conditions.Select(c => (JsonNode)c.QualifiedId).ToArray()),
-                ["tags"] = new JsonArray(m.Tags.Order(StringComparer.Ordinal).Select(t => (JsonNode)t).ToArray()),
-                ["traits"] = TraitsToJsonObject(m.Traits),
-                ["spells"] = new JsonArray(effectiveSpells.Select(s => (JsonNode)s.QualifiedId).ToArray()),
-                ["memorised"] = new JsonArray(memorisedPlan.Select(s => (JsonNode)s.QualifiedId).ToArray()),
-                ["memorised_chosen"] = m.Memorised.Count > 0,
-                ["prepared"] = new JsonArray(preparedLeft.Select(s => (JsonNode)s.QualifiedId).ToArray()),
-                ["field_spells"] = new JsonArray(fieldSpells.Select(offer => (JsonNode)new JsonObject
-                {
-                    ["id"] = offer.Spell.QualifiedId,
-                    ["name"] = offer.Spell.Name,
-                    ["target"] = offer.Target,
-                    ["can_cast"] = offer.CanCast,
-                    ["reason"] = offer.Reason,
-                }).ToArray()),
-                ["equipment"] = new JsonArray(ItemPlaceResolver.EnumerateEquipment(campaign.Rules, m)
-                    .Select(e => (JsonNode)ProjectItemCopy(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot, e.DisplaySlotPosition)).ToArray()),
-                ["pack"] = new JsonArray(ItemPlaceResolver.EnumeratePack(m.Pack, m.Id, m.Name)
-                    .Select(e => (JsonNode)ProjectItemCopy(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot, e.DisplaySlotPosition)).ToArray()),
-            });
-        }
-
-        return members;
-    }
-
-    private static JsonObject TraitsToJsonObject(IReadOnlyDictionary<string, string> traits)
-    {
-        JsonObject obj = [];
-        foreach ((string k, string v) in traits)
-        {
-            obj[k] = v;
-        }
-
-        return obj;
-    }
-
     private static JsonNode ProjectPack(CampaignContext campaign)
     {
         JsonArray shared = new(ItemPlaceResolver.EnumeratePack(campaign.Campaign.Inventory, campaign.Campaign.Characters.Id, null, shared: true)
@@ -1007,11 +801,12 @@ internal static class RpgScriptReads
             throw new Kernel.Scripts.ScriptValueException($"items_in(\"{holder}\"): unknown holder. Expected pack, shared, vault, member:<name|n>, equipment:<name|n>, object:<id>, actor:<id>, floor:<x>,<y>, or inside:<container_place>.");
         }
 
-        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = copies
-            .Select(e => BuildItemCopyRecord(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot, e.DisplaySlotPosition))
-            .ToList();
-        return ScriptArg.Records(records);
+        return ItemCopies(campaign, copies);
     }
+
+    /// <summary>A list of <see cref="ItemCopyInfo"/>.</summary>
+    internal static ScriptArg ItemCopies(CampaignContext campaign, IEnumerable<EnumeratedItemCopy> copies) => ScriptArg.Records(copies
+        .Select(e => BuildItemCopyRecord(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot, e.DisplaySlotPosition)));
 
     private static IReadOnlyList<(string Name, ScriptArg Value)> BuildItemCopyRecord(
         RuleSet rules,
@@ -1182,123 +977,6 @@ internal static class RpgScriptReads
             "transport" => Value.Of(state.Transport?.QualifiedId ?? ""),
             _ => null,
         };
-    }
-
-    private static ScriptArg QueryParty(CampaignContext campaign)
-    {
-        PartyFormation? formation = campaign.State.Find(TacticsFormations.Section) is not null
-            ? PartyFormation.Of(campaign)
-            : null;
-        bool reforming = formation?.State.Change is not null;
-        TacticalBody? partyBody = FindPartyBody(campaign);
-
-        List<IReadOnlyList<(string Name, ScriptArg Value)>> members = [];
-        for (int memberIndex = 0; memberIndex < campaign.Campaign.Party.Count; memberIndex++)
-        {
-            Character member = campaign.Campaign.Party[memberIndex];
-            bool down = IsMemberDown(campaign, member);
-            RunningAction? running = partyBody is not null && partyBody.Actors.TryGetValue(member.Id, out ActorState? actorState)
-                ? actorState.Action
-                : null;
-            FormationPosition? pos = formation is not null && formation.Committed().TryGetValue(member.Id, out string? key)
-                ? formation.Shape.Position(key)
-                : null;
-
-            List<IReadOnlyList<(string Name, ScriptArg Value)>> tracks = member.Tracks
-                .OrderBy(entry => entry.Key, StringComparer.Ordinal)
-                .Select(entry => (IReadOnlyList<(string Name, ScriptArg Value)>)
-                [
-                    ("id", ScriptArg.Of(entry.Key)),
-                    ("current", ScriptArg.Of(entry.Value.Current ?? 0m)),
-                    ("max", ScriptArg.Of(entry.Value.Max ?? 0m)),
-                ])
-                .ToList();
-
-            List<IReadOnlyList<(string Name, ScriptArg Value)>> items = [];
-            SlotPlacement?[] placements = EquipmentSlots.Place(campaign.Rules, member.Equipment);
-            Dictionary<string, int> slotCounts = new(StringComparer.Ordinal);
-            for (int copyIndex = 0; copyIndex < member.Equipment.Copies.Count; copyIndex++)
-            {
-                ItemCopy copy = member.Equipment.Copies[copyIndex];
-                SlotPlacement? placed = copyIndex < placements.Length ? placements[copyIndex] : null;
-                string canonicalSlot = ItemPlaceResolver.SlotOfItem(campaign.Rules, copy.Item);
-                int slotPos = slotCounts.GetValueOrDefault(canonicalSlot);
-                slotCounts[canonicalSlot] = slotPos + 1;
-                string itemPlace = EntityPlace.WornItem(member.Id, canonicalSlot, slotPos).Key;
-                int displaySlotPos = placed is not null ? placed.Position + 1 : slotPos + 1;
-                IReadOnlyList<string> tags = campaign.Rules.Tags.TryGetValue(copy.Item, out HashSet<string>? tagSet)
-                    ? tagSet.Order(StringComparer.Ordinal).ToList()
-                    : [];
-                IReadOnlyList<string> itemConditions = copy.Conditions.Select(c => c.Condition.QualifiedId).ToList();
-                IReadOnlyList<string> inscribed = copy.InscribedSpells ?? [];
-                List<IReadOnlyList<(string Name, ScriptArg Value)>> states = copy.State
-                    .Select(entry => (IReadOnlyList<(string Name, ScriptArg Value)>)
-                    [
-                        ("key", ScriptArg.Of(entry.Key)),
-                        ("type", ScriptArg.Of(ExprTypes.Name(entry.Value.Type))),
-                        ("flag", ScriptArg.Of(entry.Value.Type == ExprType.Boolean && entry.Value.Boolean)),
-                        ("number", ScriptArg.Of(entry.Value.Type == ExprType.Number ? entry.Value.Number : 0m)),
-                        ("text", ScriptArg.Of(entry.Value.Type == ExprType.Text ? entry.Value.Text : entry.Value.ToString())),
-                    ])
-                    .ToList();
-
-                items.Add(
-                [
-                    ("place", ScriptArg.Of(itemPlace)),
-                    ("member", ScriptArg.Of(member.Name)),
-                    ("id", ScriptArg.Of(copy.Item.QualifiedId)),
-                    ("local_id", ScriptArg.Of(copy.Item.Id)),
-                    ("name", ScriptArg.Of(copy.DisplayName)),
-                    ("slot", placed is not null ? ScriptArg.Of(placed.Slot.Id) : ScriptArg.Null),
-                    ("slot_position", ScriptArg.Of(displaySlotPos)),
-                    ("identified", ScriptArg.Of(copy.Identified)),
-                    ("cursed", ScriptArg.Of(copy.Cursed)),
-                    ("charges", copy.Charges is int ch ? ScriptArg.Of(ch) : ScriptArg.Null),
-                    ("count", ScriptArg.Of(copy.Count)),
-                    ("level", copy.Level is int lvl ? ScriptArg.Of(lvl) : ScriptArg.Null),
-                    ("owner", copy.Owner is not null ? ScriptArg.Of(copy.Owner) : ScriptArg.Null),
-                    ("is_container", ScriptArg.Of(copy.IsContainer)),
-                    ("contents_count", ScriptArg.Of(copy.Contents.Count(c => c is not null))),
-                    ("tags", ScriptArg.List(tags)),
-                    ("conditions", ScriptArg.List(itemConditions)),
-                    ("inscribed_spells", ScriptArg.List(inscribed)),
-                    ("state", ScriptArg.Map(copy.State)),
-                    ("states", ScriptArg.Records(states)),
-                ]);
-            }
-
-            Dictionary<string, Value> memberBalances = new(StringComparer.Ordinal);
-            foreach ((string currId, decimal amount) in member.Balances)
-            {
-                memberBalances[currId] = Value.Of(amount);
-            }
-
-            members.Add(
-            [
-                ("id", ScriptArg.Of(member.Id)),
-                ("name", ScriptArg.Of(member.Name)),
-                ("class_id", member.Class is not null ? ScriptArg.Of(member.Class.QualifiedId) : ScriptArg.Null),
-                ("race_id", member.Race is not null ? ScriptArg.Of(member.Race.QualifiedId) : ScriptArg.Null),
-                ("level", ScriptArg.Of(member.Level)),
-                ("balances", ScriptArg.Map(memberBalances)),
-                ("alive", ScriptArg.Of(!down)),
-                ("down", ScriptArg.Of(down)),
-                ("busy", ScriptArg.Of(running is not null)),
-                ("action", running is not null ? ScriptArg.Of(running.Action) : ScriptArg.Null),
-                ("phase", running is not null ? ScriptArg.Of(running.PhaseName) : ScriptArg.Null),
-                ("reforming", ScriptArg.Of(reforming)),
-                ("formation_at", pos is not null ? FormationHooks.Arg(new BoardPoint(pos.X, pos.Y)) : ScriptArg.Null),
-                ("roles", ScriptArg.List(pos?.Roles ?? [])),
-                ("fixed", ScriptArg.Of(pos?.Fixed ?? false)),
-                ("tracks", ScriptArg.Records(tracks)),
-                ("conditions", ScriptArg.List(member.Conditions.Select(condition => condition.QualifiedId))),
-                ("tags", ScriptArg.List(member.Tags.Order(StringComparer.Ordinal).ToList())),
-                ("traits", ScriptArg.Map(member.Traits.ToDictionary(e => e.Key, e => Value.Of(e.Value), StringComparer.Ordinal))),
-                ("items", ScriptArg.Records(items)),
-            ]);
-        }
-
-        return ScriptArg.Records(members);
     }
 
     internal static TacticalBody? FindPartyBody(CampaignContext campaign)

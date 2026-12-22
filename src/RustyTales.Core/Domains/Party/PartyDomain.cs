@@ -182,6 +182,7 @@ public sealed class PartyDomain : ITalesDomain
     public void Register(DomainRegistration domain)
     {
         domain.StateSection(Section);
+        ScriptCharacters.Register(domain);
         domain.TargetProvider(new Systemic.PartyTargetProvider());
         domain.Kind(new DefinitionKind("event", Join, RunChange));
         domain.Kind(new DefinitionKind("event", Dismiss, RunChange));
@@ -243,7 +244,7 @@ public sealed class PartyDomain : ITalesDomain
         "Mutates the campaign's active party and reserve roster: create a character via CharacterRules (with traits, bonus points, skill pools, starting kits, and hooks), import a legacy character record via `character.import`, or rename, delete, activate, or deactivate a member while enforcing slot and active-party limits.",
         [
             new("action", new EnumKind(["create", "delete", "rename", "activate", "deactivate", "import_legacy"]), true, "Roster action to perform."),
-            new("member", new TextKind(), false, "The character's ID, for delete, rename, activate, or deactivate."),
+            new("member", new TextKind(), false, "The character's ID, for delete, rename, activate, or deactivate. delete takes any character, such as one made with create_character."),
             new("name", new TextKind(), false, "New display name for rename (or fallback character name for create)."),
             new("active", new BooleanKind(), false, "For create or import_legacy: when true, adds directly to the active party (within max_active); default false adds to the reserve roster."),
             new("max_slots", new IntegerKind(), false, "Optional maximum total characters across active party + reserve roster (default 16)."),
@@ -507,14 +508,14 @@ public sealed class PartyDomain : ITalesDomain
             }
             case "delete":
             {
-                Character? target = FindRosterCharacter(state, memberToken);
+                Character? target = FindRosterCharacter(state, memberToken) ?? (memberToken is null ? null : state.Characters.AllCharacters.Find(memberToken));
                 if (target is null)
                 {
                     campaign.FactSink.Add(new RefusedFact($"manage_roster delete: {NoSuchCharacter(state, memberToken)}"));
                     return;
                 }
 
-                if (!state.Roster.Remove(target))
+                if (state.Party.Contains(target))
                 {
                     if (!CanReduceActiveParty(out string? minRefusal))
                     {
@@ -527,12 +528,26 @@ public sealed class PartyDomain : ITalesDomain
                     Domains.Tactics.PartyFormation.Settle(campaign.Rules, state);
                 }
 
+                state.Roster.Remove(target);
+                state.Characters.AbsentNpcs.Remove(target);
+                if (state.Stranded.FirstOrDefault(entry => entry.Character.Id == target.Id) is StrandedCharacter left)
+                {
+                    state.Stranded.Remove(left);
+                }
+
                 if (state.Characters.SelectedId == target.Id)
                 {
                     state.Characters.SelectedId = null;
                 }
 
                 state.Characters.AllCharacters.Remove(target);
+                (int behaviors, int timers) = state.Domains.Get(Sdk.Scripts.ScriptsSection.Instance).RemoveCharacter(target.Id);
+                if (behaviors > 0)
+                {
+                    string owner = Sdk.Scripts.BehaviorOwner.KeyOf(Kernel.Modules.ScriptBehavior.CharacterOwner, target.Id);
+                    campaign.FactSink.Add(new Sdk.Scripts.BehaviorOwnerFact("clear", owner, null, behaviors, timers));
+                }
+
                 break;
             }
             case "rename":

@@ -1,8 +1,0 @@
-# After reloading: nothing at 1 s, one blast by 2 s, nothing after.
-wait 500ms
-count
-wait 1s
-count
-wait 5s
-count
-look

@@ -112,7 +112,6 @@ public sealed class RoamingPartiesDialogueAndDtsTests
             });
 
             command("probe-slices", () => {
-              const party = slice("party");
               const balances = slice("balances");
               const pack = slice("pack");
               const roaming = slice("roaming_parties");
@@ -120,7 +119,7 @@ public sealed class RoamingPartiesDialogueAndDtsTests
 
               const parsed = Number("42");
               const finiteOk = Number.isFinite(parsed) && !Number.isNaN(parsed);
-              const leadClass = party[0]?.class_id ?? "";
+              const leadClass = party().members[0]?.progression.class_id ?? "";
               const goldTotal = balances.totals["gold"] ?? 0;
               const patrol = roaming.find((p) => p.id === "umpani_patrol");
 
@@ -298,7 +297,7 @@ public sealed class RoamingPartiesDialogueAndDtsTests
         Assert.True(exit == TalesCli.Ok, $"tales module validate failed:\n{validateOut}");
 
         string dts = File.ReadAllText(Path.Combine(campDir, "scripts", "out", "tales.d.ts"));
-        Assert.Contains("declare function slice(key: \"party\"):", dts, StringComparison.Ordinal);
+        Assert.Contains("declare function party(id?: string): PartyHandle;", dts, StringComparison.Ordinal);
         Assert.Contains("declare function slice(key: \"balances\"):", dts, StringComparison.Ordinal);
         Assert.Contains("declare function slice(key: \"roaming_parties\"):", dts, StringComparison.Ordinal);
         Assert.Contains("declare function slice(key: \"dialogue\"):", dts, StringComparison.Ordinal);

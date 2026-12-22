@@ -156,7 +156,7 @@ public sealed class SharedWorldSimulationFollowUpTests
         Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
         File.WriteAllText(Path.Combine(campDir, "scripts", "tools.ts"), """
             command("ignite", () => {
-                op({ op: "apply_systemic_condition", target: `character:${party()[0]?.id ?? ""}`, condition: "sw-rules:burning" });
+                op({ op: "apply_systemic_condition", target: `character:${party().members[0]?.id ?? ""}`, condition: "sw-rules:burning" });
             });
             command("join-guide", () => {
                 op({ op: "run_event", event: "sw-camp:join_guide" });
@@ -470,12 +470,12 @@ public sealed class SharedWorldSimulationFollowUpTests
             on("stimulus.delivered", (ev, state) => {
                 if (ev.target_place !== "object:tc-camp:arena@sensor") return;
                 if (ev.source_place === "object:tc-camp:arena@crate") set("pulses_from_crate", state.pulses_from_crate + 1);
-                if (ev.source_place === `character:${party()[0]?.id ?? ""}`) set("pulses_from_party", state.pulses_from_party + 1);
+                if (ev.source_place === `character:${party().members[0]?.id ?? ""}`) set("pulses_from_party", state.pulses_from_party + 1);
                 if (ev.source_place === "bodymember:tc-camp:arena@gob:gob") set("pulses_from_goblin", state.pulses_from_goblin + 1);
             });
             project("parity", (state) => {
                 const cObj = systemic_conditions("object:tc-camp:arena@crate").map(c => c.id).join(",");
-                const cParty = systemic_conditions(`character:${party()[0]?.id ?? ""}`).map(c => c.id).join(",");
+                const cParty = systemic_conditions(`character:${party().members[0]?.id ?? ""}`).map(c => c.id).join(",");
                 const cGob = systemic_conditions("bodymember:tc-camp:arena@gob:gob").map(c => c.id).join(",");
                 return `p=${state.pulses_from_crate},${state.pulses_from_party},${state.pulses_from_goblin}|obj=${cObj}|party=${cParty}|gob=${cGob}`;
             });
@@ -812,13 +812,13 @@ public sealed class SharedWorldSimulationFollowUpTests
             });
             on("stimulus.delivered", (ev, state) => {
                 if (ev.target_place !== "object:tc2-camp:arena@sensor") return;
-                if (ev.source_place === `character:${party()[0]?.id ?? ""}`) set("pulses_party0", state.pulses_party0 + 1);
-                if (ev.source_place === `character:${party()[1]?.id ?? ""}`) set("pulses_party1", state.pulses_party1 + 1);
+                if (ev.source_place === `character:${party().members[0]?.id ?? ""}`) set("pulses_party0", state.pulses_party0 + 1);
+                if (ev.source_place === `character:${party().members[1]?.id ?? ""}`) set("pulses_party1", state.pulses_party1 + 1);
                 if (ev.source_place === "bodymember:tc2-camp:arena@gob:gob") set("pulses_goblin", state.pulses_goblin + 1);
             });
             project("diag", (state) => {
-                const p0 = systemic_conditions(`character:${party()[0]?.id ?? ""}`).map(c => c.id).join(",");
-                const p1 = systemic_conditions(`character:${party()[1]?.id ?? ""}`).map(c => c.id).join(",");
+                const p0 = systemic_conditions(`character:${party().members[0]?.id ?? ""}`).map(c => c.id).join(",");
+                const p1 = systemic_conditions(`character:${party().members[1]?.id ?? ""}`).map(c => c.id).join(",");
                 const gob = systemic_conditions("bodymember:tc2-camp:arena@gob:gob").map(c => c.id).join(",");
                 return `p=${state.pulses_party0},${state.pulses_party1},${state.pulses_goblin}|p0=${p0}|p1=${p1}|gob=${gob}`;
             });

@@ -838,7 +838,7 @@ public static class OperationTypes
 
     public static DefinitionType SetCharacterTag { get; } = new(
         "set_character_tag",
-        "Adds or removes a general-purpose persisted tag on a character/party member (readable via self.tag.<tag>, party_count(self.tag.<tag>), party(), and slice(\"party\")).",
+        "Adds or removes a general-purpose persisted tag on a character/party member (readable via self.tag.<tag>, party_count(self.tag.<tag>), and character(id).tags in scripts).",
         [
             new("add_tag", new TextKind(), false, "Optional tag to add to the recipient character."),
             new("remove_tag", new TextKind(), false, "Optional tag to remove from the recipient character."),

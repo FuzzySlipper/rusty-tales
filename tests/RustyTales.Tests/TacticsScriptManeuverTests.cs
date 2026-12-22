@@ -65,8 +65,8 @@ public sealed class TacticsScriptManeuverTests
                     set("steps_left", 0);
                     say(`charge_end at=${ev.to.x},${ev.to.y} blocked=${ev.blocked} contact=${ev.contact_body ?? "none"}`);
                     if (ev.contact_body !== null) {
-                        for (const m of party()) {
-                            if (m.alive) {
+                        for (const m of party().members) {
+                            if (!m.vitals.down) {
                                 op({ op: "start_action", actor: m.id, action: "rules:bayonet", at: ev.contact_body });
                                 break;
                             }
@@ -81,7 +81,7 @@ public sealed class TacticsScriptManeuverTests
             });
 
             on("tactics.action_completed", (ev) => {
-                const name = party().find(member => member.id === ev.actor)?.name ?? ev.actor;
+                const name = party().members.find(member => member.id === ev.actor)?.name ?? ev.actor;
                 say(`action_event actor=${name} action=${ev.action} outcome=${ev.outcome} cause=${ev.cause ?? "none"}`);
             });
             """);

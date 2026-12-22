@@ -565,10 +565,10 @@ public sealed class CommandSurfaceParityAndGuardTests
             """);
         scratch.Write(Path.Combine("sp-camp", "scripts", "main.ts"), """
             command("probe-spells", () => {
-              const p = slice("party")[0];
+              const p = party().members[0];
               if (!p) return;
-              const fs = p.field_spells.find(s => s.id === "classic:cure_light_wounds");
-              say("known=" + p.spells.join(",") + "|mem=" + p.memorised.join(",") + "|chosen=" + p.memorised_chosen + "|prep=" + p.prepared.join(",") + "|can=" + (fs ? fs.can_cast : "none") + "|reason=" + (fs ? (fs.reason ?? "ok") : "none"));
+              const fs = p.spells.field.find(s => s.id === "classic:cure_light_wounds");
+              say("known=" + p.spells.known.join(",") + "|mem=" + p.spells.memorised.join(",") + "|chosen=" + p.spells.memorised_chosen + "|prep=" + p.spells.prepared.join(",") + "|can=" + (fs ? fs.can_cast : "none") + "|reason=" + (fs ? (fs.reason ?? "ok") : "none"));
             }, { costs_time: false });
 
             command("cast-heal", () => {

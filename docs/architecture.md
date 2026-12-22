@@ -681,9 +681,17 @@ domain an area may not have `objects` (`area.objects`). NPC talk, wandering,
 patrols and schedules are the actors domain's, which uses the parser's
 actor-name matching.
 
+Scripts read characters through `CharacterHandles` (Sdk): lazy getters over the
+party domain's `ScriptCharacters`, which implements `ICharacterDirectory`,
+registers the `vitals`, `stats`, `progression`, `belongings` and `spells` views,
+the `create_character` operation and the `character` behavior owner. Tactics
+registers `combat`. Attached module data and character behaviors are in the
+`scripts` section (`ModuleScriptState.CharacterValues`, `ScriptState.Attached`),
+and `ScriptState.RemoveCharacter` clears them when a character is removed.
+
 Board objects carry reusable module behaviors. A module declares a behavior in
 `module.json` (`scripts.behaviors`: config schema, per-instance state) and
-implements it with `behavior(name, { verb?, timers? })`; a campaign attaches it
+implements it with `behavior(name, { start?, verb?, timers? })`; a campaign attaches it
 with per-placement config on `area.objects[i].behaviors`, `spawn_object`'s
 `behaviors`, or a generator's `emit.objects.<feature>.behaviors`.
 `BehaviorAttachmentChecks` checks every attachment once scripts load (and

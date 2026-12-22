@@ -27,6 +27,31 @@ public sealed class ModuleScriptState
     public SortedDictionary<string, JsonElement> Fields { get; } = new(StringComparer.Ordinal);
 
     public List<ScriptTimer> Timers { get; } = [];
+
+    /// <summary>The data attached to characters: by its declared name, then by character ID. A character without an entry has none.</summary>
+    public SortedDictionary<string, SortedDictionary<string, JsonElement>> CharacterValues { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The <paramref name="name"/> data attached to a character, or null.</summary>
+    public JsonElement? CharacterData(string name, string character) =>
+        CharacterValues.TryGetValue(name, out SortedDictionary<string, JsonElement>? values) && values.TryGetValue(character, out JsonElement value) ? value : null;
+
+    /// <summary>The IDs of the characters with <paramref name="name"/> data, in ID order.</summary>
+    public IEnumerable<string> WithCharacterData(string name) =>
+        CharacterValues.TryGetValue(name, out SortedDictionary<string, JsonElement>? values) ? values.Keys : [];
+
+    public void SetCharacterData(string name, string character, JsonElement value)
+    {
+        if (!CharacterValues.TryGetValue(name, out SortedDictionary<string, JsonElement>? values))
+        {
+            values = new SortedDictionary<string, JsonElement>(StringComparer.Ordinal);
+            CharacterValues[name] = values;
+        }
+
+        values[character] = value;
+    }
+
+    public bool RemoveCharacterData(string name, string character) =>
+        CharacterValues.TryGetValue(name, out SortedDictionary<string, JsonElement>? values) && values.Remove(character);
 }
 
 /// <summary>
@@ -52,6 +77,16 @@ public sealed class ScriptState
 {
     /// <summary>The key in the saved section under which behavior instances are kept (module IDs never start with '@').</summary>
     public const string BehaviorsKey = "@behaviors";
+
+    /// <summary>The key under which the behaviors attached at run time are kept, for owners that keep no attachments themselves.</summary>
+    public const string AttachedKey = "@attached";
+
+    /// <summary>Behaviors attached at run time by owner key: characters'. Board objects keep their own.</summary>
+    public SortedDictionary<string, List<BehaviorAttachment>> Attached { get; } = new(StringComparer.Ordinal);
+
+    public IReadOnlyList<BehaviorAttachment> AttachedTo(string owner) => Attached.TryGetValue(owner, out List<BehaviorAttachment>? attachments) ? attachments : [];
+
+    public void Attach(string owner, List<BehaviorAttachment> attachments) => Attached[owner] = attachments;
 
     public SortedDictionary<string, ModuleScriptState> Modules { get; } = new(StringComparer.Ordinal);
 
@@ -137,6 +172,22 @@ public sealed class ScriptState
         return (byBehavior.Count, byBehavior.Values.Sum(instance => instance.Timers.Count));
     }
 
+    /// <summary>
+    /// Drops what every module keeps for a character that was removed: its data, and its behaviors with their timers.
+    /// Returns the behavior instances and timers dropped.
+    /// </summary>
+    public (int Instances, int Timers) RemoveCharacter(string id)
+    {
+        foreach (SortedDictionary<string, JsonElement> values in Modules.Values.SelectMany(module => module.CharacterValues.Values))
+        {
+            values.Remove(id);
+        }
+
+        string owner = BehaviorOwner.KeyOf(ScriptBehavior.CharacterOwner, id);
+        Attached.Remove(owner);
+        return RemoveOwner(owner);
+    }
+
     public ModuleScriptState Of(string module)
     {
         if (!Modules.TryGetValue(module, out ModuleScriptState? state))
@@ -151,10 +202,11 @@ public sealed class ScriptState
 
 /// <summary>
 /// The <c>scripts</c> save section, version 1: what module scripts keep between
-/// calls, <c>{ "module": { "state": { field: value }, "timers": [{ "at_ms", "timer" }] } }</c>,
+/// calls, <c>{ "module": { "state": { field: value }, "timers": [{ "at_ms", "timer" }], "character_data": { name: { characterId: value } } } }</c>,
 /// and under <c>"@behaviors"</c> each attached behavior's instance state and timers by owner key
 /// and qualified behavior ID, <c>{ "board_object:area@id": { "module:behavior": { "state", "timers" } } }</c>
-/// (an instance whose behavior is no longer declared is dropped with a warning).
+/// (an instance whose behavior is no longer declared is dropped with a warning). <c>"@attached"</c>
+/// lists the behaviors attached to characters, by owner key.
 /// A script has nowhere else to keep anything, since every call runs in a
 /// fresh engine, so a save taken at any step reloads to the same play.
 /// Fields may be scalars, records, lists, maps, or nullable values conforming
@@ -176,13 +228,31 @@ public sealed class ScriptsSection : StateSection<ScriptState>
     {
         foreach ((string module, ModuleScriptState moduleState) in state.Modules)
         {
-            if (moduleState.Fields.Count == 0 && moduleState.Timers.Count == 0)
+            bool anyCharacterData = moduleState.CharacterValues.Values.Any(values => values.Count > 0);
+            if (moduleState.Fields.Count == 0 && moduleState.Timers.Count == 0 && !anyCharacterData)
             {
                 continue;
             }
 
             writer.WriteStartObject(module);
             WriteFieldsAndTimers(writer, moduleState.Fields, moduleState.Timers);
+            if (anyCharacterData)
+            {
+                WriteCharacterData(writer, moduleState);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        if (state.Attached.Count > 0)
+        {
+            writer.WriteStartObject(ScriptState.AttachedKey);
+            foreach ((string owner, List<BehaviorAttachment> attachments) in state.Attached)
+            {
+                writer.WritePropertyName(owner);
+                BehaviorAttachments.Write(writer, attachments);
+            }
+
             writer.WriteEndObject();
         }
 
@@ -217,6 +287,72 @@ public sealed class ScriptsSection : StateSection<ScriptState>
         }
 
         writer.WriteEndObject();
+    }
+
+    private static void WriteCharacterData(Utf8JsonWriter writer, ModuleScriptState state)
+    {
+        writer.WriteStartObject("character_data");
+        foreach ((string name, SortedDictionary<string, JsonElement> values) in state.CharacterValues.Where(entry => entry.Value.Count > 0))
+        {
+            writer.WriteStartObject(name);
+            foreach ((string character, JsonElement value) in values)
+            {
+                writer.WritePropertyName(character);
+                value.WriteTo(writer);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadCharacterData(JsonElement holder, string module, IReadOnlyList<ScriptStateField>? declaredData, ModuleScriptState into, StateReadContext context)
+    {
+        if (!holder.TryGetProperty("character_data", out JsonElement data))
+        {
+            return;
+        }
+
+        string path = $"$.{module}.character_data";
+        if (data.ValueKind != JsonValueKind.Object || data.EnumerateObject().Any(entry => entry.Value.ValueKind != JsonValueKind.Object))
+        {
+            context.Error(path, "Character data is an object of declared names to { \"<character ID>\": <value> }.");
+            return;
+        }
+
+        foreach (JsonProperty entry in data.EnumerateObject())
+        {
+            string at = $"{path}.{entry.Name}";
+            ScriptStateField? declared = declaredData?.FirstOrDefault(candidate => candidate.Name == entry.Name);
+            if (declaredData is not null && declared is null)
+            {
+                context.Dropped(at, $"Module '{module}' no longer declares character data '{entry.Name}'.");
+                continue;
+            }
+
+            foreach (JsonProperty character in entry.Value.EnumerateObject())
+            {
+                string valuePath = $"{at}.{character.Name}";
+                List<string> problems = [];
+                JsonElement? value = declared is null
+                    ? ScriptSchema.NormalizeUntypedJson(character.Value, valuePath, (where, message) => problems.Add($"{where}: {message}"))
+                    : ScriptSchema.NormalizeJson(character.Value, declared.Type, valuePath, (where, message) => problems.Add($"{where}: {message}"));
+                if (value is JsonElement ok && problems.Count == 0)
+                {
+                    into.SetCharacterData(entry.Name, character.Name, ok);
+                }
+                else if (declared is not null)
+                {
+                    into.SetCharacterData(entry.Name, character.Name, declared.Default);
+                    context.Dropped(valuePath, $"{character.Name}'s '{module}.{entry.Name}' data no longer matches its declared type ({declared.Type.Describe()}): {problems.FirstOrDefault() ?? "shape mismatch"} Resetting it to its declared default.");
+                }
+                else
+                {
+                    context.Error(valuePath, problems.FirstOrDefault() ?? "Character data must be a deterministic JSON value.");
+                }
+            }
+        }
     }
 
     private static void WriteFieldsAndTimers(Utf8JsonWriter writer, SortedDictionary<string, JsonElement> fields, List<ScriptTimer> timers)
@@ -264,6 +400,12 @@ public sealed class ScriptsSection : StateSection<ScriptState>
                 continue;
             }
 
+            if (module.Name == ScriptState.AttachedKey)
+            {
+                ReadAttached(module.Value, state, loadedScripts, context);
+                continue;
+            }
+
             ModuleScriptState moduleState = state.Of(module.Name);
             if (module.Value.ValueKind != JsonValueKind.Object)
             {
@@ -274,9 +416,35 @@ public sealed class ScriptsSection : StateSection<ScriptState>
             ModuleScriptsLoaded? loadedModule = loadedScripts?.FindModule(module.Name);
             ReadFields(module.Value, $"$.{module.Name}", $"Module '{module.Name}'", module.Name, loadedModule?.Declared.State, moduleState.Fields, context);
             ReadTimers(module.Value, $"$.{module.Name}", "A module's", moduleState.Timers, context);
+            ReadCharacterData(module.Value, module.Name, loadedModule?.Declared.CharacterDataOrEmpty, moduleState, context);
         }
 
         return state;
+    }
+
+    private static void ReadAttached(JsonElement json, ScriptState state, ScriptSet? loadedScripts, StateReadContext context)
+    {
+        string root = $"$.{ScriptState.AttachedKey}";
+        if (json.ValueKind != JsonValueKind.Object)
+        {
+            context.Error(root, $"Attached behaviors are an object of owner keys to {BehaviorAttachments.FormatDescription}.");
+            return;
+        }
+
+        foreach (JsonProperty owner in json.EnumerateObject())
+        {
+            List<BehaviorAttachment> attachments = BehaviorAttachments.Read(
+                owner.Value,
+                $"{root}.{owner.Name}",
+                BehaviorOwner.Split(owner.Name).Kind,
+                id => loadedScripts?.FindBehavior(id),
+                null,
+                (path, message) => context.Dropped(path, message));
+            if (attachments.Count > 0)
+            {
+                state.Attach(owner.Name, attachments);
+            }
+        }
     }
 
     private static void ReadBehaviors(JsonElement json, ScriptState state, ScriptSet? loadedScripts, StateReadContext context)

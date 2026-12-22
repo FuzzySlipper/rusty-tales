@@ -50,6 +50,16 @@ public sealed class CharacterCapabilityTests
         ScriptArg view = first.Capabilities.View("temperature")!.Value;
         Assert.Equal(13m, view.RecordFields!.Single().Value.One!.Value.Number);
 
+        // Scripts read it as a part of the character, like a built-in one, and only of those who have it.
+        CharacterView part = Assert.Single(domains.CharacterViews, entry => entry.Id == "temperature");
+        CampaignRunner warm = new(rules, CampaignRunner.NewState(rules, campaign, [first], 3));
+        CampaignContext context = new(warm, null, []);
+        string id = warm.State.Party.Single().Id;
+        Assert.True(part.Has(context, id));
+        Assert.Equal(13m, part.Fields.Single().Read(context, id).One!.Value.Number);
+        CampaignRunner without = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, 3));
+        Assert.False(part.Has(new CampaignContext(without, null, []), without.State.Party.Single().Id));
+
         CampaignState state = CampaignRunner.NewState(rules, campaign, [first], 3);
         first.Capabilities.Find(temperature)!.Current = 17;
         Assert.Equal(13, state.Party.Single().Capabilities.Find(temperature)!.Current);

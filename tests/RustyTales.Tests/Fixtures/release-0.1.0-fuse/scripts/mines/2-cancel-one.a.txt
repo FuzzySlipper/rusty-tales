@@ -1,6 +1,0 @@
-# Trip both mines beside the gate, each with its own "fuse" tag; disarm the north one, then save.
-forward
-trip north mine
-trip south mine
-disarm north mine
-wait 500ms

@@ -30,7 +30,7 @@ public sealed class ScriptReadsTests
         Assert.Contains("area_vars.<id>", text, StringComparison.Ordinal);
         Assert.Contains("campaign.area", text, StringComparison.Ordinal);
         Assert.Contains("Queries:", text, StringComparison.Ordinal);
-        Assert.Contains("party() => PartyMember[]", text, StringComparison.Ordinal);
+        Assert.Contains("party(id?: string): PartyHandle", text, StringComparison.Ordinal);
         Assert.Contains("formation() => FormationInfo | null", text, StringComparison.Ordinal);
         Assert.Contains("tactics() => TacticalAreaInfo | null", text, StringComparison.Ordinal);
 
@@ -41,7 +41,7 @@ public sealed class ScriptReadsTests
         Assert.Contains(root.GetProperty("roots").EnumerateArray(), r => r.GetProperty("name").GetString() == "vars");
         Assert.Contains(root.GetProperty("roots").EnumerateArray(), r => r.GetProperty("name").GetString() == "area_vars");
         Assert.Contains(root.GetProperty("roots").EnumerateArray(), r => r.GetProperty("name").GetString() == "campaign");
-        Assert.Contains(root.GetProperty("queries").EnumerateArray(), q => q.GetProperty("name").GetString() == "party");
+        Assert.Contains(root.GetProperty("characters").GetProperty("calls").EnumerateArray(), q => q.GetProperty("signature").GetString() == "party(id?: string): PartyHandle");
         Assert.Contains(root.GetProperty("queries").EnumerateArray(), q => q.GetProperty("name").GetString() == "formation");
         Assert.Contains(root.GetProperty("queries").EnumerateArray(), q => q.GetProperty("name").GetString() == "tactics");
     }
@@ -67,12 +67,12 @@ public sealed class ScriptReadsTests
                 }
 
                 const shooters: string[] = [];
-                for (const m of party()) {
-                    if (!m.alive || m.busy) {
+                for (const m of party().members) {
+                    if (m.vitals.down || m.combat.busy) {
                         continue;
                     }
 
-                    const loadedMusket = m.items.find(item =>
+                    const loadedMusket = m.belongings.equipment.find(item =>
                         item.tags.includes("musket")
                         && item.states.some(s => s.key === "loaded" && s.flag));
                     if (loadedMusket) {
@@ -95,7 +95,7 @@ public sealed class ScriptReadsTests
                 const form = formation();
                 const disc = read("vars.discipline");
                 const first = q.candidates[0];
-                if (tac && form && typeof disc === "number" && party().length > 0 && first) {
+                if (tac && form && typeof disc === "number" && party().members.length > 0 && first) {
                     return first.body;
                 }
 
@@ -109,10 +109,10 @@ public sealed class ScriptReadsTests
         Assert.True(validateCode == 0, validateOut.ToString());
 
         string dts = File.ReadAllText(Path.Combine(camp, ModuleScripts.OutDirectory, "tales.d.ts"));
-        Assert.Contains("interface PartyMember", dts, StringComparison.Ordinal);
+        Assert.Contains("interface CharacterHandle", dts, StringComparison.Ordinal);
         Assert.Contains("interface FormationInfo", dts, StringComparison.Ordinal);
         Assert.Contains("interface TacticalAreaInfo", dts, StringComparison.Ordinal);
-        Assert.Contains("declare function party(): readonly (PartyMember)[];", dts, StringComparison.Ordinal);
+        Assert.Contains("declare function party(id?: string): PartyHandle;", dts, StringComparison.Ordinal);
         Assert.Contains("declare function formation(): FormationInfo | null;", dts, StringComparison.Ordinal);
         Assert.Contains("declare function tactics(): TacticalAreaInfo | null;", dts, StringComparison.Ordinal);
 

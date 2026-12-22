@@ -28,8 +28,8 @@ public sealed record ModuleScriptExports(
 
 /// <summary>
 /// A reusable behavior a module declares in <c>scripts.behaviors</c> and implements with
-/// <c>behavior(name, { verb?, timers? })</c>: campaigns attach it to owners (board objects)
-/// in data, <c>{ "id": "module:name", "config": { ... } }</c>, each attachment with its own
+/// <c>behavior(name, { start?, verb?, timers? })</c>: campaigns attach it to owners (board objects
+/// in data, characters as a script creates them), <c>{ "id": "module:name", "config": { ... } }</c>, each attachment with its own
 /// config (checked against <see cref="Config"/>) and its own persisted <see cref="State"/> and timers.
 /// The declaration lives in <c>module.json</c>, so a packed module without its TypeScript still
 /// describes it.
@@ -49,11 +49,14 @@ public sealed record ScriptBehavior(
     /// <summary>A grid board object (an <c>area.objects</c> entry, or one <c>spawn_object</c> made).</summary>
     public const string BoardObjectOwner = "board_object";
 
+    /// <summary>A character, by its permanent ID (attached with <c>create_character</c>).</summary>
+    public const string CharacterOwner = "character";
+
     /// <summary>The owner kinds a behavior may name in <c>owners</c>.</summary>
-    public static IReadOnlyList<string> OwnerKinds { get; } = [BoardObjectOwner];
+    public static IReadOnlyList<string> OwnerKinds { get; } = [BoardObjectOwner, CharacterOwner];
 
     public const string FormatDescription =
-        "{ \"description\"?: text, \"owners\"?: [\"board_object\"], \"config\"?: { \"<field>\": <schema> }, \"state\"?: { \"<field>\": <scalar | { \"type\": <schema>, \"default\": <value> }> } }";
+        "{ \"description\"?: text, \"owners\"?: [\"board_object\" | \"character\"], \"config\"?: { \"<field>\": <schema> }, \"state\"?: { \"<field>\": <scalar | { \"type\": <schema>, \"default\": <value> }> } }";
 
     /// <summary>An attachment of this behavior as campaign data writes it, built from its declared config: required fields with sample values.</summary>
     public string AttachmentExample(string moduleId)
@@ -96,12 +99,17 @@ public sealed record ScriptBehavior(
 /// <param name="State">The fields the scripts keep in saves, in declared order, each with its schema type and normalized starting value.</param>
 /// <param name="Exports">Optional typed queries, actions and events exported to directly-dependent modules.</param>
 /// <param name="Behaviors">Reusable behaviors campaigns attach to owners in data, each with its config and per-instance state.</param>
+/// <param name="CharacterData">The typed data the scripts may attach to any character, each with the value an attachment starts with when none is given.</param>
 public sealed record ModuleScripts(
     IReadOnlyList<string> Files,
     IReadOnlyList<ScriptStateField> State,
     ModuleScriptExports? Exports = null,
-    IReadOnlyList<ScriptBehavior>? Behaviors = null)
+    IReadOnlyList<ScriptBehavior>? Behaviors = null,
+    IReadOnlyList<ScriptStateField>? CharacterData = null)
 {
+    /// <summary>The character data the module declares, or none.</summary>
+    public IReadOnlyList<ScriptStateField> CharacterDataOrEmpty => CharacterData ?? [];
+
     /// <summary>The module's declared behaviors, or none.</summary>
     public IReadOnlyList<ScriptBehavior> BehaviorsOrEmpty => Behaviors ?? [];
 
@@ -118,7 +126,7 @@ public sealed record ModuleScripts(
     public const string CompiledMetadataPath = OutDirectory + "/compiled.json";
 
     public const string FormatDescription =
-        "{ \"files\": [\"scripts/<name>.ts\", ...], \"state\"?: { \"<field>\": <scalar | { \"type\": <schema>, \"default\": <value> }>, ... }, \"exports\"?: { \"queries\"?: ..., \"actions\"?: ..., \"events\"?: ... }, \"behaviors\"?: { \"<name>\": " + ScriptBehavior.FormatDescription + " } }";
+        "{ \"files\": [\"scripts/<name>.ts\", ...], \"state\"?: { \"<field>\": <scalar | { \"type\": <schema>, \"default\": <value> }>, ... }, \"exports\"?: { \"queries\"?: ..., \"actions\"?: ..., \"events\"?: ... }, \"character_data\"?: { \"<name>\": { \"type\": <schema>, \"default\": <value> }, ... }, \"behaviors\"?: { \"<name>\": " + ScriptBehavior.FormatDescription + " } }";
 
     /// <summary>The compiled JavaScript of <paramref name="file"/>: <c>scripts/drill.ts</c> → <c>scripts/out/drill.js</c>.</summary>
     public static string CompiledPath(string file) => $"{OutDirectory}/{file[(Directory.Length + 1)..^3]}.js";

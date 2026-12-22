@@ -614,7 +614,7 @@ public sealed class AreaAwareStimulusAndPlaceTests
               op({ op: "deliver_stimulus", stimulus: "cont-rules:fire", target: "floor:cont-camp:arena@12,7:0", amount: 2 });
             });
             command("fatal-party", () => {
-              op({ op: "deliver_stimulus", stimulus: "cont-rules:fire", target: `character:${party()[0]!.id}`, amount: 10 });
+              op({ op: "deliver_stimulus", stimulus: "cont-rules:fire", target: `character:${party().members[0]!.id}`, amount: 10 });
             });
             """);
 
@@ -1098,29 +1098,29 @@ public sealed class AreaAwareStimulusAndPlaceTests
             });
 
             command("ignite-worn-torch", () => {
-              const p = slice("party")[0];
+              const p = party().members[0];
               if (!p) return;
-              const worn = p.equipment.find(i => i.local_id === "pitch_torch");
+              const worn = p.belongings.equipment.find(i => i.local_id === "pitch_torch");
               if (!worn) return;
               op({ op: "deliver_stimulus", stimulus: "uw-rules:fire", target: worn.place, amount: 1 });
             });
 
             command("apply-short-spark", () => {
-              const p = slice("party")[0];
+              const p = party().members[0];
               if (!p) return;
-              const worn = p.equipment.find(i => i.local_id === "pitch_torch");
+              const worn = p.belongings.equipment.find(i => i.local_id === "pitch_torch");
               if (!worn) return;
               op({ op: "apply_systemic_condition", condition: "uw-rules:short_spark", target: worn.place });
             });
 
             command("ignite-pack-torch", () => {
-              const pack = slice("pack").items.find(i => i.local_id === "pitch_torch") ?? slice("party")[0]?.pack.find(i => i.local_id === "pitch_torch");
+              const pack = slice("pack").items.find(i => i.local_id === "pitch_torch") ?? party().members[0]?.belongings.pack.find(i => i.local_id === "pitch_torch");
               if (!pack) return;
               op({ op: "deliver_stimulus", stimulus: "uw-rules:fire", target: pack.place, amount: 1 });
             });
 
             command("probe-pack-torch", () => {
-              const pack = slice("pack").items.find(i => i.local_id === "pitch_torch") ?? slice("party")[0]?.pack.find(i => i.local_id === "pitch_torch");
+              const pack = slice("pack").items.find(i => i.local_id === "pitch_torch") ?? party().members[0]?.belongings.pack.find(i => i.local_id === "pitch_torch");
               if (!pack) { say("pack_conds=missing|"); return; }
               const c = systemic_conditions(pack.place).map(x => x.id).join(",");
               say("pack_conds=" + c + "|");
@@ -1163,10 +1163,10 @@ public sealed class AreaAwareStimulusAndPlaceTests
             }, { costs_time: false });
 
             command("probe-torches", () => {
-              const p = slice("party")[0];
+              const p = party().members[0];
               if (!p) return;
-              const worn = p.equipment.find(i => i.local_id === "pitch_torch");
-              const pack = slice("pack").items.find(i => i.local_id === "pitch_torch") ?? p.pack.find(i => i.local_id === "pitch_torch");
+              const worn = p.belongings.equipment.find(i => i.local_id === "pitch_torch");
+              const pack = slice("pack").items.find(i => i.local_id === "pitch_torch") ?? p.belongings.pack.find(i => i.local_id === "pitch_torch");
               if (!worn || !pack) { say("missing worn/pack"); return; }
               const wornConds = systemic_conditions(worn.place).map(c => c.id).join(",");
               const packConds = systemic_conditions(pack.place).map(c => c.id).join(",");
@@ -1175,15 +1175,15 @@ public sealed class AreaAwareStimulusAndPlaceTests
             }, { costs_time: false });
 
             command("extinguish-worn-torch", () => {
-              const p = slice("party")[0];
+              const p = party().members[0];
               if (!p) return;
-              const worn = p.equipment.find(i => i.local_id === "pitch_torch");
+              const worn = p.belongings.equipment.find(i => i.local_id === "pitch_torch");
               if (!worn) return;
               op({ op: "remove_systemic_condition", condition: "uw-rules:lit", target: worn.place });
             });
 
             command("ignite-stale-place", () => {
-              op({ op: "deliver_stimulus", stimulus: "uw-rules:fire", target: `worn:${party()[0]!.id}:light:9`, amount: 1 });
+              op({ op: "deliver_stimulus", stimulus: "uw-rules:fire", target: `worn:${party().members[0]!.id}:light:9`, amount: 1 });
             });
 
             command("ignite-by-text-token", () => {

@@ -2006,15 +2006,15 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
         File.WriteAllText(Path.Combine(campDir, "scripts", "camp_ops.ts"), """
             command("spend-fire", () => {
-                op({ op: "set_pool", member: party()[0]!.id, pool: "fire", delta_current: -2 });
+                op({ op: "set_pool", member: party().members[0]!.id, pool: "fire", delta_current: -2 });
             });
             command("restore-all", () => {
-                op({ op: "restore_pools", member: party()[0]!.id });
+                op({ op: "restore_pools", member: party().members[0]!.id });
             });
             project("pool_diag", () => {
-                const fire = pool_get(party()[0]!.id, "fire");
-                const water = pool_get(party()[0]!.id, "water");
-                const earth = pool_get(party()[0]!.id, "earth");
+                const fire = pool_get(party().members[0]!.id, "fire");
+                const water = pool_get(party().members[0]!.id, "water");
+                const earth = pool_get(party().members[0]!.id, "earth");
                 return `fire=${fire?.current}/${fire?.max}|water=${water?.current}/${water?.max}|earth=${earth?.current}/${earth?.max}`;
             });
             """);

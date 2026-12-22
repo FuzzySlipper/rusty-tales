@@ -97,6 +97,7 @@ public static class ScriptDeclarations
             text.AppendLine();
         }
 
+        AppendCharacterTypes(text, registry, module, types);
         text.AppendLine("/** The decisions domains let a script make: hook(name, (query, state) => answer). */");
         text.AppendLine("interface Hooks {");
         foreach (HookPoint point in registry.HookPoints)
@@ -306,6 +307,7 @@ public static class ScriptDeclarations
                 .Append("): ").Append(ScriptValues.TypeName(function.Returns)).AppendLine(";");
         }
 
+        AppendCharacterFunctions(text, registry, types);
         foreach (ScriptQuery query in registry.ScriptQueries)
         {
             text.Append("/** ").Append(query.Description).AppendLine(" */");
@@ -548,9 +550,94 @@ public static class ScriptDeclarations
         }
     }
 
+    /// <summary>What <c>tales schema scripts</c> and <c>tales.d.ts</c> say of each character call: its signature, what it does and a line using it.</summary>
+    public static IReadOnlyList<(string Signature, string Description, string Example)> CharacterCalls { get; } =
+    [
+        ("character(id: string): CharacterHandle", "A handle on the character with this permanent ID. It holds only the ID: every field is read from the game as it is now, before this handler's own changes. Reading a field of a character that doesn't exist is an error.", "character(event.character_id).vitals.tracks[\"hp\"]?.current"),
+        ("character_exists(id: string): boolean", "Whether a character with this ID exists now.", "if (character_exists(state.porter)) say(character(state.porter).name);"),
+        ("characters(filter?: CharacterFilter): readonly CharacterHandle[]", "Every character that fits the filter, in ID order, in and out of the party. data lists the ones this module has attached that data to, without reading any of it.", "for (const person of characters({ data: \"person\" })) say(person.name);"),
+        ("party(id?: string): PartyHandle", "A party and its members in order; the player's party without an ID.", "const leader = party().members[0];"),
+        ("character_id(definition: DEFINITION, key: string): string", "The ID a character this module creates from the definition with this key has, whether or not it exists yet.", "const porter = character_id(\"rules:porter\", \"reed_house\");"),
+        ("set_character_data<K extends keyof CharacterData>(id: string, name: K, value?: CharacterData[K]): void", "Attaches this module's data (scripts.character_data) to a character, or replaces it, when the handler returns. Without a value it attaches the declared default. The data is saved, and goes when the character is removed.", "set_character_data(porter, \"person\", { household: \"reed\" });"),
+        ("remove_character_data(id: string, name: keyof CharacterData): void", "Takes this module's data off a character when the handler returns.", "remove_character_data(porter, \"person\");"),
+    ];
+
+    private static void AppendCharacterTypes(StringBuilder text, DomainRegistry registry, ModuleManifest module, HashSet<string> types)
+    {
+        text.AppendLine("/** The data this module may attach to any character, from scripts.character_data. Only this module sees it. */");
+        text.AppendLine("interface CharacterData {");
+        foreach (ScriptStateField data in module.Scripts?.CharacterDataOrEmpty ?? [])
+        {
+            text.Append("    readonly ").Append(data.Name).Append(": ").Append(data.Type.ToTypeScript(optionalNullableFields: true)).AppendLine(";");
+        }
+
+        text.AppendLine("}");
+        text.AppendLine();
+        if (registry.Characters is not ICharacterDirectory characters)
+        {
+            return;
+        }
+
+        void AppendFields(IEnumerable<CharacterField> fields)
+        {
+            foreach (ScriptField field in fields.Select(field => field.Shape))
+            {
+                AppendDocComment(text, field.Description, "    ");
+                text.Append("    readonly ").Append(field.Name).Append(": ").Append(FieldType(field, types)).AppendLine(";");
+            }
+        }
+
+        foreach (CharacterView view in registry.CharacterViews)
+        {
+            AppendDocComment(text, view.Description);
+            text.Append("interface ").Append(view.TypeName).AppendLine(" {");
+            AppendFields(view.Fields);
+            text.AppendLine("}");
+            text.AppendLine();
+        }
+
+        text.Append("type CharacterCapability = ")
+            .Append(registry.CharacterViews.Count == 0 ? "never" : string.Join(" | ", registry.CharacterViews.Select(view => Quote(view.Id))))
+            .AppendLine(";");
+        text.AppendLine("/** A character, by its permanent ID. Each field is looked up when it is read. Reading a part the character lacks is an error, so check has() where some may lack it. */");
+        text.AppendLine("interface CharacterHandle {");
+        text.AppendLine("    readonly id: string;");
+        AppendFields(characters.Fields);
+        foreach (CharacterView view in registry.CharacterViews)
+        {
+            AppendDocComment(text, view.Description, "    ");
+            text.Append("    readonly ").Append(view.Id).Append(": ").Append(view.TypeName).AppendLine(";");
+        }
+
+        text.AppendLine("    /** Whether the character has this part. */");
+        text.AppendLine("    has(capability: CharacterCapability): boolean;");
+        text.AppendLine("    /** This module's data on the character, or null when none was attached. */");
+        text.AppendLine("    data<K extends keyof CharacterData>(name: K): CharacterData[K] | null;");
+        text.AppendLine("}");
+        text.AppendLine("interface PartyHandle { readonly id: string; readonly members: readonly CharacterHandle[]; }");
+        text.AppendLine("/** Which characters characters() lists: those in this area, with all of these parts, with this data of the module's own. */");
+        text.AppendLine("interface CharacterFilter { readonly area?: string; readonly with?: readonly CharacterCapability[]; readonly data?: keyof CharacterData; }");
+        text.AppendLine();
+    }
+
+    private static void AppendCharacterFunctions(StringBuilder text, DomainRegistry registry, HashSet<string> types)
+    {
+        if (registry.Characters is not ICharacterDirectory characters)
+        {
+            return;
+        }
+
+        string definition = types.Contains(characters.DefinitionType) ? $"Ids[{Quote(characters.DefinitionType)}]" : "never";
+        foreach ((string signature, string description, string example) in CharacterCalls)
+        {
+            AppendDocComment(text, $"{description} Example: `{example}`");
+            text.Append("declare function ").Append(signature.Replace("DEFINITION", definition, StringComparison.Ordinal)).AppendLine(";");
+        }
+    }
+
     private static void AppendBehaviors(StringBuilder text, DomainRegistry registry, ModuleManifest module, ScriptDeclarationContext context)
     {
-        text.AppendLine("/** Behaviors this module declares in scripts.behaviors; implement each with behavior(name, { verb?, timers? }). */");
+        text.AppendLine("/** Behaviors this module declares in scripts.behaviors; implement each with behavior(name, { start?, verb?, timers? }). */");
         text.AppendLine("interface OwnBehaviors {");
         foreach (ScriptBehavior behavior in module.Scripts?.BehaviorsOrEmpty ?? [])
         {
@@ -562,13 +649,14 @@ public static class ScriptDeclarations
             }
 
             state.Append('}');
-            text.Append("    ").Append(Quote(behavior.Name)).Append(": { readonly config: ").Append(behavior.Config.ToTypeScript())
+            string owner = string.Join(" | ", behavior.Owners.Select(kind => kind == ScriptBehavior.CharacterOwner ? "CharacterOwnerInfo" : "BehaviorOwnerInfo"));
+            text.Append("    ").Append(Quote(behavior.Name)).Append(": { readonly owner: ").Append(owner).Append("; readonly config: ").Append(behavior.Config.ToTypeScript())
                 .Append("; readonly state: ").Append(state).AppendLine("; };");
         }
 
         text.AppendLine("}");
         text.AppendLine();
-        text.AppendLine("/** Behaviors this module and its direct requires declare, attachable to board objects in data or spawn_object: { id, config }. */");
+        text.AppendLine("/** Behaviors this module and its direct requires declare, attachable to board objects in data or spawn_object, or to characters in create_character: { id, config }. */");
         text.AppendLine("interface Behaviors {");
         foreach (ModuleManifest visible in context.VisibleModules.OrderBy(m => m.Id, StringComparer.Ordinal))
         {
@@ -584,14 +672,16 @@ public static class ScriptDeclarations
         }
 
         text.AppendLine("}");
-        text.AppendLine("/** One behavior attachment, as area.objects[].behaviors and spawn_object's behaviors take it. */");
+        text.AppendLine("/** One behavior attachment, as area.objects[].behaviors, and the behaviors of spawn_object and create_character, take it. */");
         text.AppendLine("type BehaviorAttachment = { [K in keyof Behaviors]: { readonly id: K; readonly config?: Behaviors[K] } }[keyof Behaviors];");
         text.AppendLine("/** What a behavior sees of the owner it is attached to (a board object). */");
         text.AppendLine("interface BehaviorOwnerInfo { readonly kind: \"board_object\"; readonly key: string; readonly area: string; readonly object: string; readonly object_kind: string; readonly name: string; readonly x: number; readonly y: number; readonly here: boolean; }");
+        text.AppendLine("/** What a behavior sees of the character it is attached to; character(self.owner.character) reads the rest. */");
+        text.AppendLine("interface CharacterOwnerInfo { readonly kind: \"character\"; readonly key: string; readonly character: string; readonly name: string; }");
         text.AppendLine("/** A behavior handler's view of its own attachment: config, per-instance state, and instance-scoped set/after/cancel_timer (tags never reach another owner's instance). */");
-        text.AppendLine("interface BehaviorSelf<C, S> {");
+        text.AppendLine("interface BehaviorSelf<C, S, O = BehaviorOwnerInfo> {");
         text.AppendLine("    readonly behavior: string;");
-        text.AppendLine("    readonly owner: BehaviorOwnerInfo;");
+        text.AppendLine("    readonly owner: O;");
         text.AppendLine("    readonly config: C;");
         text.AppendLine("    readonly state: S;");
         text.AppendLine("    /** Sets a per-instance state field when the handler returns. */");
@@ -606,9 +696,10 @@ public static class ScriptDeclarations
             : "Readonly<Record<string, unknown>>";
         text.Append("/** The verb a player aimed at a behavior's owner. */").AppendLine();
         text.Append("type BehaviorVerbQuery = ").Append(verbQuery).AppendLine(";");
-        text.AppendLine("type BehaviorSelfOf<K extends keyof OwnBehaviors> = BehaviorSelf<OwnBehaviors[K][\"config\"], OwnBehaviors[K][\"state\"]>;");
-        text.AppendLine("/** Implements a behavior declared in scripts.behaviors. A verb aimed at an owner reaches its attached behaviors first, in attachment order: read-only `decide(query, self)` returns \"pass\", \"take\" or { kind: \"refuse\", reason }; `run(query, self)` runs on \"take\" and may return a text refusing it. `timers` handle this behavior's self.after() timers. */");
+        text.AppendLine("type BehaviorSelfOf<K extends keyof OwnBehaviors> = BehaviorSelf<OwnBehaviors[K][\"config\"], OwnBehaviors[K][\"state\"], OwnBehaviors[K][\"owner\"]>;");
+        text.AppendLine("/** Implements a behavior declared in scripts.behaviors. A verb aimed at an owner reaches its attached behaviors first, in attachment order: read-only `decide(query, self)` returns \"pass\", \"take\" or { kind: \"refuse\", reason }; `run(query, self)` runs on \"take\" and may return a text refusing it. `start(self)` runs once when a character is created with the behavior. `timers` handle this behavior's self.after() timers. */");
         text.AppendLine("declare function behavior<K extends keyof OwnBehaviors>(name: K, implementation: {");
+        text.AppendLine("    readonly start?: (self: BehaviorSelfOf<K>) => void;");
         text.AppendLine("    readonly verb?: { readonly decide: (query: BehaviorVerbQuery, self: BehaviorSelfOf<K>) => CommandExtensionDecision; readonly run: (query: BehaviorVerbQuery, self: BehaviorSelfOf<K>) => string | void };");
         text.AppendLine("    readonly timers?: { readonly [timer: string]: (self: BehaviorSelfOf<K>, payload?: ScriptJsonValue) => void };");
         text.AppendLine("}): void;");
@@ -658,10 +749,10 @@ public static class ScriptDeclarations
     }
 
     /// <summary>Every record the hook points', event points' and query functions' fields name, nested ones included, each once, in the order they are first named.</summary>
-    public static IReadOnlyList<ScriptRecord> Records(DomainRegistry registry) => Records(registry.HookPoints, registry.EventPoints, registry.ScriptQueries, registry.ScriptNamespaceQueries);
+    public static IReadOnlyList<ScriptRecord> Records(DomainRegistry registry) => Records(registry.HookPoints, registry.EventPoints, registry.ScriptQueries, registry.ScriptNamespaceQueries, (registry.Characters?.Fields ?? []).Concat(registry.CharacterViews.SelectMany(view => view.Fields)).Select(field => field.Shape));
 
     /// <inheritdoc cref="Records(DomainRegistry)"/>
-    public static IReadOnlyList<ScriptRecord> Records(IEnumerable<HookPoint> hookPoints, IEnumerable<EventPoint> eventPoints, IEnumerable<ScriptQuery>? queries = null, IEnumerable<ScriptNamespaceQuery>? namespaceQueries = null)
+    public static IReadOnlyList<ScriptRecord> Records(IEnumerable<HookPoint> hookPoints, IEnumerable<EventPoint> eventPoints, IEnumerable<ScriptQuery>? queries = null, IEnumerable<ScriptNamespaceQuery>? namespaceQueries = null, IEnumerable<ScriptField>? characterFields = null)
     {
         List<ScriptRecord> records = [];
         void Visit(IEnumerable<ScriptField> fields)
@@ -695,6 +786,8 @@ public static class ScriptDeclarations
         {
             Visit(queries.Select(query => query.Returns));
         }
+
+        Visit(characterFields ?? []);
 
         return records;
     }

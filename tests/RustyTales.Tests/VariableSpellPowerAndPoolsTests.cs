@@ -47,7 +47,7 @@ public sealed class VariableSpellPowerAndPoolsTests
         Assert.Contains("\"restore_pools\"", dts, StringComparison.Ordinal);
         Assert.Contains("pool_get", dts, StringComparison.Ordinal);
         Assert.Contains("pools_of", dts, StringComparison.Ordinal);
-        Assert.Contains("pools: Record<string, { current: number; max: number }>", dts, StringComparison.Ordinal);
+        Assert.Contains("readonly pools: Readonly<Record<string, CharacterGauge>>", dts, StringComparison.Ordinal);
 
         using (StringWriter spellSchema = new())
         {
@@ -442,7 +442,7 @@ public sealed class VariableSpellPowerAndPoolsTests
           op({ op: "set_pool", member: "mag-camp.lyra", pool: "fire", delta_max: 10 });
           op({ op: "set_pool", member: "mag-camp.lyra", pool: "water", max: 20, current: 20 });
           op({ op: "restore_pools", member: "mag-camp.lyra", pool: "fire" });
-          op({ op: "map_set", scope: `character:${party()[0]!.id}`, map: "pending_picks", key: "fire", value: 2 });
+          op({ op: "map_set", scope: `character:${party().members[0]!.id}`, map: "pending_picks", key: "fire", value: 2 });
           op({ op: "learn_spell", member: "mag-camp.lyra", spell: "mag-rules:flame_bolt", bypass_checks: true });
           const p = pool_get("mag-camp.lyra", "fire");
           const all = pools_of("lyra");

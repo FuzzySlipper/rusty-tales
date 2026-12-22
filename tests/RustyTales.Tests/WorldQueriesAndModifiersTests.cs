@@ -253,7 +253,7 @@ public sealed class WorldQueriesAndModifiersTests
         command("tip", () => { op({ op: "set_modifier", source: "charm", scope: "loot", mode: "add", on: "treasure", value: 5 }); });
         command("unbless", () => { op({ op: "clear_modifier", source: "blessing" }); });
         command("uncharm", () => { op({ op: "clear_modifier", source: "charm", scope: "price" }); });
-        command("power", () => { say(`power=${slice("party")[0]!.derived["power"]}`); });
+        command("power", () => { say(`power=${party().members[0]!.stats.derived["power"]}`); });
         command("bad-mod", () => { op({ op: "set_modifier", source: "x", scope: "stat", target: "nope", value: 1 }); });
         """;
 

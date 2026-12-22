@@ -18,7 +18,6 @@ internal sealed class ModuleUse
     /// <summary>What a script query needs.</summary>
     public static readonly IReadOnlyDictionary<string, Func<ModuleUse, bool>> QueryNeeds = new Dictionary<string, Func<ModuleUse, bool>>(StringComparer.Ordinal)
     {
-        ["party"] = use => use.Party,
         ["items_in"] = use => use.Items,
         ["item_at"] = use => use.Items,
         ["shop_offers"] = use => use.EventKinds.Contains("shop"),
@@ -36,7 +35,6 @@ internal sealed class ModuleUse
         ["continuous"] = use => use.Continuous,
         ["place_mesh"] = use => use.PlaceMesh,
         ["crafting"] = use => use.Recipes,
-        ["party"] = use => use.Party,
         ["pack"] = use => use.Party && use.Items,
         ["balances"] = use => use.Party && use.Currencies,
         ["shop"] = use => use.EventKinds.Contains("shop"),

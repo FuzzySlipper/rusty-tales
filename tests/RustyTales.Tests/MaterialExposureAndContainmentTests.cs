@@ -402,12 +402,12 @@ public sealed class MaterialExposureAndContainmentTests
               op({ op: "apply_systemic_condition", condition: "ext-rules:marked", target: "object:ext-camp:room@dyn_keg" });
             });
             command("burn-party", () => {
-              op({ op: "deliver_stimulus", stimulus: "exp-rules:fire", target: `character:${party()[0]!.id}`, amount: 2 });
+              op({ op: "deliver_stimulus", stimulus: "exp-rules:fire", target: `character:${party().members[0]!.id}`, amount: 2 });
             });
             command("probe-wands", () => {
-              const p = slice("party")[0];
+              const p = party().members[0];
               if (!p) return;
-              const wands = p.equipment.filter(i => i.local_id === "tinder_wand");
+              const wands = p.belongings.equipment.filter(i => i.local_id === "tinder_wand");
               const res = wands.map(w => w.slot + ":" + systemic_conditions(w.place).map(c => c.id).join(",")).join("|");
               say("wands=" + res);
             }, { costs_time: false });
@@ -645,12 +645,12 @@ public sealed class MaterialExposureAndContainmentTests
             """);
         scratchRev.Write(Path.Combine("rev-camp", "scripts", "rev.ts"), """
             command("burn-party", () => {
-              op({ op: "deliver_stimulus", stimulus: "exp-rules:fire", target: `character:${party()[0]!.id}`, amount: 2 });
+              op({ op: "deliver_stimulus", stimulus: "exp-rules:fire", target: `character:${party().members[0]!.id}`, amount: 2 });
             });
             command("probe-wands", () => {
-              const p = slice("party")[0];
+              const p = party().members[0];
               if (!p) return;
-              const wands = p.equipment.filter(i => i.local_id === "tinder_wand");
+              const wands = p.belongings.equipment.filter(i => i.local_id === "tinder_wand");
               const res = wands.map(w => w.slot + ":" + systemic_conditions(w.place).map(c => c.id).join(",")).join("|");
               say("wands=" + res);
             }, { costs_time: false });
@@ -981,7 +981,7 @@ public sealed class MaterialExposureAndContainmentTests
 
         scratch.Write(Path.Combine("exp-camp", "scripts", "probes.ts"), """
             on("stimulus.delivered", (e) => {
-              if (e.stimulus === "exp-rules:smoke" && e.target_place === `character:${party()[0]!.id}`) {
+              if (e.stimulus === "exp-rules:smoke" && e.target_place === `character:${party().members[0]!.id}`) {
                 say("smoke_evt=" + e.raw_amount + "->" + e.effective_amount);
               }
               if (e.stimulus === "exp-rules:fire" && e.target_place === "tile:exp-camp:room@2,3") {
@@ -994,11 +994,11 @@ public sealed class MaterialExposureAndContainmentTests
             });
 
             command("smoke-party", () => {
-              op({ op: "deliver_stimulus", stimulus: "exp-rules:smoke", target: `character:${party()[0]!.id}`, amount: 4 });
+              op({ op: "deliver_stimulus", stimulus: "exp-rules:smoke", target: `character:${party().members[0]!.id}`, amount: 4 });
             });
 
             command("clear-masked", () => {
-              op({ op: "remove_systemic_condition", condition: "exp-rules:masked", target: `character:${party()[0]!.id}` });
+              op({ op: "remove_systemic_condition", condition: "exp-rules:masked", target: `character:${party().members[0]!.id}` });
             });
 
             command("heat-chest", () => {
@@ -1006,18 +1006,18 @@ public sealed class MaterialExposureAndContainmentTests
             });
 
             command("probe-torches", () => {
-              const p = slice("party")[0];
+              const p = party().members[0];
               if (!p) return;
-              const worn = p.equipment.find(i => i.local_id === "pitch_torch");
-              const pack = slice("pack").items.find(i => i.local_id === "pitch_torch") ?? p.pack.find(i => i.local_id === "pitch_torch");
+              const worn = p.belongings.equipment.find(i => i.local_id === "pitch_torch");
+              const pack = slice("pack").items.find(i => i.local_id === "pitch_torch") ?? p.belongings.pack.find(i => i.local_id === "pitch_torch");
               const wc = worn ? systemic_conditions(worn.place).map(c => c.id).join(",") : "missing";
               const pc = pack ? systemic_conditions(pack.place).map(c => c.id).join(",") : "missing";
               say("worn=" + wc + "|pack=" + pc + "|");
             }, { costs_time: false });
 
             command("probe-all-pack-torches", () => {
-              const p = slice("party")[0];
-              const packItems = (slice("pack").items.length > 0 ? slice("pack").items : (p ? p.pack : [])).filter(i => i.local_id === "pitch_torch");
+              const p = party().members[0];
+              const packItems = (slice("pack").items.length > 0 ? slice("pack").items : (p ? p.belongings.pack : [])).filter(i => i.local_id === "pitch_torch");
               let litCount = 0;
               for (const item of packItems) {
                 if (systemic_conditions(item.place).some(c => c.id === "exp-rules:lit")) litCount++;

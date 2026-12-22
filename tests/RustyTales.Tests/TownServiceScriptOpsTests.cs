@@ -517,14 +517,14 @@ public sealed class TownServiceScriptOpsTests
           op({ op: "command", line: "equip 1 1" });
         });
 
-        // Use projected party()[0].id ("p2", sitting in slot 1!) for reclass, swap, and remove:
+        // Use projected party().members[0].id ("p2", sitting in slot 1!) for reclass, swap, and remove:
         addCommandForm("reclass", {
           syntax: "reclass first-id",
           description: "Reclass slot-1 member by its projected stable id.",
           gate: "training",
           decide: (words) => words.length === 2 && words[1] === "first-id" ? "take" : "pass",
           run: () => {
-            const firstId = party()[0]?.id ?? "";
+            const firstId = party().members[0]?.id ?? "";
             op({ op: "reclass_character", member: firstId, class: "townops-edge-rules:mage" });
           }
         });
@@ -566,7 +566,7 @@ public sealed class TownServiceScriptOpsTests
         Assert.Equal(["townops-edge-camp.p2", "townops-edge-camp.p1"], runner.State.Party.Select(c => c.Id).ToArray());
 
         // 1) R11992-1 + R11992-2 on reclass_character:
-        //    Calling reclass with party()[0].id ("p2") must reclass slot-1 Borin (NOT slot-2 p1 Ada),
+        //    Calling reclass with party().members[0].id ("p2") must reclass slot-1 Borin (NOT slot-2 p1 Ada),
         //    must succeed even though advancement.class_changed triggers a refused nested `equip 1 1`,
         //    and must preserve BOTH ReclassFact and the listener's separate RefusedFact.
         Assert.DoesNotContain(runner.Execute("open-trainer", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact or ScriptRefusedFact);

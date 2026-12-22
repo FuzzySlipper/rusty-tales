@@ -314,7 +314,7 @@ public sealed class FpsErgonomicsAndAutomapSelfTests
                 "type": "panel",
                 "id": "fps_controls",
                 "title": "FPS Controls",
-                "source": "party",
+                "source": "balances",
                 "body": [
                   { "kind": "actions", "actions": [{ "label": "Toggle Superhot", "command": "superhot toggle" }] }
                 ]
