@@ -946,7 +946,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
                 firedAny = true;
                 runner.Chain.Run(evt, dice, facts);
                 bool relocated = TriggerRelocated(runner, area, startPoint, startCellX, startCellY);
-                if (relocated || runner.State.Ended || runner.IsAwaitingInput())
+                if (relocated || runner.State.Ended || runner.IsWorldHeld())
                 {
                     if (relocated)
                     {

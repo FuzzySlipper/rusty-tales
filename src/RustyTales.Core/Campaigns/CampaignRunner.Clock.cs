@@ -78,6 +78,7 @@ public readonly record struct ClockAdvanceResult(
 
 public sealed partial class CampaignRunner
 {
+    private static readonly HashSet<string> NothingHeld = [];
     private readonly HashSet<string> _held = new(StringComparer.Ordinal);
     private Definition? _clockArea;
     private bool _inExplicitWait;
@@ -111,7 +112,7 @@ public sealed partial class CampaignRunner
         bool domainHolding = AnyDomainClockHold();
         bool holding = !clock.RunsClock
             || _state.Ended
-            || IsAwaitingInput()
+            || IsWorldHeld()
             || Paused
             || externalHold
             || domainHolding
@@ -499,10 +500,10 @@ public sealed partial class CampaignRunner
         using ITalesRandomStream stream = random.CreateScoped(_state.Seed, $"tales.clock.{index}");
         DiceRoller dice = new(random, stream);
         CampaignContext context = new(this, dice, facts);
-        ClockTick tick = new(index, _state.Clock.StepMs, _held, _state.Clock.PresentMs);
+        ClockTick tick = new(index, _state.Clock.StepMs, Fights.Playing ? NothingHeld : _held, _state.Clock.PresentMs);
         foreach (ClockStep step in _rules.Domains.ClockSteps)
         {
-            if (_state.Ended || IsAwaitingInput())
+            if (_state.Ended || IsWorldHeld())
             {
                 break;
             }

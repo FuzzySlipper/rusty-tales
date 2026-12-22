@@ -500,7 +500,7 @@ public sealed partial class RuleSetBuilder
             return null;
         }
 
-        ExpressionChecker checker = new(_rules, site.SourceModule ?? definition.Module, site.Kind.Roots, UseParameters(definition), ConditionValues(definition), InferDerived, IsInferring, BehaviorParameters(definition), definition.Type == DefinitionTypes.Generator ? Generation.GenNames.Of(definition, _rules) : null);
+        ExpressionChecker checker = new(_rules, site.SourceModule ?? definition.Module, RootsAt(definition, site), UseParameters(definition), ConditionValues(definition), InferDerived, IsInferring, BehaviorParameters(definition), definition.Type == DefinitionTypes.Generator ? Generation.GenNames.Of(definition, _rules) : null);
         ExprType type;
         try
         {
@@ -523,6 +523,14 @@ public sealed partial class RuleSetBuilder
         _rules.Expressions[(definition, site.JsonPath)] = compiled;
         return compiled;
     }
+
+    /// <summary>What an expression may read. The turn effects of a condition that continues outside fights have no fight to read there.</summary>
+    private static Roots RootsAt(Definition definition, ExpressionSite site) =>
+        definition.Type == DefinitionTypes.Condition
+        && Conditions.ActiveCondition.ContinuesOutsideFights(definition)
+        && (site.JsonPath.StartsWith("$.each_turn", StringComparison.Ordinal) || site.JsonPath.StartsWith("$.end_of_turn", StringComparison.Ordinal))
+            ? site.Kind.Roots & ~Roots.Combat
+            : site.Kind.Roots;
 
     private void CompileModifiers()
     {

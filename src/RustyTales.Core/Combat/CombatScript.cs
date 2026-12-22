@@ -10,7 +10,7 @@ namespace RustyTales.Core.Combat;
 /// </summary>
 public static class CombatScript
 {
-    public const string Usage = "combat inspect | combat control <actor-id> auto|manual | combat action <actor-id> <action-id> [target-id...] [--target <id>]... [--targets <id>,...] [--path <x,y;x,y>] [--power <n>] | combat move <actor-id> <action-id> <target-id> <x,y;x,y> | combat end-turn <actor-id> | combat decide <decision-id> [option-id] | combat auto-step";
+    public const string Usage = "combat inspect | combat control <actor-id> auto|manual | combat action <actor-id> <action-id> [target-id...] [--target <id>]... [--targets <id>,...] [--path <x,y;x,y>] [--power <n>] | combat move <actor-id> <action-id> <target-id> <x,y;x,y> | combat end-turn <actor-id> | combat decide <decision-id> [option-id] | combat auto-step | combat continue";
 
     public static bool IsCombatCommand(string text) => text.Equals("combat", StringComparison.OrdinalIgnoreCase)
         || text.StartsWith("combat ", StringComparison.OrdinalIgnoreCase);
@@ -38,6 +38,7 @@ public static class CombatScript
         {
             "inspect" => Exact(words, 2, new CombatInspectCommand()),
             "auto-step" => Exact(words, 2, new CombatAutoStepCommand()),
+            "continue" => Exact(words, 2, new CombatContinueCommand()),
             "control" => ParseControl(words),
             "action" => ParseAction(words),
             "move" => ParseMove(words),
@@ -314,6 +315,7 @@ public static class CombatScript
 public abstract record CombatScriptCommand;
 public sealed record CombatInspectCommand : CombatScriptCommand;
 public sealed record CombatAutoStepCommand : CombatScriptCommand;
+public sealed record CombatContinueCommand : CombatScriptCommand;
 public sealed record CombatControlCommand(string ActorId, CombatControlMode Mode) : CombatScriptCommand;
 public sealed record CombatUseActionCommand(string ActorId, string ActionId, IReadOnlyList<string> TargetIds, IReadOnlyList<Cell>? Path, int? Power = null) : CombatScriptCommand;
 public sealed record CombatMoveCommand(string ActorId, string ActionId, string TargetId, IReadOnlyList<Cell> Path) : CombatScriptCommand;

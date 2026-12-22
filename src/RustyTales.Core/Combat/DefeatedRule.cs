@@ -23,6 +23,14 @@ public static class DefeatedRule
             ? track
             : rules.Tracks.Values.First();
 
+    /// <summary>How long a round lasts outside a turn-based fight, in game milliseconds: that combat's <c>round_seconds</c>, or null in a ruleset with no combat.</summary>
+    public static decimal? RoundMs(RuleSet rules) =>
+        DefaultCombat(rules) is Definition combat ? combat.Json.GetProperty("round_seconds").GetDecimal() * 1000m : null;
+
+    /// <summary>Whether the fallen still take the turns their conditions act on (that combat's <c>downed_conditions</c>).</summary>
+    public static bool DownedConditions(RuleSet rules) =>
+        DefaultCombat(rules)?.Json.TryGetProperty("downed_conditions", out System.Text.Json.JsonElement downed) == true && downed.GetBoolean();
+
     public static bool Holds(RuleSet rules, Creature creature, Definition? combat, Evaluator evaluator)
     {
         if (combat is not null)

@@ -300,7 +300,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Definitions/OperationTypes.cs` | The operation vocabulary and its fields (the `schema operations` source) |
 | `src/RustyTales.Kernel/Grids/` and `src/RustyTales.Core/Grids/` | Canonical read-only spatial grid topology (`IGridTopology`, `GridCell`, `CellTraits`) and shared pure-.NET pathfinding/LOS/flood-fill (`GridSearch`) in the Kernel, and in Core the Ultima IV-style area-to-combat battlefield projection (`AreaCombatProjector`) shared across edge-wall `AreaMap`s, 2D `ResolvedTilemap`s, and tactical `CombatField`s |
 | `src/RustyTales.Core/Combat/CombatField.cs` | A combat definition's field with an encounter's tilemap, projected area layout, and explicit terrain: grid or shared-zone cells, distance, neighbours, what can be entered and at what cost, line of sight, and where each side starts |
-| `src/RustyTales.Core/Combat/CombatRunner.cs` and its partials | The live combat owner and shared resolver: surprise and forced surprise, placement, rolled or elective initiative, turns, budgets, legal choices, commands, multi-target `portions` and single-target `swings`, weighted `hit_locations` with post-hit penetration checks and `location_outcomes` branches, flee rules, checks and operations, condition durations and defeat; automatic runs drive this same owner. `.Actions.cs` resolves an action stage by stage and lands all combat damage and reactions, `.Movement.cs` takes a move's steps, `.Boundaries.cs` runs what happens as a round or turn starts or a turn ends, and `.Interrupts.cs` offers, saves and answers the choices made outside a turn |
+| `src/RustyTales.Core/Combat/CombatRunner.cs` and its partials | The live combat owner and shared resolver: surprise and forced surprise, placement, rolled or elective initiative, turns, budgets, legal choices, commands, multi-target `portions` and single-target `swings`, weighted `hit_locations` with post-hit penetration checks and `location_outcomes` branches, flee rules, checks and operations, condition durations and defeat; automatic runs drive this same owner. `.Time.cs` shares a round's time out among its turns and plays it on the fight's `IFightClock` (`FightClock.cs`). `.Actions.cs` resolves an action stage by stage and lands all combat damage and reactions, `.Movement.cs` takes a move's steps, `.Boundaries.cs` runs what happens as a round or turn starts or a turn ends, and `.Interrupts.cs` offers, saves and answers the choices made outside a turn |
 | `src/RustyTales.Core/Combat/LiveCombat.cs` and `CombatScript.cs` | Combat command, observation, pending-decision and continuation data, including stable combatant references, plus the shared text combat command parser used by both `tales play` and the running Game console |
 | `src/RustyTales.Core/Definitions/CombatBehavior.cs` | Checked reusable behavior profiles: finite action-use sequences, guards, scores, targets and destination preferences |
 | `src/RustyTales.Core/Combat/DefeatedRule.cs` | Whether a creature is out of the fight: the combat's `defeated` rule, else the first track at 0. A party member's only down state, read live by tactical and turn-based fights |
@@ -1193,11 +1193,27 @@ after each pass so newly scheduled work is included. Domains register a
 simulation- or calendar-time deadline and a callback. Script timers use
 simulation milliseconds, systemic pulses and `SystemicGameMs` expiries use
 calendar milliseconds, ordinary `GameMs` condition expiries use simulation
-milliseconds, and calendar periods use calendar milliseconds. A fight slice
-is measured in simulation milliseconds. Scheduled dice are scoped by the work's
+milliseconds, and calendar periods use calendar milliseconds. Scheduled dice are scoped by the work's
 identity and due time. `ClockPassageObserver` lets a domain update derived
 state between discrete deadlines; scheduled area actors use it when time
 jumps. Shops and roaming parties still use their jump handlers.
+
+A separate-screen fight uses the same routine. `CombatRunner.Time.cs` works out
+what each turn owes and asks its `IFightClock` to play it; in a campaign that is
+`Fights`, which calls `CampaignRunner.PlayFightTime` for that much calendar
+time. The runner's continuation is saved before and after, with the time still
+owed, so a failure or a save partway neither repeats a turn nor loses time.
+`tales sim` has no campaign and uses `LoneFightClock`. A pending fight still
+makes `IsAwaitingInput` true, which refuses other commands and queues events;
+`IsWorldHeld` is the question for whether the clock may move, and is false while
+a turn plays out. A fight that begins while the clock is already moving waits
+(`Fights.WaitsForClock`) and goes on when that advance ends.
+[docs/migrations/fights-take-time.md](migrations/fights-take-time.md) says what
+changed for modules.
+
+The turn effects of a condition with `"outside_combat": "continue"` are calendar
+work too. `ConditionClockIndex` gives each its next turn (`NextTurnMs`, saved
+with the condition) when its holder isn't in a fight.
 
 The calendar's `time_scale` relates the two clock bases: calendar time is
 always simulation time multiplied by it. The clock saves the fraction of a

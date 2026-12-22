@@ -388,6 +388,7 @@ public sealed class SystemicDomain : ITalesDomain
 
         if (ReferenceEquals(state.Characters.AllCharacters.Find(character.Id), character))
         {
+            runtime.ClockIndex.ScheduleTurns(character.ActiveConditions, state.Time.GameMs, state.IsFighting(character));
             runtime.ClockIndex.Update(EntityPlace.PartyMember(character.Id).Key, character.ActiveConditions);
         }
     }
@@ -413,6 +414,7 @@ public sealed class SystemicDomain : ITalesDomain
                 {
                     if (ReferenceEquals(candidate.State, durable))
                     {
+                        runtime.ClockIndex.ScheduleTurns(candidate.State.ActiveConditions, state.Time.GameMs, fighting: false);
                         runtime.ClockIndex.Update(Tactics.TacticsTargetProvider.MemberPlace(areaId, bodyId, memberId), candidate.State.ActiveConditions);
                         return;
                     }

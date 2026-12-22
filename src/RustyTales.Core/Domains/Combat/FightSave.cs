@@ -929,14 +929,18 @@ internal sealed class FightSave(StateReadContext context)
             bool endsSometime = condition.Expiry.Kind switch
             {
                 ConditionExpiryKind.Permanent => true,
-                ConditionExpiryKind.Rounds => condition.Expiry.DecimalValue > 0,
                 ConditionExpiryKind.Days => condition.Expiry.DecimalValue >= 0,
                 ConditionExpiryKind.Steps or ConditionExpiryKind.GameMs or ConditionExpiryKind.SystemicGameMs => condition.Expiry.LongValue >= 0,
                 _ => false,
             };
             if (!endsSometime)
             {
-                Error($"{conditionAt}.Expiry", "A condition's expiry must be a known kind with rounds above 0, or a step, day or clock time of 0 or more.");
+                Error($"{conditionAt}.Expiry", "A condition's expiry must be a known kind with a step, day or clock time of 0 or more.");
+            }
+
+            if (condition.TurnsLeft <= 0)
+            {
+                Error($"{conditionAt}.TurnsLeft", "The turns left of a condition given in rounds must be above 0.");
             }
 
             if (condition.NextEmitGameMs < 0)

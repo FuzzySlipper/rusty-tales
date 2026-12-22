@@ -162,7 +162,7 @@ public static partial class DefinitionTypes
                 new("max_slots", new IntegerKind(), false, "Default maximum action slots per combatant per round in action_slots mode (at least 1; default 4)."),
             ]), false, "Optional alternate combat schedule configuration. Omit (or use mode \"initiative\") to preserve the default initiative loop."),
             new("initiative_score", Shared.CombatNumber, false, "Elective mode's AI policy: after an actor, score each unacted creature as target and choose the highest. Ties keep listing order; without it, choose the first."),
-            new("round_seconds", new IntegerKind(), true, "Length of a round in seconds."),
+            new("round_seconds", new IntegerKind(), true, "Length of a round in seconds of game time. A fight on its own screen moves the campaign clock by this much each round, in equal shares as its turns play out; choosing takes none."),
             new("round_limit", new IntegerKind(), false, $"Rounds before a fight nobody can finish is called undecided (at least 1); without it, {RustyTales.Core.Combat.CombatRunner.DefaultRoundLimit}."),
             new("budget", new ListKind(new ObjectKind(
             [

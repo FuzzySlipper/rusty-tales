@@ -205,8 +205,11 @@ combat control <actor-id> auto|manual
 combat end-turn <actor-id>
 combat decide <decision-id> [option-id]
 combat auto-step
+combat continue
 ```
 
+`combat continue` goes on with a fight that stopped partway through a turn's
+time, because something due then failed.
 `combat auto-step` takes one automatic turn and restores manual control;
 `combat control ... auto` is a persistent takeover. Resource prices and tracks
 are part of `combat inspect`. An invalid command or path is refused before

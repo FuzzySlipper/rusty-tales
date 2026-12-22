@@ -383,7 +383,8 @@ public static class WorldInteraction
     /// </summary>
     internal static void ScanAutoPickups(CampaignRunner runner, DiceRoller dice, List<PlayFact> facts)
     {
-        if (!ContinuousWorldDomain.IsActive(runner.State))
+        // No one in a fight stoops to pick things up while its turns play out.
+        if (!ContinuousWorldDomain.IsActive(runner.State) || runner.State.PendingCombat is not null)
         {
             return;
         }

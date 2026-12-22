@@ -855,18 +855,12 @@ public sealed class Puzzles(CampaignRunner runner)
         return false;
     }
 
-    /// <summary>A condition on <paramref name="character"/> that keeps it from acting, unless it ends as this turn starts.</summary>
+    /// <summary>A condition on <paramref name="character"/> that keeps it from acting.</summary>
     private static Definition? PreventingCondition(Character character)
     {
         foreach (Definition condition in character.Conditions)
         {
             if (!condition.Json.TryGetProperty("prevents_actions", out JsonElement prevents) || !prevents.GetBoolean())
-            {
-                continue;
-            }
-
-            bool endsAtStart = condition.Json.TryGetProperty("rounds_end", out JsonElement endEl) && endEl.GetString() == "turn_start";
-            if (endsAtStart && character.ActiveConditions.TryGetRounds(condition, out decimal rounds) && rounds <= 1)
             {
                 continue;
             }

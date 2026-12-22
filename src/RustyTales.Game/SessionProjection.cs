@@ -1055,6 +1055,7 @@ internal static partial class SessionProjection
             ["decisionActorId"] = decisionActorId,
             ["turnActorId"] = turnActorId,
             ["done"] = observation.Phase == CombatPhase.Ended,
+            ["stopped"] = session.Runner?.Fights.WaitsForClock ?? false,
             ["outcome"] = observation.Phase == CombatPhase.Ended ? Outcome(observation) : null,
             ["winner"] = observation.Winner,
             ["fledSide"] = observation.FledSide,

@@ -126,7 +126,6 @@ public static class StimulusEngine
                         "systemic_game_ms" => ConditionExpiry.SystemicGameMs(snap.ExpiryLong),
                         "days" => ConditionExpiry.Days(snap.ExpiryDecimal),
                         "steps" => ConditionExpiry.Steps(snap.ExpiryLong),
-                        "rounds" => ConditionExpiry.Rounds((int)snap.ExpiryLong),
                         _ => ConditionExpiry.Permanent,
                     };
                     conds.Apply(cdef, expiry, snap.Values, snap.NextEmitGameMs, replaceExpiry: true);
@@ -164,7 +163,6 @@ public static class StimulusEngine
                             ConditionExpiryKind.SystemicGameMs => "systemic_game_ms",
                             ConditionExpiryKind.Days => "days",
                             ConditionExpiryKind.Steps => "steps",
-                            ConditionExpiryKind.Rounds => "rounds",
                             _ => "permanent",
                         };
                         Dictionary<string, decimal>? vals = entry.Values.Count > 0
@@ -189,16 +187,78 @@ public static class StimulusEngine
     public static void RebuildIndex(CampaignRunner runner, ConditionClockIndex index)
     {
         index.MarkDirty();
+        index.TurnMs = Combat.DefeatedRule.RoundMs(runner.Rules) is decimal roundMs ? Math.Max(1, (long)roundMs) : null;
         CampaignContext ctx = new(runner, new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.index"), []);
         foreach (string placeKey in runner.Rules.Domains.EnumerateAllTargetPlaces(ctx))
         {
             if (Resolve(runner, placeKey) is ResolvedEntity holder && holder.Conditions.Count > 0)
             {
-                index.Update(placeKey, holder.Conditions);
+                Reindex(runner, index, holder);
             }
         }
 
         index.MarkBuilt();
+    }
+
+    /// <summary>Works out again when <paramref name="holder"/>'s conditions next have something to do.</summary>
+    private static void Reindex(CampaignRunner runner, ConditionClockIndex index, ResolvedEntity holder)
+    {
+        if (ConditionClockIndex.IsCreaturePlace(holder.Place.Key))
+        {
+            index.ScheduleTurns(holder.Conditions, CurrentGameMs(runner), holder.Character is Characters.Character character && runner.State.IsFighting(character));
+        }
+
+        index.Update(holder.Place.Key, holder.Conditions);
+    }
+
+    /// <summary>
+    /// Runs the turn effects due by <paramref name="nowMs"/> of the conditions <paramref name="holder"/> has with
+    /// <c>"outside_combat": "continue"</c>: what a turn in a fight does at its start, then at its end. The fallen
+    /// take theirs only where the combat's <c>downed_conditions</c> says so.
+    /// </summary>
+    private static void RunTurnEffects(CampaignRunner runner, ResolvedEntity holder, long nowMs, ConditionClockIndex index, DiceRoller dice, List<PlayFact> facts)
+    {
+        foreach (ActiveCondition due in holder.Conditions.Entries.Where(entry => entry.NextTurnMs <= nowMs).ToList())
+        {
+            Definition condition = due.Condition;
+            due.NextTurnMs = checked(due.NextTurnMs!.Value + index.TurnMs!.Value);
+            foreach (string path in new[] { "$.each_turn", "$.end_of_turn" })
+            {
+                if (condition.Json.TryGetProperty(path[2..], out JsonElement operations)
+                    && !runner.State.Ended
+                    && holder.Conditions.Contains(condition))
+                {
+                    RunTurnOperations(runner, holder, condition, path, operations, dice, facts);
+                }
+            }
+        }
+    }
+
+    private static void RunTurnOperations(CampaignRunner runner, ResolvedEntity holder, Definition condition, string path, JsonElement operations, DiceRoller dice, List<PlayFact> facts)
+    {
+        CampaignContext context = new(runner, dice, facts);
+        bool downedToo = Combat.DefeatedRule.DownedConditions(runner.Rules);
+        if (Tactics.TacticsTargetProvider.TryParseMemberPlace(holder.Place.Key, out string areaId, out _, out string memberId))
+        {
+            Tactics.TacticalWorld? there = Tactics.TacticalWorld.OpenForArea(context, areaId, Tactics.TacticsDomain.Find(runner.State.Domains)!.Now(runner.State.Clock));
+            there?.Operate(memberId, condition, path);
+            return;
+        }
+
+        if (holder.Character is not Characters.Character character || (!downedToo && Combat.DefeatedRule.Holds(runner.Rules, character)))
+        {
+            return;
+        }
+
+        if (runner.State.Party.Contains(character)
+            && Tactics.TacticalWorld.Open(context, Tactics.TacticsDomain.Find(runner.State.Domains)?.Now(runner.State.Clock) ?? 0) is Tactics.TacticalWorld world
+            && world.ActorById(character.Id) is not null)
+        {
+            world.Operate(character.Id, condition, path);
+            return;
+        }
+
+        runner.Operations.Apply(condition, path, operations, character, runner.State.Party.IndexOf(character) + 1, dice, facts, durationDays: null);
     }
 
     /// <summary>Ensures any <c>area.objects[].conditions</c> and <c>area.interactables[].conditions</c> authored on <paramref name="area"/> are applied once on area init.</summary>
@@ -311,7 +371,7 @@ public static class StimulusEngine
             replaceValues: values is not null,
             replaceExpiry: true);
         holder.CommitConditions?.Invoke(holder.Conditions);
-        index.Update(place, holder.Conditions);
+        Reindex(runner, index, holder);
 
         if (evicted.Count > 0)
         {
@@ -344,7 +404,7 @@ public static class StimulusEngine
         }
 
         holder.CommitConditions?.Invoke(holder.Conditions);
-        index.Update(place, holder.Conditions);
+        Reindex(runner, index, holder);
         facts.Add(new ConditionTransitionFact(place.Key, holder.Name, condition.QualifiedId, null, null, reason));
         return true;
     }
@@ -516,7 +576,7 @@ public static class StimulusEngine
             }
 
             holder.CommitConditions?.Invoke(holder.Conditions);
-            index.Update(targetPlace, holder.Conditions);
+            Reindex(runner, index, holder);
         }
 
         // Phase 3: Consult bound materials' `catches` threshold bands (highest met at_least wins; scoped to recipient's area, #12014).
@@ -589,7 +649,7 @@ public static class StimulusEngine
                     }
 
                     holder.CommitConditions?.Invoke(holder.Conditions);
-                    index.Update(targetPlace, holder.Conditions);
+                    Reindex(runner, index, holder);
                 }
                 else if (caught.TransformTo is string immediateTrId)
                 {
@@ -779,6 +839,7 @@ public static class StimulusEngine
     public static bool IsSystemicTimed(ActiveCondition entry) =>
         entry.Expiry.Kind == ConditionExpiryKind.SystemicGameMs
         || entry.NextEmitGameMs is not null
+        || entry.NextTurnMs is not null
         || SystemicDefinitions.EmitsOf(entry.Condition).Count > 0
         || SystemicDefinitions.OnExpireOf(entry.Condition) is not null
         || SystemicDefinitions.DefaultDurationMsOf(entry.Condition) is not null;
@@ -818,6 +879,15 @@ public static class StimulusEngine
             bool creatureHolder = ConditionClockIndex.IsCreaturePlace(place.Key);
             bool transformed = false;
             List<(Definition Condition, ConditionEmitSpec Spec)> pendingEmits = [];
+            if (creatureHolder && basis == ClockTimeBasis.Calendar)
+            {
+                // A turn that falls as the condition ends still counts, as the last turn of one does in a fight.
+                RunTurnEffects(runner, holder, dueGame, index, dice, facts);
+                if (runner.State.Ended)
+                {
+                    return;
+                }
+            }
 
             foreach (ActiveCondition entry in holder.Conditions.Entries.ToList())
             {
@@ -829,7 +899,7 @@ public static class StimulusEngine
                 bool expired = entry.Expiry.Kind switch
                 {
                     ConditionExpiryKind.GameMs => entry.Expiry.LongValue <= dueSim,
-                    ConditionExpiryKind.SystemicGameMs => entry.Expiry.LongValue <= dueGame,
+                    ConditionExpiryKind.SystemicGameMs => entry.TurnsLeft is null && entry.Expiry.LongValue <= dueGame,
                     _ => false,
                 };
                 bool emitDue = entry.NextEmitGameMs is long nextEmit && nextEmit <= dueGame;
@@ -887,7 +957,7 @@ public static class StimulusEngine
             if (!transformed)
             {
                 holder.CommitConditions?.Invoke(holder.Conditions);
-                index.Update(place.Key, holder.Conditions);
+                Reindex(runner, index, holder);
             }
 
             // Deliver due emissions to resolved scopes (self-excluded & deduplicated; guard scoped to emitter's area, #12014).

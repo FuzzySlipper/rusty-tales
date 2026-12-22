@@ -125,6 +125,11 @@ public sealed partial class CombatRunner
         {
             while (_phase is CombatPhase.Advancing)
             {
+                if (OwedMs > 0 && !PlayOwedTime())
+                {
+                    break;
+                }
+
                 int? winner = Winner();
                 if (winner is not null || StandingSides() <= 1 || (_round >= _maxRounds && !_roundOpen))
                 {
@@ -1800,6 +1805,7 @@ public sealed partial class CombatRunner
     private void BeginRound()
     {
         _round++;
+        _roundElapsedMs = 0;
         SetCombatMoment(_round);
         Record(new RoundFact(_round));
         RunRoundStart();
@@ -1843,7 +1849,7 @@ public sealed partial class CombatRunner
         {
             BeginTurn(next);
         }
-        else
+        else if (!OweRestOfRound())
         {
             FinishRound();
         }
@@ -1889,6 +1895,7 @@ public sealed partial class CombatRunner
     {
         _activeActor = actor;
         _turn = actor;
+        _turnTime = actor.Defeated ? CombatTurnTime.None : _timeStop is null ? CombatTurnTime.Share : CombatTurnTime.Stopped;
         if (ElectiveInitiative)
         {
             _lastActorId = actor.Id;
@@ -2122,6 +2129,7 @@ public sealed partial class CombatRunner
         }
 
         _tookTurns.Add(_activeActor);
+        OweTurnTime();
         ClearPendingTargetSelection();
         _turn = null;
         _turnPrepared = false;
@@ -2194,6 +2202,11 @@ public sealed partial class CombatRunner
         }
 
         RevertPartyTemporaryEffectsOnCombatEnd();
+        foreach (Combatant member in Everyone)
+        {
+            StopCountingTurns(member);
+        }
+
         _pendingDecision = null;
         _turn = null;
         _activeActor = null;

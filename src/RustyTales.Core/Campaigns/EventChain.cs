@@ -58,6 +58,17 @@ public sealed class EventChain(CampaignRunner runner)
                     throw new RuleFailure(new ModuleDiagnostic("event.loop", $"The event chain ran {MaxChainLength} events without stopping; events loop back on each other without a menu or an end.", current.Module, current.File, "$"));
                 }
 
+                if (runner.Fights.Playing && current.Json.GetProperty("kind").GetString() != "effect")
+                {
+                    // The party is in a fight: what the world does to it lands now, and what it has to say waits for the end.
+                    if (!State.PendingEvents.Contains(current))
+                    {
+                        State.PendingEvents.Add(current);
+                    }
+
+                    return;
+                }
+
                 current = Step(current, dice, facts);
             }
         }

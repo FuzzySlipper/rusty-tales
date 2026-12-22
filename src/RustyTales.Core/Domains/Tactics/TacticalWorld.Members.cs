@@ -72,12 +72,12 @@ internal sealed partial class TacticalWorld
     internal Creature? SelfOf(string creature) => ActorById(creature) is Actor actor ? SelfOf(actor) : null;
 
     /// <summary>
-    /// Runs <paramref name="operations"/>' operations on the member <paramref name="creature"/>
+    /// Runs <paramref name="operations"/>' operations at <paramref name="path"/> on the member <paramref name="creature"/>
     /// names, for a native domain or a script (<see cref="DomainContext.RunOperations"/>): a party
     /// member, or a monster member by ID. One they leave down falls, as a hit's would. Returns
     /// why they can't run, or null when they ran.
     /// </summary>
-    public string? Operate(string creature, Definition operations)
+    public string? Operate(string creature, Definition operations, string path = "$.operations")
     {
         if (ActorById(creature) is not Actor actor)
         {
@@ -87,12 +87,12 @@ internal sealed partial class TacticalWorld
         bool down;
         if (actor.Member is Character member)
         {
-            down = _context.RunOperations(operations, "$.operations", member, null);
+            down = _context.RunOperations(operations, path, member, null);
         }
         else if (actor.Fighter is BodyMember fighter)
         {
             MemberPlacement named = PlacementOf(actor.Body).Members.First(entry => entry.Id == actor.Id);
-            down = _context.RunOperations(operations, "$.operations", (Definition)named.Monster, fighter);
+            down = _context.RunOperations(operations, path, (Definition)named.Monster, fighter);
         }
         else
         {
@@ -133,6 +133,11 @@ internal sealed partial class TacticalWorld
 
     private void HitMembers(TacticalBody struck, List<Actor?> members, Definition source, Actor? by, long? projectile)
     {
+        if (IsAwayFighting(struck))
+        {
+            return;
+        }
+
         BodyPlacement placement = PlacementOf(struck);
         for (int index = 0; index < members.Count; index++)
         {

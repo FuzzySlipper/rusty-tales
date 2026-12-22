@@ -2400,7 +2400,13 @@ internal sealed class GameSession(ModuleLibrary library)
         SubmitCombat(engine, new CombatCommand.Decide(decisionId, optionId));
     }
 
-    private void SubmitCombat(IEngineContext engine, CombatCommand command)
+    /// <summary>Goes on with a fight that stopped partway through a turn's time.</summary>
+    public void CombatContinue() => RunCombat(fights => fights.ResumeCombat(DeterministicRandom.Shared));
+
+    private void SubmitCombat(IEngineContext engine, CombatCommand command) =>
+        RunCombat(fights => fights.SubmitCombat(command, DeterministicRandom.Shared));
+
+    private void RunCombat(Func<RustyTales.Core.Domains.Fights, CampaignCombatCommandResult> step)
     {
         Notes.Clear();
         LastRefusal = null;
@@ -2414,7 +2420,7 @@ internal sealed class GameSession(ModuleLibrary library)
         try
         {
             PendingCombatState? before = Runner.State.PendingCombat;
-            ApplyCombat(Runner.Fights.SubmitCombat(command, DeterministicRandom.Shared), before);
+            ApplyCombat(step(Runner.Fights), before);
         }
         catch (RuleFailure failure)
         {

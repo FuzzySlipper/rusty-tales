@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
@@ -537,6 +538,49 @@ public sealed class ClockJumpDeathTests
         List<PlayFact> facts = [.. runner.Execute("nested-jump", DeterministicRandom.Shared)];
         runner.JumpTime(16, "rest", new DiceRoller(DeterministicRandom.Shared, 7, "nested-jump"), facts);
         Assert.Equal(["jumped:script:6", "jumped:rest:16"], facts.OfType<ScriptSaidFact>().Select(fact => fact.Text).Where(text => text.StartsWith("jumped:", StringComparison.Ordinal)));
+    }
+
+    /// <summary>Turn effects that continue outside a fight run on the map's creatures and the party alike, once a round, until death or the condition's own end (#12105).</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AConditionThatContinuesTakesItsTurnsOnTheMap(bool jump)
+    {
+        using TempModules scratch = new();
+        scratch.Write("jr-rules/burn.json", """
+            {
+              "type": "condition", "id": "burn", "name": "Burn", "values": { "amount": 1 }, "modifiers": [], "outside_combat": "continue",
+              "each_turn": [{ "op": "damage", "track": "hp", "amount": "condition.amount", "to": "self" }],
+              "end_of_turn": [{ "op": "if", "when": "self.hp <= 14 and self.hp > 10", "then": [{ "op": "remove_condition", "condition": "burn", "to": "self" }] }]
+            }
+            """);
+        (ModuleSet set, CampaignRunner runner) = Start(scratch, every: "\"every_seconds\": 3000");
+        Definition burn = set.Rules!.Find(DefinitionTypes.Condition, "jr-rules:burn", out _)!;
+        TacticsState tactics = runner.State.Domains.Get(TacticsDomain.Section);
+        DurableCombatantState dummy = tactics.Areas["jr-camp:room"]["dummy"].Members.Values.Single().State;
+        dummy.ActiveConditions.Apply(burn, values: new Dictionary<string, decimal> { ["amount"] = 4 });
+        runner.State.Party[0].ActiveConditions.Apply(burn, values: new Dictionary<string, decimal> { ["amount"] = 3 });
+        SystemicDomain.RebuildIndex(runner);
+
+        void Pass(int seconds)
+        {
+            if (jump)
+            {
+                runner.JumpTime(seconds * 1_000L, "test", new DiceRoller(DeterministicRandom.Shared, 1, "test"), []);
+            }
+            else
+            {
+                runner.Execute($"wait {seconds}s", DeterministicRandom.Shared);
+            }
+        }
+
+        // Rounds are three seconds here.
+        Pass(4);
+        Assert.Equal(((decimal?)17, (decimal?)6), (runner.State.Party[0].Tracks["hp"].Current, dummy.Tracks["hp"].Current));
+        Pass(5);
+        Assert.Equal(14, runner.State.Party[0].Tracks["hp"].Current);
+        Assert.False(runner.State.Party[0].ActiveConditions.Contains(burn));
+        Assert.Equal(9_000, Assert.Single(tactics.Corpses).ExpiresAtMs - 50_000);
     }
 
     private static (ModuleSet Set, CampaignRunner Runner) Start(TempModules scratch, string calendar = "", string every = "\"every_seconds\": 3", bool probe = false, bool turn = false, bool scheduleProbe = false, DomainRegistry? domains = null, string tacticsFields = "")

@@ -20,12 +20,32 @@ namespace RustyTales.Core.Domains;
 /// The campaign's turn fights (<see cref="CombatDomain"/>): starting one from
 /// an event, an encounter or a rest ambush, the waiting fight's typed
 /// commands, restoring a saved one and finishing it. The fight itself is
-/// <see cref="CombatRunner"/>'s.
+/// <see cref="CombatRunner"/>'s. It runs on the campaign's clock, which moves
+/// only as each turn's result plays out; the party fights as the characters
+/// themselves, so what the world does to them meanwhile reaches the fight.
 /// </summary>
-public sealed class Fights(CampaignRunner runner)
+public sealed class Fights(CampaignRunner runner) : IFightClock
 {
     private CombatRunner? _combat;
     private DiceRoller? _combatDice;
+
+    /// <summary>Where what the world does while a turn plays out is reported: the facts of the command being run.</summary>
+    private List<PlayFact> _facts = [];
+
+    /// <summary>Whether a turn's result is playing out now, so that the clock moves although a fight is waiting.</summary>
+    internal bool Playing { get; private set; }
+
+    /// <summary>
+    /// Whether the fight stopped with time still to play: it began while the clock was already
+    /// moving, or what came due as it played failed. <see cref="ResumeCombat"/> takes it on.
+    /// </summary>
+    public bool WaitsForClock => !_running && StoppedShort;
+
+    /// <summary>Whether a command or an event is working through the fight now.</summary>
+    private bool _running;
+
+    private bool StoppedShort => State.PendingCombat is { Finalized: false } pending
+        && (_combat?.Phase ?? pending.Continuation.Phase) is CombatPhase.Advancing or CombatPhase.NotStarted;
 
     /// <summary>The live combat runner while a campaign fight is active, or null outside combat.</summary>
     internal CombatRunner? ActiveCombatRunner => _combat;
@@ -45,7 +65,7 @@ public sealed class Fights(CampaignRunner runner)
             return null;
         }
 
-        return InCombat(random, () => _combat!.Observe());
+        return InCombat(random, [], () => _combat!.Observe());
     }
 
     /// <summary>Submits one typed combat command through the campaign owner.</summary>
@@ -57,10 +77,16 @@ public sealed class Fights(CampaignRunner runner)
             return NoCombat();
         }
 
-        return InCombat(random, () =>
+        List<PlayFact> facts = [];
+        return InCombat(random, facts, () =>
         {
+            if (StoppedShort)
+            {
+                return StoppedForClock();
+            }
+
             CombatCommandResult result = _combat!.Submit(command);
-            return Committed(result.Accepted, result.Reason, result.Observation);
+            return Committed(result.Accepted, result.Reason, result.Observation, facts);
         });
     }
 
@@ -72,7 +98,8 @@ public sealed class Fights(CampaignRunner runner)
             return NoCombat();
         }
 
-        return InCombat(random, () =>
+        List<PlayFact> facts = [];
+        return InCombat(random, facts, () =>
         {
             if (!_combat!.SetController(actorId, mode))
             {
@@ -84,7 +111,7 @@ public sealed class Fights(CampaignRunner runner)
                 character.CombatControlPreference = mode;
             }
 
-            return Committed(true, null, _combat.Observe());
+            return Committed(true, null, _combat.Observe(), facts);
         });
     }
 
@@ -96,12 +123,49 @@ public sealed class Fights(CampaignRunner runner)
             return NoCombat();
         }
 
-        return InCombat(random, () =>
+        List<PlayFact> facts = [];
+        return InCombat(random, facts, () =>
         {
+            if (StoppedShort)
+            {
+                return StoppedForClock();
+            }
+
             CombatCommandResult result = _combat!.StepAutomaticTurn(actorId);
-            return Committed(result.Accepted, result.Reason, result.Observation);
+            return Committed(result.Accepted, result.Reason, result.Observation, facts);
         });
     }
+
+    /// <summary>
+    /// Takes a fight that stopped with time still to play (<see cref="WaitsForClock"/>) on to its next
+    /// choice or its end. The turn that owes the time has happened and isn't taken again.
+    /// </summary>
+    public CampaignCombatCommandResult ResumeCombat(ITalesRandom random)
+    {
+        if (State.PendingCombat is null)
+        {
+            return NoCombat();
+        }
+
+        List<PlayFact> facts = [];
+        return ResumeCombat(random, facts);
+    }
+
+    internal CampaignCombatCommandResult ResumeCombat(ITalesRandom random, List<PlayFact> facts) => InCombat(random, facts, () =>
+    {
+        if (!StoppedShort)
+        {
+            return new CampaignCombatCommandResult(false, "The fight is waiting for a choice, not for the clock.", _combat!.Observe(), []);
+        }
+
+        return Committed(true, null, _combat!.Advance(), facts);
+    });
+
+    private CampaignCombatCommandResult StoppedForClock() => new(
+        false,
+        "The last turn's time hasn't finished playing out; go on with `combat continue` first.",
+        _combat!.Observe(),
+        []);
 
     private CampaignCombatCommandResult NoCombat() => new(false, "No combat is waiting for a command.", NoCombatObservation(), []);
 
@@ -110,9 +174,13 @@ public sealed class Fights(CampaignRunner runner)
     /// when needed. A step that fails partway reloads the fight from its last
     /// committed continuation before the failure is reported.
     /// </summary>
-    private T InCombat<T>(ITalesRandom random, Func<T> step)
+    private T InCombat<T>(ITalesRandom random, List<PlayFact> facts, Func<T> step)
     {
         EnsureCombat(random);
+        List<PlayFact> outerFacts = _facts;
+        bool wasRunning = _running;
+        _facts = facts;
+        _running = true;
         try
         {
             T result = step();
@@ -121,18 +189,119 @@ public sealed class Fights(CampaignRunner runner)
         }
         catch
         {
-            _combat = null;
-            _combatDice = null;
-            EnsureCombat(random);
+            Reload(random);
             throw;
+        }
+        finally
+        {
+            _facts = outerFacts;
+            _running = wasRunning;
         }
     }
 
-    /// <summary>After an accepted command: saves the fight's continuation and, once it has ended, completes it and runs its outcome chain.</summary>
-    private CampaignCombatCommandResult Committed(bool accepted, string? reason, CombatObservation observation)
+    /// <summary>Puts the fight, and the party in it, back to its last committed continuation, if it wasn't over yet.</summary>
+    private void Reload(ITalesRandom random)
     {
-        List<PlayFact> facts = [];
-        if (accepted)
+        _combat = null;
+        _combatDice = null;
+        if (State.PendingCombat is not null)
+        {
+            EnsureCombat(random);
+        }
+    }
+
+    long IFightClock.NowMs => Systemic.StimulusEngine.CurrentGameMs(runner);
+
+    /// <summary>The campaign ends a character's conditions wherever they are; a monster is in no other place than this fight.</summary>
+    bool IFightClock.KeepsConditionsOf(Combatant member) => member.Character is not null;
+
+    void IFightClock.Commit() => SyncPendingCombat(State.PendingCombat!);
+
+    bool IFightClock.Play(CombatRunner fight)
+    {
+        if (runner.ClockIsMoving)
+        {
+            // Something the clock was already doing began this fight; it goes on once that is done.
+            return false;
+        }
+
+        foreach (Combatant member in fight.Sides.SelectMany(side => side.Members))
+        {
+            if (member.Character is Character character)
+            {
+                Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, character);
+            }
+        }
+
+        List<(Character Holder, CombatItemCopy Item, ItemCopy Before)> carried = Carried(fight).ToList();
+        Playing = true;
+        try
+        {
+            runner.PlayFightTime(fight.OwedMs, _combatDice!.Random, _facts, left => fight.OwedMs = left);
+        }
+        catch
+        {
+            // The turn stands and so does the time that did pass; only the rest is still owed.
+            SyncPendingCombat(State.PendingCombat!);
+            throw;
+        }
+        finally
+        {
+            Playing = false;
+        }
+
+        foreach ((Character holder, CombatItemCopy item, ItemCopy before) in carried)
+        {
+            // The fight has its own copies of what the party carries: give them what time did to the originals.
+            if (CarriedCopy(holder, item) is ItemCopy now && !ReferenceEquals(now, before))
+            {
+                item.Copy = now.Item == item.Item ? item.Copy.WithConditions(now.Conditions) : now;
+            }
+        }
+
+        return !State.Ended;
+    }
+
+    private IEnumerable<(Character Holder, CombatItemCopy Item, ItemCopy Before)> Carried(CombatRunner fight) =>
+        from member in fight.Sides[0].Members
+        where member.Character is not null
+        from item in member.Items
+        where !item.Consumed
+        let copy = CarriedCopy(member.Character!, item)
+        where copy is not null
+        select (member.Character!, item, copy);
+
+    /// <summary>The campaign's own copy of an item in the fight, or null for one taken during it.</summary>
+    private ItemCopy? CarriedCopy(Character holder, CombatItemCopy item)
+    {
+        if (item.SlotIndex < 0)
+        {
+            return null;
+        }
+
+        if (item.IsEquipped)
+        {
+            return item.SlotIndex < holder.Equipment.Count ? holder.Equipment.CopyAt(item.SlotIndex) : null;
+        }
+
+        return (item.IsSharedPack ? State.Inventory : holder.Pack).CopyAt(item.SlotIndex);
+    }
+
+    /// <summary>When a condition on a creature only the fight has is due to end, on the calendar.</summary>
+    internal ClockDeadline? NextConditionEnd() =>
+        Playing && _combat?.NextConditionEndMs() is long due ? new ClockDeadline(ClockTimeBasis.Calendar, due) : null;
+
+    internal void EndDueConditions() => _combat?.EndDueConditions(State.Time.GameMs);
+
+    /// <summary>After an accepted command: saves the fight's continuation and, once it has ended, completes it and runs its outcome chain.</summary>
+    private CampaignCombatCommandResult Committed(bool accepted, string? reason, CombatObservation observation, List<PlayFact> facts)
+    {
+        if (accepted && State.Ended)
+        {
+            // The adventure ended while a turn played out, so no one is left to finish the fight.
+            DropFight();
+        }
+        else if (accepted)
         {
             SyncPendingCombat(State.PendingCombat!);
             DiceRoller dice = _combatDice!;
@@ -148,6 +317,13 @@ public sealed class Fights(CampaignRunner runner)
         }
 
         return new CampaignCombatCommandResult(accepted, reason, _combat?.Observe() ?? observation, facts);
+    }
+
+    private void DropFight()
+    {
+        State.PendingCombat = null;
+        _combat = null;
+        _combatDice = null;
     }
 
     private CombatObservation NoCombatObservation() => new(
@@ -183,6 +359,7 @@ public sealed class Fights(CampaignRunner runner)
         _combat.CollectBehaviorTraces = runner.CollectCombatBehaviorTraces;
         _combat.Domains = State.Domains;
         _combat.HookContext = hookFacts => new CampaignContext(runner, _combatDice, hookFacts);
+        _combat.Clock = this;
     }
 
     /// <summary>
@@ -242,7 +419,7 @@ public sealed class Fights(CampaignRunner runner)
             Combatant member;
             if (source.PartyIndex is int partyIndex)
             {
-                member = Combatant.FromCharacter(Rules, State.Party[partyIndex], sharedItems);
+                member = Combatant.FromCharacter(Rules, State.Party[partyIndex], sharedItems, live: true);
             }
             else if (source.MonsterId is string monsterId)
             {
@@ -315,8 +492,14 @@ public sealed class Fights(CampaignRunner runner)
         // rolls the same fight whether members are manual or automatic, and a
         // saved fight resumes without replaying the caller's command stream.
         DiceRoller combatDice = dice.Keyed(State.Seed, CombatScope(evt ?? encounter, combatSequence));
+        foreach (Conditions.ActiveCondition held in State.Party.SelectMany(character => character.ActiveConditions.Entries))
+        {
+            // The fight's turns run it from here.
+            held.NextTurnMs = null;
+        }
+
         List<CombatItemCopy>? sharedItems = runner.Packs.Shared ? Combatant.SharedPackItems(State.Inventory) : null;
-        List<Combatant> party = State.Party.Select(character => Combatant.FromCharacter(Rules, character, sharedItems)).ToList();
+        List<Combatant> party = State.Party.Select(character => Combatant.FromCharacter(Rules, character, sharedItems, live: true)).ToList();
         if (CombatRunner.BoardWidth(combat) is not null)
         {
             // A fight on boards stands the party on its formation's board, where it has one: each
@@ -358,6 +541,7 @@ public sealed class Fights(CampaignRunner runner)
         _combat.CollectBehaviorTraces = runner.CollectCombatBehaviorTraces;
         _combat.Domains = State.Domains;
         _combat.HookContext = hookFacts => new CampaignContext(runner, _combatDice, hookFacts);
+        _combat.Clock = this;
         ApplyDefaultControllers(_combat);
         PendingCombatState pending = new()
         {
@@ -371,7 +555,31 @@ public sealed class Fights(CampaignRunner runner)
         pending.Members.AddRange(Members(combat, _combat.Sides).Select(ToPendingMember));
         State.PendingCombat = pending;
 
-        _combat.Start(CombatRunner.RoundLimit(combat));
+        List<PlayFact> outerFacts = _facts;
+        bool wasRunning = _running;
+        _facts = facts;
+        _running = true;
+        try
+        {
+            _combat.Start(CombatRunner.RoundLimit(combat));
+        }
+        catch
+        {
+            Reload(dice.Random);
+            throw;
+        }
+        finally
+        {
+            _facts = outerFacts;
+            _running = wasRunning;
+        }
+
+        if (State.Ended)
+        {
+            DropFight();
+            return null;
+        }
+
         SyncPendingCombat(pending);
         return _combat.Phase == CombatPhase.Ended ? CompleteCombat(combatDice, facts) : null;
     }
@@ -475,7 +683,7 @@ public sealed class Fights(CampaignRunner runner)
         }
 
         CombatResult result = _combat.Result();
-        SyncParty(result.Sides[0], pending);
+        SyncParty(result.Sides[0], pending, facts);
         bool drawFlees = result.Winner is null && pending.Event?.Json.TryGetProperty("flee_on_draw", out JsonElement draw) == true && draw.GetBoolean();
         FightOutcome outcome = result.FledSide is not null || drawFlees
             ? FightOutcome.Fled
@@ -577,9 +785,13 @@ public sealed class Fights(CampaignRunner runner)
                 };
             }
         }
-        State.PendingCombat = null;
-        _combat = null;
-        _combatDice = null;
+        DropFight();
+
+        // The fight's turns ran the party's conditions; from here the clock does.
+        foreach (Character character in State.Party)
+        {
+            Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, character);
+        }
 
         List<string> allMonsters = result.Sides.Count > 1
             ? result.Sides[1].Members.Where(m => m.Creature.Monster is not null).Select(m => m.Creature.Monster!.QualifiedId).ToList()
@@ -685,16 +897,17 @@ public sealed class Fights(CampaignRunner runner)
         return next;
     }
 
-    private void SyncParty(CombatSide partySide, PendingCombatState pending)
+    private void SyncParty(CombatSide partySide, PendingCombatState pending, List<PlayFact> facts)
     {
-        decimal roundMs = pending.Combat.Json.GetProperty("round_seconds").GetDecimal() * 1000m;
-        long nowMs = Systemic.StimulusEngine.CurrentGameMs(runner);
         HashSet<string> syncedShared = new(StringComparer.Ordinal);
         List<(ItemCopy Copy, Character Taker)> taken = [];
         foreach (PendingCombatantSource source in pending.Participants.Where(source => source.Side == 0 && source.PartyIndex is int))
         {
             Character character = State.Party[source.PartyIndex!.Value];
             Combatant member = partySide.Members.Single(member => member.Id == source.Id);
+
+            // The fight already worked out what the drain does to the tracks; the sheet catches up without doing it again.
+            DurableCombatantState asFought = character.Durable.Copy();
             if (member.PendingLevelDelta < 0)
             {
                 CharacterMutations.ApplyAlterLevel(Rules, character, member.PendingLevelDelta, out _);
@@ -708,17 +921,13 @@ public sealed class Fights(CampaignRunner runner)
                 }
             }
 
-            // Nothing counts rounds outside a fight, so the rounds left carry on as game time.
-            foreach (Conditions.ActiveCondition entry in member.Creature.ActiveConditions.Entries)
+            asFought.CopyInto(character.Durable);
+            foreach (Definition condition in character.Conditions.Where(condition => Conditions.ActiveCondition.OutsideCombat(condition) == "end").ToList())
             {
-                if (entry.Expiry.Kind == Conditions.ConditionExpiryKind.Rounds)
-                {
-                    entry.Expiry = Conditions.ConditionExpiry.SystemicGameMs(checked(nowMs + (long)Math.Ceiling(entry.Expiry.DecimalValue * roundMs)));
-                }
+                character.ActiveConditions.Remove(condition);
+                facts.Add(new SceneConditionFact(source.PartyIndex.Value + 1, character.Name, condition.Name, false));
             }
 
-            SceneOperations.Sync(character, member.Creature);
-            Systemic.SystemicDomain.SyncPartyMemberClockIndex(State, character);
             character.Prepared = member.Preparing.Count == 0 ? character.Prepared : member.Prepared.ToList();
 
             foreach (CombatItemCopy copy in member.Items.Where(item => item.IsEquipped).OrderByDescending(item => item.SlotIndex))

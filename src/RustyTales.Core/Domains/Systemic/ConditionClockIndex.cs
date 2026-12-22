@@ -36,6 +36,28 @@ public sealed class ConditionClockIndex
 
     public void MarkBuilt() => _built = true;
 
+    /// <summary>How long a turn lasts outside fights, for conditions whose turn effects go on there; null in a ruleset with no combat.</summary>
+    public long? TurnMs { get; set; }
+
+    /// <summary>
+    /// Gives each of a creature's conditions that continues outside fights the time its turn effects next run:
+    /// a round from <paramref name="nowMs"/> for one just begun, and none while <paramref name="fighting"/>, when the fight's turns run them.
+    /// </summary>
+    public void ScheduleTurns(ConditionSet set, long nowMs, bool fighting)
+    {
+        foreach (ActiveCondition entry in set.Entries)
+        {
+            if (fighting)
+            {
+                entry.NextTurnMs = null;
+            }
+            else if (TurnMs is long turn && entry.NextTurnMs is null && ActiveCondition.ContinuesOutsideFights(entry.Condition))
+            {
+                entry.NextTurnMs = checked(nowMs + turn);
+            }
+        }
+    }
+
     /// <summary>Whether <paramref name="placeKey"/> identifies a creature holder whose non-systemic timers are owned by party/tactics expiry (#12015).</summary>
     public static bool IsCreaturePlace(string placeKey) =>
         placeKey.StartsWith("character:", StringComparison.Ordinal)
@@ -132,7 +154,13 @@ public sealed class ConditionClockIndex
                 continue;
             }
 
-            if (entry.Expiry.Kind == ConditionExpiryKind.SystemicGameMs)
+            if (entry.NextTurnMs is long nextTurn)
+            {
+                calendar = calendar is null ? nextTurn : Math.Min(calendar.Value, nextTurn);
+            }
+
+            // A fight counts the holder's turns while there are any; the timer waits.
+            if (entry.Expiry.Kind == ConditionExpiryKind.SystemicGameMs && entry.TurnsLeft is null)
             {
                 calendar = calendar is null ? entry.Expiry.LongValue : Math.Min(calendar.Value, entry.Expiry.LongValue);
             }

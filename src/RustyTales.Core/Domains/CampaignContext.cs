@@ -139,7 +139,7 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
             return problem;
         }
 
-        if (runner.IsAwaitingInput())
+        if (runner.IsWorldHeld())
         {
             Campaign.PendingEvents.Add(start);
         }

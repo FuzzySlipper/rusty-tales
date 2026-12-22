@@ -2,6 +2,7 @@ using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
+using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
@@ -2621,6 +2622,44 @@ public sealed partial class RuleSetBuilder
         {
             CheckNonCombatOperations(definition, "condition.each-action-turn", "$.each_action_turn", actionTurnOps, "condition action-turn ticks");
         }
+
+        CheckOutsideCombat(definition);
+    }
+
+    /// <summary>A condition that acts on its holder's turns in a fight must say what becomes of it where no one takes turns.</summary>
+    private void CheckOutsideCombat(Definition condition)
+    {
+        string[] turnEffects = [.. new[] { "each_turn", "end_of_turn" }.Where(field => condition.Json.TryGetProperty(field, out _))];
+        string? outside = ActiveCondition.OutsideCombat(condition);
+        if (outside is null)
+        {
+            if (turnEffects.Length > 0 && !condition.Json.TryGetProperty("each_step", out _) && !condition.Json.TryGetProperty("each_action_turn", out _))
+            {
+                Error(condition, "condition.outside-combat", "$.outside_combat", $"{turnEffects[0]} only runs on turns in a fight. Say what happens outside one: \"end\" removes the condition when the fight ends, \"continue\" runs its turn effects on the game clock, once per round_seconds, until it ends.");
+            }
+
+            return;
+        }
+
+        if (outside != "continue")
+        {
+            return;
+        }
+
+        if (turnEffects.Length == 0)
+        {
+            Error(condition, "condition.outside-combat", "$.outside_combat", "There are no turn effects to continue: it needs each_turn or end_of_turn. A condition without them already lasts outside fights.");
+        }
+
+        if (DefeatedRule.DefaultCombat(_rules) is null)
+        {
+            Error(condition, "condition.outside-combat", "$.outside_combat", "\"continue\" runs once per round_seconds of the combat definition, and this module set has none.");
+        }
+
+        foreach (string field in turnEffects)
+        {
+            CheckNonCombatOperations(condition, "condition.outside-combat", $"$.{field}", condition.Json.GetProperty(field), "the turn effects of a condition that continues outside combat");
+        }
     }
 
     /// <summary>A real-time or stepped area's creatures are its tactics bodies, which act on the clock; area actors are NPCs who move only in turns.</summary>
@@ -3042,21 +3081,20 @@ public sealed partial class RuleSetBuilder
             JsonElement operation = operations[index];
             string path = $"{operationsPath}[{index}]";
             string op = operation.GetProperty("op").GetString()!;
-            if (op is ("damage" or "heal" or "set_track") && !operation.TryGetProperty("track", out _))
+            if (OperationTypes.TurnFightNames.Contains(op))
+            {
+                Error(definition, rule, path, $"{op} only runs in a turn-based fight, and {context} run outside one.");
+            }
+            else if (op is ("damage" or "heal" or "set_track") && !operation.TryGetProperty("track", out _))
             {
                 Error(definition, rule, $"{path}.track", $"A non-combat {op} operation needs an explicit track; there is no combat track here.");
             }
             else if (op == "apply_condition")
             {
                 hasCondition = true;
-                if (operation.TryGetProperty("rounds", out _))
+                if (operation.TryGetProperty("rounds", out _) && DefeatedRule.DefaultCombat(_rules) is null)
                 {
-                    Error(definition, rule, $"{path}.rounds", $"Timed condition rounds belong to combat turns; {context} use duration_days or duration_steps.");
-                }
-
-                if (operation.TryGetProperty("values", out _))
-                {
-                    Error(definition, rule, $"{path}.values", $"Non-combat {context} do not keep transient condition values; define the condition's durable state instead.");
+                    Error(definition, rule, $"{path}.rounds", "A round lasts the combat definition's round_seconds, and this module set has no combat definition; give the time in duration_ms.");
                 }
 
                 CheckDurableCondition(definition, rule, $"{path}.condition", context);
@@ -3117,11 +3155,6 @@ public sealed partial class RuleSetBuilder
                 }
                 else if (op == "apply_condition")
                 {
-                    foreach (string field in new[] { "rounds", "values" }.Where(field => operation.TryGetProperty(field, out _)))
-                    {
-                        Refuse($"{path}.{field}", "is only kept in a turn-based fight. For a condition that wears off, use the timed action's own hit operations with duration_ms instead of combat_action.");
-                    }
-
                     if (_rules.References.TryGetValue((action, $"{path}.condition"), out Definition? condition)
                         && TurnFightCondition(condition, "the map's fights") is string why)
                     {
@@ -3278,11 +3311,9 @@ public sealed partial class RuleSetBuilder
             return $"Conditions with on_apply need the combat operation executor; {context} need a durable condition without an apply hook.";
         }
 
-        bool hasStepTick = condition.Json.TryGetProperty("each_step", out _) || condition.Json.TryGetProperty("each_action_turn", out _);
-        if (condition.Json.TryGetProperty("rounds_end", out _)
-            || (!hasStepTick && (condition.Json.TryGetProperty("each_turn", out _) || condition.Json.TryGetProperty("end_of_turn", out _))))
+        if (ActiveCondition.OutsideCombat(condition) == "end")
         {
-            return $"Turn hooks and turn duration belong to combat; {context} need a durable condition without combat timing.";
+            return $"It ends with the fight (\"outside_combat\": \"end\"); {context} need a condition that lasts outside one. Say \"continue\" if its turn effects should go on there.";
         }
 
         return null;

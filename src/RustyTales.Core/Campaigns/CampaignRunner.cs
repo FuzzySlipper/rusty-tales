@@ -2179,11 +2179,18 @@ public sealed partial class CampaignRunner
         return prev[n];
     }
 
-    /// <summary>Returns <see langword="true"/> while the campaign is waiting on a modal menu, shop, temple, training, tavern, vault, conversation, or combat prompt.</summary>
-    public bool IsAwaitingInput()
+    /// <summary>
+    /// Returns <see langword="true"/> while the campaign is waiting on a modal menu, shop, temple, training, tavern, vault, conversation, or combat prompt.
+    /// Commands and events wait for it; a fight counts from its first moment to its last.
+    /// </summary>
+    public bool IsAwaitingInput() => _state.PendingCombat is not null || IsAsking();
+
+    /// <summary>Whether the world stands still for the player: as <see cref="IsAwaitingInput"/>, except that a fight's turns play out on the clock.</summary>
+    internal bool IsWorldHeld() => (_state.PendingCombat is not null && !Fights.Playing) || IsAsking();
+
+    private bool IsAsking()
     {
-        return _state.PendingCombat is not null
-            || _state.PendingMenu is not null
+        return _state.PendingMenu is not null
             || _state.PendingAsk is not null
             || _state.PendingCheck is not null
             || _state.PendingPay is not null

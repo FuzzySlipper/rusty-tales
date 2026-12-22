@@ -250,7 +250,7 @@ public sealed class SceneOperations(CampaignRunner runner)
         int spellMaxPower = 1,
         Definition? spell = null)
     {
-        Scope CurrentScope() => Scope(self, target) with { Check = check, Outer = outer, Item = item?.Seen, Use = useParameters, SpellPower = spellPower, SpellMaxPower = spellMaxPower, Spell = spell };
+        Scope CurrentScope() => Scope(self, target) with { Check = check, Outer = outer, Item = item?.Seen, Use = useParameters, SpellPower = spellPower, SpellMaxPower = spellMaxPower, Spell = spell, ConditionValues = owner.Type == DefinitionTypes.Condition ? Evaluator.ConditionValuesOf(creature, owner) : null };
 
         // The list's creatures were made from their characters before it ran; a keyed stat or check modifier
         // set or cleared on a character reaches them, so later operations in the same list see it.
@@ -433,6 +433,11 @@ public sealed class SceneOperations(CampaignRunner runner)
                             ? Conditions.ConditionExpiry.SystemicGameMs(checked(systemicNowMs + deltaMs))
                             : Conditions.ConditionExpiry.GameMs(checked(State.Clock.PresentMs + deltaMs));
                     }
+                    else if (operation.TryGetProperty("rounds", out _))
+                    {
+                        decimal rounds = CampaignRunner.Located(owner, $"{path}.rounds", () => Math.Max(0, evaluator.Evaluate(Rules.Expression(owner, $"{path}.rounds"), CurrentScope()).Number));
+                        expiry = Conditions.ConditionExpiry.SystemicGameMs(checked(systemicNowMs + (long)Math.Ceiling(rounds * Combat.DefeatedRule.RoundMs(Rules)!.Value)));
+                    }
                     else if (durationSteps is long steps)
                     {
                         expiry = Conditions.ConditionExpiry.Steps(checked(State.ElapsedSteps + steps));
@@ -447,7 +452,10 @@ public sealed class SceneOperations(CampaignRunner runner)
                     }
 
                     long? nextEmit = hasEmit ? checked(systemicNowMs + emitInterval!.Value) : null;
-                    affectedCreature.ActiveConditions.Apply(condition, expiry, nextEmitGameMs: nextEmit, replaceExpiry: true);
+                    Dictionary<string, decimal>? given = operation.TryGetProperty("values", out JsonElement valuesEl)
+                        ? valuesEl.EnumerateObject().ToDictionary(value => value.Name, value => CampaignRunner.Located(owner, $"{path}.values.{value.Name}", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.values.{value.Name}"), CurrentScope()).Number))
+                        : null;
+                    affectedCreature.ActiveConditions.Apply(condition, expiry, given, nextEmit, replaceValues: true, replaceExpiry: true);
 
                     facts.Add(new SceneConditionFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, condition.Name, true)
                     {

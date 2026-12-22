@@ -298,8 +298,7 @@ public sealed class ConsumableItemTests
               ] } }
             """);
         ModuleSet invalid = ModuleLoader.Load(campaign, [modules.Root]);
-        Assert.Contains(invalid.Diagnostics, problem => problem.Rule == "item.use" && problem.JsonPath == "$.use.operations[0].rounds");
-        Assert.Contains(invalid.Diagnostics, problem => problem.Rule == "item.use" && problem.JsonPath == "$.use.operations[0].values");
+        Assert.Contains(invalid.Diagnostics, problem => problem.Rule == "item.use" && problem.JsonPath == "$.use.operations[0].rounds" && problem.Message.Contains("no combat definition", StringComparison.Ordinal));
         Assert.DoesNotContain(invalid.Diagnostics, problem => problem.Rule == "item.use" && problem.JsonPath == "$.use.duration_days");
 
         (int schemaCode, string schemaText) = CampaignTests.Run(modules, "schema", "item", "--json");

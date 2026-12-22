@@ -74,6 +74,7 @@
             "revive": [
               {
                 "op": "heal",
+                "track": "hit_points",
                 "amount": "1",
                 "to": "self"
               },
@@ -116,5 +117,6 @@
         }
       ]
     }
-  ]
+  ],
+  "outside_combat": "continue"
 }

@@ -446,10 +446,19 @@ A condition may declare **values** with defaults (`{ "amount": 5 }`) that
 modifiers and its start- and end-of-turn operations read them as
 `condition.amount`, so a save that ends the condition is an end-of-turn check.
 A party member's conditions keep their values and timers when an encounter
-fight ends or the game is saved during it. Nothing counts combat rounds
-outside a fight, so any rounds left run out as game time instead, each the
-combat's `round_seconds` long. A condition applied without `rounds` lasts
-until something removes it.
+fight ends or the game is saved during it. `rounds` sets a timer on the game
+clock, at the combat's `round_seconds` each, in a fight or out of one. While
+the holder takes turns in a fight, those turns are counted instead, so
+"1 round" covers its next turn whatever the initiative order. A condition
+applied without `rounds` lasts until something removes it.
+
+Outside a fight nobody takes turns, so a condition with `each_turn` or
+`end_of_turn` must say what happens there, unless it also has `each_step` or
+`each_action_turn` (`condition.outside-combat`). `"outside_combat": "end"`
+removes it when the fight ends. `"continue"` runs its turn effects on the game
+clock, once per `round_seconds`, until it ends; it may then also be applied
+outside a fight, so its operations must be ones that run there.
+
 A carried item may instead declare a `use` object for campaign-time
 consumption. Its operations use the existing `damage`, `heal`,
 `apply_condition` and `remove_condition` vocabulary, and `duration_days` is an
@@ -471,11 +480,10 @@ duration expression is evaluated once on use in the selected member's
 `self`, campaign and area scope. It is fictional campaign time: `ElapsedDays`
 advances through authored rest and training, and the resulting absolute day
 is saved in the character's optional `condition_expiry_days` map. Consumable
-conditions remain ordinary durable conditions; combat rounds, transient
-condition values and turn hooks are invalid in this path. Validation and
-runtime expression failures identify paths such as
-`$.use.operations[0].track`, `$.use.operations[0].rounds`,
-`$.use.operations[0].values` and `$.use.duration_days`.
+conditions remain ordinary durable conditions; one that ends with a fight is
+invalid in this path. Validation and runtime expression failures identify
+paths such as `$.use.operations[0].track`, `$.use.operations[0].condition`
+and `$.use.duration_days`.
 
 An item definition may also declare per-copy **instance state**, **curses**,
 **charges/decay**, and **in-combat use**:
@@ -635,7 +643,19 @@ and budgets. A controller chooses from the current legal commands; the same
 resolver applies commands from a player, a CLI script or an automatic
 controller. That covers one-action rounds and several-action turns without
 making the procedure itself scriptable. Waiting for a choice does not spend
-resources, roll dice or advance a turn.
+resources, roll dice, advance a turn or pass time.
+
+A fight on its own screen runs on the campaign's clock. The clock holds while
+anyone chooses and moves as each turn's result plays out. A round lasts
+`round_seconds`; each turn takes an equal share of what is left of it, so a
+round adds up exactly even when fighters drop out. A reaction belongs to the
+turn it interrupts and adds nothing, nor does a round under `time_stop`. The
+world is live while a turn plays out: timers, pulses and conditions fall due,
+and what reaches a party member at its place in the world reaches the fighter.
+Nobody on the map can attack the party meanwhile, and events other than
+`effect` wait for the fight's end. The clock moves only after the result is
+kept. If something due then fails, the clock stays at that moment, the turn
+stands, and `combat continue` plays the rest of its time.
 
 An offered movement path retains the target IDs used to calculate its legal
 destinations. An explicit path must match the action's first selected target;
@@ -1505,7 +1525,7 @@ name a location within that owner, so re-read an item address after moving it.
 The `pack` and `balances` script slices key `by_member` by character ID.
 
 A creature's durable combat state (its tracks, conditions with their bound
-values, timers in combat rounds, exploration steps, campaign days and clock
+values, turns left in a fight, timers in exploration steps, campaign days and clock
 milliseconds, casts left and, for a monster, defeat) has one saved form, written with each
 party character and, for a tactics body's members, in the `tactics` state
 section with the body. The tactics domain acts on that state itself, so a
@@ -1514,7 +1534,7 @@ reservations, facing, readiness) is not part of it. A clock-millisecond timer
 is authored on the operation that applies the condition: `apply_condition`'s
 `duration_ms`, for a timed action's hit, an event, an item or a spell, ends it
 when the campaign clock reaches it, in a real-time or stepped area, in place of
-the owner's `duration_days` or `duration_steps`. A turn-based action counts
+the owner's `duration_days` or `duration_steps`. A turn-based action uses
 `rounds` instead, and the check refuses `duration_ms` there
 (`action.duration-ms`).
 

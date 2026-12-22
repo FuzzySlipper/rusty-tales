@@ -50,6 +50,7 @@ public sealed class OverheadTerrainAndTransportTests
                 "name": "Scout",
                 "levels": [{ "xp": 0, "hp": "20" }]
               },
+              { "type": "condition", "id": "fight_only", "name": "Fight only", "modifiers": [], "outside_combat": "end" },
               {
                 "type": "condition",
                 "id": "mire_blight",
@@ -709,10 +710,10 @@ public sealed class OverheadTerrainAndTransportTests
                 }
               },
               "5": {
-                "name": "CombatRounds",
+                "name": "FightOnly",
                 "tile": 0,
                 "on_step": {
-                  "operations": [{ "op": "apply_condition", "condition": "voyage-rules:mire_blight", "rounds": "2", "to": "self" }]
+                  "operations": [{ "op": "apply_condition", "condition": "voyage-rules:fight_only", "to": "self" }]
                 }
               },
               "6": {
@@ -752,7 +753,7 @@ public sealed class OverheadTerrainAndTransportTests
         Assert.Contains(set.Diagnostics, d => d.Rule == "tileset.on-step" && d.JsonPath?.Contains(".tiles.3.on_step.member", StringComparison.Ordinal) == true);
         Assert.Contains(set.Diagnostics, d => d.Rule == "tileset.on-step" && d.JsonPath?.Contains(".tiles.3.on_step.duration_steps", StringComparison.Ordinal) == true);
         Assert.Contains(set.Diagnostics, d => d.Rule == "tileset.on-step" && d.JsonPath?.Contains(".tiles.4.on_step.operations[0].track", StringComparison.Ordinal) == true);
-        Assert.Contains(set.Diagnostics, d => d.Rule == "tileset.on-step" && d.JsonPath?.Contains(".tiles.5.on_step.operations[0].rounds", StringComparison.Ordinal) == true);
+        Assert.Contains(set.Diagnostics, d => d.Rule == "tileset.on-step" && d.JsonPath?.Contains(".tiles.5.on_step.operations[0].condition", StringComparison.Ordinal) == true);
         Assert.Contains(set.Diagnostics, d => d.Rule == "tileset.on-step" && d.JsonPath?.Contains(".tiles.6.on_step.duration_steps", StringComparison.Ordinal) == true);
         Assert.Contains(set.Diagnostics, d => d.JsonPath?.Contains(".tiles.7.passable_when", StringComparison.Ordinal) == true);
         Assert.Contains(set.Diagnostics, d => d.Rule == "area.entry" && d.JsonPath?.Contains(".entries.in_wall.at", StringComparison.Ordinal) == true);

@@ -331,7 +331,9 @@ export function createControls(send, ui) {
       : [];
     const skip = fight.done
       ? button('Continue', () => send({ action: 'continue' }), { 'data-focus-key': 'combat:continue' })
-      : element('span', { class: 'gb-muted' }, decision ? 'Choose a combat decision.' : 'Combat is advancing.');
+      : fight.stopped
+        ? button('Go on', () => send({ action: 'combat-continue' }), { 'data-focus-key': 'combat:go-on' })
+        : element('span', { class: 'gb-muted' }, decision ? 'Choose a combat decision.' : 'Combat is advancing.');
 
     const powerButtons = hasVariablePower
       ? [

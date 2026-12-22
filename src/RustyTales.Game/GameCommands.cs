@@ -685,6 +685,9 @@ internal static class GameCommands
                     session.CombatAction(engine, Text(payload, "actor"), CombatActionId(payload), CombatTargets(payload), CombatPath(payload), power);
                     break;
                 }
+                case "combat-continue":
+                    session.CombatContinue();
+                    break;
                 case "combat-end-turn":
                     session.CombatEndTurn(engine, Text(payload, "actor"));
                     break;

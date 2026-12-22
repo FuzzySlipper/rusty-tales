@@ -2035,6 +2035,7 @@ internal static class SchemaCommand
                     new { command = "combat end-turn <actor-id>", description = "End the active actor's turn." },
                     new { command = "combat decide <decision-id> [option-id]", description = "Accept or decline a pending interrupt/post-roll option." },
                     new { command = "combat auto-step", description = "Advance the active manual actor through one automatic Core turn, then restore manual control." },
+                    new { command = "combat continue", description = "Go on with a fight that stopped partway through a turn's time, because something due then failed. The turn itself isn't taken again." },
                 },
                 path = "A path is a semicolon-separated list of x,y cells. Each offered move lists targetIds; choose a path associated with the action's first selected target. A mismatched pair is refused before movement, spending or random price commitment. IDs and choices come from combat.pendingDecision; action IDs are stable machine IDs and do not include display names. CLI does not resolve rules.",
                 spellCosts = "SpellCosts contains known or committed resource prices. A random price remains null until a legal spell is selected, then is retained across save/resume. An accepted selection can report an unaffordable price without casting or spending; inspect the updated choice before retrying.",

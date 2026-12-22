@@ -72,7 +72,7 @@ internal sealed partial class TacticalWorld
     /// </summary>
     internal bool IsHostile(TacticalBody from, TacticalBody to)
     {
-        if (from == to || IsBodyDown(from) || IsBodyDown(to))
+        if (from == to || IsBodyDown(from) || IsBodyDown(to) || IsAwayFighting(from) || IsAwayFighting(to))
         {
             return false;
         }

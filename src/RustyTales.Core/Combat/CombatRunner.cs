@@ -556,7 +556,7 @@ public sealed partial class CombatRunner
     {
         foreach (Conditions.ActiveCondition entry in combatant.ActiveConditions.Entries.ToList())
         {
-            if (entry.Expiry.Kind != Conditions.ConditionExpiryKind.Rounds)
+            if (entry.TurnsLeft is not decimal turns)
             {
                 continue;
             }
@@ -568,10 +568,9 @@ public sealed partial class CombatRunner
                 continue;
             }
 
-            decimal left = entry.Expiry.DecimalValue - 1;
-            if (left > 0)
+            if (turns > 1)
             {
-                entry.Expiry = Conditions.ConditionExpiry.Rounds(left);
+                entry.TurnsLeft = turns - 1;
                 continue;
             }
 
@@ -1561,20 +1560,19 @@ public sealed partial class CombatRunner
                 Dictionary<string, decimal>? boundValues = operation.TryGetProperty("values", out JsonElement values)
                     ? values.EnumerateObject().ToDictionary(value => value.Name, value => Number(owner, $"{path}.values.{value.Name}", scope))
                     : null;
-                Conditions.ConditionExpiry? expiry = rounds is decimal timed
-                    ? Conditions.ConditionExpiry.Rounds(timed)
-                    : null;
-                who.ActiveConditions.Apply(condition, expiry, boundValues, replaceValues: true, replaceExpiry: false);
-                if (rounds is decimal)
+                bool wasForRounds = who.ActiveConditions.Find(condition)?.TurnsLeft is not null;
+                who.ActiveConditions.Apply(condition, null, boundValues, replaceValues: true, replaceExpiry: false);
+                if (rounds is decimal timed)
                 {
+                    HoldForRounds(who, condition, timed);
                     if (who == _turn)
                     {
                         who.AppliedThisTurn.Add(condition);
                     }
                 }
-                else
+                else if (wasForRounds)
                 {
-                    who.ActiveConditions.ClearExpiry(condition, Conditions.ConditionExpiryKind.Rounds);
+                    who.ActiveConditions.ClearExpiry(condition);
                 }
 
                 Record(new ConditionFact(who.DisplayName, condition.Name, true, rounds, condition), before, who);
@@ -2034,6 +2032,7 @@ public sealed partial class CombatRunner
     private void Escape(Combatant creature)
     {
         creature.Escaped = true;
+        StopCountingTurns(creature);
         creature.Defeated = true;
         UpdateDepths();
         Record(new EscapedFact(creature.DisplayName), subject: creature);
@@ -2255,6 +2254,11 @@ public sealed partial class CombatRunner
         }
 
         combatant.Defeated = defeated;
+        if (!TakesTurns(combatant))
+        {
+            StopCountingTurns(combatant);
+        }
+
         UpdateDepths();
         Record(defeated ? new DefeatedFact(combatant.DisplayName) : new ReturnedFact(combatant.DisplayName), subject: combatant);
         return defeated;

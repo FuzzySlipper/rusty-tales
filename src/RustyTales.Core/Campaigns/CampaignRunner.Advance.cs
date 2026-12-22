@@ -42,6 +42,23 @@ public sealed partial class CampaignRunner
         return AdvanceTimeline(deadline, ExactCalendarTime + deltaGameMs, dice, null, facts, null, discretePassage, relative: true);
     }
 
+    private int _timelineDepth;
+
+    /// <summary>Whether the clock is being moved now, by something that has not finished with it.</summary>
+    internal bool ClockIsMoving => _timelineDepth > 0;
+
+    /// <summary>
+    /// Plays <paramref name="gameMs"/> of a turn-based fight: calendar time, with the clock's steps
+    /// where the area runs them. <paramref name="left"/> hears how much is still to play each time it moves.
+    /// </summary>
+    internal void PlayFightTime(decimal gameMs, ITalesRandom random, List<PlayFact> facts, Action<decimal> left)
+    {
+        decimal target = ExactCalendarTime + gameMs;
+        ClockDeadline deadline = new(ClockTimeBasis.Calendar, checked((long)decimal.Floor(target)));
+        DiceRoller dice = new(random, _state.Seed, "tales.clock.advance");
+        AdvanceTimeline(deadline, target, dice, EvaluateClock().RunsClock ? random : null, facts, null, relative: true, left: left);
+    }
+
     /// <summary>How much due work may run at one moment before the game stops with a report instead of never moving on.</summary>
     private const int ClockWorkRunsPerInstant = 100_000;
 
@@ -64,7 +81,38 @@ public sealed partial class CampaignRunner
         List<PlayFact> facts,
         Func<string?>? stopReason,
         bool discretePassage = false,
-        bool relative = false)
+        bool relative = false,
+        Action<decimal>? left = null)
+    {
+        _timelineDepth++;
+        ClockAdvanceResult result;
+        try
+        {
+            result = MoveTimeline(requested, targetExactGame, dice, stepRandom, facts, stopReason, discretePassage, relative, left);
+        }
+        finally
+        {
+            _timelineDepth--;
+        }
+
+        if (!ClockIsMoving && Fights.WaitsForClock)
+        {
+            Fights.ResumeCombat(dice.Random, facts);
+        }
+
+        return result;
+    }
+
+    private ClockAdvanceResult MoveTimeline(
+        ClockDeadline requested,
+        decimal targetExactGame,
+        DiceRoller dice,
+        ITalesRandom? stepRandom,
+        List<PlayFact> facts,
+        Func<string?>? stopReason,
+        bool discretePassage,
+        bool relative,
+        Action<decimal>? reportLeft)
     {
         CalendarConfig calendar = Calendar;
         targetExactGame = Math.Max(ExactCalendarTime, targetExactGame);
@@ -125,6 +173,7 @@ public sealed partial class CampaignRunner
             _state.Time.GameFractionMs = nextExact - _state.Time.GameMs;
             _state.ElapsedDays = calendar.GameMsToDays(_state.Time.GameMs);
             leftExact = nextExact;
+            reportLeft?.Invoke(targetExactGame - nextExact);
             left = LeftAt(requested.Basis);
             long nextGame = _state.Time.GameMs;
             if (discretePassage && (nextSim != nowSim || nextGame != nowGame))

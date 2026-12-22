@@ -203,7 +203,8 @@ internal sealed record CommandHelp(string Name, string Summary, Func<string> Usa
             Add --combat-control manual to suspend the party at a fight. Combat commands include
             combat inspect, combat control <actor-id> auto|manual, combat action <actor-id> <action-id>
             [target-id...] [--target <id>]... [--targets <id>,...] [--path <x,y;x,y>] (quote IDs containing spaces), combat move, combat end-turn, combat decide and
-            combat auto-step (one automatic turn, then manual control); `tales schema live-combat`
+            combat auto-step (one automatic turn, then manual control) and combat continue (after
+            a turn's time stopped partway); `tales schema live-combat`
             shows the complete grammar and JSON shape. Use combat control ... auto for a persistent takeover.
             --save writes the state at the end, including a pending fight; --load continues a save exactly.
             --fail-on-refusal turns scripted command refusals into diagnostics and exit code 1.

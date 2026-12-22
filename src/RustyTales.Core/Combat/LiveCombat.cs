@@ -528,12 +528,13 @@ public sealed record CombatCommandResult(
     public static CombatCommandResult AcceptedResult(CombatObservation observation) => new(true, null, observation);
 }
 
-/// <summary>A condition a combatant holds: when it ends, its values and when it next emits.</summary>
+/// <summary>A condition a combatant holds: when it ends, its values, when it next emits, and the holder's turns left of one given in rounds.</summary>
 public sealed record CombatConditionState(
     string ConditionId,
     Conditions.ConditionExpiry Expiry,
     IReadOnlyDictionary<string, decimal> Values,
-    long? NextEmitGameMs);
+    long? NextEmitGameMs,
+    decimal? TurnsLeft = null);
 
 /// <summary>Per-copy item state tracked across a combat continuation.</summary>
 public sealed record CombatItemState(
@@ -553,7 +554,7 @@ public sealed record CombatItemState(
 public sealed class CombatContinuationState
 {
     /// <summary>The only format this version reads. A fight saved in another is refused.</summary>
-    public const int CurrentFormat = 2;
+    public const int CurrentFormat = 3;
 
     public int Format { get; set; } = CurrentFormat;
 
@@ -573,6 +574,15 @@ public sealed class CombatContinuationState
 
     /// <summary>Whether the active actor has completed start-of-turn preparation.</summary>
     public bool TurnPrepared { get; set; }
+
+    /// <summary>How much of the round its turns have shared out, in game milliseconds.</summary>
+    public decimal RoundElapsedMs { get; set; }
+
+    /// <summary>Time the turns taken still owe the campaign's clock, in game milliseconds; the fight plays it before it goes on.</summary>
+    public decimal OwedMs { get; set; }
+
+    /// <summary>What the active turn costs the clock.</summary>
+    public CombatTurnTime TurnTime { get; set; }
 
     /// <summary>Index into the fixed initiative order when initiative is not elective.</summary>
     public int TurnIndex { get; set; }

@@ -776,6 +776,12 @@ public static class CharacterImport
     {
         foreach (ActiveCondition held in character.ActiveConditions.Entries.ToList())
         {
+            if (held.NextTurnMs is not null)
+            {
+                held.NextTurnMs = null;
+                log.Add($"Stopped the turns of condition '{held.Condition.QualifiedId}' until the next campaign.");
+            }
+
             if (!held.Expiry.IsPermanent)
             {
                 character.ActiveConditions.Remove(held.Condition);

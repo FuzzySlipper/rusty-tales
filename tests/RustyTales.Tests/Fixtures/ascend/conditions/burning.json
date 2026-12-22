@@ -10,6 +10,7 @@
   "each_turn": [
     {
       "op": "damage",
+      "track": "hit_points",
       "amount": "condition.amount",
       "to": "self"
     }
@@ -29,5 +30,6 @@
         ]
       }
     }
-  ]
+  ],
+  "outside_combat": "continue"
 }

@@ -198,7 +198,8 @@ public sealed class RestTests
             Assert.Single(first.OfType<FightFact>());
             Assert.Contains(first, fact => fact is TextFact { Text: "The wanderer departs." });
             Assert.DoesNotContain(first, fact => fact.Describe().Contains("recovers", StringComparison.Ordinal) || fact is TextFact { Text: "Safe travels." });
-            Assert.Equal(1, runner.State.ElapsedDays);
+            // A day's rest, and the wanderer's one-minute round.
+            Assert.Equal(1 + (60m / 86_400m), runner.State.ElapsedDays);
             Assert.Equal(1, party[0].Tracks["hit_points"].Current);
             Assert.NotNull(party[0].Prepared);
             Assert.False(runner.State.Ended);

@@ -384,6 +384,9 @@ public sealed class CampaignState
         }
     }
 
+    /// <summary>Whether <paramref name="character"/> is in the fight now waiting for a command: the whole party is.</summary>
+    public bool IsFighting(RustyTales.Core.Characters.Character character) => PendingCombat is not null && Party.Contains(character);
+
     /// <summary>The campaign's time (<see cref="RustyTales.Core.Domains.ClockDomain"/>); unsaved time without that domain.</summary>
     public RustyTales.Core.Domains.CampaignTime Time => RustyTales.Core.Domains.ClockDomain.Find(Domains) ?? _noTime;
 

@@ -385,6 +385,7 @@ internal static class PlayCommand
 
         return command switch
         {
+            CombatContinueCommand => runner.Fights.ResumeCombat(random),
             CombatControlCommand control => runner.Fights.SetCombatController(control.ActorId, control.Mode, random),
             CombatUseActionCommand action => runner.Fights.SubmitCombat(new CombatCommand.UseAction(action.ActorId, action.ActionId, action.TargetIds, action.Path, action.Power), random),
             CombatMoveCommand move => runner.Fights.SubmitCombat(new CombatCommand.UseAction(move.ActorId, move.ActionId, [move.TargetId], move.Path), random),

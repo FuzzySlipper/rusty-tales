@@ -10,6 +10,8 @@ namespace RustyTales.Core.Combat;
 /// <summary>Captures and restores a live combat without replaying its setup.</summary>
 public sealed partial class CombatRunner
 {
+    private readonly List<(CombatFact Fact, CombatFactState State)> _capturedFacts = [];
+
     /// <summary>
     /// Takes a primitive snapshot of the live owner at its current boundary.
     /// The snapshot contains no evaluator, delegate or random-stream handle;
@@ -26,6 +28,9 @@ public sealed partial class CombatRunner
             CombatInitialized = _combatInitialized,
             RoundOpen = _roundOpen,
             TurnPrepared = _turnPrepared,
+            RoundElapsedMs = _roundElapsedMs,
+            OwedMs = OwedMs,
+            TurnTime = _turnTime,
             TurnIndex = _turnIndex,
             ActiveActorId = _activeActor?.Id,
             LastActorId = _lastActor?.Id ?? _lastActorId,
@@ -53,7 +58,7 @@ public sealed partial class CombatRunner
             Lighting = _combatLighting,
             RandomScope = _dice.RandomScope,
             NextRandomKey = _dice.NextRandomKey,
-            Facts = _facts.Select(fact => new CombatFactState(fact.Kind, fact.Describe(), fact.Rolls, fact.SubjectIds, fact.TargetIds)).ToList(),
+            Facts = CaptureFacts(),
         };
 
         foreach (Combatant member in Everyone)
@@ -67,6 +72,31 @@ public sealed partial class CombatRunner
         CaptureScheduleAndEffects(state);
 
         return state;
+    }
+
+    /// <summary>The facts as saved. The fight is captured after every turn, so what an earlier capture described is kept.</summary>
+    private List<CombatFactState> CaptureFacts()
+    {
+        for (int index = 0; index < _facts.Count; index++)
+        {
+            CombatFact fact = _facts[index];
+            if (index < _capturedFacts.Count && ReferenceEquals(_capturedFacts[index].Fact, fact))
+            {
+                continue;
+            }
+
+            (CombatFact, CombatFactState) captured = (fact, new CombatFactState(fact.Kind, fact.Describe(), fact.Rolls, fact.SubjectIds, fact.TargetIds));
+            if (index < _capturedFacts.Count)
+            {
+                _capturedFacts[index] = captured;
+            }
+            else
+            {
+                _capturedFacts.Add(captured);
+            }
+        }
+
+        return _capturedFacts.Take(_facts.Count).Select(captured => captured.State).ToList();
     }
 
     /// <summary>Returns the terminal result over the same live sides and facts.</summary>
@@ -194,6 +224,9 @@ public sealed partial class CombatRunner
         _combatInitialized = state.CombatInitialized;
         _roundOpen = state.RoundOpen;
         _turnPrepared = state.TurnPrepared;
+        _roundElapsedMs = state.RoundElapsedMs;
+        OwedMs = state.OwedMs;
+        _turnTime = state.TurnTime;
         _turnIndex = state.TurnIndex;
         _phase = state.Phase;
         _fledSide = state.FledSide;
@@ -526,6 +559,7 @@ public sealed partial class CombatRunner
         {
             Definition definition = Resolve(DefinitionTypes.Condition, condition.ConditionId);
             member.ActiveConditions.Apply(definition, condition.Expiry, condition.Values, condition.NextEmitGameMs, replaceValues: true, replaceExpiry: true);
+            member.ActiveConditions.Find(definition)!.TurnsLeft = condition.TurnsLeft;
         }
 
         member.AppliedThisTurn.Clear();

@@ -417,6 +417,9 @@ internal sealed class SessionRecorder
             case "combat-action":
                 return BuildCombatActionLine(payload) is string actionLine ? [actionLine] : [];
 
+            case "combat-continue":
+                return ["combat continue"];
+
             case "combat-end-turn":
                 if (payload.TryGetProperty("actor", out JsonElement endActorEl) && endActorEl.ValueKind == JsonValueKind.String)
                 {

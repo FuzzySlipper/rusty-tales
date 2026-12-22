@@ -636,6 +636,9 @@ internal static class ConsoleCommands
             case CombatAutoStepCommand:
                 notice = "In live play, use `auto [actor]` or `combat control <actor> auto` to let AI take over.";
                 return false;
+            case CombatContinueCommand:
+                payload = new JsonObject { ["action"] = "combat-continue" };
+                return true;
             case CombatControlCommand control:
             {
                 string? actor = ResolveCombatActor(session, combat, control.ActorId, out notice);

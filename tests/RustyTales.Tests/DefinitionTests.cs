@@ -247,7 +247,7 @@ public sealed class DefinitionTests
         string root = Rules.WriteSmallRuleset(modules);
         modules.Write("rules/burning.json", """
             { "type": "condition", "id": "burning", "name": "Burning", "values": { "amount": 2 }, "modifiers": [ { "stat": "hit", "value": "-condition.heat" } ],
-              "end_of_turn": [ { "op": "damage", "amount": "condition.amount", "to": "self" } ] }
+              "outside_combat": "end", "end_of_turn": [ { "op": "damage", "amount": "condition.amount", "to": "self" } ] }
             """);
         modules.Write("rules/ember.json", """
             { "type": "action", "id": "ember", "name": "Ember", "cost": { "action": 1 }, "target": "enemy",

@@ -439,7 +439,7 @@ public sealed class CombatTests
         using TempModules modules = new();
         string root = DuelRuleset(modules);
         modules.Write("rules/bleeding.json", """
-            { "type": "condition", "id": "bleeding", "name": "Bleeding", "modifiers": [], "each_turn": [ { "op": "damage", "amount": "1", "to": "self" } ] }
+            { "type": "condition", "id": "bleeding", "name": "Bleeding", "modifiers": [], "outside_combat": "end", "each_turn": [ { "op": "damage", "amount": "1", "to": "self" } ] }
             """);
         modules.Write("rules/slash.json", """
             { "type": "action", "id": "slash", "name": "Slash", "cost": { "turn": 1 }, "target": "enemy",
@@ -1280,7 +1280,7 @@ public sealed class CombatTests
         modules.Write("rules/free.json", """{ "type": "action", "id": "free", "name": "Free", "cost": { "turn": 0 }, "target": "self", "always": [ { "op": "heal", "amount": "1" } ] }""");
         modules.Write("rules/no_check.json", """{ "type": "action", "id": "no_check", "name": "No check", "cost": { "turn": 1 }, "target": "enemy", "outcomes": { "success": [] } }""");
         modules.Write("rules/bad_tier.json", """{ "type": "action", "id": "bad_tier", "name": "Bad tier", "cost": { "turn": 1 }, "target": "enemy", "check": "always_hits", "outcomes": { "critical": [] } }""");
-        modules.Write("rules/bad_op.json", """{ "type": "condition", "id": "bad_op", "name": "Bad op", "modifiers": [], "each_turn": [ { "op": "damage", "amount": "1", "to": "target" }, { "op": "explode" } ] }""");
+        modules.Write("rules/bad_op.json", """{ "type": "condition", "id": "bad_op", "name": "Bad op", "modifiers": [], "outside_combat": "end", "each_turn": [ { "op": "damage", "amount": "1", "to": "target" }, { "op": "explode" } ] }""");
         modules.Write("rules/user.json", """
             { "type": "monster", "id": "user", "name": "User", "class": "warrior", "level": 1, "tracks": { "hit_points": "5" },
               "actions": [ { "action": "smite" }, { "action": "smite", "damage": "1", "colour": "2" } ], "xp": 0 }
@@ -1324,7 +1324,7 @@ public sealed class CombatTests
             """);
         modules.Write("rules/always_hits.json", """{ "type": "check", "id": "always_hits", "name": "Always hits", "roll": "20", "target": "10", "succeeds": "at-least" }""");
         modules.Write("rules/hexed.json", """
-            { "type": "condition", "id": "hexed", "name": "Hexed", "modifiers": [], "prevents_actions": true,
+            { "type": "condition", "id": "hexed", "name": "Hexed", "modifiers": [], "outside_combat": "end", "prevents_actions": true,
               "each_turn": [ { "op": "damage", "amount": "3", "to": "self" } ] }
             """);
         modules.Write("rules/hex.json", """

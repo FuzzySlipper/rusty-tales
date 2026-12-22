@@ -1,4 +1,5 @@
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
@@ -70,7 +71,6 @@ public sealed class TacticsCombatPipelineTests
     [InlineData("\"portions\": \"2\",", "portions")]
     [InlineData("\"check_target_bonus\": \"1\",", "check_target_bonus")]
     [InlineData("\"location_outcomes\": { \"head\": [{ \"op\": \"damage\", \"track\": \"hp\", \"amount\": \"1\" }] },", "location_outcomes")]
-    [InlineData("\"always\": [{ \"op\": \"apply_condition\", \"condition\": \"pained\", \"rounds\": \"2\" }],", "always[0].rounds")]
     [InlineData("\"always\": [{ \"op\": \"flee\" }],", "always[0] is a flee operation")]
     [InlineData("\"always\": [{ \"op\": \"apply_condition\", \"condition\": \"burst\" }],", "always[0].condition is tac-rules:burst")]
     public void CombatActionStruckOnTheMap_WithWhatOnlyATurnFightRuns_IsRefused(string field, string named)
@@ -87,6 +87,50 @@ public sealed class TacticsCombatPipelineTests
         Assert.Contains(named, refused.Message, StringComparison.Ordinal);
         Assert.Contains("tac-rules:rifle_shot", refused.Message, StringComparison.Ordinal);
         Assert.EndsWith("combat_action", refused.JsonPath, StringComparison.Ordinal);
+    }
+
+    /// <summary>The world goes on as a separate-screen fight's turns play out, but nobody on the map can attack the party in it (#12105).</summary>
+    [Fact]
+    public void AMapCreatureWaitsUntilThePartysSeparateFightIsOver()
+    {
+        using TempModules scratch = new();
+        string campDir = WritePipelineFixture(scratch);
+        Edit(scratch, "tac-rules/rules.json",
+            ("\"levels\": [{ \"xp\": 0, \"hp\": \"100\" }]", "\"levels\": [{ \"xp\": 0, \"hp\": \"100\" }], \"actions\": [{ \"action\": \"imp_claw\" }]"),
+            ("\"id\": \"imp\",", "\"id\": \"post\", \"name\": \"Post\", \"stats\": { \"aim\": 1 }, \"tracks\": { \"hp\": \"1\", \"armor\": \"0\" }, \"actions\": [], \"xp\": 0 },\n  { \"type\": \"monster\", \"id\": \"imp\","));
+        scratch.Write("tac-camp/fight.json", """
+            [
+              { "type": "encounter", "id": "posts", "name": "Posts", "monsters": [{ "monster": "tac-rules:post", "count": 1 }] },
+              { "type": "event", "id": "spar", "kind": "combat", "encounter": "posts", "combat": "tac-rules:standard_combat" }
+            ]
+            """);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, 7)) { DefaultCombatControl = CombatControlMode.Manual };
+        runner.Begin(DeterministicRandom.Shared);
+
+        // The imp is winding up its strike when the party is taken to its fight.
+        runner.Execute("wait 200ms", DeterministicRandom.Shared);
+        decimal? Hurt() => runner.State.Party[0].Tracks["hp"].Current + runner.State.Party[0].Tracks["armor"].Current;
+        Assert.Equal(150, Hurt());
+        runner.RunEvent(rules.Find(DefinitionTypes.Event, "tac-camp:spar", out _)!, DeterministicRandom.Shared);
+        long before = runner.State.Time.GameMs;
+        for (int round = 0; round < 3; round++)
+        {
+            string actor = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!.ActorId;
+            Assert.True(runner.Fights.SubmitCombat(new CombatCommand.EndTurn(actor), DeterministicRandom.Shared).Accepted);
+        }
+
+        Assert.Equal(before + 18_000, runner.State.Time.GameMs);
+        Assert.Equal(150, Hurt());
+
+        CombatDecision last = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
+        Assert.True(runner.Fights.SubmitCombat(new CombatCommand.UseAction(last.ActorId, last.Actions[0].Id, ["side-2-member-1"]), DeterministicRandom.Shared).Accepted);
+        Assert.Null(runner.State.PendingCombat);
+        runner.Execute("wait 4s", DeterministicRandom.Shared);
+        Assert.True(Hurt() < 150, "The imp should go back to attacking the party.");
     }
 
     private static void Edit(TempModules scratch, string file, params (string Old, string New)[] edits)

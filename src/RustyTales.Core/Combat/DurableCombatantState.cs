@@ -113,9 +113,9 @@ public sealed class DurableCombatantState
 
     /// <summary>
     /// Writes <c>"conditions"</c> and, where it has them, <c>condition_values</c>,
-    /// <c>condition_rounds</c>, <c>condition_expiry_steps</c>,
+    /// <c>condition_expiry_steps</c>,
     /// <c>condition_expiry_days</c>, <c>condition_expiry_ms</c>,
-    /// <c>condition_next_emit_ms</c>, <c>casts_left</c> and <c>"defeated": true</c>.
+    /// <c>condition_next_emit_ms</c>, <c>condition_next_turn_ms</c>, <c>casts_left</c> and <c>"defeated": true</c>.
     /// </summary>
     public void WriteConditions(Utf8JsonWriter writer)
     {
@@ -130,8 +130,8 @@ public sealed class DurableCombatantState
     /// <summary>The fields <see cref="WriteTracks"/> and <see cref="WriteConditions"/> write.</summary>
     public static IReadOnlyList<string> Fields { get; } =
     [
-        "tracks", "pools", "conditions", "condition_values", "condition_rounds", "condition_expiry_steps",
-        "condition_expiry_days", "condition_expiry_ms", "condition_expiry_game_ms", "condition_next_emit_ms", "casts_left", "defeated",
+        "tracks", "pools", "conditions", "condition_values", "condition_expiry_steps",
+        "condition_expiry_days", "condition_expiry_ms", "condition_expiry_game_ms", "condition_next_emit_ms", "condition_next_turn_ms", "casts_left", "defeated",
     ];
 
     /// <summary>

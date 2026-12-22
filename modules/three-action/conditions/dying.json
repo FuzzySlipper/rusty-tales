@@ -88,5 +88,6 @@
         }
       ]
     }
-  ]
+  ],
+  "outside_combat": "continue"
 }

@@ -99,7 +99,7 @@ seed 1
   The party receives 1 × Dagger.
   guards_defeated is now true.
   In the quiet guardroom you bind your wounds and pray.
-  Rest period 1/1 (days); campaign time: 1 days.
+  Rest period 1/1 (days); campaign time: 1.01 days.
   Ada recovers 1 hit points.
   Brom recovers 0 hit points.
   The rattling stops. A draught rises from somewhere to the west.

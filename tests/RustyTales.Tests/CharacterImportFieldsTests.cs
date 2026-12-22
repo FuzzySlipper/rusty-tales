@@ -44,7 +44,7 @@ public sealed class CharacterImportFieldsTests
           "conditions": ["all-fields:marked", "all-fields:tired", "all-fields:lit", "all-fields:dazed", "all-fields:warm", "all-fields:wet"],
           "condition_values": { "all-fields:marked": { "depth": 4 } }, "condition_next_emit_ms": { "all-fields:marked": 90000 },
           "condition_expiry_days": { "all-fields:tired": 40 }, "condition_expiry_steps": { "all-fields:lit": 200 },
-          "condition_rounds": { "all-fields:dazed": 3 }, "condition_expiry_ms": { "all-fields:warm": 5000 },
+          "condition_next_turn_ms": { "all-fields:dazed": 12000 }, "condition_expiry_ms": { "all-fields:warm": 5000 },
           "condition_expiry_game_ms": { "all-fields:wet": 6000 },
           "casts_left": { "classic:sleep": 1 }, "portrait": "art:face",
           "look": { "sprite": "art:body", "choices": { "head": "braided" }, "palette": { "primary": "#5f6e44" } },
@@ -58,11 +58,11 @@ public sealed class CharacterImportFieldsTests
     /// <summary>What a field reads after import when it isn't what it was: null for one cleared, with the log line that says so.</summary>
     private static readonly Dictionary<string, (string? After, string Log)> Changed = new()
     {
-        ["conditions"] = ("""["all-fields:marked"]""", "Cleared temporary campaign condition 'all-fields:tired'."),
+        ["conditions"] = ("""["all-fields:marked", "all-fields:dazed"]""", "Cleared temporary campaign condition 'all-fields:tired'."),
         ["condition_next_emit_ms"] = ("""{ "all-fields:marked": 0 }""", "Restarted the timer of condition 'all-fields:marked'."),
         ["condition_expiry_days"] = (null, "Cleared temporary campaign condition 'all-fields:tired'."),
         ["condition_expiry_steps"] = (null, "Cleared temporary campaign condition 'all-fields:lit'."),
-        ["condition_rounds"] = (null, "Cleared temporary campaign condition 'all-fields:dazed'."),
+        ["condition_next_turn_ms"] = (null, "Stopped the turns of condition 'all-fields:dazed' until the next campaign."),
         ["condition_expiry_ms"] = (null, "Cleared temporary campaign condition 'all-fields:warm'."),
         ["condition_expiry_game_ms"] = (null, "Cleared temporary campaign condition 'all-fields:wet'."),
         ["casts_left"] = (null, "Cleared the casts left in the previous fight."),

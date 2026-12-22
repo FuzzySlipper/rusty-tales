@@ -81,7 +81,10 @@ internal sealed partial class TacticalWorld
     private bool Over => Campaign.Ended || !PartyHere;
 
     /// <summary>Whether active tactical simulation must stop (campaign ended, left this area, or awaiting blocking input), supporting empty-party campaigns (#12016).</summary>
-    private bool SimulationHalted => Campaign.Ended || !IsPartyArea || _context.Runner.IsAwaitingInput();
+    private bool SimulationHalted => Campaign.Ended || !IsPartyArea || _context.Runner.IsWorldHeld();
+
+    /// <summary>Whether <paramref name="body"/> is the party's while it is in a turn-based fight: no one on the map can fight it until that ends.</summary>
+    private bool IsAwayFighting(TacticalBody body) => Campaign.PendingCombat is not null && PlacementOf(body).Party;
 
     /// <summary>The bodies of the party's area at <paramref name="nowMs"/>, placed and with the party body where the party is; null when the area has no tactics.</summary>
     public static TacticalWorld? Open(CampaignContext context, long nowMs) =>

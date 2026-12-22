@@ -388,7 +388,7 @@ public sealed class CombatOperationResumeTests
             { "type": "action", "id": "wait", "name": "Wait", "cost": { "turn": 1 }, "target": "self", "always": [] }
             """);
         modules.Write("rules/focus.json", """
-            { "type": "condition", "id": "focus", "name": "Focus", "modifiers": [],
+            { "type": "condition", "id": "focus", "name": "Focus", "modifiers": [], "outside_combat": "end",
               "each_turn": [
                 { "op": "check", "by": "self", "check": "post_check", "outcomes": {
                   "success": [ { "op": "heal", "amount": "2", "to": "self" } ]

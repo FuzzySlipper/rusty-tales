@@ -230,7 +230,7 @@ public sealed class LiveGameCombatTests
             cliAction += $" --path {string.Join(';', path.Select(cell => $"{cell.X},{cell.Y}"))}";
         }
 
-        File.WriteAllText(actionScript, cliAction + Environment.NewLine);
+        File.WriteAllText(actionScript, cliAction + Environment.NewLine + $"combat end-turn {CliWord(bridge.Command.ActorId)}" + Environment.NewLine);
         string afterPath = Path.Combine(scratch.Root, "bridge-after.json");
         (int actionCode, string actionOutput) = CampaignTests.Run(scratch,
             "play", "--campaign", campaign, "--modules", moduleLibrary,
@@ -252,6 +252,9 @@ public sealed class LiveGameCombatTests
             session.Refresh();
             Run(session, engine, "{ \"action\": \"load\", \"slot\": \"bridge-before\" }");
             Run(session, engine, bridge.Payload);
+            long planned = session.Runner!.State.Time.GameMs;
+            Run(session, engine, JsonSerializer.Serialize(new { action = "combat-end-turn", actor = bridge.Command.ActorId }));
+            Assert.True(session.Runner.State.Time.GameMs > planned);
 
             Assert.Empty(session.Notes);
             Assert.Equal(File.ReadAllText(afterPath), KeptContent.WithoutIdentities(SaveFile.ToJson(session.Runner!.State, session.Set!)));

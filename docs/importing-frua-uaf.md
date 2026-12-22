@@ -111,7 +111,7 @@ Every non-declarative construct is recorded in `conversion-report.json` under `t
 
 | TODO `kind` | Meaning | How to resolve in Rusty Tales |
 | --- | --- | --- |
-| `gpdl-special-ability` | Dungeon Craft `[HookName]` GPDL script in `specialAbilities.txt`. | Replace with declarative `modifiers`, `conditions` (`each_turn`/`each_step`), `actions`, or `reactions` in `<id>-rules` / `<id>-ext`. |
+| `gpdl-special-ability` | Dungeon Craft `[HookName]` GPDL script in `specialAbilities.txt`. | Replace with declarative `modifiers`, `conditions` (`each_turn` with `outside_combat`, or `each_step`), `actions`, or `reactions` in `<id>-rules` / `<id>-ext`. |
 | `gpdl-script` | GPDL script on an item, monster, spell, race, or class (`activate script*`, `savingThrowScript`, etc.). | Port to spell `effect` / `field` operations, item `use` / `combat_use`, or `check` definitions. |
 | `gpdl-event-script` | Embedded GPDL script attached to a Dungeon Craft event. | Split into `set`, `branch`, `effect`, or `check` events (or a compact `scene` definition). |
 | `ckit-hack` | Detected FRUA `CKIT.EXE`, `DIFF.TBL`, `*.PAT`, or `UASHELL.BAT` binary hack. | Inspect what the hack changed (class limits, custom spells, weapon tables, text) and express it cleanly as a `patch` or new definition in `<id>-ext`. |

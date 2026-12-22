@@ -73,6 +73,9 @@ public sealed class DiceRoller
     /// <summary>The next keyed draw ordinal, or zero for a legacy stream roller.</summary>
     public long NextRandomKey => _nextKey;
 
+    /// <summary>The random service it draws from now, for work that keeps streams of its own.</summary>
+    public ITalesRandom Random => _random;
+
     /// <summary>Whether this roller can be reconstructed without retaining a stream.</summary>
     public bool IsKeyed => _scope is not null;
 

@@ -92,6 +92,7 @@ internal sealed record GameAction(string Name, bool Local, bool Recorded, Func<T
         Shared("continue", ask => ask.Leader || ask.Host ? null : "The leader moves the party on after a fight.", recorded: true),
         Shared("pause", ask => ask.Leader || ask.Host ? null : "Only the leader can pause the clock.", recorded: true),
         Shared("play", ask => ask.Table.PlayRefusal(ask), recorded: true),
+        Shared("combat-continue", ask => ask.Leader || ask.Host ? null : "The leader takes a stopped fight on.", recorded: true),
         Shared("combat-action", Fighter, recorded: true),
         Shared("combat-end-turn", Fighter, recorded: true),
         Shared("combat-control", Fighter, recorded: true),

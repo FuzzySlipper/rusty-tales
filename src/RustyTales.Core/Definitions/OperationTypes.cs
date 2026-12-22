@@ -56,8 +56,8 @@ public static class OperationTypes
         [
             new("condition", new ReferenceKind("condition"), true, "The condition."),
             new("values", new MapKind(new TextKind(), new ExpressionKind(ExprType.Number, ActionRoots)), false, "Values for the condition's declared values, worked out now, for example { \"amount\": \"1d6\" }; the rest keep their defaults."),
-            new("rounds", new ExpressionKind(ExprType.Number, ActionRoots), false, "Rounds it lasts, counted at the end of each of the holder's turns, so 1 covers its next turn. If the fight ends first, a party member's rounds left run out as game time, at the combat's round_seconds each. Without it, it lasts until removed."),
-            new("duration_ms", new ExpressionKind(ExprType.Number, ActionRoots), false, "Game-clock milliseconds it lasts, outside turn-based fights (a tactical hit, an event, an item, a spell): it ends when the campaign clock reaches it, in a real-time or stepped area, and takes the place of the owner's duration_days or duration_steps. A turn-based action counts rounds instead."),
+            new("rounds", new ExpressionKind(ExprType.Number, ActionRoots), false, "Rounds it lasts, counted at the end of each of the holder's turns, so 1 covers its next turn. They are also a timer on the game clock, at the combat's round_seconds each: it ends the condition once the holder takes no more turns, as when the fight is over or it is down, and outside a turn-based fight. Without it, it lasts until removed."),
+            new("duration_ms", new ExpressionKind(ExprType.Number, ActionRoots), false, "Game-clock milliseconds it lasts, outside turn-based fights (a tactical hit, an event, an item, a spell): it ends when the campaign clock reaches it, in a real-time or stepped area, and takes the place of the owner's duration_days or duration_steps. A turn-based action uses rounds instead."),
             To,
         ],
         """{ "op": "apply_condition", "condition": "blessed", "rounds": "6" }""");

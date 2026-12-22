@@ -223,11 +223,11 @@ public sealed class ManualReactionParityTests
         using TempModules modules = new();
         string root = Ruleset(modules, """ "always": [ { "op": "apply_condition", "condition": "venom", "rounds": "3" }, { "op": "apply_condition", "condition": "rash", "rounds": "3" } ] """);
         modules.Write("rules/venom.json", $$"""
-            { "type": "condition", "id": "venom", "name": "Venom", "{{moment}}": [
+            { "type": "condition", "id": "venom", "name": "Venom", "outside_combat": "end", "{{moment}}": [
               { "op": "check", "by": "self", "check": "lucky_aim", "outcomes": { "success": [ { "op": "heal", "amount": "1" } ], "failure": [ { "op": "damage", "amount": "2" } ] } },
               { "op": "damage", "amount": "1" } ] }
             """);
-        modules.Write("rules/rash.json", $$"""{ "type": "condition", "id": "rash", "name": "Rash", "{{moment}}": [ { "op": "damage", "amount": "1" } ] }""");
+        modules.Write("rules/rash.json", $$"""{ "type": "condition", "id": "rash", "name": "Rash", "outside_combat": "end", "{{moment}}": [ { "op": "damage", "amount": "1" } ] }""");
         modules.Write("rules/answer.json", """
             { "type": "action", "id": "answer", "name": "Answer", "cost": { "reaction": 0 }, "target": "enemy", "always": [ { "op": "damage", "amount": "1" } ] }
             """);

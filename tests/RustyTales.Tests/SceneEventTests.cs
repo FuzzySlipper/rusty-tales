@@ -232,7 +232,7 @@ public sealed class SceneEventTests
             ] }
             """);
         modules.Write("tale/turn_condition.json", """
-            { "type": "condition", "id": "turn_condition", "name": "Turn condition", "modifiers": [], "each_turn": [] }
+            { "type": "condition", "id": "turn_condition", "name": "Turn condition", "modifiers": [], "outside_combat": "end", "each_turn": [] }
             """);
         modules.Write("tale/bad_turn_hook.json", """
             { "type": "event", "id": "bad_turn_hook", "kind": "effect", "operations": [
@@ -251,10 +251,8 @@ public sealed class SceneEventTests
 
         string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
         ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, repositoryModules]);
-        Assert.Contains(set.Diagnostics, problem => problem.Rule == "event.effect" && problem.JsonPath == "$.operations[0].rounds");
-        Assert.Contains(set.Diagnostics, problem => problem.Rule == "event.effect" && problem.JsonPath == "$.operations[0].values");
         Assert.Contains(set.Diagnostics, problem => problem.Rule == "event.effect" && problem.JsonPath == "$.operations[0].condition");
-        Assert.Contains(set.Diagnostics, problem => problem.Rule == "event.effect" && problem.JsonPath == "$.operations[0].condition" && problem.Message.Contains("Turn hooks", StringComparison.Ordinal));
+        Assert.Contains(set.Diagnostics, problem => problem.Rule == "event.effect" && problem.JsonPath == "$.operations[0].condition" && problem.Message.Contains("ends with the fight", StringComparison.Ordinal));
         Assert.Contains(set.Diagnostics, problem => problem.Rule == "event.effect" && problem.JsonPath == "$.operations[0].condition" && problem.Message.Contains("on_apply", StringComparison.Ordinal));
     }
 

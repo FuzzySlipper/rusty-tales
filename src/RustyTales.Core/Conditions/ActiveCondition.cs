@@ -11,20 +11,17 @@ public enum ConditionExpiryKind
     /// <summary>Lasts until explicitly removed or replaced by a transition/slot.</summary>
     Permanent = 0,
 
-    /// <summary>Combat rounds remaining on a turn-based combatant.</summary>
-    Rounds = 1,
-
     /// <summary>Absolute exploration step count at which the condition ends.</summary>
-    Steps = 2,
+    Steps = 1,
 
     /// <summary>Absolute fictional campaign day at which the condition ends.</summary>
-    Days = 3,
+    Days = 2,
 
     /// <summary>Absolute campaign simulation clock time (<c>Clock.PresentMs</c>) at which the condition ends.</summary>
-    GameMs = 4,
+    GameMs = 3,
 
     /// <summary>Absolute unified systemic game time (<c>CurrentGameMs</c>) at which the condition ends (#12015).</summary>
-    SystemicGameMs = 5,
+    SystemicGameMs = 4,
 }
 
 /// <summary>
@@ -34,8 +31,6 @@ public enum ConditionExpiryKind
 public readonly record struct ConditionExpiry(ConditionExpiryKind Kind, decimal DecimalValue, long LongValue)
 {
     public static ConditionExpiry Permanent => new(ConditionExpiryKind.Permanent, 0m, 0L);
-
-    public static ConditionExpiry Rounds(decimal remaining) => new(ConditionExpiryKind.Rounds, remaining, 0L);
 
     public static ConditionExpiry Steps(long atStep) => new(ConditionExpiryKind.Steps, 0m, atStep);
 
@@ -83,7 +78,27 @@ public sealed class ActiveCondition : IEquatable<ActiveCondition>
     /// <summary>Next campaign <c>GameMs</c> when this condition's periodic emission fires, or null when it does not emit.</summary>
     public long? NextEmitGameMs { get; set; }
 
-    public ActiveCondition Copy() => new(Condition, Expiry, Values, NextEmitGameMs);
+    /// <summary>
+    /// In a turn-based fight, how many of the holder's own turns are left of a condition given in rounds. While
+    /// it is set those turns end the condition and <see cref="Expiry"/>, its timer on the clock, waits. Only the
+    /// fight sets it, and it is gone when the fight ends.
+    /// </summary>
+    public decimal? TurnsLeft { get; set; }
+
+    /// <summary>
+    /// Outside a turn-based fight, the calendar time at which a condition with <c>"outside_combat": "continue"</c>
+    /// next runs its turn effects; null while the holder is in a fight, whose turns run them.
+    /// </summary>
+    public long? NextTurnMs { get; set; }
+
+    /// <summary>Whether <paramref name="condition"/>'s turn effects go on outside a turn-based fight.</summary>
+    public static bool ContinuesOutsideFights(Definition condition) => OutsideCombat(condition) == "continue";
+
+    /// <summary>What <paramref name="condition"/> says happens to it outside a turn-based fight: <c>end</c>, <c>continue</c> or null.</summary>
+    public static string? OutsideCombat(Definition condition) =>
+        condition.Json.TryGetProperty("outside_combat", out JsonElement outside) ? outside.GetString() : null;
+
+    public ActiveCondition Copy() => new(Condition, Expiry, Values, NextEmitGameMs) { TurnsLeft = TurnsLeft, NextTurnMs = NextTurnMs };
 
     public bool Equals(ActiveCondition? other)
     {
@@ -96,6 +111,8 @@ public sealed class ActiveCondition : IEquatable<ActiveCondition>
             || Condition != other.Condition
             || Expiry != other.Expiry
             || NextEmitGameMs != other.NextEmitGameMs
+            || TurnsLeft != other.TurnsLeft
+            || NextTurnMs != other.NextTurnMs
             || Values.Count != other.Values.Count)
         {
             return false;
@@ -120,6 +137,8 @@ public sealed class ActiveCondition : IEquatable<ActiveCondition>
         hash.Add(Condition);
         hash.Add(Expiry);
         hash.Add(NextEmitGameMs);
+        hash.Add(TurnsLeft);
+        hash.Add(NextTurnMs);
         foreach ((string key, decimal value) in Values.OrderBy(e => e.Key, StringComparer.Ordinal))
         {
             hash.Add(key, StringComparer.Ordinal);
@@ -221,6 +240,7 @@ public sealed class ConditionSet
         if (replaceExpiry || expiry is not null)
         {
             existing.Expiry = expiry ?? ConditionExpiry.Permanent;
+            existing.TurnsLeft = null;
         }
 
         if (replaceValues)
@@ -251,12 +271,12 @@ public sealed class ConditionSet
     }
 
     /// <summary>Clears any expiry on <paramref name="condition"/>, leaving it permanent if held.</summary>
-    public void ClearExpiry(Definition condition, ConditionExpiryKind? onlyKind = null)
+    public void ClearExpiry(Definition condition)
     {
-        ActiveCondition? existing = Find(condition);
-        if (existing is not null && (onlyKind is null || existing.Expiry.Kind == onlyKind.Value))
+        if (Find(condition) is ActiveCondition existing)
         {
             existing.Expiry = ConditionExpiry.Permanent;
+            existing.TurnsLeft = null;
         }
     }
 
@@ -291,18 +311,6 @@ public sealed class ConditionSet
         ConditionSet copy = new();
         CopyInto(copy);
         return copy;
-    }
-
-    public bool TryGetRounds(Definition condition, out decimal rounds)
-    {
-        if (Find(condition) is ActiveCondition entry && entry.Expiry.Kind == ConditionExpiryKind.Rounds)
-        {
-            rounds = entry.Expiry.DecimalValue;
-            return true;
-        }
-
-        rounds = 0m;
-        return false;
     }
 
     public bool TryGetExpirySteps(Definition condition, out long steps)
@@ -445,7 +453,6 @@ public sealed class ConditionSet
 
         WriteExpiryMap(writer, "condition_expiry_days", ConditionExpiryKind.Days, (name, e) => writer.WriteNumber(name, e.Expiry.DecimalValue));
         WriteExpiryMap(writer, "condition_expiry_steps", ConditionExpiryKind.Steps, (name, e) => writer.WriteNumber(name, e.Expiry.LongValue));
-        WriteExpiryMap(writer, "condition_rounds", ConditionExpiryKind.Rounds, (name, e) => writer.WriteNumber(name, e.Expiry.DecimalValue));
 
         List<ActiveCondition> withValues = _entries.Where(e => e.Values.Count > 0)
             .OrderBy(e => e.Condition.QualifiedId, StringComparer.Ordinal)
@@ -470,19 +477,27 @@ public sealed class ConditionSet
         WriteExpiryMap(writer, "condition_expiry_ms", ConditionExpiryKind.GameMs, (name, e) => writer.WriteNumber(name, e.Expiry.LongValue));
         WriteExpiryMap(writer, "condition_expiry_game_ms", ConditionExpiryKind.SystemicGameMs, (name, e) => writer.WriteNumber(name, e.Expiry.LongValue));
 
-        List<ActiveCondition> withEmit = _entries.Where(e => e.NextEmitGameMs is not null)
-            .OrderBy(e => e.Condition.QualifiedId, StringComparer.Ordinal)
-            .ToList();
-        if (withEmit.Count > 0)
-        {
-            writer.WriteStartObject("condition_next_emit_ms");
-            foreach (ActiveCondition entry in withEmit)
-            {
-                writer.WriteNumber(entry.Condition.QualifiedId, entry.NextEmitGameMs!.Value);
-            }
+        WriteTimes(writer, "condition_next_emit_ms", entry => entry.NextEmitGameMs);
+        WriteTimes(writer, "condition_next_turn_ms", entry => entry.NextTurnMs);
+    }
 
-            writer.WriteEndObject();
+    private void WriteTimes(Utf8JsonWriter writer, string name, Func<ActiveCondition, long?> time)
+    {
+        List<ActiveCondition> timed = _entries.Where(entry => time(entry) is not null)
+            .OrderBy(entry => entry.Condition.QualifiedId, StringComparer.Ordinal)
+            .ToList();
+        if (timed.Count == 0)
+        {
+            return;
         }
+
+        writer.WriteStartObject(name);
+        foreach (ActiveCondition entry in timed)
+        {
+            writer.WriteNumber(entry.Condition.QualifiedId, time(entry)!.Value);
+        }
+
+        writer.WriteEndObject();
     }
 
     /// <summary>Reads the canonical condition save fields written by <see cref="WriteFields"/>.</summary>
@@ -547,17 +562,6 @@ public sealed class ConditionSet
             }
         });
 
-        ReadHeld(json, at, "condition_rounds", rules, error, missing, (entry, value, path) =>
-        {
-            if (value.ValueKind != JsonValueKind.Number || value.GetDecimal() <= 0)
-            {
-                error(path, "condition_rounds values must be positive numbers.");
-                return;
-            }
-
-            SetUniqueExpiry(entry, ConditionExpiry.Rounds(value.GetDecimal()), path, error);
-        });
-
         ReadHeld(json, at, "condition_expiry_steps", rules, error, missing, (entry, value, path) =>
         {
             if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out long steps) || steps < 0)
@@ -612,13 +616,25 @@ public sealed class ConditionSet
 
             entry.NextEmitGameMs = ms;
         });
+
+        ReadHeld(json, at, "condition_next_turn_ms", rules, error, missing, (entry, value, path) =>
+        {
+            if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out long ms) || ms < 0)
+            {
+                error(path, "condition_next_turn_ms values must be nonnegative whole numbers: the game time, in milliseconds, at which the condition's turn effects next run outside a fight.");
+                return;
+            }
+
+            entry.NextTurnMs = ms;
+        });
     }
 
     /// <summary>The JSON fields <see cref="WriteFields"/> writes.</summary>
     public static IReadOnlyList<string> JsonFields { get; } =
     [
-        "conditions", "condition_values", "condition_rounds", "condition_expiry_steps",
+        "conditions", "condition_values", "condition_expiry_steps",
         "condition_expiry_days", "condition_expiry_ms", "condition_expiry_game_ms", "condition_next_emit_ms",
+        "condition_next_turn_ms",
     ];
 
     private static void SetUniqueExpiry(ActiveCondition entry, ConditionExpiry expiry, string path, Action<string, string> error)

@@ -304,7 +304,7 @@ public sealed class FieldSpellTests
             [
               { "type": "attribute", "id": "mind", "name": "Mind", "min": 3, "max": 18, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "condition", "id": "bleed", "name": "Bleed", "modifiers": [], "each_turn": [{ "op": "damage", "track": "hp", "amount": "1", "to": "self" }] },
+              { "type": "condition", "id": "bleed", "name": "Bleed", "modifiers": [], "outside_combat": "end", "each_turn": [{ "op": "damage", "track": "hp", "amount": "1", "to": "self" }] },
               { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["mind"], "attribute_roll": "3d6", "assignment": "in-order" },
               { "type": "class", "id": "sage", "name": "Sage", "levels": [{ "xp": 0, "hp": "10" }], "actions": [] },
               {
