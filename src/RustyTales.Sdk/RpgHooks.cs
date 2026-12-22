@@ -331,7 +331,7 @@ public static class RpgHooks
     /// <summary>Asked when distributing an experience award across party members; return JSON per-member XP shares or null for default experience_to splitting.</summary>
     public static HookPoint<ProgressionXpDistributeQuery, ProgressionXpDistributeAnswer> ProgressionXpDistribute { get; } = new(
         "progression.xp_distribute",
-        "Asked before an experience award is split among party members (read-only). Return a JSON array of per-member XP numbers in party order (for example \"[450, 450, 0]\") or a JSON object keyed by character ID, name, or 1-based member index (for example \"{\\\"aria\\\": 450, \\\"borin\\\": 450}\"), or null/undefined to use the ruleset's default experience_to splitting.",
+        "Asked before an experience award is split among party members (read-only). Return a JSON array of per-member XP numbers in party order (for example \"[450, 450, 0]\") or a JSON object keyed by character ID (for example \"{\\\"aria.1\\\": 450, \\\"borin.2\\\": 450}\"), or null/undefined to use the ruleset's default experience_to splitting.",
         [
             new("source", ExprType.Text, "Origin of the XP award (for example \"experience\" or \"combat\")."),
             new("amount", ExprType.Number, "Total XP award after xp_multiplier and keyed XP modifiers."),
@@ -635,8 +635,10 @@ public static class RpgHooks
         "Asked when a character casts a field-castable spell via `cast`, after costs are paid. Return true to handle the spell effect in TypeScript (skipping default field.text/field.operations), or false/null/undefined to run the spell's authored field block.",
         [
             new("caster", ExprType.Text, "Name of the party member casting the spell."),
+            new("caster_id", ExprType.Text, "Character ID of the caster."),
             new("spell", ExprType.Text, "Spell definition qualified ID (module:id).", "spell"),
-            new("target", ExprType.Text, "Resolved target label (ally name, direction, or empty string)."),
+            new("target", ExprType.Text, "Resolved target label (ally's name, direction, or empty string)."),
+            new("target_id", ExprType.Text, "Character ID of the party member it targets, or \"\"."),
             new("arg", ExprType.Text, "Raw trailing argument passed to `cast` (empty string when omitted)."),
             new("area", ExprType.Text, "Current area qualified ID (module:id).", "area"),
             new("x", ExprType.Number, "Party grid X coordinate."),
@@ -646,8 +648,10 @@ public static class RpgHooks
         query =>
         [
             ("caster", ScriptArg.Of(query.Caster)),
+            ("caster_id", ScriptArg.Of(query.CasterId)),
             ("spell", ScriptArg.Of(query.Spell)),
             ("target", ScriptArg.Of(query.Target)),
+            ("target_id", ScriptArg.Of(query.TargetId)),
             ("arg", ScriptArg.Of(query.Arg)),
             ("area", ScriptArg.Of(query.Area)),
             ("x", ScriptArg.Of(query.X)),
@@ -673,7 +677,8 @@ public static class RpgHooks
             new("max_power", ExprType.Number, "Maximum allowed cast power level for this cast (>= 1)."),
             new("succeeded", ExprType.Boolean, "True if cast succeeded (or spell declares no power.success check); false if it fizzled/backfired."),
             new("backfired", ExprType.Boolean, "True if the cast failed and triggered power.backfire."),
-            new("target", ExprType.Text, "Resolved target label (ally name, direction, or empty string)."),
+            new("target", ExprType.Text, "Resolved target label (ally's name, direction, or empty string)."),
+            new("target_id", ExprType.Text, "Character ID of the party member it targets, or \"\"."),
             new("arg", ExprType.Text, "Raw trailing target/argument token (empty string when omitted)."),
             new("area", ExprType.Text, "Current area qualified ID (module:id).", "area"),
             new("x", ExprType.Number, "Party grid X coordinate."),
@@ -691,6 +696,7 @@ public static class RpgHooks
             ("succeeded", ScriptArg.Of(query.Succeeded)),
             ("backfired", ScriptArg.Of(query.Backfired)),
             ("target", ScriptArg.Of(query.Target)),
+            ("target_id", ScriptArg.Of(query.TargetId)),
             ("arg", ScriptArg.Of(query.Arg)),
             ("area", ScriptArg.Of(query.Area)),
             ("x", ScriptArg.Of(query.X)),
@@ -742,8 +748,10 @@ public static class RpgHooks
         "Raised after a party member finishes casting an out-of-combat spell (whether resolved by spell.cast_context, spell.field_cast, authored field operations, or fizzle/backfire).",
         [
             new("caster", ExprType.Text, "Name of the party member who cast the spell."),
+            new("caster_id", ExprType.Text, "Character ID of the caster."),
             new("spell", ExprType.Text, "Spell definition qualified ID (module:id).", "spell"),
-            new("target", ExprType.Text, "Resolved target label (ally name, direction, or empty string)."),
+            new("target", ExprType.Text, "Resolved target label (ally's name, direction, or empty string)."),
+            new("target_id", ExprType.Text, "Character ID of the party member it targets, or \"\"."),
             new("arg", ExprType.Text, "Raw trailing argument passed to `cast` (empty string when omitted)."),
             new("area", ExprType.Text, "Current area qualified ID (module:id).", "area"),
             new("x", ExprType.Number, "Party grid X coordinate."),
@@ -758,8 +766,10 @@ public static class RpgHooks
         raised =>
         [
             ("caster", ScriptArg.Of(raised.Caster)),
+            ("caster_id", ScriptArg.Of(raised.CasterId)),
             ("spell", ScriptArg.Of(raised.Spell)),
             ("target", ScriptArg.Of(raised.Target)),
+            ("target_id", ScriptArg.Of(raised.TargetId)),
             ("arg", ScriptArg.Of(raised.Arg)),
             ("area", ScriptArg.Of(raised.Area)),
             ("x", ScriptArg.Of(raised.X)),
@@ -1076,7 +1086,7 @@ public static class RpgHooks
             new("context", ExprType.Text, "Use context name (\"field\", \"combat\", \"menu\", \"npc\", or custom)."),
             new("actor", ExprType.Text, "Display name of the character using the item."),
             new("actor_id", ExprType.Text, "Stable character or combatant ID of the user."),
-            new("target", ExprType.Text, "Target member name/ID/token, or \"\" when untargeted."),
+            new("target", ExprType.Text, "Character ID of the party member it targets, the other target as it was typed, or \"\"."),
             new("item", ExprType.Text, "Qualified item definition ID (module:id).", "item"),
             new("place", ExprType.Text, "Canonical item copy place handle (or combat item key)."),
             new("charges", ExprType.Number, "Remaining charges on this copy (-1 when untracked)."),
@@ -1807,8 +1817,10 @@ public sealed record CombatEndedRaised(
 /// <summary>Asked when a party member casts a field spell.</summary>
 public sealed record SpellFieldCastQuery(
     string Caster,
+    string CasterId,
     string Spell,
     string Target,
+    string TargetId,
     string Arg,
     string Area,
     int X,
@@ -1829,6 +1841,7 @@ public sealed record SpellCastContextQuery(
     bool Succeeded,
     bool Backfired,
     string Target,
+    string TargetId,
     string Arg,
     string Area,
     int X,
@@ -1856,8 +1869,10 @@ public sealed record SpellCombatCastAnswer(bool? Handled);
 /// <summary>Raised after any field/context spell cast finishes resolving.</summary>
 public sealed record SpellCastRaised(
     string Caster,
+    string CasterId,
     string Spell,
     string Target,
+    string TargetId,
     string Arg,
     string Area,
     int X,

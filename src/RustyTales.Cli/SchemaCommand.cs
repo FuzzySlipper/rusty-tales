@@ -1597,9 +1597,9 @@ internal static class SchemaCommand
         output.Line("and `tales schema gen-steps` show the shapes; saves record each state section's version.");
         output.Line();
         output.Line("A domain's command, clock step, hook or handler acts on the game through its DomainContext, as data does,");
-        output.Line("so saves, replay and facts see it. A creature is named as the player names it (a party member), or a body's");
+        output.Line("so saves, replay and facts see it. A creature is a party member's character ID (ada.1), or a body's");
         output.Line("member by ID (rats.1); each call returns why it was refused, or null:");
-        output.Line("  Creatures()                               the creatures the player commands, in order");
+        output.Line("  Creatures()                               the IDs of the creatures the player commands, in order");
         output.Line("  RunOperations(operations, creature)       runs an operations definition's operations on the creature");
         output.Line("  RunEvent(event)                           runs an event chain now, or queues it while the game waits");
         output.Line("  Evaluate(expression, creature?)           a ruleset expression's value, with self the creature");

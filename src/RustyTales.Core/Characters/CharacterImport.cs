@@ -340,14 +340,16 @@ public static class CharacterImport
         }
 
         MapCreation(source, rules, log);
+        ModuleStamp? sourceRuleset = knownRuleset ?? sourceStamps.FirstOrDefault(stamp => stamp.Id == targetRuleset.Id);
+        // This ruleset's own characters may go without a race or class, unless creation made them.
+        bool mayLack = sourceRuleset is not null && !source.ContainsKey("creation");
         string? sourceRace = TextOf(source, "race");
-        Definition? race = MapRace(source, rules, log);
+        Definition? race = mayLack && !source.ContainsKey("race") ? null : MapRace(source, rules, log);
         bool sameRace = race is null || (sourceRace is not null && rules.Find(DefinitionTypes.Race, sourceRace, out _) == race);
         bool aged = source.ContainsKey("age");
         MapLifepath(source, rules, log);
-        ModuleStamp? sourceRuleset = knownRuleset ?? sourceStamps.FirstOrDefault(stamp => stamp.Id == targetRuleset.Id);
         bool sameRuleset = sourceRuleset?.Version == targetRuleset.Version;
-        (bool trimmed, List<string> lostBoosts) = MapLevels(source, rules, race, sameRuleset, effectivePolicy, log);
+        (bool trimmed, List<string> lostBoosts) = MapLevels(source, rules, race, sameRuleset, mayLack, effectivePolicy, log);
 
         using JsonDocument mapped = JsonDocument.Parse(source.ToJsonString());
         Character? character = CharacterFile.ReadForImport(mapped.RootElement, rules, targetStamps, (path, message) => log.Add($"{path}: {message}"));
@@ -537,7 +539,7 @@ public static class CharacterImport
     /// than it has, so under the same ruleset only a level given another class here is held to
     /// the class's last. Returns whether any were taken, and their boosts, first to last.
     /// </summary>
-    private static (bool Trimmed, List<string> LostBoosts) MapLevels(JsonObject source, RuleSet rules, Definition? race, bool sameRuleset, CharacterImportPolicy policy, List<string> log)
+    private static (bool Trimmed, List<string> LostBoosts) MapLevels(JsonObject source, RuleSet rules, Definition? race, bool sameRuleset, bool mayLackClass, CharacterImportPolicy policy, List<string> log)
     {
         List<Definition> classes = rules.OfType(DefinitionTypes.Class).ToList();
         List<Definition> allowed = classes;
@@ -546,8 +548,9 @@ public static class CharacterImport
             allowed = Enumerable.Range(0, raceClasses.GetArrayLength()).Select(index => rules.Reference(race, $"$.classes[{index}]")).ToList();
         }
 
-        Definition? fallback = classes.FirstOrDefault(allowed.Contains) ?? classes.FirstOrDefault();
         List<JsonObject> levels = source["levels"] is JsonArray given ? given.OfType<JsonObject>().ToList() : [];
+        bool classless = mayLackClass && source["levels"] is null or JsonArray && levels.All(level => !level.ContainsKey("class"));
+        Definition? fallback = classless ? null : classes.FirstOrDefault(allowed.Contains) ?? classes.FirstOrDefault();
         if (levels.Count == 0 && fallback is not null)
         {
             levels.Add(new JsonObject { ["class"] = fallback.QualifiedId, ["gain"] = 1 });

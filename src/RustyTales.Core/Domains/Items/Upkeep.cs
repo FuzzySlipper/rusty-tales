@@ -72,7 +72,7 @@ public sealed class Upkeep(CampaignRunner runner)
             for (int index = 0; index < State.Party.Count; index++)
             {
                 Character character = State.Party[index];
-                if (liveCombat.CombatantById(character.EffectiveId) is not Combatant liveTarget)
+                if (liveCombat.CombatantById(character.Id) is not Combatant liveTarget)
                 {
                     continue;
                 }

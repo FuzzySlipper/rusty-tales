@@ -146,13 +146,13 @@ public sealed class SpellsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(RestorePoolsOp, ApplyRestorePoolsScript));
         domain.ScriptQuery(new ScriptQuery(
             "pool_get",
-            "Returns one named resource pool ({ pool, current, max }) on a party member (by stable ID, name, or 1-based index), or null if absent.",
+            "Returns one named resource pool ({ pool, current, max }) on a party member (by character ID), or null if absent.",
             [("member", Kernel.Expressions.ExprType.Text), ("pool", Kernel.Expressions.ExprType.Text)],
             ScriptField.RecordOf("pool", ResourcePoolRecord, "The named resource pool, or null if absent.", nullable: true),
             QueryPoolGet));
         domain.ScriptQuery(new ScriptQuery(
             "pools_of",
-            "Returns every named resource pool on a party member (by stable ID, name, or 1-based index) in deterministic ordinal order.",
+            "Returns every named resource pool on a party member (by character ID) in deterministic ordinal order.",
             [("member", Kernel.Expressions.ExprType.Text)],
             ScriptField.RecordOf("pools", ResourcePoolRecord, "All named resource pools on the member.", list: true),
             QueryPoolsOf));
@@ -333,7 +333,7 @@ public sealed class SpellsDomain : ITalesDomain
 
     private static IDictionary<string, Combat.ResourcePoolValue> PoolsFor(CampaignContext campaign, Character character)
     {
-        if (campaign.Runner.Fights.ActiveCombatRunner?.CombatantById(character.EffectiveId) is Combat.Combatant liveCombatant)
+        if (campaign.Runner.Fights.ActiveCombatRunner?.CombatantById(character.Id) is Combat.Combatant liveCombatant)
         {
             return liveCombatant.Creature.Pools;
         }

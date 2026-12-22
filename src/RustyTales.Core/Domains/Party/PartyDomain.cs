@@ -263,7 +263,7 @@ public sealed class PartyDomain : ITalesDomain
         {
             rows.Add(
             [
-                ("id", ScriptArg.Of(c.EffectiveId)),
+                ("id", ScriptArg.Of(c.Id)),
                 ("name", ScriptArg.Of(c.Name)),
                 ("active", ScriptArg.Of(active)),
                 ("race_id", c.Race is Definition r ? ScriptArg.Of(r.QualifiedId) : ScriptArg.Null),

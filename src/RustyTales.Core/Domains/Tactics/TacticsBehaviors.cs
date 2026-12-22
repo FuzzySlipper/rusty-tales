@@ -211,6 +211,11 @@ internal static class TacticsBehaviors
         int index = 0;
         foreach (JsonElement entry in tactics.Json.GetProperty("bodies").EnumerateArray())
         {
+            if (entry.GetProperty("id").GetString() is string id && id.StartsWith(TacticsArea.CompanionBodyPrefix, StringComparison.Ordinal))
+            {
+                report($"$.bodies[{index}].id", $"'{id}' starts with '{TacticsArea.CompanionBodyPrefix}', which is kept for the party's own bodies. Give it another ID.");
+            }
+
             if (entry.TryGetProperty("behavior", out _) && entry.TryGetProperty("party", out JsonElement party) && party.ValueKind == JsonValueKind.True)
             {
                 report($"$.bodies[{index}].behavior", "The party body moves as the player orders; only other bodies take a behavior.");

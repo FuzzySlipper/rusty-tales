@@ -25,9 +25,22 @@ public sealed class PartySection : StateSection<CampaignParty>
         writer.WriteString("party_id", state.Id);
         writer.WriteNumber("next_character_number", state.Ids.NextNumber);
         writer.WriteStartArray("used_character_ids");
-        foreach (string id in state.Ids.Named.Order(StringComparer.Ordinal))
+        foreach (CharacterSource source in state.Ids.Named.Values)
         {
-            writer.WriteStringValue(id);
+            writer.WriteStartObject();
+            writer.WriteString("definition", source.Definition);
+            if (source.Inside is not null)
+            {
+                writer.WriteString("inside", source.Inside);
+            }
+
+            if (source.Key is not null)
+            {
+                writer.WriteString("keyed_by", source.KeyedBy);
+                writer.WriteString("key", source.Key);
+            }
+
+            writer.WriteEndObject();
         }
 
         writer.WriteEndArray();
@@ -156,20 +169,32 @@ public sealed class PartySection : StateSection<CampaignParty>
 
         if (!json.TryGetProperty("used_character_ids", out JsonElement usedIds) || usedIds.ValueKind != JsonValueKind.Array)
         {
-            context.Error("$.used_character_ids", "Expected the list of written and keyed character IDs already used by this campaign.");
+            context.Error("$.used_character_ids", "Expected the list of what this campaign has given named character IDs.");
             return;
         }
 
         int index = 0;
-        foreach (JsonElement id in usedIds.EnumerateArray())
+        foreach (JsonElement used in usedIds.EnumerateArray())
         {
-            if (id.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(id.GetString()) || !party.Ids.Named.Add(id.GetString()!))
+            string at = $"$.used_character_ids[{index++}]";
+            string? definition = Text(used, "definition");
+            string? inside = Text(used, "inside");
+            string? keyedBy = Text(used, "keyed_by");
+            string? key = Text(used, "key");
+            if (definition is null || definition.IndexOf(':', StringComparison.Ordinal) <= 0 || (keyedBy is null) != (key is null) || (inside is not null && key is not null))
             {
-                context.Error($"$.used_character_ids[{index}]", "Expected a distinct nonempty character ID.");
+                context.Error(at, "Expected { \"definition\": \"module:id\" }, with \"inside\" for a character written inside it, or \"keyed_by\" and \"key\" for one a script created.");
             }
-
-            index++;
+            else if (!party.Ids.TryClaim(new CharacterSource(definition, inside, keyedBy, key), out string problem))
+            {
+                context.Error(at, problem);
+            }
         }
+    }
+
+    private static string? Text(JsonElement json, string field)
+    {
+        return json.ValueKind == JsonValueKind.Object && json.TryGetProperty(field, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     }
 
     private static void CheckIdentity(string id, CharacterIds ids, StateReadContext context, string at)
@@ -182,7 +207,7 @@ public sealed class PartySection : StateSection<CampaignParty>
                 context.Error("$.next_character_number", $"The next character number must be greater than the number in '{id}'.");
             }
         }
-        else if (!ids.Named.Contains(id))
+        else if (!ids.Named.ContainsKey(id))
         {
             context.Error($"{at}.id", $"The written or keyed character ID '{id}' is missing from used_character_ids.");
         }

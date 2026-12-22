@@ -129,8 +129,8 @@ public class DomainContext(DomainState state, IDefinitionLookup definitions, Dom
         => domains.Ask(point, this, query);
 
     /// <summary>
-    /// The creatures the player commands, by the names the calls below take (in the RPG, the
-    /// party's members in order); empty where the host has none.
+    /// The IDs of the creatures the player commands, which the calls below take (in the RPG, the
+    /// character IDs of the party's members in order); empty where the host has none.
     /// </summary>
     public virtual IReadOnlyList<string> Creatures() => [];
 

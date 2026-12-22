@@ -17,7 +17,7 @@ namespace RustyTales.Core.Domains;
 /// <item><c>"campaign"</c> — campaign-wide maps/bitsets.</item>
 /// <item><c>"area"</c> or <c>"area:&lt;area_id&gt;"</c> — current or named area.</item>
 /// <item><c>"faction:&lt;faction_id&gt;"</c> — named faction (supports signed values and 2D keys such as <c>"f1:f2"</c>).</item>
-/// <item><c>"character"</c> or <c>"character:&lt;char_id&gt;"</c> — current character (<c>self</c>/leader) or character by stable <see cref="Character.EffectiveId"/> across party, roster, absent NPCs, and stranded characters.</item>
+/// <item><c>"character"</c> or <c>"character:&lt;char_id&gt;"</c> — current character (<c>self</c>/leader) or character by stable <see cref="Character.Id"/> across party, roster, absent NPCs, and stranded characters.</item>
 /// <item><c>""</c> or <c>"auto"</c> — documented resolution order: current character (if it owns the map/bitset), then current area (if it owns the map/bitset), then campaign.</item>
 /// </list>
 /// </para>

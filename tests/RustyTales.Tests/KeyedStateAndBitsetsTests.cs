@@ -126,8 +126,8 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
 
         // 1) Two party members have distinct stable IDs even before any reorder!
         Assert.Equal(2, runner.State.Party.Count);
-        string id0 = runner.State.Party[0].EffectiveId;
-        string id1 = runner.State.Party[1].EffectiveId;
+        string id0 = runner.State.Party[0].Id;
+        string id1 = runner.State.Party[1].Id;
         Assert.False(string.IsNullOrWhiteSpace(id0));
         Assert.False(string.IsNullOrWhiteSpace(id1));
         Assert.NotEqual(id0, id1);
@@ -155,8 +155,8 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
         //    Character's keyed affinity map & bitset MUST stay attached to that exact character by stable ID!
         runner.State.SelectedMember = 1;
         runner.Execute("reorder 2 1", DeterministicRandom.Shared);
-        Assert.Equal(id1, runner.State.Party[0].EffectiveId);
-        Assert.Equal(id0, runner.State.Party[1].EffectiveId);
+        Assert.Equal(id1, runner.State.Party[0].Id);
+        Assert.Equal(id0, runner.State.Party[1].Id);
         Assert.Equal(2, runner.State.SelectedMember);
 
         runner.Execute("act go_vault", DeterministicRandom.Shared);
@@ -183,8 +183,8 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
         Assert.Empty(problems);
 
         CampaignRunner reloaded = new(rules, loaded!);
-        Assert.Equal(id1, reloaded.State.Party[0].EffectiveId);
-        Assert.Equal(id0, reloaded.State.Party[1].EffectiveId);
+        Assert.Equal(id1, reloaded.State.Party[0].Id);
+        Assert.Equal(id0, reloaded.State.Party[1].Id);
         Assert.Same(reloaded.State.Party[1], reloaded.State.Characters.AllCharacters.Find(id0));
         Assert.Equal(2, reloaded.State.SelectedMember);
         // Character 0 (now at party index 1!) kept its exact affinity map + inline map_add (+5 on key 12.0 -> 20) & map_remove (npc_smith removed)!
@@ -370,18 +370,18 @@ public sealed class KeyedStateAndBitsetsTests(ITestOutputHelper output)
         runner.Begin(DeterministicRandom.Shared);
 
         // R12006-7: Recruiting `ada_clone` (whose embedded character has id "ks-camp:ada") MUST immediately assign a distinct ID!
-        string origAdaId = runner.State.Party[0].EffectiveId;
+        string origAdaId = runner.State.Party[0].Id;
         IReadOnlyList<PlayFact> joinFacts = runner.Execute("recruit-clone", DeterministicRandom.Shared);
         Assert.DoesNotContain(joinFacts, f => f is RefusedFact);
         Assert.Equal(3, runner.State.Party.Count);
-        string cloneId = runner.State.Party[2].EffectiveId;
+        string cloneId = runner.State.Party[2].Id;
         Assert.NotEqual(origAdaId, cloneId);
 
         // Write affinity to cloneId, reorder clone to slot 1, resave & reload -> affinity stays on clone, orig Ada untouched!
         KeyedState.SetMapValue(rules, runner.State, $"character:{cloneId}", "affinity", "guide", 77m);
         runner.Execute("reorder 3 1 2", DeterministicRandom.Shared);
-        Assert.Equal(cloneId, runner.State.Party[0].EffectiveId);
-        Assert.Equal(origAdaId, runner.State.Party[1].EffectiveId);
+        Assert.Equal(cloneId, runner.State.Party[0].Id);
+        Assert.Equal(origAdaId, runner.State.Party[1].Id);
         string savedJson = SaveFile.ToJson(runner.State, set);
         List<ModuleDiagnostic> probs = [];
         CampaignState? reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "clone.json", set, probs);

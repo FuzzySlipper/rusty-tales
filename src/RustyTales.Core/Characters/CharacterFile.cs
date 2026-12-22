@@ -41,7 +41,7 @@ public static class CharacterFile
     [
         new("name", new RustyTales.Kernel.Definitions.TextKind(), true, "Character name."),
         new("capabilities", new RustyTales.Kernel.Definitions.JsonObjectKind(), false, "Versioned, domain-owned capability state attached to this character."),
-        new("race", new RustyTales.Kernel.Definitions.ReferenceKind("race"), false, "Race; omit in a ruleset without races."),
+        new("race", new RustyTales.Kernel.Definitions.ReferenceKind("race"), false, "Race; omit for a character without one. A character made with creation needs one if the ruleset has races."),
         new("creation", new RustyTales.Kernel.Definitions.ReferenceKind("character-creation"), false, "The creation rules that granted its first level choices; omit in a ruleset without character-creation or for fixed avatars."),
         new("lifepath", new RustyTales.Kernel.Definitions.ReferenceKind("lifepath"), false, "The term-by-term career rules used during creation."),
         new("age", new RustyTales.Kernel.Definitions.IntegerKind(), false, "Age after the recorded career terms."),
@@ -65,12 +65,12 @@ public static class CharacterFile
         ])), false, "Persisted term ledger; it explains the actual rolls and choices that produced the character."),
         new("levels", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ObjectKind(
         [
-            new("class", new RustyTales.Kernel.Definitions.ReferenceKind("class"), false, "Class taken; omit in a classless ruleset."),
+            new("class", new RustyTales.Kernel.Definitions.ReferenceKind("class"), false, "Class taken. A character's levels all have a class, or all leave it out."),
             new("gain", new RustyTales.Kernel.Definitions.NumberKind(), true, "Recorded level track gain, before hp_bonus."),
             new("features", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("feature")), false, "Choices granted at this level."),
             new("boosts", new RustyTales.Kernel.Definitions.ListKind(new Definitions.StatKind(true)), false, "Attributes boosted at this level."),
             new("attributes", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(true), new RustyTales.Kernel.Definitions.NumberKind()), false, "Optional attribute snapshot when conditional grants were evaluated at this level."),
-        ])), false, "Levels in order, as exported from a character; optional (or empty) in a classless ruleset."),
+        ])), false, "Levels in order, as exported from a character; omit (or leave empty) for a character without levels. A character made with creation needs a class at each level if the ruleset has classes."),
         new("class_experience", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("class"), new RustyTales.Kernel.Definitions.NumberKind()), false, "Experience per class for split advancement."),
         new("left_classes", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("class")), false, "Classes left by a class change."),
         new("experience", new RustyTales.Kernel.Definitions.NumberKind(), false, "Total experience (defaults to 0 when omitted)."),
@@ -982,14 +982,15 @@ public static class CharacterFile
 
             List<ModuleStamp> modules = ReadModules(root);
             string? name = Text(root, "name");
-            // A ruleset without races or classes leaves them out of its characters.
-            bool raceless = !_rules.OfType(DefinitionTypes.Race).Any();
-            Definition? race = raceless ? null : Reference(root, "race", DefinitionTypes.Race);
             Definition? creation = root.TryGetProperty("creation", out _) ? Reference(root, "creation", DefinitionTypes.CharacterCreation) : null;
+            // Creation asks for a race and class when the ruleset has them; any other character may go without.
+            Definition? race = root.TryGetProperty("race", out _) || (creation is not null && _rules.OfType(DefinitionTypes.Race).Any())
+                ? Reference(root, "race", DefinitionTypes.Race)
+                : null;
             Definition? lifepath = root.TryGetProperty("lifepath", out _) ? Reference(root, "lifepath", DefinitionTypes.Lifepath) : null;
             decimal? experience = root.TryGetProperty("experience", out _) ? Number(root, "experience") : 0m;
             Dictionary<string, decimal> balances = ReadBalances(root);
-            if (_errors > 0 || name is null || (race is null && !raceless))
+            if (_errors > 0 || name is null)
             {
                 return null;
             }
@@ -1391,13 +1392,13 @@ public static class CharacterFile
             }
         }
 
-        /// <summary>Reads "levels": one { "class", "gain", "features"? } per character level, none past its class's last level. Classless rulesets may omit or leave empty.</summary>
+        /// <summary>Reads "levels": one { "class", "gain", "features"? } per character level, none past its class's last level. A character not made with creation may have none, or leave out every class.</summary>
         private bool ReadLevels(JsonElement root, Character character)
         {
-            bool classless = !_rules.OfType(DefinitionTypes.Class).Any();
+            bool needsClass = character.Creation is not null && _rules.OfType(DefinitionTypes.Class).Any();
             if (!root.TryGetProperty("levels", out JsonElement levels))
             {
-                if (classless)
+                if (!needsClass)
                 {
                     return true;
                 }
@@ -1406,7 +1407,7 @@ public static class CharacterFile
                 return false;
             }
 
-            if (levels.ValueKind != JsonValueKind.Array || (levels.GetArrayLength() == 0 && !classless))
+            if (levels.ValueKind != JsonValueKind.Array || (levels.GetArrayLength() == 0 && needsClass))
             {
                 Error("$.levels", "\"levels\" must be an array with one { \"class\", \"gain\", \"features\"?, \"boosts\"? } per character level, first to last, and at least one.");
                 return false;
@@ -1414,6 +1415,7 @@ public static class CharacterFile
 
             int before = _errors;
             int index = 0;
+            bool classless = !needsClass && levels.EnumerateArray().All(level => level.ValueKind == JsonValueKind.Object && !level.TryGetProperty("class", out _));
             foreach (JsonElement level in levels.EnumerateArray())
             {
                 string at = $"$.levels[{index}]";
@@ -1421,6 +1423,12 @@ public static class CharacterFile
                 if (level.ValueKind != JsonValueKind.Object)
                 {
                     Error(at, "Each level must be an object { \"class\", \"gain\", \"features\"? }.");
+                    continue;
+                }
+
+                if (!classless && !needsClass && !level.TryGetProperty("class", out _))
+                {
+                    Error($"{at}.class", "This level has no \"class\" and another has one: a character's levels all have a class or all leave it out.");
                     continue;
                 }
 

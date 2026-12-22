@@ -779,7 +779,7 @@ public sealed partial class Shop(CampaignRunner runner)
             new Sdk.ItemIdentifyQuery(
                 "shop",
                 State.Party[0].Name,
-                State.Party[0].EffectiveId,
+                State.Party[0].Id,
                 held.Copy.Item.QualifiedId,
                 held.Place?.Key ?? string.Empty,
                 held.Copy.Identified,

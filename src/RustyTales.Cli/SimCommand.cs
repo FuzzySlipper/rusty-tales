@@ -55,10 +55,12 @@ internal static class SimCommand
         RuleSet rules = set.Rules;
         List<ModuleDiagnostic> problems = [];
         List<Character> party = [];
+        CharacterIds ids = new();
         foreach (string file in parsed.Single("--party")!.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
             if (CharacterFile.Read(Path.GetFullPath(file, workingDirectory), set, problems) is Character character)
             {
+                ids.Player(character);
                 party.Add(character);
             }
         }

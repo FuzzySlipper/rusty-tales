@@ -423,6 +423,7 @@ public sealed class Spells(CampaignRunner runner)
         }
 
         string targetLabel = recordedTargetName ?? "";
+        string targetId = recordedTargetMember is int targeted ? State.Party[targeted - 1].Id : "";
         string rawArg = targetToken?.Trim() ?? "";
         string facingName = Facings.Name(State.Facing);
 
@@ -431,13 +432,14 @@ public sealed class Spells(CampaignRunner runner)
             new Sdk.SpellCastContextQuery(
                 normalizedContext,
                 caster.Name,
-                caster.EffectiveId,
+                caster.Id,
                 spell.QualifiedId,
                 chosenPower,
                 powerBounds.Max,
                 outcome.Succeeded,
                 outcome.Backfired,
                 targetLabel,
+                targetId,
                 rawArg,
                 State.Area.QualifiedId,
                 State.X,
@@ -454,7 +456,7 @@ public sealed class Spells(CampaignRunner runner)
         {
             bool hookClaimed = runner.Context(dice, facts).TryAsk(
                 Sdk.RpgHooks.SpellFieldCast,
-                new Sdk.SpellFieldCastQuery(caster.Name, spell.QualifiedId, targetLabel, rawArg, State.Area.QualifiedId, State.X, State.Y, facingName),
+                new Sdk.SpellFieldCastQuery(caster.Name, caster.Id, spell.QualifiedId, targetLabel, targetId, rawArg, State.Area.QualifiedId, State.X, State.Y, facingName),
                 out Sdk.SpellFieldCastAnswer? hookAnswer);
             if (hookClaimed && hookAnswer is null)
             {
@@ -535,8 +537,10 @@ public sealed class Spells(CampaignRunner runner)
             Sdk.RpgHooks.SpellCast,
             new Sdk.SpellCastRaised(
                 caster.Name,
+                caster.Id,
                 spell.QualifiedId,
                 targetLabel,
+                targetId,
                 rawArg,
                 State.Area.QualifiedId,
                 State.X,

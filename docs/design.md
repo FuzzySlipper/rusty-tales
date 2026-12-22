@@ -364,9 +364,13 @@ SIZ at 2d6 + 6). A combat's `rolled` says whether `self.rolled.<check>` counts
 since the creature's turn (a multiple attack penalty) or the round (a penalty
 for each defence after the first).
 
-Races and classes are optional: a ruleset without any (Fate) makes characters
+Races and classes are optional. A ruleset without any (Fate) makes characters
 from creation alone, with one classless level holding its choices and no
-levels to gain. A partial `--priority` ranks only the top attributes; the rest
+levels to gain. In a ruleset that has them, only character creation asks for
+them: an NPC may leave out `race`, and may leave out `levels` or the class of
+every level, so one ruleset can hold a level 3 fighter and a wolf with no
+class. A character's levels all have a class or all have none. `self.class`
+and `self.race` read `""` for a character without one. A partial `--priority` ranks only the top attributes; the rest
 take the remaining values in the creation's order.
 
 What a character chooses beyond race and class is a **feature**: a

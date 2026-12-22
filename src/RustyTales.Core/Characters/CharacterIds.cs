@@ -4,37 +4,77 @@ using RustyTales.Core.Definitions;
 
 namespace RustyTales.Core.Characters;
 
-/// <summary>Campaign-local character identities, including the names of removed residents.</summary>
+/// <summary>
+/// What gave a character a named ID: its own definition, a place inside another definition,
+/// or a script's key. The ID follows from it, so it is known before the character exists.
+/// </summary>
+/// <param name="Definition">The qualified ID of the character's definition, or of the definition it is written inside.</param>
+/// <param name="Inside">The character's ID inside <paramref name="Definition"/>, or null.</param>
+/// <param name="KeyedBy">The module whose script made the character with <paramref name="Key"/>, or null.</param>
+/// <param name="Key">The script's key, or null.</param>
+public sealed record CharacterSource(string Definition, string? Inside = null, string? KeyedBy = null, string? Key = null)
+{
+    private string DefinitionModule => Definition[..Definition.IndexOf(':', StringComparison.Ordinal)];
+
+    private string DefinitionId => Definition[(Definition.IndexOf(':', StringComparison.Ordinal) + 1)..];
+
+    /// <summary>The character ID this gives.</summary>
+    public string Id => Inside is not null ? $"{DefinitionModule}.{DefinitionId}.{Inside}"
+        : Key is not null ? $"{KeyedBy}.{DefinitionId}.{Key}"
+        : $"{DefinitionModule}.{DefinitionId}";
+
+    /// <summary>What is wrong with the name it was given, or null. A name starts with a letter, so no numbered character has it.</summary>
+    public string? Problem => (Inside ?? Key) is not string name || (name.Length > 0 && name[0] is >= 'a' and <= 'z'
+        && name.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_' or '-'))
+        ? null
+        : $"'{name}' can't be part of a character ID: use lowercase letters, digits, underscores and hyphens, starting with a letter.";
+
+    public override string ToString() => Inside is not null ? $"'{Inside}' written inside {Definition}"
+        : Key is not null ? $"{Definition} created by {KeyedBy} with the key '{Key}'"
+        : $"the character defined by {Definition}";
+}
+
+/// <summary>
+/// The character IDs a campaign has given out. Each is given once: a removed character's ID
+/// isn't used again, so nothing that kept it can reach someone else.
+/// </summary>
 public sealed class CharacterIds
 {
+    private readonly SortedDictionary<string, CharacterSource> _named = new(StringComparer.Ordinal);
+
     /// <summary>The next campaign-wide number, shared by player and spawned characters.</summary>
     public long NextNumber { get; set; } = 1;
 
-    /// <summary>Written and keyed identities already issued, including removed characters.</summary>
-    public HashSet<string> Named { get; } = new(StringComparer.Ordinal);
+    /// <summary>What each named ID was given to, in ID order, including characters since removed.</summary>
+    public IReadOnlyDictionary<string, CharacterSource> Named => _named;
 
-    /// <summary>Assigns a new player character or imported character its campaign identity.</summary>
-    internal string Player(Character character)
+    /// <summary>Takes the ID <paramref name="source"/> gives, or says why it can't be taken.</summary>
+    public bool TryClaim(CharacterSource source, out string problem)
     {
-        character.Id = Numbered(PlayerName(character.Name));
-        return character.Id;
-    }
-
-    /// <summary>Claims the unique identity of a written character, returning false if it was already used.</summary>
-    internal bool Resident(Character character, Definition definition)
-    {
-        string id = $"{definition.Module}.{definition.Id}";
-        if (!Named.Add(id))
+        problem = source.Problem ?? "";
+        if (problem.Length > 0)
         {
             return false;
         }
 
-        character.Id = id;
-        return true;
+        if (_named.TryAdd(source.Id, source))
+        {
+            return true;
+        }
+
+        CharacterSource earlier = _named[source.Id];
+        problem = earlier == source
+            ? $"The character ID '{source.Id}' was already used in this campaign for {source}, and an ID is never used again."
+            : $"The character ID '{source.Id}' would name both {earlier} and {source}. Rename one of them.";
+        return false;
     }
 
-    /// <summary>Claims a written or keyed identity before creating its character.</summary>
-    public bool Claim(string id) => Named.Add(id);
+    /// <summary>Gives a player's or imported character a numbered ID from its name.</summary>
+    public string Player(Character character)
+    {
+        character.Id = Numbered(PlayerName(character.Name));
+        return character.Id;
+    }
 
     /// <summary>Allocates a numbered identity using the shared saved counter.</summary>
     public string Numbered(string prefix)
@@ -50,7 +90,7 @@ public sealed class CharacterIds
         bool separator = false;
         foreach (char raw in name.ToLowerInvariant())
         {
-            if (raw is >= 'a' and <= 'z' or >= '0' and <= '9')
+            if (raw is (>= 'a' and <= 'z') or (>= '0' and <= '9'))
             {
                 if (separator && result.Length > 0)
                 {

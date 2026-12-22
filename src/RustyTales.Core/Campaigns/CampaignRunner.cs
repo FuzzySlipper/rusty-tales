@@ -240,11 +240,11 @@ public sealed partial class CampaignRunner
 
             // Perception and identity belong to this campaign, never to one the character was in before.
             character.Perception = null;
-            if (!state.Characters.AllCharacters.AddNew(character))
+            if (!state.Characters.AllCharacters.AddNew(character, out string problem))
             {
                 throw new RuleFailure(new ModuleDiagnostic(
                     "play.character-id",
-                    $"The character {character.Npc?.QualifiedId ?? character.Name} appears more than once in the starting party and roster.",
+                    $"{character.Name} can't start this campaign. {problem}",
                     campaign.Module, campaign.File));
             }
 

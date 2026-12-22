@@ -187,7 +187,7 @@ public sealed partial class Shop
     {
         (string speakerId, string speakerName, string speakerFaction, string roamingPartyId, int attitude) = ActiveSpeakerContext();
         CalendarDate cal = runner.CurrentDate;
-        List<string> partyIds = State.Party.Select(member => member.EffectiveId).ToList();
+        List<string> partyIds = State.Party.Select(member => member.Id).ToList();
         List<string> partyNames = State.Party.Select(member => member.Name).ToList();
 
         ShopStockQuery query = new(
@@ -648,7 +648,7 @@ public sealed partial class Shop
             shop.QualifiedId,
             action,
             memberIdx,
-            actingMember?.EffectiveId ?? "",
+            actingMember?.Id ?? "",
             actingMember?.Name ?? "",
             requestedPayer,
             item?.QualifiedId ?? "",

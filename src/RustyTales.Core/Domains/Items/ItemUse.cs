@@ -106,8 +106,8 @@ public sealed class ItemUse(CampaignRunner runner)
                 ? Conditions.EntityPlace.StashItem(State.Characters.Id, inventoryIndex).Key
                 : Conditions.EntityPlace.PackItem(character.Id, inventoryIndex).Key;
 
-        string targetLabel = targetMember is int tm && tm >= 1 && tm <= State.Party.Count
-            ? State.Party[tm - 1].Name
+        string target = targetMember is int tm && tm >= 1 && tm <= State.Party.Count
+            ? State.Party[tm - 1].Id
             : (targetToken?.Trim() ?? string.Empty);
 
         bool hookClaimed = Rules.Domains.TryAsk(
@@ -116,8 +116,8 @@ public sealed class ItemUse(CampaignRunner runner)
             new Sdk.ItemUseQuery(
                 normalizedContext,
                 character.Name,
-                character.EffectiveId,
-                targetLabel,
+                character.Id,
+                target,
                 item.QualifiedId,
                 canonicalPlace,
                 copy.Charges ?? -1,

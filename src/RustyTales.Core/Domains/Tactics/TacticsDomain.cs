@@ -631,6 +631,10 @@ public sealed class TacticsDomain : ITalesDomain
         string? explicitId = json.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(idEl.GetString())
             ? idEl.GetString()
             : null;
+        if (explicitId?.Trim().StartsWith(TacticsArea.CompanionBodyPrefix, StringComparison.Ordinal) == true)
+        {
+            return $"spawn_body can't use the ID '{explicitId}': IDs starting with '{TacticsArea.CompanionBodyPrefix}' are kept for the party's own bodies.";
+        }
 
         DynamicBodyRecord rec = new(
             bodyDef.QualifiedId,

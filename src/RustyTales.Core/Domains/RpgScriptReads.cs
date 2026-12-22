@@ -773,7 +773,7 @@ internal static class RpgScriptReads
             members.Add((JsonNode?)new JsonObject
             {
                 ["index"] = index + 1,
-                ["id"] = m.EffectiveId,
+                ["id"] = m.Id,
                 ["name"] = m.Name,
                 ["class_id"] = m.Class?.QualifiedId,
                 ["class_text"] = m.ClassText,
@@ -1275,7 +1275,7 @@ internal static class RpgScriptReads
 
             members.Add(
             [
-                ("id", ScriptArg.Of(member.EffectiveId)),
+                ("id", ScriptArg.Of(member.Id)),
                 ("name", ScriptArg.Of(member.Name)),
                 ("class_id", member.Class is not null ? ScriptArg.Of(member.Class.QualifiedId) : ScriptArg.Null),
                 ("race_id", member.Race is not null ? ScriptArg.Of(member.Race.QualifiedId) : ScriptArg.Null),

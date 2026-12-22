@@ -24,27 +24,32 @@ public sealed class CharacterCollection
             return;
         }
 
-        if (!AddNew(character))
+        if (!AddNew(character, out string problem))
         {
             // Adding a removed resident again would attach references to a different person.
-            throw new InvalidOperationException($"The resident {character.Npc!.QualifiedId} already has a campaign identity.");
+            throw new InvalidOperationException(problem);
         }
     }
 
-    /// <summary>Creates a campaign identity for a new character and stores it once.</summary>
-    internal bool AddNew(Character character)
+    /// <summary>Creates a campaign identity for a new character and stores it once, or says why it can't.</summary>
+    internal bool AddNew(Character character, out string problem)
     {
+        problem = "";
         if (_characters.TryGetValue(character.Id, out Character? existing) && ReferenceEquals(existing, character))
         {
+            problem = $"{character.Name} is already in this campaign as '{character.Id}'.";
             return false;
         }
 
         if (character.Npc is { } npc)
         {
-            if (!Ids.Resident(character, npc))
+            CharacterSource source = new(npc.QualifiedId);
+            if (!Ids.TryClaim(source, out problem))
             {
                 return false;
             }
+
+            character.Id = source.Id;
         }
         else
         {
@@ -59,7 +64,6 @@ public sealed class CharacterCollection
 
     /// <summary>Removes the character but keeps its issued identity reserved.</summary>
     public bool Remove(Character character) => _characters.Remove(character.Id);
-
 }
 
 /// <summary>An ordered list of character IDs, presented to runtime callers as their current characters.</summary>

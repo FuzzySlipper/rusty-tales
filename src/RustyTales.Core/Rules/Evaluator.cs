@@ -683,13 +683,14 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             case "carried_weight":
                 return Value.Of(creature.CarriedWeight);
             case "class":
-                return creature.Class is not null
-                    ? Value.Of(creature.Class.Id)
+                // A character may have no class, which reads as ""; a creature written out for a test has left it out.
+                return creature.Class is not null || creature.CharacterId is not null
+                    ? Value.Of(creature.Class?.Id ?? "")
                     : throw new ExpressionException($"{creature.Label} has no class. Give {creature.Label} a \"class\" (or a \"monster\").", 1);
 
             default:
-                return creature.Race is not null
-                    ? Value.Of(creature.Race.Id)
+                return creature.Race is not null || creature.CharacterId is not null
+                    ? Value.Of(creature.Race?.Id ?? "")
                     : throw new ExpressionException($"{creature.Label} has no race. Give {creature.Label} a \"race\".", 1);
         }
     }

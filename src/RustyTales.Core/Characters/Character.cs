@@ -81,11 +81,8 @@ public sealed class Character
     /// <summary>Optional domain-owned state attached to this character.</summary>
     public CharacterCapabilityValues Capabilities { get; } = new();
 
-    /// <summary>Stable deterministic character identity persisted across saves, party reorders, tavern swaps, and area transitions.</summary>
+    /// <summary>The permanent ID the campaign gave this character (see <see cref="CharacterIds"/>); empty until one does.</summary>
     public string Id { get; set; } = "";
-
-    /// <summary>Effective stable identifier: explicit <see cref="Id"/> if assigned, else NPC qualified ID, else <see cref="Name"/>.</summary>
-    public string EffectiveId => !string.IsNullOrWhiteSpace(Id) ? Id : (Npc?.QualifiedId ?? Name);
 
     public required string Name { get; set; }
 
@@ -188,7 +185,7 @@ public sealed class Character
     public IEnumerable<Definition> Features => Levels.SelectMany(level => level.Features).Concat(MilestoneFeatures);
 
     /// <summary>The class of the latest level: where the next level goes unless the player picks another.</summary>
-    public Definition? LatestClass => Levels[^1].Class;
+    public Definition? LatestClass => Levels.Count > 0 ? Levels[^1].Class : null;
 
     /// <summary>The classes and levels as people write them: "Fighter 3 / Thief 2".</summary>
     public string ClassText => string.Join(" / ", ClassLevels().Select(entry => $"{entry.Key.Name} {entry.Value}"));
@@ -390,7 +387,7 @@ public sealed class Character
 
     private Creature ToCreature(string label, bool live)
     {
-        Creature creature = new(label, live ? Durable : Durable.Copy()) { CharacterId = EffectiveId, Class = Class, Race = Race, Level = Level, Age = Age };
+        Creature creature = new(label, live ? Durable : Durable.Copy()) { CharacterId = Id, Class = Class, Race = Race, Level = Level, Age = Age };
         Dictionary<Definition, int> reached = [];
         foreach (LevelTaken taken in Levels.Where(taken => taken.Class is not null))
         {
@@ -462,7 +459,7 @@ public sealed class Character
             return null;
         }
 
-        // A classless character (in a ruleset without classes) doesn't level by experience.
+        // A character without a class doesn't level by experience.
         if (!rules.ExperienceByCharacter && Class is null)
         {
             return null;
@@ -478,7 +475,7 @@ public sealed class Character
     /// Whether the character has the experience for its next level but hasn't
     /// taken it, because the class it levels in has no more levels.
     /// </summary>
-    public bool LevelWaiting(RuleSet rules) => NextLevelExperience(rules) is decimal needed && Experience >= needed;
+    public bool LevelWaiting(RuleSet rules) => LatestClass is not null && NextLevelExperience(rules) is decimal needed && Experience >= needed;
 
     /// <summary>With experience split between classes: each advancing class's experience and what its next level needs (null at its last).</summary>
     public IReadOnlyList<(Definition Class, decimal Experience, decimal? Next)> ClassProgress(RuleSet? rules = null)

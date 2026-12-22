@@ -328,18 +328,18 @@ public sealed class Advancement(CampaignRunner runner)
 
     private List<decimal>? ResolveXpDistribution(string source, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts)
     {
-        List<string> members = State.Party.Select(c => c.EffectiveId).ToList();
+        List<string> members = State.Party.Select(c => c.Id).ToList();
         List<string> survivors = [];
         List<string> nonSurvivors = [];
         for (int index = 0; index < State.Party.Count; index++)
         {
             if (index < standing.Count && standing[index])
             {
-                survivors.Add(State.Party[index].EffectiveId);
+                survivors.Add(State.Party[index].Id);
             }
             else
             {
-                nonSurvivors.Add(State.Party[index].EffectiveId);
+                nonSurvivors.Add(State.Party[index].Id);
             }
         }
 
@@ -405,12 +405,14 @@ public sealed class Advancement(CampaignRunner runner)
                         continue;
                     }
 
-                    if (CampaignRunner.TryResolveMemberToken(State.Party, prop.Name, out int memberNum)
-                        && memberNum >= 1
-                        && memberNum <= result.Count)
+                    int member = State.Party.FindIndex(character => character.Id == prop.Name);
+                    if (member < 0)
                     {
-                        result[memberNum - 1] = Math.Max(0m, val);
+                        facts.Add(new TextFact($"Warning: progression.xp_distribute gave experience to '{prop.Name}', but {ScriptMembers.Unknown(State.Party, prop.Name, "active party member")}"));
+                        continue;
                     }
+
+                    result[member] = Math.Max(0m, val);
                 }
 
                 return result;
@@ -690,7 +692,7 @@ public sealed class Advancement(CampaignRunner runner)
             new CampaignContext(runner, dice, facts),
             new RustyTales.Sdk.AdvancementBeforeLevelUpRaised(
                 member,
-                character.EffectiveId,
+                character.Id,
                 character.Name,
                 beforeLevel.Class?.QualifiedId ?? "",
                 beforeLevel.CurrentLevel,
@@ -712,7 +714,7 @@ public sealed class Advancement(CampaignRunner runner)
             new CampaignContext(runner, dice, facts),
             new RustyTales.Sdk.AdvancementLevelHpQuery(
                 member,
-                character.EffectiveId,
+                character.Id,
                 character.Name,
                 request.Class?.QualifiedId ?? "",
                 request.Level,
@@ -797,7 +799,7 @@ public sealed class Advancement(CampaignRunner runner)
             new CampaignContext(runner, dice, facts),
             new RustyTales.Sdk.AdvancementLevelUpRaised(
                 member,
-                character.EffectiveId,
+                character.Id,
                 character.Name,
                 gain.Class?.QualifiedId ?? "",
                 gain.Level,
@@ -1033,7 +1035,7 @@ public sealed class Advancement(CampaignRunner runner)
             new CampaignContext(runner, dice, facts),
             new RustyTales.Sdk.AdvancementClassChangeCheckQuery(
                 member,
-                character.EffectiveId,
+                character.Id,
                 character.Name,
                 from?.QualifiedId ?? "",
                 to.QualifiedId,
@@ -1072,7 +1074,7 @@ public sealed class Advancement(CampaignRunner runner)
             new CampaignContext(runner, dice, facts),
             new RustyTales.Sdk.AdvancementClassChangedRaised(
                 member,
-                character.EffectiveId,
+                character.Id,
                 character.Name,
                 from.QualifiedId,
                 to.QualifiedId,

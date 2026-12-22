@@ -994,7 +994,7 @@ public sealed partial class CombatRunner
                     hookCtx,
                     new Sdk.SpellCombatCastQuery(
                         actor.DisplayName,
-                        actor.Character?.EffectiveId ?? actor.Id,
+                        actor.Character?.Id ?? actor.Id,
                         castSpell.QualifiedId,
                         castPower,
                         castMaxPower,
@@ -1081,7 +1081,7 @@ public sealed partial class CombatRunner
             new Sdk.ItemUseQuery(
                 "combat",
                 actor.DisplayName,
-                actor.Character?.EffectiveId ?? actor.Id,
+                actor.Character?.Id ?? actor.Id,
                 targets.FirstOrDefault()?.Id ?? string.Empty,
                 usedItem.QualifiedId,
                 use.ItemKey is string rawItemKey ? $"combat:{actor.Id}:{rawItemKey}" : string.Empty,

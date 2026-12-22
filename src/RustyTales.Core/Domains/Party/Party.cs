@@ -52,9 +52,9 @@ public sealed class PartyMembers(CampaignRunner runner)
             {
                 character = Rules.Npcs[npc].Copy();
                 character.Perception = null;
-                if (!State.Characters.AllCharacters.AddNew(character))
+                if (!State.Characters.AllCharacters.AddNew(character, out string problem))
                 {
-                    facts.Add(new RefusedFact($"{npc.QualifiedId} was removed from this campaign and cannot be created again."));
+                    facts.Add(new RefusedFact(problem));
                     return runner.Chain.Next(evt, "$.on_refused");
                 }
             }

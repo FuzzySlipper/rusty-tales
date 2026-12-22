@@ -530,6 +530,10 @@ public sealed class CharacterCreationTraitsAndRosterTests
                 });
             });
 
+            command("limp", (words) => {
+                op({ op: "set_figure_clips", target: words[1] ?? "", clips: { walk: "limp" } });
+            });
+
             command("set-gender", (words) => {
                 op({ op: "set_character_trait", member: words[1] ?? "1", trait: "gender", value: words[2] ?? "male" });
             });
@@ -994,6 +998,77 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Assert.NotEqual(firstLeifId, thirdLeifId);
         Assert.NotEqual(secondLeifId, thirdLeifId);
         Assert.Equal(0m, KeyedState.GetMapValue(rules, reloadedState, $"character:{thirdLeifId}", "affinity", "smith"));
+    }
+
+    /// <summary>What belongs to a character stays with it however the party changes, and never reaches one made later (#12106).</summary>
+    [Fact]
+    public void WhatACharacterHasStaysWithItThroughReorderRenameDismissDeleteAndRemake()
+    {
+        using TempModules scratch = new();
+        (_, _, string campDir) = WriteW7LikeCreationFixture(scratch);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 5));
+        runner.Begin(DeterministicRandom.Shared);
+        List<PlayFact> Do(string command)
+        {
+            List<PlayFact> facts = runner.Execute(command, DeterministicRandom.Shared);
+            Assert.DoesNotContain(facts, fact => fact is RefusedFact || fact.Kind == "script_failed");
+            return facts;
+        }
+
+        HotbarState Hotbar() => HotbarDomain.StateOf(runner.State.Domains);
+        Dictionary<string, Dictionary<string, string>> Clips() => FeaturesDomain.StateOf(runner.State.Domains).FigureClipOverrides;
+        void Reload()
+        {
+            List<ModuleDiagnostic> problems = [];
+            CampaignState loaded = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "save", set, problems)!;
+            Assert.Empty(problems);
+            runner = new CampaignRunner(rules, loaded);
+        }
+
+        Do("roster-create Porter active");
+        Do("roster-create Leif active");
+        string porter = IdOf(runner, "Porter");
+        string leif = IdOf(runner, "Leif");
+        Do("hotbar select 2");
+        Do("hotbar bind 1 command look");
+        Do($"limp character:{porter}");
+        KeyedState.SetMapValue(rules, runner.State, $"character:{porter}", "affinity", "smith", 42m);
+
+        void OnlyThePorterHasThem()
+        {
+            Assert.Equal("look", Hotbar().SlotsFor(porter)[1].Id);
+            Assert.Empty(Hotbar().SlotsFor(leif));
+            Assert.Equal([$"character:{porter}"], Clips().Keys);
+            Assert.Equal(42m, KeyedState.GetMapValue(rules, runner.State, $"character:{porter}", "affinity", "smith"));
+        }
+
+        Do("reorder 3 1 2");
+        Assert.Equal(porter, runner.State.Party[2].Id);
+        Assert.Equal(3, Hotbar().ActiveMemberNumber(runner.State.Party));
+        OnlyThePorterHasThem();
+        Do($"roster-rename {porter} Carrier");
+        Reload();
+        Assert.Equal("Carrier", runner.State.Party[2].Name);
+        OnlyThePorterHasThem();
+        Do($"roster-deactivate {porter}");
+        Assert.Equal(1, Hotbar().ActiveMemberNumber(runner.State.Party));
+        Reload();
+        Do($"roster-activate {porter}");
+        OnlyThePorterHasThem();
+
+        // A second Porter, made after the first is gone and the campaign reloaded, gets nothing of the first's.
+        Do($"roster-delete {porter}");
+        Reload();
+        Do("roster-create Porter active");
+        string second = IdOf(runner, "Porter");
+        Assert.NotEqual(porter, second);
+        Assert.Empty(Hotbar().SlotsFor(second));
+        Assert.DoesNotContain($"character:{second}", Clips().Keys);
+        Assert.Equal(0m, KeyedState.GetMapValue(rules, runner.State, $"character:{second}", "affinity", "smith"));
+        Assert.Contains(runner.Execute($"limp character:{porter}", DeterministicRandom.Shared), fact => fact.Kind == "script_failed" && fact.Describe().Contains(porter, StringComparison.Ordinal));
     }
 
     [Fact]

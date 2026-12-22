@@ -1841,6 +1841,11 @@ public static partial class CharacterRules
     private static void Share(Character character, decimal experience)
     {
         List<Definition> advancing = character.AdvancingClasses();
+        if (advancing.Count == 0)
+        {
+            return;
+        }
+
         decimal share = decimal.Floor(experience / advancing.Count);
         foreach (Definition each in advancing)
         {
@@ -2185,6 +2190,12 @@ public static partial class CharacterRules
         if (character.ClassLevels().ContainsKey(characterClass))
         {
             return true;
+        }
+
+        if (character.Levels.Count > 0 && character.Class is null)
+        {
+            problems.Add(new ModuleDiagnostic("character.class", $"{character.Name} can't take a level in {characterClass.QualifiedId}: the levels it has are without a class, and a character's levels all have a class or all have none."));
+            return false;
         }
 
         if (rules.ExperienceSplit)

@@ -627,7 +627,7 @@ public sealed class Equipment(CampaignRunner runner)
                 new Sdk.ItemIdentifyQuery(
                     normalizedContext,
                     character.Name,
-                    character.EffectiveId,
+                    character.Id,
                     copy.Item.QualifiedId,
                     canonicalPlace,
                     copy.Identified,
@@ -928,7 +928,7 @@ public sealed class Equipment(CampaignRunner runner)
                 new Sdk.ItemRechargeQuery(
                     normalizedContext,
                     character.Name,
-                    character.EffectiveId,
+                    character.Id,
                     copy.Item.QualifiedId,
                     canonicalPlace,
                     copy.Charges ?? -1,

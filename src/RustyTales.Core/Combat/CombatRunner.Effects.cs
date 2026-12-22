@@ -448,7 +448,7 @@ public sealed partial class CombatRunner
         string? scopeText = operation.TryGetProperty("scope", out JsonElement scEl) && scEl.ValueKind == JsonValueKind.String
             ? scEl.GetString()
             : null;
-        string? currentCharId = actor.Character?.EffectiveId;
+        string? currentCharId = actor.Character?.Id;
 
         if (_hookContext is not null)
         {
