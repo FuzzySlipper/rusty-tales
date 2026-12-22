@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Globalization;
 using RustyTales.Core.Campaigns;
 
 namespace RustyTales.Core.Characters;
@@ -25,40 +24,42 @@ public sealed class CharacterCollection
             return;
         }
 
-        // Direct callers may add a fresh character without first allocating an ID.
-        // Campaign entry and the roster operations allocate explicitly.
-        if (!Issued(character.Id))
+        if (!AddNew(character))
         {
-            if (character.Npc is { } npc)
+            // Adding a removed resident again would attach references to a different person.
+            throw new InvalidOperationException($"The resident {character.Npc!.QualifiedId} already has a campaign identity.");
+        }
+    }
+
+    /// <summary>Creates a campaign identity for a new character and stores it once.</summary>
+    internal bool AddNew(Character character)
+    {
+        if (_characters.TryGetValue(character.Id, out Character? existing) && ReferenceEquals(existing, character))
+        {
+            return false;
+        }
+
+        if (character.Npc is { } npc)
+        {
+            if (!Ids.Resident(character, npc))
             {
-                if (!Ids.Resident(character, npc))
-                {
-                    throw new InvalidOperationException($"The resident {npc.QualifiedId} already has a campaign identity.");
-                }
+                return false;
             }
-            else
-            {
-                Ids.Player(character);
-            }
+        }
+        else
+        {
+            // Input and removed characters can carry an old ID. A new campaign
+            // record always receives a new number, even when that ID was issued.
+            Ids.Player(character);
         }
 
         _characters.Add(character.Id, character);
+        return true;
     }
 
     /// <summary>Removes the character but keeps its issued identity reserved.</summary>
     public bool Remove(Character character) => _characters.Remove(character.Id);
 
-    private bool Issued(string id)
-    {
-        if (Ids.Named.Contains(id))
-        {
-            return true;
-        }
-
-        int dot = id.LastIndexOf('.');
-        return dot >= 0 && long.TryParse(id.AsSpan(dot + 1), NumberStyles.None, CultureInfo.InvariantCulture, out long number)
-            && number > 0 && number < Ids.NextNumber;
-    }
 }
 
 /// <summary>An ordered list of character IDs, presented to runtime callers as their current characters.</summary>

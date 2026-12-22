@@ -353,8 +353,8 @@ public sealed class ItemPlaceAndShopOfferTests
         Assert.Empty(problems);
         second.Npc = null;
         second.Name = first.Name;
-        runner.State.Characters.Ids.Player(second);
         runner.State.Party.Add(second);
+        string secondId = second.Id;
 
         Definition wand = runner.Rules.Find(DefinitionTypes.Item, "place-rules:wand_of_sparks", out _)!;
         ItemCopy firstWand = new(wand, new Dictionary<string, Value> { ["engraving"] = Value.Of("first") });
@@ -409,12 +409,27 @@ public sealed class ItemPlaceAndShopOfferTests
         Assert.Empty(problems);
         replacement.Npc = null;
         replacement.Name = "Captain Ada";
-        reloaded.State.Characters.Ids.Player(replacement);
         replacement.Pack.Put(0, secondWand);
         reloaded.State.Roster.Add(replacement);
         Assert.NotEqual(firstId, replacement.Id);
         Assert.Null(StimulusEngine.Resolve(reloaded, firstPack));
         Assert.Equal("second", StimulusEngine.Resolve(reloaded, EntityPlace.PackItem(replacement.Id, 0))!.ItemCopy!.State["engraving"].Text);
+
+        // A portable copy of a deleted numbered character must not reclaim the
+        // deleted owner's ID simply because its number was issued before.
+        Character deletedSecond = reloaded.State.Party.Single(character => character.Id == secondId);
+        File.WriteAllText(copyPath, CharacterFile.ToJson(deletedSecond));
+        Assert.True(reloaded.State.Party.Remove(deletedSecond));
+        Assert.True(reloaded.State.Characters.AllCharacters.Remove(deletedSecond));
+        Character copiedSecond = CharacterFile.Read(copyPath, set, problems)!;
+        Assert.Empty(problems);
+        Assert.Equal(secondId, copiedSecond.Id);
+        reloaded.State.Party.Add(copiedSecond);
+        Assert.NotEqual(secondId, copiedSecond.Id);
+        Assert.Null(StimulusEngine.Resolve(reloaded, EntityPlace.PackItem(secondId, 0)));
+        CampaignRunner reloadedAgain = SaveAndReload(set, reloaded);
+        Assert.NotNull(reloadedAgain.State.Characters.AllCharacters.Find(copiedSecond.Id));
+        Assert.Null(reloadedAgain.State.Characters.AllCharacters.Find(secondId));
     }
 
     [Fact]
@@ -438,7 +453,6 @@ public sealed class ItemPlaceAndShopOfferTests
         Assert.Empty(problems);
         second.Npc = null;
         second.Name = "Bryn";
-        runner.State.Characters.Ids.Player(second);
         runner.State.Party.Add(second);
 
         Definition wand = runner.Rules.Find(DefinitionTypes.Item, "place-rules:wand_of_sparks", out _)!;

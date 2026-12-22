@@ -14,14 +14,14 @@ public sealed class CharacterIds
     public HashSet<string> Named { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Assigns a new player character or imported character its campaign identity.</summary>
-    public string Player(Character character)
+    internal string Player(Character character)
     {
         character.Id = Numbered(PlayerName(character.Name));
         return character.Id;
     }
 
     /// <summary>Claims the unique identity of a written character, returning false if it was already used.</summary>
-    public bool Resident(Character character, Definition definition)
+    internal bool Resident(Character character, Definition definition)
     {
         string id = $"{definition.Module}.{definition.Id}";
         if (!Named.Add(id))

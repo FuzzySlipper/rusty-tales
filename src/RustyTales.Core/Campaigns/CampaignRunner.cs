@@ -234,19 +234,12 @@ public sealed partial class CampaignRunner
         void AddStartingCharacter(Character character, CharacterList destination)
         {
             // A character file is reusable input; its identity belongs to this campaign.
-            if (character.Npc is Definition npc)
+            if (!state.Characters.AllCharacters.AddNew(character))
             {
-                if (!state.Characters.Ids.Resident(character, npc))
-                {
-                    throw new RuleFailure(new ModuleDiagnostic(
-                        "play.character-id",
-                        $"The resident {npc.QualifiedId} appears more than once in the starting party and roster.",
-                        campaign.Module, campaign.File));
-                }
-            }
-            else
-            {
-                state.Characters.Ids.Player(character);
+                throw new RuleFailure(new ModuleDiagnostic(
+                    "play.character-id",
+                    $"The character {character.Npc?.QualifiedId ?? character.Name} appears more than once in the starting party and roster.",
+                    campaign.Module, campaign.File));
             }
 
             destination.Add(character);

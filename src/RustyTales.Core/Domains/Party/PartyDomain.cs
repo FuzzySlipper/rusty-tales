@@ -377,7 +377,6 @@ public sealed class PartyDomain : ITalesDomain
                     return;
                 }
 
-                state.Characters.Ids.Player(created);
                 if (addActive)
                 {
                     state.Party.Add(created);
@@ -488,7 +487,6 @@ public sealed class PartyDomain : ITalesDomain
                     resolvedFlags.Add((varId!, flagVal));
                 }
 
-                state.Characters.Ids.Player(imported.Character);
                 foreach ((string varId, Value flagVal) in resolvedFlags)
                 {
                     state.Variables[varId] = flagVal;
