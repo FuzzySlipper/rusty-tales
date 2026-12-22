@@ -19,8 +19,11 @@ public sealed partial class CombatRunner
     /// <summary>The clock this fight runs on; its own until a campaign gives it the central one.</summary>
     internal IFightClock Clock { get; set; } = new LoneFightClock();
 
-    /// <summary>Time the turns taken so far still owe the clock, in game milliseconds.</summary>
-    internal decimal OwedMs { get; set; }
+    /// <summary>
+    /// Time the turns taken so far still owe the clock, in game milliseconds: zero when it has passed but
+    /// something due at its last moment is still to happen, null once everything has.
+    /// </summary>
+    internal decimal? OwedMs { get; set; }
 
     private decimal RoundMs => _combat.Json.GetProperty("round_seconds").GetDecimal() * 1000m;
 
@@ -55,7 +58,7 @@ public sealed partial class CombatRunner
         _roundElapsedMs += ms;
         if (!stopped)
         {
-            OwedMs += ms;
+            OwedMs = (OwedMs ?? 0) + ms;
         }
     }
 
@@ -83,6 +86,7 @@ public sealed partial class CombatRunner
             return false;
         }
 
+        OwedMs = null;
         foreach (Combatant member in Everyone.ToList())
         {
             CheckDefeated(member);

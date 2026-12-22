@@ -253,6 +253,55 @@ public sealed class FightTimeTests
         Assert.Equal(857, runner.State.Time.GameMs);
     }
 
+    /// <summary>Both timers go off exactly as the smite's time ends, so what the failure left undone has no time left to wait for.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFailureAtTheLastMomentLeavesTheRestOfThatMomentToHappen(bool save)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch);
+        runner.Execute("arm broken 1000", DeterministicRandom.Shared);
+        runner.Execute("arm poison 1000", DeterministicRandom.Shared);
+        StartFight(runner);
+        Assert.Throws<RuleFailure>(() => Use(runner, "Smite", "side-2-member-1"));
+        Assert.Equal(1_000, runner.State.Time.GameMs);
+        Assert.Equal(10, runner.State.Party[1].Tracks["hp"].Current);
+        if (save)
+        {
+            runner = Reload(set, runner);
+        }
+
+        runner.State.Variables["divisor"] = Value.Of(1);
+        CampaignCombatCommandResult resumed = runner.Fights.ResumeCombat(DeterministicRandom.Shared);
+        Assert.True(resumed.Accepted, resumed.Reason);
+        Assert.Equal("side-1-member-3", Decision(runner).ActorId);
+        Assert.Equal(1_000, runner.State.Time.GameMs);
+        Assert.Equal([0, 10, 10, 10], resumed.Observation.Combatants.Where(member => member.Side == 1).Select(member => member.Tracks["hp"]!.Value));
+        Assert.Equal(0, runner.State.Party[1].Tracks["hp"].Current);
+    }
+
+    /// <summary>One round of Hexed ends as its holder's turn starts, which the clock alone would only reach a round later.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AConditionCountedInTurnsKeepsItsCountThroughASave(bool save)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch);
+        StartFight(runner);
+        Use(runner, "Hex", "side-1-member-3");
+        if (save)
+        {
+            runner = Reload(set, runner);
+        }
+
+        Assert.NotNull(runner.State.Party[2].ActiveConditions.Find(Condition(set, "hexed")));
+        EndTurn(runner);
+        Assert.Equal("side-1-member-3", Decision(runner).ActorId);
+        Assert.Null(runner.State.Party[2].ActiveConditions.Find(Condition(set, "hexed")));
+    }
+
     [Fact]
     public void AFightThatATimerStartsGoesOnOnceTheClockHasFinished()
     {
@@ -460,7 +509,7 @@ public sealed class FightTimeTests
               { "type": "currency", "id": "gold", "name": "Gold" },
               {
                 "type": "class", "id": "hero", "name": "Hero", "levels": [{ "xp": 0, "hp": "10" }],
-                "actions": [{ "action": "nick" }, { "action": "smite" }, { "action": "smite_all" }, { "action": "halt" }, { "action": "fumble" }]
+                "actions": [{ "action": "nick" }, { "action": "smite" }, { "action": "smite_all" }, { "action": "halt" }, { "action": "hex" }, { "action": "fumble" }]
               },
               { "type": "character-creation", "id": "start", "name": "Start", "default": true, "attributes": ["wit"], "attribute_roll": "10" },
               { "type": "condition", "id": "haste", "name": "Haste", "values": { "speed": 1 }, "modifiers": [] },
@@ -474,6 +523,8 @@ public sealed class FightTimeTests
               { "type": "action", "id": "smite", "name": "Smite", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "damage", "track": "hp", "amount": "50" }] },
               { "type": "action", "id": "smite_all", "name": "Smite All", "cost": { "action": 1 }, "target": "all_enemies", "always": [{ "op": "damage", "track": "hp", "amount": "50" }] },
               { "type": "action", "id": "halt", "name": "Halt", "cost": { "action": 1 }, "target": "self", "always": [{ "op": "time_stop", "rounds": "1", "affects": "others" }] },
+              { "type": "condition", "id": "hexed", "name": "Hexed", "modifiers": [], "prevents_actions": true, "rounds_end": "turn_start" },
+              { "type": "action", "id": "hex", "name": "Hex", "cost": { "action": 1 }, "target": "ally", "always": [{ "op": "apply_condition", "condition": "hexed", "rounds": "1" }] },
               { "type": "action", "id": "fumble", "name": "Fumble", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "damage", "track": "hp", "amount": "1 / (self.wit - self.wit)" }] },
               { "type": "action", "id": "squeak", "name": "Squeak", "cost": { "action": 1 }, "target": "self", "always": [] },
               { "type": "monster", "id": "rat", "name": "Rat", "xp": 0, "stats": { "wit": 5 }, "tracks": { "hp": "10" }, "actions": [{ "action": "squeak" }] },

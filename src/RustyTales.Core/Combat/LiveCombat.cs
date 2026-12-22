@@ -534,7 +534,7 @@ public sealed record CombatConditionState(
     Conditions.ConditionExpiry Expiry,
     IReadOnlyDictionary<string, decimal> Values,
     long? NextEmitGameMs,
-    decimal? TurnsLeft = null);
+    decimal? TurnsLeft);
 
 /// <summary>Per-copy item state tracked across a combat continuation.</summary>
 public sealed record CombatItemState(
@@ -578,8 +578,11 @@ public sealed class CombatContinuationState
     /// <summary>How much of the round its turns have shared out, in game milliseconds.</summary>
     public decimal RoundElapsedMs { get; set; }
 
-    /// <summary>Time the turns taken still owe the campaign's clock, in game milliseconds; the fight plays it before it goes on.</summary>
-    public decimal OwedMs { get; set; }
+    /// <summary>
+    /// Time the turns taken still owe the campaign's clock, in game milliseconds; the fight plays it before it goes on.
+    /// Zero when it has passed but something due at its last moment is still to happen; null when nothing is owed.
+    /// </summary>
+    public decimal? OwedMs { get; set; }
 
     /// <summary>What the active turn costs the clock.</summary>
     public CombatTurnTime TurnTime { get; set; }

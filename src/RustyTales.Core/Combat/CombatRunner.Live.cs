@@ -125,7 +125,7 @@ public sealed partial class CombatRunner
         {
             while (_phase is CombatPhase.Advancing)
             {
-                if ((OwedMs > 0 || Clock.StoppedPartway) && !PlayOwedTime())
+                if (OwedMs is not null && !PlayOwedTime())
                 {
                     break;
                 }

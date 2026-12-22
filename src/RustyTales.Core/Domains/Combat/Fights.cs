@@ -223,8 +223,6 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
 
     void IFightClock.Commit() => SyncPendingCombat(State.PendingCombat!);
 
-    bool IFightClock.StoppedPartway => runner.FightTimeStopped;
-
     bool IFightClock.Play(CombatRunner fight)
     {
         if (runner.ClockIsMoving)
@@ -245,7 +243,7 @@ public sealed class Fights(CampaignRunner runner) : IFightClock
         Playing = true;
         try
         {
-            runner.PlayFightTime(fight.OwedMs, _combatDice!.Random, _facts, left => fight.OwedMs = left);
+            runner.PlayFightTime(fight.OwedMs ?? 0, _combatDice!.Random, _facts, left => fight.OwedMs = left);
         }
         catch
         {

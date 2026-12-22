@@ -440,7 +440,8 @@ public sealed partial class CombatRunner
                 entry.Condition.QualifiedId,
                 entry.Expiry,
                 new Dictionary<string, decimal>(entry.Values, StringComparer.Ordinal),
-                entry.NextEmitGameMs));
+                entry.NextEmitGameMs,
+                entry.TurnsLeft));
         }
 
         foreach (CombatItemCopy copy in member.Items)

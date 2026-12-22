@@ -48,9 +48,6 @@ public sealed partial class CampaignRunner
     /// <summary>What a fight's turn had set going when a failed wake stopped it, to finish before the turn's own time; null when none did.</summary>
     private List<OwedTime>? _owedInFight;
 
-    /// <summary>Whether a turn's time that a failed wake stopped is to go on now.</summary>
-    internal bool FightTimeStopped => _owedInFight is not null;
-
     /// <summary>
     /// Keeps what is left of an advance that a failed wake stopped. One with nothing left is kept too,
     /// since what waits for its end (a jump's report, a fight that began on the way) still has to come.
