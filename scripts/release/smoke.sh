@@ -217,7 +217,16 @@ fi
 step "starting the desktop player on the workspace"
 tales workspace launch > "$work/launch.log" 2>&1 &
 launch=$!
-sleep 20
+# Chromium on a cold macOS VM initializes its persistent CEF profile asynchronously
+# before creating the UI page (rusty-engine #11950); give it time to draw the menu.
+wait_seconds=20
+if [ "$rid" = osx-arm64 ]; then
+  wait_seconds=55
+fi
+for _ in $(seq 1 "$wait_seconds"); do
+  kill -0 "$launch" 2> /dev/null || break
+  sleep 1
+done
 if [ "$rid" = linux-x64 ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
   # No display: the player must fail asking for one; a streaming build keeps running instead.
   if kill -0 "$launch" 2> /dev/null; then
@@ -241,7 +250,7 @@ elif ! kill -0 "$launch" 2> /dev/null; then
     step "no graphics device here: checked the window build starts and asks for one, not that it shows a window"
     launch=""
   else
-    fail "the player exited within 20 seconds: $(cat "$work/launch.log")$(player_log)"
+    fail "the player exited within $wait_seconds seconds: $(cat "$work/launch.log")$(player_log)"
   fi
 fi
 
@@ -275,6 +284,11 @@ else
     import -window root "$work/player.png" || true
   fi
   step "the player is up with no errors (screenshot in $work/player.png)"
+  if [ -s "$work/launch.log" ]; then
+    echo "--- launch.log ---"
+    cat "$work/launch.log"
+  fi
+  player_log
   pkill -f "$release/" || true
   kill "$launch" 2> /dev/null || true
 fi
