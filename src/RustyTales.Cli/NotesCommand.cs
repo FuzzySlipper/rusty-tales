@@ -10,7 +10,7 @@ namespace RustyTales.Cli;
 /// </summary>
 internal static class NotesCommand
 {
-    private const string Usage = """
+    public const string Usage = """
         Usage:
           tales notes sessions [--dir <root>] [--json]
           tales notes list [--tag <tag>] [--session <id>] [--dir <root>] [--json]
@@ -34,7 +34,7 @@ internal static class NotesCommand
 
     public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory)
     {
-        if (args.Count == 0 || args[0] is "--help" or "-h" or "help")
+        if (args.Count == 0)
         {
             if (args.Count == 0)
             {

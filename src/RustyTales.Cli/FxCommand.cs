@@ -10,13 +10,24 @@ namespace RustyTales.Cli;
 /// </summary>
 internal static class FxCommand
 {
+    public const string Usage = """
+        Usage:
+          tales fx new <module-dir> <fx-id> [--template embers|impact|projectile|aura|beam] [--target fx.json] [--name <title>] [--overwrite] [--json]
+          tales fx list <module-dir> [--json]
+          tales fx validate <module-dir> [<fx-id>] [--json]
+          tales fx drafts <module-dir> <fx-id> [--pick <draft-id>] [--note <text>] [--json]
+          tales fx flags <module-dir> [<fx-id>] [--add --tag <tag> --note <text>] [--resolve <flag-id> [--resolution <text>]] [--open] [--json]
+          tales fx export <module-dir> <fx-id> [--target <file.json>] [--json]
+          tales fx rebuild <module-dir> [--json]
+        """;
+
     public static int Run(IEnumerable<string> rawArgs, Output output, string workingDirectory)
     {
         List<string> args = rawArgs.Where(a => a != "--json").ToList();
-        if (args.Count == 0 || args[0] is "help" or "--help" or "-h")
+        if (args.Count == 0)
         {
-            PrintUsage(output);
-            return args.Count == 0 ? TalesCli.Usage : TalesCli.Ok;
+            output.Line(Usage);
+            return TalesCli.Usage;
         }
 
         string sub = args[0];
@@ -527,17 +538,4 @@ internal static class FxCommand
     private static string ResolvePath(string raw, string workingDirectory) =>
         Path.IsPathRooted(raw) ? Path.GetFullPath(raw) : Path.GetFullPath(Path.Combine(workingDirectory, raw));
 
-    private static void PrintUsage(Output output)
-    {
-        output.Line("""
-            Usage:
-              tales fx new <module-dir> <fx-id> [--template embers|impact|projectile|aura|beam] [--target fx.json] [--name <title>] [--overwrite] [--json]
-              tales fx list <module-dir> [--json]
-              tales fx validate <module-dir> [<fx-id>] [--json]
-              tales fx drafts <module-dir> <fx-id> [--pick <draft-id>] [--note <text>] [--json]
-              tales fx flags <module-dir> [<fx-id>] [--add --tag <tag> --note <text>] [--resolve <flag-id> [--resolution <text>]] [--open] [--json]
-              tales fx export <module-dir> <fx-id> [--target <file.json>] [--json]
-              tales fx rebuild <module-dir> [--json]
-            """);
-    }
 }

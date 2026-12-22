@@ -42,10 +42,10 @@ internal static class InteractCommand
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         List<string> list = args.ToList();
-        if (list.Count == 0 || list[0] is "--help" or "-h")
+        if (list.Count == 0)
         {
             output.Line(Usage);
-            return list.Count == 0 ? TalesCli.Usage : TalesCli.Ok;
+            return TalesCli.Usage;
         }
 
         return list[0] switch

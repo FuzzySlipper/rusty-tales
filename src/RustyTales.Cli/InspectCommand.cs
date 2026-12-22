@@ -11,12 +11,15 @@ internal static class InspectCommand
 {
     public static readonly CommandOptions Options = new(["--modules", "--extension"], ["--trace"]);
 
+    public const string Usage =
+        "Usage: tales module inspect <path> [exports | behaviors | <type> | <id> | <module>:<id>] [--trace] [--modules <dir>]... [--extension <id>]...";
+
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, Options);
         if (error is null && parsed.Positionals.Count is < 1 or > 2)
         {
-            error = "Usage: tales module inspect <path> [exports | behaviors | <type> | <id> | <module>:<id>] [--trace] [--modules <dir>]... [--extension <id>]...";
+            error = Usage;
         }
 
         if (error is not null)

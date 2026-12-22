@@ -26,7 +26,7 @@ namespace RustyTales.Cli;
 /// </summary>
 internal static class PlayCommand
 {
-    private const string Usage =
+    public const string Usage =
         "Usage: tales play --campaign <path> [--party <file>,... | --roster <dir>] [--seed <n>] [--new-game <id>=<value>]... [--script <file>] [--save <save>] [--combat-control auto|manual] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
         + "       tales play --campaign <path> --load <save> [--script <file>] [--save <save>] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
         + "Omit --party/--roster only for campaigns that declare starting_party. A save is a file, or with --store a save slot in that Engine persistence root (the Game's is .runtime/persistence under rusty dev).";

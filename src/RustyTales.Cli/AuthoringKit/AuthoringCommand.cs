@@ -5,7 +5,7 @@ namespace RustyTales.Cli;
 /// <summary><c>tales authoring</c>: discover and copy the embedded authoring kit.</summary>
 internal static class AuthoringCommand
 {
-    private const string Usage =
+    public const string Usage =
         "Usage: tales authoring list | show <resource> | copy <resource> --out <dir> [--overwrite] | copy --all --out <dir> [--overwrite]";
 
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory)

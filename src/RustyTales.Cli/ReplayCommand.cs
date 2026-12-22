@@ -16,7 +16,7 @@ namespace RustyTales.Cli;
 /// </summary>
 internal static class ReplayCommand
 {
-    private const string Usage = """
+    public const string Usage = """
         Usage:
           tales replay list [--dir <sessions-dir>] [--json]
           tales replay export <session.jsonl | session-id | latest> [--out <script.txt>]
@@ -95,7 +95,7 @@ internal static class ReplayCommand
 
     public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory, DomainRegistry? domains = null)
     {
-        if (args.Count == 0 || args[0] is "--help" or "-h" or "help")
+        if (args.Count == 0)
         {
             if (args.Count == 0)
             {

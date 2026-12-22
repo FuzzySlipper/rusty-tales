@@ -11,7 +11,7 @@ namespace RustyTales.Cli;
 /// </summary>
 internal static class PackCommand
 {
-    private const string Usage = "Usage: tales module pack <module-dir> [--output <file>.rpak | --install] [--modules <dir>]...";
+    public const string Usage = "Usage: tales module pack <module-dir> [--output <file>.rpak | --install] [--modules <dir>]...";
 
     public static readonly CommandOptions Options = new(["--output", "--modules"], ["--install"]);
 

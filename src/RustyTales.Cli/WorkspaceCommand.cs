@@ -10,6 +10,17 @@ internal sealed record WorkspaceExport(ModuleManifest Module, string Container);
 /// <summary><c>tales workspace</c>: create and discover an authoring workspace.</summary>
 internal static class WorkspaceCommand
 {
+    public const string Usage = """
+        Usage: tales workspace new <dir> [--kit <id>] [--id <campaign-id>] [--title <title>]
+               tales workspace inspect [<path>]
+               tales workspace build [<path>]
+               tales workspace export [<path>] [--web <dir> [--page <page>] [--start <campaign>]]
+               tales workspace install [<path>]
+               tales workspace pack [<path>] [--out <dir>]
+               tales workspace launch [<path>]
+               tales workspace pair [<path>] [--commit <sha>] [--repository <url>]
+        """;
+
     /// <summary>Its options, before or after the subcommand: the first operand is the subcommand, the second the path.</summary>
     public static readonly CommandOptions Options = new(["--kit", "--id", "--title", "--commit", "--repository", "--out", "--web", "--page", "--start"], []);
 
@@ -18,7 +29,7 @@ internal static class WorkspaceCommand
         (Arguments parsed, string? error) = Arguments.Parse(args, Options);
         if (error is null && parsed.Positionals.Count == 0)
         {
-            error = "Usage: tales workspace new <dir> [--kit <id>] [--id <campaign-id>] [--title <title>] | inspect [<path>] | build [<path>] | export [<path>] [--web <dir> [--page <page>] [--start <campaign>]] | install [<path>] | pack [<path>] [--out <dir>] | launch [<path>] | pair [<path>] [--commit <sha>] [--repository <url>]";
+            error = Usage;
         }
 
         if (error is not null)

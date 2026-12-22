@@ -362,8 +362,10 @@ internal static class ModuleSets
     /// <summary>The extension IDs given with <c>--extension</c>, which may repeat or list several: <c>--extension a,b</c>.</summary>
     public static IReadOnlyList<string> Extensions(Arguments parsed)
     {
-        return parsed.All("--extension")
-            .SelectMany(value => value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            .ToList();
+        return parsed.All("--extension").SelectMany(Extensions).ToList();
     }
+
+    /// <summary>The module IDs in one <c>--extension</c> value.</summary>
+    public static string[] Extensions(string value) =>
+        value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 }

@@ -12,13 +12,26 @@ namespace RustyTales.Cli;
 /// </summary>
 internal static class IconCommand
 {
+    public const string Usage = """
+        Usage:
+          tales icon init <module-dir> [--size 48] [--overwrite] [--json]
+              Scaffolds source/icons/icons.json using defaults from source/style.json.
+          tales icon export <module-dir> [--spec <path>] [--out-dir <dir>] [--size <px>]
+                            [--only id1,id2] [--display-size 24] [--nearest|--linear] [--dry-run] [--json]
+              Deterministically trims, centers, downscales, and exports icons from source paintings,
+              running display-size silhouette and contrast checks on each exported PNG.
+          tales icon check <module-dir> [--dir icons] [--display-size 24] [--strict] [--json]
+              Checks exported icons at display size (24px-48px) for silhouette fill, contrast,
+              edge sharpness, and clipping.
+        """;
+
     public static int Run(IEnumerable<string> rawArgs, Output output, string workingDirectory)
     {
         List<string> args = rawArgs.Where(a => a != "--json").ToList();
-        if (args.Count == 0 || args[0] is "help" or "--help" or "-h")
+        if (args.Count == 0)
         {
-            PrintUsage(output);
-            return args.Count == 0 ? TalesCli.Usage : TalesCli.Ok;
+            output.Line(Usage);
+            return TalesCli.Usage;
         }
 
         string sub = args[0];
@@ -569,22 +582,6 @@ internal static class IconCommand
 
     private static string ResolvePath(string path, string workingDirectory) =>
         Path.IsPathRooted(path) ? path : Path.GetFullPath(Path.Combine(workingDirectory, path));
-
-    private static void PrintUsage(Output output)
-    {
-        output.Line("""
-            Usage:
-              tales icon init <module-dir> [--size 48] [--overwrite] [--json]
-                  Scaffolds source/icons/icons.json using defaults from source/style.json.
-              tales icon export <module-dir> [--spec <path>] [--out-dir <dir>] [--size <px>]
-                                [--only id1,id2] [--display-size 24] [--nearest|--linear] [--dry-run] [--json]
-                  Deterministically trims, centers, downscales, and exports icons from source paintings,
-                  running display-size silhouette and contrast checks on each exported PNG.
-              tales icon check <module-dir> [--dir icons] [--display-size 24] [--strict] [--json]
-                  Checks exported icons at display size (24px-48px) for silhouette fill, contrast,
-                  edge sharpness, and clipping.
-            """);
-    }
 
     internal sealed record IconReadability(
         string Id,

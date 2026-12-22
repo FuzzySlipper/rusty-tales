@@ -9,7 +9,7 @@ namespace RustyTales.Cli;
 /// <summary><c>tales map render</c>: an area as text, with entries and triggers marked.</summary>
 internal static class MapCommand
 {
-    private const string Usage = "Usage: tales map render <area> --module <path> [--player] [--modules <dir>]...";
+    public const string Usage = "Usage: tales map render <area> --module <path> [--player] [--modules <dir>]...";
 
     public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {

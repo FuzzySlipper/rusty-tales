@@ -14,7 +14,7 @@ namespace RustyTales.Cli;
 /// </summary>
 internal static partial class PlaytestCommand
 {
-    private const string Usage = """
+    public const string Usage = """
         Usage:
           tales playtest stage [--project <csproj>] [--dir <stage-dir>] [--bind-host <addr>] [--configuration <Debug|Release>] [--json]
           tales playtest status [--dir <stage-dir>] [--json]
@@ -52,7 +52,7 @@ internal static partial class PlaytestCommand
 
     public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory)
     {
-        if (args.Count == 0 || args[0] is "--help" or "-h" or "help")
+        if (args.Count == 0)
         {
             if (args.Count == 0)
             {

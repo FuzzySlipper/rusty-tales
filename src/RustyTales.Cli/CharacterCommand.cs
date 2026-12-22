@@ -14,7 +14,7 @@ internal static class CharacterCommand
 {
     private const string RandomScope = "tales.character";
 
-    private const string Usage =
+    public const string Usage =
         "Usage: tales character new --module <path> [--class <id>] [--race <id>] [--name <name>] [--trait <k>=<v>,...] [--attributes <id>=<n>,...] [--bonus <id>=<n>,...] [--priority <id>,...] [--creation <id>] [--feature <id>,...] [--skill <id>=profession:<n>+personal:<n>,...] [--pool <pool>:<skill>=<n>,...] [--spell-pick <id>,...] [--boosts <id>,...] [--spells <id>,...] [--equipment <id>,...] [--portrait <asset>] [--look <sheet>] [--choices <param>=<choice>,...] [--palette <zone>=#rrggbb,...] [--lifepath <id> --career <id>[,<id>...] [--terms <n>] [--skill-table <id>,...] [--benefit cash|material,...]] [--seed <n>] [--out <file>]\n"
         + "       tales character skills <file> --module <path> --skill <id>=profession:<n>+personal:<n>,... [--lifepath <id> --career <id>[,<id>...] [--terms <n>] [--skill-table <id>,...] [--benefit cash|material,...]] [--seed <n>]\n"
         + "       tales character level <file> --module <path> --xp <n> [--trained] [--class <id>] [--feature <id>,...] [--boosts <id>,...] [--seed <n>]\n"

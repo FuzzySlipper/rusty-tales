@@ -7,16 +7,16 @@ namespace RustyTales.Cli;
 /// <summary>Implements <c>tales import uaf|frua ...</c> to convert Dungeon Craft (UAF) or FRUA (.DSN) designs into Rusty Tales modules.</summary>
 internal static class ImportCommand
 {
-    private const string Usage =
+    public const string Usage =
         "Usage: tales import <uaf|frua> <source-dir> --out <output-dir> [--id <module-id>] [--title <title>] [--base <ruleset>] [--modules <dir>]... [--overwrite] [--json]";
 
     public static int Run(IEnumerable<string> args, Output printer, string workingDirectory)
     {
         List<string> list = args.ToList();
-        if (list.Count == 0 || list[0] is "--help" or "-h" or "help")
+        if (list.Count == 0)
         {
             printer.Line(Usage);
-            return list.Count == 0 ? TalesCli.Usage : TalesCli.Ok;
+            return TalesCli.Usage;
         }
 
         string format = list[0].ToLowerInvariant();

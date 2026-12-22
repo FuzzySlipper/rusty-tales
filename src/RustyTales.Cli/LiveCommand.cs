@@ -17,7 +17,7 @@ namespace RustyTales.Cli;
 /// </summary>
 internal static class LiveCommand
 {
-    private const string Usage = """
+    public const string Usage = """
         Usage:
           tales live list [--json]
           tales live observe [--section <keys>] [--origin <url> | --instance <id>] [--json]
@@ -77,7 +77,7 @@ internal static class LiveCommand
 
     public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory)
     {
-        if (args.Count == 0 || args[0] is "--help" or "-h" or "help")
+        if (args.Count == 0)
         {
             if (args.Count == 0)
             {
@@ -907,7 +907,7 @@ internal static class LiveCommand
             || string.Equals(wakeSeat, "table", StringComparison.OrdinalIgnoreCase);
     }
 
-    private const string SeatUsage = """
+    public const string SeatUsage = """
         Usage:
           tales live seat list [--origin <url> | --instance <id>] [--json]
           tales live seat join <name> [--chars <list>] [--lead] [--origin <url> | --instance <id>] [--json]
@@ -923,7 +923,7 @@ internal static class LiveCommand
 
     private static int RunSeat(IReadOnlyList<string> args, Output output, string workingDirectory)
     {
-        if (args.Count == 0 || args[0] is "--help" or "-h" or "help")
+        if (args.Count == 0)
         {
             if (args.Count == 0)
             {

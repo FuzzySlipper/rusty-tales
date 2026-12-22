@@ -11,7 +11,7 @@ namespace RustyTales.Cli;
 /// </summary>
 internal static class HelpersCommand
 {
-    private const string Usage =
+    public const string Usage =
         "Usage:\n" +
         "  tales helpers status [--config <file>] [--no-probe] [--json]\n" +
         "  tales helpers enable [bundled|remote] [--url <url>] [--api-key <key>] [--binary <path>]\n" +
@@ -24,7 +24,7 @@ internal static class HelpersCommand
 
     public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory)
     {
-        if (args.Count == 0 || args[0] is "--help" or "-h" or "help")
+        if (args.Count == 0)
         {
             output.Line(Usage);
             return TalesCli.Ok;

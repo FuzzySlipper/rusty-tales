@@ -16,6 +16,9 @@ using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Cli;
 
+/// <summary>A <c>tales schema</c> topic: its name, one line about it and what prints it.</summary>
+internal sealed record SchemaTopic(string Name, string Summary, Func<Output, DomainRegistry, int> Print);
+
 /// <summary><c>tales schema [topic]</c>: the module format reference.</summary>
 internal static class SchemaCommand
 {
@@ -44,12 +47,41 @@ internal static class SchemaCommand
         }
         """;
 
+    /// <summary>Every topic that isn't a definition type: the overview, usage, errors and `tales schema --help` list these.</summary>
+    internal static readonly IReadOnlyList<SchemaTopic> Topics =
+    [
+        new("kits", "Modular genre starter kits for `tales workspace new --kit <id>`.", (output, _) => Kits(output)),
+        new("module", "The module.json manifest.", (output, _) => Manifest(output)),
+        new("workspace", "The tales.json authoring workspace.", (output, _) => Workspace(output)),
+        new("expressions", "The expression language and its functions.", (output, _) => Expressions(output)),
+        new("operations", "What actions and conditions can do: damage, heal, conditions, checks.", (output, _) => Operations(output)),
+        new("interact", "Systemic interactions: stimuli, materials, verbs and `tales interact`.", (output, _) => InteractTopic(output)),
+        new("events", "Campaign event kinds and their fields.", (output, domains) => Events(output, domains)),
+        new("gen-steps", "The steps a generator's layers run: fill, noise, cellular, rooms, connect, stamp, ...", (output, domains) => GeneratorSteps(output, domains)),
+        new("noise", "Noise kinds for a noise step: value, gradient, cellular, white, fbm, warp.", (output, _) => Noise(output)),
+        new("panel-controls", "The controls a panel's body holds, and how they read the projection.", (output, _) => PanelControls(output)),
+        new("media", "Asset media kinds, sampling, and slot compatibility.", (output, _) => MediaTopic(output)),
+        new("renderers", "The area and figure renderer kinds that draw areas and figure assets.", (output, domains) => RenderersTopic(output, domains)),
+        new("camera", "How a 2D or isometric area is framed: camera presets, zoom, clamping and input mapping.", (output, _) => CameraTopic(output)),
+        new("style", "The source/style.json visual style profile a module's art tools share.", (output, _) => StyleTopic(output)),
+        new("puppets", "puppet-studio rigs as Catchlight .clm figures: the workflow and its commands.", (output, _) => PuppetsTopic(output)),
+        new("live-combat", "Script commands and JSON observations for a suspended fight.", (output, _) => LiveCombat(output)),
+        new("import", "Dungeon Craft (UAF) and binary FRUA (.DSN) module importers.", (output, _) => ImportTopic(output)),
+        new("domains", "The registered domains and what each adds: types, kinds, commands, save sections, steps.", (output, domains) => Domains(output, domains)),
+        new("native", "A module's own C# domain (native/), baked into Tales at build time.", (output, domains) => Native(output, domains)),
+        new("scripts", "A module's TypeScript: hooks, events, queries, operations and the state it keeps.", (output, domains) => Scripts(output, domains)),
+    ];
+
+    internal static string Usage =>
+        $"Usage: tales schema [<definition type> | {string.Join(" | ", Topics.Select(topic => topic.Name))}]\n"
+        + "       tales schema --module <path> [--modules <dir>]... [--extension <id>]...";
+
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension"], []);
         if (error is null && parsed.Positionals.Count > 1)
         {
-            error = "Usage: tales schema [type | kits | workspace | module | expressions | operations | events | media | style | puppets | live-combat | import | domains | native] | tales schema --module <path> [--modules <dir>]... [--extension <id>]...";
+            error = Usage;
         }
 
         string? moduleArg = parsed.Single("--module");
@@ -79,127 +111,47 @@ internal static class SchemaCommand
             return Overview(output, domains);
         }
 
-        if (topic == "kits")
+        if (Topics.FirstOrDefault(each => each.Name == topic) is SchemaTopic found)
         {
-            return Kits(output);
-        }
-
-        if (topic == "module")
-        {
-            return Manifest(output);
-        }
-
-        if (topic == "workspace")
-        {
-            return Workspace(output);
-        }
-
-        if (topic == "expressions")
-        {
-            return Expressions(output);
-        }
-
-        if (topic == "operations")
-        {
-            return Operations(output);
-        }
-
-        if (topic == "interact")
-        {
-            return InteractTopic(output);
-        }
-
-        if (topic == "events")
-        {
-            return Events(output, domains);
-        }
-
-        if (topic == "gen-steps")
-        {
-            return Shapes(output, "steps", DefinitionReader.GeneratorSteps(domains), GenerationTypes.LayerFields, [
-                "A generator's \"layers\" run in order on its canvas. Each is { \"id\", \"step\": <name>, ...fields }.",
-                "Whole-canvas fields read gen (gen.width, gen.height, gen.param.<p>, gen.count.<feature>, gen.cells.<terrain>);",
-                "per-cell fields (where, chance, weight) also read cell (cell.x, cell.y, cell.terrain, cell.feature, cell.region, cell.region_size, cell.border, cell.locked, cell.sightline, cell.is.<terrain>, cell.near.<terrain>, cell.value.<channel>, cell.distance.<feature>, cell.los.<feature>).",
-                "Every layer has these fields besides its step's own:",
-            ]);
-        }
-
-        if (topic == "noise")
-        {
-            return Shapes(output, "kinds", GenerationTypes.Noises, [], [
-                "A noise step writes a channel from a noise: { \"kind\": <name>, ...fields }. Bases (value, gradient,",
-                "cellular, white) sample a lattice; fbm and warp wrap other noises. Samples are 0 to 1, in fixed point,",
-                "so a seed gives the same channel on every host. Rules read it as cell.value.<channel>.",
-            ]);
-        }
-
-        if (topic == "panel-controls")
-        {
-            return Shapes(output, "kinds", Panels.Controls, [Panels.Control.Common![0]], [
-                "A panel's body holds controls: { \"kind\": <name>, ...fields }. Text reads the projection in braces.",
-                Panels.BindingHelp,
-                "Every button sends its command line, the same line the console and `tales play` take. Every control has:",
-            ]);
-        }
-
-        if (topic == "media")
-        {
-            return MediaTopic(output);
-        }
-
-        if (topic == "renderers")
-        {
-            return RenderersTopic(output, domains);
-        }
-
-        if (topic == "camera")
-        {
-            return CameraTopic(output);
-        }
-
-        if (topic == "style")
-        {
-            return StyleTopic(output);
-        }
-
-        if (topic == "puppets")
-        {
-            return PuppetsTopic(output);
-        }
-
-        if (topic == "live-combat")
-        {
-            return LiveCombat(output);
-        }
-
-        if (topic == "import")
-        {
-            return ImportTopic(output);
-        }
-
-        if (topic == "domains")
-        {
-            return Domains(output, domains);
-        }
-
-        if (topic == "native")
-        {
-            return Native(output, domains);
-        }
-
-        if (topic == "scripts")
-        {
-            return Scripts(output, domains);
+            return found.Print(output, domains);
         }
 
         DefinitionType? type = DefinitionReader.FindType(topic, domains);
         if (type is null)
         {
             string types = string.Join(", ", DefinitionReader.AllTypes(domains).Select(definition => definition.Name));
-            return output.UsageError($"'{topic}' is not a schema topic. Topics: {types}, kits, workspace, module, expressions, operations, interact, events, gen-steps, noise, media, renderers, puppets, live-combat, import, domains, native.");
+            return output.UsageError($"'{topic}' is not a schema topic. Topics: {types}, {string.Join(", ", Topics.Select(each => each.Name))}.");
         }
 
         return Type(output, type, domains);
+    }
+
+    private static int GeneratorSteps(Output output, DomainRegistry domains)
+    {
+        return Shapes(output, "steps", DefinitionReader.GeneratorSteps(domains), GenerationTypes.LayerFields, [
+            "A generator's \"layers\" run in order on its canvas. Each is { \"id\", \"step\": <name>, ...fields }.",
+            "Whole-canvas fields read gen (gen.width, gen.height, gen.param.<p>, gen.count.<feature>, gen.cells.<terrain>);",
+            "per-cell fields (where, chance, weight) also read cell (cell.x, cell.y, cell.terrain, cell.feature, cell.region, cell.region_size, cell.border, cell.locked, cell.sightline, cell.is.<terrain>, cell.near.<terrain>, cell.value.<channel>, cell.distance.<feature>, cell.los.<feature>).",
+            "Every layer has these fields besides its step's own:",
+        ]);
+    }
+
+    private static int Noise(Output output)
+    {
+        return Shapes(output, "kinds", GenerationTypes.Noises, [], [
+            "A noise step writes a channel from a noise: { \"kind\": <name>, ...fields }. Bases (value, gradient,",
+            "cellular, white) sample a lattice; fbm and warp wrap other noises. Samples are 0 to 1, in fixed point,",
+            "so a seed gives the same channel on every host. Rules read it as cell.value.<channel>.",
+        ]);
+    }
+
+    private static int PanelControls(Output output)
+    {
+        return Shapes(output, "kinds", Panels.Controls, [Panels.Control.Common![0]], [
+            "A panel's body holds controls: { \"kind\": <name>, ...fields }. Text reads the projection in braces.",
+            Panels.BindingHelp,
+            "Every button sends its command line, the same line the console and `tales play` take. Every control has:",
+        ]);
     }
 
     private static int PuppetsTopic(Output output)
@@ -270,7 +222,7 @@ internal static class SchemaCommand
                     "tales puppet orbit vdtm-face <char-dir> --comfy HOST:PORT [--cell-res 256] [--detail-match 0.55] [--skin-match 0.80] [--rebuild-atlas]",
                     "tales puppet orbit vdtm-export <char-dir> [--out <file.rvdtm>] [--clips idle,walk,attack,recoil] [--mocap name=file.glb[:clip[:l|r]]] [--max-tex-dim 256|512] [--max-vram-mb 4.65] [--no-face]",
                     "tales puppet orbit vdtm-engine <rvdtm-or-char-dir> --out-dir <module-dir>/puppets [--name <id>] [--sharpness 10.0] [--wardrobe outfit:<choice>=<file.vdtm>]",
-                    "tales puppet orbit vdtm-view <file.rvdtm|char-dir|workspace> [--host 127.0.0.1] [--port 8976] [--no-open]",
+                    "puppet-studio orbit vdtm-view <file.rvdtm|char-dir|workspace> [--host 127.0.0.1] [--port 8976] [--no-open]",
                     "tales puppet orbit vdtm-bake <char-dir> [--gpu] [--rvdtm <file.rvdtm>] [--head-rvdtm <file.rvdtm>] [--proxy <glb>] [--outfit-dir <dir>] [--head-dir <dir>] [--clip walk|idle|attack|recoil|turn360] [--facing all8|s|...] [--height 160] [--pitch <deg>] [--weapon <png>] [--weapon-hand l|r] [--mocap <file.glb>] [--mocap-clip <name>] [--out-dir <dir>]",
                 },
                 defaultClips = new[]
@@ -303,7 +255,7 @@ internal static class SchemaCommand
             output.WriteJson(new
             {
                 types = DefinitionReader.AllTypes(domains).Select(type => new { name = type.Name, description = type.Description }),
-                topics = new[] { "kits", "workspace", "module", "expressions", "operations", "events", "gen-steps", "noise", "panel-controls", "media", "renderers", "puppets", "live-combat", "import", "domains", "native", "scripts" },
+                topics = Topics.Select(topic => topic.Name),
                 scopedDiscovery = "tales schema --module <path> [--modules <dir>]... [--json]",
             });
             return TalesCli.Ok;
@@ -324,20 +276,11 @@ internal static class SchemaCommand
 
         output.Line();
         output.Line("Other topics:");
-        output.Line("  kits                Modular genre starter kits for `tales workspace new --kit <id>`.");
-        output.Line("  module              The module.json manifest.");
-        output.Line("  workspace           The tales.json authoring workspace.");
-        output.Line("  expressions         The expression language and its functions.");
-        output.Line("  operations          What actions and conditions can do: damage, heal, conditions, checks.");
-        output.Line("  events              Campaign event kinds and their fields.");
-        output.Line("  gen-steps           The steps a generator's layers run: fill, noise, cellular, rooms, connect, stamp, ...");
-        output.Line("  noise               Noise kinds for a noise step: value, gradient, cellular, white, fbm, warp.");
-        output.Line("  media               Asset media kinds, sampling, and slot compatibility.");
-        output.Line("  renderers           The area and figure renderer kinds that draw areas and figure assets.");
-        output.Line("  live-combat         Script commands and JSON observations for a suspended fight.");
-        output.Line("  import              Dungeon Craft (UAF) and binary FRUA (.DSN) module importers.");
-        output.Line("  domains             The registered domains and what each adds: types, kinds, commands, save sections, steps.");
-        output.Line("  native              A module's own C# domain (native/), baked into Tales at build time.");
+        foreach (SchemaTopic topic in Topics)
+        {
+            output.Line($"  {topic.Name,-19} {topic.Summary}");
+        }
+
         return TalesCli.Ok;
     }
 
@@ -551,9 +494,10 @@ internal static class SchemaCommand
             ? []
             : RustyTales.Core.Campaigns.CampaignRunner.RelevantVerbsFor(rules, domains);
         HashSet<string> viewReadSlices = views.SelectMany(v => v.reads).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var scopedDefinitionTypes = ScopedDefinitionTypes(set, rules, domains);
-        var scopedOperations = ScopedOperations(set, rules, domains);
-        var scopedPrimitives = ScopedScriptPrimitives(set, rules, domains, viewReadSlices);
+        ModuleUse use = new(rules);
+        var scopedDefinitionTypes = ScopedDefinitionTypes(set, rules, use, domains);
+        var scopedOperations = ScopedOperations(set, use, domains);
+        var scopedPrimitives = ScopedScriptPrimitives(set, use, domains, viewReadSlices);
 
         if (output.Json)
         {
@@ -682,18 +626,9 @@ internal static class SchemaCommand
 
     private sealed record ScopedPrimitivesEntry(List<string> roots, List<string> queries, List<string> slices);
 
-    private static List<ScopedTypeEntry> ScopedDefinitionTypes(ModuleSet set, RuleSet rules, DomainRegistry domains)
+    private static List<ScopedTypeEntry> ScopedDefinitionTypes(ModuleSet set, RuleSet rules, ModuleUse use, DomainRegistry domains)
     {
         ModuleKind kind = set.Root!.Kind;
-        List<Definition> areas = rules.OfType(DefinitionTypes.Area).ToList();
-        Definition? campaign = rules.OfType(DefinitionTypes.Campaign).FirstOrDefault();
-        bool hasParty = campaign is not null
-            ? PartyDomain.SizeOf(campaign).Max > 0
-            : rules.OfType(DefinitionTypes.Class).Any() || rules.OfType(DefinitionTypes.Race).Any() || rules.OfType(DefinitionTypes.Npc).Any();
-        bool hasCombats = rules.OfType(DefinitionTypes.Combat).Any() || rules.OfType(DefinitionTypes.Monster).Any();
-        bool hasSpells = rules.OfType(DefinitionTypes.Spell).Any();
-        bool hasTactics = rules.OfType(RustyTales.Core.Domains.Tactics.TacticsTypes.Tactics).Any();
-
         HashSet<string> allowed = new(StringComparer.Ordinal);
         foreach (DefinitionType dt in DefinitionTypes.All.Concat(domains.DefinitionTypes))
         {
@@ -717,12 +652,12 @@ internal static class SchemaCommand
                 allowed.Add(t);
             }
 
-            if (hasParty)
+            if (use.Party)
             {
                 allowed.Add("npc");
             }
 
-            if (hasTactics)
+            if (use.Tactics)
             {
                 allowed.Add("tactics");
                 allowed.Add("body");
@@ -730,12 +665,12 @@ internal static class SchemaCommand
                 allowed.Add("formation");
             }
 
-            if (hasCombats)
+            if (use.Combats)
             {
                 allowed.Add("encounter");
             }
 
-            if (areas.Any(a => a.Json.TryGetProperty("tilemap", out _)))
+            if (use.Tilemaps)
             {
                 allowed.Add("tileset");
             }
@@ -747,19 +682,19 @@ internal static class SchemaCommand
                 allowed.Add(t);
             }
 
-            if (hasParty)
+            if (use.Party)
             {
                 allowed.Add("attribute");
                 allowed.Add("derived");
                 allowed.Add("check");
             }
 
-            if (hasSpells)
+            if (use.Spells)
             {
                 allowed.Add("spell");
             }
 
-            if (hasCombats)
+            if (use.Combats)
             {
                 allowed.Add("combat");
                 allowed.Add("action");
@@ -780,72 +715,24 @@ internal static class SchemaCommand
         return result;
     }
 
-    private static List<ScopedOpEntry> ScopedOperations(ModuleSet set, RuleSet rules, DomainRegistry domains)
+    private static List<ScopedOpEntry> ScopedOperations(ModuleSet set, ModuleUse use, DomainRegistry domains)
     {
         if (set.Root!.Kind == ModuleKind.Assets)
         {
             return [];
         }
 
-        List<Definition> areas = rules.OfType(DefinitionTypes.Area).ToList();
-        Definition? campaign = rules.OfType(DefinitionTypes.Campaign).FirstOrDefault();
-        bool hasParty = campaign is not null
-            ? PartyDomain.SizeOf(campaign).Max > 0
-            : rules.OfType(DefinitionTypes.Class).Any() || rules.OfType(DefinitionTypes.Race).Any() || rules.OfType(DefinitionTypes.Npc).Any();
-        bool hasItems = rules.OfType(DefinitionTypes.Item).Any();
-        bool hasCurrencies = rules.OfType(DefinitionTypes.Currency).Any();
-        bool hasSpells = rules.OfType(DefinitionTypes.Spell).Any();
-        bool hasClasses = rules.OfType(DefinitionTypes.Class).Any() || rules.OfType(DefinitionTypes.Advancement).Any();
-        bool hasStats = rules.OfType(DefinitionTypes.Attribute).Any() || rules.OfType(DefinitionTypes.Derived).Any();
-        bool hasTracks = rules.OfType(DefinitionTypes.Track).Any();
-        bool hasConditions = rules.OfType(DefinitionTypes.Condition).Any();
-        bool hasChecks = rules.OfType(DefinitionTypes.Check).Any();
-        bool hasTactics = rules.OfType(RustyTales.Core.Domains.Tactics.TacticsTypes.Tactics).Any();
-        bool hasVoxels = areas.Any(a => a.Json.TryGetProperty("voxels", out _));
-        bool hasPlaceMesh = areas.Any(a => a.Json.TryGetProperty("place_mesh", out _));
-        bool hasShop = rules.OfType(DefinitionTypes.Event).Any(e => e.Json.TryGetProperty("kind", out JsonElement k) && k.GetString() == "shop");
-        bool hasSkills = rules.OfType(SkillsDomain.SkillType).Any();
-
-        bool KeepOp(string name) => name switch
-        {
-            "inscribe_spell" => hasSpells,
-            "alter_level" => hasParty && hasClasses,
-            "alter_stat" or "set_stat" => hasParty && hasStats,
-            "damage" or "heal" or "set_track" => hasParty && hasTracks,
-            "apply_condition" or "remove_condition" or "clear_conditions" => hasConditions,
-            "check" => hasChecks,
-            "set_character_tag" or "set_palette" => hasParty,
-            "give_item" or "take_item" or "transfer_item" or "copy_item" or "enchant_item" or "set_item_state" or "identify" or "uncurse" or "clear_inventory" => hasItems,
-            "give_currency" or "take_currency" => hasParty && hasCurrencies,
-            "buy_offer" or "sell_item" => hasShop,
-            "raise_skill" or "teach_skill" or "grant_skill_points" => hasParty && hasSkills,
-            "start_action" or "step_body" or "turn_body" or "spawn_body" or "despawn_body" or "set_body_faction" or "set_body_disposition" or "set_body_state" or "set_pacing" => hasTactics,
-            "set_voxels" or "sculpt_voxels" or "set_door_surface" => hasVoxels,
-            "set_mesh_part" => hasPlaceMesh,
-            "tween_object" => hasPlaceMesh || hasVoxels,
-            "grant_vision" => hasSpells || hasParty,
-            "set_transport" => rules.OfType(DefinitionTypes.Transport).Any(),
-            "move_roaming_party" or "set_roaming_state" => campaign?.Json.TryGetProperty("roaming_parties", out _) == true,
-            "set_speaker_attitude" or "unlock_topic" => areas.Any(a => a.Json.TryGetProperty("actors", out _)),
-            _ => true,
-        };
-
-        List<ScopedOpEntry> result = [];
-        HashSet<string> seen = new(StringComparer.Ordinal);
-        foreach (DefinitionType op in domains.ScriptOperations.Select(o => o.Shape).Concat(OperationTypes.CampaignSafe))
-        {
-            if (KeepOp(op.Name) && seen.Add(op.Name))
-            {
-                result.Add(new ScopedOpEntry(op.Name, op.Description));
-            }
-        }
-
-        return result;
+        return domains.ScriptOperations.Select(operation => operation.Shape)
+            .Concat(OperationTypes.CampaignSafe)
+            .Where(operation => use.Meets(ModuleUse.OperationNeeds, operation.Name))
+            .DistinctBy(operation => operation.Name, StringComparer.Ordinal)
+            .Select(operation => new ScopedOpEntry(operation.Name, operation.Description))
+            .ToList();
     }
 
     private static ScopedPrimitivesEntry ScopedScriptPrimitives(
         ModuleSet set,
-        RuleSet rules,
+        ModuleUse use,
         DomainRegistry domains,
         HashSet<string> viewReadSlices)
     {
@@ -854,65 +741,16 @@ internal static class SchemaCommand
             return new ScopedPrimitivesEntry([], [], []);
         }
 
-        List<Definition> areas = rules.OfType(DefinitionTypes.Area).ToList();
-        Definition? campaign = rules.OfType(DefinitionTypes.Campaign).FirstOrDefault();
-        bool hasParty = campaign is not null
-            ? PartyDomain.SizeOf(campaign).Max > 0
-            : rules.OfType(DefinitionTypes.Class).Any() || rules.OfType(DefinitionTypes.Race).Any() || rules.OfType(DefinitionTypes.Npc).Any();
-        bool hasItems = rules.OfType(DefinitionTypes.Item).Any();
-        bool hasCurrencies = rules.OfType(DefinitionTypes.Currency).Any();
-        bool hasTactics = rules.OfType(RustyTales.Core.Domains.Tactics.TacticsTypes.Tactics).Any();
-        bool hasGrid = areas.Count == 0 || areas.Any(a => !a.Json.TryGetProperty("continuous", out _));
-        bool hasContinuous = areas.Any(a => a.Json.TryGetProperty("continuous", out _));
-        bool hasPlaceMesh = areas.Any(a => a.Json.TryGetProperty("place_mesh", out _));
-        bool hasRecipes = rules.OfType(CraftingDomain.Recipe).Any();
-        HashSet<string> eventKinds = rules.OfType(DefinitionTypes.Event)
-            .Where(e => e.Json.TryGetProperty("kind", out JsonElement k) && k.ValueKind == JsonValueKind.String)
-            .Select(e => e.Json.GetProperty("kind").GetString()!)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        List<string> roots = domains.ScriptRoots.Select(r => r.Name).Distinct(StringComparer.Ordinal).ToList();
-
-        bool KeepQuery(string name) => name switch
-        {
-            "party" => hasParty,
-            "items_in" or "item_at" => hasItems,
-            "shop_offers" => eventKinds.Contains("shop"),
-            "bodies" or "tactical_bodies" or "open_cells" or "formation_positions" or "line_of_sight" => hasTactics,
-            "board_groups" or "area_objects" => hasGrid,
-            _ => true,
-        };
-        List<string> queries = domains.ScriptQueries
-            .Select(q => q.Name)
-            .Where(KeepQuery)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-
-        bool KeepSlice(string key) => viewReadSlices.Contains(key) || key switch
-        {
-            "board" => hasGrid,
-            "continuous" => hasContinuous,
-            "place_mesh" => hasPlaceMesh,
-            "crafting" => hasRecipes,
-            "party" => hasParty,
-            "pack" => hasParty && hasItems,
-            "balances" => hasParty && hasCurrencies,
-            "shop" => eventKinds.Contains("shop"),
-            "temple" => eventKinds.Contains("temple"),
-            "training" or "reclassClasses" => eventKinds.Contains("training"),
-            "tavern" or "strandedHere" => eventKinds.Contains("tavern"),
-            "vault" => eventKinds.Contains("vault"),
-            "travel_service" => eventKinds.Contains("travel_service") || eventKinds.Contains("travel"),
-            "tactics" or "formation" or "pacing" => hasTactics,
-            _ => true,
-        };
-        List<string> slices = domains.Slices
-            .Select(s => s.Key)
-            .Where(KeepSlice)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-
-        return new ScopedPrimitivesEntry(roots, queries, slices);
+        return new ScopedPrimitivesEntry(
+            domains.ScriptRoots.Select(root => root.Name).Distinct(StringComparer.Ordinal).ToList(),
+            domains.ScriptQueries.Select(query => query.Name)
+                .Where(name => use.Meets(ModuleUse.QueryNeeds, name))
+                .Distinct(StringComparer.Ordinal)
+                .ToList(),
+            domains.Slices.Select(slice => slice.Key)
+                .Where(key => viewReadSlices.Contains(key) || use.Meets(ModuleUse.SliceNeeds, key))
+                .Distinct(StringComparer.Ordinal)
+                .ToList());
     }
 
     private static int Type(Output output, DefinitionType type, DomainRegistry domains)

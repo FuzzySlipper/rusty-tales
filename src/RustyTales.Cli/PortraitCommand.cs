@@ -14,14 +14,26 @@ namespace RustyTales.Cli;
 /// </summary>
 internal static class PortraitCommand
 {
+    public const string Usage = """
+        Usage:
+          tales portrait crop <source-png> --out <out-png> [--size 96] [--head-ratio 0.46]
+                              [--y-offset 0.0] [--frame 0] [--frame-size WxH] [--bg #141018]
+                              [--state normal|hurt|critical|dead|poisoned|guarding|speaking] [--nearest] [--json]
+          tales portrait states <base-png> --out-dir <dir> [--prefix <name>]
+                                [--states hurt,critical,dead,guarding] [--json]
+          tales portrait sync <module-dir> --asset <sheet-id> --out <out-png> [--size 96]
+                              [--head-ratio 0.46] [--frame 0] [--bg #141018]
+                              [--states hurt,critical,dead] [--nearest]
+                              [--modules <dir>]... [--extension <id>]... [--json]
+        """;
 
     public static int Run(IEnumerable<string> rawArgs, Output output, string workingDirectory, DomainRegistry domains)
     {
         List<string> args = rawArgs.Where(a => a != "--json").ToList();
-        if (args.Count == 0 || args[0] is "help" or "--help" or "-h")
+        if (args.Count == 0)
         {
-            PrintUsage(output);
-            return args.Count == 0 ? TalesCli.Usage : TalesCli.Ok;
+            output.Line(Usage);
+            return TalesCli.Usage;
         }
 
         string sub = args[0];
@@ -216,7 +228,7 @@ internal static class PortraitCommand
     {
         if (args.Count == 0 || args[0].StartsWith("--", StringComparison.Ordinal))
         {
-            return Fail(output, "Usage: tales portrait sync <module-dir> --asset <sheet-id> --out <out-png> [--size 96] [--head-ratio 0.46] [--frame 0] [--bg #141018] [--states hurt,critical,dead] [--nearest]");
+            return Fail(output, "Usage: tales portrait sync <module-dir> --asset <sheet-id> --out <out-png> [--size 96] [--head-ratio 0.46] [--frame 0] [--bg #141018] [--states hurt,critical,dead] [--nearest] [--modules <dir>]... [--extension <id>]...");
         }
 
         string modulePath = ResolvePath(args[0], workingDirectory);
@@ -228,6 +240,8 @@ internal static class PortraitCommand
         (byte R, byte G, byte B) bg = (20, 16, 24);
         List<string> states = [];
         bool nearest = false;
+        List<string> searchDirs = [];
+        List<string> extensions = [];
 
         for (int i = 1; i < args.Count; i++)
         {
@@ -261,6 +275,12 @@ internal static class PortraitCommand
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToList();
                     break;
+                case "--modules" when i + 1 < args.Count:
+                    searchDirs.Add(ResolvePath(args[++i], workingDirectory));
+                    break;
+                case "--extension" when i + 1 < args.Count:
+                    extensions.AddRange(ModuleSets.Extensions(args[++i]));
+                    break;
                 case "--nearest":
                     nearest = true;
                     break;
@@ -274,7 +294,7 @@ internal static class PortraitCommand
             return Fail(output, "Missing required --asset <sheet-id> and/or --out <out-png>.");
         }
 
-        ModuleSet set = ModuleLoader.Load(modulePath, [Path.GetDirectoryName(modulePath) ?? workingDirectory], domains: domains);
+        ModuleSet set = ModuleSets.Load(modulePath, searchDirs, domains, extensions);
         if (set.Rules is null)
         {
             return Fail(output, $"Could not load module at '{modulePath}': {string.Join("; ", set.Diagnostics.Select(d => d.Message))}");
@@ -580,21 +600,6 @@ internal static class PortraitCommand
 
     private static string ResolvePath(string path, string workingDirectory) =>
         Path.IsPathRooted(path) ? path : Path.GetFullPath(Path.Combine(workingDirectory, path));
-
-    private static void PrintUsage(Output output)
-    {
-        output.Line("""
-            Usage:
-              tales portrait crop <source-png> --out <out-png> [--size 96] [--head-ratio 0.46]
-                                  [--y-offset 0.0] [--frame 0] [--frame-size WxH] [--bg #141018]
-                                  [--state normal|hurt|critical|dead|poisoned|guarding|speaking] [--nearest] [--json]
-              tales portrait states <base-png> --out-dir <dir> [--prefix <name>]
-                                    [--states hurt,critical,dead,guarding] [--json]
-              tales portrait sync <module-dir> --asset <sheet-id> --out <out-png> [--size 96]
-                                  [--head-ratio 0.46] [--frame 0] [--bg #141018]
-                                  [--states hurt,critical,dead] [--nearest] [--json]
-            """);
-    }
 
     private static int Fail(Output output, string message) => output.UsageError(message);
 }

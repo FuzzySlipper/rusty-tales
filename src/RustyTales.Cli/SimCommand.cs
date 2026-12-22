@@ -14,7 +14,7 @@ namespace RustyTales.Cli;
 /// <summary><c>tales sim combat</c>: headless fights between a party and an encounter.</summary>
 internal static class SimCommand
 {
-    private const string Usage =
+    public const string Usage =
         "Usage: tales sim combat --module <path> --party <file>[,<file>...] --encounter <id> [--combat <id>] [--seed <n>] [--runs <k>] [--max-rounds <n>] [--trace] [--modules <dir>]... [--extension <id>]...";
 
     public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory, DomainRegistry domains)

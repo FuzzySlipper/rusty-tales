@@ -301,7 +301,7 @@ public sealed class ConsumableItemTests
         Assert.Equal(0, schemaCode);
         using JsonDocument schema = JsonDocument.Parse(schemaText);
         Assert.Contains(schema.RootElement.GetProperty("fields").EnumerateArray(), field => field.GetProperty("name").GetString() == "use");
-        (int helpCode, string helpText) = CampaignTests.Run(modules, "help");
+        (int helpCode, string helpText) = CampaignTests.Run(modules, "help", "play");
         Assert.Equal(0, helpCode);
         Assert.Contains("use <member> <item-id>", helpText, StringComparison.Ordinal);
     }

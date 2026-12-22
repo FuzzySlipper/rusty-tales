@@ -14,13 +14,13 @@ namespace RustyTales.Cli;
 /// </summary>
 internal static class StyleCommand
 {
-    private const string Help = """
+    public const string Usage = """
         tales style: inspect, validate, or scaffold a module's source/style.json profile.
 
         Usage:
           tales style show <module-dir> [--json]
               Prints the module's source/style.json (or exits 1 if missing or invalid).
-          tales style validate <module-dir> [--modules <dir>]... [--json]
+          tales style validate <module-dir> [--modules <dir>]... [--extension <id>]... [--json]
               Validates source/style.json and reports non-fatal asset drift advisories
               (such as assets whose sampling differs from the style default).
           tales style init <module-dir> [--id <id>] [--title <title>] [--sampling nearest|linear] [--overwrite] [--json]
@@ -30,10 +30,10 @@ internal static class StyleCommand
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         List<string> list = args.ToList();
-        if (list.Count == 0 || list[0] is "help" or "--help" or "-h")
+        if (list.Count == 0)
         {
-            output.Line(Help);
-            return list.Count == 0 ? TalesCli.Usage : TalesCli.Ok;
+            output.Line(Usage);
+            return TalesCli.Usage;
         }
 
         string sub = list[0];
@@ -142,10 +142,10 @@ internal static class StyleCommand
 
     private static int Validate(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--modules"], []);
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--modules", "--extension"], []);
         if (error is null && parsed.Positionals.Count != 1)
         {
-            error = "Usage: tales style validate <module-dir> [--modules <dir>]... [--json]";
+            error = "Usage: tales style validate <module-dir> [--modules <dir>]... [--extension <id>]... [--json]";
         }
 
         if (error is not null)
@@ -179,12 +179,14 @@ internal static class StyleCommand
         if (File.Exists(Path.Combine(moduleDir, "module.json")))
         {
             List<string> explicitDirs = parsed.All("--modules").Select(dir => Path.GetFullPath(dir, workingDirectory)).ToList();
-            List<string> search = ModuleSearchPaths.Find(workingDirectory, explicitDirs, []);
-            ModuleSet set = ModuleLoader.Load(moduleDir, search, domains: domains);
-            if (set.Rules is not null && set.Root is not null)
+            ModuleSet set = ModuleSets.Load(moduleDir, explicitDirs, domains, ModuleSets.Extensions(parsed));
+            if (set.Rules is null || !set.IsValid)
             {
-                advisories = StyleProfileReader.CheckAssets(result.Profile!, set, set.Root.Id);
+                // The assets can't be checked against the style without the module.
+                return output.ModuleErrors(set);
             }
+
+            advisories = StyleProfileReader.CheckAssets(result.Profile!, set, set.Root!.Id);
         }
 
         if (output.Json)

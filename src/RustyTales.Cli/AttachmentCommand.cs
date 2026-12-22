@@ -15,13 +15,20 @@ namespace RustyTales.Cli;
 /// </summary>
 internal static class AttachmentCommand
 {
+    public const string Usage = """
+        Usage:
+          tales attachment list <module> [--modules <dir>]... [--extension <id>]... [--json]
+          tales attachment inspect <module> <id> [--modules <dir>]... [--extension <id>]... [--json]
+          tales attachment nudge <module> <id> [--offset x,y,z] [--rotation p,y,r] [--scale s] [--pivot u,v] [--height h] [--socket name] [--hand-pose auto|fist|open|hidden] [--fx id|none] [--fx-offset x,y,z] [--modules <dir>]... [--extension <id>]... [--json]
+        """;
+
     public static int Run(IEnumerable<string> rawArgs, Output output, string workingDirectory, DomainRegistry domains)
     {
         List<string> args = rawArgs.ToList();
-        if (args.Count == 0 || args[0] is "-h" or "--help" or "help")
+        if (args.Count == 0)
         {
-            PrintHelp(output);
-            return args.Count == 0 ? TalesCli.Usage : TalesCli.Ok;
+            output.Line(Usage);
+            return TalesCli.Usage;
         }
 
         string sub = args[0];
@@ -41,24 +48,16 @@ internal static class AttachmentCommand
         return TalesCli.Usage;
     }
 
-    private static void PrintHelp(Output output)
-    {
-        output.Line("Usage:");
-        output.Line("  tales attachment list <module> [--modules <dir>] [--json]");
-        output.Line("  tales attachment inspect <module> <id> [--modules <dir>] [--json]");
-        output.Line("  tales attachment nudge <module> <id> [--offset x,y,z] [--rotation p,y,r] [--scale s] [--pivot u,v] [--height h] [--socket name] [--hand-pose auto|fist|open|hidden] [--fx id|none] [--fx-offset x,y,z] [--modules <dir>] [--json]");
-    }
-
     private static int ListAttachments(List<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (string? moduleArg, List<string> searchDirs, List<string> extra) = ExtractCommon(args, workingDirectory);
+        (string? moduleArg, List<string> searchDirs, List<string> extensions, List<string> extra) = ExtractCommon(args, workingDirectory);
         if (moduleArg is null || extra.Count > 0)
         {
-            output.UsageError("Usage: tales attachment list <module> [--modules <dir>] [--json]");
+            output.UsageError("Usage: tales attachment list <module> [--modules <dir>]... [--extension <id>]... [--json]");
             return TalesCli.Usage;
         }
 
-        ModuleSet set = LoadSet(moduleArg, searchDirs, domains);
+        ModuleSet set = ModuleSets.Load(moduleArg, searchDirs, domains, extensions);
         if (set.Rules is not RuleSet rules)
         {
             output.WriteDiagnostics(set.Diagnostics);
@@ -95,14 +94,14 @@ internal static class AttachmentCommand
 
     private static int InspectAttachment(List<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (string? moduleArg, List<string> searchDirs, List<string> extra) = ExtractCommon(args, workingDirectory);
+        (string? moduleArg, List<string> searchDirs, List<string> extensions, List<string> extra) = ExtractCommon(args, workingDirectory);
         if (moduleArg is null || extra.Count != 1)
         {
-            output.UsageError("Usage: tales attachment inspect <module> <id> [--modules <dir>] [--json]");
+            output.UsageError("Usage: tales attachment inspect <module> <id> [--modules <dir>]... [--extension <id>]... [--json]");
             return TalesCli.Usage;
         }
 
-        ModuleSet set = LoadSet(moduleArg, searchDirs, domains);
+        ModuleSet set = ModuleSets.Load(moduleArg, searchDirs, domains, extensions);
         if (set.Rules is not RuleSet rules)
         {
             output.WriteDiagnostics(set.Diagnostics);
@@ -132,6 +131,7 @@ internal static class AttachmentCommand
         string? moduleArg = null;
         string? idArg = null;
         List<string> searchDirs = [];
+        List<string> extensions = [];
         string? socket = null;
         double[]? offset = null;
         double[]? rotation = null;
@@ -149,6 +149,10 @@ internal static class AttachmentCommand
             if (a == "--modules" && i + 1 < args.Count)
             {
                 searchDirs.Add(Path.GetFullPath(args[++i], workingDirectory));
+            }
+            else if (args[i] == "--extension" && i + 1 < args.Count)
+            {
+                extensions.AddRange(ModuleSets.Extensions(args[++i]));
             }
             else if (a == "--socket" && i + 1 < args.Count)
             {
@@ -252,7 +256,7 @@ internal static class AttachmentCommand
             return TalesCli.Usage;
         }
 
-        ModuleSet set = LoadSet(moduleArg, searchDirs, domains);
+        ModuleSet set = ModuleSets.Load(moduleArg, searchDirs, domains, extensions);
         if (set.Rules is not RuleSet rules)
         {
             output.WriteDiagnostics(set.Diagnostics);
@@ -273,7 +277,7 @@ internal static class AttachmentCommand
             return TalesCli.Invalid;
         }
 
-        ModuleSet reloaded = LoadSet(moduleArg, searchDirs, domains);
+        ModuleSet reloaded = ModuleSets.Load(moduleArg, searchDirs, domains, extensions);
         Definition? updated = reloaded.Rules is RuleSet r ? FindAttachment(r, att.QualifiedId) : null;
         if (output.Json)
         {
@@ -296,10 +300,11 @@ internal static class AttachmentCommand
         return TalesCli.Ok;
     }
 
-    private static (string? ModulePath, List<string> SearchDirs, List<string> Positionals) ExtractCommon(List<string> args, string workingDirectory)
+    private static (string? ModulePath, List<string> SearchDirs, List<string> Extensions, List<string> Positionals) ExtractCommon(List<string> args, string workingDirectory)
     {
         string? modulePath = null;
         List<string> searchDirs = [];
+        List<string> extensions = [];
         List<string> positionals = [];
         for (int i = 0; i < args.Count; i++)
         {
@@ -311,6 +316,10 @@ internal static class AttachmentCommand
             {
                 searchDirs.Add(Path.GetFullPath(args[++i], workingDirectory));
             }
+            else if (args[i] == "--extension" && i + 1 < args.Count)
+            {
+                extensions.AddRange(ModuleSets.Extensions(args[++i]));
+            }
             else if (modulePath is null)
             {
                 modulePath = Path.GetFullPath(args[i], workingDirectory);
@@ -321,18 +330,7 @@ internal static class AttachmentCommand
             }
         }
 
-        return (modulePath, searchDirs, positionals);
-    }
-
-    private static ModuleSet LoadSet(string modulePath, List<string> searchDirs, DomainRegistry domains)
-    {
-        List<string> dirs = [.. searchDirs];
-        if (Path.GetDirectoryName(modulePath) is string parent && !dirs.Contains(parent))
-        {
-            dirs.Add(parent);
-        }
-
-        return ModuleLoader.Load(modulePath, dirs, domains: domains);
+        return (modulePath, searchDirs, extensions, positionals);
     }
 
     private static Definition? FindAttachment(RuleSet rules, string query) =>

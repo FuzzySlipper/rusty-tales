@@ -138,7 +138,7 @@ internal static class ReleasePin
     /// </summary>
     public static int? Route(IReadOnlyList<string> args, string workingDirectory, bool fromRelease, string? handoff, Output printer)
     {
-        bool describesItself = args.Count == 0 || args[0] is "help" or "--help" or "-h" or "--version" or "-V" or "version";
+        bool describesItself = CommandHelp.Asked(args) || args[0] is "--version" or "-V" or "version";
         if (!fromRelease || (describesItself && string.IsNullOrEmpty(handoff)))
         {
             return null;
