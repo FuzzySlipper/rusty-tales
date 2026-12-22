@@ -42,6 +42,7 @@ public sealed class ClaimsTests
                 const ask = (wanted: Ops) => wanted.forEach((one) => group.request(`ask ${++asked}`, one));
                 for (const { message } of group.messages) {
                     if (message.kind === "ask") ask(JSON.parse(message.ops) as Ops);
+                    if (message.kind === "deliver" && group.news.length === 0) ask(JSON.parse(message.ops) as Ops);
                     if (message.kind === "greet") greet = message.ops;
                 }
                 if (greet !== "" && group.news.some((news) => news.kind === "player_arrived")) {
@@ -57,6 +58,7 @@ public sealed class ClaimsTests
         const rest = (words: readonly string[], from: number) => words.slice(from).join(" ").split("~").join("\"");
         command("order", (words) => { send({ simulation: "directors", group: words[1]!, message: { kind: "ask", ops: rest(words, 2) } }); });
         command("later", (words) => { send({ simulation: "directors", group: words[1]!, at: Number(words[2]) * 60000, message: { kind: "ask", ops: rest(words, 3) } }); });
+        command("deliver", (words) => { send({ simulation: "directors", group: words[1]!, at: Number(words[2]) * 60000, message: { kind: "deliver", ops: rest(words, 3) } }); });
         command("greet", (words) => { send({ simulation: "directors", group: words[1]!, message: { kind: "greet", ops: rest(words, 2) } }); });
         command("do", (words) => { op(JSON.parse(rest(words, 1)) as Operation); });
         command("people", (words) => { const all = group_people("directors", words[1]!); say(all === null ? "none" : [...all.characters, ...all.parties].join(" ")); });
@@ -103,7 +105,7 @@ public sealed class ClaimsTests
               "requires": [{ "id": "tiny-rules", "version": "^0.1.0" }, { "id": "tiny-art", "version": "^0.1.0" }], "provenance": "Test.",
               "schemas": {
                 "Director": { "record": { "log": { "list": "string" }, "greet": "string", "asked": "number" } },
-                "Order": { "tagged": { "tag": "kind", "variants": { "ask": { "ops": "string" }, "greet": { "ops": "string" } } } }
+                "Order": { "tagged": { "tag": "kind", "variants": { "ask": { "ops": "string" }, "greet": { "ops": "string" }, "deliver": { "ops": "string" } } } }
               },
               "scripts": { "files": ["scripts/far.ts"], "simulations": { "directors": { "state": "Director", "message": "Order" } } }
             }
@@ -306,6 +308,63 @@ public sealed class ClaimsTests
         Assert.Equal(
             ["0 ok", $"60 died {Tomas}", $"60 taken {Osk}", "1500 player_arrived far:sluice", "1500 ok"],
             play.Log("north"));
+    }
+
+    /// <summary>
+    /// What another group does to a crew at the moment of its delivery reaches the crew's group before it settles that, when
+    /// it is still to wake. One that has settled it already hears of it after.
+    /// </summary>
+    [Theory]
+    [InlineData("""{ "op": "apply", "creature": "far.porter.tomas", "do": { "op": "kill" } }""", "died far.porter.tomas")]
+    [InlineData("""{ "op": "apply", "creature": "far.porter.tomas", "do": { "op": "damage", "track": "tiny-rules:hp", "amount": "5" } }""", "down far.porter.tomas")]
+    [InlineData("""{ "op": "set_temporary", "character": "far.porter.tomas", "lasts_ms": 0 }""", "removed far.porter.tomas")]
+    [InlineData("""{ "op": "transfer_claim", "character": "far.porter.tomas", "split": true }""", "taken far.porter.tomas")]
+    public void A_loss_at_the_moment_of_a_delivery_is_heard_before_it_is_settled(string loss, string news)
+    {
+        foreach ((string other, bool settled) in new[] { ("gang", false), ("west", true) })
+        {
+            foreach (int work in new[] { int.MaxValue, 1 })
+            {
+                using Play play = new();
+                play.Do("found north", $"found {other}", "gather far:mill", $"order north [{Claim(Crew)}]", "wait 1ms");
+                play.Do($"later {other} 60 [{loss}]", $"deliver north 60 [{HandOver(Crew, At("far:sluice", 2))}]", "reload");
+                play.Runner.WorkPerTurn = work;
+                play.Say("wait 1h");
+                while (play.Runner.StillPassing)
+                {
+                    play.Say("reload");
+                    play.Runner.WorkPerTurn = work;
+                    play.Runner.ContinuePassing(DeterministicRandom.Shared);
+                }
+
+                // Once the crew is handed over nobody directs it, so there is nobody left to tell or to take.
+                Assert.Equal(settled ? ["0 ok", "60 ok"] : ["0 ok", $"60 {news}"], play.Log("north"));
+                Assert.Equal(settled ? "far:sluice" : "far:mill", play.Runner.State.Characters.AllCharacters.FindParty(Crew)!.Position!.Area.QualifiedId);
+                Assert.Equal(settled ? "nobody" : "far:directors north run", play.Say($"director {Crew}"));
+            }
+        }
+    }
+
+    /// <summary>A group that answers the player's arrival by passing someone on hasn't handed them over: they aren't there, whether the other was asked before, after or not at all.</summary>
+    [Theory]
+    [InlineData("gang", "")]
+    [InlineData("gang", " far:sluice")]
+    [InlineData("west", "")]
+    [InlineData("west", " far:sluice")]
+    public void Someone_passed_on_as_the_player_arrives_is_not_there(string to, string areas)
+    {
+        using Play play = new();
+        const string Ann = "far.porter.ann";
+        play.Do("found north", $"found {to}{areas}", "person ann far:sluice", $"order north [{Claim(Ann)}]");
+        play.Do($$"""greet north [{ "op": "transfer_claim", "character": "{{Ann}}", "simulation": "directors", "group": "{{to}}" }]""", "wait 1ms");
+        Assert.Contains("entered far:sluice: hero", play.Say("run door").Split('\n'));
+        Assert.Null(play.Who(Ann).Position);
+        play.Do("reload", "wait 1ms");
+        Assert.Equal($"far:directors {to} run", play.Say($"director {Ann}"));
+        Assert.Contains($"0 given {Ann}", play.Log(to));
+
+        play.Do($"order {to} [{HandOver(Ann, At("far:sluice", 2))}]", "wait 1ms");
+        Assert.Equal(("nobody", 2), (play.Say($"director {Ann}"), play.Who(Ann).Position!.X));
     }
 
     [Fact]

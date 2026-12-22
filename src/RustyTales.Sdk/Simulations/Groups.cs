@@ -11,7 +11,8 @@ namespace RustyTales.Sdk.Simulations;
 /// (<see cref="WakeNext"/>, one at a time, by simulation and then ID): that is one pass. What a pass
 /// makes due at the same moment, its messages and replies included, waits for the next pass, which
 /// starts again from the effects. So every group in a pass sees the same moment, and what they send
-/// each other arrives together.
+/// each other arrives together. Only news of what has happened to people (<see cref="Tell"/>) reaches a
+/// group that is still to wake in the pass.
 /// </para>
 /// </summary>
 public static class Groups
@@ -122,9 +123,23 @@ public static class Groups
     /// <summary>Ends whatever claim there is on the character or party with this ID.</summary>
     public static void Release(DomainContext context, string id) => StateOf(context).Release(id);
 
-    /// <summary>Has <paramref name="group"/> hear of something at this moment, as a message sent now would reach it.</summary>
-    public static void Tell(DomainContext context, GroupState group, GroupNews news) =>
-        Deliver(StateOf(context), group, news.AtMs, context.CalendarMs, null, null, news);
+    /// <summary>
+    /// Has <paramref name="group"/> hear at this moment of something that has happened. A group that is still to wake in this
+    /// pass hears it then, since the world it will read shows it already; any other hears it in the next.
+    /// </summary>
+    public static void Tell(DomainContext context, GroupState group, GroupNews news)
+    {
+        SimulationsState all = StateOf(context);
+        long now = context.CalendarMs;
+        if (all.PassOpen && all.MomentMs == now && IsDue(all, group))
+        {
+            group.Inbox.Add(new GroupMail(now, all.Pass, now, null, null, news));
+            all.Changed();
+            return;
+        }
+
+        Deliver(all, group, now, now, null, null, news);
+    }
 
     /// <summary>
     /// Wakes <paramref name="group"/> at once with <paramref name="news"/>, before anything else happens, and carries out
@@ -186,8 +201,12 @@ public static class Groups
     }
 
     private static GroupState? FirstDue(SimulationsState all) =>
-        all.All.FirstOrDefault(group => !group.SetAside
-            && (group.OwedDueMs is not null || group.NextMs <= all.MomentMs || group.Inbox.Any(mail => Arrives(all, mail))));
+        all.All.FirstOrDefault(group => IsDue(all, group));
+
+    /// <summary>Whether <paramref name="group"/> is to wake in the pass at hand.</summary>
+    private static bool IsDue(SimulationsState all, GroupState group) =>
+        !group.SetAside
+        && (group.OwedDueMs is not null || group.NextMs <= all.MomentMs || group.Inbox.Any(mail => Arrives(all, mail)));
 
     private static bool Arrives(SimulationsState all, GroupMail mail) =>
         mail.AtMs < all.MomentMs || (mail.AtMs == all.MomentMs && mail.Pass <= all.Pass);

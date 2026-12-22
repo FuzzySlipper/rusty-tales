@@ -614,11 +614,14 @@ internal sealed class Claims(CampaignRunner runner)
         }
 
         all.SetOutFrom = null;
-        List<GroupState> asked = [.. all.All.Where(group => group.Areas.Contains(area) || PeopleOf(group, area).Count > 0)];
-        foreach (GroupState group in asked)
+        List<GroupState> toAsk = [.. all.All.Where(group => group.Areas.Contains(area) || PeopleOf(group, area).Count > 0)];
+        while (toAsk.Count > 0)
         {
+            GroupState group = toAsk[0];
+            toAsk.RemoveAt(0);
             if (all.Find(group.Simulation, group.Id) != group)
             {
+                TakeAbsent();
                 continue;
             }
 
@@ -635,7 +638,13 @@ internal sealed class Claims(CampaignRunner runner)
                 facts.Add(new PeopleAbsentFact(group.Simulation, group.Id, group.SetAside));
             }
 
-            foreach (Directed absent in PeopleOf(group, area))
+            TakeAbsent();
+        }
+
+        // Whoever is directed now by a group that isn't still to answer, which may have been passed them by another's answer.
+        void TakeAbsent()
+        {
+            foreach (Directed absent in all.All.Except(toAsk).SelectMany(group => PeopleOf(group, area)).ToList())
             {
                 Place(absent, null, facts);
             }

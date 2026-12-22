@@ -131,7 +131,7 @@ Simulations: a world away from the player, in groups that each keep a record and
                   runs. Whom it hands over there is there; whom it still directs is taken off the map. player_left names those left behind.
                   A group set aside can't answer: its people stay away, and the game says why (people_absent).
   News:           group.news also tells a group at that moment when someone it directs died or is down or removed, or was given to it or taken
-                  by someone else. It arrives with what is due then, so a delivery can be thought over again before it is settled.
+                  by someone else. A group still to wake at that moment hears it in that wake, so a delivery can be thought over again before it is settled.
   Tales' own:     actors:roaming has a group for each party with a route, by its ID, which scripts can read and message but not start or
                   stop: send({ simulation: "actors:roaming", group: "tale.patrol", message: { next_stop: 2, wait: null } }) sends the patrol to route stop 2 on
                   the turn it would have left anyway. A message gives it no extra turn.
