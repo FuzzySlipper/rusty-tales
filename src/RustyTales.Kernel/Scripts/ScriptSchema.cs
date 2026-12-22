@@ -50,8 +50,7 @@ public abstract record ScriptSchemaType(bool Nullable = false)
         return doc.RootElement.Clone();
     }
 
-    internal static string QuoteTsString(string text) =>
-        "\"" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+    internal static string QuoteTsString(string text) => JsonSerializer.Serialize(text);
 }
 
 public sealed record ScriptPrimitiveType(ScriptPrimitive Kind, bool Nullable = false) : ScriptSchemaType(Nullable)
@@ -198,6 +197,46 @@ public sealed record ScriptRecordType(IReadOnlyList<ScriptRecordField> Fields, b
     }
 }
 
+/// <summary>A record selected by a string tag. Each variant includes its literal tag field.</summary>
+public sealed record ScriptTaggedType(string Tag, IReadOnlyDictionary<string, ScriptRecordType> Variants, bool Nullable = false) : ScriptSchemaType(Nullable)
+{
+    public override string Describe() => ToTypeScript();
+
+    public override string ToTypeScript(bool optionalNullableFields = false)
+    {
+        string union = string.Join(" | ", Variants.Values.Select(value => value.ToTypeScript(optionalNullableFields)));
+        return Nullable ? $"{union} | null" : union;
+    }
+
+    public override void WriteSchemaJson(Utf8JsonWriter writer)
+    {
+        writer.WriteStartObject();
+        writer.WriteStartObject("tagged");
+        writer.WriteString("tag", Tag);
+        writer.WriteStartObject("variants");
+        foreach ((string name, ScriptRecordType variant) in Variants)
+        {
+            writer.WriteStartObject(name);
+            foreach (ScriptRecordField field in variant.Fields.Where(field => field.Name != Tag))
+            {
+                writer.WritePropertyName(field.Name);
+                field.Type.WriteSchemaJson(writer);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+        if (Nullable)
+        {
+            writer.WriteBoolean("nullable", true);
+        }
+
+        writer.WriteEndObject();
+    }
+}
+
 /// <summary>
 /// Parses <see cref="ScriptSchemaType"/> definitions from JSON and validates or
 /// normalizes both JSON and Jint values deterministically (6-decimal rounding,
@@ -211,7 +250,7 @@ public static class ScriptSchema
 
     public const string FormatDescription =
         "\"number\", \"boolean\", \"string\" (optionally suffixed with \"?\" for nullable or \"[]\" for lists), " +
-        "or an object { \"list\": <type> }, { \"map\": <type> }, { \"record\": { \"<field>\": <type> } }, or { \"enum\": [\"a\", ...] } (each with optional \"nullable\": true)";
+        "or an object { \"list\": <type> }, { \"map\": <type> }, { \"record\": { \"<field>\": <type> } }, { \"enum\": [\"a\", ...] }, { \"ref\": \"<local schema>\" }, or { \"tagged\": { \"tag\": \"kind\", \"variants\": { \"<tag>\": { \"<field>\": <type> } } } } (each with optional \"nullable\": true)";
 
     internal static readonly JsonWriterOptions JsonWriterOptions = new()
     {
@@ -219,13 +258,13 @@ public static class ScriptSchema
     };
 
     /// <summary>Parses a schema expression from JSON, reporting located errors to <paramref name="error"/>.</summary>
-    public static ScriptSchemaType? Parse(JsonElement element, string path, Action<string, string, string> error, string rule = "schema.type")
+    public static ScriptSchemaType? Parse(JsonElement element, string path, Action<string, string, string> error, string rule = "schema.type", IReadOnlyDictionary<string, ScriptSchemaType>? declarations = null)
     {
-        return ParseNode(element, path, depth: 0, error, rule);
+        return ParseNode(element, path, depth: 0, error, rule, Lookup(declarations, error, rule));
     }
 
     /// <summary>Parses an object of <c>{ "&lt;field&gt;": &lt;type&gt; }</c> into a <see cref="ScriptRecordType"/>.</summary>
-    public static ScriptRecordType? ParseFieldMap(JsonElement element, string path, Action<string, string, string> error, string rule = "schema.type")
+    public static ScriptRecordType? ParseFieldMap(JsonElement element, string path, Action<string, string, string> error, string rule = "schema.type", IReadOnlyDictionary<string, ScriptSchemaType>? declarations = null)
     {
         if (element.ValueKind != JsonValueKind.Object)
         {
@@ -233,7 +272,83 @@ public static class ScriptSchema
             return null;
         }
 
-        return ParseRecordFields(element, path, depth: 0, nullable: false, error, rule);
+        return ParseRecordFields(element, path, depth: 0, nullable: false, error, rule, Lookup(declarations, error, rule));
+    }
+
+    private static Func<string, string, ScriptSchemaType?> Lookup(IReadOnlyDictionary<string, ScriptSchemaType>? declarations, Action<string, string, string> error, string rule) =>
+        (name, path) => declarations is not null && declarations.TryGetValue(name, out ScriptSchemaType? type)
+            ? type
+            : FailNull(error, rule, path, $"Unknown local schema '{name}'. Declare it in module.json's schemas.");
+
+    /// <summary>Reads module-owned shapes, resolving forward references and reporting cycles at the reference.</summary>
+    public static IReadOnlyDictionary<string, ScriptSchemaType> ParseDeclarations(JsonElement element, string path, Action<string, string, string> error, string rule = "manifest.schemas")
+    {
+        Dictionary<string, ScriptSchemaType> parsed = new(StringComparer.Ordinal);
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            error(rule, path, "Schemas must be an object mapping local names to schema types.");
+            return parsed;
+        }
+
+        Dictionary<string, JsonElement> raw = new(StringComparer.Ordinal);
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            string at = $"{path}.{property.Name}";
+            if (property.Name.Length == 0 || !char.IsAsciiLetter(property.Name[0])
+                || !property.Name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+            {
+                error(rule, at, "A schema name starts with a letter and contains only letters, digits and underscores.");
+            }
+            else if (!raw.TryAdd(property.Name, property.Value))
+            {
+                error(rule, at, $"Schema '{property.Name}' is declared twice.");
+            }
+        }
+
+        HashSet<string> visiting = new(StringComparer.Ordinal);
+        HashSet<string> failed = new(StringComparer.Ordinal);
+        ScriptSchemaType? Resolve(string name, string at)
+        {
+            if (parsed.TryGetValue(name, out ScriptSchemaType? found))
+            {
+                return found;
+            }
+
+            if (!raw.TryGetValue(name, out JsonElement schema))
+            {
+                return FailNull(error, rule, at, $"Unknown local schema '{name}'. Declare it in module.json's schemas.");
+            }
+
+            if (failed.Contains(name))
+            {
+                return null;
+            }
+
+            if (!visiting.Add(name))
+            {
+                return FailNull(error, rule, at, $"Schema '{name}' has a circular reference.");
+            }
+
+            ScriptSchemaType? result = ParseNode(schema, $"{path}.{name}", 0, error, rule, Resolve);
+            visiting.Remove(name);
+            if (result is null)
+            {
+                failed.Add(name);
+            }
+            else
+            {
+                parsed.Add(name, result);
+            }
+
+            return result;
+        }
+
+        foreach (string name in raw.Keys)
+        {
+            Resolve(name, $"{path}.{name}");
+        }
+
+        return parsed;
     }
 
     /// <summary>Infers the primitive schema type of a scalar JSON value (<c>number</c>, <c>boolean</c>, or <c>string</c>).</summary>
@@ -553,7 +668,7 @@ public static class ScriptSchema
         return doc.RootElement.Clone();
     }
 
-    private static ScriptSchemaType? ParseNode(JsonElement element, string path, int depth, Action<string, string, string> error, string rule)
+    private static ScriptSchemaType? ParseNode(JsonElement element, string path, int depth, Action<string, string, string> error, string rule, Func<string, string, ScriptSchemaType?> resolve)
     {
         if (depth >= MaxDepth)
         {
@@ -594,11 +709,11 @@ public static class ScriptSchema
                 continue;
             }
 
-            if (property.Name is "list" or "map" or "record" or "enum")
+            if (property.Name is "list" or "map" or "record" or "enum" or "ref" or "tagged")
             {
                 if (shapeKey is not null)
                 {
-                    error(rule, path, $"A schema object must declare only one of \"list\", \"map\", \"record\", or \"enum\" (found both \"{shapeKey}\" and \"{property.Name}\").");
+                    error(rule, path, $"A schema object must declare one shape (found both \"{shapeKey}\" and \"{property.Name}\").");
                     invalid = true;
                 }
                 else
@@ -610,13 +725,13 @@ public static class ScriptSchema
                 continue;
             }
 
-            error(rule, $"{path}.{property.Name}", $"'{property.Name}' is not a schema keyword. Allowed keywords: list, map, record, enum, nullable.");
+            error(rule, $"{path}.{property.Name}", $"'{property.Name}' is not a schema keyword. Allowed keywords: list, map, record, enum, ref, tagged, nullable.");
             invalid = true;
         }
 
         if (shapeKey is null)
         {
-            error(rule, path, $"A schema object must declare one of \"list\", \"map\", \"record\", or \"enum\". Expected {FormatDescription}.");
+            error(rule, path, $"A schema object must declare one shape. Expected {FormatDescription}.");
             return null;
         }
 
@@ -628,11 +743,11 @@ public static class ScriptSchema
         switch (shapeKey)
         {
             case "list":
-                ScriptSchemaType? item = ParseNode(shapeValue, $"{path}.list", depth + 1, error, rule);
+                ScriptSchemaType? item = ParseNode(shapeValue, $"{path}.list", depth + 1, error, rule, resolve);
                 return item is null ? null : new ScriptListType(item, nullable);
 
             case "map":
-                ScriptSchemaType? valueType = ParseNode(shapeValue, $"{path}.map", depth + 1, error, rule);
+                ScriptSchemaType? valueType = ParseNode(shapeValue, $"{path}.map", depth + 1, error, rule, resolve);
                 return valueType is null ? null : new ScriptMapType(valueType, nullable);
 
             case "record":
@@ -642,10 +757,22 @@ public static class ScriptSchema
                     return null;
                 }
 
-                return ParseRecordFields(shapeValue, $"{path}.record", depth + 1, nullable, error, rule);
+                return ParseRecordFields(shapeValue, $"{path}.record", depth + 1, nullable, error, rule, resolve);
 
             case "enum":
                 return ParseEnum(shapeValue, $"{path}.enum", nullable, error, rule);
+
+            case "ref":
+                if (shapeValue.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(shapeValue.GetString()))
+                {
+                    return FailNull(error, rule, $"{path}.ref", "A schema reference names a local declaration, for example \"Person\".");
+                }
+
+                ScriptSchemaType? target = resolve(shapeValue.GetString()!, $"{path}.ref");
+                return target is null || !nullable ? target : MakeNullable(target);
+
+            case "tagged":
+                return ParseTagged(shapeValue, $"{path}.tagged", depth + 1, nullable, error, rule, resolve);
 
             default:
                 return null;
@@ -690,7 +817,87 @@ public static class ScriptSchema
         };
     }
 
-    private static ScriptRecordType? ParseRecordFields(JsonElement obj, string path, int depth, bool nullable, Action<string, string, string> error, string rule)
+    private static ScriptSchemaType MakeNullable(ScriptSchemaType type) => type switch
+    {
+        ScriptPrimitiveType primitive => primitive with { Nullable = true },
+        ScriptEnumType enumeration => enumeration with { Nullable = true },
+        ScriptListType list => list with { Nullable = true },
+        ScriptMapType map => map with { Nullable = true },
+        ScriptRecordType record => record with { Nullable = true },
+        ScriptTaggedType tagged => tagged with { Nullable = true },
+        _ => throw new InvalidOperationException($"Unknown script schema type {type.GetType().Name}."),
+    };
+
+    private static ScriptTaggedType? ParseTagged(JsonElement value, string path, int depth, bool nullable, Action<string, string, string> error, string rule, Func<string, string, ScriptSchemaType?> resolve)
+    {
+        if (value.ValueKind != JsonValueKind.Object)
+        {
+            error(rule, path, "A tagged schema needs an object with tag and variants.");
+            return null;
+        }
+
+        bool failed = false;
+        foreach (JsonProperty property in value.EnumerateObject())
+        {
+            if (property.Name is not ("tag" or "variants"))
+            {
+                error(rule, $"{path}.{property.Name}", "A tagged schema has only tag and variants.");
+                failed = true;
+            }
+        }
+
+        string? tag = value.TryGetProperty("tag", out JsonElement tagEl) && tagEl.ValueKind == JsonValueKind.String
+            ? tagEl.GetString()
+            : null;
+        if (tag is null || !ModuleScripts.IsFieldName(tag))
+        {
+            error(rule, $"{path}.tag", "The tag must be a record field name: lowercase letters, digits and underscores, starting with a letter.");
+            failed = true;
+        }
+
+        if (!value.TryGetProperty("variants", out JsonElement variantsEl) || variantsEl.ValueKind != JsonValueKind.Object || !variantsEl.EnumerateObject().Any())
+        {
+            error(rule, $"{path}.variants", "Variants must be a non-empty object mapping tag values to field maps.");
+            return null;
+        }
+
+        Dictionary<string, ScriptRecordType> variants = new(StringComparer.Ordinal);
+        foreach (JsonProperty variant in variantsEl.EnumerateObject())
+        {
+            string at = $"{path}.variants.{variant.Name}";
+            if (string.IsNullOrEmpty(variant.Name) || variant.Value.ValueKind != JsonValueKind.Object)
+            {
+                error(rule, at, "Each variant needs a non-empty tag value and an object of fields.");
+                failed = true;
+                continue;
+            }
+
+            if (tag is not null && variant.Value.TryGetProperty(tag, out _))
+            {
+                error(rule, $"{at}.{tag}", "The tag field is supplied by the variant name; do not declare it again.");
+                failed = true;
+                continue;
+            }
+
+            ScriptRecordType? fields = ParseRecordFields(variant.Value, at, depth + 1, false, error, rule, resolve);
+            if (fields is null || tag is null)
+            {
+                failed = true;
+                continue;
+            }
+
+            ScriptRecordType record = new([new ScriptRecordField(tag, new ScriptEnumType([variant.Name])), .. fields.Fields]);
+            if (!variants.TryAdd(variant.Name, record))
+            {
+                error(rule, at, $"Variant '{variant.Name}' is declared twice.");
+                failed = true;
+            }
+        }
+
+        return failed ? null : new ScriptTaggedType(tag!, variants, nullable);
+    }
+
+    private static ScriptRecordType? ParseRecordFields(JsonElement obj, string path, int depth, bool nullable, Action<string, string, string> error, string rule, Func<string, string, ScriptSchemaType?> resolve)
     {
         List<ScriptRecordField> fields = [];
         bool failed = false;
@@ -704,7 +911,7 @@ public static class ScriptSchema
                 continue;
             }
 
-            ScriptSchemaType? fieldType = ParseNode(property.Value, fieldPath, depth + 1, error, rule);
+            ScriptSchemaType? fieldType = ParseNode(property.Value, fieldPath, depth + 1, error, rule, resolve);
             if (fieldType is null)
             {
                 failed = true;
@@ -884,6 +1091,27 @@ public static class ScriptSchema
                 writer.WriteEndObject();
                 return;
 
+            case ScriptTaggedType taggedType:
+                if (value.ValueKind != JsonValueKind.Object)
+                {
+                    error(path, $"Expected a tagged record, but this is {DescribeJson(value)}.");
+                    writer.WriteNullValue();
+                    return;
+                }
+
+                if (!value.TryGetProperty(taggedType.Tag, out JsonElement tagValue)
+                    || tagValue.ValueKind != JsonValueKind.String
+                    || !taggedType.Variants.TryGetValue(tagValue.GetString()!, out ScriptRecordType? variant))
+                {
+                    error($"{path}.{taggedType.Tag}", $"Expected one of {string.Join(", ", taggedType.Variants.Keys.Select(ScriptSchemaType.QuoteTsString))}.");
+                    writer.WriteNullValue();
+                    return;
+                }
+
+                nodes--;
+                WriteValidatedJson(writer, value, variant, path, depth, ref nodes, error);
+                return;
+
             case ScriptRecordType recordType:
                 if (value.ValueKind != JsonValueKind.Object)
                 {
@@ -930,7 +1158,7 @@ public static class ScriptSchema
                     }
                     else
                     {
-                        error(path, $"Missing required field \"{field.Name}\" ({field.Type.Describe()}).");
+                        error($"{path}.{field.Name}", $"Missing required field \"{field.Name}\" ({field.Type.Describe()}).");
                         writer.WriteNullValue();
                     }
                 }
@@ -1165,6 +1393,23 @@ public static class ScriptSchema
 
                 return;
 
+            case ScriptTaggedType taggedType:
+                if (!IsPlainObject(value))
+                {
+                    throw new ScriptValueException($"{path} must be a tagged record, but the script gave {DescribeScript(value)}");
+                }
+
+                ObjectInstance taggedObject = value.AsObject();
+                JsValue tagValue = taggedObject.HasOwnProperty(taggedType.Tag) ? taggedObject.Get(taggedType.Tag) : JsValue.Undefined;
+                if (!tagValue.IsString() || !taggedType.Variants.TryGetValue(tagValue.AsString(), out ScriptRecordType? variant))
+                {
+                    throw new ScriptValueException($"{path}.{taggedType.Tag} must be one of {string.Join(", ", taggedType.Variants.Keys.Select(ScriptSchemaType.QuoteTsString))}");
+                }
+
+                nodes--;
+                WriteValidatedScript(writer, value, variant, path, visiting, depth, ref nodes);
+                return;
+
             case ScriptRecordType recordType:
                 if (!IsPlainObject(value))
                 {
@@ -1219,7 +1464,7 @@ public static class ScriptSchema
                             }
                             else
                             {
-                                throw new ScriptValueException($"{path} is missing required field \"{field.Name}\" ({field.Type.Describe()})");
+                                throw new ScriptValueException($"{path}.{field.Name} is missing required field \"{field.Name}\" ({field.Type.Describe()})");
                             }
                         }
                         else

@@ -76,10 +76,11 @@ public sealed record ScriptBehavior(
         ScriptPrimitiveType { Kind: ScriptPrimitive.Number } => "1",
         ScriptPrimitiveType { Kind: ScriptPrimitive.Boolean } => "true",
         ScriptPrimitiveType { Kind: ScriptPrimitive.String } => "\"text\"",
-        ScriptEnumType e => $"\"{e.Values[0]}\"",
+        ScriptEnumType e => JsonSerializer.Serialize(e.Values[0]),
         ScriptListType => "[]",
         ScriptMapType => "{}",
         ScriptRecordType r => "{ " + string.Join(", ", r.Fields.Where(f => !f.Type.Nullable).Select(f => $"\"{f.Name}\": {SampleOf(f.Type)}")) + " }",
+        ScriptTaggedType t => SampleOf(t.Variants.Values.First()),
         _ => "null",
     };
 }

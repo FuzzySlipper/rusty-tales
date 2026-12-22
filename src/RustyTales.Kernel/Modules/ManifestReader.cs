@@ -29,13 +29,14 @@ public static class ManifestReader
         ("provenance", "string: where the content comes from and under which license, for example \"Original content.\""),
         ("releases", $"optional string: where this module's releases are published, {ReleaseSource.FormatDescription}"),
         ("native", $"optional object: the C# domain in the module's native/ folder that a Tales build bakes in, {ModuleNative.FormatDescription}"),
+        ("schemas", "optional object: reusable local script/data schema names mapped to schema types; references use { \"ref\": \"Name\" }"),
         ("scripts", $"optional object: the module's TypeScript and the state it keeps, {ModuleScripts.FormatDescription}"),
         ("options", "optional array of declarative player options surfaced under the Options menu's Modules tab ({ \"id\", \"label\", \"kind\": \"toggle\"|\"select\"|\"range\", \"default\", ... })"),
         ("tales", $"optional string: minimum Rusty Tales version required by this module, {ModuleVersion.FormatDescription}"),
     ];
 
     /// <summary>Fields a manifest may leave out.</summary>
-    public static IReadOnlyList<string> OptionalFields { get; } = ["releases", "native", "scripts", "options", "tales"];
+    public static IReadOnlyList<string> OptionalFields { get; } = ["releases", "native", "schemas", "scripts", "options", "tales"];
 
     private static readonly string[] RequirementFields = ["id", "version", "releases"];
 
@@ -102,6 +103,7 @@ public static class ManifestReader
     {
         private readonly int _errorsBefore = diagnostics.Count;
         private string? _module;
+        private IReadOnlyDictionary<string, ScriptSchemaType> _schemas = new Dictionary<string, ScriptSchemaType>();
 
         public ModuleManifest? Read(JsonElement root)
         {
@@ -132,6 +134,11 @@ public static class ManifestReader
             ModuleNative? native = root.TryGetProperty("native", out JsonElement nativeValue)
                 ? ReadNative(nativeValue)
                 : null;
+            if (root.TryGetProperty("schemas", out JsonElement schemasValue))
+            {
+                _schemas = ScriptSchema.ParseDeclarations(schemasValue, "$.schemas", Error);
+            }
+
             ModuleScripts? scripts = root.TryGetProperty("scripts", out JsonElement scriptsValue)
                 ? ReadScripts(scriptsValue)
                 : null;
@@ -147,7 +154,7 @@ public static class ManifestReader
                 return null;
             }
 
-            return new ModuleManifest(source, format!.Value, id!, kind!.Value, version!.Value, title!, requires, provenance!, releases, native, scripts, options, tales);
+            return new ModuleManifest(source, format!.Value, id!, kind!.Value, version!.Value, title!, requires, provenance!, releases, native, scripts, options, tales, _schemas);
         }
 
         private void CheckUnknownFields(JsonElement root)
@@ -607,7 +614,7 @@ public static class ManifestReader
             }
 
             ScriptRecordType? config = value.TryGetProperty("config", out JsonElement configEl)
-                ? ScriptSchema.ParseFieldMap(configEl, $"{at}.config", Error, "manifest.scripts.behaviors")
+                ? ScriptSchema.ParseFieldMap(configEl, $"{at}.config", Error, "manifest.scripts.behaviors", _schemas)
                 : ScriptRecordType.Empty;
 
             List<ScriptStateField> state = [];
@@ -671,7 +678,7 @@ public static class ManifestReader
             }
             else
             {
-                schema = ScriptSchema.Parse(typeEl, $"{at}.type", Error, rule);
+                schema = ScriptSchema.Parse(typeEl, $"{at}.type", Error, rule, _schemas);
             }
 
             if (!value.TryGetProperty("default", out JsonElement defaultEl))
@@ -807,7 +814,7 @@ public static class ManifestReader
 
             string? description = ReadOptionalDescription(value, at);
             ScriptRecordType? parameters = value.TryGetProperty("params", out JsonElement paramsEl)
-                ? ScriptSchema.ParseFieldMap(paramsEl, $"{at}.params", Error, "manifest.scripts.exports")
+                ? ScriptSchema.ParseFieldMap(paramsEl, $"{at}.params", Error, "manifest.scripts.exports", _schemas)
                 : ScriptRecordType.Empty;
 
             ScriptSchemaType? returns = null;
@@ -817,7 +824,7 @@ public static class ManifestReader
             }
             else
             {
-                returns = ScriptSchema.Parse(returnsEl, $"{at}.returns", Error, "manifest.scripts.exports");
+                returns = ScriptSchema.Parse(returnsEl, $"{at}.returns", Error, "manifest.scripts.exports", _schemas);
             }
 
             return diagnostics.Count > before || parameters is null || returns is null
@@ -844,7 +851,7 @@ public static class ManifestReader
 
             string? description = ReadOptionalDescription(value, at);
             ScriptRecordType? parameters = value.TryGetProperty("params", out JsonElement paramsEl)
-                ? ScriptSchema.ParseFieldMap(paramsEl, $"{at}.params", Error, "manifest.scripts.exports")
+                ? ScriptSchema.ParseFieldMap(paramsEl, $"{at}.params", Error, "manifest.scripts.exports", _schemas)
                 : ScriptRecordType.Empty;
 
             return diagnostics.Count > before || parameters is null
@@ -871,7 +878,7 @@ public static class ManifestReader
 
             string? description = ReadOptionalDescription(value, at);
             ScriptSchemaType? payload = value.TryGetProperty("payload", out JsonElement payloadEl)
-                ? ScriptSchema.Parse(payloadEl, $"{at}.payload", Error, "manifest.scripts.exports")
+                ? ScriptSchema.Parse(payloadEl, $"{at}.payload", Error, "manifest.scripts.exports", _schemas)
                 : ScriptRecordType.Empty;
 
             return diagnostics.Count > before || payload is null

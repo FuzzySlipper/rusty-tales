@@ -23,7 +23,8 @@ public static partial class DefinitionReader
         DomainRegistry domains,
         string rootPath = "$",
         IReadOnlyDictionary<string, FieldOrigin>? fieldOrigins = null,
-        IReadOnlyDictionary<string, FieldOrigin>? removedOrigins = null)
+        IReadOnlyDictionary<string, FieldOrigin>? removedOrigins = null,
+        IReadOnlyDictionary<string, ScriptSchemaType>? schemas = null)
     {
         DefinitionType? type = ReadType(root, module, file, rootPath, diagnostics, domains);
         if (type is null)
@@ -31,7 +32,7 @@ public static partial class DefinitionReader
             return null;
         }
 
-        Reader reader = new(type, domains, module, file, rootPath, fieldOrigins, removedOrigins, diagnostics);
+        Reader reader = new(type, domains, module, file, rootPath, fieldOrigins, removedOrigins, schemas, diagnostics);
         return reader.Read(root);
     }
 
@@ -129,6 +130,7 @@ public static partial class DefinitionReader
         string rootPath,
         IReadOnlyDictionary<string, FieldOrigin>? fieldOrigins,
         IReadOnlyDictionary<string, FieldOrigin>? removedOrigins,
+        IReadOnlyDictionary<string, ScriptSchemaType>? schemas,
         List<ModuleDiagnostic> diagnostics)
     {
         private readonly int _errorsBefore = diagnostics.Count;
@@ -700,7 +702,7 @@ public static partial class DefinitionReader
 
                     break;
                 case ScriptSchemaKind:
-                    ScriptSchema.Parse(value, path, (rule, at, message) => Error(rule, at, message), "definition.schema");
+                    ScriptSchema.Parse(value, path, (rule, at, message) => Error(rule, at, message), "definition.schema", schemas);
                     break;
                 case AnyJsonKind:
                     ScriptSchema.NormalizeUntypedJson(value, path, (at, message) => Error("definition.data", at, message));
@@ -1066,7 +1068,7 @@ public static partial class DefinitionReader
 
         private JsonElement? CheckData(JsonElement root)
         {
-            ScriptSchemaType? schema = ScriptSchema.Parse(root.GetProperty("schema"), "$.schema", (rule, at, message) => Error(rule, at, message), "definition.schema");
+            ScriptSchemaType? schema = ScriptSchema.Parse(root.GetProperty("schema"), "$.schema", (rule, at, message) => Error(rule, at, message), "definition.schema", schemas);
             if (schema is null)
             {
                 return null;

@@ -52,10 +52,11 @@ internal static partial class ScriptCompiler
                     .Select(definition => (definition.Type.Name, definition.QualifiedId))
                     .ToList();
                 List<ScriptDataDefinition> dataDefinitions = [];
+                Dictionary<string, ModuleManifest> manifests = set.LoadOrder.ToDictionary(entry => entry.Manifest.Id, entry => entry.Manifest, StringComparer.Ordinal);
                 foreach (Definition data in set.Rules.OfType(DefinitionTypes.Data).Where(definition => visible.Contains(definition.Module)))
                 {
                     if (data.Json.TryGetProperty("schema", out JsonElement schemaEl)
-                        && ScriptSchema.Parse(schemaEl, "$.schema", (_, _, _) => { }) is ScriptSchemaType schema)
+                        && ScriptSchema.Parse(schemaEl, "$.schema", (_, _, _) => { }, declarations: manifests[data.ModuleOf("schema")].SchemasOrEmpty) is ScriptSchemaType schema)
                     {
                         dataDefinitions.Add(new ScriptDataDefinition(data.QualifiedId, schema, data.Json.TryGetProperty("rows", out _)));
                     }
