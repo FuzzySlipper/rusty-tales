@@ -274,7 +274,7 @@ public sealed class Advancement(CampaignRunner runner)
                 Character character = State.Party[index];
                 int memberNumber = index + 1;
                 int before = dice.Rolls.Count;
-                (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, decimal?>? hpHook, Func<Action>? rollback) =
+                (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
                     PreLevelCallbacks(character, memberNumber, trained: false, dice, facts);
                 List<LevelGain> gains = CampaignRunner.Located(
                     owner,
@@ -308,7 +308,7 @@ public sealed class Advancement(CampaignRunner runner)
             Character character = State.Party[index];
             int memberNumber = index + 1;
             int before = dice.Rolls.Count;
-            (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, decimal?>? hpHook, Func<Action>? rollback) =
+            (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
                 PreLevelCallbacks(character, memberNumber, trained: false, dice, facts);
             List<LevelGain> gains = CampaignRunner.Located(
                 owner,
@@ -420,7 +420,7 @@ public sealed class Advancement(CampaignRunner runner)
         }
     }
 
-    private (Action<CharacterRules.BeforeLevelUp>? Before, Func<CharacterRules.LevelHpRequest, decimal?>? LevelHp, Func<Action>? Rollback) PreLevelCallbacks(
+    private (Action<CharacterRules.BeforeLevelUp>? Before, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? LevelHp, Func<Action>? Rollback) PreLevelCallbacks(
         Character character,
         int member,
         bool trained,
@@ -501,10 +501,10 @@ public sealed class Advancement(CampaignRunner runner)
 
         return () =>
         {
-            if (facts.Count > factCount)
-            {
-                facts.RemoveRange(factCount, facts.Count - factCount);
-            }
+            // What the hooks did is undone, but a script that failed still says so.
+            List<PlayFact> failures = facts.Skip(factCount).Where(fact => fact is RustyTales.Sdk.Scripts.ScriptFailedFact).ToList();
+            facts.RemoveRange(factCount, facts.Count - factCount);
+            facts.AddRange(failures);
 
             if (scriptState is not null && savedModules is not null && savedBehaviors is not null)
             {
@@ -700,14 +700,14 @@ public sealed class Advancement(CampaignRunner runner)
                 trained));
     }
 
-    internal decimal? ResolveLevelHp(Character character, int member, CharacterRules.LevelHpRequest request, bool trained, DiceRoller dice, List<PlayFact> facts)
+    internal CharacterRules.LevelHp? ResolveLevelHp(Character character, int member, CharacterRules.LevelHpRequest request, bool trained, DiceRoller dice, List<PlayFact> facts)
     {
         if (!Rules.Domains.HasHookHandlers(RustyTales.Sdk.RpgHooks.AdvancementLevelHp, Rules.Scripts))
         {
             return null;
         }
 
-        string? raw = Rules.Domains.Ask(
+        bool claimed = Rules.Domains.TryAsk(
             RustyTales.Sdk.RpgHooks.AdvancementLevelHp,
             new CampaignContext(runner, dice, facts),
             new RustyTales.Sdk.AdvancementLevelHpQuery(
@@ -717,7 +717,14 @@ public sealed class Advancement(CampaignRunner runner)
                 request.Class?.QualifiedId ?? "",
                 request.Level,
                 request.ClassLevel,
-                trained))?.Payload;
+                trained),
+            out RustyTales.Sdk.AdvancementLevelHpAnswer? answer);
+        if (claimed && answer is null)
+        {
+            return CharacterRules.LevelHp.Failed;
+        }
+
+        string? raw = answer?.Payload;
         if (string.IsNullOrWhiteSpace(raw))
         {
             return null;
@@ -726,7 +733,7 @@ public sealed class Advancement(CampaignRunner runner)
         string trimmed = raw.Trim();
         if (decimal.TryParse(trimmed, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out decimal plainKept))
         {
-            return plainKept;
+            return new CharacterRules.LevelHp(plainKept);
         }
 
         try
@@ -734,7 +741,7 @@ public sealed class Advancement(CampaignRunner runner)
             using JsonDocument doc = JsonDocument.Parse(trimmed);
             if (doc.RootElement.ValueKind == JsonValueKind.Number && doc.RootElement.TryGetDecimal(out decimal numKept))
             {
-                return numKept;
+                return new CharacterRules.LevelHp(numKept);
             }
 
             if (doc.RootElement.ValueKind == JsonValueKind.Object)
@@ -753,7 +760,7 @@ public sealed class Advancement(CampaignRunner runner)
                         return null;
                     }
 
-                    return k;
+                    return new CharacterRules.LevelHp(k);
                 }
 
                 if (doc.RootElement.TryGetProperty("hp_gain", out JsonElement gainEl))
@@ -764,7 +771,7 @@ public sealed class Advancement(CampaignRunner runner)
                         return null;
                     }
 
-                    return g;
+                    return new CharacterRules.LevelHp(g);
                 }
 
                 facts.Add(new TextFact("Warning: advancement.level_hp object must specify numeric 'kept' or 'hp_gain'; falling back to default class HP expression."));
@@ -837,7 +844,7 @@ public sealed class Advancement(CampaignRunner runner)
         static List<string>? List(string? text) => text?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToList();
         List<ModuleDiagnostic> problems = [];
         int before = dice.Rolls.Count;
-        (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, decimal?>? hpHook, Func<Action>? rollback) =
+        (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
             PreLevelCallbacks(character, member, trained, dice, facts);
         if (CharacterRules.AddExperience(
             Rules,
@@ -898,7 +905,7 @@ public sealed class Advancement(CampaignRunner runner)
             int member = index + 1;
             int before = dice.Rolls.Count;
             List<ModuleDiagnostic> problems = [];
-            (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, decimal?>? hpHook, Func<Action>? rollback) =
+            (Action<CharacterRules.BeforeLevelUp>? beforeHook, Func<CharacterRules.LevelHpRequest, CharacterRules.LevelHp?>? hpHook, Func<Action>? rollback) =
                 PreLevelCallbacks(character, member, trained: false, dice, facts);
             List<LevelGain>? gains = CharacterRules.AddExperience(
                 Rules,

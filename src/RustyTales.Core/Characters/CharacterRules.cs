@@ -283,7 +283,7 @@ public static partial class CharacterRules
                 character.Levels.Add(new LevelTaken(null, 0, []));
             }
 
-            decimal kept = TakeLevels(rules, character, classes, evaluator).Sum(gain => gain.Kept);
+            decimal kept = TakeLevels(rules, character, classes, evaluator)!.Sum(gain => gain.Kept);
             if (rules.ExperienceSplit)
             {
                 foreach (Definition each in classes)
@@ -1242,6 +1242,12 @@ public static partial class CharacterRules
     /// <summary>Context passed to an optional per-level HP resolver right after pre-level-up callbacks and before the class HP expression runs.</summary>
     public sealed record LevelHpRequest(Definition Class, int Level, int ClassLevel);
 
+    /// <summary>The hit points a hook gives for a level in place of the class's roll; <see cref="Failed"/> when it took the question and failed, so the level isn't taken.</summary>
+    public sealed record LevelHp(decimal Kept)
+    {
+        public static LevelHp Failed { get; } = new(0);
+    }
+
     public static List<LevelGain>? AddExperience(
         RuleSet rules,
         Character character,
@@ -1255,7 +1261,7 @@ public static partial class CharacterRules
         bool oneLevel = false,
         Action<LevelGain>? onLevelGained = null,
         Action<BeforeLevelUp>? onBeforeLevelUp = null,
-        Func<LevelHpRequest, decimal?>? resolveLevelHp = null,
+        Func<LevelHpRequest, LevelHp?>? resolveLevelHp = null,
         Func<Action>? beginLevelRollback = null)
     {
         if (rules.AdvancementKind != "experience")
@@ -1766,7 +1772,7 @@ public static partial class CharacterRules
         DiceRoller dice,
         Action<LevelGain>? onLevelGained = null,
         Action<BeforeLevelUp>? onBeforeLevelUp = null,
-        Func<LevelHpRequest, decimal?>? resolveLevelHp = null,
+        Func<LevelHpRequest, LevelHp?>? resolveLevelHp = null,
         Func<Action>? beginLevelRollback = null)
     {
         if (character.ForfeitsExperience)
@@ -1912,7 +1918,7 @@ public static partial class CharacterRules
         bool oneLevel,
         Action<LevelGain>? onLevelGained = null,
         Action<BeforeLevelUp>? onBeforeLevelUp = null,
-        Func<LevelHpRequest, decimal?>? resolveLevelHp = null,
+        Func<LevelHpRequest, LevelHp?>? resolveLevelHp = null,
         Func<Action>? beginLevelRollback = null)
     {
         bool hasHooks = onLevelGained is not null || onBeforeLevelUp is not null || resolveLevelHp is not null;
@@ -2028,7 +2034,7 @@ public static partial class CharacterRules
         List<ModuleDiagnostic> problems,
         Action<LevelGain>? onLevelGained = null,
         Action<BeforeLevelUp>? onBeforeLevelUp = null,
-        Func<LevelHpRequest, decimal?>? resolveLevelHp = null,
+        Func<LevelHpRequest, LevelHp?>? resolveLevelHp = null,
         Func<Action>? beginLevelRollback = null)
     {
         LevelSnapshot levelBefore = LevelSnapshot.Of(character);
@@ -2049,7 +2055,14 @@ public static partial class CharacterRules
             onBeforeLevelUp(new BeforeLevelUp(characterClass, currentLevel, currentLevel + 1, currentClassLevel, currentClassLevel + 1));
         }
 
-        (decimal kept, decimal bonus) = TakeLevels(rules, character, [characterClass], evaluator, resolveLevelHp)[0];
+        if (TakeLevels(rules, character, [characterClass], evaluator, resolveLevelHp) is not [(decimal kept, decimal bonus)])
+        {
+            levelBefore.Restore(character);
+            rollbackHooks?.Invoke();
+            problems.Add(new ModuleDiagnostic("character.level-hp", $"{character.Name} doesn't take the level: the script that works out its hit points failed."));
+            return false;
+        }
+
         decimal gain = checked(kept + bonus);
         if (rules.LevelTrack is Definition levelTrack)
         {
@@ -2230,12 +2243,12 @@ public static partial class CharacterRules
     /// with all the new levels, so a multi-classed character's first levels
     /// see every class.
     /// </summary>
-    private static List<(decimal Kept, decimal Bonus)> TakeLevels(
+    private static List<(decimal Kept, decimal Bonus)>? TakeLevels(
         RuleSet rules,
         Character character,
         List<Definition> classes,
         Evaluator evaluator,
-        Func<LevelHpRequest, decimal?>? resolveLevelHp = null)
+        Func<LevelHpRequest, LevelHp?>? resolveLevelHp = null)
     {
         int first = character.Levels.Count;
         foreach (Definition characterClass in classes)
@@ -2250,13 +2263,18 @@ public static partial class CharacterRules
             Definition characterClass = classes[index];
             int classLevel = levels[characterClass];
             int tableLen = characterClass.Json.GetProperty("levels").GetArrayLength();
-            decimal? customKept = resolveLevelHp?.Invoke(new LevelHpRequest(characterClass, character.Level, classLevel));
+            LevelHp? customKept = resolveLevelHp?.Invoke(new LevelHpRequest(characterClass, character.Level, classLevel));
+            if (ReferenceEquals(customKept, LevelHp.Failed))
+            {
+                return null;
+            }
+
             Creature creature = character.ToCreature();
             Scope scope = new(creature, null, ClassLevel: classLevel, Class: characterClass);
             decimal kept;
-            if (customKept is decimal scriptedKept)
+            if (customKept is not null)
             {
-                kept = scriptedKept;
+                kept = customKept.Kept;
             }
             else
             {

@@ -93,7 +93,7 @@ public sealed class Wandering(CampaignRunner runner)
         int partyCount = State.Party.Count;
         decimal avgLevel = partyCount > 0 ? State.Party.Average(m => (decimal)m.Level) : 0m;
         int maxLevel = partyCount > 0 ? State.Party.Max(m => m.Level) : 0;
-        WanderingSelectAnswer? selection = Rules.Domains.Ask(
+        bool selectionClaimed = Rules.Domains.TryAsk(
             RpgHooks.WanderingSelectEncounter,
             new CampaignContext(runner, dice, facts),
             new WanderingSelectQuery(
@@ -108,7 +108,14 @@ public sealed class Wandering(CampaignRunner runner)
                 State.ElapsedDays,
                 partyCount,
                 avgLevel,
-                maxLevel));
+                maxLevel),
+            out WanderingSelectAnswer? selection);
+        if (selectionClaimed && selection is null)
+        {
+            // The hook failed after it took the choice: no encounter this time.
+            return;
+        }
+
         if (!string.IsNullOrWhiteSpace(selection?.Selection))
         {
             string trimmed = selection.Selection.Trim();

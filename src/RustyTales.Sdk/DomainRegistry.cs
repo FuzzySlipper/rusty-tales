@@ -374,14 +374,23 @@ public sealed class DomainRegistry
     }
 
     /// <summary>
-    /// Asks <paramref name="point"/> (see <see cref="TryAsk{TQuery, TAnswer}"/>), returning
+    /// Asks the read-only <paramref name="point"/> (see <see cref="TryAsk{TQuery, TAnswer}"/>), returning
     /// the typed answer when a handler produced one, or <see langword="null"/> when nothing
-    /// answered or an accepted two-phase hook failed.
+    /// answered or a script failed. Nothing was changed or rolled either way, so the asker's own rule may
+    /// decide. A point whose handlers may act needs <see cref="TryAsk{TQuery, TAnswer}"/>, whose
+    /// asker must say what a failed handler leads to.
     /// </summary>
     public TAnswer? Ask<TQuery, TAnswer>(HookPoint<TQuery, TAnswer> point, DomainContext context, TQuery query)
         where TAnswer : class
         where TQuery : notnull
-        => TryAsk(point, context, query, out TAnswer? answer) ? answer : null;
+    {
+        if (!point.ReadOnly)
+        {
+            throw new InvalidOperationException($"Hook point {point.Name} isn't read-only: its script may act or roll and then fail, so ask it with TryAsk and handle a claimed question with no answer.");
+        }
+
+        return TryAsk(point, context, query, out TAnswer? answer) ? answer : null;
+    }
 
     /// <summary>
     /// Whether a loaded module's script or a C# hook answers <paramref name="point"/>:

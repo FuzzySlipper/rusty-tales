@@ -1000,7 +1000,7 @@ public sealed partial class CombatRunner
             {
                 List<RustyTales.Kernel.Facts.PlayFact> hookFacts = [];
                 Sdk.DomainContext hookCtx = _hookContext(hookFacts);
-                Sdk.SpellCombatCastAnswer? combatCastAnswer = _rules.Domains.Ask(
+                bool castClaimed = _rules.Domains.TryAsk(
                     Sdk.RpgHooks.SpellCombatCast,
                     hookCtx,
                     new Sdk.SpellCombatCastQuery(
@@ -1012,9 +1012,11 @@ public sealed partial class CombatRunner
                         outcome.Succeeded,
                         outcome.Backfired,
                         targets.Select(t => t.Id).ToList(),
-                        _round));
+                        _round),
+                    out Sdk.SpellCombatCastAnswer? combatCastAnswer);
                 PublishHookFacts(hookFacts);
-                if (combatCastAnswer?.Handled == true)
+                // A hook that took the cast and failed ends it too: the built-in effect doesn't follow.
+                if (combatCastAnswer is null ? castClaimed : combatCastAnswer.Handled == true)
                 {
                     return;
                 }
@@ -1070,6 +1072,7 @@ public sealed partial class CombatRunner
         }
     }
 
+    /// <summary>Whether a hook took this use of an item, including one that failed after taking it: the built-in use doesn't follow.</summary>
     private bool AskItemUseHook(Combatant actor, UseOption use, IReadOnlyList<Combatant> targets)
     {
         if (use.Item is not Definition usedItem || _hookContext is null)
@@ -1083,7 +1086,7 @@ public sealed partial class CombatRunner
         ItemCopy? itemStateCopy = combatCopy?.Copy ?? use.ItemCopy;
         List<RustyTales.Kernel.Facts.PlayFact> hookFacts = [];
         Sdk.DomainContext hookCtx = _hookContext(hookFacts);
-        Sdk.ItemUseAnswer? itemUseAnswer = _rules.Domains.Ask(
+        bool useClaimed = _rules.Domains.TryAsk(
             Sdk.RpgHooks.ItemUse,
             hookCtx,
             new Sdk.ItemUseQuery(
@@ -1099,9 +1102,10 @@ public sealed partial class CombatRunner
                 itemStateCopy?.Identified ?? true,
                 itemStateCopy?.Cursed ?? false,
                 _activeSpellPower,
-                itemStateCopy?.State ?? new Dictionary<string, Value>(StringComparer.Ordinal)));
+                itemStateCopy?.State ?? new Dictionary<string, Value>(StringComparer.Ordinal)),
+            out Sdk.ItemUseAnswer? itemUseAnswer);
         PublishHookFacts(hookFacts);
-        return itemUseAnswer?.Handled == true;
+        return itemUseAnswer is null ? useClaimed : itemUseAnswer.Handled == true;
     }
 
     /// <summary>Routes a zero-target cap device use through <c>item.use</c> before spending a charge (R12010-12).</summary>

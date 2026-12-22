@@ -117,7 +117,7 @@ public sealed class Resting(CampaignRunner runner)
 
                 // Ask rest.tick hook so rulesets can run custom world turns, roaming ticks,
                 // periodic encounter checks, safe-cell logic, aging, or auto-rest completion.
-                Sdk.RestTickAnswer? tickAnswer = Rules.Domains.Ask(
+                bool tickClaimed = Rules.Domains.TryAsk(
                     Sdk.RpgHooks.RestTick,
                     new CampaignContext(runner, dice, facts),
                     new Sdk.RestTickQuery(
@@ -130,9 +130,17 @@ public sealed class Resting(CampaignRunner runner)
                         periods,
                         unit,
                         elapsedHours,
-                        isCheckTick));
+                        isCheckTick),
+                    out Sdk.RestTickAnswer? tickAnswer);
                 if (State.Ended || State.PendingCombat is not null || runner.IsAwaitingInput())
                 {
+                    RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
+                    return null;
+                }
+
+                if (tickClaimed && tickAnswer is null)
+                {
+                    // The hook failed partway through the tick, so the rest is broken off.
                     RaiseRestCompleted(elapsedHoursTotal, interrupted: true, dice, facts);
                     return null;
                 }

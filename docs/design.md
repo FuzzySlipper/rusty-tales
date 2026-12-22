@@ -773,13 +773,18 @@ registers handlers at its top level and acts only inside them:
 - `hook(name, (query, state) => answer)` answers a hook point. A domain
   declares one `HookPoint<TQuery, TAnswer>` per decision it leaves open: its
   typed query and answer, how a script sees them (the fields the `.d.ts` is
-  built from), and whether it is a read-only *query*. It asks with
-  `context.Ask(point, query)`, and every tier answers the same point in one
-  chain: the module whose script answers it, then the C# `Hook`s domains
-  registered, the last registered first, ending with the owner's own data
-  rule when it registers one. A script's `undefined`, a failed call and a C#
-  hook's null all pass the question on. One module answers a hook: when two
-  loaded modules' scripts both register one, the set doesn't load
+  built from), and whether it is a read-only *query*. It asks a query with
+  `context.Ask(point, query)` and any other point with `context.TryAsk`, and
+  every tier answers the same point in one chain: the module whose script
+  answers it, then the C# `Hook`s domains registered, the last registered
+  first, ending with the owner's own data rule when it registers one. A
+  script's `undefined`, a failed call and a C# hook's null all pass the
+  question on. The two-phase form `hook(name, { when, run })` is different
+  once `when` has said yes: `run` may have rolled dice, so if it fails,
+  nothing else is asked, `TryAsk` returns true with no answer, and the domain
+  says what that leads to (the item isn't used, the turn is spent, the rest
+  breaks off) without running its own rule. One module answers a hook: when
+  two loaded modules' scripts both register one, the set doesn't load
   (`script.hook-twice`), since load order alone would otherwise decide which
   one decides. A query or event field is a value, a list, a record (a named
   `ScriptRecord`, a read-only TypeScript interface) or a list of records, so

@@ -64,8 +64,10 @@ public sealed class PartyStatus(CampaignRunner runner)
     internal bool TryRespawn(DiceRoller dice, List<PlayFact> facts)
     {
         CampaignContext context = new(runner, dice, facts);
-        string? restore = Rules.Domains.Ask(RpgHooks.PartyDefeat, context, new PartyDefeatQuery(State.Area.QualifiedId, State.Clock.ElapsedMs))?.Restore;
-        if (string.IsNullOrWhiteSpace(restore))
+        // A hook that failed can't bring the party back: the defeat stands.
+        if (!Rules.Domains.TryAsk(RpgHooks.PartyDefeat, context, new PartyDefeatQuery(State.Area.QualifiedId, State.Clock.ElapsedMs), out PartyDefeatAnswer? answer)
+            || answer?.Restore is not string restore
+            || string.IsNullOrWhiteSpace(restore))
         {
             return false;
         }

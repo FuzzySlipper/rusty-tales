@@ -104,8 +104,10 @@ internal sealed class FireCommand : Command<IDefinition?>
         DrillState state = context.State.Get(VolleyDomain.Drill);
         state.Steps.Remove(firearm!.QualifiedId);
         // A module's script or another domain may decide the misfire (hook
-        // point volley.misfires); this domain's own hook rolls the chance.
-        bool misfired = context.Ask(VolleyDomain.Misfires, new MisfireQuery(firearm.QualifiedId, Firearms.Misfire(firearm), state.Shots))!.Misfires;
+        // point volley.misfires); this domain's own hook rolls the chance. A script
+        // that took the question and failed leaves no answer: the shot misfires.
+        context.TryAsk(VolleyDomain.Misfires, new MisfireQuery(firearm.QualifiedId, Firearms.Misfire(firearm), state.Shots), out MisfireAnswer? answer);
+        bool misfired = answer?.Misfires ?? true;
         if (!misfired)
         {
             state.Shots++;

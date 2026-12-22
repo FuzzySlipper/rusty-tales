@@ -750,10 +750,11 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
             List<PlayFact> facts = [];
             DomainContext ctx = new(state.Domains, rules, registryWithCsharpHook, dice, facts, rules.Scripts);
 
-            PartyDefeatAnswer? answer = registryWithCsharpHook.Ask(
+            Assert.True(registryWithCsharpHook.TryAsk(
                 RpgHooks.PartyDefeat,
                 ctx,
-                new PartyDefeatQuery("fail-camp:hall", 0));
+                new PartyDefeatQuery("fail-camp:hall", 0),
+                out PartyDefeatAnswer? answer));
 
             Assert.Null(answer);
             Assert.Contains(facts.OfType<ScriptFailedFact>(), f => f.Call == "hook party.defeat");

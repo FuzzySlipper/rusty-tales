@@ -825,8 +825,11 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>Asks <see cref="RpgHooks.RecipesList"/> when <c>recipes</c> finds no static crafting definitions.</summary>
-    internal RecipesListAnswer? AskRecipesList(DiceRoller dice, List<PlayFact> facts) =>
-        Context(dice, facts).Ask(RpgHooks.RecipesList, new RecipesListQuery(_state.Area.QualifiedId));
+    internal RecipesListAnswer? AskRecipesList(DiceRoller dice, List<PlayFact> facts)
+    {
+        Context(dice, facts).TryAsk(RpgHooks.RecipesList, new RecipesListQuery(_state.Area.QualifiedId), out RecipesListAnswer? answer);
+        return answer;
+    }
 
     /// <summary>Runs a registered deterministic command invoked from a bounded script (<c>op({ op: "command", line })</c>), guarded against recursive script loops.</summary>
     internal void ExecuteNestedCommand(string line, DiceRoller dice, List<PlayFact> facts)

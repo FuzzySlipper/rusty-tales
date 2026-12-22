@@ -212,8 +212,9 @@ public sealed partial class Shop
             SerializeSessionJson(session));
 
         CampaignContext context = new(runner, dice, facts);
-        ShopStockAnswer? answer = Rules.Domains.Ask(RpgHooks.ShopStock, context, query);
-        if (string.IsNullOrWhiteSpace(answer?.StockJson))
+        // A hook that failed changes nothing: the shop keeps the stock it has.
+        if (!Rules.Domains.TryAsk(RpgHooks.ShopStock, context, query, out ShopStockAnswer? answer)
+            || string.IsNullOrWhiteSpace(answer?.StockJson))
         {
             return;
         }

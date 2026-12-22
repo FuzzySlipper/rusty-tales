@@ -775,7 +775,7 @@ public sealed partial class Shop(CampaignRunner runner)
         }
 
         decimal price = CampaignRunner.Located(shop, "$.identify_fraction", () => checked(ItemCost(held.Item) * fractionValue.GetDecimal()));
-        Sdk.ItemIdentifyAnswer? hookAnswer = Rules.Domains.Ask(
+        bool hookClaimed = Rules.Domains.TryAsk(
             Sdk.RpgHooks.ItemIdentify,
             runner.Context(dice, facts),
             new Sdk.ItemIdentifyQuery(
@@ -790,9 +790,11 @@ public sealed partial class Shop(CampaignRunner runner)
                 held.Copy.Count,
                 held.Copy.Level ?? 0,
                 price,
-                held.Copy.State));
-        if (hookAnswer?.Handled == true)
+                held.Copy.State),
+            out Sdk.ItemIdentifyAnswer? hookAnswer);
+        if (hookAnswer is null ? hookClaimed : hookAnswer.Handled == true)
         {
+            // Identified by the hook, or the hook failed: either way the shop neither charges nor identifies.
             facts.Add(Snapshot()!);
             return;
         }

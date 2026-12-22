@@ -108,7 +108,7 @@ public sealed class ItemUse(CampaignRunner runner)
             ? State.Party[tm - 1].Name
             : (targetToken?.Trim() ?? string.Empty);
 
-        Sdk.ItemUseAnswer? hookAnswer = Rules.Domains.Ask(
+        bool hookClaimed = Rules.Domains.TryAsk(
             Sdk.RpgHooks.ItemUse,
             runner.Context(dice, facts),
             new Sdk.ItemUseQuery(
@@ -124,7 +124,14 @@ public sealed class ItemUse(CampaignRunner runner)
                 copy.Identified,
                 copy.Cursed,
                 requestedPower ?? 0,
-                copy.State));
+                copy.State),
+            out Sdk.ItemUseAnswer? hookAnswer);
+        if (hookClaimed && hookAnswer is null)
+        {
+            // The hook took the use and failed, which it has reported: nothing else happens to the item.
+            return false;
+        }
+
         if (hookAnswer?.Handled == true)
         {
             return true;

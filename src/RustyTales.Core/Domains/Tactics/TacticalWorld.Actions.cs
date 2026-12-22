@@ -721,7 +721,8 @@ internal sealed partial class TacticalWorld
         }
 
         FollowUpQuery query = new(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, action.Id, NowMs, ready.Select(next => next.Id).ToList());
-        string? chosen = _context.Rules.Domains.Ask(TacticsHooks.FollowUp, _context, query)?.Action;
+        _context.Rules.Domains.TryAsk(TacticsHooks.FollowUp, _context, query, out FollowUpAnswer? answer);
+        string? chosen = answer?.Action;
         if (ready.FirstOrDefault(next => next.Id == chosen) is TimedAction start)
         {
             StartAction(actor, start, followUp: true);

@@ -481,10 +481,11 @@ public sealed partial class CombatRunner
             .Select(member => member.Id)
             .ToList();
 
+        bool scheduleFailed = false;
         if (_hookContext is not null)
         {
             List<PlayFact> schedFacts = [];
-            Sdk.CombatScheduleAnswer? answer = _rules.Domains.Ask(
+            bool scheduleClaimed = _rules.Domains.TryAsk(
                 Sdk.RpgHooks.CombatSchedule,
                 _hookContext(schedFacts),
                 new Sdk.CombatScheduleQuery(
@@ -493,8 +494,10 @@ public sealed partial class CombatRunner
                     TicksPerRound,
                     ScheduleDirection,
                     MaxSlotsPerRound,
-                    livingActors));
+                    livingActors),
+                out Sdk.CombatScheduleAnswer? answer);
             PublishHookFacts(schedFacts);
+            scheduleFailed = scheduleClaimed && answer is null;
 
             if (!string.IsNullOrWhiteSpace(answer?.ScheduleJson))
             {
@@ -504,7 +507,7 @@ public sealed partial class CombatRunner
 
         if (_scheduledSlots.Count == 0)
         {
-            PopulateDefaultActionSlots();
+            PopulateDefaultActionSlots(rollInitiative: !scheduleFailed);
         }
     }
 
@@ -514,10 +517,14 @@ public sealed partial class CombatRunner
         && _combat.Json.TryGetProperty("initiative_order", out _)
         && _combat.Json.TryGetProperty("initiative_each", out _);
 
-    private void PopulateDefaultActionSlots()
+    /// <summary>
+    /// Gives everyone standing a slot. A round whose <c>combat.schedule</c> hook failed takes them in
+    /// the order the fight lists them, with no initiative rolled over what the hook may have rolled.
+    /// </summary>
+    private void PopulateDefaultActionSlots(bool rollInitiative)
     {
         // Only invoke TurnOrder() when a complete rolled-initiative configuration exists (R12004-9).
-        List<Combatant> ordered = HasCompleteRolledInitiativeConfig()
+        List<Combatant> ordered = rollInitiative && HasCompleteRolledInitiativeConfig()
             ? TurnOrder()
             : Everyone.Where(member => !member.Defeated && !member.Escaped).ToList();
         if (ordered.Count == 0)
@@ -1068,7 +1075,7 @@ public sealed partial class CombatRunner
 
         List<PlayFact> hookFacts = [];
         List<CombatQueuedScriptOp> orderOps = [];
-        Sdk.CombatOrderAnswer? answer = _rules.Domains.Ask(
+        bool orderClaimed = _rules.Domains.TryAsk(
             Sdk.RpgHooks.CombatOrder,
             HookContextWithDeferredOps(hookFacts, orderOps),
             new Sdk.CombatOrderQuery(
@@ -1087,9 +1094,11 @@ public sealed partial class CombatRunner
                 resolvedAction,
                 actionName ?? string.Empty,
                 resolvedTargets,
-                ActiveSlot?.Tag ?? string.Empty));
+                ActiveSlot?.Tag ?? string.Empty),
+            out Sdk.CombatOrderAnswer? answer);
         PublishHookFacts(hookFacts);
-        bool handled = answer?.Handled == true;
+        // A hook that took the order and failed has used it up.
+        bool handled = answer is null ? orderClaimed : answer.Handled == true;
         if (handled && string.Equals(phase, "execute", StringComparison.OrdinalIgnoreCase))
         {
             _activeSlotHandledByOrder = true;

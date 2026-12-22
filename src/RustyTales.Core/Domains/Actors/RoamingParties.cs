@@ -247,7 +247,7 @@ public sealed partial class AreaActors
                 // Ask roaming.turn hook before default fixed-route movement so rulesets can drive
                 // autonomous graph simulation, activities, meetings, and trades without duplicating parties.
                 string displayName = party.GetProperty("name").GetString()!;
-                RoamingTurnAnswer? turnAnswer = runner.Rules.Domains.Ask(
+                bool turnClaimed = runner.Rules.Domains.TryAsk(
                     RpgHooks.RoamingTurn,
                     new CampaignContext(runner, dice, facts),
                     new RoamingTurnQuery(
@@ -271,13 +271,15 @@ public sealed partial class AreaActors
                         State.Area.QualifiedId,
                         State.X,
                         State.Y,
-                        string.Equals(rp.AreaId, State.Area.QualifiedId, StringComparison.Ordinal)));
+                        string.Equals(rp.AreaId, State.Area.QualifiedId, StringComparison.Ordinal)),
+                    out RoamingTurnAnswer? turnAnswer);
                 if (State.Ended || runner.IsAwaitingInput())
                 {
                     break;
                 }
 
-                if (turnAnswer?.Handled == true)
+                // A hook that failed has spent the party's turn: it stays where it is.
+                if (turnAnswer is null ? turnClaimed : turnAnswer.Handled == true)
                 {
                     continue;
                 }

@@ -618,7 +618,7 @@ public sealed class Equipment(CampaignRunner runner)
 
         if (!force)
         {
-            Sdk.ItemIdentifyAnswer? hookAnswer = Rules.Domains.Ask(
+            bool hookClaimed = Rules.Domains.TryAsk(
                 Sdk.RpgHooks.ItemIdentify,
                 runner.Context(dice, facts),
                 new Sdk.ItemIdentifyQuery(
@@ -633,7 +633,13 @@ public sealed class Equipment(CampaignRunner runner)
                     copy.Count,
                     copy.Level ?? 0,
                     0m,
-                    copy.State));
+                    copy.State),
+                out Sdk.ItemIdentifyAnswer? hookAnswer);
+            if (hookClaimed && hookAnswer is null)
+            {
+                return false;
+            }
+
             if (hookAnswer?.Handled == true)
             {
                 return true;
@@ -914,7 +920,7 @@ public sealed class Equipment(CampaignRunner runner)
         int? maxCharges = ItemProperties.MaxCharges(copy.Item);
         if (!force)
         {
-            Sdk.ItemRechargeAnswer? hookAnswer = Rules.Domains.Ask(
+            bool hookClaimed = Rules.Domains.TryAsk(
                 Sdk.RpgHooks.ItemRecharge,
                 runner.Context(dice, facts),
                 new Sdk.ItemRechargeQuery(
@@ -927,7 +933,13 @@ public sealed class Equipment(CampaignRunner runner)
                     maxCharges ?? -1,
                     copy.Level ?? 0,
                     addCharges ?? 0,
-                    copy.State));
+                    copy.State),
+                out Sdk.ItemRechargeAnswer? hookAnswer);
+            if (hookClaimed && hookAnswer is null)
+            {
+                return false;
+            }
+
             if (hookAnswer?.Handled == true)
             {
                 return true;
